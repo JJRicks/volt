@@ -70,7 +70,7 @@ public final class RideTotalsValidation extends ValidationInstrumentation {
                     .putBoolean("developer_options", true).putBoolean("auto_record_rides", false).putBoolean("riding_auto_open", false)
                     .putString("theme", "dark").putString("units", "mi").putFloat("text_scale", 1f)
                     .putString("home_style", "clean").putBoolean("home_style_chosen", true).putString("home_style_origin", "install")
-                    .putBoolean("whats_new_shown", true).commit(), "Could not seed preferences");
+                    .putBoolean("whats_new_shown", true).putBoolean("ride_auto_stop", false).commit(), "Could not seed preferences");
             day = Calendar.getInstance();
             day.set(2026, Calendar.NOVEMBER, 19, 18, 40, 0); day.set(Calendar.MILLISECOND, 0);
             now.set(day.getTimeInMillis());
@@ -131,20 +131,31 @@ public final class RideTotalsValidation extends ValidationInstrumentation {
             fits("both units, largest text"); shot("phone-dark-both-units-large-text");
             checks.add("Ladder: four in a row, two rows of two at the largest text and with both units; nothing cut or wrapped");
 
-            // 4. A ride being recorded is not counted; once saved, it is.
-            // The simulator off first, so nothing but this case's own samples reaches the ride.
+            // 4. A ride being recorded is not counted; once saved, it is. The simulator is off, so no telemetry reaches the ride,
+            // and the ride's auto-end is off (ride_auto_stop, seeded above), so the service never ends it on its own clocks.
+            // Start, check and stop run in one main-thread block besides: nothing of the service's runs in between, on any
+            // machine, and the ride keeps the fixture's day (its wall clock) from start to stop.
             main(() -> service.setSimulation(false)); settle();
             page("dark", "mi", 1f);
-            String live = seedRide(20, day.getTimeInMillis() - 10 * MIN, 1.0 * 1.609344, 5 * MIN, true);
-            require(onMain(() -> service.isRecording()), "The synthetic ride is not recording");
-            main(() -> activity.redraw()); settle(); SystemClock.sleep(600); settle();
-            expectValues(expected, "while recording");
-            main(() -> service.rides.stop(day.getTimeInMillis() - 5 * MIN, Math.max(liveMonoEnd, SystemClock.elapsedRealtime())));
-            require(!onMain(() -> service.isRecording()), "The synthetic ride did not stop");
+            AtomicReference<String> live = new AtomicReference<>();
+            main(() -> {
+                live.set(seedRide(20, day.getTimeInMillis() - 10 * MIN, 1.0 * 1.609344, 5 * MIN, true));
+                require(service.isRecording() && live.get().equals(service.rides.activeId()), "The synthetic ride is not recording");
+                List<RideStore.Summary> listed = service.rides.list();
+                boolean activeListed = false;
+                for (RideStore.Summary summary : listed) activeListed |= summary.active && summary.id.equals(live.get());
+                require(activeListed, "The store's list does not hold the ride being recorded");
+                // What the Ride page does with the list it reads (RidesScreen.refreshHistory), with the ride recording in it.
+                totals().update(listed);
+                tiles().measure(View.MeasureSpec.makeMeasureSpec(tiles().getWidth(), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+                expectValues(expected, "while recording");
+                service.rides.stop(day.getTimeInMillis() - 5 * MIN, liveMonoEnd);
+                require(!service.isRecording(), "The synthetic ride did not stop");
+            });
             main(() -> activity.redraw());
             await(() -> "3 rides · 38m".equals(together(0)), 8000, "The saved ride is not counted: " + together(0));
             require("5.7 mi".contentEquals(value(0).getText()), "Today with the saved ride: " + value(0).getText());
-            checks.add("The ride being recorded is not counted; once saved it is (" + live + ")");
+            checks.add("The ride being recorded is not counted; once saved it is (" + live.get() + ")");
 
             // 5. Midnight with the page open: one second before, then the clock passes it and the tiles follow by themselves.
             Calendar late = (Calendar) day.clone(); late.set(Calendar.HOUR_OF_DAY, 23); late.set(Calendar.MINUTE, 59); late.set(Calendar.SECOND, 58);
