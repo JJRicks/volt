@@ -449,6 +449,10 @@ STEPS += [inst(f'shortcut-picker-{tag}-344-large', T + 'ShortcutPickerValidation
 # Maintenance reminders added with no connection (never-read and stale scooters, a restart), phone and wide.
 STEPS += [inst(f'maintenance-offline-{size_name(case)}', T + 'MaintenanceOfflineValidation', '-e', 'theme', case[1], '-e', 'text_scale', case[2], size=case[0])
           for case in (PHONE, WIDE)]
+# The manual rows' printed numbers and instruction lines (2.0.7): S40, GT3 Max, then the S65C and UT5 MAX with none; phone in km,
+# wide in mi (each run also checks the other unit), and the phone at 1.4x text.
+STEPS += [inst(f'maintenance-specs-{name}', T + 'MaintenanceSpecsValidation', '-e', 'theme', theme, '-e', 'text_scale', text, '-e', 'units', units, size=size)
+          for name, (size, theme, text), units in (('344', PHONE, 'km'), ('725', WIDE, 'mi'), ('344-large', ('344x882', 'dark', '1.4'), 'km'))]
 STEPS += [inst('riding-chip-row', T + 'RidingChipRowValidation', size='344x882')]
 STEPS += [inst('riding-chip-choices', T + 'RidingChipChoicesValidation')]
 # GPS accuracy: the riding reading in every state (no location permission at first; fixes from a GPS test provider) in

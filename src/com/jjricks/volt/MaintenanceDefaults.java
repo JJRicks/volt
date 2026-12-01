@@ -141,7 +141,10 @@ final class MaintenanceDefaults {
      */
     enum Instruction { INFLATE, TREAD, STEM_SCREW, BRAKE_NUT, BRAKE_DISC, BRAKE_BOTH, STEERING, BATTERY }
 
-    /** A number a manual prints for a task, kept exactly as printed ("4.8", "45"). */
+    /**
+     * A number a manual prints for a task, kept exactly as printed: its digits and its decimals (4.8 is 48 tenths,
+     * 3.0 is 30 tenths and keeps its ".0", 45 is whole).
+     */
     static final class Value {
         enum Kind {
             /** A tire pressure range in psi: first is the low end, second the high end. */
@@ -149,32 +152,29 @@ final class MaintenanceDefaults {
             /** A screw's torque in N·m: first is the torque, second its tolerance (the ± part). */
             TORQUE_NM
         }
-        final Kind kind; final String first, second;
-        private Value(Kind kind, String first, String second) {
-            BigDecimal a = printed(first), b = printed(second);
-            if (kind == Kind.PSI_RANGE && a.compareTo(b) > 0) throw new IllegalArgumentException("range");
-            if (kind == Kind.TORQUE_NM && b.compareTo(a) >= 0) throw new IllegalArgumentException("tolerance");
+        final Kind kind; final BigDecimal first, second;
+        private Value(Kind kind, BigDecimal first, BigDecimal second) {
+            if (first == null || second == null || first.signum() <= 0 || second.signum() <= 0) throw new IllegalArgumentException("number");
+            if (kind == Kind.PSI_RANGE && first.compareTo(second) > 0) throw new IllegalArgumentException("range");
+            if (kind == Kind.TORQUE_NM && second.compareTo(first) >= 0) throw new IllegalArgumentException("tolerance");
             this.kind = kind; this.first = first; this.second = second;
-        }
-        /** How many decimals the manual prints for one of this value's numbers ("4.8" 1, "5" 0). */
-        static int decimals(String printed) { int dot = printed.indexOf('.'); return dot < 0 ? 0 : printed.length() - dot - 1; }
-        private static BigDecimal printed(String number) {
-            if (number == null || !number.matches("[0-9]+(\\.[0-9]+)?")) throw new IllegalArgumentException("number");
-            BigDecimal value = new BigDecimal(number);
-            if (value.signum() <= 0) throw new IllegalArgumentException("number");
-            return value;
         }
     }
 
-    static Value psi(String low, String high) { return new Value(Value.Kind.PSI_RANGE, low, high); }
-    static Value torque(String nominal, String tolerance) { return new Value(Value.Kind.TORQUE_NM, nominal, tolerance); }
+    /** A number printed whole: 45. */
+    static BigDecimal whole(long value) { return BigDecimal.valueOf(value); }
+    /** A number printed with one decimal, in tenths: tenths(48) is 4.8, tenths(30) is 3.0. */
+    static BigDecimal tenths(long value) { return BigDecimal.valueOf(value, 1); }
 
-    /** One psi in bar (NIST: 6.894757 kPa). */
-    private static final BigDecimal BAR_PER_PSI = new BigDecimal("0.0689475729");
+    static Value psi(BigDecimal low, BigDecimal high) { return new Value(Value.Kind.PSI_RANGE, low, high); }
+    static Value torque(BigDecimal nominal, BigDecimal tolerance) { return new Value(Value.Kind.TORQUE_NM, nominal, tolerance); }
+
+    /** One psi in bar, 0.0689475729 (NIST: 6.894757 kPa). */
+    private static final BigDecimal BAR_PER_PSI = BigDecimal.valueOf(689_475_729L, 10);
 
     /** A printed psi figure in bar, rounded half up to one decimal: 45 psi is 3.1 bar, 50 psi is 3.4 bar. */
-    static BigDecimal psiToBar(String psi) {
-        return Value.printed(psi).multiply(BAR_PER_PSI).setScale(1, java.math.RoundingMode.HALF_UP);
+    static BigDecimal psiToBar(BigDecimal psi) {
+        return psi.multiply(BAR_PER_PSI).setScale(1, java.math.RoundingMode.HALF_UP);
     }
 
     /** What one manual row shows besides its interval: a printed number (or none) and the instruction line. */
@@ -210,27 +210,27 @@ final class MaintenanceDefaults {
     private static Map<String, Sheet> sheets() {
         Map<String, Sheet> s = new HashMap<>();
         // GT3, GT3 Pro, GT3 Max, p. 09 (stem screw 3.0 ± 0.5 N·m) and p. 10 (screw-rod nut). No tire pressure in these manuals.
-        sheet(s, new Sheet(null, torque("3.0", "0.5"), Instruction.BRAKE_NUT), "gt3", "gt3pro", "gt3max");
+        sheet(s, new Sheet(null, torque(tenths(30), tenths(5)), Instruction.BRAKE_NUT), "gt3", "gt3pro", "gt3max");
         // ST3, ST3 Pro, p. 09 and p. 10, which has a disc brake and a mechanical one.
-        sheet(s, new Sheet(null, torque("3.0", "0.5"), Instruction.BRAKE_BOTH), "st3", "st3pro");
+        sheet(s, new Sheet(null, torque(tenths(30), tenths(5)), Instruction.BRAKE_BOTH), "st3", "st3pro");
         // V25i Pro II/V40i Pro II/V50i Pro II, p. 09 and p. 10.
-        sheet(s, new Sheet(null, torque("3.0", "0.5"), Instruction.BRAKE_NUT), "v25iproii", "v40iproii", "v50iproii");
+        sheet(s, new Sheet(null, torque(tenths(30), tenths(5)), Instruction.BRAKE_NUT), "v25iproii", "v40iproii", "v50iproii");
         // K100 series, p. 08 and p. 09 (air-free tires: no pressure).
-        sheet(s, new Sheet(null, torque("3.0", "0.5"), Instruction.BRAKE_NUT), "k100", "k100pro", "k100max");
+        sheet(s, new Sheet(null, torque(tenths(30), tenths(5)), Instruction.BRAKE_NUT), "k100", "k100pro", "k100max");
         // S40, S60, p. 07 ("Inflate the tire until its pressure reaches 45-50 psi", stem screw 4.8 ± 0.2 N·m) and p. 08.
-        sheet(s, new Sheet(psi("45", "50"), torque("4.8", "0.2"), Instruction.BRAKE_NUT), "s40", "s60");
+        sheet(s, new Sheet(psi(whole(45), whole(50)), torque(tenths(48), tenths(2)), Instruction.BRAKE_NUT), "s40", "s60");
         // V40i Pro/V50i Pro and V40i, p. 07 and p. 08 (disc brake).
-        sheet(s, new Sheet(psi("45", "50"), torque("4.8", "0.2"), Instruction.BRAKE_DISC), "v40ipro", "v50ipro", "v40i");
+        sheet(s, new Sheet(psi(whole(45), whole(50)), torque(tenths(48), tenths(2)), Instruction.BRAKE_DISC), "v40ipro", "v50ipro", "v40i");
         // V40 Pro, p. 05 and p. 06 (disc brake).
-        sheet(s, new Sheet(psi("45", "50"), torque("4.8", "0.2"), Instruction.BRAKE_DISC), "v40pro");
+        sheet(s, new Sheet(psi(whole(45), whole(50)), torque(tenths(48), tenths(2)), Instruction.BRAKE_DISC), "v40pro");
         // V25, V25i Pro, p. 06 and p. 07.
-        sheet(s, new Sheet(psi("45", "50"), torque("4.8", "0.2"), Instruction.BRAKE_NUT), "v25", "v25ipro");
+        sheet(s, new Sheet(psi(whole(45), whole(50)), torque(tenths(48), tenths(2)), Instruction.BRAKE_NUT), "v25", "v25ipro");
         // S65C: none. Its PDF (NAVEE-Elecitric-Scooter-S65-User-Manual.pdf) could not be fetched again on 2026-12-01, so
         // nothing from it is shown until it is read.
         // TODO(UT5 Max): none yet. Its values come from the owner's printed manual, whose specifications page and p. 13
         // (battery storage) are not read yet; NAVEE's online UT5 Max PDF is a quick guide with no schedule. Once they are,
         // add one reviewed line here, for example (values to be read, not these):
-        //   sheet(s, new Sheet(null, torque("<N·m>", "<±>"), Instruction.<its brake>), "ut5max");
+        //   sheet(s, new Sheet(null, torque(tenths(<N·m × 10>), tenths(<± × 10>)), Instruction.<its brake>), "ut5max");
         // Its schedule (pp. 14-15) has no tire pressure row, so a pressure from the specifications page would show only
         // once a TIRE_PRESSURE interval exists for it; and a wording no manual above uses needs its own Instruction.
         return s;
@@ -241,7 +241,11 @@ final class MaintenanceDefaults {
     }
 
     /** A model name as a sheet key: lower case, no spaces ("UT5 MAX" is "ut5max"). */
-    static String sheetKey(String model) { return model == null ? "" : model.replaceAll("\\s+", "").toLowerCase(Locale.ROOT); }
+    static String sheetKey(String model) {
+        StringBuilder key = new StringBuilder();
+        if (model != null) for (int i = 0; i < model.length(); i++) if (!Character.isWhitespace(model.charAt(i))) key.append(Character.toLowerCase(model.charAt(i)));
+        return key.toString();
+    }
 
     /** The sheet keys, for tests: every one names a model in the table. */
     static Set<String> sheetKeys() { return SHEETS.keySet(); }

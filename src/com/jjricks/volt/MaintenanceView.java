@@ -217,13 +217,11 @@ final class MaintenanceView {
         }
     }
 
-    /** A printed number with the decimals it is printed with ("3.0" stays 3.0), in the language's digits. */
-    private static String printed(String number) {
-        return Fmt.decimal(Locale.US, Double.parseDouble(number), MaintenanceDefaults.Value.decimals(number));
-    }
+    /** A printed number with the decimals it is printed with (3.0 stays 3.0), in the language's digits. */
+    private static String printed(java.math.BigDecimal number) { return Fmt.decimal(Locale.US, number.doubleValue(), number.scale()); }
 
     /** A printed psi figure converted to bar, one decimal. */
-    private static String bar(String psi) { return Fmt.decimal(Locale.US, MaintenanceDefaults.psiToBar(psi).doubleValue(), 1); }
+    private static String bar(java.math.BigDecimal psi) { return Fmt.decimal(Locale.US, MaintenanceDefaults.psiToBar(psi).doubleValue(), 1); }
 
     /** Whether a scooter already has a reminder for this suggested task, so the manual's row reads Added. */
     static boolean hasTask(MaintenanceStore.Settings s, String task) {

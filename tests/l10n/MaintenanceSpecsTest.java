@@ -141,21 +141,26 @@ public final class MaintenanceSpecsTest {
     private static void rounding() {
         String[][] cases = {{"45", "3.1"}, {"50", "3.4"}, {"30", "2.1"}, {"36", "2.5"}, {"29", "2.0"}, {"65", "4.5"}, {"100", "6.9"}, {"50.0", "3.4"},
                 {"1", "0.1"}, {"0.7", "0.0"}, {"0.73", "0.1"}};
-        for (String[] c : cases) same(c[1], MaintenanceDefaults.psiToBar(c[0]).toPlainString(), c[0] + " psi");
+        for (String[] c : cases) same(c[1], MaintenanceDefaults.psiToBar(new BigDecimal(c[0])).toPlainString(), c[0] + " psi");
+        same("3.1", MaintenanceDefaults.psiToBar(MaintenanceDefaults.whole(45)).toPlainString(), "the shipped 45");
         // Half up at the boundary: 0.725187... psi is 0.05 bar.
         check(new BigDecimal("0.7252").multiply(new BigDecimal("0.0689475729")).compareTo(new BigDecimal("0.05")) > 0, "fixture above 0.05 bar");
-        same("0.1", MaintenanceDefaults.psiToBar("0.7252").toPlainString(), "0.050001 bar rounds up");
-        same("0.0", MaintenanceDefaults.psiToBar("0.7251").toPlainString(), "0.049994 bar rounds down");
+        same("0.1", MaintenanceDefaults.psiToBar(new BigDecimal("0.7252")).toPlainString(), "0.050001 bar rounds up");
+        same("0.0", MaintenanceDefaults.psiToBar(new BigDecimal("0.7251")).toPlainString(), "0.049994 bar rounds down");
     }
 
     /** Values keep the decimals they are printed with, and refuse what no manual prints. */
     private static void printedValues() {
-        check(MaintenanceDefaults.Value.decimals("3.0") == 1 && MaintenanceDefaults.Value.decimals("5") == 0 && MaintenanceDefaults.Value.decimals("0.25") == 2, "printed decimals");
-        same("5 ± 0.2 N·m", MaintenanceView.specValue(spec("S40", "torque", MaintenanceDefaults.torque("5", "0.2"))), "a whole torque stays whole");
-        for (String[] bad : new String[][]{{"50", "45"}, {"", "50"}, {"4 5", "50"}, {"-1", "50"}, {"0", "50"}, {"45", "5O"}})
-            refused(() -> MaintenanceDefaults.psi(bad[0], bad[1]), "psi " + Arrays.toString(bad));
-        for (String[] bad : new String[][]{{"0.5", "3.0"}, {"3.0", "3.0"}, {"3,0", "0.5"}, {"3.0", null}})
-            refused(() -> MaintenanceDefaults.torque(bad[0], bad[1]), "torque " + Arrays.toString(bad));
+        same("3.0", MaintenanceDefaults.tenths(30).toPlainString(), "3.0 keeps its decimal");
+        same("4.8", MaintenanceDefaults.tenths(48).toPlainString(), "tenths");
+        same("45", MaintenanceDefaults.whole(45).toPlainString(), "whole");
+        same("5 ± 0.2 N·m", MaintenanceView.specValue(spec("S40", "torque", MaintenanceDefaults.torque(MaintenanceDefaults.whole(5), MaintenanceDefaults.tenths(2)))), "a whole torque stays whole");
+        same("45–50 psi (≈ 3.1–3.4 bar)", MaintenanceView.specValue(spec("S40", "pressure", MaintenanceDefaults.psi(MaintenanceDefaults.whole(45), MaintenanceDefaults.whole(50)))), "a range");
+        long[][] badPsi = {{50, 45}, {0, 50}, {-1, 50}, {45, 0}};
+        for (long[] bad : badPsi) refused(() -> MaintenanceDefaults.psi(MaintenanceDefaults.whole(bad[0]), MaintenanceDefaults.whole(bad[1])), "psi " + Arrays.toString(bad));
+        long[][] badTorque = {{5, 30}, {30, 30}, {0, 1}, {30, -5}};
+        for (long[] bad : badTorque) refused(() -> MaintenanceDefaults.torque(MaintenanceDefaults.tenths(bad[0]), MaintenanceDefaults.tenths(bad[1])), "torque " + Arrays.toString(bad));
+        refused(() -> MaintenanceDefaults.torque(MaintenanceDefaults.tenths(30), null), "torque without tolerance");
     }
 
     private static void refused(Runnable make, String what) {
