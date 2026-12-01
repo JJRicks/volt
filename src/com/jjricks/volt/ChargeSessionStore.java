@@ -54,6 +54,14 @@ public final class ChargeSessionStore {
     static final int JUMP_MIN_FAST = 3;
     static final long JUMP_FAST_MS = 30000, JUMP_HELD_MS = 45000;
     static final double JUMP_RATIO = 3, JUMP_CURRENT = .25, JUMP_DIP = .5;
+    /**
+     * plug-v1: just after plug-in a gauge can catch up, racing through a percent or two that charging alone would take
+     * minutes for (a tester's GT3 Max went 37% to 40% in under two minutes, then about five minutes a percent). A percent
+     * left within CATCH_UP_MS of the recording's first reading teaches nothing (Session.evidence) when it took at most
+     * 1 / JUMP_RATIO of the time of the percent right after it, the first one left later. Otherwise two such recordings
+     * read as recordings disagreeing at those percents, and their times as charging that fast.
+     */
+    static final long CATCH_UP_MS = 5 * 60_000L;
     public enum Charger { STOCK, HIGH_SPEED }
     public enum Stop { STOPPED, COMPLETE, CHARGING_ENDED, DISCONNECTED, PROFILE_CHANGED, READINGS_STOPPED, LIMIT, ERROR, PROCESS_ENDED, INTERRUPTED, RECOVERY_TIMEOUT, CONNECTION_FAILED, BLUETOOTH_OFF, PERMISSION_LOST, IDENTITY_CHANGED }
     public enum Source { CURRENT_RATE, STOCK_REFERENCE, PERSONAL, FAST_REFERENCE }
@@ -1389,6 +1397,8 @@ public final class ChargeSessionStore {
             FinishingCurve whole=FinishingCurve.from(this);
             Evidence result=new Evidence();result.finishing=whole;boolean[] repeated=new boolean[100],outsideBins=new boolean[100];List<Double> powerSamples=new ArrayList<>();
             Point previous=null;double anchorSoc=Double.NaN;long anchorTime=0,covered=0;int bins=0;boolean outside=false;
+            // Each percent kept, in order: {bin, the step out's mono}, for the plug-in catch-up (CATCH_UP_MS).
+            List<long[]> kept=new ArrayList<>();
             for(Point point:points){
                 boolean continuous=previous!=null&&!point.gap&&point.mono>previous.mono&&point.mono-previous.mono<=MAX_GAP_MS
                         &&Math.abs((point.wall-previous.wall)-(point.mono-previous.mono))<=2000;
@@ -1399,7 +1409,7 @@ public final class ChargeSessionStore {
                         int bin=(int)anchorSoc;double minutes=(point.mono-anchorTime)/60000d;
                         if(bin>=0&&bin<100&&minutes>=.5&&minutes<=90&&!repeated[bin]){
                             if(Double.isFinite(result.minutes[bin])){result.minutes[bin]=Double.NaN;result.watts[bin]=Double.NaN;repeated[bin]=true;bins--;}
-                            else{result.minutes[bin]=minutes;if(powerSamples.size()>=3)result.watts[bin]=median(powerSamples);bins++;}
+                            else{result.minutes[bin]=minutes;if(powerSamples.size()>=3)result.watts[bin]=median(powerSamples);bins++;kept.add(new long[]{bin,point.mono});}
                             if(outside||!learnsAtTemperature(charger,point.temperature))outsideBins[bin]=true;
                         }
                     }
@@ -1421,6 +1431,7 @@ public final class ChargeSessionStore {
                 Arrays.fill(result.minutes,Double.NaN);Arrays.fill(result.watts,Double.NaN);
             }
             boolean qualified=whole!=null||binsQualified;
+            catchUp(result,kept,points.get(0).mono);
             for(int bin=0;bin<100;bin++)if(outsideBins[bin]){
                 // Only a percent measured in a qualified recording says "too cold or hot": a sparse one says nothing.
                 if(binsQualified&&Double.isFinite(result.minutes[bin]))result.outsideTemperature[bin]=true;
@@ -1429,6 +1440,23 @@ public final class ChargeSessionStore {
             if(whole!=null&&charger==Charger.HIGH_SPEED)result.finishing=FinishingCurve.from(this,true);
             result.jump=jump();
             return qualified?result:null;
+        }
+        /**
+         * plug-v1 (CATCH_UP_MS): the percents of kept ({bin, step out's mono}, in order) left within CATCH_UP_MS of first
+         * whose minutes are at most 1 / JUMP_RATIO of the next percent's, the first left later, teach nothing. Without that
+         * next percent (kept right after, one percent up) nothing changes.
+         */
+        private static void catchUp(Evidence result,List<long[]> kept,long first){
+            int after=0;
+            while(after<kept.size()&&kept.get(after)[1]-first<=CATCH_UP_MS)after++;
+            if(after==0||after>=kept.size())return;
+            int next=(int)kept.get(after)[0];
+            if(kept.get(after-1)[0]!=next-1||!Double.isFinite(result.minutes[next]))return;
+            double held=result.minutes[next];
+            for(int i=0;i<after;i++){
+                int bin=(int)kept.get(i)[0];
+                if(Double.isFinite(result.minutes[bin])&&result.minutes[bin]*JUMP_RATIO<=held){result.minutes[bin]=Double.NaN;result.watts[bin]=Double.NaN;}
+            }
         }
         /**
          * The scooter's own battery-percent jump, for the What Volt has learned card only (Summary.jumpFrom): {from, to},

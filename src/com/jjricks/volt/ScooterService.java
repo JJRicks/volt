@@ -1216,10 +1216,14 @@ public final class ScooterService extends Service {
                     profile.id+":"+ble.currentTransportSerial(),chargingValue(readings,"current_a").observedMs,now,chargeProgress.progress(profile.id,now),
                     chargeTaper.tracking(profile.id)?chargeTaper:null,chargeSlowdown.state(profile.id,now));
         }
-        // Display only, last: the current-rate times shown below 80% use this scooter's usable capacity from its own
+        // Display only: the current-rate times shown below 80% use this scooter's usable capacity from its own
         // recordings (UsableCapacity); Charge done by's planning minutes stay the estimate's own.
-        return simulating()||chargeSnapshot==null?shown
+        ChargingEstimate.Result usable=simulating()||chargeSnapshot==null?shown
                 :ChargingEstimate.withUsableCapacity(shown,baseline,soc,rated,chargeSnapshot.usableCapacity.get(activeProfileId()));
+        // Last, on every model but the UT5 MAX: a time to 100% still at the current rate allows for the slow finish above
+        // 90% (FinishAllowance), shown and planned. The simulator has no charge progress, so it gets the same with none.
+        return ChargingEstimate.withFinishAllowance(usable,baseline,soc,rated,ModelRegistry.chargeFinishProduct(modelDescriptor(profile)),charger,
+                simulating()||profile==null?null:chargeProgress.progress(profile.id,SystemClock.elapsedRealtime()));
     }
 
     /**

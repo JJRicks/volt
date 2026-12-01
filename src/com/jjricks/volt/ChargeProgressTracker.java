@@ -6,6 +6,11 @@ package com.jjricks.volt;
  * is assumed to have started at first sight until enough watched current lets
  * {@link Ut5MaxStockPackModel#inferStartAge} estimate how far its warm-up had progressed.
  * Nothing is persisted; a process restart observes the charge again.
+ *
+ * <p>It also keeps, for FinishAllowance (finish-v13), how long the battery percent has held its level (from the step
+ * this charge was seen to make up to it; a level first seen as it is never counts as entered, and a reading back down
+ * one percent and up again keeps the first step's time) and the charge's held peak
+ * current (the highest that three readings in a row all reach, so a stray reading never sets it).
  */
 public final class ChargeProgressTracker {
     public static final long START_GRACE_MS = 5 * 60_000L, MAX_SILENCE_MS = 30 * 60_000L, SPACING_MS = 30_000L;
@@ -15,9 +20,20 @@ public final class ChargeProgressTracker {
     public static final class Progress {
         public final double ageMinutes, startSoc;
         public final boolean startObserved, ageInferred;
+        /**
+         * Minutes since this charge was seen stepping up to its highest level, while the percent reads that level; NaN
+         * otherwise (below it, the level was the first seen, or the charge was first seen at it after a restart).
+         */
+        public final double levelMinutes;
+        /** The charge's held peak current in amperes (three readings in a row all at least this), or NaN before three. */
+        public final double peakAmps;
         Progress(double ageMinutes, double startSoc, boolean startObserved, boolean ageInferred) {
+            this(ageMinutes, startSoc, startObserved, ageInferred, Double.NaN, Double.NaN);
+        }
+        Progress(double ageMinutes, double startSoc, boolean startObserved, boolean ageInferred, double levelMinutes, double peakAmps) {
             this.ageMinutes = ageMinutes; this.startSoc = startSoc;
             this.startObserved = startObserved; this.ageInferred = ageInferred;
+            this.levelMinutes = levelMinutes; this.peakAmps = peakAmps;
         }
     }
 
@@ -25,6 +41,10 @@ public final class ChargeProgressTracker {
     private boolean active, startObserved;
     private long firstSeen, lastSeen, lastNotCharging, lastSample, spacing = SPACING_MS;
     private double startSoc = Double.NaN, lastSoc = Double.NaN;
+    /** The highest percent of this charge, when it stepped up to it (0: first seen there), the last current and the held peak. */
+    private double topSoc = Double.NaN;
+    private long topSince;
+    private double lastAmps = Double.NaN, beforeAmps = Double.NaN, peakAmps = Double.NaN;
     private final double[] minutes = new double[CAPACITY], amps = new double[CAPACITY];
     private int count;
 
@@ -50,7 +70,16 @@ public final class ChargeProgressTracker {
         lastSeen = nowMs;
         if (valid(soc, 0, 100)) {
             if (!finite(startSoc)) startSoc = soc;
+            if (!finite(topSoc) || soc > topSoc) { topSince = finite(topSoc) ? nowMs : 0; topSoc = soc; }
             lastSoc = soc;
+        }
+        if (amps != null && finite(amps)) {
+            double now = Math.abs(amps);
+            if (finite(beforeAmps)) {
+                double held = Math.min(now, Math.min(lastAmps, beforeAmps));
+                if (!finite(peakAmps) || held > peakAmps) peakAmps = held;
+            }
+            beforeAmps = lastAmps; lastAmps = now;
         }
         if (!startObserved && amps != null && finite(amps) && Math.abs(amps) > 0 && (count == 0 || nowMs - lastSample >= spacing)) {
             if (count == CAPACITY) compact();
@@ -64,10 +93,11 @@ public final class ChargeProgressTracker {
     public Progress progress(String profile, long nowMs) {
         if (!active || profile == null || !profile.equals(this.profile) || nowMs < firstSeen) return null;
         double watched = (nowMs - firstSeen) / 60000d;
-        if (startObserved) return new Progress(watched, startSoc, true, false);
+        double level = topSince > 0 && lastSoc == topSoc && nowMs >= topSince ? (nowMs - topSince) / 60000d : Double.NaN;
+        if (startObserved) return new Progress(watched, startSoc, true, false, level, peakAmps);
         boolean infer = watched >= Ut5MaxStockPackModel.AGE_INFERENCE_MINUTES && count >= 2;
         double before = infer ? Ut5MaxStockPackModel.inferStartAge(minutes, amps, count) : 0;
-        return new Progress(before + watched, startSoc, false, infer);
+        return new Progress(before + watched, startSoc, false, infer, level, peakAmps);
     }
 
     /** Keep the whole watched span at half the resolution once the buffer fills. */
@@ -80,6 +110,7 @@ public final class ChargeProgressTracker {
     private void clearSession() {
         active = startObserved = false; firstSeen = lastSeen = lastSample = 0; spacing = SPACING_MS;
         startSoc = lastSoc = Double.NaN; count = 0;
+        topSince = 0; topSoc = lastAmps = beforeAmps = peakAmps = Double.NaN;
     }
 
     private static boolean finite(double value) { return !Double.isNaN(value) && !Double.isInfinite(value); }

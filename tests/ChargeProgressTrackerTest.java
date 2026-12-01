@@ -6,6 +6,48 @@ public final class ChargeProgressTrackerTest {
     private static void check(boolean value, String message) { checks++; if (!value) throw new AssertionError(message); }
     private static final long T0 = 50_000_000L, MIN = 60_000L;
 
+    /**
+     * finish-v13's inputs: minutes at the charge's highest level (from a step seen into it) and the held peak current,
+     * through every way in and out: first sight, a step, a flicker down and back, a reconnect inside the silence limit, a
+     * long silence, unplugging, another scooter, a reset and a restart (a new tracker).
+     */
+    private static void levelAndPeak() {
+        ChargeProgressTracker t = new ChargeProgressTracker();
+        t.observe("a", false, null, null, T0);
+        t.observe("a", true, 95d, 1.27, T0 + MIN);
+        ChargeProgressTracker.Progress p = t.progress("a", T0 + 2 * MIN);
+        check(Double.isNaN(p.levelMinutes), "The first level seen was not seen being entered");
+        check(Double.isNaN(p.peakAmps), "One reading sets no peak");
+        t.observe("a", true, 95d, 3.5, T0 + 2 * MIN);
+        t.observe("a", true, 95d, 1.27, T0 + 3 * MIN);
+        check(Math.abs(t.progress("a", T0 + 3 * MIN).peakAmps - 1.27) < 1e-9, "A stray reading never sets the peak");
+        t.observe("a", true, 96d, 1.27, T0 + 4 * MIN);
+        check(Math.abs(t.progress("a", T0 + 14 * MIN).levelMinutes - 10) < 1e-9, "A step up starts the level's clock");
+        t.observe("a", true, 95d, 1.2, T0 + 15 * MIN);
+        check(Double.isNaN(t.progress("a", T0 + 15 * MIN).levelMinutes), "Below the highest level there is no level clock");
+        t.observe("a", true, 96d, 1.1, T0 + 16 * MIN);
+        check(Math.abs(t.progress("a", T0 + 16 * MIN).levelMinutes - 12) < 1e-9, "A flicker down and back keeps the first step's time");
+        check(Math.abs(t.progress("a", T0 + 16 * MIN).peakAmps - 1.27) < 1e-9, "A fading current keeps the peak");
+        t.observe("a", true, 96d, .9, T0 + 40 * MIN);
+        check(Math.abs(t.progress("a", T0 + 40 * MIN).levelMinutes - 36) < 1e-9, "Volt's own reconnect inside the silence limit keeps the clock");
+        t.observe("a", true, 96d, .8, T0 + 40 * MIN + ChargeProgressTracker.MAX_SILENCE_MS + 1);
+        p = t.progress("a", T0 + 72 * MIN);
+        check(Double.isNaN(p.levelMinutes) && Double.isNaN(p.peakAmps), "A long silence is a new charge: no level, no peak");
+        t.observe("a", true, 97d, .8, T0 + 73 * MIN);
+        check(Math.abs(t.progress("a", T0 + 74 * MIN).levelMinutes - 1) < 1e-9, "The new charge's step starts its own clock");
+        t.observe("a", false, 97d, 0d, T0 + 75 * MIN);
+        check(t.progress("a", T0 + 75 * MIN) == null, "Unplugged: no charge");
+        t.observe("a", true, 97d, .8, T0 + 76 * MIN);
+        check(Double.isNaN(t.progress("a", T0 + 76 * MIN).levelMinutes), "Plugged in again: the level is first seen, not entered");
+        t.observe("b", true, 97d, .8, T0 + 77 * MIN);
+        check(t.progress("a", T0 + 77 * MIN) == null && Double.isNaN(t.progress("b", T0 + 77 * MIN).peakAmps), "Another scooter starts afresh");
+        t.reset();
+        check(t.progress("b", T0 + 78 * MIN) == null, "Reset forgets the level and the peak");
+        ChargeProgressTracker restarted = new ChargeProgressTracker();
+        restarted.observe("a", true, 96d, .7, T0 + 80 * MIN);
+        check(Double.isNaN(restarted.progress("a", T0 + 81 * MIN).levelMinutes), "After a restart the level was not seen being entered");
+    }
+
     public static void main(String[] args) {
         ChargeProgressTracker t = new ChargeProgressTracker();
         check(t.progress("a", T0) == null, "No charge, no progress");
@@ -51,6 +93,7 @@ public final class ChargeProgressTrackerTest {
         for (int i = 0; i <= 2000; i++) longer.observe("a", true, 20d + i / 100d, 2.0, T0 + i * 30_000L);
         ChargeProgressTracker.Progress kept = longer.progress("a", T0 + 2000 * 30_000L);
         check(kept != null && kept.ageInferred && kept.startSoc == 20, "A long watched charge stays bounded and keeps its start");
+        levelAndPeak();
         System.out.println("ChargeProgressTracker: " + checks + " checks passed");
     }
 }

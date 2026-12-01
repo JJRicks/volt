@@ -3,14 +3,16 @@ package com.jjricks.volt;
 /** Fresh battery-side charging measurements, model defaults and optional personal charge curves. */
 public final class ChargingEstimate {
     /**
-     * Bump whenever the prediction algorithm/reference changes; independent of app versions. The base estimator is v12
-     * (ut5-fast-warming-v12: v11, with the cold estimate warming at the charge's own measured rate). It names every layer since
-     * v11: stitched estimates (stitch-v1), normal-temperature learning (temps-v1), learned usable capacity (ucap-v1), the
-     * learned charger match (match-v1) and the averaged charging current (iavg-v1, ChargeCurrentAverage). At most 64
-     * characters: every recording sample stores it (Estimate). Only the whole string is ever compared, never its parts;
-     * a part shortened to make room keeps its meaning (docs/validation/charge-estimate-history.md lists every version).
+     * Bump whenever the prediction algorithm/reference changes; independent of app versions. The base estimator is v13
+     * (finish-v13: v12, ut5-fast-warming-v12, with the slow finish allowed for on models with no finish model of their
+     * own, withFinishAllowance). It names every layer since v11: stitched estimates (stitch-v1), normal-temperature
+     * learning (temps-v1), learned usable capacity (ucap-v1), the learned charger match (match-v1), the averaged
+     * charging current (iavg-v1, ChargeCurrentAverage) and percents the gauge raced through just after plug-in teaching
+     * nothing (plug-v1, ChargeSessionStore). At most 64 characters: every recording sample stores it (Estimate). Only
+     * the whole string is ever compared, never its parts; a part shortened to make room keeps its meaning
+     * (docs/validation/charge-estimate-history.md lists every version).
      */
-    public static final String ESTIMATOR_VERSION = "ut5-fast-warming-v12.stitch-v1.temps-v1.ucap-v1.match-v1.iavg-v1";
+    public static final String ESTIMATOR_VERSION = "finish-v13.stitch-v1.temps-v1.ucap-v1.match-v1.iavg-v1.plug-v1";
     public static final double MINIMUM_ETA_CURRENT_A = 0.05;
     /** Short UI label when measured current is too low for a time estimate. */
     public static final String LOW_CURRENT = "Low current";
@@ -935,6 +937,48 @@ public final class ChargingEstimate {
                 shown.learnedToLimit,shown.learnedToFull,shown.learnedSessions,shown.referenceToLimit,shown.referenceToFull,shown.referenceCharger,
                 shown.stockVoltageMatch,shown.planningMinutesToLimit,shown.planningMinutesToFull,shown.stockPackModel,shown.limitRate,
                 shown.provisional,shown.provisionalNote,shown.provisionalFull);
+    }
+
+    /**
+     * finish-v13 (FinishAllowance), the last pass over the finished estimate (withUsableCapacity's result, shown), on every
+     * model but the UT5 MAX, whose references place the finish themselves: where the time to 100% is still the current
+     * rate's (no past charges, reference or model set it), the part above FinishAllowance's start (90%) is replaced by
+     * the finish: the rest of the constant-current part, counted down while the percent holds, then the fade, read from
+     * how far the current has fallen. Once this scooter's own past charges place the time to 100% (a complete charge
+     * teaches its finish), they set it and this changes nothing. Below the start, the time to it stays the current rate's
+     * (with the learned usable capacity, as shown); Charge done by plans with the same finish after the rated time to
+     * the start. A time to a lower limit is kept, up to the time to 100%; a limit of 100% is that time. productId is
+     * ModelRegistry.chargeFinishProduct (0: a model Volt has no seed for); progress this charge's
+     * (ChargeProgressTracker), or null. Nothing else in shown changes but its status.
+     */
+    public static Result withFinishAllowance(Result shown,Result baseline,Value soc,Value ratedAh,int productId,
+            ChargeSessionStore.Charger charger,ChargeProgressTracker.Progress progress) {
+        if(shown==null||shown.remainingMinutesToFull==null||shown.learnedToFull||shown.referenceToFull||shown.stockPackModel
+                ||baseline==null||!baseline.charging||baseline.inputAmps==null||baseline.inputAmps<MINIMUM_ETA_CURRENT_A
+                ||!valid(soc)||soc.number<0||soc.number>=100||!valid(ratedAh)||ratedAh.number<=0)return shown;
+        double amps=baseline.inputAmps,level=soc.number,rated=ratedAh.number;
+        double peak=progress==null?Double.NaN:progress.peakAmps;
+        FinishAllowance.Shape shape=FinishAllowance.shape(productId,charger,rated,Double.isFinite(peak)&&peak>amps?peak:amps);
+        if(shape==null)return shown;
+        double full=FinishAllowance.fullAmps(shape,amps,peak,progress!=null&&Double.isFinite(progress.startSoc)&&progress.startSoc<shape.from);
+        Double finish=FinishAllowance.minutes(shape,level,amps,full,progress==null?Double.NaN:progress.levelMinutes);
+        // The current rate's own minutes above the finish's start, at the rated capacity (withUsableCapacity keeps it there).
+        Double above=minutes(rated,100-Math.max(level,shape.from),amps);
+        if(finish==null||above==null)return shown;
+        double shownFull=Math.max(0,shown.remainingMinutesToFull-above)+finish;
+        Double planFull=shown.planningMinutesToFull==null?null:Double.valueOf(Math.max(0,shown.planningMinutesToFull-above)+finish);
+        Double target=shown.targetPercent,limit=shown.remainingMinutesToLimit,planLimit=shown.planningMinutesToLimit;
+        if(target!=null&&target==100){limit=shownFull;planLimit=planFull;}
+        else{
+            if(limit!=null)limit=Math.min(limit,shownFull);
+            if(planLimit!=null&&planFull!=null)planLimit=Math.min(planLimit,planFull);
+        }
+        String status=(shown.status==null?"":shown.status)+(shape.seed
+                ?" Above "+Math.round(shape.from)+"% the time to 100% allows for this model's slow finish on its standard charger, from a full charge recorded on one."
+                :" Above "+Math.round(shape.from)+"% the time to 100% allows for a slow finish, which no charge of this scooter has shown yet.");
+        return new Result(shown.charging,shown.inputWatts,shown.inputAmps,limit,shownFull,target,shown.labelMsg,status,
+                shown.learnedToLimit,false,shown.learnedSessions,shown.referenceToLimit,false,shown.referenceCharger,
+                shown.stockVoltageMatch,planLimit,planFull,false,shown.limitRate,shown.provisional,shown.provisionalNote,false);
     }
 
     /**
