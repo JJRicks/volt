@@ -30,6 +30,9 @@ for package in ('com.jjricks.volt.tests', 'com.jjricks.volt'):
 run('install', str(args.app.resolve()))
 run('install', str(args.runner.resolve()))
 run('shell', 'cmd', 'bluetooth_manager', 'disable')
+# Font and animator scale go back to what this run found (as run-backups.py does), not to fixed defaults.
+found_font = run('shell', 'settings', 'get', 'system', 'font_scale').strip()
+found_animator = run('shell', 'settings', 'get', 'global', 'animator_duration_scale').strip()
 results = []
 try:
     # 725x604 at 1x keeps the wide layout (rail, two columns); at 1.4x it is the phone layout (WideLayout: width over text scale).
@@ -57,8 +60,10 @@ try:
         if not passed: print(output, flush=True)
 finally:
     run('shell', 'wm', 'size', 'reset', check=False); run('shell', 'wm', 'density', 'reset', check=False)
-    run('shell', 'settings', 'put', 'system', 'font_scale', '1.0', check=False)
-    run('shell', 'settings', 'put', 'global', 'animator_duration_scale', '1', check=False)
+    if found_font in ('', 'null'): run('shell', 'settings', 'delete', 'system', 'font_scale', check=False)
+    else: run('shell', 'settings', 'put', 'system', 'font_scale', found_font, check=False)
+    # Found unset, it stays an explicit 1: deleting it keeps Android's in-memory scale (run-release-sweep.py).
+    run('shell', 'settings', 'put', 'global', 'animator_duration_scale', found_animator if found_animator not in ('', 'null') else '1', check=False)
     (args.out / 'results.json').write_text(json.dumps(results, indent=2) + '\n')
 if not all(result['passed'] for result in results):
     raise SystemExit(1)

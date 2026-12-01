@@ -81,6 +81,8 @@ for package in ('com.jjricks.volt.tests', 'com.jjricks.volt'):
 run('install', str(args.app.resolve()))
 run('install', str(args.runner.resolve()))
 run('shell', 'cmd', 'bluetooth_manager', 'disable')
+# The font scale goes back to what this run found (as run-backups.py does), not to a fixed default.
+found_font = run('shell', 'settings', 'get', 'system', 'font_scale').strip()
 results = []
 try:
     for width, height, scale, mode, system_scale in matrix:
@@ -106,7 +108,8 @@ try:
 finally:
     run('shell', 'wm', 'size', 'reset', check=False)
     run('shell', 'wm', 'density', 'reset', check=False)
-    run('shell', 'settings', 'put', 'system', 'font_scale', '1.0', check=False)
+    if found_font in ('', 'null'): run('shell', 'settings', 'delete', 'system', 'font_scale', check=False)
+    else: run('shell', 'settings', 'put', 'system', 'font_scale', found_font, check=False)
     (args.out / 'results.json').write_text(json.dumps(results, indent=2) + '\n')
 if not all(result['passed'] for result in results):
     raise SystemExit(1)

@@ -941,6 +941,8 @@ STORE = 'com.android.vending'
 store_enabled = f'package:{STORE}' in adb('shell', 'pm', 'list', 'packages', '-e', STORE).split()
 heads_up = adb('shell', 'settings', 'get', 'global', 'heads_up_notifications_enabled').strip()
 animator = adb('shell', 'settings', 'get', 'global', 'animator_duration_scale').strip()
+# Put back as found at the end, as each runner does (a step that changes it puts back what it found too).
+font = adb('shell', 'settings', 'get', 'system', 'font_scale').strip()
 if animator not in ('', 'null', '1', '1.0'):
     print(f'animator_duration_scale was {animator} on {args.serial}: every step runs at 1, and {animator} is put back at the end', flush=True)
 
@@ -989,7 +991,8 @@ try:
 finally:
     for package in (PKG + '.tests', PKG): adb('uninstall', package, check=False)
     adb('shell', 'wm', 'size', 'reset', check=False); adb('shell', 'wm', 'density', 'reset', check=False)
-    adb('shell', 'settings', 'put', 'system', 'font_scale', '1.0', check=False)
+    if font in ('', 'null'): adb('shell', 'settings', 'delete', 'system', 'font_scale', check=False)
+    else: adb('shell', 'settings', 'put', 'system', 'font_scale', font, check=False)
     # A setting found unset stays at an explicit 1: deleting it keeps Android's in-memory scale, and
     # Android applies a put asynchronously, so a delete straight after putting 1 could still keep a 0.
     if animator in ('', 'null', '1', '1.0'): animations_on()

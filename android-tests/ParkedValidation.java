@@ -37,6 +37,10 @@ public final class ParkedValidation extends ValidationInstrumentation {
         smokeMode=mode.equals("navigation")||mode.equals("background");
         if(smokeMode)backupSmokePreferences();
         Activity activity=startActivitySync(new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));launchedActivity=activity;
+        // Without Nearby devices, Rides, Data and Security show only the permission card (HubPages.WITHOUT_SERVICE): the walk
+        // would wait out the Rides timing and then fail on a field that card doesn't have. Asked with Volt's own rule, before the walk.
+        if(mode.equals("navigation")&&!Boolean.TRUE.equals(call(activity,"hasBluetoothPermission",new Class<?>[0])))
+            throw new IllegalStateException("Nearby devices isn't allowed for Volt, so its pages show only the permission card. Allow it (Android Settings › Apps › Volt › Permissions › Nearby devices), then run the navigation step again.");
         runMain(()->bound=getTargetContext().bindService(new Intent(getTargetContext(),ScooterService.class),connection,Context.BIND_AUTO_CREATE));
         awaitReadOnly(()->service!=null,8000,"Local service unavailable");
         // Before any mode's own work: a charge recording is never ended by a step (chargeRecordingAtStart).
@@ -111,6 +115,12 @@ public final class ParkedValidation extends ValidationInstrumentation {
      */
     static final String CHARGE_RUNNING="A charge recording is running. Each hardware sweep step ends with Volt restarting, which would end it (a short automatic one is deleted). Stop or finish the recording in Volt, then run the sweep again.";
     private boolean chargeAtStart;
+    /**
+     * The background step's cutoffs while a charge recording runs: Volt rightly keeps working out of sight then (a recording
+     * is work), so "hidden work remained eligible" would blame the cutoff. One running at the start is refused above
+     * (CHARGE_RUNNING); this says so for one that started during the step (#552 r3).
+     */
+    static final String CHARGE_DURING_BACKGROUND="a charge recording started during this step. Volt keeps working out of sight while one runs, so the background cutoff can't be checked; stop or finish it in Volt, then run the step again.";
     /**
      * At the end of every mode, passed or failed: a charge recording that started during the step (an automatic one on a
      * charging scooter) ends when Volt restarts for the next step or closes after this one, so the output says so
@@ -331,7 +341,11 @@ public final class ParkedValidation extends ValidationInstrumentation {
         if(offered.get()){
             View[] result={null};runMain(()->result[0]=HubTestPages.shownTag(activity,KICKSTART_RESULT));
             HubTestPages.tapView(this,activity,result[0],"the kickstart result");arrive(activity,holder);
+            // The gates are asked again here: a model identified after the search (a saved scooter's first read) can move
+            // start_speed between its row and its Experimental entry, or stop offering it (#552 r2).
             eventually(8000,()->{
+                lab.set(!rule(activity,"rowOffered","start_speed")&&rule(activity,"labOffered","start_speed"));offered.set(rule(activity,"rowOffered","start_speed")||lab.get());
+                require(offered.get(),"start_speed stopped being offered on this scooter after its search result opened "+holder);
                 if(lab.get())HubTestPages.requireShown(activity,(View)((Map<?,?>)field(HubTestPages.part(activity,"ControlsScreen"),"labEntries")).get("start_speed"),"start_speed's Experimental entry");
                 else HubTestPages.shownControlRow(activity,"start_speed");
                 List<?> stack=(List<?>)call(field(activity,"nav"),"pages",new Class<?>[0]);
@@ -555,7 +569,7 @@ public final class ParkedValidation extends ValidationInstrumentation {
     private boolean foreground(){return Boolean.TRUE.equals(field(service,"foregroundStarted"));}
     private boolean hasConnectionNotification(){for(android.service.notification.StatusBarNotification notification:getTargetContext().getSystemService(NotificationManager.class).getActiveNotifications())if(notification.getId()==71)return true;return false;}
     private void assertHardOff(String phase)throws Exception{
-        runMain(()->{assertNoUserRecording();require(!service.isVisible()&&!service.workAllowed(),phase+": hidden work remained eligible");require(service.backgroundDeadlineMs()==0||service.backgroundDeadlineMs()<=SystemClock.elapsedRealtime(),phase+": deadline was extended");require(service.ble.state()==BleController.State.DISCONNECTED&&!service.ble.connected(),phase+": Bluetooth remained active");require(!foreground(),phase+": service retained foreground status");});
+        runMain(()->{assertNoUserRecording();require(!service.isChargeRecording(),phase+": "+CHARGE_DURING_BACKGROUND);require(!service.isVisible()&&!service.workAllowed(),phase+": hidden work remained eligible");require(service.backgroundDeadlineMs()==0||service.backgroundDeadlineMs()<=SystemClock.elapsedRealtime(),phase+": deadline was extended");require(service.ble.state()==BleController.State.DISCONNECTED&&!service.ble.connected(),phase+": Bluetooth remained active");require(!foreground(),phase+": service retained foreground status");});
         awaitReadOnly(()->!hasConnectionNotification(),1500,phase+": connection notification remained");
     }
     /**

@@ -63,6 +63,8 @@ def instrument(mode, theme, text, variant):
     return run('shell', 'am', 'instrument', '-w', '-e', 'theme', theme, '-e', 'text_scale', text,
                '-e', 'variant', variant, '-e', 'mode', mode, RUNNER, timeout=900, check=False)
 
+# The font scale goes back to what this run found (as run-backups.py does), not to a fixed default.
+found_font = run('shell', 'settings', 'get', 'system', 'font_scale').strip()
 results = []
 try:
     # 725x604 at 1x keeps the wide layout (rail, two columns); at 1.4x it is the phone layout (WideLayout: width over text scale).
@@ -117,7 +119,8 @@ try:
 finally:
     run('shell', 'am', 'broadcast', '-a', 'com.android.systemui.demo', '-e', 'command', 'exit', check=False)
     run('shell', 'wm', 'size', 'reset', check=False); run('shell', 'wm', 'density', 'reset', check=False)
-    run('shell', 'settings', 'put', 'system', 'font_scale', '1.0', check=False)
+    if found_font in ('', 'null'): run('shell', 'settings', 'delete', 'system', 'font_scale', check=False)
+    else: run('shell', 'settings', 'put', 'system', 'font_scale', found_font, check=False)
     if previous_policy in ('', 'null'):
         run('shell', 'settings', 'delete', 'global', 'hidden_api_policy', check=False)
     else:

@@ -57,8 +57,14 @@ public final class UpdateFetchTest {
                     Thread one = new Thread(() -> serve(client)); one.setDaemon(true);
                     // Started before anyone can see it: joining a thread that hasn't started returns at once.
                     one.start();
-                    synchronized (this) { acceptedEver++; handlers.add(one); notifyAll(); }
-                    handler = one; connections.incrementAndGet(); accepted.countDown();
+                    // Published under the same lock quiet() counts under, before it can wake: once quiet() (and reset()
+                    // after it) has seen this connection, its handler, count and latch went to that case's fields, never
+                    // to the next case's, which reset() puts in place only after quiet() returns.
+                    synchronized (this) {
+                        acceptedEver++; handlers.add(one);
+                        handler = one; connections.incrementAndGet(); accepted.countDown();
+                        notifyAll();
+                    }
                 } catch (IOException closed) { return; }
             }
         }
