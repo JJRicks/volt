@@ -137,6 +137,8 @@ final class MaintenanceScreen {
         MaintenanceStore.Settings s = load();
         long now = System.currentTimeMillis();
         String key = (s == null ? "" : MaintenanceStore.encode(s)) + units() + scope() + LocalDate.now(zone()) + (service() != null && service().simulating());
+        // The model too (2.0.7): a model Volt learns while the page is open brings its manual's rows and numbers.
+        String model = activeModel(); key += model.length() + model;
         if (key.equals(shown)) return;
         shown = key;
         body.removeAllViews();
@@ -276,6 +278,13 @@ final class MaintenanceScreen {
         add.setOnClickListener(v -> edit(null));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2); p.topMargin = ui.dp(wide ? 0 : 4); p.bottomMargin = ui.dp(4); add.setLayoutParams(p);
         return add;
+    }
+
+    /** The active scooter's model name, as the manual section reads it; empty when unknown. */
+    private String activeModel() {
+        ScooterService service = service(); ScooterProfiles.Profile p = service == null || service.profiles == null ? null : service.profiles.active();
+        String model = p == null ? null : ModelRegistry.modelName(service.modelDescriptor(p));
+        return model == null ? "" : model;
     }
 
     private View manual(MaintenanceStore.Settings s) {

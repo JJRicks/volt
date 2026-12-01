@@ -42,6 +42,7 @@ import com.jjricks.volt.ScooterService;
  * <li>A GT3 Max (torque, no pressure): one number, "3.0 ± 0.5 N·m", and five instruction lines.</li>
  * <li>An S65C (its manual not read again) and a UT5 MAX (the owner's printed pages not read yet): their manual rows are
  *     listed as before, with no number and no instruction line.</li>
+ * <li>A scooter of unknown model named an S40 while the page is open: the next refresh shows the S40's rows and numbers.</li>
  * </ol>
  * Synthesized profiles only, nothing connects. Arguments: theme (dark), text_scale (1), units (km). Screenshots go to the
  * app's external files (maintenance-specs-validation).
@@ -70,6 +71,7 @@ public final class MaintenanceSpecsValidation extends ValidationInstrumentation 
             gt3Max(ids[1]);
             nothingNew(ids[2], "s65c");
             nothingNew(ids[3], "ut5-max");
+            learnedWhileOpen(ids[4]);
             result.putString("result", "PASS");
         } catch (Throwable error) {
             result.putString("result", "FAIL"); result.putString("error", android.util.Log.getStackTraceString(error));
@@ -83,9 +85,9 @@ public final class MaintenanceSpecsValidation extends ValidationInstrumentation 
 
     private String units() { return arguments.getString("units", "km"); }
 
-    /** Four synthetic scooters, reminders on, none ever connected: S40, GT3 Max, S65C, UT5 MAX. */
+    /** Five synthetic scooters, reminders on, none ever connected: S40, GT3 Max, S65C, UT5 MAX, and one of unknown model. */
     private String[] seed() {
-        String[] models = {"S40", "GT3 Max", "S65C", "UT5 Max"};
+        String[] models = {"S40", "GT3 Max", "S65C", "UT5 Max", ""};
         String[] ids = new String[models.length];
         main(() -> {
             OnboardingScreen.markDone(getTargetContext());
@@ -144,6 +146,29 @@ public final class MaintenanceSpecsValidation extends ValidationInstrumentation 
         for (TextView t : texts(page())) if (t.isClickable() && "Add".contentEquals(t.getText())) add = t;
         require(add != null, label + ": its manual rows are still listed");
         screenshot(label + "-no-data", add);
+        stop();
+    }
+
+    /**
+     * A model Volt learns while the page is open (council round 1 on #661, F03): the page's next refresh brings the
+     * manual's rows and numbers, without leaving and coming back.
+     */
+    private void learnedWhileOpen(String id) throws Exception {
+        show(id);
+        require(tagged(page(), VALUE).isEmpty() && tagged(page(), HOW).isEmpty(), "unknown model: no manual lines yet");
+        main(() -> {
+            ScooterProfiles profiles = activity.service().profiles; ScooterProfiles.Profile p = profiles.active();
+            require(p != null && p.id.equals(id), "the unknown scooter is active");
+            p.ownerModel = "S40"; profiles.update(p);
+        });
+        main(() -> {
+            try { java.lang.reflect.Method refresh = maintenance().getClass().getDeclaredMethod("refresh"); refresh.setAccessible(true); refresh.invoke(maintenance()); }
+            catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
+        });
+        settle();
+        require(shownTexts(VALUE).equals(Arrays.asList(PRESSURE, TORQUE_48)), "the S40's numbers after it is named, on the open page: " + shownTexts(VALUE));
+        require(shownTexts(HOW).size() == 5, "and its five instruction lines");
+        screenshot("learned-s40", firstTagged(VALUE));
         stop();
     }
 
