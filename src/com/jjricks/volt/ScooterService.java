@@ -1833,14 +1833,15 @@ public final class ScooterService extends Service {
             if(facts.connected&&active!=null&&active.id.equals(facts.profile)){
                 int product=ModelRegistry.chargeReferenceProduct(modelDescriptor(active));
                 // A pause seen only here ends detection's charge too, so a charger swapped in the pause isn't taken for the
-                // old one (ChargerDetection forgets its choice when charging stops). So does the learned match's (#619 r3),
-                // and the charger tip's far-off run, which updateChargerDetection ends the same way on a fresh frame.
+                // old one (ChargerDetection forgets its choice when charging stops).
                 if(Boolean.FALSE.equals(facts.charging)){
                     chargerDetection.observe(active.id,product,false,null,null,null,0,now);
-                    learnedCharger.observe(active.id,false,null,null,null,0,now,null,null);
-                    chargerHint.observe(active.id,false,null,null,null,0,now,null,null);
                     // So does ChargeSlowdown's: a quick replug in a background pause starts a new charge, not the old status.
                     chargeSlowdown.observe(active.id,product,null,null,false,null,null,null,null,null,0);
+                    // And the learned match's (#619 r3), and the charger tip's far-off run, as updateChargerDetection ends
+                    // them on a fresh frame: the charger in effect must not carry over from before the pause.
+                    learnedCharger.observe(active.id,false,null,null,null,0,now,null,null);
+                    chargerHint.observe(active.id,false,null,null,null,0,now,null,null);
                 }
                 chargeEstimateHold.observe(active.id,product,facts.charging,holdCharger(),holdChosen(),null,null,now,now);
             }
