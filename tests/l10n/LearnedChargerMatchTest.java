@@ -39,6 +39,7 @@ public final class LearnedChargerMatchTest {
         chargerTipWhileRecording();
         chosenClearsBaseline();
         baselineLeavesForOwnersStock();
+        backgroundPauseForgetsMatch();
         chargerTipNeedsACharger();
         chargerTipFilesWhatItOffered();
         automaticEstimateUsesMatchedCurve();
@@ -735,19 +736,16 @@ public final class LearnedChargerMatchTest {
         ChargeSessionStore.Curve lc = low.snapshot().curves.get(ChargeSessionStore.key(ONE, STOCK));
         check(lc != null && lc.qualifiedSessions == 1 && Math.abs(lc.familyWatts(50) - 416) < 1, "Far below the owner's stock power: the baseline leaves too");
 
-        // Agreeing: a real stock baseline and the owner's stock recording, a little apart, share the curve.
-        for (double amps : new double[]{2, 2.6, 1.4}) {
+        // The band's edges, the owner's stock recording at 2 A: a baseline at 1.3 or 0.7 times its power shares the curve,
+        // at 1.4 or 0.6 times it leaves.
+        for (double[] c : new double[][]{{2, 2}, {2.6, 2}, {1.4, 2}, {2.8, 1}, {1.2, 1}}) {
             ChargeSessionStore s = automaticStore();
-            charge(s, STOCK, G, true, 2, 30, 80, wall);
-            charge(s, STOCK, null, false, amps, 30, 80, later);
-            ChargeSessionStore.Curve c = s.snapshot().curves.get(ChargeSessionStore.key(ONE, STOCK));
-            check(c != null && c.qualifiedSessions == 2, "Owner's stock at " + amps + " A against a 2 A baseline: both teach");
+            charge(s, STOCK, G, true, c[0], 30, 80, wall);
+            charge(s, STOCK, null, false, 2, 30, 80, later);
+            ChargeSessionStore.Curve curve = s.snapshot().curves.get(ChargeSessionStore.key(ONE, STOCK));
+            check(curve != null && curve.qualifiedSessions == (int) c[1], "A " + c[0] + " A baseline against the owner's 2 A: "
+                    + (c[1] == 2 ? "both teach" : "it leaves") + " (" + (curve == null ? "none" : curve.qualifiedSessions + " recordings") + ")");
         }
-        // Just outside the band (1.4 times): it leaves.
-        ChargeSessionStore edge = automaticStore();
-        charge(edge, STOCK, G, true, 2.8, 30, 80, wall);
-        charge(edge, STOCK, null, false, 2, 30, 80, later);
-        check(edge.snapshot().curves.get(ChargeSessionStore.key(ONE, STOCK)).qualifiedSessions == 1, "1.4 times the owner's power: the baseline leaves");
 
         // Labels the owner didn't give never move it: a detected stock label (the learned match) and a plain guess.
         for (ChargeSessionStore.LabelSource other : new ChargeSessionStore.LabelSource[]{ChargeSessionStore.LabelSource.DETECTED, G}) {
@@ -766,23 +764,68 @@ public final class LearnedChargerMatchTest {
         ChargeSessionStore.Snapshot fs = fast.snapshot();
         check(fs.curves.get(ChargeSessionStore.key(ONE, STOCK)).qualifiedSessions == 1 && fs.curves.get(ChargeSessionStore.key(ONE, FAST)).qualifiedSessions == 1,
                 "A high-speed recording leaves the stock baseline alone");
-        // Too little overlap to judge: the owner's stock recording covers only two of the baseline's levels below 90%.
+        // Too little overlap to judge: the owner's stock recording shares only two of the baseline's levels (78-79%; a
+        // recording times each level from its first step up, so one from 77% starts at 78%).
         ChargeSessionStore near = automaticStore();
         charge(near, STOCK, G, true, 8, 30, 80, wall);
-        charge(near, STOCK, null, false, 2, 78, 100, later);
+        charge(near, STOCK, null, false, 2, 77, 100, later);
         ChargeSessionStore.Curve nc = near.snapshot().curves.get(ChargeSessionStore.key(ONE, STOCK));
         check(nc != null && nc.qualifiedSessions == 2, "Two shared levels: nothing says the baseline is wrong, it stays");
         // Overlap only from 90% up, where the chargers' tapers meet: not compared either.
         ChargeSessionStore top = automaticStore();
         charge(top, STOCK, G, true, 8, 60, 100, wall);
-        charge(top, STOCK, null, false, 2, 88, 100, later);
+        charge(top, STOCK, null, false, 2, 87, 100, later);
         ChargeSessionStore.Curve tc = top.snapshot().curves.get(ChargeSessionStore.key(ONE, STOCK));
-        check(tc != null && tc.qualifiedSessions == 2, "Shared levels from 88% (two below 90%): it stays");
+        check(tc != null && tc.qualifiedSessions == 2, "Eleven shared levels, two of them below 90%: it stays");
         // Three shared levels below 90%: enough to judge, and it leaves.
         ChargeSessionStore three = automaticStore();
         charge(three, STOCK, G, true, 8, 30, 80, wall);
-        charge(three, STOCK, null, false, 2, 77, 100, later);
+        charge(three, STOCK, null, false, 2, 76, 100, later);
         check(three.snapshot().curves.get(ChargeSessionStore.key(ONE, STOCK)).qualifiedSessions == 1, "Three shared levels: the baseline leaves");
+    }
+
+    /**
+     * #619 r3: a charging stop seen only in the reports (Volt in the background between 15 s status reads) ends the
+     * learned match's charge, as it ends ChargerDetection's, so a charger swapped in that pause isn't taken for the old
+     * one. Before, the match kept Standard, and the fast charger's first soft-start frame made the plug-in hold ready.
+     */
+    static void backgroundPauseForgetsMatch() throws Exception {
+        ChargeSessionStore.Curve stock = curve(curves(stock(2)), STOCK);
+        double soft = 49.1 * 1.28;
+        // Kept (main): the soft start's first frame still answers Standard.
+        LearnedChargerMatch kept = new LearnedChargerMatch();
+        long[] t = {1000};
+        check(feed(kept, ONE, 40, 104, t, 3, stock, null) == STOCK, "Fixture: Standard matched");
+        t[0] += 15000;
+        check(kept.observe(ONE, true, 41d, 49.1, -1.28, t[0], t[0], stock, null) == STOCK, "Without the pause: the old charger stands in");
+        // Ended: the report path's stop (ScooterService.updateChargeLive) clears it, and the soft start names nothing.
+        LearnedChargerMatch ended = new LearnedChargerMatch();
+        long[] u = {1000};
+        feed(ended, ONE, 40, 104, u, 3, stock, null);
+        u[0] += 5000;
+        check(ended.observe(ONE, false, null, null, null, 0, u[0], null, null) == null && ended.selected(ONE, u[0]) == null, "The stop forgets it");
+        u[0] += 10000;
+        check(ended.observe(ONE, true, 41d, 49.1, -1.28, u[0], u[0], stock, null) == null, "The resumed soft start (" + Math.round(soft) + " W) names nothing");
+        check(feed(ended, ONE, 41, 104, u, 3, stock, null) == STOCK, "A charge that matches settles again as usual");
+        // The service wires it: the report path's pause ends the learned match and the hint's run beside detection's, and
+        // the plug-in hold takes its charger through ChargeEstimateHold.inEffect.
+        String service = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("src/com/jjricks/volt/ScooterService.java")),
+                java.nio.charset.StandardCharsets.UTF_8).replace(" ", "");
+        int pause = service.indexOf("if(Boolean.FALSE.equals(facts.charging)){");
+        int end = pause < 0 ? -1 : service.indexOf("}", pause);
+        String block = end < 0 ? "" : service.substring(pause, end);
+        check(block.contains("chargerDetection.observe(active.id,product,false,") && block.contains("learnedCharger.observe(active.id,false,")
+                && block.contains("chargerHint.observe(active.id,false,"), "The report path's pause ends detection's, the learned match's and the hint's charge");
+        int feeds = 0;
+        for (int at = service.indexOf("chargeEstimateHold.observe("); at >= 0; at = service.indexOf("chargeEstimateHold.observe(", at + 1)) {
+            feeds++;
+            String call = service.substring(at, service.indexOf(";", at));
+            check(call.contains(",holdCharger(),") && call.contains("holdChosen(),") && !call.contains("effectiveChargeCharger()"),
+                    "A feed of the hold takes the hold's charger: " + call);
+        }
+        check(feeds == 2, "Both of the hold's feeds checked: " + feeds);
+        check(service.contains("ChargeEstimateHold.inEffect(effectiveChargeCharger(),recordingBasisSource(),labelDetectedCharger())"),
+                "The hold's charger: a detected recording label stands only while detection names a charger");
     }
 
     /** #577 F01: the tip is offered only for a charger Volt can name; a run that names none (null) never shows it. */
