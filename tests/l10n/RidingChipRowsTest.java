@@ -25,10 +25,14 @@ public final class RidingChipRowsTest {
         compactBeforeHiding();
         twoRanges();
         waitingMode();
+        wordsBeforeDash();
+        hiddenRangeFreesName();
+        narrowed();
         System.out.println("RidingChipRowsTest: " + checks + " checks passed (one row, a spill to a second row, a row each, "
                 + "a chip too wide, the most rows, names shortening before a spill, one name style for every row, the earlier chip kept, a GPS chip in its compact form, "
                 + "the last row stops at the first chip that misses, the earlier chip over more chips, GPS compact before a later chip hides, "
-                + "two range chips, a drive-mode chip waiting for its mode)");
+                + "two range chips, a drive-mode chip waiting for its mode, a GPS state's words at a tighter rung before its dash, "
+                + "a hidden range chip frees the name the one before it kept, a chip wider than its row narrowed)");
     }
 
     /** Widths that don't change with the rung or name step. */
@@ -189,5 +193,72 @@ public final class RidingChipRowsTest {
         int[] left = second.lefts(new int[]{300, 200, 90}, new boolean[]{true, false, true}, gap);
         check(left[2] == 0 && second.row[2] == 1 && second.height(rowHeight, gap) == 2 * rowHeight + gap,
                 "without its mode, the chip after it starts row 2 and both rows stay");
+    }
+
+    private static void wordsBeforeDash() {
+        // The council on #496: one row of ~340 dp, GPS accuracy ("Not recording") and the Clock. At the full-name rung
+        // "GPS accuracy Not recording" and the Clock don't fit (270 + 8 + 80); in its compact form ("GPS accuracy —", 150)
+        // they do. At the short-name rung "GPS Not recording" (200) fits beside the Clock in full. The words win: the
+        // short rung, nothing compact. Before, the wider rung's compact split won the tie, and the state showed its dash.
+        RidingChipFit.Widths full = (chip, rung, step) -> chip == 0 ? (rung < RidingChipFit.SHORT_NAMES ? 270 : 200) : 80;
+        RidingChipFit.Widths dash = (chip, rung, step) -> chip == 0 ? (rung < RidingChipFit.SHORT_NAMES ? 150 : 90) : 80;
+        boolean[] canStep = {true, false};
+        RidingChipRows r = RidingChipRows.split(new String[2][], new String[2], full, dash, canStep, 8, 340, 1);
+        check(r.row[0] == 0 && r.row[1] == 0, "GPS and the Clock both show");
+        check(!r.compact[0] && r.rung == RidingChipFit.SHORT_NAMES, "GPS keeps its words at the short-name rung, not its dash at the full one (rung "
+                + r.rung + ", compact " + r.compact[0] + ")");
+        // Where no rung fits it in full, its dash still comes before the Clock hides (compactBeforeHiding).
+        RidingChipFit.Widths wide = (chip, rung, step) -> chip == 0 ? 300 : 80;
+        RidingChipRows d = RidingChipRows.split(new String[2][], new String[2], wide, dash, canStep, 8, 340, 1);
+        check(d.row[1] == 0 && d.compact[0] && d.rung == RidingChipFit.FULL, "no rung fits the words: the dash, at the widest rung");
+        // Two rows with room for the words: they spill rather than take the dash (nothing would hide).
+        RidingChipRows two = RidingChipRows.split(new String[2][], new String[2], wide, dash, canStep, 8, 340, 2);
+        check(two.row[0] == 0 && two.row[1] == 1 && !two.compact[0], "with a second row, GPS keeps its words and the Clock moves down");
+    }
+
+    private static void hiddenRangeFreesName() {
+        // The council on #496, a ~245 dp row: Scooter's range, Clock, Volt's range. While both ranges are in, each keeps its
+        // full name (they share "Range" and the route), so Scooter's range was packed at its full name, the Clock missed
+        // the row and hid, and then Volt's range hid too, freeing the name too late. Packed again chip by chip, Scooter's
+        // range takes "Range" beside the Clock, and only Volt's range, the last, hides.
+        String route = RidingChipFit.iconMark("route");
+        String[][] marks = {{"Scooter's range", "Range", route}, null, {"Volt's range", "Range", route}};
+        String[] contents = {"range_scooter", "clock", "range_volt"};
+        RidingChipFit.Widths w = (chip, rung, step) -> chip == 1 ? 70 : step == RidingChipFit.NAME_FULL ? 200 : step == RidingChipFit.NAME_SHORT ? 120 : 70;
+        RidingChipRows r = RidingChipRows.split(marks, contents, w, w, new boolean[3], GAP, 245, 1);
+        check(r.row[0] == 0 && r.row[1] == 0 && r.row[2] == -1, "Scooter's range and the Clock show, Volt's range hides: " + java.util.Arrays.toString(r.row));
+        check(r.rung == RidingChipFit.SHORT_NAMES && r.step[0] == RidingChipFit.NAME_SHORT, "at the short-name rung, \"Range\" (rung " + r.rung + ", step " + r.step[0] + ")");
+        // Without the third chip, the same two at the same rung: the hidden chip changes nothing.
+        RidingChipRows two = RidingChipRows.split(new String[][]{marks[0], null}, new String[]{"range_scooter", "clock"}, w, w, new boolean[2], GAP, 245, 1);
+        check(two.row[0] == 0 && two.row[1] == 0 && two.rung == RidingChipFit.SHORT_NAMES, "the two alone: the same rung and rows");
+    }
+
+    private static void narrowed() {
+        // The council on #500: Focus in a ~220 dp split screen, a GPS chip widened by a ±1000 ft fix past its row. Clamped to
+        // the row at the shared rung, its value was cut at the pill's edge; it now takes the first tighter rung that fits.
+        String[][] marks = {{"GPS accuracy", "GPS", RidingChipFit.iconMark("gps")}};
+        String[] contents = {"gps_accuracy"};
+        boolean[] shown = {true};
+        RidingChipRows.Widths w = (rung, step, compact) -> step == RidingChipFit.NAME_FULL ? 260 : step == RidingChipFit.NAME_SHORT ? 230
+                : rung < RidingChipFit.TIGHT ? 205 : 190;
+        int[] form = RidingChipRows.narrowed(marks, contents, shown, 0, RidingChipFit.FULL, RidingChipFit.NAME_FULL, false, true, w, 200);
+        check(form[0] == RidingChipFit.TIGHT && form[1] == RidingChipFit.NAME_ICON && form[2] == 0, "the tightest rung, icon and tight padding, fits 200: "
+                + java.util.Arrays.toString(form));
+        check(w.at(form[0], form[1], form[2] == 1) <= 200, "and fits");
+        // A chip that fits keeps its form.
+        int[] same = RidingChipRows.narrowed(marks, contents, shown, 0, RidingChipFit.SHORT_NAMES, RidingChipFit.NAME_SHORT, false, true, w, 240);
+        check(same[0] == RidingChipFit.SHORT_NAMES && same[1] == RidingChipFit.NAME_SHORT && same[2] == 0, "a chip that fits keeps its rung");
+        // No rung fits in full: its compact form, from the shared rung on.
+        RidingChipRows.Widths dash = (rung, step, compact) -> compact ? 150 : 260;
+        int[] small = RidingChipRows.narrowed(marks, contents, shown, 0, RidingChipFit.FULL, RidingChipFit.NAME_FULL, false, true, dash, 200);
+        check(small[2] == 1 && small[0] == RidingChipFit.FULL, "no rung fits in full: the compact form at the shared rung " + java.util.Arrays.toString(small));
+        // A chip without a compact form that fits nowhere ends at the tightest rung (and is clamped to the row).
+        int[] none = RidingChipRows.narrowed(marks, contents, shown, 0, RidingChipFit.FULL, RidingChipFit.NAME_FULL, false, false, dash, 200);
+        check(none[0] == RidingChipFit.TIGHT && none[2] == 0, "nothing fits: the tightest rung, in full " + java.util.Arrays.toString(none));
+        // Its name among the chips shown: a second chip holding the route icon keeps this one's name longer.
+        String[][] two = {marks[0], {"Volt's range", "Range", RidingChipFit.iconMark("gps")}};
+        int[] named = RidingChipRows.narrowed(two, new String[]{"gps_accuracy", "range_volt"}, new boolean[]{true, true}, 0, RidingChipFit.FULL,
+                RidingChipFit.NAME_FULL, false, true, w, 200);
+        check(named[1] == RidingChipFit.NAME_SHORT, "an icon another chip shows isn't taken: " + java.util.Arrays.toString(named));
     }
 }

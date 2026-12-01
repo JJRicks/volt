@@ -135,6 +135,7 @@ tests/l10n/RidesTileIconTest.java	proof	references the catalog (T, M, Msg or Eng
 tests/l10n/RidingAlertTest.java	proof	asserts what the battery alert banner says
 tests/l10n/RidingBrightnessTest.java	feature	riding brightness curve, choice and rotation, and a scan for brightness writes; no shown text
 tests/l10n/RidingChipEmptyTest.java	proof	references the catalog (T, M, Msg or EnglishText), so it asserts catalog English or how code calls it
+tests/l10n/RidingChipHoldTest.java	feature	Trace's column keeps a widened chip's width, from synthesized widths; no text
 tests/l10n/RidingChipPlaceTest.java	feature	where Focus's chips go, from widths; no text
 tests/l10n/RidingChipRowsTest.java	feature	Focus's chip rows from widest widths; its labels are width inputs, not asserted text
 tests/l10n/RidingChipSlotsTest.java	proof	references the catalog (T, M, Msg or EnglishText), so it asserts catalog English or how code calls it

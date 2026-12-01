@@ -1,0 +1,210 @@
+package com.jjricks.volt;
+
+import com.jjricks.volt.tests.ValidationInstrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.function.BooleanSupplier;
+
+/**
+ * Riding mode's chips with a value kept past their widest (2.0.7, councils on #500): the voltage chip held at 12,345.6 V,
+ * past its widest sample, so it widens once.
+ *
+ * <ul>
+ *   <li>-e part focus: Focus's rows (voltage, then the clock) measured at every width from roomy to tiny. Every chip shown
+ *       draws its value and name whole inside its pill: a widened chip wider than its row takes a tighter rung (or its
+ *       compact form) instead of being clamped to the row and cut at its edge (RidingChipRows.narrowed). The sweep must
+ *       reach such a width.</li>
+ *   <li>-e part trace: Trace's column (voltage, then the odometer) at every width from roomy to narrow. Where the odometer
+ *       follows its value (its widest is too wide for the column), its value grows from 9.9 to 99,999.9 at the same
+ *       width: the widened voltage pill never gets narrower when that moves the column to a tighter rung
+ *       (RidingChipFit.Hold). The sweep must reach such a width.</li>
+ * </ul>
+ *
+ * Simulator only, on a disposable app; takes a screenshot of each riding mode at the window's size.
+ */
+public final class RidingChipFitValidation extends ValidationInstrumentation {
+    private MainActivity activity;
+    private String profileId, part;
+    private File evidence;
+    private final ArrayList<String> notes = new ArrayList<>();
+    private int assertions;
+
+    private static final String FOCUS = "{\"v\":1,\"frame\":\"focus\",\"frames\":{\"focus\":{\"spots\":{\"chip_1\":\"voltage\",\"chip_2\":\"clock\"}}}}";
+    private static final String TRACE = "{\"v\":1,\"frame\":\"trace\",\"frames\":{\"trace\":{\"spots\":{\"chip_1\":\"voltage\",\"chip_2\":\"odometer\"}}}}";
+
+    @Override public void onCreate(Bundle args) { part = args == null ? "focus" : args.getString("part", "focus"); start(); }
+
+    @Override public void onStart() {
+        Bundle result = new Bundle();
+        try {
+            String hw = Build.HARDWARE.toLowerCase(Locale.ROOT);
+            require(hw.contains("ranchu") || hw.contains("goldfish"), "emulator only");
+            require("focus".equals(part) || "trace".equals(part), "Unknown -e part " + part + " (focus or trace)");
+            // A disposable app only: this run seeds a profile and settings it doesn't put back.
+            for (String store : new String[]{"app_settings", "profiles", "scooter"})
+                require(getTargetContext().getSharedPreferences(store, Context.MODE_PRIVATE).getAll().isEmpty(), "Refusing existing " + store + " preferences; clear the disposable app first");
+            require(getTargetContext().databaseList().length == 0, "Refusing existing databases");
+            String[] files = getTargetContext().getFilesDir().list();
+            require(files == null || files.length == 0, "Refusing existing files");
+            evidence = new File(getTargetContext().getExternalFilesDir(null), "riding-chip-fit");
+            require(evidence.isDirectory() || evidence.mkdirs(), "evidence folder");
+            require(prefs().edit().putBoolean("auto_connect", false).putBoolean("background_connection", false).putBoolean("developer_options", true)
+                    .putString("units", "mi").commit(), "settings");
+            main(() -> {
+                OnboardingScreen.markDone(getTargetContext());
+                ScooterProfiles profiles = new ScooterProfiles(getTargetContext());
+                ScooterProfiles.Profile p = profiles.create("Synthetic chip scooter", "0F1E2D3C4B5A", 0);
+                p.mac = "C0:FF:EE:00:00:09"; p.lastConnected = System.currentTimeMillis() - 60000; profiles.update(p);
+                profileId = p.id;
+            });
+            require(prefs().edit().putString("riding_layout_v1_" + profileId, "focus".equals(part) ? FOCUS : TRACE).commit(), "layout");
+            activity = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            await(() -> activity.service() != null && activity.getWindow().getDecorView().getWidth() > 0, "launch"); settle();
+            main(() -> require(activity.service().setSimulation(true), "simulation")); settle();
+            await(() -> activity.service().ble.ready(), "simulation ready");
+            // 12,345.6 V: wider than every voltage sample, so the chip keeps it and widens once.
+            main(() -> ((ScooterSimulation) field(activity.service().ble, "simulation")).hold("voltage_v", "12345.6 V", 12345.6));
+            main(() -> activity.openRiding()); settle();
+            await(() -> "RidingScreen".equals(field(activity, "screen").getClass().getSimpleName()), "riding did not open");
+            await(() -> { Object[] t = new Object[1]; main(() -> { activity.service().ble.tickSimulation(); activity.redraw(); t[0] = text(chip("voltage")); }); return String.valueOf(t[0]).replace(",", "").startsWith("12345.6"); },
+                    "the voltage chip shows the held 12,345.6 V");
+            settle(); SystemClock.sleep(600); settle();
+            shot(part);
+            if ("focus".equals(part)) main(this::focus);
+            else main(this::trace);
+            main(() -> ((View) chip("voltage").getParent()).requestLayout());
+            settle();
+            result.putString("result", "PASS");
+        } catch (Throwable error) {
+            result.putString("result", "FAIL"); result.putString("error", android.util.Log.getStackTraceString(error));
+            try { shot(part + "-failure"); } catch (Throwable ignored) { }
+        } finally {
+            if (activity != null) try { main(() -> { invoke(activity, "closeRiding"); activity.service().setSimulation(false); activity.finish(); ScooterService.setUiVisible(false); getTargetContext().stopService(new Intent(getTargetContext(), ScooterService.class)); }); } catch (Throwable ignored) { }
+            result.putInt("assertions", assertions);
+            result.putStringArrayList("notes", notes);
+            finish("PASS".equals(result.getString("result")) ? 0 : 1, result);
+        }
+    }
+
+    /** Focus: every chip shown is whole inside its pill at every width; a widened chip wider than its row is narrowed. */
+    private void focus() {
+        View voltage = chip("voltage");
+        ViewGroup rows = (ViewGroup) voltage.getParent();
+        require("ChipRows".equals(rows.getClass().getSimpleName()), "Focus's chips are in its rows, not " + rows.getClass().getSimpleName());
+        float density = activity.getResources().getDisplayMetrics().density;
+        int tall = View.MeasureSpec.makeMeasureSpec(Math.round(400 * density), View.MeasureSpec.AT_MOST);
+        int narrowed = 0, widths = 0;
+        for (int width = Math.round(420 * density); width >= Math.round(60 * density); width--) {
+            rows.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), tall);
+            rows.layout(0, 0, rows.getMeasuredWidth(), rows.getMeasuredHeight());
+            RidingChipRows split = (RidingChipRows) field(rows, "split");
+            for (int i = 0; i < rows.getChildCount(); i++) {
+                View chip = rows.getChildAt(i);
+                if (chip.getVisibility() != View.VISIBLE) continue;
+                requireWhole(chip, "Focus at " + width + " px");
+                require(chip.getMeasuredWidth() <= width, "Focus at " + width + " px: a chip of " + chip.getMeasuredWidth() + " px is wider than its row");
+                if (chip == voltage && (Integer) field(chip, "rung") > split.rung) narrowed++;
+            }
+            widths++;
+        }
+        require(narrowed > 0, "the sweep never reached a width where the widened voltage chip is wider than its row (" + widths + " widths)");
+        note("Focus: " + widths + " widths, every chip shown whole; the widened voltage chip took a tighter rung than its rows' at " + narrowed);
+    }
+
+    /** Trace: where the odometer follows its value, its growing value never narrows the widened voltage pill. */
+    private void trace() {
+        View voltage = chip("voltage"), odometer = chip("odometer");
+        ViewGroup column = (ViewGroup) voltage.getParent();
+        require("ChipColumn".equals(column.getClass().getSimpleName()) && odometer.getParent() == column, "Trace's chips are in its column");
+        float density = activity.getResources().getDisplayMetrics().density;
+        int free = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+        String was = (String) field(odometer, "full");
+        int tightened = 0, followed = 0, widths = 0;
+        try {
+            for (int width = Math.round(520 * density); width >= Math.round(160 * density); width--) {
+                int spec = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.AT_MOST);
+                setField(odometer, "full", "9.9 mi");
+                column.measure(spec, free);
+                boolean shortShown = voltage.getVisibility() == View.VISIBLE;
+                int before = voltage.getMeasuredWidth(), rungBefore = (Integer) field(voltage, "rung");
+                boolean follows = (Boolean) field(odometer, "followsValue") && !(Boolean) field(voltage, "followsValue");
+                setField(odometer, "full", "99,999.9 mi");
+                column.measure(spec, free);
+                int after = voltage.getMeasuredWidth(), rungAfter = (Integer) field(voltage, "rung");
+                widths++;
+                if (!follows || !shortShown || voltage.getVisibility() != View.VISIBLE) continue;
+                followed++;
+                if (rungAfter > rungBefore) tightened++;
+                require(after >= before, "Trace at " + width + " px: the odometer's value growing moved the column from rung " + rungBefore + " to "
+                        + rungAfter + " and narrowed the widened voltage pill from " + before + " to " + after + " px");
+                requireWhole(voltage, "Trace at " + width + " px");
+            }
+        } finally {
+            setField(odometer, "full", was);
+        }
+        require(tightened > 0, "the sweep never reached a width where the odometer's value moves the column to a tighter rung ("
+                + followed + " widths with the odometer following its value, of " + widths + ")");
+        note("Trace: " + widths + " widths; the odometer followed its value at " + followed + ", moved the column tighter at " + tightened
+                + ", and the widened voltage pill kept its width at each");
+    }
+
+    /** A chip's value and name (where shown) whole: measured at least as wide as their text. */
+    private void requireWhole(View chip, String where) {
+        for (String part : new String[]{"text", "name"}) {
+            TextView view = (TextView) field(chip, part);
+            if (view.getVisibility() != View.VISIBLE) continue;
+            float needed = view.getPaint().measureText(view.getText().toString());
+            require(view.getMeasuredWidth() >= Math.floor(needed), where + ": '" + view.getText() + "' measured " + view.getMeasuredWidth() + " px for " + needed);
+        }
+    }
+
+    private View chip(String content) {
+        for (Object c : (List<?>) field(field(activity, "screen"), "chips"))
+            if (content.equals(field(c, "content"))) return (View) c;
+        throw new AssertionError("no " + content + " chip");
+    }
+
+    private static String text(View chip) { return ((TextView) field(chip, "text")).getText().toString(); }
+
+    private void shot(String name) throws Exception {
+        waitForIdleSync();
+        Bitmap bitmap = getUiAutomation().takeScreenshot();
+        require(bitmap != null, "screenshot");
+        try (FileOutputStream out = new FileOutputStream(new File(evidence, name + ".png"))) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); }
+    }
+
+    private void note(String text) { notes.add(text); android.util.Log.i("RidingChipFit", text); }
+    private void require(boolean ok, String message) { assertions++; if (!ok) throw new AssertionError(message); }
+    private SharedPreferences prefs() { return getTargetContext().getSharedPreferences("app_settings", Context.MODE_PRIVATE); }
+    private void settle() { waitForIdleSync(); SystemClock.sleep(300); waitForIdleSync(); }
+    /** Runs on the main thread and fails this run, rather than crashing the process, on anything thrown. */
+    private void main(Runnable task) {
+        Throwable[] thrown = new Throwable[1];
+        runOnMainSync(() -> { try { task.run(); } catch (Throwable t) { thrown[0] = t; } });
+        if (thrown[0] != null) throw new AssertionError(thrown[0].toString(), thrown[0]);
+    }
+    private void await(BooleanSupplier c, String m) { long end = SystemClock.uptimeMillis() + 10000; while (!c.getAsBoolean() && SystemClock.uptimeMillis() < end) SystemClock.sleep(40); require(c.getAsBoolean(), m); }
+    private static Field find(Object target, String name) {
+        Class<?> t = target.getClass();
+        while (t != null) { try { Field f = t.getDeclaredField(name); f.setAccessible(true); return f; } catch (NoSuchFieldException e) { t = t.getSuperclass(); } }
+        throw new IllegalStateException(name);
+    }
+    private static Object field(Object target, String name) { try { return find(target, name).get(target); } catch (IllegalAccessException e) { throw new IllegalStateException(e); } }
+    private static void setField(Object target, String name, Object value) { try { find(target, name).set(target, value); } catch (IllegalAccessException e) { throw new IllegalStateException(e); } }
+    private static void invoke(Object target, String name) { try { Method m = target.getClass().getDeclaredMethod(name); m.setAccessible(true); m.invoke(target); } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); } }
+}

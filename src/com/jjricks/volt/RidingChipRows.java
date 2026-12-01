@@ -111,12 +111,22 @@ final class RidingChipRows {
     /**
      * The one that keeps the earlier chip in slot order (so a tighter rung that lets an earlier chip show beats a wider
      * one that shows a later chip in its place, even more of them: the chip that hides is the last); then, with the same
-     * chips, fewer rows. A tie keeps the wider rung, tried first.
+     * chips, fewer of them in their compact form (a GPS state keeps its words at a tighter rung before it gives way to its
+     * dash at a wider one: "GPS Not recording" over "GPS accuracy —", the council on #496); then fewer rows. A tie keeps
+     * the wider rung, tried first.
      */
     private static boolean better(RidingChipRows a, RidingChipRows b) {
         for (int i = 0; i < a.row.length; i++)
             if ((a.row[i] >= 0) != (b.row[i] >= 0)) return a.row[i] >= 0;
+        int ca = compacts(a), cb = compacts(b);
+        if (ca != cb) return ca < cb;
         return a.rows < b.rows;
+    }
+
+    private static int compacts(RidingChipRows r) {
+        int n = 0;
+        for (boolean c : r.compact) if (c) n++;
+        return n;
     }
 
     private static int shown(RidingChipRows r) {
@@ -156,20 +166,49 @@ final class RidingChipRows {
             if (!alone(marks, contents, full, compact, canStep, room, rung, everyCompact, set, small)) set[i] = false;
         }
         alone(marks, contents, full, compact, canStep, room, rung, everyCompact, set, small);
-        int[] steps = RidingChipFit.steps(marks, contents, set, rung);
-        // In slot order, a chip that doesn't fit beside the ones before it starts the next row; past the last row, it and
-        // every chip after it are hidden.
+        // In slot order, each chip joins the rows when they still hold every chip in so far, the names worked out among
+        // those chips: a chip that misses the last row is hidden, with every chip after it. Packed again for each chip, so a
+        // name an earlier chip had to keep only for a later chip that then hides is freed before the next chip tries: a
+        // hidden Volt's range no longer keeps Scooter's range at its full name and pushes the Clock between them out of
+        // the row (the council on #496).
+        boolean[] in = new boolean[of];
         int[] row = new int[of];
         java.util.Arrays.fill(row, -1);
         int rows = 0;
-        long used = 0;
-        boolean past = false;
         for (int i = 0; i < of; i++) {
             if (!set[i]) continue;
-            if (past) { set[i] = false; continue; }
+            in[i] = true;
+            int[] tried = new int[of];
+            int count = pack(marks, contents, full, compact, small, in, gap, room, most, rung, tried);
+            if (count < 0) {
+                in[i] = false;
+                break;
+            }
+            row = tried;
+            rows = count;
+        }
+        // The chips past the last row hold no marks; the rest keep their places (a freed mark only narrows a chip).
+        int[] step = RidingChipFit.steps(marks, contents, in, rung);
+        for (int i = 0; i < of; i++) if (!in[i]) small[i] = false;
+        return new RidingChipRows(row, rung, step, small, rows);
+    }
+
+    /**
+     * The chips in set in rows, in slot order, their names worked out among them: a chip that doesn't fit beside the ones
+     * before it starts the next row. Writes each chip's row into row (-1 outside set) and returns how many rows, or -1
+     * when they need more than most.
+     */
+    private static int pack(String[][] marks, String[] contents, RidingChipFit.Widths full, RidingChipFit.Widths compact,
+                            boolean[] small, boolean[] set, int gap, int room, int most, int rung, int[] row) {
+        int[] steps = RidingChipFit.steps(marks, contents, set, rung);
+        java.util.Arrays.fill(row, -1);
+        int rows = 0;
+        long used = 0;
+        for (int i = 0; i < set.length; i++) {
+            if (!set[i]) continue;
             int width = small[i] ? compact.at(i, rung, steps[i]) : full.at(i, rung, steps[i]);
             if (rows == 0 || used + gap + width > room) {
-                if (rows == most) { past = true; set[i] = false; continue; }
+                if (rows == most) return -1;
                 rows++;
                 used = width;
             } else {
@@ -177,10 +216,36 @@ final class RidingChipRows {
             }
             row[i] = rows - 1;
         }
-        // The chips past the last row hold no marks; the rest keep their places (a freed mark only narrows a chip).
-        int[] step = RidingChipFit.steps(marks, contents, set, rung);
-        for (int i = 0; i < of; i++) if (!set[i]) small[i] = false;
-        return new RidingChipRows(row, rung, step, small, rows);
+        return rows;
+    }
+
+    /**
+     * A chip's form once it draws wider than its row (Focus, a very narrow window, a value kept past its widest: a ±1000 ft
+     * fix in a 220 dp split screen): the first of the shared rung and every tighter one, in full and then (for a chip with
+     * one) in its compact form, that fits room, with the name step it takes there among the chips shown. Without one that
+     * fits, the tightest. Returns {rung, step, compact (1 or 0)}; a chip that fits as it is keeps its form. It used to be
+     * clamped to the row at the shared rung, and its value, which never ends in an ellipsis, was cut at the pill's edge
+     * (the council on #500).
+     *
+     * @param widths a chip's width at a rung, name step and form (compact true)
+     */
+    static int[] narrowed(String[][] marks, String[] contents, boolean[] shown, int chip, int rung, int step, boolean compactNow,
+                          boolean canStep, Widths widths, int room) {
+        if (widths.at(rung, step, compactNow) <= room) return new int[] {rung, step, compactNow ? 1 : 0};
+        int[] last = {rung, step, compactNow ? 1 : 0};
+        for (int form = compactNow ? 1 : 0; form <= (canStep ? 1 : 0); form++) {
+            for (int r = rung; r < RidingChipFit.RUNGS; r++) {
+                int s = RidingChipFit.nameStep(marks, contents, shown, chip, r);
+                last = new int[] {r, s, form};
+                if (widths.at(r, s, form == 1) <= room) return last;
+            }
+        }
+        return last;
+    }
+
+    /** One chip's width at a rung, name step and form. */
+    interface Widths {
+        int at(int rung, int step, boolean compact);
     }
 
     /**

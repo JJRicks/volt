@@ -1,0 +1,5 @@
+# Trace's column: a widened chip keeps the width it widened at when a follower tightens the column (the council on #500).
+# tests/run.sh compiles every path listed in tests/l10n/*.sources and runs each tests/l10n/**Test.java from the
+# repository root.
+src/com/jjricks/volt/RidingChipFit.java
+tests/l10n/RidingChipHoldTest.java
