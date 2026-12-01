@@ -553,6 +553,17 @@ public final class ScooterService extends Service {
         if(chargeCharger()!=null)return ChargerBasis.MANUAL;
         return detectedCharger()!=null?ChargerBasis.DETECTED:ChargerBasis.UNKNOWN;
     }
+    /** The running recording's label source while its label is the charger in effect (chargerBasis RECORDING), else null. */
+    private ChargeSessionStore.LabelSource recordingBasisSource(){return chargerBasis()==ChargerBasis.RECORDING?chargeStore.labelSource():null;}
+    /**
+     * The charger in effect for the plug-in hold (ChargeEstimateHold.inEffect, #619 r3): a running recording's DETECTED
+     * label stands only while detection names a charger, so after a background pause a swapped-in fast charger's soft
+     * start isn't taken for the old one's bulk.
+     */
+    private ChargeSessionStore.Charger holdCharger(){
+        return ChargeEstimateHold.inEffect(effectiveChargeCharger(),recordingBasisSource(),labelDetectedCharger());
+    }
+    private boolean holdChosen(){return ChargeEstimateHold.chosen(chargerChosen(),recordingBasisSource());}
     /** The charger in effect is an explicit choice (the setting, or a running recording's label), not detection's. */
     private boolean chargerChosen(){ChargerBasis basis=chargerBasis();return basis==ChargerBasis.MANUAL||basis==ChargerBasis.RECORDING;}
     public ChargeSessionStore.Charger effectiveChargeCharger(){
@@ -1828,8 +1839,12 @@ public final class ScooterService extends Service {
                     chargerDetection.observe(active.id,product,false,null,null,null,0,now);
                     // So does ChargeSlowdown's: a quick replug in a background pause starts a new charge, not the old status.
                     chargeSlowdown.observe(active.id,product,null,null,false,null,null,null,null,null,0);
+                    // And the learned match's (#619 r3), and the charger tip's far-off run, as updateChargerDetection ends
+                    // them on a fresh frame: the charger in effect must not carry over from before the pause.
+                    learnedCharger.observe(active.id,false,null,null,null,0,now,null,null);
+                    chargerHint.observe(active.id,false,null,null,null,0,now,null,null);
                 }
-                chargeEstimateHold.observe(active.id,product,facts.charging,effectiveChargeCharger(),chargerChosen(),null,null,now,now);
+                chargeEstimateHold.observe(active.id,product,facts.charging,holdCharger(),holdChosen(),null,null,now,now);
             }
             if(!facts.profile.equals(chargeLiveCacheProfile)){chargeLiveCacheProfile=facts.profile;chargeLivePercent=chargeLiveLimit=null;}
             if(facts.percent!=null)chargeLivePercent=facts.percent;
@@ -2524,8 +2539,8 @@ public final class ScooterService extends Service {
                 paired?frame.soc.value:null,paired?frame.voltage.value:null,paired?frame.current.value:null,
                 liveCharge(frame.temperature,"temperature_c",now)?frame.temperature.value:null,ble.liveNumber("charge_limit_percent"),paired?frame.current.mono:0);
         // After detection, so the charger in effect is this frame's.
-        chargeEstimateHold.observe(profile.id,ModelRegistry.chargeReferenceProduct(modelDescriptor(profile)),frame.state.value==1d,effectiveChargeCharger(),
-                chargerChosen(),paired?frame.voltage.value:null,paired?frame.current.value:null,paired?frame.current.mono:0,now);
+        chargeEstimateHold.observe(profile.id,ModelRegistry.chargeReferenceProduct(modelDescriptor(profile)),frame.state.value==1d,holdCharger(),
+                holdChosen(),paired?frame.voltage.value:null,paired?frame.current.value:null,paired?frame.current.mono:0,now);
     }
     private static boolean liveCharge(ChargeSessionStore.Value value,String key,long now){
         return value!=null&&value.value!=null&&Double.isFinite(value.value)&&value.mono>0&&now>=value.mono
