@@ -40,8 +40,17 @@ where the time to 100% is still the current rate's:
   reads as more charge to go.
 - **The full current** is the charge's held peak: the highest that three new
   battery frames in a row all reach (each frame counted once, however often the
-  service looks at it). A lost link forgets it (the charger may be swapped
-  meanwhile), and so does a charge seen ending in the background.
+  service looks at it). A lost link keeps it, so after a drop mid-fade the faded
+  current never becomes the full current. The first frame after the reconnect
+  restarts it only when it reads more than 1.1 times the peak (a stronger
+  charger). A charge seen ending, in the foreground or only in the background,
+  ends the charge's progress, and a plug-in within 5 minutes is a seen start.
+  Known limit: a weaker charger swapped in while the link was down keeps the old
+  peak, so its current reads as the fade. That's rarer than a plain link drop
+  mid-fade.
+- **The fade's 2 minutes** count only time the battery's frames cover: a gap of
+  more than a minute pauses the count, so one low reading after the phone slept
+  is not a held fade.
 
 **GT3 Max seed (standard charger):** from 90%, 1.09 Ah at full current, 0.063
 Ah less a percent above it, then a 28-minute fade to 45% of the full current.

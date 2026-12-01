@@ -117,8 +117,11 @@ javac --release 8 -encoding UTF-8 \
     "$SCRIPT_DIR/JustBackBasemapValidation.java" \
     "$SCRIPT_DIR/RecordingMomentValidation.java" \
     "$SCRIPT_DIR/FoldPlaceValidation.java" \
+    "$SCRIPT_DIR/RideTotalsValidation.java" \
     "$SCRIPT_DIR/MapStyleValidation.java" \
+    "$SCRIPT_DIR/MapStorageValidation.java" \
     "$SCRIPT_DIR/MaintenanceOfflineValidation.java" \
+    "$SCRIPT_DIR/MaintenanceSpecsValidation.java" \
     "$SCRIPT_DIR/ShortcutPickerValidation.java" \
     "$SCRIPT_DIR/UnlockGuideValidation.java" \
     "$SCRIPT_DIR/TextCensus.java" \

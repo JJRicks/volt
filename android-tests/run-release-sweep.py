@@ -311,12 +311,20 @@ STEPS += [
     inst('map-style-344', PKG + '.MapStyleValidation', '-e', 'size_label', '344', size=PHONE[0]),
     inst('map-style-412', PKG + '.MapStyleValidation', '-e', 'size_label', '412', size='412x915'),
     inst('map-style-fold', PKG + '.MapStyleValidation', '-e', 'size_label', 'fold', size='790x820'),
+    # Map settings' Map storage rows (N5): the size line, the limit (a lower one trims at once) and Clear.
+    inst('map-storage-344', PKG + '.MapStorageValidation', '-e', 'theme', 'dark', '-e', 'size_label', '344', size=PHONE[0]),
+    inst('map-storage-344-large', PKG + '.MapStorageValidation', '-e', 'theme', 'light', '-e', 'text_scale', '1.4', '-e', 'size_label', '344-large', size=PHONE[0]),
+    inst('map-storage-fold', PKG + '.MapStorageValidation', '-e', 'theme', 'light', '-e', 'size_label', 'fold', size='790x820'),
     # Folding and unfolding keep the owner's place (2.0.5): the validation switches the size itself (wm size 2074x2153, the
     # Fold unfolded, and 1080x2400, at density 420) at each depth: Rides' details, expanded map and chart, a charge
     # recording and its chart, Battery & charging's sheet, a Settings page, Search and riding mode. Both Home styles: the
     # wide Clean Home hosts pages beside the scooter pane; the wide Widgets layout shows All rides in two panes.
     inst('fold-keeps-place-clean', PKG + '.FoldPlaceValidation', '-e', 'home', 'clean', '-e', 'theme', 'dark'),
     inst('fold-keeps-place-widgets', PKG + '.FoldPlaceValidation', '-e', 'home', 'widgets', '-e', 'theme', 'light'),
+    # Riding totals on the Ride page (2.0.7): Today, 3 days, This week and This month over the saved rides, at the phone's size
+    # and the unfolded Fold (the validation sets wm size and density itself), dark and light, the largest Text size and both
+    # units; the ride being recorded left out; Today emptied at midnight with the page open and after a return to the app.
+    inst('ride-totals', PKG + '.RideTotalsValidation'),
     # Every model's photo framed like the UT5 MAX's (owner, Nov 17 2026): the whole set side by side, and Home (Widgets and Clean)
     # as the UT5 MAX, GT3 Max, GT5 Max and N65i, at 412 dp in light and dark and on the Fold unfolded.
     inst('model-photos-412-light', T + 'ModelPhotosValidation', '-e', 'theme', 'light', '-e', 'size_label', '412', size='412x915'),
@@ -449,6 +457,10 @@ STEPS += [inst(f'shortcut-picker-{tag}-344-large', T + 'ShortcutPickerValidation
 # Maintenance reminders added with no connection (never-read and stale scooters, a restart), phone and wide.
 STEPS += [inst(f'maintenance-offline-{size_name(case)}', T + 'MaintenanceOfflineValidation', '-e', 'theme', case[1], '-e', 'text_scale', case[2], size=case[0])
           for case in (PHONE, WIDE)]
+# The manual rows' printed numbers and instruction lines (2.0.7): S40, GT3 Max, then the S65C and UT5 MAX with none; phone in km,
+# wide in mi (each run also checks the other unit), and the phone at 1.4x text.
+STEPS += [inst(f'maintenance-specs-{name}', T + 'MaintenanceSpecsValidation', '-e', 'theme', theme, '-e', 'text_scale', text, '-e', 'units', units, size=size)
+          for name, (size, theme, text), units in (('344', PHONE, 'km'), ('725', WIDE, 'mi'), ('344-large', ('344x882', 'dark', '1.4'), 'km'))]
 STEPS += [inst('riding-chip-row', T + 'RidingChipRowValidation', size='344x882')]
 STEPS += [inst('riding-chip-choices', T + 'RidingChipChoicesValidation')]
 # GPS accuracy: the riding reading in every state (no location permission at first; fixes from a GPS test provider) in

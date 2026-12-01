@@ -23,7 +23,8 @@ final class MapTiles {
     interface ConnectionFactory {
         HttpURLConnection open(URL address) throws IOException;
     }
-    private final File directory;
+    private File directory;
+    private final MapStore store;
     private final String template;
     private final String userAgent;
     private final ConnectionFactory connections;
@@ -46,7 +47,12 @@ final class MapTiles {
                 + " (Android; https://github.com/JJRicks/volt)";
         this.connections = connections;
         this.clock = clock;
+        // The folder versions before 2.0.7 cached this provider's tiles in (getCacheDir(), which Android may wipe when
+        // storage runs low). The old cache moves into the map store once (MapStore.migrate); the store's folder is used.
         directory = new File(context.getCacheDir(), "map-tiles/" + digest(template));
+        store = store(context);
+        MapStore.migrate(directory.getParentFile(), store.root());
+        directory = store.provider(digest(template));
         directory.mkdirs();
         Properties pause = readMeta(new File(directory, "network.meta"));
         pausedUntil = number(pause.getProperty("until"), 0);
@@ -54,6 +60,26 @@ final class MapTiles {
             blocked = Boolean.parseBoolean(pause.getProperty("blocked"));
             status = pause.getProperty("status", "Map tiles temporarily unavailable");
             shown = restored(pause.getProperty("reason"), pause.getProperty("http"), status);
+        }
+    }
+
+    /**
+     * The map store (MapStore) every map view shares, in storage Android doesn't wipe (getNoBackupFilesDir), with the
+     * limit picked in Map settings (MapStore.LIMIT_KEY). Setting the limit is cheap; the store trims at its next save.
+     */
+    static MapStore store(Context context) {
+        MapStore shared = MapStore.at(new File(context.getNoBackupFilesDir(), MapStore.DIRECTORY));
+        shared.limit(MapStore.limitMb(storedLimit(context)) * MapStore.MB);
+        return shared;
+    }
+
+    /** The saved limit (MapStore.LIMIT_KEY), or null when none is saved or it isn't a number. */
+    static Integer storedLimit(Context context) {
+        android.content.SharedPreferences settings = context.getSharedPreferences(AppLanguage.PREFERENCES, Context.MODE_PRIVATE);
+        try {
+            return settings.contains(MapStore.LIMIT_KEY) ? settings.getInt(MapStore.LIMIT_KEY, MapStore.DEFAULT_MB) : null;
+        } catch (ClassCastException unreadable) {
+            return null;
         }
     }
 
@@ -90,6 +116,9 @@ final class MapTiles {
         // but require a complete, unblocked response before trusting any legacy image again.
         Bitmap cached = CACHE_SCHEMA.equals(info.getProperty("schema")) ? decode(image) : null;
         long now = clock.getAsLong();
+        // Shown from the store (fresh, after a 304 or offline): used last, so evicted last.
+        if (cached != null) store.used(now, image, meta);
+        long replaced = MapStore.bytes(image, meta);
         if (cached != null && number(info.getProperty("expires"), 0) > now) return cached;
         Bitmap fallback = Boolean.parseBoolean(info.getProperty("revalidate")) ? null : cached;
         if (networkPaused()) return fallback;
@@ -166,6 +195,7 @@ final class MapTiles {
                     image.delete();
                     meta.delete();
                 }
+                store.stored(now, replaced, image, meta);
                 succeeded();
                 return cached;
             }
@@ -195,10 +225,11 @@ final class MapTiles {
                     try (OutputStream output = new FileOutputStream(temporary)) { output.write(bytes); }
                     if (temporary.renameTo(image)) {
                         saveMeta(meta, refreshed);
-                        pruneOldCache(now);
                     }
                 } catch (IOException ignored) {
                     // A full cache must not hide an otherwise valid map response.
+                    // The phone's storage is full (or the folder can't be written): the store makes a little room.
+                    store.writeFailed();
                 } finally {
                     temporary.delete();
                 }
@@ -206,6 +237,8 @@ final class MapTiles {
                 image.delete();
                 meta.delete();
             }
+            // Counted, marked used and, past the limit, the tiles used longest ago evicted (MapStore.stored).
+            store.stored(now, replaced, image, meta);
             succeeded();
             return result;
         } catch (IOException e) {
@@ -297,6 +330,8 @@ final class MapTiles {
                 ? BitmapFactory.decodeFile(file.getPath()) : null;
     }
 
+    // Unused since 2.0.7: the map store (MapStore) keeps tiles by last use within the rider's limit instead, so a tile
+    // isn't dropped only for being old. It stays because a feature-text change can't remove its literal (G1).
     private void pruneOldCache(long now) {
         // Retain at least a week; no cache churn within the provider's minimum TTL.
         File[] files = directory.listFiles();

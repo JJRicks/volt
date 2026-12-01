@@ -118,6 +118,29 @@
     <!-- Error under the attribution link when it is not an HTTPS address. -->
     <string name="maps_custom_error_link" volt:screen="Custom map provider" volt:purpose="error" volt:dnt="HTTPS">Use an HTTPS license or copyright link.</string>
 
+    <!-- ===== Map storage (Map settings): the tiles Volt keeps on the phone so maps work offline ===== -->
+
+    <!-- How much the stored map tiles take now: %1$s is a size such as 84 MB or 1.0 GB. Beside the Clear button. -->
+    <string name="maps_storage_used" volt:screen="Map settings" volt:purpose="status">Map storage: %1$s</string>
+    <!-- Shown for a moment while Volt adds up the stored map tiles, before maps_storage_used. -->
+    <string name="maps_storage_counting" volt:screen="Map settings" volt:purpose="status">Map storage: counting…</string>
+    <!-- Under the storage line: map tiles the rider has viewed stay on the phone (in storage Android doesn't clear when
+         it runs low), so the maps still show them without a connection. When the stored tiles reach the size picked in
+         the selector below, the ones viewed longest ago are removed. Volt never downloads areas ahead of time. -->
+    <string name="maps_storage_note" volt:screen="Map settings" volt:purpose="explanation">Map tiles you view stay on this phone, so the maps still show them offline. At the limit below, the tiles viewed longest ago are removed first.</string>
+    <!-- Spoken name of the selector that picks the most the stored map tiles may take (100 MB, 250 MB, 1 GB). -->
+    <string name="maps_storage_limit" volt:screen="Map settings" volt:purpose="label">Map storage limit</string>
+    <!-- Button beside the storage line: removes every stored map tile, after a confirmation. -->
+    <string name="maps_storage_clear" volt:screen="Map settings" volt:purpose="button">Clear</string>
+    <!-- Title of the confirmation before the stored map tiles are removed. -->
+    <string name="maps_storage_clear_title" volt:screen="Map settings, clear map storage" volt:purpose="title">Clear stored map tiles?</string>
+    <!-- Body of that confirmation: offline, the maps lose these places until Volt downloads their tiles again as the maps
+         show them. Rides, their routes and the map settings are not touched. -->
+    <string name="maps_storage_clear_body" volt:screen="Map settings, clear map storage" volt:purpose="message"
+        volt:dnt="Volt">Places you viewed show on the maps again only after Volt downloads them, which needs a connection. Your rides and routes stay.</string>
+    <!-- Unit symbol for gigabytes of stored map tiles (1 GB = 1,000,000,000 bytes), as in "1 GB". -->
+    <string name="maps_unit_gigabyte" volt:screen="Map settings" volt:purpose="unit symbol">GB</string>
+
     <!-- ===== Map tile status (shown over the ride map) ===== -->
 
     <!-- The tile provider refused Volt's requests; Volt waits 15 minutes before asking again. -->

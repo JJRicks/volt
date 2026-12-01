@@ -15,13 +15,26 @@ package com.jjricks.volt;
  *   <li>the held peak current: the highest that three battery readings in a row all reach, each a new frame (its own
  *   time, frameMs, as ChargeCurrentAverage keys it), so neither a stray reading nor the same frame observed again sets
  *   it;</li>
- *   <li>when a new frame last read at least FinishAllowance.FADE_START of that peak, so a short dip is not yet the fade.</li>
+ *   <li>how long the current has stayed under FinishAllowance.FADE_START of that peak, counting only time its frames
+ *   cover (two frames at most FRAME_GAP_MS apart): a gap pauses it, so one low reading after a gap is not a held fade,
+ *   and a fade under way before a gap is still one after it.</li>
  * </ul>
- * A lost link ({@link #linkLost}: the charger may be swapped meanwhile) forgets the peak; a charge seen ending where the
- * tracker is not called ({@link #chargeEnded}) forgets all three. The charge's age and its inference are untouched by both.
+ * The rules (review of #660, round 2):
+ * <ul>
+ *   <li>A lost link ({@link #linkLost}) keeps the session, the peak and the level clock: after a drop mid-fade the faded
+ *   current must not become the full current. On the first frame after it, a current above RECONNECT_STRONGER times the
+ *   held peak is a stronger charger: the peak starts again from the new frames. (A weaker charger swapped in while the
+ *   link was down keeps the old peak and reads as a fade: a known limit, rarer than a plain drop mid-fade.)</li>
+ *   <li>Charging false seen by observe, or a charge end seen only on the background path ({@link #chargeEnded}), ends the
+ *   session (peak and level clock too) and notes the time, so a plug-in within START_GRACE_MS is a seen start.</li>
+ * </ul>
  */
 public final class ChargeProgressTracker {
     public static final long START_GRACE_MS = 5 * 60_000L, MAX_SILENCE_MS = 30 * 60_000L, SPACING_MS = 30_000L;
+    /** Two current frames further apart than this leave the time between them out of the fade's hold. */
+    public static final long FRAME_GAP_MS = 60_000L;
+    /** After a lost link, a first current this many times the held peak is a stronger charger: the peak starts again. */
+    public static final double RECONNECT_STRONGER = 1.10;
     private static final int CAPACITY = 120;
 
     /** Immutable view for one estimate. */
@@ -35,16 +48,19 @@ public final class ChargeProgressTracker {
         public final double levelMinutes;
         /** The charge's held peak current in amperes (three new frames in a row all at least this), or NaN before three. */
         public final double peakAmps;
-        /** Minutes since a new frame last read at least FinishAllowance.FADE_START of the peak; NaN without a peak. */
-        public final double sinceFullMinutes;
+        /**
+         * Minutes the current has stayed under FinishAllowance.FADE_START of the peak, counting only time its frames cover
+         * (a gap over FRAME_GAP_MS pauses it); 0 at full current, NaN without a peak.
+         */
+        public final double lowMinutes;
         Progress(double ageMinutes, double startSoc, boolean startObserved, boolean ageInferred) {
             this(ageMinutes, startSoc, startObserved, ageInferred, Double.NaN, Double.NaN, Double.NaN);
         }
         Progress(double ageMinutes, double startSoc, boolean startObserved, boolean ageInferred, double levelMinutes, double peakAmps,
-                double sinceFullMinutes) {
+                double lowMinutes) {
             this.ageMinutes = ageMinutes; this.startSoc = startSoc;
             this.startObserved = startObserved; this.ageInferred = ageInferred;
-            this.levelMinutes = levelMinutes; this.peakAmps = peakAmps; this.sinceFullMinutes = sinceFullMinutes;
+            this.levelMinutes = levelMinutes; this.peakAmps = peakAmps; this.lowMinutes = lowMinutes;
         }
     }
 
@@ -54,7 +70,8 @@ public final class ChargeProgressTracker {
     private double startSoc = Double.NaN, lastSoc = Double.NaN;
     /** The highest percent of this charge and when it got there; the last two frames' currents, the held peak and its frames. */
     private double topSoc = Double.NaN;
-    private long topSince, lastFrame, lastFull;
+    private long topSince, lastFrame, lowMs;
+    private boolean reconnecting;
     private double lastAmps = Double.NaN, beforeAmps = Double.NaN, peakAmps = Double.NaN;
     private final double[] minutes = new double[CAPACITY], amps = new double[CAPACITY];
     private int count;
@@ -95,13 +112,22 @@ public final class ChargeProgressTracker {
         }
         if (amps != null && finite(amps) && frameMs > 0 && frameMs > lastFrame) {
             double now = Math.abs(amps);
+            long gap = lastFrame > 0 ? frameMs - lastFrame : 0;
+            boolean covered = lastFrame > 0 && gap <= FRAME_GAP_MS;
+            if (reconnecting) {
+                reconnecting = false;
+                if (finite(peakAmps) && now > peakAmps * RECONNECT_STRONGER) { forgetPeak(); covered = false; }
+            }
             lastFrame = frameMs;
             if (finite(beforeAmps)) {
                 double held = Math.min(now, Math.min(lastAmps, beforeAmps));
-                if (!finite(peakAmps) || held > peakAmps) peakAmps = held;
+                if (!finite(peakAmps) || held > peakAmps) { peakAmps = held; lowMs = 0; }
             }
             beforeAmps = lastAmps; lastAmps = now;
-            if (finite(peakAmps) && now >= peakAmps * FinishAllowance.FADE_START) lastFull = nowMs;
+            if (finite(peakAmps)) {
+                if (now >= peakAmps * FinishAllowance.FADE_START) lowMs = 0;
+                else if (covered) lowMs += gap;
+            }
         }
         if (!startObserved && amps != null && finite(amps) && Math.abs(amps) > 0 && (count == 0 || nowMs - lastSample >= spacing)) {
             if (count == CAPACITY) compact();
@@ -116,7 +142,7 @@ public final class ChargeProgressTracker {
         if (!active || profile == null || !profile.equals(this.profile) || nowMs < firstSeen) return null;
         double watched = (nowMs - firstSeen) / 60000d;
         double level = topSince > 0 && lastSoc == topSoc && nowMs >= topSince ? (nowMs - topSince) / 60000d : Double.NaN;
-        double sinceFull = !finite(peakAmps) ? Double.NaN : lastFull > 0 && nowMs >= lastFull ? (nowMs - lastFull) / 60000d : 0;
+        double sinceFull = !finite(peakAmps) ? Double.NaN : lowMs / 60000d;
         if (startObserved) return new Progress(watched, startSoc, true, false, level, peakAmps, sinceFull);
         boolean infer = watched >= Ut5MaxStockPackModel.AGE_INFERENCE_MINUTES && count >= 2;
         double before = infer ? Ut5MaxStockPackModel.inferStartAge(minutes, amps, count) : 0;
@@ -136,20 +162,24 @@ public final class ChargeProgressTracker {
         topSince = 0; topSoc = Double.NaN; forgetPeak();
     }
 
-    /** The link was lost: the charger may be swapped before it is back, so the peak starts again. The rest is kept. */
-    public void linkLost() { forgetPeak(); }
+    /**
+     * The link was lost: everything is kept; the first current frame after it decides whether the peak starts again
+     * (above RECONNECT_STRONGER times it: a stronger charger). Calling it again while the link is down changes nothing.
+     */
+    public void linkLost() { if (active) reconnecting = true; }
 
     /**
-     * This profile's charge was seen ending where observe is not called (a background status): the level clock and the
-     * peak start again with the next charge. The charge's age and start, which observe settles, are left to it.
+     * This profile's charge was seen ending at nowMs where observe is not called (a background status): as observe's
+     * charging false, the session ends (peak and level clock too) and a plug-in within START_GRACE_MS is a seen start.
      */
-    public void chargeEnded(String profile) {
-        if (profile == null || !profile.equals(this.profile)) return;
-        topSince = 0; topSoc = Double.NaN; forgetPeak();
+    public void chargeEnded(String profile, long nowMs) {
+        if (profile == null || profile.isEmpty() || nowMs <= 0) return;
+        if (!profile.equals(this.profile)) { reset(); this.profile = profile; }
+        lastNotCharging = nowMs; clearSession();
     }
 
     private void forgetPeak() {
-        lastAmps = beforeAmps = peakAmps = Double.NaN; lastFrame = lastFull = 0;
+        lastAmps = beforeAmps = peakAmps = Double.NaN; lastFrame = lowMs = 0; reconnecting = false;
     }
 
     private static boolean finite(double value) { return !Double.isNaN(value) && !Double.isInfinite(value); }

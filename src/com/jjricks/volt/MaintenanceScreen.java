@@ -59,6 +59,8 @@ final class MaintenanceScreen {
             TAG_CONFIRM = "maintenance_confirm", TAG_DELETE = "maintenance_delete", TAG_EDIT = "maintenance_edit",
             TAG_MODE = "maintenance_mode", TAG_UNIT = "maintenance_unit", TAG_CHANGE = "maintenance_change";
     private static final String TAG_NOTIFY = "maintenance_notify", TAG_DISTANCE_NOTE = "maintenance_distance_note";
+    /** A manual row's printed number and instruction line (2.0.7), for validations. */
+    private static final String TAG_SPEC_VALUE = "maintenance_spec_value", TAG_SPEC_HOW = "maintenance_spec_how";
 
     private final ScreenHost host;
     private final Ui ui;
@@ -135,6 +137,8 @@ final class MaintenanceScreen {
         MaintenanceStore.Settings s = load();
         long now = System.currentTimeMillis();
         String key = (s == null ? "" : MaintenanceStore.encode(s)) + units() + scope() + LocalDate.now(zone()) + (service() != null && service().simulating());
+        // The model too (2.0.7): a model Volt learns while the page is open brings its manual's rows and numbers.
+        String model = activeModel(); key += model.length() + model;
         if (key.equals(shown)) return;
         shown = key;
         body.removeAllViews();
@@ -276,6 +280,13 @@ final class MaintenanceScreen {
         return add;
     }
 
+    /** The active scooter's model name, as the manual section reads it; empty when unknown. */
+    private String activeModel() {
+        ScooterService service = service(); ScooterProfiles.Profile p = service == null || service.profiles == null ? null : service.profiles.active();
+        String model = p == null ? null : ModelRegistry.modelName(service.modelDescriptor(p));
+        return model == null ? "" : model;
+    }
+
     private View manual(MaintenanceStore.Settings s) {
         LinearLayout box = column();
         ScooterService service = service(); ScooterProfiles.Profile p = service == null || service.profiles == null ? null : service.profiles.active();
@@ -302,6 +313,17 @@ final class MaintenanceScreen {
         LinearLayout words = column();
         words.addView(ui.text(MaintenanceView.taskName(interval.task), 15, false));
         TextView every = ui.text(MaintenanceView.interval(suggested, units()), 13, false); every.setPadding(0, ui.dp(2), 0, 0); words.addView(every);
+        // What the manual prints for the task (2.0.7): its number, then its one instruction line, above the page it cites.
+        MaintenanceDefaults.Spec spec = MaintenanceDefaults.spec(interval);
+        String value = MaintenanceView.specValue(spec);
+        if (!value.isEmpty()) {
+            TextView number = ui.text(value, 13, true); number.setTypeface(ui.semibold()); number.setTag(TAG_SPEC_VALUE);
+            number.setPadding(0, ui.dp(4), 0, 0); words.addView(number);
+        }
+        if (spec != null) {
+            TextView how = ui.text(MaintenanceView.instruction(spec.instruction), 13, false); how.setTextColor(ui.muted); how.setTag(TAG_SPEC_HOW);
+            how.setPadding(0, ui.dp(value.isEmpty() ? 4 : 2), 0, 0); words.addView(how);
+        }
         TextView source = ui.caption(MaintenanceView.source(interval.source)); source.setPadding(0, ui.dp(2), 0, 0); words.addView(source);
         row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
         boolean added = MaintenanceView.hasTask(s, interval.task);

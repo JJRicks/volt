@@ -111,7 +111,9 @@ public final class FinishAllowanceTest {
         firstSeenMidHold();
         repeatedFrame();
         plugInLowCurrent();
-        linkLostAndChargeEnded();
+        linkDropMidFade();
+        backgroundEndWeakerReplug();
+        gapThenLowFrame();
         provisionalPlansLonger();
         learnedLimitStands();
         shortDip();
@@ -386,21 +388,60 @@ public final class FinishAllowanceTest {
     }
 
     /**
-     * Review F01 and F10: a lost link (a charger may be swapped meanwhile) forgets the peak, and a charge seen ending in
-     * the background forgets the peak and the level clock, so a weaker charger after either is never read as the fade.
+     * Round 2 F01: a link drop mid-fade (40 minutes into the hold at 96%) and a reconnect 3 minutes later: the faded current
+     * never becomes the full current, so the time keeps counting down and stays near what was left.
      */
-    static void linkLostAndChargeEnded() {
-        for (int way = 0; way < 2; way++) {
-            Run run = new Run(24182, ChargeSessionStore.Charger.STOCK, null, null, true);
-            run.all(charge(60, 1.55, false, 0, 22).subList(0, 400), true);
-            if (way == 0) run.progress.linkLost(); else run.progress.chargeEnded(PROFILE);
-            List<Reading> weaker = charge(92, 1.0, true, 0, 22);
-            ChargingEstimate.Result r = null;
-            for (int i = 0; i < 40; i++) { Reading x = weaker.get(i); r = run.step(new Reading(x.t + 400 * STEP + 600_000, x.soc, x.volts, x.amps, x.tempC)); }
-            double left = actual(weaker, 39);
-            check(r.remainingMinutesToFull >= left - 8, (way == 0 ? "After a lost link" : "After a charge end") + ", a weaker charger: "
-                    + r.remainingMinutesToFull + " for " + left);
+    static void linkDropMidFade() {
+        List<Reading> charge = charge(60, AMPS, true, 0, 22);
+        int hold = first(charge, 96), drop = at(charge, charge.get(hold).t / 60000d + 40), back = drop + 18;
+        Run run = new Run(24182, ChargeSessionStore.Charger.STOCK, null, null, true);
+        run.progress.observe(PROFILE, false, null, null, MONO - 1000);
+        ChargingEstimate.Result last = null;
+        for (int i = 0; i <= drop; i++) last = run.step(charge.get(i));
+        run.progress.linkLost();
+        double atDrop = last.remainingMinutesToFull;
+        for (int i = back; i < back + 30; i++) {
+            ChargingEstimate.Result r = run.step(charge.get(i));
+            double left = actual(charge, i);
+            check(r.remainingMinutesToFull <= atDrop && Math.abs(r.remainingMinutesToFull - left) <= 5,
+                    "After a drop mid-fade: " + r.remainingMinutesToFull + " for " + left + " (was " + atDrop + " at the drop)");
         }
+    }
+
+    /**
+     * Round 2 F02: first seen already charging at 96%, the charge's end seen only in the background, and a weaker 0.8 A
+     * charger plugged in within the grace: a seen start at its own full current, so the constant-current part and the
+     * fade (about 81 minutes), never the fade alone.
+     */
+    static void backgroundEndWeakerReplug() {
+        List<Reading> charge = charge(60, AMPS, true, 0, 22);
+        int hold = first(charge, 96);
+        Run run = new Run(24182, ChargeSessionStore.Charger.STOCK, null, null, true);
+        run.all(charge.subList(hold + 30, hold + 60), false);
+        long end = MONO + charge.get(hold + 60).t;
+        run.progress.chargeEnded(PROFILE, end);
+        List<Reading> weak = charge(90, .8, true, 0, 22);
+        int w96 = first(weak, 96);
+        ChargingEstimate.Result r = null;
+        for (int i = w96; i < w96 + 12; i++) { Reading x = weak.get(i); r = run.step(new Reading(end - MONO + 60_000 + (x.t - weak.get(w96).t), x.soc, x.volts, x.amps, x.tempC)); }
+        double model = FinishAllowance.minutes(FinishAllowance.GT3_MAX_STOCK, 96, .8, .8, 110 / 60d);
+        check(r.remainingMinutesToFull >= model - 2 && r.remainingMinutesToFull > 70, "A weaker charger after a background end: " + r.remainingMinutesToFull + " (model " + model + ")");
+    }
+
+    /**
+     * Round 2 F04: at 91% with a 1.27 A peak, three minutes without frames (the phone asleep, the link kept), then one
+     * 0.8 A frame: the gap is not a held low current, so the time keeps the constant-current part.
+     */
+    static void gapThenLowFrame() {
+        List<Reading> charge = charge(60, AMPS, true, 0, 22);
+        int at91 = first(charge, 91);
+        Run run = new Run(24182, ChargeSessionStore.Charger.STOCK, null, null, true);
+        run.progress.observe(PROFILE, false, null, null, MONO - 1000);
+        for (int i = 0; i <= at91; i++) run.step(charge.get(i));
+        Reading x = charge.get(at91);
+        ChargingEstimate.Result r = run.step(new Reading(x.t + 180_000, 91, x.volts, .8, x.tempC));
+        double left = actual(charge, at91) - 3;
+        check(r.remainingMinutesToFull >= left - 8, "One low frame after a gap read as the fade: " + r.remainingMinutesToFull + " for about " + left);
     }
 
     /**
@@ -467,17 +508,18 @@ public final class FinishAllowanceTest {
 
     /**
      * ScooterService can't run on the JVM: its wiring is checked in the source. The tracker gets the current's own frame
-     * time (review F04), a lost link forgets the peak (F01), and the background not-charging report ends the finish's
-     * charge beside detection's and ChargeSlowdown's (F10).
+     * time (review F04), a lost link is noted (round 2 F01), and the background not-charging report ends the charge's
+     * progress beside detection's and ChargeSlowdown's (round 2 F02).
      */
     static void wiring(java.nio.file.Path app) throws Exception {
         String service = new String(Files.readAllBytes(app.resolve("src/com/jjricks/volt/ScooterService.java")), "UTF-8");
         check(service.contains("chargeProgress.observe(profile.id,frame.state.value==1d,paired?frame.soc.value:null,paired?frame.current.value:null,paired?frame.current.mono:0,now);"),
                 "The tracker gets the current's frame time");
-        check(service.contains("chargerHint.disconnected();chargeProgress.linkLost();}"), "A lost link forgets the peak");
+        check(service.contains("chargerHint.disconnected();chargeProgress.linkLost();}"), "A lost link is noted (the first frame back decides)");
         int pause = service.indexOf("if(Boolean.FALSE.equals(facts.charging)){");
-        int ended = service.indexOf("chargeProgress.chargeEnded(active.id);", pause);
-        check(pause > 0 && ended > pause && ended - pause < 700, "The background not-charging report ends the finish's charge");
+        int ended = service.indexOf("chargeProgress.chargeEnded(active.id,now);", pause);
+        int close = service.indexOf("chargeEstimateHold.observe(active.id,product,facts.charging", pause);
+        check(pause > 0 && ended > pause && ended < close, "The background not-charging report ends the charge's progress");
     }
 
     static void version() {

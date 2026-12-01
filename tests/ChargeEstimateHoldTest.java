@@ -29,6 +29,7 @@ public final class ChargeEstimateHoldTest {
         chargerSwitched();
         staleReading();
         reportTransitions();
+        backgroundSwap();
         scope();
         shownForm();
         replay(Paths.get(args[0]));
@@ -262,6 +263,76 @@ public final class ChargeEstimateHoldTest {
         hold.observe("a", UT5, true, FAST, 50.1, -10.06, t + 10 * MIN + 40 * SEC);
         check(hold.holding("a", t + 10 * MIN + 45 * SEC), "Settling");
         check(!hold.holding("a", t + 11 * MIN + 40 * SEC), "Its own bulk reading: shown a settling minute later");
+    }
+
+    /**
+     * #619 r3: a charger swap in a pause seen only in the reports (Volt in the background, status every 15 s). The pause
+     * clears detection, and the charger the hold takes as in effect (ChargeEstimateHold.inEffect) must not keep the old
+     * one: a running automatic recording's DETECTED label stands only while detection names a charger again. So the fast
+     * charger's 1.28 A soft start, taken for the standard charger's bulk, no longer makes the resumed charge ready.
+     */
+    private static void backgroundSwap() {
+        ChargeSessionStore.LabelSource D = ChargeSessionStore.LabelSource.DETECTED;
+        // The rule itself: a DETECTED label follows detection now, every other basis is unchanged.
+        check(ChargeEstimateHold.inEffect(STOCK, D, null) == null, "A detected label with detection cleared: not known");
+        check(ChargeEstimateHold.inEffect(STOCK, D, FAST) == FAST && ChargeEstimateHold.inEffect(STOCK, D, STOCK) == STOCK, "Detection names it again: that one");
+        for (ChargeSessionStore.LabelSource owners : new ChargeSessionStore.LabelSource[]{null, ChargeSessionStore.LabelSource.CHOSEN, ChargeSessionStore.LabelSource.SETTING}) {
+            check(ChargeEstimateHold.inEffect(STOCK, owners, null) == STOCK && ChargeEstimateHold.chosen(true, owners),
+                    (owners == null ? "No recording's label in effect (manual, or the setting)" : owners + "") + ": the charger stands, chosen");
+        }
+        check(ChargeEstimateHold.inEffect(null, null, null) == null && !ChargeEstimateHold.chosen(false, null), "Auto, nothing known: nothing");
+        check(!ChargeEstimateHold.chosen(true, D), "A detected label is detection's, never a choice");
+
+        // The finding, end to end: Auto on a UT5 MAX, an automatic recording labelled Standard by detection, shown.
+        long t = T0;
+        ChargerDetection detection = new ChargerDetection();
+        ChargeEstimateHold hold = plugIn(t);
+        ChargeSessionStore.Charger label = null;
+        for (long s = 0; s <= 120; s += 2) {
+            long now = t + s * SEC;
+            detection.observe("a", UT5, true, 40d, 49.0, -2.0, now, now);
+            if (label == null) label = detection.selected("a", now);
+            hold.observe("a", UT5, true, ChargeEstimateHold.inEffect(label, label == null ? null : D, detection.selected("a", now)),
+                    ChargeEstimateHold.chosen(true, label == null ? null : D), 49.0, -2.0, now, now);
+        }
+        check(label == STOCK && !hold.holding("a", t + 120 * SEC), "Standard detected and shown");
+        // The pause, seen only in the reports: detection's charge ends there (ScooterService.updateChargeLive), the hold's too.
+        long paused = t + 10 * MIN, resumed = paused + 15 * SEC;
+        detection.observe("a", UT5, false, null, null, null, 0, paused);
+        hold.observe("a", UT5, false, ChargeEstimateHold.inEffect(label, D, detection.selected("a", paused)), false, null, null, paused, paused);
+        // The fast charger plugged in: its soft start, the recording still labelled Standard (it waits for the charger).
+        for (long s = 0; s <= 90; s += 2) {
+            long now = resumed + s * SEC;
+            detection.observe("a", UT5, true, 41d, 49.1, -1.28, now, now);
+            ChargeSessionStore.Charger inEffect = ChargeEstimateHold.inEffect(label, D, detection.selected("a", now));
+            check(inEffect == null, "The soft start names no charger, and the old label doesn't stand in: " + inEffect);
+            hold.observe("a", UT5, true, inEffect, ChargeEstimateHold.chosen(true, D), 49.1, -1.28, now, now);
+            check(hold.holding("a", now), "The soft start is held, not timed as the standard charger's bulk, at " + s + " s");
+        }
+        // Before: the label kept Standard in effect, and the same soft start was shown after a settling minute.
+        ChargeEstimateHold before = plugIn(resumed);
+        before.observe("a", UT5, true, STOCK, true, 49.1, -1.28, resumed, resumed);
+        check(!before.holding("a", resumed + 60 * SEC), "Main's behaviour: shown a minute into the soft start");
+        // Its bulk current: detection names the fast charger (and relabels the recording), then a settling minute.
+        long bulk = resumed + 100 * SEC, identified = -1;
+        for (long s = 0; s <= 30; s += 2) {
+            long now = bulk + s * SEC;
+            detection.observe("a", UT5, true, 61d, 49.9, -10.09, now, now);
+            ChargeSessionStore.Charger d = detection.selected("a", now);
+            if (d != null && identified < 0) identified = now;
+            hold.observe("a", UT5, true, ChargeEstimateHold.inEffect(label, D, d), false, 49.9, -10.09, now, now);
+        }
+        check(identified > 0 && detection.selected("a", bulk + 30 * SEC) == FAST, "Detection identified the fast charger");
+        check(hold.holding("a", identified + 59 * SEC) && !hold.holding("a", identified + 60 * SEC), "Shown a settling minute after it");
+        // A cap still stands: never identified, shown at MAX_HOLD_MS after the resumed charge began.
+        ChargeEstimateHold never = plugIn(resumed);
+        for (long s = 0; s <= 200; s += 5) never.observe("a", UT5, true, ChargeEstimateHold.inEffect(STOCK, D, null), false, 49.1, -1.28, resumed + s * SEC, resumed + s * SEC);
+        check(never.holding("a", resumed + ChargeEstimateHold.MAX_HOLD_MS - SEC) && !never.holding("a", resumed + ChargeEstimateHold.MAX_HOLD_MS), "The cap");
+        // A label the owner chose stands across the pause (their choice, not detection's): ready on the soft start as before.
+        ChargeEstimateHold mine = plugIn(resumed);
+        mine.observe("a", UT5, true, ChargeEstimateHold.inEffect(STOCK, ChargeSessionStore.LabelSource.CHOSEN, null),
+                ChargeEstimateHold.chosen(true, ChargeSessionStore.LabelSource.CHOSEN), 49.1, -1.28, resumed, resumed);
+        check(!mine.holding("a", resumed + 60 * SEC), "Chosen Standard: the owner's label, a settling minute as before");
     }
 
     /** Only models with charger detection: elsewhere the charger is never identified and the hold would only delay. */

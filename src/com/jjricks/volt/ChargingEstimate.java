@@ -967,7 +967,7 @@ public final class ChargingEstimate {
         boolean ownStart=progress!=null&&(progress.startObserved||Double.isFinite(progress.startSoc)&&progress.startSoc<shape.from);
         double full=FinishAllowance.fullAmps(shape,amps,peak,ownStart);
         // The fade's hold counts from the tracker's own peak; a seed's full current has no such clock.
-        double sinceFull=progress!=null&&Double.isFinite(peak)&&full==peak?progress.sinceFullMinutes:Double.NaN;
+        double sinceFull=progress!=null&&Double.isFinite(peak)&&full==peak?progress.lowMinutes:Double.NaN;
         Double finish=FinishAllowance.minutes(shape,level,amps,full,progress==null?Double.NaN:progress.levelMinutes,sinceFull);
         // The current rate's own minutes above the finish's start, at the rated capacity (withUsableCapacity keeps it there).
         Double above=minutes(rated,100-Math.max(level,shape.from),amps);

@@ -63,8 +63,10 @@
   <instrumentation android:name="com.jjricks.volt.EstimateTipValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated Home estimate tip validation (simulator)" />
   <instrumentation android:name="com.jjricks.volt.ChargePictureValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated charging pictures on Widgets and Clean Home validation (simulator)" />
   <instrumentation android:name="com.jjricks.volt.FoldPlaceValidation" android:targetPackage="com.jjricks.volt" android:label="Folding and unfolding keep the owner's place (simulator)" />
+  <instrumentation android:name="com.jjricks.volt.RideTotalsValidation" android:targetPackage="com.jjricks.volt" android:label="Ride page riding totals: periods, ladder, live ride and midnight (simulator)" />
   <instrumentation android:name="com.jjricks.volt.JustBackBasemapValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated Clean Home Just back basemap switch validation (simulator)" />
   <instrumentation android:name="com.jjricks.volt.RecordingMomentValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated Clean Home recording moment validation (simulator and cached readings)" />
+  <instrumentation android:name="com.jjricks.volt.MapStorageValidation" android:targetPackage="com.jjricks.volt" android:label="Map settings' Map storage rows: size, limit, trim and Clear over a synthetic tile store" />
   <instrumentation android:name="com.jjricks.volt.MapStyleValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated shared map style (dark/light) validation: ride maps and Just back (simulator)" />
   <instrumentation android:name="com.jjricks.volt.tests.ChargeEstimateValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated charge estimate history validation" />
   <instrumentation android:name="com.jjricks.volt.tests.ShortcutPickerValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated shortcut picker and Charge alerts shortcut validation" />
@@ -91,6 +93,7 @@
   <instrumentation android:name="com.jjricks.volt.tests.CompatibilityGatingValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated simulated model compatibility gating validation" />
   <instrumentation android:name="com.jjricks.volt.tests.CompatControlsValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated simulated OEM control families validation" />
   <instrumentation android:name="com.jjricks.volt.tests.MaintenanceOfflineValidation" android:targetPackage="com.jjricks.volt" android:label="Maintenance reminders added with no connection" />
+  <instrumentation android:name="com.jjricks.volt.tests.MaintenanceSpecsValidation" android:targetPackage="com.jjricks.volt" android:label="Maintenance manual rows show the printed numbers and instruction lines" />
   <instrumentation android:name="com.jjricks.volt.tests.SimulatorScenesValidation" android:targetPackage="com.jjricks.volt" android:label="Developer simulator: three models in Parked, Riding and Charging, then the real state back" />
   <instrumentation android:name="com.jjricks.volt.tests.ChargeTransitionValidation" android:targetPackage="com.jjricks.volt" android:label="Home's parked/charging change frame by frame: no pop, reversal, held pulse, instant with animations off or on recreation" />
   <instrumentation android:name="com.jjricks.volt.tests.Ut5SimulationScreens" android:targetPackage="com.jjricks.volt" android:label="Isolated UT5 MAX simulator screen capture" />

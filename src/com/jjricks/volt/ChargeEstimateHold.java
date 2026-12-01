@@ -65,6 +65,25 @@ public final class ChargeEstimateHold {
         return current >= FAST_BULK_A || volts + FastChargeTaper.CV_DROP * current >= CV_EDGE_V;
     }
 
+    /**
+     * The charger the hold takes as in effect (#619 r3). charger is the one estimates use (ScooterService
+     * .effectiveChargeCharger), recordingSource the running automatic recording's label source when that label is the
+     * charger in effect (else null), detected what detection names now (ChargerDetection, then the learned match). A
+     * DETECTED label is detection's answer from earlier in the recording, and a pause clears detection: the charger may
+     * have been swapped while Volt read the scooter only every 15 s in the background. So for the hold that label stands
+     * only once detection names a charger again; until then the charger is not known and the charge is not ready. A
+     * chosen label or the charger setting's is the owner's, and stands.
+     */
+    public static ChargeSessionStore.Charger inEffect(ChargeSessionStore.Charger charger, ChargeSessionStore.LabelSource recordingSource,
+            ChargeSessionStore.Charger detected) {
+        return recordingSource == ChargeSessionStore.LabelSource.DETECTED ? detected : charger;
+    }
+
+    /** Whether {@link #inEffect}'s charger is an explicit choice: a DETECTED recording label is detection's, not one. */
+    public static boolean chosen(boolean chosen, ChargeSessionStore.LabelSource recordingSource) {
+        return chosen && recordingSource != ChargeSessionStore.LabelSource.DETECTED;
+    }
+
     public void reset() { profile = null; lastNotCharging = 0; clearCharge(); }
 
     /** One reading whose electrical values (if any) were taken now: {@link #observe(String, int, Boolean,

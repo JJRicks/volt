@@ -55,23 +55,58 @@ public final class ChargeProgressTrackerTest {
         frames.observe("a", true, 50d, 1.27, T0 + 30_000, T0 + 30_000);
         frames.observe("a", true, 50d, 1.27, T0 + 40_000, T0 + 40_000);
         check(Math.abs(frames.progress("a", T0 + 40_000).peakAmps - 1.27) < 1e-9, "A stray frame seen four times set the peak");
-        check(frames.progress("a", T0 + 40_000).sinceFullMinutes == 0, "Full current now");
+        check(frames.progress("a", T0 + 40_000).lowMinutes == 0, "Full current now");
         frames.observe("a", true, 50d, 1.0, T0 + 50_000, T0 + 50_000);
-        check(Math.abs(frames.progress("a", T0 + 110_000).sinceFullMinutes - 70 / 60d) < 1e-9, "Minutes since the current last read full");
-        frames.observe("a", true, 50d, 1.0, T0 + 50_000, T0 + 200_000);
+        frames.observe("a", true, 50d, 1.0, T0 + 60_000, T0 + 60_000);
+        check(Math.abs(frames.progress("a", T0 + 110_000).lowMinutes - 20 / 60d) < 1e-9, "The low current's time counts its frames, not the clock");
+        frames.observe("a", true, 50d, 1.0, T0 + 60_000, T0 + 200_000);
         check(Math.abs(frames.progress("a", T0 + 200_000).peakAmps - 1.27) < 1e-9, "A repeat changes nothing");
-        // Review F01 and F10: a lost link forgets the peak only; a charge ended in the background forgets the level too.
-        frames.linkLost();
-        ChargeProgressTracker.Progress lost = frames.progress("a", T0 + 210_000);
-        check(Double.isNaN(lost.peakAmps) && Double.isNaN(lost.sinceFullMinutes) && Math.abs(lost.levelMinutes - 3.5) < 1e-9 && lost.ageMinutes > 3,
-                "A lost link forgets the peak, keeps the level and the age");
-        frames.chargeEnded("b");
-        check(frames.progress("a", T0 + 210_000).levelMinutes > 0, "Another scooter's end changes nothing");
-        frames.chargeEnded("a");
-        check(Double.isNaN(frames.progress("a", T0 + 210_000).levelMinutes), "A charge ended in the background forgets the level");
-        frames.observe("a", true, 50d, 1.0, T0 + 220_000, T0 + 220_000);
-        check(frames.progress("a", T0 + 220_000).levelMinutes == 0 && frames.progress("a", T0 + 220_000).ageMinutes > 3,
-                "The next reading starts the level again; the age is observe's"); 
+        // Round 2 F04: a gap over FRAME_GAP_MS pauses the hold: the gap's time never counts, the time before it is kept.
+        frames.observe("a", true, 50d, 1.0, T0 + 240_000, T0 + 240_000);
+        check(Math.abs(frames.progress("a", T0 + 240_000).lowMinutes - 20 / 60d) < 1e-9, "A 3-minute gap adds nothing to the hold");
+        frames.observe("a", true, 50d, 1.0, T0 + 250_000, T0 + 250_000);
+        check(Math.abs(frames.progress("a", T0 + 250_000).lowMinutes - 30 / 60d) < 1e-9, "Frames after the gap count again");
+        frames.observe("a", true, 50d, 1.27, T0 + 260_000, T0 + 260_000);
+        check(frames.progress("a", T0 + 260_000).lowMinutes == 0, "Full current again: no hold");
+
+        // Round 2 F01 (the rule table): a lost link keeps the session, the peak and the level clock; on the first frame
+        // after it, a current up to RECONNECT_STRONGER times the peak keeps the peak, a stronger one starts it again.
+        ChargeProgressTracker drop = new ChargeProgressTracker();
+        drop.observe("a", false, null, null, T0 - 1000, T0 - 1000);
+        for (int i = 0; i <= 12; i++) drop.observe("a", true, 96d, i < 6 ? 1.27 : 1.0, T0 + i * 10_000L, T0 + i * 10_000L);
+        ChargeProgressTracker.Progress before = drop.progress("a", T0 + 120_000);
+        drop.linkLost();
+        drop.linkLost();
+        ChargeProgressTracker.Progress lost = drop.progress("a", T0 + 130_000);
+        check(Math.abs(lost.peakAmps - 1.27) < 1e-9 && lost.lowMinutes == before.lowMinutes && lost.startObserved && Math.abs(lost.levelMinutes - 130 / 60d) < 1e-9,
+                "A lost link keeps the session, the peak, the hold and the level");
+        drop.observe("a", true, 96d, .95, T0 + 300_000, T0 + 300_000);
+        check(Math.abs(drop.progress("a", T0 + 300_000).peakAmps - 1.27) < 1e-9 && drop.progress("a", T0 + 300_000).lowMinutes == before.lowMinutes,
+                "Back at a faded current: the peak and the hold stand (the gap adds nothing)");
+        drop.linkLost();
+        drop.observe("a", true, 96d, 1.27 * 1.08, T0 + 400_000, T0 + 400_000);
+        check(Math.abs(drop.progress("a", T0 + 400_000).peakAmps - 1.27) < 1e-9, "Back at up to 1.1 times the peak: the same charger");
+        drop.linkLost();
+        drop.observe("a", true, 96d, 2.0, T0 + 500_000, T0 + 500_000);
+        check(Double.isNaN(drop.progress("a", T0 + 500_000).peakAmps) && drop.progress("a", T0 + 500_000).startObserved,
+                "Back above 1.1 times the peak: a stronger charger, the peak starts again; the session stays");
+        drop.observe("a", true, 96d, 2.0, T0 + 510_000, T0 + 510_000);
+        drop.observe("a", true, 96d, 2.0, T0 + 520_000, T0 + 520_000);
+        check(Math.abs(drop.progress("a", T0 + 520_000).peakAmps - 2.0) < 1e-9, "Three new frames make its peak");
+
+        // Round 2 F02 (the rule table): a charge end seen only on the background path ends the session as observe's
+        // charging false does, and a plug-in within START_GRACE_MS is a seen start.
+        drop.chargeEnded("a", T0 + 600_000);
+        check(drop.progress("a", T0 + 600_000) == null, "A background charge end ends the session");
+        drop.observe("a", true, 96d, .8, T0 + 700_000, T0 + 700_000);
+        ChargeProgressTracker.Progress replug = drop.progress("a", T0 + 700_000);
+        check(replug.startObserved && replug.ageMinutes == 0 && Double.isNaN(replug.peakAmps) && replug.levelMinutes == 0,
+                "The replug is a seen start, with no old peak or level");
+        drop.chargeEnded("a", T0 + 800_000);
+        drop.observe("a", true, 96d, .8, T0 + 800_000 + ChargeProgressTracker.START_GRACE_MS + 1, T0 + 800_000 + ChargeProgressTracker.START_GRACE_MS + 1);
+        check(!drop.progress("a", T0 + 800_000 + ChargeProgressTracker.START_GRACE_MS + 1).startObserved, "A plug-in after the grace is not a seen start");
+        drop.chargeEnded("b", T0 + 900_000);
+        check(drop.progress("a", T0 + 900_000) == null, "Another scooter's end is that scooter's, as observe's");
     }
 
     public static void main(String[] args) {

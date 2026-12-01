@@ -549,4 +549,36 @@
     <!-- Beside the route legend's dashed line: parts of the route with no reading. -->
     <string name="rides_legend_missing" volt:screen="Rides, phone and route" volt:purpose="legend">missing</string>
 
+    <!-- Riding totals on the Ride page (2.0.7): four tiles above Recent rides, each one period's distance over the saved
+         rides, with how many rides and how long. The section label above the tiles, shown in capitals like RECENT RIDES. -->
+    <string name="rides_totals_title" volt:screen="Ride page, riding totals" volt:purpose="section label">Totals</string>
+    <!-- A riding totals tile's period: the rides that started today (since midnight). Four tiles share a phone's width;
+         a tile too narrow for a word moves the tiles to two rows of two. -->
+    <string name="rides_totals_today" volt:screen="Ride page, riding totals" volt:purpose="tile label" volt:max="68dp@12sp">Today</string>
+    <!-- A riding totals tile's period: today and the two calendar days before it. -->
+    <string name="rides_totals_three_days" volt:screen="Ride page, riding totals" volt:purpose="tile label" volt:max="68dp@12sp">3 days</string>
+    <!-- A riding totals tile's period: the calendar week so far, from the phone's first day of the week. -->
+    <string name="rides_totals_week" volt:screen="Ride page, riding totals" volt:purpose="tile label" volt:ladder="full" volt:overflow="short" volt:max="68dp@12sp">This week</string>
+    <!-- The same, shorter, where four tiles in a row have no room for the full label. -->
+    <string name="rides_totals_week_short" volt:screen="Ride page, riding totals" volt:purpose="tile label" volt:ladder="short" volt:max="68dp@12sp">Week</string>
+    <!-- A riding totals tile's period: the calendar month so far. -->
+    <string name="rides_totals_month" volt:screen="Ride page, riding totals" volt:purpose="tile label" volt:ladder="full" volt:overflow="short" volt:max="68dp@12sp">This month</string>
+    <!-- The same, shorter, where four tiles in a row have no room for the full label. -->
+    <string name="rides_totals_month_short" volt:screen="Ride page, riding totals" volt:purpose="tile label" volt:ladder="short" volt:max="68dp@12sp">Month</string>
+    <!-- Under a riding totals tile's distance: how many saved rides started in the period. -->
+    <plurals name="rides_totals_rides" volt:screen="Ride page, riding totals" volt:purpose="tile detail">
+        <item quantity="one">%1$d ride</item>
+        <item quantity="other">%1$d rides</item>
+    </plurals>
+    <!-- Under a riding totals tile's distance, on one line where it fits: %1$s is the ride count ("6 rides",
+         rides_totals_rides), %2$s the riding time ("2h 39m"). Where it doesn't fit, the two show on two lines. -->
+    <string name="rides_totals_detail" volt:screen="Ride page, riding totals" volt:purpose="tile detail">%1$s · %2$s</string>
+    <!-- Under a riding totals tile's distance when no saved ride started in the period. -->
+    <string name="rides_totals_none" volt:screen="Ride page, riding totals" volt:purpose="tile detail">No rides</string>
+    <!-- Screen-reader text of a riding totals tile: %1$s is the period ("This week"), %2$s the distance ("26.7 mi"),
+         %3$s the ride count ("6 rides"), %4$s the riding time in words ("2 hours 39 minutes"). -->
+    <string name="rides_totals_description" volt:screen="Ride page, riding totals" volt:purpose="accessibility description">%1$s: %2$s, %3$s, %4$s</string>
+    <!-- Screen-reader text of a riding totals tile with no rides in the period: %1$s is the period ("Today"). -->
+    <string name="rides_totals_description_none" volt:screen="Ride page, riding totals" volt:purpose="accessibility description">%1$s: no rides</string>
+
 </resources>

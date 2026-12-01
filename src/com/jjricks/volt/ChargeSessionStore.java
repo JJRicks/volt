@@ -905,15 +905,20 @@ public final class ChargeSessionStore {
         Map<String,List<double[]>> usable=new LinkedHashMap<>();
         for(Map.Entry<String,List<File>> item:chosen.entrySet()){
             // Oldest first, as before: the newest LEARN_SESSIONS, read now in full.
-            List<Evidence> evidence=new ArrayList<>();
+            List<Evidence> evidence=new ArrayList<>(),baselines=new ArrayList<>(),labelled=new ArrayList<>();
             for(File file:item.getValue()){
                 Session session;
                 try{session=readSaved(file);}catch(FileNotFoundException removed){if(!file.exists())continue;throw removed;}
                 Evidence bins=session==null?null:session.evidence();
                 if(bins!=null)evidence.add(bins);
+                if(bins!=null&&baseline(file.getName()))baselines.add(bins);
+                else if(bins!=null&&ownersLabel(file.getName()))labelled.add(bins);
                 // The same recordings teach the scooter's usable capacity, whichever charger: charge per gauge percent.
                 if(bins!=null)usable.computeIfAbsent(session.profile,ignored->new ArrayList<>()).add(usableSteps(session));
             }
+            // #575 F02: a first charge on the high-speed charger, filed as the stock baseline, leaves the stock curve once a
+            // recording the owner labelled stock disagrees with its power.
+            for(Evidence baseline:baselines)if(disagrees(baseline,labelled))evidence.remove(baseline);
             Facts facts=subjects.get(item.getKey());
             if(!evidence.isEmpty())curves.put(item.getKey(),new Curve(facts.profile,facts.charger,evidence));
         }
@@ -926,6 +931,38 @@ public final class ChargeSessionStore {
             if(learned!=null)capacity.put(item.getKey(),learned);
         }
         return new Snapshot(curves,sessions,bytes,charge,qualified,capacity);
+    }
+    /**
+     * A label the owner gave (#575 F02): a manual recording's charger (picked when it started), one chosen during an
+     * automatic recording (CHOSEN), or the charger setting's (SETTING). A detected label is not: on a model that files a
+     * baseline (no charger detection) it comes from the learned match, which the baseline's own power makes.
+     */
+    static boolean ownersLabel(String id){
+        LabelSource source=labelSource(id);
+        return source==null||source==LabelSource.CHOSEN||source==LabelSource.SETTING;
+    }
+    /** At least this many 1% levels below BASELINE_COMPARE_BELOW that both cover, before a baseline is judged. */
+    static final int BASELINE_COMPARE_LEVELS=3;
+    /** From here up the chargers' tapers overlap (LearnedChargerMatch.SETTLE_SOC), so they tell nothing apart. */
+    static final int BASELINE_COMPARE_BELOW=90;
+    /**
+     * Whether the stock baseline's power disagrees with the recordings the owner labelled with the same charger (#575 F02):
+     * across the 1% levels below {@link #BASELINE_COMPARE_BELOW} where the baseline and those recordings' family power
+     * (Curve.familyWatts' rule) both have a value, at least {@link #BASELINE_COMPARE_LEVELS} of them, the median of the
+     * baseline's power over theirs falls outside the learned match's band (65-135%, Curve.familyPowerMatch). A first
+     * charge on the high-speed charger against stock recordings is about three to five times apart. Too little overlap,
+     * or labelled recordings that don't agree among themselves, keep the baseline: nothing says it is wrong.
+     */
+    static boolean disagrees(Evidence baseline,List<Evidence> labelled){
+        if(labelled.isEmpty())return false;
+        double[] owners=Curve.familyPowers(labelled);List<Double> ratios=new ArrayList<>();
+        for(int bin=0;bin<BASELINE_COMPARE_BELOW;bin++){
+            double mine=baseline.watts[bin],theirs=owners[bin];
+            if(Double.isFinite(mine)&&mine>=1&&Double.isFinite(theirs)&&theirs>=1)ratios.add(mine/theirs);
+        }
+        if(ratios.size()<BASELINE_COMPARE_LEVELS)return false;
+        double ratio=median(ratios);
+        return ratio<.65||ratio>1.35;
     }
     /**
      * {ampere-hours, steps} over a recording's whole-percent steps below UsableCapacity.BULK_LIMIT: each entered by a
@@ -1119,8 +1156,9 @@ public final class ChargeSessionStore {
     /**
      * Whether a saved recording may teach its charger's curve: a manual one, or an automatic one whose label was chosen,
      * detected or the charger setting's. A label that is still a guess when the recording ends labels the file and nothing
-     * else, unless the guess is the scooter's stock baseline (LabelAudit.baseline), which teaches the stock curve. The curve
-     * it teaches is its final label (the header, which a relabel rewrites).
+     * else, unless the guess is the scooter's stock baseline (LabelAudit.baseline), which teaches the stock curve until a
+     * recording the owner labelled stock disagrees with its power ({@link #disagrees}, in snapshot). The curve it teaches is
+     * its final label (the header, which a relabel rewrites).
      */
     public static boolean learnsCurve(String id){return labelSource(id)!=LabelSource.GUESS||baseline(id);}
     private static String csv(Object value){return value==null?"":value.toString();}
