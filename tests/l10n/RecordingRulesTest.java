@@ -39,6 +39,8 @@ public final class RecordingRulesTest {
         keepGrid();
         roundSevenCoverage();
         heldForUndo();
+        heldMovesOutOfTheCache();
+        heldMoveCutShort();
         savedPhoneTrack();
         exemptionInTheJournal();
         discardNotedFirst();
@@ -745,6 +747,114 @@ public final class RecordingRulesTest {
     }
 
     private static byte[] bytes(File f) throws IOException { return Files.readAllBytes(f.toPath()); }
+
+    /** A ride held in the cache folder the way 2.0.6 held it: its journal and phone files under a folder stamped heldAt. */
+    private static File legacyHeld(File legacy, String id, long heldAt) throws IOException {
+        File entry = new File(legacy, id);
+        check(entry.mkdirs(), "a legacy entry is made");
+        Files.write(new File(entry, id + ".csv").toPath(), ("journal " + id + "\n").getBytes(StandardCharsets.UTF_8));
+        Files.write(new File(entry, id + "-phone.csv").toPath(), ("FIX " + id + "\n").getBytes(StandardCharsets.UTF_8));
+        Files.write(new File(entry, id + "-motion.csv").toPath(), ("1,2,3 " + id + "\n").getBytes(StandardCharsets.UTF_8));
+        check(entry.setLastModified(heldAt), "the legacy entry is stamped");
+        return entry;
+    }
+
+    /**
+     * F1 (2.0.7): held rides move from the cache (which Android may clear) to no-backup storage. A ride held before the
+     * update moves with its stamp and still restores by Undo, byte for byte; the old folder goes; a ride held after goes
+     * straight to the new place; the day still runs out from the new place; a second start finds nothing to move; stray
+     * cache files that aren't held rides go, as the cache's purge took them.
+     */
+    private static void heldMovesOutOfTheCache() throws IOException {
+        File dir = Files.createTempDirectory("volt-held-move").toFile();
+        try {
+            File ridesDir = new File(dir, "rides"), legacy = new File(dir, "cache/rides_held"), heldDir = new File(dir, "no_backup/rides-held");
+            PhoneRideStore phone = new PhoneRideStore(new File(dir, "phone-rides"));
+            String id = java.util.UUID.randomUUID().toString(), expiring = java.util.UUID.randomUUID().toString();
+            long heldAt = WALL0 + 60_000;
+            File oldEntry = legacyHeld(legacy, id, heldAt);
+            byte[] journal = bytes(new File(oldEntry, id + ".csv")), raw = bytes(new File(oldEntry, id + "-phone.csv")), motion = bytes(new File(oldEntry, id + "-motion.csv"));
+            legacyHeld(legacy, expiring, heldAt - RideHold.KEEP_MS + 30_000);
+            Files.write(new File(legacy, "stray.tmp").toPath(), new byte[]{1});
+            check(new File(legacy, "not-a-ride").mkdir(), "a stray folder is made");
+            RideStore rides = new RideStore(ridesDir);
+            RideHold hold = new RideHold(heldDir);
+            check(hold.migrate(legacy) == 2, "both held rides move");
+            rides.holdDiscards(hold);
+            check(!legacy.exists(), "the old folder is gone afterwards");
+            check(hold.holds(id) && hold.holds(expiring) && new File(heldDir, id).lastModified() == heldAt, "held in the new place, with the stamp it was held at");
+            check(hold.migrate(legacy) == 0 && hold.holds(id), "a second start finds nothing to move and changes nothing");
+            check(hold.purge(heldAt + 60_000).equals(java.util.Collections.singletonList(expiring)) && hold.holds(id),
+                    "the day runs out from the new place: the older ride goes, the newer stays");
+            check(rides.restoreHeld(id, phone.rawCsv(id), phone.motionCsv(id)), "Undo restores a ride held before the move");
+            check(java.util.Arrays.equals(bytes(rides.journal(id)), journal) && java.util.Arrays.equals(bytes(phone.rawCsv(id)), raw)
+                    && java.util.Arrays.equals(bytes(phone.motionCsv(id)), motion), "byte for byte: the journal and both phone files");
+            check(!hold.holds(id) && !new File(heldDir, id).exists(), "nothing of it left in the hold");
+            // A ride held after the move goes straight to the new place, never the cache.
+            String fresh = discardWithPhone(rides, hold, phone, 500_000);
+            check(new File(new File(heldDir, fresh), fresh + ".csv").isFile() && new File(new File(heldDir, fresh), fresh + "-phone.csv").isFile() && !legacy.exists(),
+                    "a ride held after the move is in the new place, and the cache folder stays gone");
+            check(rides.restoreHeld(fresh, phone.rawCsv(fresh), phone.motionCsv(fresh)), "and Undo restores it");
+            check(new RideHold(new File(dir, "none")).migrate(new File(dir, "cache/absent")) == 0 && !new File(dir, "none").exists(), "no old folder: nothing made, nothing moved");
+        } finally { remove(dir); }
+    }
+
+    /**
+     * F1 (2.0.7): a move cut short by a process death. Between rides: some moved, some not; the next start moves the rest.
+     * Inside a ride (a move that went file by file): some of its files in each place; the next start finishes it, a file
+     * already in both places identically is kept once, one that differs is left where it is (nothing lost), and the ride
+     * keeps the earlier stamp. Every ride restores whole, none twice.
+     */
+    private static void heldMoveCutShort() throws IOException {
+        File dir = Files.createTempDirectory("volt-held-cut").toFile();
+        try {
+            File ridesDir = new File(dir, "rides"), legacy = new File(dir, "cache/rides_held"), heldDir = new File(dir, "no_backup/rides-held");
+            PhoneRideStore phone = new PhoneRideStore(new File(dir, "phone-rides"));
+            long heldAt = WALL0 + 120_000;
+            String a = java.util.UUID.randomUUID().toString(), b = java.util.UUID.randomUUID().toString(), c = java.util.UUID.randomUUID().toString();
+            legacyHeld(legacy, a, heldAt); legacyHeld(legacy, b, heldAt); legacyHeld(legacy, c, heldAt);
+            // Ride a moved whole before the death.
+            check(heldDir.mkdirs(), "the new folder is made");
+            Files.move(new File(legacy, a).toPath(), new File(heldDir, a).toPath());
+            // Ride b was cut off mid-way: its journal moved, its phone file in both places (identical), its motion file not yet.
+            File bNew = new File(heldDir, b), bOld = new File(legacy, b);
+            check(bNew.mkdir(), "b's new folder is made");
+            Files.move(new File(bOld, b + ".csv").toPath(), new File(bNew, b + ".csv").toPath());
+            Files.copy(new File(bOld, b + "-phone.csv").toPath(), new File(bNew, b + "-phone.csv").toPath());
+            byte[] bJournal = bytes(new File(bNew, b + ".csv")), bRaw = bytes(new File(bOld, b + "-phone.csv")), bMotion = bytes(new File(bOld, b + "-motion.csv"));
+            check(bNew.setLastModified(heldAt + 3_600_000) && bOld.setLastModified(heldAt + 3_600_000), "both b folders bear the time of the cut");
+            // Ride c's folder already exists in the new place with a different file of the same name: never overwritten.
+            File cNew = new File(heldDir, c);
+            check(cNew.mkdir(), "c's new folder is made");
+            Files.write(new File(cNew, c + "-motion.csv").toPath(), "different".getBytes(StandardCharsets.UTF_8));
+            byte[] cOldMotion = bytes(new File(new File(legacy, c), c + "-motion.csv"));
+            check(new File(legacy, c).setLastModified(heldAt), "c's old stamp kept");
+
+            RideHold hold = new RideHold(heldDir);
+            check(hold.migrate(legacy) == 1, "the next start finishes b; c can't finish, a was already moved");
+            check(hold.holds(a) && hold.holds(b) && hold.holds(c), "every ride is held in the new place");
+            check(!new File(legacy, a).exists() && !bOld.exists(), "a and b are gone from the old folder");
+            check(java.util.Arrays.equals(bytes(new File(bNew, b + ".csv")), bJournal) && java.util.Arrays.equals(bytes(new File(bNew, b + "-phone.csv")), bRaw)
+                    && java.util.Arrays.equals(bytes(new File(bNew, b + "-motion.csv")), bMotion) && bNew.list().length == 3, "b whole, each file once");
+            check(bNew.lastModified() == heldAt + 3_600_000, "b keeps the earlier of its two stamps (here both the cut's: its hold runs longer, never shorter)");
+            check(new File(new File(legacy, c), c + "-motion.csv").isFile() && java.util.Arrays.equals(bytes(new File(new File(legacy, c), c + "-motion.csv")), cOldMotion)
+                    && "different".equals(new String(bytes(new File(cNew, c + "-motion.csv")), StandardCharsets.UTF_8)),
+                    "c's differing file is left in the old place, the new one untouched: nothing lost or overwritten");
+            check(new File(cNew, c + ".csv").isFile() && new File(cNew, c + "-phone.csv").isFile() && !new File(new File(legacy, c), c + ".csv").exists(),
+                    "c's other files moved");
+            check(cNew.lastModified() <= heldAt, "c keeps the earlier stamp, the one it was held at");
+            check(legacy.isDirectory(), "the old folder stays while something is left in it");
+            check(hold.migrate(legacy) == 0 && hold.holds(c), "a further start changes nothing for c");
+
+            RideStore rides = new RideStore(ridesDir);
+            rides.holdDiscards(hold);
+            check(rides.restoreHeld(a, phone.rawCsv(a), phone.motionCsv(a)) && rides.restoreHeld(b, phone.rawCsv(b), phone.motionCsv(b)),
+                    "Undo restores a and b");
+            check(java.util.Arrays.equals(bytes(rides.journal(b)), bJournal) && java.util.Arrays.equals(bytes(phone.rawCsv(b)), bRaw)
+                    && java.util.Arrays.equals(bytes(phone.motionCsv(b)), bMotion), "b byte for byte");
+            check(!hold.holds(a) && !hold.holds(b) && !new File(heldDir, b).exists(), "nothing of a or b left held");
+        } finally { remove(dir); }
+    }
     /** A short ride with phone files, discarded through RideStore.stop into the hold; returns its id. */
     private static String discardWithPhone(RideStore rides, RideHold hold, PhoneRideStore phone, long t) throws IOException {
         rides.start(PROFILE, "", WALL0 + t, t);
@@ -1048,8 +1158,11 @@ public final class RecordingRulesTest {
         String phoneGo = src.substring(d, src.indexOf("\n    }", d));
         check(phoneGo.contains("undoneRides.remove(id))return;") && phoneGo.indexOf("rideHold.add(id,") < phoneGo.indexOf("phoneRides.delete(id)"),
                 "a discarded ride's phone files join it in holding, and an Undo that came first leaves them in place");
-        check(src.contains("rideHold=new RideHold(new File(getCacheDir(),\"rides_held\"));rides.holdDiscards(rideHold);"),
-                "held rides live in the app's cache, outside every backup and export");
+        check(src.contains("rideHold=new RideHold(new File(getNoBackupFilesDir(),\"rides-held\"));rideHold.migrate(new File(getCacheDir(),\"rides_held\"));rides.holdDiscards(rideHold);"),
+                "held rides live in no-backup storage, which Android never clears, moved out of the cache before the store holds a discard");
+        check(src.indexOf("rideHold.migrate(") < src.indexOf("finishPhoneDiscards();purgeHeldRides();"), "the move comes before the first purge");
+        check(BackupRegistry.root("no_backup/rides-held") == null && BackupRegistry.root("no_backup/rides-held/x/y.csv") == null,
+                "held rides are in no backup or export");
         check(phoneKm.contains("phoneRecorder.active()&&!phoneRecorder.flushAndWait(PHONE_FLUSH_WAIT_MS)&&!phoneRecorder.flushAndWait(PHONE_FLUSH_WAIT_MS))return RideStore.PHONE_TRACK_UNKNOWN;"),
                 "both flush waits timed out: the track is unknown and keeps the ride (round 7 F05)");
         int g = src.indexOf("rides.markGap(wall, mono, ble.scooterOff() ? \"Scooter switched off\" : \"Bluetooth disconnected\");");

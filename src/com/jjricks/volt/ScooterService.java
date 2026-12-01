@@ -256,8 +256,9 @@ public final class ScooterService extends Service {
             // Only a ride that may still be recording is read now; warmRides() reads the rest after the connection starts.
             rides = new RideStore(new File(getFilesDir(), "rides"), true, new File(getNoBackupFilesDir(), "rides-index"));
             autoEnds.reconcile(rides.automaticStopsAtLoad());
-            // A ride the short-ride rule discards is held a day for Undo (RideHold), in the app's cache, outside every backup and export.
-            rideHold=new RideHold(new File(getCacheDir(),"rides_held"));rides.holdDiscards(rideHold);
+            // A ride the short-ride rule discards is held a day for Undo (RideHold), in no-backup storage, outside every backup and
+            // export, where Android never clears it; rides held in the cache before 2.0.7 move there first (RideHold.migrate).
+            rideHold=new RideHold(new File(getNoBackupFilesDir(),"rides-held"));rideHold.migrate(new File(getCacheDir(),"rides_held"));rides.holdDiscards(rideHold);
         }catch(IOException e){rides=null;}
         history=new TelemetryHistory(this);ensureDisplayCache();
         try { chargeStore=new ChargeSessionStore(new File(getFilesDir(),"charge-recordings"),ChargeAutoRecordPolicy.RULES);refreshChargeCurves(); }

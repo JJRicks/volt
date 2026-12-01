@@ -3,6 +3,9 @@
 import argparse
 import hashlib
 import pathlib
+import socket
+import time
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -16,6 +19,45 @@ ARTIFACTS = {
     'annotation-1.3.0.jar': ('https://dl.google.com/dl/android/maven2/androidx/annotation/annotation/1.3.0/annotation-1.3.0.jar', '97dc45afefe3a1e421da42b8b6e9f90491477c45fc6178203e3a5e8a05ee8553'),
 }
 
+# A download Maven Central or Google's Maven turned away for now (CI saw HTTP 429) is tried again after a wait that doubles:
+# 5 tries over about 30 s, or the server's own Retry-After when it names one, up to a minute. Any other refusal fails at once.
+ATTEMPTS = 5
+FIRST_WAIT_S = 2.0
+MAX_WAIT_S = 60.0
+RETRY_STATUS = frozenset((408, 429, 500, 502, 503, 504))
+
+
+def _retry_after(error):
+    try:
+        value = float(error.headers.get('Retry-After', ''))
+    except (AttributeError, TypeError, ValueError):
+        return None
+    return value if value >= 0 else None
+
+
+def download(url, opener=urllib.request.urlopen, sleep=time.sleep, attempts=ATTEMPTS, log=print):
+    """The bytes at url, trying again with backoff after a temporary refusal or a network failure. The caller checks the hash."""
+    wait = FIRST_WAIT_S
+    for attempt in range(1, attempts + 1):
+        try:
+            with opener(url, timeout=30) as response:
+                return response.read(16 * 1024 * 1024)
+        except urllib.error.HTTPError as error:
+            if error.code not in RETRY_STATUS or attempt == attempts:
+                raise
+            pause = min(MAX_WAIT_S, max(wait, _retry_after(error) or 0))
+            reason = 'HTTP %d' % error.code
+        except (urllib.error.URLError, socket.timeout, ConnectionError) as error:
+            if attempt == attempts:
+                raise
+            pause = min(MAX_WAIT_S, wait)
+            reason = type(error).__name__
+        log('%s: %s, trying again in %.0f s (%d of %d)' % (url.rsplit('/', 1)[-1], reason, pause, attempt + 1, attempts))
+        sleep(pause)
+        wait *= 2
+    raise AssertionError('unreachable')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--fetch', action='store_true', help='Explicitly download missing, checksum-pinned dependencies')
@@ -27,7 +69,7 @@ def main():
         if not path.is_file():
             if not args.fetch:
                 raise SystemExit('Missing pinned dependencies. Run: python3 setup/shizuku-dependencies.py --fetch')
-            data = urllib.request.urlopen(url, timeout=30).read(16 * 1024 * 1024)
+            data = download(url)
             if hashlib.sha256(data).hexdigest() != expected:
                 raise SystemExit('Dependency checksum mismatch: ' + name)
             path.write_bytes(data)

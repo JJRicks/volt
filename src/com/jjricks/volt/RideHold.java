@@ -8,9 +8,9 @@ import java.util.List;
 
 /**
  * Rides the short-ride rule discarded (RideStore.kept), held for {@link #KEEP_MS} so Undo can bring one back (owner, Nov 24
- * 2026). Each is a folder named by its ride id under the holding folder, which lives in the app's cache storage: outside
- * the ride list, every backup, the app data export and Android's own backup (Android may clear it when the phone runs out
- * of space, which only ends a hold early). Its files are moved in and back exactly as they were,
+ * 2026). Each is a folder named by its ride id under the holding folder, which lives in the app's no-backup storage
+ * (getNoBackupFilesDir): outside the ride list, every backup, the app data export and Android's own backup, and, unlike the
+ * cache it lived in before 2.0.7 ({@link #migrate}), never cleared by Android. Its files are moved in and back exactly as they were,
  * never copied, so a ride is in one place at a time. The folder's modified time is when the ride was held; files added to
  * it later (the phone track, once its recorder finishes) keep that time. Everything is on disk, so a process death in
  * between loses nothing.
@@ -96,6 +96,59 @@ final class RideHold {
             if (age > KEEP_MS || age < -KEEP_MS) { delete(entry); removed.add(entry.getName()); }
         }
         return removed;
+    }
+
+    /**
+     * Moves every ride held in the old holding folder (the app's cache, before 2.0.7) into this one, each with its stamp, and
+     * removes the old folder once it is empty; anything there that isn't a held ride goes, as the cache's purge would have
+     * taken it. Each ride moves as one folder rename, so a process death between two leaves every ride whole in one place,
+     * and the next start moves the rest. A ride found in both places (a move that had to go file by file and was cut short)
+     * is finished file by file: a file already moved is never moved again, one already in both places identically loses
+     * its old copy, and one that differs stays where it is, so nothing is lost or duplicated. Such a ride keeps the earlier
+     * of its two folders' stamps: a cut-short move can lengthen its hold, never shorten it. Returns the rides moved or
+     * finished.
+     */
+    synchronized int migrate(File legacy) {
+        File[] entries = legacy == null ? null : legacy.listFiles();
+        if (entries == null) return 0;
+        if (!(root.isDirectory() || root.mkdirs())) return 0;
+        int moved = 0;
+        for (File old : entries) {
+            if (!old.isDirectory() || !validId(old.getName())) { if (old.isDirectory()) delete(old); else old.delete(); continue; }
+            File entry = new File(root, old.getName());
+            long stamp = old.lastModified();
+            if (!entry.exists()) {
+                try {
+                    Files.move(old.toPath(), entry.toPath());
+                    entry.setLastModified(stamp);
+                    moved++;
+                    continue;
+                } catch (IOException | RuntimeException renameFailed) { /* file by file below */ }
+            }
+            if (finish(old, entry, stamp)) moved++;
+        }
+        String[] left = legacy.list();
+        if (left != null && left.length == 0) legacy.delete();
+        return moved;
+    }
+    /** migrate's file-by-file move of one ride: true when its old folder is gone. */
+    private static boolean finish(File old, File entry, long stamp) {
+        boolean existed = entry.isDirectory();
+        if (!existed && !entry.mkdir()) return false;
+        long keep = existed ? Math.min(stamp, entry.lastModified()) : stamp;
+        boolean all = true;
+        File[] files = old.listFiles();
+        if (files != null) for (File file : files) {
+            File target = new File(entry, file.getName());
+            try {
+                if (!file.isFile()) { all = false; continue; }
+                if (!target.exists()) Files.move(file.toPath(), target.toPath());
+                else if (target.isFile() && java.util.Arrays.equals(Files.readAllBytes(file.toPath()), Files.readAllBytes(target.toPath()))) Files.delete(file.toPath());
+                else all = false;
+            } catch (IOException | RuntimeException failed) { all = false; }
+        }
+        entry.setLastModified(Math.max(0, keep));
+        return all && old.delete();
     }
 
     private static boolean moveIn(File entry, File... files) {
