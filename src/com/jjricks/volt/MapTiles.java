@@ -224,8 +224,9 @@ final class MapTiles {
             Bitmap result = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
             if (result == null) throw new IOException("Invalid tile image");
             if (!noStore) {
-                File temporary = new File(directory, image.getName() + ".part");
+                File temporary = null;
                 try {
+                    temporary = part(image);
                     try (OutputStream output = new FileOutputStream(temporary)) { output.write(bytes); }
                     // The image saved but not its meta (a full disk): the store makes a little room, as for the image.
                     if (temporary.renameTo(image) && !saveMeta(meta, refreshed)) store.writeFailed();
@@ -234,7 +235,7 @@ final class MapTiles {
                     // The phone's storage is full (or the folder can't be written): the store makes a little room.
                     store.writeFailed();
                 } finally {
-                    temporary.delete();
+                    if (temporary != null) temporary.delete();
                 }
             } else {
                 image.delete();
@@ -342,13 +343,23 @@ final class MapTiles {
 
     /** Writes a meta file whole (through a .part); false when it couldn't be written (a full disk). */
     private static boolean saveMeta(File file, Properties value) {
-        File temporary = new File(file.getParentFile(), file.getName() + ".part");
+        File temporary = null;
         try {
+            temporary = part(file);
             try (OutputStream out = new FileOutputStream(temporary)) { value.store(out, "Tile cache"); }
             return temporary.renameTo(file);
         } catch (IOException full) {
             return false;
-        } finally { temporary.delete(); }
+        } finally { if (temporary != null) temporary.delete(); }
+    }
+
+    /**
+     * A new temporary file beside file for one write ("3-1-2.png.<random>.part"): two map views writing the same tile
+     * at once (Just back and a ride map) never share one, so neither's rename fails for the other's. Named after the
+     * file, so the store evicts a leftover one with its tile (MapStore).
+     */
+    private static File part(File file) throws IOException {
+        return File.createTempFile(file.getName() + ".", ".part", file.getParentFile());
     }
 
     private static long number(String value, long fallback) {

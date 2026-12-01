@@ -294,6 +294,10 @@ public final class MapTilesValidation extends ValidationInstrumentation {
         require(stale.image().setLastModified(old), "Cannot age the stale tile");
         stale.offline = true; stale.now += 120_000;
         require(stale.tiles.get(3, 1, 2) != null && stale.image().lastModified() / 1000 == stale.now / 1000, "An offline tile shown from the store was not marked used");
+        // Each write has its own temporary file (MapTiles.part), and none is left behind after a save.
+        for (Fixture each : new Fixture[]{fixture, strict, stale})
+            for (File file : Objects.requireNonNull(each.provider().listFiles()))
+                require(!file.getName().endsWith(".part"), "A temporary file was left behind: " + file.getName());
         checks.add("map store: 200 and 304 refreshes and offline use mark a tile used; a must-revalidate tile stays hidden offline but kept");
     }
 

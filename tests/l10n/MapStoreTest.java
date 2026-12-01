@@ -36,6 +36,9 @@ public final class MapStoreTest {
             twoViewsAtOnce();
             limitNeverWaits();
             clearDuringRevalidation();
+            overlappingSavesDontRescan();
+            evictionDuringRefresh();
+            firstLimitTrims();
             writeFailureShrinks();
             missingAndUnwritableFolders();
             migration();
@@ -286,6 +289,71 @@ public final class MapStoreTest {
         File[] again = tile(provider, "5-1-0", 200_000, T0 + 120_000);
         store.stored(T0 + 120_000, replaced2, mark2, again);
         check(store.counted() == MapStore.bytes(again), "a refresh with no scan between counts its new size once: " + store.counted());
+    }
+
+    /**
+     * Two tile threads, each saving a tile it marked before the other's save (#664 review, F03): the store counts as it
+     * goes after its first scan. Before, any scan moved the mark, so each save sent the other thread's into a full rescan.
+     */
+    private static void overlappingSavesDontRescan() throws Exception {
+        File root = folder("cascade");
+        File provider = new File(root, "osm");
+        for (int i = 0; i < 2000; i++) tile(provider, "14-" + i + "-0", 2000, T0);
+        MapStore store = MapStore.at(root);   // a new process's store: no count yet, limit never set
+        long before = store.scansRun();
+        // A pipeline: A marks, B marks, A saves, A marks its next, B saves, B marks its next, ...
+        long markA = store.mark(), markB = store.mark();
+        for (int i = 0; i < 20; i++) {
+            store.stored(T0 + i, 0, markA, tile(provider, "15-" + i + "-0", 2000, T0 + 1000L * i));
+            markA = store.mark();
+            store.stored(T0 + i, 0, markB, tile(provider, "15-" + i + "-1", 2000, T0 + 1000L * i));
+            markB = store.mark();
+        }
+        long scans = store.scansRun() - before;
+        check(scans == 1, "40 overlapping saves ran " + scans + " whole-store scans (one, the first count, expected)");
+        check(store.counted() == store.size(), "and the running count is the disk's");
+    }
+
+    /** An eviction (a lowered limit's trim) between a refresh's mark and its save: no undercount (#664 review, F05). */
+    private static void evictionDuringRefresh() throws Exception {
+        File root = folder("evict-refresh");
+        MapStore store = MapStore.at(root);
+        settled(store.limit(250 * MB));
+        File provider = store.provider("osm");
+        File[] refreshing = tile(provider, "16-0-0", 400_000, T0);           // used longest ago: the trim takes it
+        for (int i = 1; i < 6; i++) tile(provider, "16-" + i + "-0", 400_000, T0 + i * 60_000L);
+        store.size();
+        long mark = store.mark(), replaced = MapStore.bytes(refreshing);
+        settled(store.limit(2 * MB));                                         // trims to 1.8 MB: 16-0-0 and 16-1-0 go
+        check(!refreshing[0].exists(), "the trim evicted the refreshing tile");
+        File[] saved = tile(provider, "16-0-0", 400_000, T0 + 900_000);
+        store.stored(T0 + 900_000, replaced, mark, saved);
+        long onDisk = store.size();
+        check(store.counted() == onDisk, "an eviction mid-refresh leaves the count at the disk's: " + store.counted() + " vs " + onDisk);
+        // A count alone (no file removed) doesn't move the mark.
+        long quiet = store.mark();
+        store.size(); store.trim();
+        check(store.mark() == quiet, "a count or a trim that removes nothing moves the mark");
+    }
+
+    /** The first limit a process sets trims a store already over it (a restored 250 MB over a 1 GB store, #664 F02). */
+    private static void firstLimitTrims() throws Exception {
+        File root = folder("first-limit");
+        File provider = new File(root, "osm");
+        provider.mkdirs();
+        // Two sparse 140 MB tiles (no real disk use), older and newer, and a small newest one: 280 MB over 250 MB.
+        for (int i = 0; i < 2; i++) {
+            File image = new File(provider, "17-" + i + "-0.png");
+            try (java.io.RandomAccessFile big = new java.io.RandomAccessFile(image, "rw")) { big.setLength(140 * MB); }
+            check(image.setLastModified(T0 + i * 60_000L), "cannot age a sparse tile");
+        }
+        MapStore store = MapStore.at(root);
+        java.util.concurrent.Future<?> first = store.limit(250 * MB);         // the same as the starting 250 MB
+        check(first != null, "the first limit a process sets starts a trim even when it equals the start");
+        settled(first);
+        check(store.size() <= 250 * MB && !new File(provider, "17-0-0.png").exists() && new File(provider, "17-1-0.png").isFile(),
+                "a store over the first limit set is trimmed, oldest first: " + store.size());
+        check(store.limit(250 * MB) == null, "setting it again starts none");
     }
 
     /** A write the phone's full storage refused: the store gives up its oldest tiles (a twentieth, at least 1 MB). */

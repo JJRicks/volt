@@ -62,8 +62,15 @@ final class MapStore {
     private volatile long limit = DEFAULT_MB * MB;
     /** Bytes stored as last counted, kept up as tiles are saved; -1 until the first scan in this process. */
     private long total = -1;
-    /** Counts this store's scans (a Clear or a trim recounts): see mark(). */
-    private volatile long scans;
+    /**
+     * Counts this store's removals (a Clear, an eviction that deleted files), each moved only after its deletes: see
+     * mark(). A plain count never moves it, so two tile threads saving at once don't send each other into rescans.
+     */
+    private volatile long removals;
+    /** Whole-store scans this process ran (MapStoreTest: a save counts as it goes, it doesn't rescan). */
+    private volatile long scansRun;
+    /** Whether this process set the limit yet: the first setting trims a store already over it (a restored limit). */
+    private volatile boolean limitSet;
 
     private MapStore(File root) { this.root = root; }
 
@@ -101,20 +108,26 @@ final class MapStore {
     long limit() { return limit; }
 
     /**
-     * Sets the limit without waiting on the store (a map view sets it as it opens). A lower limit than before trims the
-     * store at once on a thread of its own (also a lower one a restore brought); the returned trim, else null.
+     * Sets the limit without waiting on the store (a map view sets it as it opens). A lower limit than before, or the
+     * first one this process sets (it may be a restored limit the store is already over), trims the store at once on a
+     * thread of its own; the returned trim, else null.
      */
     Future<?> limit(long bytes) {
         long next = Math.max(MB, bytes), before = limit;
+        boolean first = !limitSet;
+        limitSet = true;
         limit = next;
-        return next < before ? TRIMS.submit(this::trim) : null;
+        return next < before || first ? TRIMS.submit(this::trim) : null;
     }
 
     /**
-     * Where the count stands, taken before a tile's old size is read (bytes()): a scan since (a Clear, a trim) makes
-     * stored() count afresh instead of subtracting a size the scan already left out.
+     * Where the removals stand, taken before a tile's old size is read (bytes()): a Clear or an eviction since (moved
+     * after its deletes) makes stored() count afresh instead of subtracting a size that may be gone already.
      */
-    long mark() { return scans; }
+    long mark() { return removals; }
+
+    /** Whole-store scans this process has run, for tests. */
+    long scansRun() { return scansRun; }
 
     /** Trims the store now when it is over its limit (a lowered limit takes effect at once). Scans: not on the UI thread. */
     synchronized void trim() { trimTo(limit * TRIM_PERCENT / 100, true); }
@@ -134,7 +147,7 @@ final class MapStore {
      */
     synchronized void stored(long now, long replaced, long mark, File... files) {
         for (File file : files) if (file.isFile()) file.setLastModified(now);
-        if (mark != scans) total = -1;
+        if (mark != removals) total = -1;
         if (total >= 0) total = Math.max(0, total - replaced + bytes(files));
         if (total < 0 || total > limit) trimTo(limit * TRIM_PERCENT / 100, true);
     }
@@ -169,6 +182,7 @@ final class MapStore {
             }
         }
         total = scan(null);
+        removals++;   // after the deletes: a mark taken mid-Clear still differs
         return freed;
     }
 
@@ -256,7 +270,7 @@ final class MapStore {
             }
         }
         total = sum;
-        scans++;
+        scansRun++;
         return sum;
     }
 
@@ -266,6 +280,7 @@ final class MapStore {
         long sum = scan(tiles);
         if (overOnly ? sum <= limit : sum <= target) return;
         tiles.sort((a, b) -> a.used != b.used ? Long.compare(a.used, b.used) : a.name.compareTo(b.name));
+        boolean deleted = false;
         for (Tile tile : tiles) {
             if (sum <= target) break;
             // Sidecars first (the image is first by name): an eviction cut short leaves at most an image without its meta,
@@ -273,9 +288,12 @@ final class MapStore {
             for (int i = tile.files.size() - 1; i >= 0; i--) {
                 File file = tile.files.get(i);
                 long length = file.length();
-                if (file.delete() || !file.exists()) sum -= length;
+                if (file.delete()) deleted = true;
+                if (!file.exists()) sum -= length;
             }
         }
         total = sum;
+        // After the deletes, and only when something went: a refresh that marked before or during them recounts.
+        if (deleted) removals++;
     }
 }
