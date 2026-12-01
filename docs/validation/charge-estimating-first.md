@@ -24,7 +24,10 @@ It is fed once per fresh frame in `ScooterService.updateChargerDetection()`, aft
 observers. That runs only while status is under about 7 s old, and out of sight status comes every 15 s, so the hold is
 also fed the charging state alone from `updateChargeLive()`, the reports the live card follows. A pause and resume
 between background status reads then still starts a new hold. A not-charging state seen there also ends charger
-detection's charge, so a charger swapped in the pause isn't taken for the old one.
+detection's charge, and the learned-curve match's (`LearnedChargerMatch`), so a charger swapped in the pause isn't
+taken for the old one. For the same reason a running automatic recording whose label was detected counts, for the
+hold, only while detection names a charger again (`ChargeEstimateHold.inEffect`, review of #619 round 3); a label the
+owner chose, the charger setting's, or a manual recording's still counts.
 
 - **Scope:** models with charger detection (`ChargerDetection.supports`: the UT5 MAX).
   - On other models the charger is never identified. The hold would be a flat three minutes on every charge, followed
