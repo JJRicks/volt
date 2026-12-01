@@ -321,6 +321,10 @@ STEPS += [
     # wide Clean Home hosts pages beside the scooter pane; the wide Widgets layout shows All rides in two panes.
     inst('fold-keeps-place-clean', PKG + '.FoldPlaceValidation', '-e', 'home', 'clean', '-e', 'theme', 'dark'),
     inst('fold-keeps-place-widgets', PKG + '.FoldPlaceValidation', '-e', 'home', 'widgets', '-e', 'theme', 'light'),
+    # Riding totals on the Ride page (2.0.7): Today, 3 days, This week and This month over the saved rides, at the phone's size
+    # and the unfolded Fold (the validation sets wm size and density itself), dark and light, the largest Text size and both
+    # units; the ride being recorded left out; Today emptied at midnight with the page open and after a return to the app.
+    inst('ride-totals', PKG + '.RideTotalsValidation'),
     # Every model's photo framed like the UT5 MAX's (owner, Nov 17 2026): the whole set side by side, and Home (Widgets and Clean)
     # as the UT5 MAX, GT3 Max, GT5 Max and N65i, at 412 dp in light and dark and on the Fold unfolded.
     inst('model-photos-412-light', T + 'ModelPhotosValidation', '-e', 'theme', 'light', '-e', 'size_label', '412', size='412x915'),

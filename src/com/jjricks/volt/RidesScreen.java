@@ -110,6 +110,8 @@ public final class RidesScreen implements AppScreen {
     private RideRecordTile.Look recordLook = RideRecordTile.Look.START;
     /** The Record ride tile's rungs for its current look (recordRungs), and whether its full name wraps before a shorter rung. */
     private String[] recordRungs; private boolean recordWraps;
+    /** SUMMARY only: riding totals over the saved rides (2.0.7); null elsewhere. */
+    private RideTotalsView totals;
     /** ALL only: Compare two rides (SUMMARY links to ALL instead). */
     private Row compareRow;
     /** SENSORS only: the Next ride tag shown while a ride records, since a change applies to the next recording. */
@@ -303,6 +305,9 @@ public final class RidesScreen implements AppScreen {
         if (mode == SUMMARY) {
             // The last few rides come before the links, and never grow into the whole history.
             visibleHistory = RECENT_RIDES;
+            // Riding totals (2.0.7): today, 3 days, this week and this month, above Recent rides.
+            totals = new RideTotalsView(ui, preferences);
+            page.addView(totals.view);
             page.addView(head); page.addView(history); page.addView(comparison);
         } else { page.addView(comparison); page.addView(head); page.addView(history); }
         if (wide) {
@@ -654,6 +659,7 @@ public final class RidesScreen implements AppScreen {
             for (RideStore.Summary s : summaries) if (!s.active) { stopped.add(s); signature.append(s.id).append(':').append(s.sampleCount).append(':').append(s.label).append(';'); }
             signature.append('|').append(visibleHistory);
             savedCount = stopped.size();
+            if (totals != null) totals.update(summaries);
             String chosen = wide ? chosenRide(stopped) : null;
             if (signature.toString().equals(historySignature)) {
                 updateHistoryCount();
@@ -3119,6 +3125,7 @@ public final class RidesScreen implements AppScreen {
     @Override public void close() {
         if (wide && !closed) wideListScroll = scroll.getScrollY();
         closed = true; phoneRefreshers.clear(); phoneLoader.shutdownNow(); chartLoader.shutdownNow();
+        if (totals != null) totals.close();
         // Not interrupted: a read in progress finishes and fills the ride cache for the next visit.
         rideListLoader.shutdown(); thumbLoader.shutdownNow(); for (RouteMapView map : maps) map.close(); maps.clear();
         for (AlertDialog dialog : new ArrayList<AlertDialog>(dialogs)) dialog.dismiss(); dialogs.clear();

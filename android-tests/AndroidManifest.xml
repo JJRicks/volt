@@ -63,6 +63,7 @@
   <instrumentation android:name="com.jjricks.volt.EstimateTipValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated Home estimate tip validation (simulator)" />
   <instrumentation android:name="com.jjricks.volt.ChargePictureValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated charging pictures on Widgets and Clean Home validation (simulator)" />
   <instrumentation android:name="com.jjricks.volt.FoldPlaceValidation" android:targetPackage="com.jjricks.volt" android:label="Folding and unfolding keep the owner's place (simulator)" />
+  <instrumentation android:name="com.jjricks.volt.RideTotalsValidation" android:targetPackage="com.jjricks.volt" android:label="Ride page riding totals: periods, ladder, live ride and midnight (simulator)" />
   <instrumentation android:name="com.jjricks.volt.JustBackBasemapValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated Clean Home Just back basemap switch validation (simulator)" />
   <instrumentation android:name="com.jjricks.volt.RecordingMomentValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated Clean Home recording moment validation (simulator and cached readings)" />
   <instrumentation android:name="com.jjricks.volt.MapStorageValidation" android:targetPackage="com.jjricks.volt" android:label="Map settings' Map storage rows: size, limit, trim and Clear over a synthetic tile store" />
