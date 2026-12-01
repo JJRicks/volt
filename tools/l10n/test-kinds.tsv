@@ -108,6 +108,9 @@ tests/l10n/OwnerSetupTest.java	proof	references the catalog (T, M, Msg or Englis
 tests/l10n/ReadingSearchMatcherTest.java	feature	that both reading pickers share one matcher, read from source; not which words
 tests/l10n/ReadingsCatalogTest.java	proof	references the catalog (T, M, Msg or EnglishText), so it asserts catalog English or how code calls it
 tests/l10n/RecorderTapTest.java	feature	the ride recorder card's tap targets and rows; no shown text
+tests/l10n/RecordingClockTest.java	proof	asserts the Ride clock's paused words and its description in English
+tests/l10n/RecordingFitTest.java	proof	references the catalog (T, M, Msg or EnglishText), so it asserts catalog English or how code calls it
+tests/l10n/RecordingMomentTest.java	proof	asserts the Ride clock's words and values in English
 tests/l10n/RecordingPillTest.java	proof	references the catalog (T, M, Msg or EnglishText), so it asserts catalog English or how code calls it
 tests/l10n/RecordingRulesTest.java	feature	added by #643: charge-ends-ride and short-ride rules on synthesized timelines, plus wiring in source; asserts end codes, not words
 tests/l10n/ReleaseHoldsTest.java	feature	the release hold's persistence and BleController's use of it, read from source; no words

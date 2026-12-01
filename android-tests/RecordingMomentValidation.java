@@ -167,6 +167,7 @@ public final class RecordingMomentValidation extends ValidationInstrumentation {
         openRidingFromButton();
         openRidePageFromMoment();
         storagePaused(parked);
+        pauseEndsWithTheRide();
 
         // Reconnecting: the simulator's dropout holds the link in Connecting, as a real dropout does.
         main(() -> service.ble.setSimulationScript(ScooterSimulation.DROPOUT));
@@ -247,6 +248,37 @@ public final class RecordingMomentValidation extends ValidationInstrumentation {
                 "Cleared, the moment did not return to Recording: \"" + onMain(() -> side().getText()) + "\"");
         requireFits();
         checks.add(size + ": saving resumed: the moment healthy again, \"" + onMain(() -> side().getText()) + "\"");
+    }
+
+    /**
+     * #650 round 2 F03: a ride that stops after a storage-full pause reads "Ride saved" alone for the hand-off, never beside
+     * the pause's old words. The moment is paused as Clean pauses it, then ended as Clean ends it at the stop
+     * (CleanHomeScreen: RecordingView.ended; paused() is only called while recording), and its head row measured at once,
+     * before any refresh could bind it again. Then the next bind makes it a recording again.
+     */
+    private void pauseEndsWithTheRide() throws Exception {
+        String full = HubText.recordingPaused(RecordingFit.Pause.STORAGE_FULL, true).render(), shorter = HubText.recordingPaused(RecordingFit.Pause.STORAGE_FULL, false).render();
+        String savedWord = HubText.recordingSaved().render();
+        String[] seen = new String[1];
+        main(() -> {
+            RecordingView moment = view();
+            moment.paused(RecordingFit.Pause.STORAGE_FULL);
+            moment.ended(System.currentTimeMillis());
+            moment.measure(View.MeasureSpec.makeMeasureSpec(moment.getWidth(), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(moment.getHeight(), View.MeasureSpec.EXACTLY));
+            TextView words = side(), label = (TextView) field(moment, "label");
+            boolean wordsShown = words.getVisibility() == View.VISIBLE && words.getText().length() > 0;
+            seen[0] = "\"" + label.getText() + "\"" + (label.getVisibility() == View.VISIBLE ? "" : " (hidden)") + (wordsShown ? " beside \"" + words.getText() + "\"" : " alone");
+            // Back to the service's own state before checking, so a failure leaves the rest of the run as it was.
+            moment.paused(service.recordingPause());
+            require(label.getVisibility() == View.VISIBLE && savedWord.contentEquals(label.getText()), "Stopped after a storage pause, the head row does not read \"" + savedWord + "\": " + seen[0]);
+            require(!wordsShown || !(full.contentEquals(words.getText()) || shorter.contentEquals(words.getText())),
+                    "Stopped after a storage pause, \"" + savedWord + "\" still sits beside the pause's words: " + seen[0]);
+        });
+        main(() -> activity.redraw());
+        await(() -> { activity.redraw(); return field(view(), "look") == RecordingPill.Look.RECORDING && ((View) field(view(), "label")).isShown()
+                && !savedWord.contentEquals(((TextView) field(view(), "label")).getText()); }, 10000,
+                "After the hand-off check the moment did not return to Recording: \"" + onMain(() -> ((TextView) field(view(), "label")).getText()) + "\"");
+        checks.add(size + ": stopped after a storage pause: " + seen[0] + ", no pause words beside it (#650 F03)");
     }
 
     private void pausedState(int[] parked, RecordingFit.Pause pause, String serviceWords, String shotName) throws Exception {
