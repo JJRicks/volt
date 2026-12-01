@@ -1,0 +1,5 @@
+# 2.0.7: what each manual prints for a maintenance task (its number and instruction line), against the research table.
+# The maintenance classes and Fmt are compiled through maintenance-manual.sources and tests/run.sh.
+src/com/jjricks/volt/MaintenanceView.java
+src/com/jjricks/volt/MaintenanceDefaults.java
+tests/l10n/MaintenanceSpecsTest.java

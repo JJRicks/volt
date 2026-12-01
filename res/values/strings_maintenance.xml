@@ -53,6 +53,26 @@
     <string name="maintenance_manual_add" volt:screen="Maintenance" volt:purpose="button">Add</string>
     <string name="maintenance_manual_added" volt:screen="Maintenance" volt:purpose="button state">Added</string>
     <string name="maintenance_manual_unknown" volt:screen="Maintenance" volt:purpose="explanation">Unknown model. Volt can list a manual\'s intervals once it knows which model this is.</string>
+    <!--
+      What the manual prints for one of its tasks, under the task's interval: the number (tire pressure or a screw's
+      torque) and the manual's one instruction line, shortened. Numbers arrive formatted, exactly as the manual prints
+      them; keep "psi", "bar" and "N·m" as the unit symbols your language uses.
+    -->
+    <!-- %1$s and %2$s are the pressure range as the manual prints it, in psi; %3$s and %4$s are the same range converted to bar by Volt, which "≈" marks. -->
+    <string name="maintenance_spec_pressure" volt:screen="Maintenance" volt:purpose="manual value" volt:safety="ride">%1$s–%2$s psi (≈ %3$s–%4$s bar)</string>
+    <!-- A screw's tightening torque as the manual prints it: %1$s is the torque, %2$s how far it may be off, in newton metres. -->
+    <string name="maintenance_spec_torque" volt:screen="Maintenance" volt:purpose="manual value" volt:safety="ride">%1$s ± %2$s N·m</string>
+    <string name="maintenance_how_inflate" volt:screen="Maintenance" volt:purpose="manual instruction" volt:safety="ride">Inflate the tire until its pressure is in this range.</string>
+    <string name="maintenance_how_tread" volt:screen="Maintenance" volt:purpose="manual instruction">Check whether the tire is cracked, deformed or worn.</string>
+    <string name="maintenance_how_stem_screw" volt:screen="Maintenance" volt:purpose="manual instruction" volt:safety="ride">Tighten the screw that connects the handlebar assembly to the stem.</string>
+    <!-- A cable brake adjusted at the nut on its screw rod. -->
+    <string name="maintenance_how_brake_nut" volt:screen="Maintenance" volt:purpose="manual instruction" volt:safety="ride">With the scooter off and not charging, turn the nut on the screw rod counterclockwise if the brake is too tight, clockwise if it is too loose.</string>
+    <!-- A disc brake adjusted at its rocker arm. -->
+    <string name="maintenance_how_brake_disc" volt:screen="Maintenance" volt:purpose="manual instruction" volt:safety="ride">With the scooter off and not charging, loosen the screw, pull the disc brake rocker arm outwards if the brake is too tight or push it forwards if it is too loose, then tighten the screw.</string>
+    <!-- A scooter with a disc brake and a mechanical (cable) brake: both ways in one line. -->
+    <string name="maintenance_how_brake_both" volt:screen="Maintenance" volt:purpose="manual instruction" volt:safety="ride">First make sure the scooter is off and not charging. Disc brake: loosen the screw, pull the rocker arm outwards if too tight or push it forwards if too loose, then tighten the screw. Mechanical brake: turn the nut on the screw rod counterclockwise if too tight, clockwise if too loose.</string>
+    <string name="maintenance_how_steering" volt:screen="Maintenance" volt:purpose="manual instruction">Turn the handlebar 60° left and right: the turning angle should be correct and the steering free of resistance.</string>
+    <string name="maintenance_how_battery" volt:screen="Maintenance" volt:purpose="manual instruction">Fully charge the scooter before leaving it unused for a long time, and turn it on to charge every 60 days.</string>
     <string name="maintenance_history" volt:screen="Maintenance" volt:purpose="section label">History</string>
     <plurals name="maintenance_history_done" volt:screen="Maintenance" volt:purpose="status">
         <item quantity="one">%1$d check done</item>
