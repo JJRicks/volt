@@ -24,7 +24,8 @@ import java.util.function.LongSupplier;
  *
  * <p>Only saved rides count. The caller passes RideStore's list, which has no deleted ride and no ride held for Undo (a
  * too-short ride is moved out of it); the ride being recorded is left out here. A ride with no measured distance still
- * counts as a ride and its time, and adds no distance.
+ * counts as a ride and its time, and adds no distance; {@link #distance} says when a period's distance is missing or only
+ * part of its rides'.
  */
 final class RideTotals {
     static final int TODAY = 0, THREE_DAYS = 1, WEEK = 2, MONTH = 3, PERIODS = 4;
@@ -52,6 +53,16 @@ final class RideTotals {
         int rides;
         double km;
         long elapsedMs;
+        /** How many of its rides have a measured distance (the rest add none to km). */
+        int measured;
+    }
+
+    /** How a period's distance reads: no rides; rides but no distance measured ("—"); some measured (at least km); all measured. */
+    enum Distance { NO_RIDES, UNMEASURED, PARTIAL, MEASURED }
+    static Distance distance(Period p) {
+        if (p.rides == 0) return Distance.NO_RIDES;
+        if (p.measured == 0) return Distance.UNMEASURED;
+        return p.measured < p.rides ? Distance.PARTIAL : Distance.MEASURED;
     }
 
     /**
@@ -111,7 +122,7 @@ final class RideTotals {
                 Period p = periods[i];
                 p.rides++;
                 p.elapsedMs += Math.max(0, ride.elapsedMs);
-                if (ride.km != null && Double.isFinite(ride.km)) p.km += Math.max(0, ride.km);
+                if (ride.km != null && Double.isFinite(ride.km)) { p.km += Math.max(0, ride.km); p.measured++; }
             }
         }
         return periods;

@@ -27,7 +27,8 @@ import java.util.TimeZone;
  *   <li>four in a row, full labels, count and time on one line;</li>
  *   <li>four in a row, the short labels (Week, Month), count and time on two lines;</li>
  *   <li>two rows of two, full labels, count and time on one line, then on two lines;</li>
- *   <li>two rows of two where "both" units do not fit on one line: miles above kilometres; then the short labels.</li>
+ *   <li>two rows of two where "both" units do not fit on one line: miles above kilometres; then the short labels;</li>
+ *   <li>one tile per row (RideTotalsLadder), and where even that doesn't fit, lines wrap between words.</li>
  * </ol>
  * Hidden while there are no saved rides. The totals follow the clock on their own: at the next local midnight, and
  * whenever the page shows again (back from the background), so Today never shows yesterday's rides.
@@ -108,6 +109,12 @@ final class RideTotalsView {
     private static String time(RideTotals.Period p) { return HubText.justBackRideTimeValue(p.elapsedMs).render(); }
     private String spoken(int period, RideTotals.Period p) {
         if (p.rides == 0) return T.ridesTotalsDescriptionNone(label(period, false));
+        RideTotals.Distance kind = RideTotals.distance(p);
+        if (kind == RideTotals.Distance.UNMEASURED)
+            return T.ridesTotalsDescriptionUnmeasured(label(period, false), count(p), HubText.justBackRideTimeSpoken(p.elapsedMs).render());
+        if (kind == RideTotals.Distance.PARTIAL)
+            return T.ridesTotalsDescriptionPartial(label(period, false), RideText.distance(p.km, units(), 1), count(p),
+                    HubText.justBackRideTimeSpoken(p.elapsedMs).render());
         return T.ridesTotalsDescription(label(period, false), RideText.distance(p.km, units(), 1), count(p),
                 HubText.justBackRideTimeSpoken(p.elapsedMs).render());
     }
@@ -167,15 +174,26 @@ final class RideTotalsView {
             String units = units();
             for (int i = 0; i < RideTotals.PERIODS; i++) {
                 RideTotals.Period p = periods[i];
-                whole[i] = styled(RideText.distance(p.km, units, 1));
-                miles[i] = styled(RideText.distance(p.km, "mi", 1));
-                kilometres[i] = styled(RideText.distance(p.km, "km", 1));
+                whole[i] = distance(p, units);
+                miles[i] = distance(p, "mi");
+                // No distance at all reads one dash, never one per unit.
+                kilometres[i] = RideTotals.distance(p) == RideTotals.Distance.UNMEASURED ? null : distance(p, "km");
                 tile[i].setContentDescription(spoken(i, p));
             }
             shown++;
             requestLayout();
         }
-        private float width(TextView view, CharSequence text) { return Layout.getDesiredWidth(text, (TextPaint) view.getPaint()); }
+        /**
+         * A period's distance in these units: "—" when none of its rides has a measured distance (not 0.0, #662 review F03),
+         * marked as at least the sum when only some have one.
+         */
+        private CharSequence distance(RideTotals.Period p, String units) {
+            RideTotals.Distance kind = RideTotals.distance(p);
+            if (kind == RideTotals.Distance.UNMEASURED) return T.ridesTotalsDistanceNone();
+            Formatted sum = RideText.distance(p.km, units, 1);
+            return styled(kind == RideTotals.Distance.PARTIAL ? Fmt.compose(T.RIDES_TOTALS_DISTANCE_PARTIAL, sum) : sum);
+        }
+        private float width(TextView view, CharSequence text) { return text == null ? 0 : Layout.getDesiredWidth(text, (TextPaint) view.getPaint()); }
         private String detailText(RideTotals.Period p, boolean twoLines) {
             if (p.rides == 0) return T.ridesTotalsNone();
             return twoLines ? count(p) : T.ridesTotalsDetail(count(p), time(p));
@@ -192,13 +210,16 @@ final class RideTotalsView {
             }
             return true;
         }
-        private void apply(boolean shortLabel, boolean twoLines, boolean stacked) {
+        private void apply(boolean shortLabel, boolean twoLines, boolean stacked, boolean wrap) {
             for (int i = 0; i < RideTotals.PERIODS; i++) {
                 RideTotals.Period p = periods[i];
+                // Where no rung fits, every line may wrap, between words, rather than being cut (#662 review F05).
+                for (TextView part : new TextView[]{label[i], value[i], metric[i], detail[i], time[i]}) part.setMaxLines(wrap ? Integer.MAX_VALUE : 1);
                 label[i].setText(label(i, shortLabel));
                 value[i].setText(stacked ? miles[i] : whole[i]);
-                metric[i].setText(stacked ? kilometres[i] : "");
-                metric[i].setVisibility(stacked ? VISIBLE : GONE);
+                boolean metricLine = stacked && kilometres[i] != null;
+                metric[i].setText(metricLine ? kilometres[i] : "");
+                metric[i].setVisibility(metricLine ? VISIBLE : GONE);
                 detail[i].setText(detailText(p, twoLines));
                 boolean timeLine = twoLines && p.rides > 0;
                 time[i].setText(timeLine ? time(p) : "");
@@ -209,20 +230,16 @@ final class RideTotalsView {
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
             int width = MeasureSpec.getSize(widthSpec), gap = ui.dp(8);
             if (periods != null) {
-                float four = (width - 3f * gap) / 4f, two = (width - gap) / 2f;
                 boolean dual = units().equals("dual");
-                // {columns, short labels, count and time on two lines, miles above kilometres}
-                int[][] rungs = {{4, 0, 0, 0}, {4, 1, 1, 0}, {2, 0, 0, 0}, {2, 0, 1, 0}, {2, 0, 0, 1}, {2, 0, 1, 1}, {2, 1, 1, 1}};
-                int chosen = rungs.length - 1;
-                for (int r = 0; r < rungs.length; r++) {
-                    if (rungs[r][3] == 1 && !dual) continue;
-                    if (fits(rungs[r][0] == 4 ? four : two, rungs[r][1] == 1, rungs[r][2] == 1, rungs[r][3] == 1)) { chosen = r; break; }
-                }
-                columns = rungs[chosen][0];
+                RideTotalsLadder.Choice choice = RideTotalsLadder.choose(dual, rung -> fits((width - (rung[RideTotalsLadder.COLUMNS] - 1f) * gap)
+                        / rung[RideTotalsLadder.COLUMNS], rung[RideTotalsLadder.SHORT_LABELS] == 1, rung[RideTotalsLadder.TWO_LINES] == 1, rung[RideTotalsLadder.STACKED] == 1));
+                int[] rung = choice.rung();
+                columns = rung[RideTotalsLadder.COLUMNS];
                 // Text set only when the rung or the totals change, so measuring never asks for another layout.
-                if (chosen != applied || shown != appliedShown) {
-                    applied = chosen; appliedShown = shown;
-                    apply(rungs[chosen][1] == 1, rungs[chosen][2] == 1, rungs[chosen][3] == 1);
+                int key = choice.rung * 2 + (choice.wrap ? 1 : 0);
+                if (key != applied || shown != appliedShown) {
+                    applied = key; appliedShown = shown;
+                    apply(rung[RideTotalsLadder.SHORT_LABELS] == 1, rung[RideTotalsLadder.TWO_LINES] == 1, rung[RideTotalsLadder.STACKED] == 1, choice.wrap);
                 }
             }
             int columnWidth = (width - (columns - 1) * gap) / columns, height = 0;

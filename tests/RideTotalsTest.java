@@ -181,6 +181,51 @@ public final class RideTotalsTest {
         if (!keepRecording) store.stop(wall + 120_000L, mono + 120_000L);
     }
 
+    /** #662 review F03: a period whose rides have no measured distance reads "—", and a partial sum is marked as one. */
+    private static void unmeasuredDistanceIsNotZero() {
+        long now = at(BOISE, 2026, 11, 19, 20, 0);
+        RideTotals.Ride reset = ride(at(BOISE, 2026, 11, 19, 9, 0), null, 25 * MIN), measured = ride(at(BOISE, 2026, 11, 18, 9, 0), 4.0, 20 * MIN),
+                nan = ride(at(BOISE, 2026, 11, 17, 9, 0), Double.NaN, 10 * MIN);
+        RideTotals.Period[] p = totals(BOISE, Calendar.SUNDAY, now, reset, measured, nan);
+        check(RideTotals.distance(p[RideTotals.TODAY]) == RideTotals.Distance.UNMEASURED, "Today has only the reset ride: not measured, not 0.0");
+        check(p[RideTotals.TODAY].measured == 0 && p[RideTotals.TODAY].rides == 1, "One ride, none measured");
+        check(RideTotals.distance(p[RideTotals.THREE_DAYS]) == RideTotals.Distance.PARTIAL && p[RideTotals.THREE_DAYS].measured == 1,
+                "3 days: one of three measured, a partial sum");
+        near(4.0, p[RideTotals.THREE_DAYS].km, "The partial sum is the measured rides'");
+        check(RideTotals.distance(totals(BOISE, Calendar.SUNDAY, now, measured)[RideTotals.THREE_DAYS]) == RideTotals.Distance.MEASURED, "All measured");
+        check(RideTotals.distance(totals(BOISE, Calendar.SUNDAY, now)[RideTotals.TODAY]) == RideTotals.Distance.NO_RIDES, "No rides");
+        // A ride of zero measured distance is measured: 0.0, not "—".
+        check(RideTotals.distance(totals(BOISE, Calendar.SUNDAY, now, ride(at(BOISE, 2026, 11, 19, 10, 0), 0.0, MIN))[RideTotals.TODAY])
+                == RideTotals.Distance.MEASURED, "A measured 0.0 is measured");
+    }
+
+    /** #662 review F06 and F05: the ladder's choice, above all when no rung fits. */
+    private static void ladderWhenNothingFits() {
+        // F06: one unit and nothing fits: the last rung without both units stacked, never miles over kilometres.
+        RideTotalsLadder.Choice none = RideTotalsLadder.choose(false, rung -> false);
+        check(none.rung()[RideTotalsLadder.STACKED] == 0, "One unit, nothing fits: not a stacked rung (got " + none.rung + ")");
+        // F05: nothing fits, so the text wraps between words rather than being cut.
+        check(none.wrap, "Nothing fits: the tiles wrap");
+        // The fallback is the narrowest rung for one unit: one column, short of nothing else.
+        int narrowest = -1;
+        for (int i = 0; i < RideTotalsLadder.RUNGS.length; i++) if (RideTotalsLadder.RUNGS[i][RideTotalsLadder.STACKED] == 0) narrowest = i;
+        check(none.rung == narrowest, "One unit: the last non-stacked rung (" + none.rung + " vs " + narrowest + ")");
+        RideTotalsLadder.Choice dualNone = RideTotalsLadder.choose(true, rung -> false);
+        check(dualNone.wrap && dualNone.rung()[RideTotalsLadder.STACKED] == 1 && dualNone.rung == RideTotalsLadder.RUNGS.length - 1,
+                "Both units, nothing fits: the last rung, stacked, wrapping");
+        // Whatever fits, one unit never lands on a stacked rung.
+        for (int only = 0; only < RideTotalsLadder.RUNGS.length; only++) {
+            int[] fitting = RideTotalsLadder.RUNGS[only];
+            RideTotalsLadder.Choice c = RideTotalsLadder.choose(false, rung -> rung == fitting);
+            check(c.rung()[RideTotalsLadder.STACKED] == 0, "One unit, only rung " + only + " fits: not stacked");
+            if (fitting[RideTotalsLadder.STACKED] == 0) check(c.rung == only && !c.wrap, "One unit takes the rung that fits: " + only);
+        }
+        // Before a single column, the rungs go four, then two across; a narrow window gets a single column before wrapping.
+        RideTotalsLadder.Choice single = RideTotalsLadder.choose(false, rung -> rung[RideTotalsLadder.COLUMNS] == 1);
+        check(!single.wrap && single.rung()[RideTotalsLadder.COLUMNS] == 1, "A single column where only it fits");
+        check(RideTotalsLadder.choose(false, rung -> true).rung == 0 && RideTotalsLadder.choose(true, rung -> true).rung == 0, "The widest rung first");
+    }
+
     public static void main(String[] args) throws Exception {
         periodsOnAnOrdinaryDay();
         emptyHistory();
@@ -190,6 +235,8 @@ public final class RideTotalsTest {
         monthBoundary();
         ridesByStartTime();
         savedRidesOnly();
+        unmeasuredDistanceIsNotZero();
+        ladderWhenNothingFits();
         System.out.println("RideTotalsTest passed (" + checks + " checks)");
     }
 }
