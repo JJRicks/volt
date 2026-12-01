@@ -300,6 +300,8 @@ public final class MapTilesValidation extends ValidationInstrumentation {
     /** N5: a full store when a tile downloads: the tiles used longest ago go (other providers' too), the new one stays. */
     private void storeLimitWhileDownloading() throws Exception {
         Fixture fixture = new Fixture("store-limit");
+        // This provider's folder, before another provider's joins it (Fixture.provider expects one).
+        File own = fixture.provider();
         MapStore store = MapTiles.store(fixture.context);
         require(store.limit() == MapStore.limitMb(MapTiles.storedLimit(fixture.context)) * MapStore.MB, "The store's limit is not the setting's");
         File other = store.provider("another-provider");
@@ -311,7 +313,7 @@ public final class MapTilesValidation extends ValidationInstrumentation {
         }
         store.limit(MapStore.MB);
         fixture.enqueue(200).header("Cache-Control", "max-age=60");
-        require(fixture.tiles.get(3, 1, 2) != null && fixture.image().isFile(), "The tile downloaded at the limit was not kept");
+        require(fixture.tiles.get(3, 1, 2) != null && new File(own, "3-1-2.png").isFile(), "The tile downloaded at the limit was not kept");
         require(store.size() <= MapStore.MB && !new File(other, "9-0-0.png").exists() && new File(other, "9-5-0.png").isFile(),
                 "The store did not evict the tiles used longest ago: " + store.size());
         checks.add("map store: a download at the limit keeps the new tile and evicts the tiles used longest ago, across providers");
