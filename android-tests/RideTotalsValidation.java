@@ -36,8 +36,8 @@ import java.util.function.BooleanSupplier;
  *   <li>11 synthesized rides around a fixed day (Thursday, November 19 2026, 6:40 PM in the emulator's time zone, set
  *       through RideTotals.clock): each tile's distance, ride count, time and spoken text, and the tiles above Recent
  *       rides. Phone (1080x2400) and the unfolded Fold (2074x2153, the Ride page in the page pane), dark and light.</li>
- *   <li>The ladder: four in a row at the phone's width; two rows of two at the largest Text size; "both" units at the
- *       phone's width and at the largest Text size. No tile text cut, wrapped or outside its tile.</li>
+ *   <li>The ladder: four in a row with the short labels at the phone's width and in the Fold's pane; two rows of two at
+ *       the largest Text size; "both" units at the phone's width and at the largest Text size. No tile text cut, wrapped or outside its tile.</li>
  *   <li>A ride being recorded is not counted; once saved it is.</li>
  *   <li>Midnight with the page open: Today empties without anything else refreshing the page. Back from the
  *       background on a later day: the tiles follow.</li>
@@ -53,6 +53,7 @@ public final class RideTotalsValidation extends ValidationInstrumentation {
     private final ArrayList<String> checks = new ArrayList<>(), screenshots = new ArrayList<>();
     private final AtomicLong now = new AtomicLong();
     private Calendar day;
+    private long liveMonoEnd;
 
     @Override public void onCreate(Bundle arguments) { start(); }
     @Override public void onStart() {
@@ -108,9 +109,9 @@ public final class RideTotalsValidation extends ValidationInstrumentation {
                     View head = onMain(() -> byText(root(), "RECENT RIDES"));
                     require(head != null && top(totals().view) < top(head), "The totals sit above Recent rides");
                     fits(size + " " + theme);
-                    if (size.equals("phone")) require(columns() == 4 && label(2).equals("Week") && label(3).equals("Month"),
-                            "The phone's width: four in a row with the short labels (got " + columns() + ", " + label(2) + ")");
-                    else require(columns() == 2 && label(2).equals("This week"), "The Fold's page pane: two rows of two with the full labels");
+                    // The phone's page and the Fold's page pane are both about 360-375 dp wide: four in a row, short labels.
+                    require(columns() == 4 && label(2).equals("Week") && label(3).equals("Month"),
+                            size + ": four in a row with the short labels (got " + columns() + ", " + label(2) + ")");
                     shot(size + "-" + theme);
                 }
                 checks.add(size + ": the four totals, their spoken text, above Recent rides, dark and light");
@@ -138,10 +139,10 @@ public final class RideTotalsValidation extends ValidationInstrumentation {
             require(onMain(() -> service.isRecording()), "The synthetic ride is not recording");
             main(() -> activity.redraw()); settle(); SystemClock.sleep(600); settle();
             expectValues(expected, "while recording");
-            main(() -> service.rides.stop(day.getTimeInMillis() - 5 * MIN, 20 * 50_000_000L + 1_000_000L + 5 * MIN));
+            main(() -> service.rides.stop(day.getTimeInMillis() - 5 * MIN, Math.max(liveMonoEnd, SystemClock.elapsedRealtime())));
             require(!onMain(() -> service.isRecording()), "The synthetic ride did not stop");
             main(() -> activity.redraw());
-            await(() -> "3 rides · 38m".contentEquals(detail(0).getText()), 8000, "The saved ride is not counted: " + detail(0).getText());
+            await(() -> "3 rides · 38m".equals(together(0)), 8000, "The saved ride is not counted: " + together(0));
             require("5.7 mi".contentEquals(value(0).getText()), "Today with the saved ride: " + value(0).getText());
             checks.add("The ride being recorded is not counted; once saved it is (" + live + ")");
 
@@ -149,19 +150,19 @@ public final class RideTotalsValidation extends ValidationInstrumentation {
             Calendar late = (Calendar) day.clone(); late.set(Calendar.HOUR_OF_DAY, 23); late.set(Calendar.MINUTE, 59); late.set(Calendar.SECOND, 58);
             now.set(late.getTimeInMillis());
             page("dark", "mi", 1f);
-            require("3 rides · 38m".contentEquals(detail(0).getText()), "Before midnight: today's rides");
+            require(together(0).startsWith("3 rides · "), "Before midnight: today's rides");
             now.set(late.getTimeInMillis() + 4_000L);
             // No redraw from here: only the totals' own midnight refresh can change Today.
-            await(() -> "No rides".contentEquals(detail(0).getText()), 10_000, "Midnight did not empty Today: " + detail(0).getText());
-            require("0.0 mi".contentEquals(value(0).getText()) && "3 rides · 38m".contentEquals(detail(1).getText()) == false,
-                    "After midnight: Today empty, 3 days moved (" + detail(1).getText() + ")");
+            await(() -> "No rides".equals(together(0)), 10_000, "Midnight did not empty Today: " + together(0));
+            require("0.0 mi".contentEquals(value(0).getText()) && together(1).startsWith("3 rides · ") == false,
+                    "After midnight: Today empty, 3 days moved (" + together(1) + ")");
             shot("phone-dark-after-midnight");
             checks.add("Midnight with the page open: Today empties by itself");
             // Back from the background two days later (Saturday the 21st): the week still holds the rides; 3 days holds only Thursday's.
             sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_HOME); SystemClock.sleep(1500);
             now.set(late.getTimeInMillis() + 2 * 24 * 3600_000L - 23 * 3600_000L);
             getTargetContext().startActivity(new Intent(getTargetContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
-            await(() -> "3 rides · 38m".contentEquals(detail(1).getText()), 10_000, "Back on Saturday: 3 days should hold Thursday's three rides, has " + detail(1).getText());
+            await(() -> together(1).startsWith("3 rides · "), 10_000, "Back on Saturday: 3 days should hold Thursday's three rides, has " + together(1));
             checks.add("Back from the background on a later day: the tiles follow");
 
             result.putString("result", "PASS");
@@ -225,6 +226,13 @@ public final class RideTotalsValidation extends ValidationInstrumentation {
     private int columns() { return onMain(() -> (Integer) field(tiles(), "columns")); }
     private int top(View view) { int[] at = new int[2]; onMain(() -> { view.getLocationOnScreen(at); return null; }); return at[1]; }
 
+    /** A tile's count and time as one line reads them, whether the tile shows them on one line or two. */
+    private String together(int i) {
+        return onMain(() -> {
+            String time = part(i, 4).getVisibility() == View.VISIBLE ? part(i, 4).getText().toString() : "";
+            return time.isEmpty() ? detail(i).getText().toString() : detail(i).getText() + " · " + time;
+        });
+    }
     private void expectValues(String[][] expected, String where) {
         for (int i = 0; i < 4; i++) {
             int n = i;
@@ -265,7 +273,9 @@ public final class RideTotalsValidation extends ValidationInstrumentation {
     private String seedRide(int n, long start, double km, long elapsed, boolean keepRecording) {
         return onMain(() -> {
             long end = start + elapsed;
-            long mono = 1_000_000L + n * 50_000_000L, monoEnd = mono + elapsed;
+            // A ride left recording runs on the real monotonic clock, as the service's own rows for it do; saved ones on made-up clocks.
+            long mono = keepRecording ? Math.max(1_000L, SystemClock.elapsedRealtime() - elapsed) : 1_000_000L + n * 50_000_000L, monoEnd = mono + elapsed;
+            if (keepRecording) liveMonoEnd = monoEnd;
             int steps = 40; long step = elapsed / steps;
             RideStore rides = service.rides;
             String id = rides.start(service.profiles.active().id, "", start, mono);

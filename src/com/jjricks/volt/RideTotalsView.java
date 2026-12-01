@@ -212,7 +212,7 @@ final class RideTotalsView {
                 float four = (width - 3f * gap) / 4f, two = (width - gap) / 2f;
                 boolean dual = units().equals("dual");
                 // {columns, short labels, count and time on two lines, miles above kilometres}
-                int[][] rungs = {{4, 0, 0, 0}, {4, 1, 1, 0}, {2, 0, 0, 0}, {2, 0, 1, 0}, {2, 0, 1, 1}, {2, 1, 1, 1}};
+                int[][] rungs = {{4, 0, 0, 0}, {4, 1, 1, 0}, {2, 0, 0, 0}, {2, 0, 1, 0}, {2, 0, 0, 1}, {2, 0, 1, 1}, {2, 1, 1, 1}};
                 int chosen = rungs.length - 1;
                 for (int r = 0; r < rungs.length; r++) {
                     if (rungs[r][3] == 1 && !dual) continue;
