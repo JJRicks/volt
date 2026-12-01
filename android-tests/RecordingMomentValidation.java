@@ -158,12 +158,14 @@ public final class RecordingMomentValidation extends ValidationInstrumentation {
         require(Arrays.equals(parked, recording), "The Lock bar, the top area or the scooter name moved for the recording: " + describe(parked) + " -> " + describe(recording));
         requireFits();
         requireSameTime();
-        requireRange(parkedRange);
+        boolean readings = readingsShown();
+        if (readings) requireRange(parkedRange);
         requireRibbon(true);
         requireButton();
         shot("recording");
         checks.add(size + ": the recording moment in place of the battery card, nothing below it moved " + describe(recording)
-                + "; its time the Ride row's; its range the parked card's (\"" + text(stat(2)) + "\" for \"" + parkedRange + "\"); every part inside the area; the button whole and at least 48 dp");
+                + "; its time the Ride row's; " + (readings ? "its range the parked card's (\"" + onMain(() -> text(stat(2))) + "\" for \"" + parkedRange + "\")"
+                : "the readings row gave way (RecordingFit.layout: the largest text in the shortest area)") + "; every part inside the area; the button whole and at least 48 dp");
         openRidingFromButton();
         openRidePageFromMoment();
         storagePaused(parked);
@@ -561,7 +563,14 @@ public final class RecordingMomentValidation extends ValidationInstrumentation {
             View area = root().findViewWithTag(CleanHomeScreen.TAG_TOP), moment = view();
             Rect top = windowRect(area);
             require(windowRect(moment).equals(top), "The recording does not fill the top area: " + windowRect(moment) + " in " + top);
-            for (String tag : new String[]{RecordingFit.TAG_CLOCK, RecordingFit.TAG_STATS, RecordingFit.TAG_RIDING}) {
+            // The readings give way last, only where RecordingFit.layout says the area can't hold them (the largest text
+            // with the largest display size, #650 F03); everything else always shows.
+            boolean readings = readingsExpected();
+            View statsRow = moment.findViewWithTag(RecordingFit.TAG_STATS);
+            require(statsRow != null && statsRow.isShown() == readings, "The readings row is " + (statsRow != null && statsRow.isShown() ? "shown" : "hidden")
+                    + " where RecordingFit.layout " + (readings ? "keeps" : "drops") + " it");
+            for (String tag : readings ? new String[]{RecordingFit.TAG_CLOCK, RecordingFit.TAG_STATS, RecordingFit.TAG_RIDING}
+                    : new String[]{RecordingFit.TAG_CLOCK, RecordingFit.TAG_RIDING}) {
                 View part = moment.findViewWithTag(tag);
                 require(part != null && part.isShown(), tag + " is not shown");
                 View box = tag.equals(RecordingFit.TAG_CLOCK) ? (View) part.getParent() : part;
@@ -638,6 +647,22 @@ public final class RecordingMomentValidation extends ValidationInstrumentation {
     }
 
     private RecordingView.Stats stats() { return (RecordingView.Stats) field(view(), "stats"); }
+
+    /** On the main thread: whether RecordingFit.layout keeps the readings row for the moment's area, width and text scale. */
+    private boolean readingsExpected() {
+        RecordingView moment = view();
+        float density = moment.getResources().getDisplayMetrics().density;
+        return RecordingFit.layout(Math.round(moment.getHeight() / density), moment.getWidth() / density, (Float) field(moment, "textScale")).stats > 0;
+    }
+
+    /** Whether the readings row shows, and that it shows exactly where the layout keeps it. */
+    private boolean readingsShown() {
+        return onMain(() -> {
+            boolean shown = view().findViewWithTag(RecordingFit.TAG_STATS).isShown();
+            require(shown == readingsExpected(), "The readings row " + (shown ? "shows" : "is hidden") + " against RecordingFit.layout");
+            return shown;
+        });
+    }
     private float textScale() { return (Float) onMain(() -> field(view(), "textScale")); }
 
     /**

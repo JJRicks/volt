@@ -21,6 +21,7 @@ public final class RecordingFitTest {
     public static void main(String[] args) throws Exception {
         reference();
         windows();
+        largest();
         giveWay();
         pieces();
         trace();
@@ -65,6 +66,45 @@ public final class RecordingFitTest {
                 "344x882 at 1x: the time at full size, the ribbon shorter, the room under the button given first " + describe(l));
         l = RecordingFit.layout(TopArea.heightDp(344, 882, false, 1.3f), 312, 1.3f);
         check(l.ribbon == 0 && l.clockSize >= 78, "344x882 at 1.3x: the ribbon gives way before the time " + describe(l));
+    }
+
+    /**
+     * The largest system font (2x) with the largest display size, alone and with the app's own largest text (1.4x, so
+     * 2.8x together): the head row, the readings and the button grow with the text while the area stops at what the
+     * window has, and the button ran out of the area's bottom (the council on #650, F03). The readings give way, last,
+     * so the button stays whole; at every size up to 1.6x they stay.
+     */
+    private static void largest() {
+        // A 1080x2400 px phone at its largest display size (about 560 dpi: 308x686 dp, 308x614 less the status and
+        // navigation bars), a 1080x2340 one, the 344 dp phone and the narrowest checked, each at a bigger density step.
+        int[][] phones = {{308, 686}, {308, 614}, {308, 640}, {300, 650}, {274, 610}, {262, 672}, {344, 882}, {280, 640}, {360, 640}};
+        boolean gave = false;
+        for (float text : new float[]{1.8f, 2f, 2.4f, 2.8f}) {
+            for (int[] w : phones) {
+                int area = TopArea.heightDp(w[0], w[1], false, text);
+                String name = w[0] + "x" + w[1] + " at " + text + "x";
+                fits(name, area, Math.min(w[0] - 32, 560), text);
+                RecordingFit.Layout l = RecordingFit.layout(area, Math.min(w[0] - 32, 560), text);
+                // The readings go only where, with them, the time can't keep its floor even with the gaps closed up.
+                int withReadings = RecordingFit.headDp(text) + RecordingFit.statsDp(text) + RecordingFit.buttonDp(text)
+                        + 3 * RecordingFit.MIN_GAP_DP + RecordingFit.lineBox(RecordingFit.clockFloorDp(RecordingFit.clockDp(Math.min(w[0] - 32, 560), area, text)));
+                check((l.stats == 0) == (withReadings > area), name + ": the readings give way only where they must (" + withReadings + " dp in " + area + ") " + describe(l));
+                check(l.stats == 0 || l.stats == RecordingFit.statsDp(text), name + ": the readings whole or not at all " + describe(l));
+                gave |= l.stats == 0;
+            }
+        }
+        check(gave, "the largest text with the largest display size gives the readings up");
+        // F03's case: the window less its bars at 2x leaves the area at its floor (208 dp), where the head row, the readings,
+        // the button, the closed-up gaps and the time at its floor need 241.
+        int area = TopArea.heightDp(308, 614, false, 2f);
+        RecordingFit.Layout l = RecordingFit.layout(area, 276, 2f);
+        check(area == TopArea.FLOOR_DP && l.stats == 0 && l.total() <= area && l.button >= 48 && l.clockSize >= RecordingFit.CLOCK_FLOOR_SP,
+                "308x614 at 2x (F03's case): the readings give way and the button stays whole in the " + area + " dp area " + describe(l));
+        // Below that, nothing changes: the readings stay at every size the windows check.
+        for (float text : new float[]{1f, 1.3f, 1.4f, 1.6f})
+            for (int[] w : new int[][]{{344, 882}, {390, 844}, {412, 915}, {360, 640}, {280, 640}, {411, 731}, {393, 852}})
+                check(RecordingFit.layout(TopArea.heightDp(w[0], w[1], false, text), Math.min(w[0] - 32, 560), text).stats > 0,
+                        w[0] + "x" + w[1] + " at " + text + "x: the readings stay");
     }
 
     private static void fits(String name, int area, float content, float text) {

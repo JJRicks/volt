@@ -204,7 +204,9 @@ final class RecordingView extends LinearLayout {
             size(clockBox, fit.clock, fit.gap + fit.spread);
             size(ribbon, Math.max(0, fit.ribbon), fit.ribbon > 0 ? fit.ribbonGap + fit.spread : 0);
             ribbon.setVisibility(fit.ribbon > 0 ? VISIBLE : GONE);
-            size(stats, fit.stats, fit.gap + fit.spread);
+            // The readings give way last, with their gap, so the button stays whole (RecordingFit.layout).
+            size(stats, fit.stats, fit.stats > 0 ? fit.statsGap() + fit.spread : 0);
+            stats.setVisibility(fit.stats > 0 ? VISIBLE : GONE);
             size(button, fit.button, fit.gap + fit.spread);
             // The time at the fit's size, smaller still where its width runs out (a long "1:02:48" on a narrow phone).
             float top = fit.clockSize * density;

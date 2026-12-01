@@ -15,7 +15,8 @@ import java.util.List;
  *       rule, TopArea.parkedGrowth) and only a little with large text, which makes it large already.</li>
  *   <li>{@link #split}: how the fixed top area's height is shared once the head row, the readings and the button have
  *       theirs. Give-way order: the room under the button first, then the ribbon shrinks to {@link #MIN_RIBBON_DP} and
- *       goes, then the time gets smaller down to its floor. "Started" drops from the head row when the row cannot hold
+ *       goes, then the time gets smaller down to its floor, then the gaps close up, and last the readings row goes
+ *       ({@link #layout}: the largest text with the largest display size). "Started" drops from the head row when the row cannot hold
  *       it beside "Recording" ({@link #startedFits}); the readings take their short rungs where a third is too narrow
  *       ({@link #rung}). The button and "Recording" always stay whole, the button at least 48 dp high.</li>
  *   <li>{@link #trace}: the ribbon's line from this recording's own readings (RideStore.Point), downsampled to about
@@ -156,6 +157,7 @@ final class RecordingFit {
 
     /** The moment's parts in dp for an area (RecordingView lays them out from it; the fit tests check every window). */
     static final class Layout {
+        /** stats is 0 where the readings row gave way (see {@link #layout}), with its gap. */
         final int head, clock, ribbon, ribbonGap, stats, button, bottom;
         /** The gap between the parts (dp): {@link #GAP_DP}, less only where the area is too short for it. */
         final int gap;
@@ -169,11 +171,14 @@ final class RecordingFit {
             this.stats = stats; this.button = button; this.bottom = bottom; this.spread = spread;
         }
 
-        /** The gaps between the parts: three, or four with the ribbon. */
-        int gaps() { return ribbon > 0 ? 4 : 3; }
+        /** The gaps between the parts: three, or four with the ribbon, one fewer without the readings. */
+        int gaps() { return (ribbon > 0 ? 4 : 3) - (stats > 0 ? 0 : 1); }
+
+        /** The readings row's gap above it: {@link #gap}, none where the row gave way. */
+        int statsGap() { return stats > 0 ? gap : 0; }
 
         /** Everything the parts and their gaps take, the room under the button included. */
-        int total() { return head + gap + clock + ribbonGap + ribbon + gap + stats + gap + button + bottom + gaps() * spread; }
+        int total() { return head + gap + clock + ribbonGap + ribbon + statsGap() + stats + gap + button + bottom + gaps() * spread; }
 
         /** The largest stretch the time's box leaves empty above or below its text (dp), for the no-band rule. */
         float clockSpare() { return Math.max(0, (clock - clockSize * CLOCK_LINE) / 2f); }
@@ -183,16 +188,33 @@ final class RecordingFit {
      * The moment's layout for a top area areaDp high and contentDp wide at a text scale (the app's and the system's
      * together, as TopArea takes it): the head row, the readings and the button take their heights, and the time and the
      * ribbon share the rest by {@link #split}.
+     *
+     * <p>Where even the closed-up gaps leave the time short of its floor (the largest system font with the largest
+     * display size, where the rows grow with the text and the area stops at what the window has), the readings row
+     * gives way, with its gap: Trip, Battery and the range are on the Ride page a tap away, and the Open riding mode
+     * button stays whole inside the area. It ran out of the area's bottom (the council on #650, F03).
      */
     static Layout layout(int areaDp, float contentDp, float textScale) {
         int head = headDp(textScale), stats = statsDp(textScale), button = buttonDp(textScale);
         float full = clockDp(contentDp, areaDp, textScale);
         int clockFull = lineBox(full), clockFloor = lineBox(clockFloorDp(full));
-        int fixed = head + stats + button, gap = GAP_DP, room = areaDp - fixed - 3 * gap;
+        int parts = 3, fixed = head + stats + button, gap = GAP_DP, room = areaDp - fixed - parts * gap;
         // Last of all, the gaps close up (to MIN_GAP_DP) so the time keeps its floor (the area's floor with large text).
         if (room < clockFloor) {
-            gap = Math.max(MIN_GAP_DP, GAP_DP - (int) Math.ceil((clockFloor - room) / 3.0));
-            room = areaDp - fixed - 3 * gap;
+            gap = Math.max(MIN_GAP_DP, GAP_DP - (int) Math.ceil((clockFloor - room) / (double) parts));
+            room = areaDp - fixed - parts * gap;
+        }
+        // Still short: the readings go, and the gaps open again as far as the room then allows.
+        if (room < clockFloor) {
+            stats = 0;
+            parts = 2;
+            fixed = head + button;
+            gap = GAP_DP;
+            room = areaDp - fixed - parts * gap;
+            if (room < clockFloor) {
+                gap = Math.max(MIN_GAP_DP, GAP_DP - (int) Math.ceil((clockFloor - room) / (double) parts));
+                room = areaDp - fixed - parts * gap;
+            }
         }
         int[] split = split(room, clockFull, clockFloor, RIBBON_DP, MIN_RIBBON_DP, MAX_RIBBON_DP, gap, BOTTOM_DP);
         // With the gaps closed up the time stays at its floor: what the whole-dp gaps leave over goes under the button,
@@ -201,7 +223,7 @@ final class RecordingFit {
         float size = split[0] >= clockFull ? full : Math.max(clockFloorDp(full), Math.min(full, split[0] / CLOCK_LINE));
         // Room over the mock-up's 12 dp under the button (a tall area past the ribbon's most, or a short one without the
         // ribbon) is shared between that room and the gaps, so no stretch of it reads as a band.
-        int bottom = split[3], gaps = split[1] > 0 ? 4 : 3;
+        int bottom = split[3], gaps = parts + (split[1] > 0 ? 1 : 0);
         int extra = split[1] > 0 ? Math.max(0, bottom - BOTTOM_DP) : bottom, spread = extra / (gaps + 1);
         return new Layout(head, gap, split[0], size, split[1], split[2], stats, button, bottom - gaps * spread, spread);
     }
