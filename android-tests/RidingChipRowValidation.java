@@ -26,15 +26,25 @@ import com.jjricks.volt.ScooterSimulation;
  * Riding mode's real chip row with its first chip unavailable (a drive mode the scooter hasn't given). The row is measured at
  * every width from roomy to tiny, so it lands on each compact rung's exact boundary whatever the fonts: every chip it keeps
  * has to fit whole, gaps included, and the first one shown has to start at the row's edge. Simulator only; takes no screenshots.
+ * -e part focus or trace runs RidingChipFitCheck instead (a chip holding a value past its widest, 2.0.7).
  */
 public final class RidingChipRowValidation extends ValidationInstrumentation {
     private MainActivity activity;
     private String profileId;
 
-    @Override public void onCreate(Bundle args) { start(); }
+    /** -e part row (default): the sweep below; focus or trace: a value kept past its widest (RidingChipFitCheck). */
+    private String part = "row";
+
+    @Override public void onCreate(Bundle args) { if (args != null) part = args.getString("part", "row"); start(); }
 
     @Override public void onStart() {
         Bundle result = new Bundle();
+        if (!"row".equals(part)) {
+            try { new RidingChipFitCheck(this, part).run(result); }
+            catch (Throwable error) { result.putString("result", "FAIL"); result.putString("error", android.util.Log.getStackTraceString(error)); }
+            finish("PASS".equals(result.getString("result")) ? 0 : 1, result);
+            return;
+        }
         try {
             String hw = Build.HARDWARE.toLowerCase(Locale.ROOT);
             if (!(hw.contains("ranchu") || hw.contains("goldfish"))) throw new IllegalStateException("emulator only");
