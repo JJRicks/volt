@@ -38,6 +38,7 @@ public final class LearnedChargerMatchTest {
         baselineCharges();
         chargerTipWhileRecording();
         chosenClearsBaseline();
+        baselineLeavesForOwnersStock();
         chargerTipNeedsACharger();
         chargerTipFilesWhatItOffered();
         automaticEstimateUsesMatchedCurve();
@@ -673,6 +674,115 @@ public final class LearnedChargerMatchTest {
         plain.startAutomatic(ONE, STOCK, ChargeSessionStore.LabelSource.GUESS, null, null, wall, mono);
         check(plain.relabel(FAST, ChargeSessionStore.LabelSource.CHOSEN) && plain.labelSource() == ChargeSessionStore.LabelSource.CHOSEN, "A plain guess filed");
         plain.stop(ChargeSessionStore.Stop.STOPPED);
+    }
+
+    /**
+     * One recording on profile ONE at a steady current from one battery level to another, a minute per percent. source
+     * null: a manual recording; GUESS with baseline true: the stock baseline; else an automatic recording with that label.
+     */
+    static String charge(ChargeSessionStore store, ChargeSessionStore.Charger charger, ChargeSessionStore.LabelSource source, boolean baseline,
+            double amps, int from, int to, long wall) throws Exception {
+        long mono = ChargeSessionStoreTest.MONO;
+        if (source == null) store.start(ONE, charger, wall, mono);
+        else store.startAutomatic(ONE, charger, source, null, null, baseline, wall, mono);
+        for (long t = 0; t <= (to - from) * 60000L; t += 10000) { long at = mono + t;
+            store.sample(new ChargeSessionStore.Frame(wall + t, at, ChargeSessionStoreTest.value(1d, at), ChargeSessionStoreTest.value(from + (double) (t / 60000), at),
+                    ChargeSessionStoreTest.value(V, at), ChargeSessionStoreTest.value(-amps, at), ChargeSessionStoreTest.value(25d, at))); }
+        store.stop(ChargeSessionStore.Stop.CHARGING_ENDED);
+        return store.recordings(ONE).get(0).id;
+    }
+
+    /**
+     * #575 F02: a first charge on the high-speed charger, filed as the stock baseline, leaves the stock curve once a
+     * recording the owner labelled stock disagrees with its power; one that agrees, or a label the owner didn't give, keeps it.
+     */
+    static void baselineLeavesForOwnersStock() throws Exception {
+        long wall = ChargeSessionStoreTest.WALL, later = wall + 200 * 60000L;
+        ChargeSessionStore.LabelSource G = ChargeSessionStore.LabelSource.GUESS;
+        // The finding: a high-speed first charge (8 A, 416 W) is the baseline; then a stock charge the owner recorded by hand.
+        ChargeSessionStore store = automaticStore();
+        String first = charge(store, STOCK, G, true, 8, 30, 80, wall);
+        check(ChargeSessionStore.baseline(first), "Fixture: the baseline");
+        ChargeSessionStore.Curve alone = store.snapshot().curves.get(ChargeSessionStore.key(ONE, STOCK));
+        check(alone != null && alone.qualifiedSessions == 1 && Math.abs(alone.familyWatts(50) - 416) < 1, "Alone, the baseline is the stock curve");
+        charge(store, STOCK, null, false, 2, 30, 80, later);
+        ChargeSessionStore.Snapshot snap = store.snapshot();
+        ChargeSessionStore.Curve stock = snap.curves.get(ChargeSessionStore.key(ONE, STOCK));
+        check(stock != null && stock.qualifiedSessions == 1, "The owner's stock recording disagrees: the baseline leaves the stock curve: "
+                + (stock == null ? "none" : stock.qualifiedSessions + " recordings"));
+        check(stock != null && stock.familyWatts(50) != null && Math.abs(stock.familyWatts(50) - 104) < 1,
+                "The stock curve is the owner's stock power: " + (stock == null ? null : stock.familyWatts(50)));
+        check(snap.curves.get(ChargeSessionStore.key(ONE, FAST)) == null, "It teaches no other curve: nothing was relabelled");
+        check(snap.qualifiedRecordings(ONE, STOCK) == 2, "Still counted, so it is never followed by a second baseline");
+        check(store.recordings(ONE).size() == 2 && ChargeSessionStore.baseline(first), "The recording itself is kept, marked as it was");
+        // Matching on the stock curve now follows the owner's stock power, and the high-speed charger is far off it.
+        LearnedChargerMatch m = new LearnedChargerMatch();
+        check(feed(m, ONE, 50, 104, new long[]{1000}, 3, stock, null) == STOCK, "A stock charge matches the stock curve again");
+        check(RecordChargerHint.farOff(stock.familyWatts(50), 416), "A high-speed charge is far off it (the tip can name it)");
+
+        // Each label the owner gives: a charger chosen during an automatic recording, and the charger setting's.
+        for (ChargeSessionStore.LabelSource owners : new ChargeSessionStore.LabelSource[]{ChargeSessionStore.LabelSource.CHOSEN, ChargeSessionStore.LabelSource.SETTING}) {
+            ChargeSessionStore s = automaticStore();
+            charge(s, STOCK, G, true, 8, 30, 80, wall);
+            charge(s, STOCK, owners, false, 2, 30, 80, later);
+            ChargeSessionStore.Curve c = s.snapshot().curves.get(ChargeSessionStore.key(ONE, STOCK));
+            check(c != null && c.qualifiedSessions == 1 && Math.abs(c.familyWatts(50) - 104) < 1, owners + ": the baseline leaves");
+        }
+        // The other direction: a stock baseline and a stock label on high-speed power (the owner's label wins all the same).
+        ChargeSessionStore low = automaticStore();
+        charge(low, STOCK, G, true, 2, 30, 80, wall);
+        charge(low, STOCK, null, false, 8, 30, 80, later);
+        ChargeSessionStore.Curve lc = low.snapshot().curves.get(ChargeSessionStore.key(ONE, STOCK));
+        check(lc != null && lc.qualifiedSessions == 1 && Math.abs(lc.familyWatts(50) - 416) < 1, "Far below the owner's stock power: the baseline leaves too");
+
+        // Agreeing: a real stock baseline and the owner's stock recording, a little apart, share the curve.
+        for (double amps : new double[]{2, 2.6, 1.4}) {
+            ChargeSessionStore s = automaticStore();
+            charge(s, STOCK, G, true, 2, 30, 80, wall);
+            charge(s, STOCK, null, false, amps, 30, 80, later);
+            ChargeSessionStore.Curve c = s.snapshot().curves.get(ChargeSessionStore.key(ONE, STOCK));
+            check(c != null && c.qualifiedSessions == 2, "Owner's stock at " + amps + " A against a 2 A baseline: both teach");
+        }
+        // Just outside the band (1.4 times): it leaves.
+        ChargeSessionStore edge = automaticStore();
+        charge(edge, STOCK, G, true, 2.8, 30, 80, wall);
+        charge(edge, STOCK, null, false, 2, 30, 80, later);
+        check(edge.snapshot().curves.get(ChargeSessionStore.key(ONE, STOCK)).qualifiedSessions == 1, "1.4 times the owner's power: the baseline leaves");
+
+        // Labels the owner didn't give never move it: a detected stock label (the learned match) and a plain guess.
+        for (ChargeSessionStore.LabelSource other : new ChargeSessionStore.LabelSource[]{ChargeSessionStore.LabelSource.DETECTED, G}) {
+            ChargeSessionStore s = automaticStore();
+            charge(s, STOCK, G, true, 8, 30, 80, wall);
+            charge(s, STOCK, other, false, 2, 30, 80, later);
+            ChargeSessionStore.Curve c = s.snapshot().curves.get(ChargeSessionStore.key(ONE, STOCK));
+            // A detected label teaches beside it; a plain guess teaches nothing, so the baseline is the curve alone.
+            check(c != null && (other == G ? c.qualifiedSessions == 1 && Math.abs(c.familyWatts(50) - 416) < 1 : c.qualifiedSessions == 2),
+                    other + ": the baseline stays (" + (c == null ? "none" : c.qualifiedSessions + " recordings") + ")");
+        }
+        // The owner's high-speed recordings are another curve: the stock baseline is never compared with them.
+        ChargeSessionStore fast = automaticStore();
+        charge(fast, STOCK, G, true, 8, 30, 80, wall);
+        charge(fast, FAST, null, false, 8, 30, 80, later);
+        ChargeSessionStore.Snapshot fs = fast.snapshot();
+        check(fs.curves.get(ChargeSessionStore.key(ONE, STOCK)).qualifiedSessions == 1 && fs.curves.get(ChargeSessionStore.key(ONE, FAST)).qualifiedSessions == 1,
+                "A high-speed recording leaves the stock baseline alone");
+        // Too little overlap to judge: the owner's stock recording covers only two of the baseline's levels below 90%.
+        ChargeSessionStore near = automaticStore();
+        charge(near, STOCK, G, true, 8, 30, 80, wall);
+        charge(near, STOCK, null, false, 2, 78, 100, later);
+        ChargeSessionStore.Curve nc = near.snapshot().curves.get(ChargeSessionStore.key(ONE, STOCK));
+        check(nc != null && nc.qualifiedSessions == 2, "Two shared levels: nothing says the baseline is wrong, it stays");
+        // Overlap only from 90% up, where the chargers' tapers meet: not compared either.
+        ChargeSessionStore top = automaticStore();
+        charge(top, STOCK, G, true, 8, 60, 100, wall);
+        charge(top, STOCK, null, false, 2, 88, 100, later);
+        ChargeSessionStore.Curve tc = top.snapshot().curves.get(ChargeSessionStore.key(ONE, STOCK));
+        check(tc != null && tc.qualifiedSessions == 2, "Shared levels from 88% (two below 90%): it stays");
+        // Three shared levels below 90%: enough to judge, and it leaves.
+        ChargeSessionStore three = automaticStore();
+        charge(three, STOCK, G, true, 8, 30, 80, wall);
+        charge(three, STOCK, null, false, 2, 77, 100, later);
+        check(three.snapshot().curves.get(ChargeSessionStore.key(ONE, STOCK)).qualifiedSessions == 1, "Three shared levels: the baseline leaves");
     }
 
     /** #577 F01: the tip is offered only for a charger Volt can name; a run that names none (null) never shows it. */
