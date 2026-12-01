@@ -296,11 +296,13 @@ STEPS += [
     inst('recording-moment-344-large', PKG + '.RecordingMomentValidation', '-e', 'size_label', '344-large', '-e', 'text_scale', '1.3', size=PHONE[0]),
     inst('recording-moment-280-large', PKG + '.RecordingMomentValidation', '-e', 'size_label', '280-large', '-e', 'text_scale', '1.4', size='280x640'),
     inst('recording-moment-725', PKG + '.RecordingMomentValidation', '-e', 'size_label', '725', '-e', 'theme', 'light', '-e', 'units', 'dual', size=WIDE[0]),
-    # The largest system font (2x, set here as the app's text scale) with the largest display size (308 dp wide, the
-    # area at its floor): the readings row gives way so the Open riding mode button stays whole (#650 F03), dark and light.
-    inst('recording-moment-308-largest', PKG + '.RecordingMomentValidation', '-e', 'size_label', '308-largest', '-e', 'text_scale', '2', size='308x686'),
-    inst('recording-moment-308-largest-light', PKG + '.RecordingMomentValidation', '-e', 'size_label', '308-largest-light', '-e', 'theme', 'light',
-         '-e', 'text_scale', '2', size='308x686'),
+    # The largest system font (2x, -e font_scale) in a window short enough that the top area stops at its 208 dp floor (as
+    # the largest display size leaves it): the readings row gives way so the Open riding mode button stays whole inside the
+    # area (#650 F03), dark and light. 412 dp wide, so the button's words fit whole at 2x.
+    inst('recording-moment-412-short-largest', PKG + '.RecordingMomentValidation', '-e', 'size_label', '412-short-largest', '-e', 'font_scale', '2',
+         size='412x620'),
+    inst('recording-moment-412-short-largest-light', PKG + '.RecordingMomentValidation', '-e', 'size_label', '412-short-largest-light',
+         '-e', 'theme', 'light', '-e', 'font_scale', '2', size='412x620'),
     # The head row's warnings (scooter off, link lost, saving paused) whole by the narrow-label ladder in Italian, the
     # longest shipped words for them beside "Recording", at 1.3x text on the 344 dp phone and a 412 dp phone.
     inst('recording-moment-problem-344-it-large', PKG + '.RecordingMomentValidation', '-e', 'size_label', 'problem-344-it-large', '-e', 'mode', 'problem',

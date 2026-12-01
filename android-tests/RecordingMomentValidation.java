@@ -64,7 +64,8 @@ public final class RecordingMomentValidation extends ValidationInstrumentation {
     private ScooterService service;
     private Bundle args;
     private String size = "size", units = "mi", profile, language = "";
-    private boolean languageSet, heldOff;
+    private boolean languageSet, heldOff, fontScaleSet;
+    private String fontScaleBefore;
     private int assertions;
     private final ArrayList<String> checks = new ArrayList<>(), screenshots = new ArrayList<>();
     /** The mock-up's sample: 14:38 recorded, 2.5 mi (4.02 km), 73%, about 23 mi (37.2 km) left, 16.8 mph (27.04 km/h). */
@@ -85,6 +86,17 @@ public final class RecordingMomentValidation extends ValidationInstrumentation {
         try {
             admit();
             size = args.getString("size_label", "size");
+            // -e font_scale: the system's font size (Settings › Display size and text), read only now that the run is
+            // admitted and put back in finally; the app's own text size stops at 1.8x (Ui), the largest font goes past it.
+            String font = args.getString("font_scale", "");
+            if (!font.isEmpty()) {
+                require(Float.parseFloat(font) > 0, "-e font_scale must be a positive number");
+                fontScaleBefore = shell("settings get system font_scale").trim();
+                shell("settings put system font_scale " + font);
+                fontScaleSet = true;
+                await(() -> Math.abs(getTargetContext().getResources().getConfiguration().fontScale - Float.parseFloat(font)) < .01f
+                        || Math.abs(android.content.res.Resources.getSystem().getConfiguration().fontScale - Float.parseFloat(font)) < .01f, 10000, "The font size did not change to " + font);
+            }
             units = args.getString("units", "mi");
             String mode = args.getString("mode", "sim");
             require(mode.equals("sim") || mode.equals("range") || mode.equals("problem"), "Unknown -e mode " + mode + " (sim, range or problem)");
@@ -130,6 +142,11 @@ public final class RecordingMomentValidation extends ValidationInstrumentation {
                 activity.finish(); ScooterService.setUiVisible(false);
                 getTargetContext().stopService(new Intent(getTargetContext(), ScooterService.class)); }); } catch (Throwable ignored) {}
             if (languageSet) try { setLocale(""); } catch (Throwable ignored) {}
+            // Only what this run changed goes back: the font size it found.
+            if (fontScaleSet) try {
+                shell(fontScaleBefore == null || fontScaleBefore.isEmpty() || fontScaleBefore.equals("null") ? "settings delete system font_scale"
+                        : "settings put system font_scale " + fontScaleBefore);
+            } catch (Throwable ignored) {}
             finish("PASS".equals(result.getString("result")) ? 0 : 1, result);
         }
     }
@@ -791,6 +808,15 @@ public final class RecordingMomentValidation extends ValidationInstrumentation {
         await(() -> service.ble.ready(), 10000, "The simulated scooter did not connect");
         main(() -> { service.ble.tickSimulation(); activity.redraw(); });
         settle();
+    }
+
+    private String shell(String command) throws Exception {
+        StringBuilder out = new StringBuilder();
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(
+                new android.os.ParcelFileDescriptor.AutoCloseInputStream(getUiAutomation().executeShellCommand(command))))) {
+            for (String line; (line = reader.readLine()) != null; ) out.append(line).append('\n');
+        }
+        return out.toString();
     }
 
     private void admit() {
