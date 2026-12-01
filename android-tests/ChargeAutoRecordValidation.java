@@ -635,7 +635,7 @@ public final class ChargeAutoRecordValidation extends ValidationInstrumentation 
     private void undoShortRide() throws Exception {
         discardShortRides();
         String label = args.getString("size_label", "phone") + "-" + args.getString("theme", "dark") + "-" + args.getString("text_scale", "1").replace('.', '_');
-        File heldRoot = new File(getTargetContext().getCacheDir(), "rides_held");
+        File heldRoot = new File(getTargetContext().getNoBackupFilesDir(), "rides-held");
         File phoneDir = new File(getTargetContext().getFilesDir(), "phone-rides");
         main(() -> settings().edit().putBoolean("auto_record_rides", true).putBoolean(KEY, false).commit());
         ensureFront();

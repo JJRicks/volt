@@ -392,8 +392,8 @@ final class RecordingView extends LinearLayout {
      * The ride stopped (stopWallMs, RideStore.lastStopWallMs) while it shows, for the moment Clean reads the ride just
      * saved (HomeMoment.holdRecording): the time shows the ride's time at its stop (RecordingFit.shownElapsedMs), not the
      * moment Home next looked. It reads as the stopped ride it is, not a recording: "Ride saved" in place of
-     * "Recording", the dot solid and still (RecordingPill's SAVED look), no speed now, and the description says so. The
-     * next bind starts it again.
+     * "Recording", the dot solid and still (RecordingPill's SAVED look), no speed now, no pause words, and the description
+     * says so. The next bind starts it again.
      */
     void ended(long stopWallMs) {
         endedWall = stopWallMs;
@@ -404,6 +404,10 @@ final class RecordingView extends LinearLayout {
         if (look != RecordingPill.Look.SAVED) { look = RecordingPill.Look.SAVED; showLook(); }
         problemText = null;
         headProblem = null;
+        // A pause from before the stop goes with the ride: paused() isn't called again until the next recording (#650 F03).
+        pause = RecordingFit.Pause.NONE;
+        pausedFull = null;
+        pausedShort = null;
         side.setTextColor(ui.muted);
         ribbon.now(null);
         setContentDescription(HubText.recordingSavedSpoken().render());

@@ -401,10 +401,13 @@ Recording rules (AutoStartPolicy, RideChargeRule, RideStore.kept; owner, Nov 24
     two flush waits runs in time, the track is unknown and can't delete the
     ride: it is treated as 16 m or more.
   - A discarded ride isn't deleted at once: its journal and phone files move
-    to a holding folder in the app's cache (RideHold; outside Rides, every
-    backup, the app data export and Android's backup), byte for byte, for 24
-    hours, purged at service start and after each stop; Android may clear the
-    cache early when storage runs out. Volt says Ride not saved, too short once
+    to a holding folder in the app's no-backup storage (RideHold; outside
+    Rides, every backup, the app data export and Android's backup), byte for
+    byte, for 24 hours, purged at service start and after each stop. Android
+    never clears that folder; before 2.0.7 it was in the cache, which Android
+    may clear when storage runs out, and the service's first start after the
+    update moves any rides held there, with their hold times (RideHold.migrate;
+    a move cut short finishes at the next start). Volt says Ride not saved, too short once
     with Undo: on screen a bar (ShortRideUndoBar, about 8 s, longer where
     Android's accessibility timeout asks), out of sight a silent notice on the
     Rides and charging channel (the connection channel where that one is off)
