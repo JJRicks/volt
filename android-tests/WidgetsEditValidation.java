@@ -42,7 +42,7 @@ import com.jjricks.volt.*;
  *   long value.</li>
  * </ul>
  */
-public final class WidgetsEditValidation extends ValidationInstrumentation {
+public final class WidgetsEditValidation extends ValidationPart {
     private static final String DIR = "widgets-edit-validation";
     private MainActivity activity;
     private Bundle args;
@@ -224,7 +224,7 @@ public final class WidgetsEditValidation extends ValidationInstrumentation {
             canvas.drawColor(activity.ui().bg);
             tiles.draw(canvas);
             // Its census from the same views, at the same moment, as drawn (the picture is a render of this one view).
-            TextCensus.writeView(this, file, tiles);
+            TextCensus.writeView(runner(), file, tiles);
             tiles.requestLayout();
         });
         int budget = result[0], before = result[1], height = result[2], after = result[3];
@@ -258,7 +258,7 @@ public final class WidgetsEditValidation extends ValidationInstrumentation {
         File dir = new File(getTargetContext().getExternalFilesDir(null), DIR); require(dir.isDirectory() || dir.mkdirs(), "Screenshot directory missing");
         File file = new File(dir, name + ".png"); Bitmap bitmap = getUiAutomation().takeScreenshot(); require(bitmap != null, "Screenshot unavailable");
         try (FileOutputStream out = new FileOutputStream(file)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); } finally { bitmap.recycle(); }
-        screenshots.add(file.getAbsolutePath()); TextCensus.write(this, file);
+        screenshots.add(file.getAbsolutePath()); TextCensus.write(runner(), file);
     }
     private SharedPreferences settings() { return prefs("app_settings"); }
     private SharedPreferences prefs(String name) { return getTargetContext().getSharedPreferences(name, Context.MODE_PRIVATE); }

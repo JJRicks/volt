@@ -323,6 +323,8 @@ for name in StockVoltageReferenceTest; do java -cp "$TEST_BUILD_DIR/classes" "co
 
 # build.sh versionName: dev marker, release flag, trees that aren't their own checkout.
 bash "$TEST_DIR/build-version-test.sh"
+# The validation runner's manifest stays under Android 16's cap of 100 instrumentation elements (ValidationPart).
+python3 -I "$TEST_DIR/validation-manifest-test.py"
 # Homepage variants: site/build.sh contract, variant markup and CSP check, nginx headers, live switch (site/README.md).
 site_status=0
 wait "$SITE_TEST_PID" || site_status=$?

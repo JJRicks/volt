@@ -33,7 +33,7 @@ import com.jjricks.volt.ScooterProfiles;
  * (bundled ahead of its Model ID) appears in My scooters and on Home, Change model starts from the answer, and Not
  * sure clears it. A scooter Volt identifies itself (the UT5 MAX) offers no such choice.
  */
-public final class OwnerModelValidation extends ValidationInstrumentation {
+public final class OwnerModelValidation extends ValidationPart {
     private Bundle arguments;
     private MainActivity activity;
     private int assertions;
@@ -199,7 +199,7 @@ public final class OwnerModelValidation extends ValidationInstrumentation {
         File file = new File(dir, arguments.getString("theme", "dark") + "-" + label + ".png");
         android.graphics.Bitmap bitmap = getUiAutomation().takeScreenshot(); require(bitmap != null, "Screenshot unavailable");
         try (FileOutputStream out = new FileOutputStream(file)) { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out); } finally { bitmap.recycle(); }
-        screenshots.add(file.getAbsolutePath()); TextCensus.write(this, file);
+        screenshots.add(file.getAbsolutePath()); TextCensus.write(runner(), file);
     }
     private View root() { return (View) field(activity, "root"); }
     private Object more() { Object screen = field(activity, "screen"); require(screen != null && screen.getClass().getSimpleName().equals("MoreScreen"), "More screen is not active"); return screen; }
