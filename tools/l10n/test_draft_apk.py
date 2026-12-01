@@ -114,6 +114,10 @@ class Base(unittest.TestCase):
         with open(REAL_BUILD, encoding="utf-8") as handle:
             self.repo.write("build.sh", handle.read())
         self.git("init", "-q")
+        # No automatic maintenance: a commit otherwise starts a detached `git maintenance run --auto`, whose
+        # .git/objects/maintenance.lock can come and go while a test compares the tree (CI flake, Nov 25 2026).
+        self.git("config", "maintenance.auto", "false")
+        self.git("config", "gc.auto", "0")
         self.git("add", "-A")
         self.git("-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
                  "-c", "core.hooksPath=" + os.devnull, "commit", "-q", "-m", "fixture")
@@ -152,6 +156,17 @@ class Base(unittest.TestCase):
 
 
 class GenerateTest(Base):
+    def test_fixture_commits_start_no_background_maintenance(self):
+        # What made test_writes_nothing_outside_workdir_and_out flaky: git's own background work in the fixture's .git.
+        self.repo.write("extra.txt", "x\n")
+        self.git("add", "extra.txt")
+        traced = subprocess.run(["git", "-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+                                 "-c", "core.hooksPath=" + os.devnull, "commit", "-q", "-m", "more"], cwd=self.repo.root,
+                                check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                env=dict(os.environ, GIT_TRACE="1"), universal_newlines=True)
+        self.assertNotIn("maintenance", traced.stderr)
+        self.assertNotIn(" gc ", traced.stderr)
+
     def test_writes_nothing_outside_workdir_and_out(self):
         self.draft()
         before = tree_state(self.root)
