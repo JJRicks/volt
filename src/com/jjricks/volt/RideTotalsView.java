@@ -174,24 +174,21 @@ final class RideTotalsView {
             String units = units();
             for (int i = 0; i < RideTotals.PERIODS; i++) {
                 RideTotals.Period p = periods[i];
-                whole[i] = distance(p, units);
-                miles[i] = distance(p, "mi");
-                // No distance at all reads one dash, never one per unit.
-                kilometres[i] = RideTotals.distance(p) == RideTotals.Distance.UNMEASURED ? null : distance(p, "km");
+                whole[i] = styled(RideText.distance(p.km, units, 1));
+                miles[i] = styled(RideText.distance(p.km, "mi", 1));
+                kilometres[i] = styled(RideText.distance(p.km, "km", 1));
+                // No measured distance reads one dash (not 0.0, and never one per unit); a partial sum is marked (#662 review F03).
+                RideTotals.Distance kind = RideTotals.distance(p);
+                if (kind == RideTotals.Distance.UNMEASURED) { whole[i] = T.ridesTotalsDistanceNone(); miles[i] = whole[i]; kilometres[i] = null; }
+                if (kind == RideTotals.Distance.PARTIAL) { whole[i] = partial(p, units); miles[i] = partial(p, "mi"); kilometres[i] = partial(p, "km"); }
                 tile[i].setContentDescription(spoken(i, p));
             }
             shown++;
             requestLayout();
         }
-        /**
-         * A period's distance in these units: "—" when none of its rides has a measured distance (not 0.0, #662 review F03),
-         * marked as at least the sum when only some have one.
-         */
-        private CharSequence distance(RideTotals.Period p, String units) {
-            RideTotals.Distance kind = RideTotals.distance(p);
-            if (kind == RideTotals.Distance.UNMEASURED) return T.ridesTotalsDistanceNone();
-            Formatted sum = RideText.distance(p.km, units, 1);
-            return styled(kind == RideTotals.Distance.PARTIAL ? Fmt.compose(T.RIDES_TOTALS_DISTANCE_PARTIAL, sum) : sum);
+        /** A partly measured period's distance in these units, marked as at least the sum ("≥26.7 mi"). */
+        private CharSequence partial(RideTotals.Period p, String units) {
+            return styled(Fmt.compose(T.RIDES_TOTALS_DISTANCE_PARTIAL, RideText.distance(p.km, units, 1)));
         }
         private float width(TextView view, CharSequence text) { return text == null ? 0 : Layout.getDesiredWidth(text, (TextPaint) view.getPaint()); }
         private String detailText(RideTotals.Period p, boolean twoLines) {
@@ -217,9 +214,10 @@ final class RideTotalsView {
                 for (TextView part : new TextView[]{label[i], value[i], metric[i], detail[i], time[i]}) part.setMaxLines(wrap ? Integer.MAX_VALUE : 1);
                 label[i].setText(label(i, shortLabel));
                 value[i].setText(stacked ? miles[i] : whole[i]);
-                boolean metricLine = stacked && kilometres[i] != null;
-                metric[i].setText(metricLine ? kilometres[i] : "");
-                metric[i].setVisibility(metricLine ? VISIBLE : GONE);
+                metric[i].setText(stacked ? kilometres[i] : "");
+                metric[i].setVisibility(stacked ? VISIBLE : GONE);
+                // An unmeasured period's one dash stands alone.
+                if (kilometres[i] == null) metric[i].setVisibility(GONE);
                 detail[i].setText(detailText(p, twoLines));
                 boolean timeLine = twoLines && p.rides > 0;
                 time[i].setText(timeLine ? time(p) : "");
