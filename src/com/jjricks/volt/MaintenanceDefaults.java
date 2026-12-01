@@ -1,5 +1,6 @@
 package com.jjricks.volt;
 
+import java.math.BigDecimal;
 import java.util.*;
 
 /**
@@ -130,6 +131,142 @@ final class MaintenanceDefaults {
         t.add(new Interval(model, BRAKES, 500.0, 0, 6, rest));
         t.add(new Interval(model, STEERING, 1000.0, 0, 12, rest));
         if (battery) t.add(new Interval(model, BATTERY_STORAGE, null, 60, 0, rest));
+    }
+
+    // ---- What a manual prints for a task (2.0.7, N2) -------------------------------------------------
+
+    /**
+     * The manual's one instruction line for a task, shortened where it is long. One per wording, so manuals that
+     * say the same share it (and its translation).
+     */
+    enum Instruction { INFLATE, TREAD, STEM_SCREW, BRAKE_NUT, BRAKE_DISC, BRAKE_BOTH, STEERING, BATTERY }
+
+    /**
+     * A number a manual prints for a task, kept exactly as printed: its digits and its decimals (4.8 is 48 tenths,
+     * 3.0 is 30 tenths and keeps its ".0", 45 is whole).
+     */
+    static final class Value {
+        enum Kind {
+            /** A tire pressure range in psi: first is the low end, second the high end. */
+            PSI_RANGE,
+            /** A screw's torque in N·m: first is the torque, second its tolerance (the ± part). */
+            TORQUE_NM
+        }
+        final Kind kind; final BigDecimal first, second;
+        private Value(Kind kind, BigDecimal first, BigDecimal second) {
+            if (first == null || second == null || first.signum() <= 0 || second.signum() <= 0) throw new IllegalArgumentException("number");
+            if (kind == Kind.PSI_RANGE && first.compareTo(second) > 0) throw new IllegalArgumentException("range");
+            if (kind == Kind.TORQUE_NM && second.compareTo(first) >= 0) throw new IllegalArgumentException("tolerance");
+            this.kind = kind; this.first = first; this.second = second;
+        }
+    }
+
+    /** A number printed whole: 45. */
+    static BigDecimal whole(long value) { return BigDecimal.valueOf(value); }
+    /** A number printed with one decimal, in tenths: tenths(48) is 4.8, tenths(30) is 3.0. */
+    static BigDecimal tenths(long value) { return BigDecimal.valueOf(value, 1); }
+
+    static Value psi(BigDecimal low, BigDecimal high) { return new Value(Value.Kind.PSI_RANGE, low, high); }
+    static Value torque(BigDecimal nominal, BigDecimal tolerance) { return new Value(Value.Kind.TORQUE_NM, nominal, tolerance); }
+
+    /** One psi in bar, 0.0689475729 (NIST: 6.894757 kPa). */
+    private static final BigDecimal BAR_PER_PSI = BigDecimal.valueOf(689_475_729L, 10);
+
+    /** A printed psi figure in bar, rounded half up to one decimal: 45 psi is 3.1 bar, 50 psi is 3.4 bar. */
+    static BigDecimal psiToBar(BigDecimal psi) {
+        return psi.multiply(BAR_PER_PSI).setScale(1, java.math.RoundingMode.HALF_UP);
+    }
+
+    /** What one manual row shows besides its interval: a printed number (or none) and the instruction line. */
+    static final class Spec {
+        /** Null where the manual prints no number for the task (tire tread, steering). */
+        final Value value; final Instruction instruction; final Source source;
+        private Spec(Value value, Instruction instruction, Source source) {
+            if (instruction == null || source == null) throw new IllegalArgumentException("spec");
+            this.value = value; this.instruction = instruction; this.source = source;
+        }
+    }
+
+    /**
+     * One manual's numbers and its brake instruction, read from the same schedule table as the model's intervals
+     * (pp. as {@link #build()} cites them). The tread, steering and battery lines are the same in every manual read.
+     */
+    private static final class Sheet {
+        final Value pressure, stemTorque; final Instruction brake;
+        Sheet(Value pressure, Value stemTorque, Instruction brake) {
+            if (stemTorque == null || stemTorque.kind != Value.Kind.TORQUE_NM || pressure != null && pressure.kind != Value.Kind.PSI_RANGE
+                    || brake != Instruction.BRAKE_NUT && brake != Instruction.BRAKE_DISC && brake != Instruction.BRAKE_BOTH) throw new IllegalArgumentException("sheet");
+            this.pressure = pressure; this.stemTorque = stemTorque; this.brake = brake;
+        }
+    }
+
+    /**
+     * Each model's sheet, keyed by its name in lower case without spaces ("v40ipro" is the V40i Pro). Read on
+     * 2026-12-01 from the same NAVEE PDFs {@link #build()} cites; every value is checked twice against the PDF's text.
+     * A model with no sheet shows its intervals only.
+     */
+    private static final Map<String, Sheet> SHEETS = Collections.unmodifiableMap(sheets());
+
+    private static Map<String, Sheet> sheets() {
+        Map<String, Sheet> s = new HashMap<>();
+        // GT3, GT3 Pro, GT3 Max, p. 09 (stem screw 3.0 ± 0.5 N·m) and p. 10 (screw-rod nut). No tire pressure in these manuals.
+        sheet(s, new Sheet(null, torque(tenths(30), tenths(5)), Instruction.BRAKE_NUT), "gt3", "gt3pro", "gt3max");
+        // ST3, ST3 Pro, p. 09 and p. 10, which has a disc brake and a mechanical one.
+        sheet(s, new Sheet(null, torque(tenths(30), tenths(5)), Instruction.BRAKE_BOTH), "st3", "st3pro");
+        // V25i Pro II/V40i Pro II/V50i Pro II, p. 09 and p. 10.
+        sheet(s, new Sheet(null, torque(tenths(30), tenths(5)), Instruction.BRAKE_NUT), "v25iproii", "v40iproii", "v50iproii");
+        // K100 series, p. 08 and p. 09 (air-free tires: no pressure).
+        sheet(s, new Sheet(null, torque(tenths(30), tenths(5)), Instruction.BRAKE_NUT), "k100", "k100pro", "k100max");
+        // S40, S60, p. 07 ("Inflate the tire until its pressure reaches 45-50 psi", stem screw 4.8 ± 0.2 N·m) and p. 08.
+        sheet(s, new Sheet(psi(whole(45), whole(50)), torque(tenths(48), tenths(2)), Instruction.BRAKE_NUT), "s40", "s60");
+        // V40i Pro/V50i Pro and V40i, p. 07 and p. 08 (disc brake).
+        sheet(s, new Sheet(psi(whole(45), whole(50)), torque(tenths(48), tenths(2)), Instruction.BRAKE_DISC), "v40ipro", "v50ipro", "v40i");
+        // V40 Pro, p. 05 and p. 06 (disc brake).
+        sheet(s, new Sheet(psi(whole(45), whole(50)), torque(tenths(48), tenths(2)), Instruction.BRAKE_DISC), "v40pro");
+        // V25, V25i Pro, p. 06 and p. 07.
+        sheet(s, new Sheet(psi(whole(45), whole(50)), torque(tenths(48), tenths(2)), Instruction.BRAKE_NUT), "v25", "v25ipro");
+        // S65C: none. Its PDF (NAVEE-Elecitric-Scooter-S65-User-Manual.pdf) could not be fetched again on 2026-12-01, so
+        // nothing from it is shown until it is read.
+        // TODO(UT5 Max): none yet. Its values come from the owner's printed manual, whose specifications page and p. 13
+        // (battery storage) are not read yet; NAVEE's online UT5 Max PDF is a quick guide with no schedule. Once they are,
+        // add one reviewed line here, for example (values to be read, not these):
+        //   sheet(s, new Sheet(null, torque(tenths(<N·m × 10>), tenths(<± × 10>)), Instruction.<its brake>), "ut5max");
+        // Its schedule (pp. 14-15) has no tire pressure row, so a pressure from the specifications page would show only
+        // once a TIRE_PRESSURE interval exists for it; and a wording no manual above uses needs its own Instruction.
+        return s;
+    }
+
+    private static void sheet(Map<String, Sheet> sheets, Sheet sheet, String... keys) {
+        for (String key : keys) if (sheets.put(key, sheet) != null) throw new IllegalArgumentException(key);
+    }
+
+    /** A model name as a sheet key: lower case, no spaces ("UT5 MAX" is "ut5max"). */
+    static String sheetKey(String model) {
+        StringBuilder key = new StringBuilder();
+        if (model != null) for (int i = 0; i < model.length(); i++) if (!Character.isWhitespace(model.charAt(i))) key.append(Character.toLowerCase(model.charAt(i)));
+        return key.toString();
+    }
+
+    /** The sheet keys, for tests: every one names a model in the table. */
+    static Set<String> sheetKeys() { return SHEETS.keySet(); }
+
+    /**
+     * What the manual prints for this interval's task: its number and instruction, cited by the interval's own page
+     * (the same schedule row). Null for a model without a sheet, and for a task the manual has no line for.
+     */
+    static Spec spec(Interval interval) {
+        Sheet sheet = interval == null ? null : SHEETS.get(sheetKey(interval.model));
+        if (sheet == null) return null;
+        switch (interval.task) {
+            case TIRE_PRESSURE: return sheet.pressure == null ? null : new Spec(sheet.pressure, Instruction.INFLATE, interval.source);
+            case TIRE_TREAD: return new Spec(null, Instruction.TREAD, interval.source);
+            case BOLTS_FOLDING: return new Spec(sheet.stemTorque, Instruction.STEM_SCREW, interval.source);
+            case BRAKES: return new Spec(null, sheet.brake, interval.source);
+            case STEERING: return new Spec(null, Instruction.STEERING, interval.source);
+            // "turn it on to charge every 60 days": the one battery line kept (see build()), 60 days in every manual read.
+            case BATTERY_STORAGE: return interval.days == 60 ? new Spec(null, Instruction.BATTERY, interval.source) : null;
+            default: return null;
+        }
     }
 
     private MaintenanceDefaults() { }

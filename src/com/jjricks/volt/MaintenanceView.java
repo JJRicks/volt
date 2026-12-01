@@ -189,6 +189,40 @@ final class MaintenanceView {
     /** Where an interval comes from: "NAVEE GT3 user manual (online PDF, 2026-03), p. 10". */
     static String source(MaintenanceDefaults.Source source) { return T.maintenanceManualSource(source.title, source.edition, source.page); }
 
+    /**
+     * A manual row's number as the manual prints it, in the phone's language's digits: "45–50 psi (≈ 3.1–3.4 bar)" (psi
+     * printed, bar converted) or "4.8 ± 0.2 N·m". The same in km, mi and both: these units don't follow the app's.
+     * Empty when the manual prints no number for the task.
+     */
+    static String specValue(MaintenanceDefaults.Spec spec) {
+        MaintenanceDefaults.Value value = spec == null ? null : spec.value;
+        if (value == null) return "";
+        if (value.kind == MaintenanceDefaults.Value.Kind.PSI_RANGE)
+            return T.maintenanceSpecPressure(printed(value.first), printed(value.second), bar(value.first), bar(value.second));
+        return T.maintenanceSpecTorque(printed(value.first), printed(value.second));
+    }
+
+    /** A manual row's instruction line. */
+    static String instruction(MaintenanceDefaults.Instruction instruction) {
+        switch (instruction) {
+            case INFLATE: return T.maintenanceHowInflate();
+            case TREAD: return T.maintenanceHowTread();
+            case STEM_SCREW: return T.maintenanceHowStemScrew();
+            case BRAKE_NUT: return T.maintenanceHowBrakeNut();
+            case BRAKE_DISC: return T.maintenanceHowBrakeDisc();
+            case BRAKE_BOTH: return T.maintenanceHowBrakeBoth();
+            case STEERING: return T.maintenanceHowSteering();
+            case BATTERY: return T.maintenanceHowBattery();
+            default: throw new IllegalArgumentException(String.valueOf(instruction));
+        }
+    }
+
+    /** A printed number with the decimals it is printed with (3.0 stays 3.0), in the language's digits. */
+    private static String printed(java.math.BigDecimal number) { return Fmt.decimal(Locale.US, number.doubleValue(), number.scale()); }
+
+    /** A printed psi figure converted to bar, one decimal. */
+    private static String bar(java.math.BigDecimal psi) { return Fmt.decimal(Locale.US, MaintenanceDefaults.psiToBar(psi).doubleValue(), 1); }
+
     /** Whether a scooter already has a reminder for this suggested task, so the manual's row reads Added. */
     static boolean hasTask(MaintenanceStore.Settings s, String task) {
         for (MaintenancePolicy.Reminder r : s.reminders) if (task.equals(r.task)) return true;
