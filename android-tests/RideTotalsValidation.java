@@ -13,33 +13,48 @@ import android.graphics.Bitmap;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.text.Layout;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.lang.reflect.Field;
 import java.util.*;
 import java.util.concurrent.Callable;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 /**
- * PROTOTYPE renders (2.0.7 N1, phase 1): the Ride page's riding totals in each of three layouts (a tiles, b one card with
- * a switcher, c a line), at the phone (1080x2400) and the unfolded Fold (2074x2153), density 420, dark and light, plus
- * option a at the largest Text size on the phone. Disposable empty emulator, radio off; the developer simulator, no
- * scooter command. Seeds 11 synthesized rides around a fixed day (Thursday, November 19 2026, 6:40 PM in the emulator's
- * time zone), which RideTotals.clock is set to: two today, one on each of the two days before, two more this week
- * (weeks start Sunday in en-US), four earlier in the month and one in October. Pictures go to the app's external files
- * folder, ride-totals-renders/.
+ * The Ride page's riding totals (2.0.7): four tiles above Recent rides, Today · 3 days · This week · This month over the
+ * saved rides. Disposable empty emulator, radio off; the developer simulator, no scooter command. Clean Home, en-US
+ * (weeks start Sunday), at density 420.
+ *
+ * <ol>
+ *   <li>No saved rides: no totals.</li>
+ *   <li>11 synthesized rides around a fixed day (Thursday, November 19 2026, 6:40 PM in the emulator's time zone, set
+ *       through RideTotals.clock): each tile's distance, ride count, time and spoken text, and the tiles above Recent
+ *       rides. Phone (1080x2400) and the unfolded Fold (2074x2153, the Ride page in the page pane), dark and light.</li>
+ *   <li>The ladder: four in a row at the phone's width; two rows of two at the largest Text size; "both" units at the
+ *       phone's width and at the largest Text size. No tile text cut, wrapped or outside its tile.</li>
+ *   <li>A ride being recorded is not counted; once saved it is.</li>
+ *   <li>Midnight with the page open: Today empties without anything else refreshing the page. Back from the
+ *       background on a later day: the tiles follow.</li>
+ * </ol>
+ * Pictures (with their text census) go to the app's files, ride-totals-validation/.
  */
 public final class RideTotalsValidation extends ValidationInstrumentation {
     private static final String PHONE_SIZE = "1080x2400", FOLD_SIZE = "2074x2153", DENSITY = "420";
+    private static final long MIN = 60_000L;
     private MainActivity activity;
     private ScooterService service;
-    private Bundle args;
     private int assertions;
-    private final ArrayList<String> screenshots = new ArrayList<>();
+    private final ArrayList<String> checks = new ArrayList<>(), screenshots = new ArrayList<>();
+    private final AtomicLong now = new AtomicLong();
+    private Calendar day;
 
-    @Override public void onCreate(Bundle arguments) { args = arguments == null ? new Bundle() : arguments; start(); }
+    @Override public void onCreate(Bundle arguments) { start(); }
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
@@ -54,33 +69,101 @@ public final class RideTotalsValidation extends ValidationInstrumentation {
                     .putBoolean("developer_options", true).putBoolean("auto_record_rides", false).putBoolean("riding_auto_open", false)
                     .putString("theme", "dark").putString("units", "mi").putFloat("text_scale", 1f)
                     .putString("home_style", "clean").putBoolean("home_style_chosen", true).putString("home_style_origin", "install")
-                    .putBoolean("whats_new_shown", true).putString(RideTotalsView.LAYOUT_KEY, "a").commit(), "Could not seed preferences");
-            Calendar now = Calendar.getInstance();
-            now.set(2026, Calendar.NOVEMBER, 19, 18, 40, 0); now.set(Calendar.MILLISECOND, 0);
-            final long fixed = now.getTimeInMillis();
-            RideTotals.clock = () -> fixed;
+                    .putBoolean("whats_new_shown", true).commit(), "Could not seed preferences");
+            day = Calendar.getInstance();
+            day.set(2026, Calendar.NOVEMBER, 19, 18, 40, 0); day.set(Calendar.MILLISECOND, 0);
+            now.set(day.getTimeInMillis());
+            RideTotals.clock = now::get;
             launch();
             simulate();
-            // {days before the fixed day, hour, minute, miles, minutes}
+
+            // 1. No saved rides: no totals.
+            openRide();
+            RideTotalsView empty = totals();
+            require(empty.view.getVisibility() == View.GONE, "Totals show with no saved rides");
+            checks.add("No saved rides: no totals");
+
+            // 2. Seeded rides. {days before the fixed day, hour, minute, miles, minutes}
             double[][] rides = {{0, 17, 52, 3.1, 21}, {0, 8, 14, 1.6, 12}, {1, 17, 30, 4.2, 24}, {2, 7, 58, 3.6, 19},
                     {3, 18, 5, 5.3, 31}, {4, 11, 20, 8.9, 52}, {7, 16, 45, 4.0, 26}, {10, 9, 30, 6.2, 38}, {14, 17, 10, 3.3, 20},
                     {17, 10, 0, 7.5, 44}, {20, 15, 0, 5.0, 30}};
             for (int i = 0; i < rides.length; i++) {
-                Calendar at = (Calendar) now.clone(); at.add(Calendar.DAY_OF_MONTH, -(int) rides[i][0]);
+                Calendar at = (Calendar) day.clone(); at.add(Calendar.DAY_OF_MONTH, -(int) rides[i][0]);
                 at.set(Calendar.HOUR_OF_DAY, (int) rides[i][1]); at.set(Calendar.MINUTE, (int) rides[i][2]);
-                seedRide(i, at.getTimeInMillis(), rides[i][3] * 1.609344, (long) (rides[i][4] * 60_000L));
+                seedRide(i, at.getTimeInMillis(), rides[i][3] * 1.609344, (long) (rides[i][4] * MIN), false);
             }
-            String only = args.getString("only", "");
+            String[][] expected = {{"Today", "4.7 mi", "2 rides · 33m"}, {"3 days", "12.5 mi", "4 rides · 1h 16m"},
+                    {"This week", "26.7 mi", "6 rides · 2h 39m"}, {"This month", "47.7 mi", "10 rides · 4h 47m"}};
+            String[] spoken = {"Today: 4.7 mi, 2 rides, 33 minutes", "3 days: 12.5 mi, 4 rides, 1 hour 16 minutes",
+                    "This week: 26.7 mi, 6 rides, 2 hours 39 minutes", "This month: 47.7 mi, 10 rides, 4 hours 47 minutes"};
             for (String size : new String[]{"phone", "fold"}) {
-                if (!only.isEmpty() && !only.contains(size)) continue;
                 resize(size.equals("fold") ? FOLD_SIZE : PHONE_SIZE, size.equals("fold"));
-                for (String theme : new String[]{"dark", "light"})
-                    for (String option : new String[]{"a", "b", "c"}) shoot(option, theme, size, 1f, option + "-" + size + "-" + theme);
+                for (String theme : new String[]{"dark", "light"}) {
+                    page(theme, "mi", 1f);
+                    expectValues(expected, size + " " + theme);
+                    for (int i = 0; i < 4; i++) {
+                        CharSequence said = tile(i).getContentDescription();
+                        require(said != null && spoken[i].contentEquals(said), size + " " + theme + ": tile " + i + " says " + said);
+                    }
+                    View head = onMain(() -> byText(root(), "RECENT RIDES"));
+                    require(head != null && top(totals().view) < top(head), "The totals sit above Recent rides");
+                    fits(size + " " + theme);
+                    if (size.equals("phone")) require(columns() == 4 && label(2).equals("Week") && label(3).equals("Month"),
+                            "The phone's width: four in a row with the short labels (got " + columns() + ", " + label(2) + ")");
+                    else require(columns() == 2 && label(2).equals("This week"), "The Fold's page pane: two rows of two with the full labels");
+                    shot(size + "-" + theme);
+                }
+                checks.add(size + ": the four totals, their spoken text, above Recent rides, dark and light");
             }
-            if (only.isEmpty() || only.contains("large")) {
-                resize(PHONE_SIZE, false);
-                shoot("a", "dark", "phone", 1.4f, "a-phone-dark-large-text");
-            }
+
+            // 3. The ladder at the largest Text size and with both units.
+            resize(PHONE_SIZE, false);
+            page("dark", "mi", 1.4f);
+            require(columns() == 2 && label(2).equals("This week") && label(3).equals("This month"), "Largest text: two rows of two, full labels");
+            expectValues(expected, "largest text");
+            fits("largest text"); shot("phone-dark-large-text");
+            page("light", "dual", 1f);
+            require(columns() == 2, "Both units at the phone's width: two rows of two (got " + columns() + ")");
+            fits("both units"); shot("phone-light-both-units");
+            page("dark", "dual", 1.4f);
+            require(columns() == 2, "Both units at the largest text: two rows of two");
+            fits("both units, largest text"); shot("phone-dark-both-units-large-text");
+            checks.add("Ladder: four in a row, two rows of two at the largest text and with both units; nothing cut or wrapped");
+
+            // 4. A ride being recorded is not counted; once saved, it is.
+            // The simulator off first, so nothing but this case's own samples reaches the ride.
+            main(() -> service.setSimulation(false)); settle();
+            page("dark", "mi", 1f);
+            String live = seedRide(20, day.getTimeInMillis() - 10 * MIN, 1.0 * 1.609344, 5 * MIN, true);
+            require(onMain(() -> service.isRecording()), "The synthetic ride is not recording");
+            main(() -> activity.redraw()); settle(); SystemClock.sleep(600); settle();
+            expectValues(expected, "while recording");
+            main(() -> service.rides.stop(day.getTimeInMillis() - 5 * MIN, 20 * 50_000_000L + 1_000_000L + 5 * MIN));
+            require(!onMain(() -> service.isRecording()), "The synthetic ride did not stop");
+            main(() -> activity.redraw());
+            await(() -> "3 rides · 38m".contentEquals(detail(0).getText()), 8000, "The saved ride is not counted: " + detail(0).getText());
+            require("5.7 mi".contentEquals(value(0).getText()), "Today with the saved ride: " + value(0).getText());
+            checks.add("The ride being recorded is not counted; once saved it is (" + live + ")");
+
+            // 5. Midnight with the page open: one second before, then the clock passes it and the tiles follow by themselves.
+            Calendar late = (Calendar) day.clone(); late.set(Calendar.HOUR_OF_DAY, 23); late.set(Calendar.MINUTE, 59); late.set(Calendar.SECOND, 58);
+            now.set(late.getTimeInMillis());
+            page("dark", "mi", 1f);
+            require("3 rides · 38m".contentEquals(detail(0).getText()), "Before midnight: today's rides");
+            now.set(late.getTimeInMillis() + 4_000L);
+            // No redraw from here: only the totals' own midnight refresh can change Today.
+            await(() -> "No rides".contentEquals(detail(0).getText()), 10_000, "Midnight did not empty Today: " + detail(0).getText());
+            require("0.0 mi".contentEquals(value(0).getText()) && "3 rides · 38m".contentEquals(detail(1).getText()) == false,
+                    "After midnight: Today empty, 3 days moved (" + detail(1).getText() + ")");
+            shot("phone-dark-after-midnight");
+            checks.add("Midnight with the page open: Today empties by itself");
+            // Back from the background two days later (Saturday the 21st): the week still holds the rides; 3 days holds only Thursday's.
+            sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_HOME); SystemClock.sleep(1500);
+            now.set(late.getTimeInMillis() + 2 * 24 * 3600_000L - 23 * 3600_000L);
+            getTargetContext().startActivity(new Intent(getTargetContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+            await(() -> "3 rides · 38m".contentEquals(detail(1).getText()), 10_000, "Back on Saturday: 3 days should hold Thursday's three rides, has " + detail(1).getText());
+            checks.add("Back from the background on a later day: the tiles follow");
+
             result.putString("result", "PASS");
         } catch (Throwable failure) {
             result.putString("result", "FAIL"); result.putString("error", String.valueOf(failure));
@@ -89,7 +172,7 @@ public final class RideTotalsValidation extends ValidationInstrumentation {
             if (activity != null) try { screenshot("failure"); } catch (Throwable ignored) {}
         } finally {
             RideTotals.clock = System::currentTimeMillis;
-            result.putInt("assertions", assertions); result.putStringArrayList("screenshots", screenshots);
+            result.putInt("assertions", assertions); result.putStringArrayList("checks", checks); result.putStringArrayList("screenshots", screenshots);
             result.putBoolean("physical_device_tested", false); result.putInt("scooter_mutations", 0);
             if (activity != null) try { main(() -> { if (service != null && service.simulating()) service.setSimulation(false); activity.finish(); ScooterService.setUiVisible(false);
                 getTargetContext().stopService(new Intent(getTargetContext(), ScooterService.class)); }); } catch (Throwable ignored) {}
@@ -98,39 +181,89 @@ public final class RideTotalsValidation extends ValidationInstrumentation {
         }
     }
 
-    private void shoot(String option, String theme, String size, float textScale, String name) throws Exception {
-        require(settings().edit().putString(RideTotalsView.LAYOUT_KEY, option).putString("theme", theme).putFloat("text_scale", textScale).commit(), "prefs");
+    // ---- The page ---------------------------------------------------------------------------------------------------
+
+    /** The Ride page in this theme, units and Text size, reached from Home by touch. */
+    private void page(String theme, String units, float textScale) throws Exception {
+        require(settings().edit().putString("theme", theme).putString("units", units).putFloat("text_scale", textScale).commit(), "prefs");
         main(() -> activity.rebuild());
         settle(); SystemClock.sleep(800); settle();
+        openRide();
+        await(() -> totals().view.isShown(), 8000, "The totals did not show");
+        settle(); SystemClock.sleep(500); settle();
+    }
+    private void openRide() throws Exception {
         main(() -> invoke(activity, "select", new Class<?>[]{String.class}, HubPages.HOME));
         settle();
         HubTestPages.reach(this, activity, HubPages.RIDE);
         settle(); SystemClock.sleep(600); settle();
-        Object screen = onMain(() -> field(activity, "screen"));
-        RidesScreen rides = screen instanceof RidesScreen ? (RidesScreen) screen : null;
-        if (rides == null) {
+    }
+    private RidesScreen rides() {
+        return onMain(() -> {
+            Object screen = field(activity, "screen");
+            if (screen instanceof RidesScreen) return (RidesScreen) screen;
             // The wide Clean Home shows the Ride page in its page pane.
-            rides = onMain(() -> findRides(screen));
+            for (Class<?> type = screen.getClass(); type != null; type = type.getSuperclass())
+                for (Field f : type.getDeclaredFields()) {
+                    if (!AppScreen.class.isAssignableFrom(f.getType())) continue;
+                    f.setAccessible(true); Object v = f.get(screen); if (v instanceof RidesScreen) return (RidesScreen) v;
+                }
+            throw new IllegalStateException("The Ride page is not showing (" + screen + ")");
+        });
+    }
+    private RideTotalsView totals() {
+        RideTotalsView totals = (RideTotalsView) field(rides(), "totals");
+        require(totals != null, "The Ride page has no totals");
+        return totals;
+    }
+    private ViewGroup tiles() { return (ViewGroup) totals().view.getChildAt(1); }
+    private ViewGroup tile(int i) { return (ViewGroup) tiles().getChildAt(i); }
+    private TextView part(int tile, int part) { return (TextView) tile(tile).getChildAt(part); }
+    private String label(int i) { return onMain(() -> part(i, 0).getText().toString()); }
+    private TextView value(int i) { return part(i, 1); }
+    private TextView detail(int i) { return part(i, 3); }
+    private int columns() { return onMain(() -> (Integer) field(tiles(), "columns")); }
+    private int top(View view) { int[] at = new int[2]; onMain(() -> { view.getLocationOnScreen(at); return null; }); return at[1]; }
+
+    private void expectValues(String[][] expected, String where) {
+        for (int i = 0; i < 4; i++) {
+            int n = i;
+            String shownValue = onMain(() -> value(n).getText().toString()), shownDetail = onMain(() -> detail(n).getText().toString()),
+                    shownTime = onMain(() -> part(n, 4).getVisibility() == View.VISIBLE ? part(n, 4).getText().toString() : "");
+            require(expected[i][1].equals(shownValue), where + ": tile " + i + " distance " + shownValue);
+            String together = shownTime.isEmpty() ? shownDetail : shownDetail + " · " + shownTime;
+            require(expected[i][2].equals(together), where + ": tile " + i + " detail " + together);
         }
-        require(rides != null, "The Ride page is not showing (" + screen + ")");
-        RideTotalsView totals = (RideTotalsView) field(rides, "totals");
-        require(totals != null && totals.layout.equals(option), "Totals layout " + (totals == null ? null : totals.layout) + " is not " + option);
-        await(() -> totals.view.getVisibility() == View.VISIBLE && totals.view.isShown(), 8000, "The totals did not show");
-        settle(); SystemClock.sleep(700); waitForIdleSync();
-        screenshot(name);
     }
-    /** The RidesScreen a pane holds, by its fields. */
-    private RidesScreen findRides(Object holder) {
-        if (holder == null) return null;
-        for (Class<?> type = holder.getClass(); type != null; type = type.getSuperclass())
-            for (Field f : type.getDeclaredFields()) {
-                if (!RidesScreen.class.isAssignableFrom(f.getType()) && !AppScreen.class.isAssignableFrom(f.getType())) continue;
-                try { f.setAccessible(true); Object v = f.get(holder); if (v instanceof RidesScreen) return (RidesScreen) v; } catch (Exception ignored) {}
-            }
-        return null;
-    }
-    private void seedRide(int n, long start, double km, long elapsed) {
+    /** Every shown line in the tiles fits on one line inside its tile, and the tiles inside the page. */
+    private void fits(String where) {
         main(() -> {
+            View tilesView = tiles();
+            int[] page = new int[2]; tilesView.getLocationOnScreen(page);
+            int pageWidth = ((View) totals().view.getParent()).getWidth();
+            require(tilesView.getWidth() <= pageWidth, where + ": the tiles are wider than the page");
+            for (int i = 0; i < 4; i++) {
+                ViewGroup t = tile(i);
+                require(t.getRight() <= tilesView.getWidth() && t.getLeft() >= 0, where + ": tile " + i + " outside the row");
+                for (int c = 0; c < t.getChildCount(); c++) {
+                    TextView text = (TextView) t.getChildAt(c);
+                    if (text.getVisibility() != View.VISIBLE) continue;
+                    Layout layout = text.getLayout();
+                    require(layout != null && layout.getLineCount() == 1, where + ": tile " + i + " line " + c + " wraps: " + text.getText());
+                    require(layout.getEllipsisCount(0) == 0, where + ": tile " + i + " line " + c + " is cut: " + text.getText());
+                    float room = text.getWidth() - text.getTotalPaddingLeft() - text.getTotalPaddingRight();
+                    require(layout.getLineWidth(0) <= room + 1, where + ": tile " + i + " line " + c + " overflows (" + layout.getLineWidth(0) + " > " + room + "): " + text.getText());
+                    require(text.getBottom() <= t.getHeight(), where + ": tile " + i + " line " + c + " below its tile");
+                }
+            }
+        });
+    }
+
+    // ---- Fixtures ---------------------------------------------------------------------------------------------------
+
+    /** One synthesized ride; keepRecording leaves it recording. Nothing reaches the scooter. */
+    private String seedRide(int n, long start, double km, long elapsed, boolean keepRecording) {
+        return onMain(() -> {
             long end = start + elapsed;
             long mono = 1_000_000L + n * 50_000_000L, monoEnd = mono + elapsed;
             int steps = 40; long step = elapsed / steps;
@@ -148,13 +281,25 @@ public final class RideTotalsValidation extends ValidationInstrumentation {
                 s.put("odometer_km", new RideStore.Sample(odo + km * i / steps, at));
                 rides.sample(start + i * step, at, s);
             }
+            if (keepRecording) return id;
             rides.stop(end, monoEnd);
             require(!service.isRecording(), "The synthetic ride is still recording");
+            return id;
         });
     }
 
     // ---- Plumbing (as FoldPlaceValidation) ---------------------------------------------------------------------------
 
+    private View root() { return (View) field(activity, "root"); }
+    private static View byText(View in, String text) {
+        ArrayDeque<View> queue = new ArrayDeque<>(); queue.add(in);
+        while (!queue.isEmpty()) {
+            View v = queue.poll();
+            if (v instanceof TextView && v.isShown() && text.contentEquals(((TextView) v).getText())) return v;
+            if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) queue.add(((ViewGroup) v).getChildAt(i));
+        }
+        return null;
+    }
     private void resize(String size, boolean wide) throws Exception {
         shell("wm size " + size);
         await(() -> activity.getResources().getConfiguration().screenWidthDp >= 650 == wide && !(Boolean) field(activity, "rebuilding"), 10000,
@@ -163,7 +308,7 @@ public final class RideTotalsValidation extends ValidationInstrumentation {
     }
     private void launch() {
         activity = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        await(() -> activity.service() != null && ((View) field(activity, "root")).getWidth() > 0, 10000, "App did not launch");
+        await(() -> activity.service() != null && root().getWidth() > 0, 10000, "App did not launch");
         service = activity.service();
         SystemClock.sleep(1200); settle();
     }
@@ -183,6 +328,7 @@ public final class RideTotalsValidation extends ValidationInstrumentation {
             require(getTargetContext().checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED, "Grant emulator Nearby permission");
         BluetoothManager manager = getTargetContext().getSystemService(BluetoothManager.class); BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
         require(adapter == null || !adapter.isEnabled(), "Disable emulator Bluetooth first");
+        require(Locale.getDefault().getLanguage().equals("en"), "Run in English (the checks read English)");
     }
     private String shell(String command) throws Exception {
         android.os.ParcelFileDescriptor out = getUiAutomation().executeShellCommand(command);
@@ -192,11 +338,12 @@ public final class RideTotalsValidation extends ValidationInstrumentation {
         }
         return text.toString();
     }
-    private File dir() { File d = new File(getTargetContext().getExternalFilesDir(null), "ride-totals-renders"); d.mkdirs(); return d; }
+    private File dir() { File d = new File(getTargetContext().getExternalFilesDir(null), "ride-totals-validation"); d.mkdirs(); return d; }
+    private void shot(String name) throws Exception { settle(); SystemClock.sleep(500); waitForIdleSync(); screenshot(name); }
     private void screenshot(String name) throws Exception {
         File file = new File(dir(), name + ".png"); Bitmap bitmap = getUiAutomation().takeScreenshot(); require(bitmap != null, "Screenshot unavailable");
         try (FileOutputStream out = new FileOutputStream(file)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); } finally { bitmap.recycle(); }
-        screenshots.add(file.getAbsolutePath());
+        screenshots.add(file.getAbsolutePath()); com.jjricks.volt.tests.TextCensus.write(this, file);
     }
     private SharedPreferences settings() { return prefs("app_settings"); }
     private SharedPreferences prefs(String name) { return getTargetContext().getSharedPreferences(name, Context.MODE_PRIVATE); }
@@ -207,11 +354,15 @@ public final class RideTotalsValidation extends ValidationInstrumentation {
             AtomicReference<Boolean> ready = new AtomicReference<>();
             main(() -> ready.set(condition.getAsBoolean()));
             if (Boolean.TRUE.equals(ready.get())) return;
-            SystemClock.sleep(80);
+            SystemClock.sleep(100);
         }
         throw new IllegalStateException(message);
     }
     private void main(ThrowingRunnable action) {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            try { action.run(); } catch (Exception error) { throw new IllegalStateException(error.getMessage(), error); }
+            return;
+        }
         AtomicReference<Throwable> failure = new AtomicReference<>();
         runOnMainSync(() -> { try { action.run(); } catch (Throwable error) { failure.set(error); } });
         if (failure.get() != null) throw new IllegalStateException(failure.get().getMessage(), failure.get());

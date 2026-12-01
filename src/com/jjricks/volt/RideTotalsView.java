@@ -1,191 +1,240 @@
 package com.jjricks.volt;
 
-import android.content.SharedPreferences;
-import android.graphics.Paint;
-import android.text.SpannableStringBuilder;
+import android.os.LocaleList;
+import android.text.Layout;
+import android.text.SpannableString;
 import android.text.Spanned;
+import android.text.TextPaint;
 import android.text.style.AbsoluteSizeSpan;
 import android.text.style.ForegroundColorSpan;
-import android.view.Gravity;
+import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
 
 /**
- * PROTOTYPE (2.0.7 N1, phase 1: renders for the owner to pick a layout). Riding totals on the Ride page in one of three
- * layouts, chosen by the hidden "ride_totals_layout" preference: "a" four tiles in a row, "b" one card with a period
- * switcher, "c" a compact text line under Recent rides. The words are English literals until the owner picks one;
- * phase 2 moves the chosen layout's words into the catalog and drops the other two layouts and the preference.
+ * The Ride page's riding totals (2.0.7, the owner's pick of three layouts): a TOTALS label and four tiles above Recent
+ * rides, Today · 3 days · This week · This month, each with the distance large, the period small above it, and the ride
+ * count and riding time under it ("6 rides · 2h 39m"). RideTotals does the sums; this draws them.
+ *
+ * <p>Narrow widths and large text step down, never to a broken word or smaller text (the narrow-label ladder):
+ * <ol>
+ *   <li>four in a row, full labels, count and time on one line;</li>
+ *   <li>four in a row, the short labels (Week, Month), count and time on two lines;</li>
+ *   <li>two rows of two, full labels, count and time on one line, then on two lines;</li>
+ *   <li>two rows of two where "both" units do not fit on one line: miles above kilometres; then the short labels.</li>
+ * </ol>
+ * Hidden while there are no saved rides. The totals follow the clock on their own: at the next local midnight, and
+ * whenever the page shows again (back from the background), so Today never shows yesterday's rides.
  */
 final class RideTotalsView {
-    static final String LAYOUT_KEY = "ride_totals_layout", PERIOD_KEY = "ride_totals_period";
-    private static final String[] FULL = {"Today", "3 days", "This week", "This month"};
-    private static final String[] SHORT = {"Today", "3 days", "Week", "Month"};
-
     private final Ui ui;
-    private final SharedPreferences preferences;
-    final String layout;
-    /** What the screen adds to the page: for "a" and "b" a section label and the totals; for "c" the line alone. */
+    private final android.content.SharedPreferences preferences;
+    /** The TOTALS label and the tiles; the Ride page puts it above Recent rides. */
     final LinearLayout view;
     private final Tiles tiles;
-    private final TextView bigValue, bigSub;
-    private final LineFlow line;
+    private List<RideTotals.Ride> rides = Collections.emptyList();
     private RideTotals.Period[] periods;
-    private int period;
+    /**
+     * The phone's first day of the week. Read once: a change to the phone's languages or regional preferences recreates
+     * the activity, and the page with it.
+     */
+    private final int firstDay;
 
-    RideTotalsView(Ui ui, SharedPreferences preferences) {
+    RideTotalsView(Ui ui, android.content.SharedPreferences preferences) {
         this.ui = ui; this.preferences = preferences;
-        String chosen = preferences.getString(LAYOUT_KEY, "a");
-        layout = "b".equals(chosen) || "c".equals(chosen) ? chosen : "a";
         view = new LinearLayout(ui.context); view.setOrientation(LinearLayout.VERTICAL);
         view.setVisibility(View.GONE);
-        period = Math.max(0, Math.min(RideTotals.PERIODS - 1, preferences.getInt(PERIOD_KEY, RideTotals.WEEK)));
-        if (layout.equals("a")) {
-            view.addView(ui.sectionLabel("Totals"));
-            tiles = new Tiles(); view.addView(tiles, new LinearLayout.LayoutParams(-1, -2));
-            bigValue = null; bigSub = null; line = null;
-        } else if (layout.equals("b")) {
-            view.addView(ui.sectionLabel("Totals"));
-            LinearLayout card = ui.card(); card.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(14));
-            SegmentedSelector switcher = new SegmentedSelector(ui, "Totals period", FULL, choice -> {
-                period = choice; preferences.edit().putInt(PERIOD_KEY, choice).apply(); showBig();
-            });
-            switcher.setWrapChoices(true); switcher.setBalancedRows(true);
-            switcher.select(period, false);
-            card.addView(switcher, new LinearLayout.LayoutParams(-1, -2));
-            bigValue = ui.text("", 34, true); bigValue.setPadding(ui.dp(2), ui.dp(14), ui.dp(2), 0);
-            card.addView(bigValue);
-            bigSub = ui.caption(""); bigSub.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13 * ui.textScale);
-            bigSub.setPadding(ui.dp(2), ui.dp(6), ui.dp(2), 0);
-            card.addView(bigSub);
-            view.addView(card);
-            tiles = null; line = null;
-        } else {
-            line = new LineFlow(); line.setPadding(ui.dp(4), 0, ui.dp(4), ui.dp(8));
-            view.addView(line, new LinearLayout.LayoutParams(-1, -2));
-            tiles = null; bigValue = null; bigSub = null;
-        }
+        firstDay = RideTotals.firstDayOfWeek(phoneLocale());
+        view.addView(ui.sectionLabel(T.ridesTotalsTitle()));
+        tiles = new Tiles(); view.addView(tiles, new LinearLayout.LayoutParams(-1, -2));
     }
 
-    /** The stopped (saved) rides from the list the Ride page already read; hidden while there are none. */
-    void update(List<RideStore.Summary> stopped) {
-        if (stopped == null || stopped.isEmpty()) { view.setVisibility(View.GONE); return; }
-        periods = RideTotals.of(stopped, RideTotals.clock.getAsLong(), TimeZone.getDefault(), Locale.getDefault());
+    /** The Ride page's summaries, as it read them for Recent rides; only the saved rides count. */
+    void update(List<RideStore.Summary> summaries) {
+        List<RideTotals.Ride> next = RideTotals.saved(summaries);
+        // The Ride page refreshes often (each reading); the tiles change only when the rides, the day, the week's first
+        // day or the units do.
+        if (next.equals(rides) && periods != null && countedFor == key()) return;
+        rides = next;
+        recount();
+    }
+    /** What the tiles were last counted for besides the rides: the day (its midnight), the week's first day and the units. */
+    private long countedFor;
+    private long key() {
+        long now = RideTotals.clock.getAsLong();
+        long midnight = RideTotals.bounds(now, TimeZone.getDefault(), firstDay)[RideTotals.TODAY];
+        return midnight * 31 * 31 + firstDay * 31L + units().hashCode();
+    }
+    /** Stops the midnight refresh, with the screen. */
+    void close() { tiles.removeCallbacks(tiles.tick); }
+
+    private void recount() {
+        tiles.removeCallbacks(tiles.tick);
+        if (rides.isEmpty()) { view.setVisibility(View.GONE); periods = null; return; }
+        long now = RideTotals.clock.getAsLong();
+        TimeZone zone = TimeZone.getDefault();
+        periods = RideTotals.of(rides, now, zone, firstDay);
+        countedFor = key();
         view.setVisibility(View.VISIBLE);
-        if (tiles != null) tiles.show();
-        else if (bigValue != null) showBig();
-        else line.show();
+        tiles.show();
+        long midnight = RideTotals.bounds(now, zone, firstDay)[RideTotals.PERIODS];
+        tiles.postDelayed(tiles.tick, Math.max(1_000L, midnight - now + 1_000L));
+    }
+    /** The phone's own locale, not Volt's language choice: the week starts as the phone's calendar does. */
+    private Locale phoneLocale() {
+        try {
+            LocaleList system = AppLanguage.systemLocales(ui.context);
+            if (system != null && !system.isEmpty()) return system.get(0);
+        } catch (RuntimeException unavailable) { }
+        return Locale.getDefault();
     }
 
     private String units() { return preferences.getString("units", "mi"); }
-    private Formatted distance(double km) { return RideText.distance(km, units(), 1); }
-    private static String rides(int n) { return n == 1 ? "1 ride" : n + " rides"; }
-    private static String time(long ms) { long minutes = Math.max(0, ms) / 60_000L; return String.format(Locale.US, "%d:%02d", minutes / 60, minutes % 60); }
-    private String sub(RideTotals.Period p) { return p.rides == 0 ? "No rides" : rides(p.rides) + " · " + time(p.elapsedMs); }
-    private String spoken(int i, RideTotals.Period p) { return FULL[i] + ", " + distance(p.km) + ", " + (p.rides == 0 ? "no rides" : rides(p.rides) + ", " + time(p.elapsedMs)); }
-    /** The number in the text's size and colour, its unit smaller and muted. */
-    private CharSequence styled(Formatted value, float unitSp) {
-        String[] parts = units().equals("dual") ? null : RideText.numberAndRest(value);
-        if (parts == null) return value.toString();
-        SpannableStringBuilder text = new SpannableStringBuilder(parts[0]);
-        if (!parts[1].isEmpty()) {
-            int start = text.length(); text.append(' ').append(parts[1]);
-            text.setSpan(new AbsoluteSizeSpan(Math.round(ui.sp(unitSp))), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            text.setSpan(new ForegroundColorSpan(ui.muted), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    private static String label(int period, boolean shortLabel) {
+        switch (period) {
+            case RideTotals.TODAY: return T.ridesTotalsToday();
+            case RideTotals.THREE_DAYS: return T.ridesTotalsThreeDays();
+            case RideTotals.WEEK: return shortLabel ? T.ridesTotalsWeekShort() : T.ridesTotalsWeek();
+            default: return shortLabel ? T.ridesTotalsMonthShort() : T.ridesTotalsMonth();
+        }
+    }
+    private static String count(RideTotals.Period p) { int rides = p.rides; return T.ridesTotalsRides(rides, rides); }
+    private static String time(RideTotals.Period p) { return HubText.justBackRideTimeValue(p.elapsedMs).render(); }
+    private String spoken(int period, RideTotals.Period p) {
+        if (p.rides == 0) return T.ridesTotalsDescriptionNone(label(period, false));
+        return T.ridesTotalsDescription(label(period, false), RideText.distance(p.km, units(), 1), count(p),
+                HubText.justBackRideTimeSpoken(p.elapsedMs).render());
+    }
+    /** A distance with its numbers in the value's size and colour, and its units smaller and muted. */
+    private CharSequence styled(Formatted value) {
+        SpannableString text = new SpannableString(value);
+        int from = 0;
+        for (int i = 0; i <= value.numbers(); i++) {
+            int to = i < value.numbers() ? value.numberStart(i) : text.length();
+            if (to > from) {
+                text.setSpan(new AbsoluteSizeSpan(Math.round(ui.sp(11.5f))), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                text.setSpan(new ForegroundColorSpan(ui.muted), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            if (i < value.numbers()) from = value.numberEnd(i);
         }
         return text;
     }
 
-    // ---- (b) one card with a switcher --------------------------------------------------------------------------------
-    private void showBig() {
-        if (periods == null) return;
-        RideTotals.Period p = periods[period];
-        bigValue.setText(styled(distance(p.km), 15));
-        bigSub.setText(sub(p));
-        bigValue.setContentDescription(spoken(period, p)); bigSub.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-    }
-
-    // ---- (a) four tiles ---------------------------------------------------------------------------------------------
-    /**
-     * Four tiles in a row. The narrow-label ladder: full labels with "n rides · h:mm" on one line; else the short labels
-     * ("Week", "Month") with the rides and the time on two lines; else two rows of two tiles with the full labels.
-     */
+    /** The four tiles, laid out by the first rung of the ladder that fits. */
     private final class Tiles extends ViewGroup {
+        final Runnable tick = RideTotalsView.this::recount;
         private final LinearLayout[] tile = new LinearLayout[RideTotals.PERIODS];
-        private final TextView[] label = new TextView[RideTotals.PERIODS], value = new TextView[RideTotals.PERIODS], sub = new TextView[RideTotals.PERIODS];
+        private final TextView[] label = new TextView[RideTotals.PERIODS], value = new TextView[RideTotals.PERIODS],
+                metric = new TextView[RideTotals.PERIODS], detail = new TextView[RideTotals.PERIODS], time = new TextView[RideTotals.PERIODS];
+        private final CharSequence[] whole = new CharSequence[RideTotals.PERIODS], miles = new CharSequence[RideTotals.PERIODS],
+                kilometres = new CharSequence[RideTotals.PERIODS];
         private int columns = 4;
+        /** The rung on the tiles now, and the totals it was applied to (a new count applies it again). */
+        private int applied = -1, shown, appliedShown = -1;
+
         Tiles() {
             super(ui.context);
             for (int i = 0; i < RideTotals.PERIODS; i++) {
                 LinearLayout t = new LinearLayout(ui.context); t.setOrientation(LinearLayout.VERTICAL);
                 t.setBackground(ui.shape(ui.surface, 16, 0)); t.setPadding(ui.dp(10), ui.dp(10), ui.dp(10), ui.dp(11));
-                label[i] = ui.caption(FULL[i]); label[i].setMaxLines(1);
+                label[i] = ui.caption(""); label[i].setMaxLines(1);
                 value[i] = ui.text("", 19, true); value[i].setMaxLines(1); value[i].setPadding(0, ui.dp(6), 0, 0);
-                sub[i] = ui.caption(""); sub[i].setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11.5f * ui.textScale); sub[i].setPadding(0, ui.dp(5), 0, 0);
-                t.addView(label[i]); t.addView(value[i]); t.addView(sub[i]);
-                t.setFocusable(true);
+                metric[i] = ui.text("", 19, true); metric[i].setMaxLines(1); metric[i].setPadding(0, ui.dp(2), 0, 0); metric[i].setVisibility(View.GONE);
+                detail[i] = ui.caption(""); detail[i].setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f * ui.textScale); detail[i].setMaxLines(1); detail[i].setPadding(0, ui.dp(5), 0, 0);
+                time[i] = ui.caption(""); time[i].setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f * ui.textScale); time[i].setMaxLines(1); time[i].setPadding(0, ui.dp(2), 0, 0);
+                for (TextView part : new TextView[]{label[i], value[i], metric[i], detail[i], time[i]}) {
+                    part.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
+                    part.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                    t.addView(part);
+                }
+                t.setFocusable(true); t.setTag(i == RideTotals.TODAY ? "ride_totals_today" : i == RideTotals.THREE_DAYS ? "ride_totals_three_days"
+                        : i == RideTotals.WEEK ? "ride_totals_week" : "ride_totals_month");
                 tile[i] = t; addView(t);
             }
         }
+        @Override protected void onWindowVisibilityChanged(int visibility) {
+            super.onWindowVisibilityChanged(visibility);
+            // Back on screen (the app resumed, or the page came back): the day may have changed while it was away.
+            if (visibility == VISIBLE && !rides.isEmpty()) recount();
+        }
         void show() {
+            String units = units();
             for (int i = 0; i < RideTotals.PERIODS; i++) {
                 RideTotals.Period p = periods[i];
-                value[i].setText(styled(distance(p.km), 11.5f));
+                whole[i] = styled(RideText.distance(p.km, units, 1));
+                miles[i] = styled(RideText.distance(p.km, "mi", 1));
+                kilometres[i] = styled(RideText.distance(p.km, "km", 1));
                 tile[i].setContentDescription(spoken(i, p));
             }
+            shown++;
             requestLayout();
         }
-        private float width(TextView view, CharSequence text) {
-            Paint paint = view.getPaint();
-            float widest = 0;
-            for (String part : text.toString().split("\n")) widest = Math.max(widest, paint.measureText(part));
-            return widest;
+        private float width(TextView view, CharSequence text) { return Layout.getDesiredWidth(text, (TextPaint) view.getPaint()); }
+        private String detailText(RideTotals.Period p, boolean twoLines) {
+            if (p.rides == 0) return T.ridesTotalsNone();
+            return twoLines ? count(p) : T.ridesTotalsDetail(count(p), time(p));
         }
-        /** The widest content of tile i at this rung, padding included. */
-        private float need(int i, boolean shortLabel, boolean twoLines) {
-            RideTotals.Period p = periods[i];
-            float content = Math.max(width(label[i], shortLabel ? SHORT[i] : FULL[i]), Math.max(value[i].getPaint().measureText(value[i].getText().toString()) , width(sub[i], subText(p, twoLines))));
-            return content + tile[i].getPaddingLeft() + tile[i].getPaddingRight();
-        }
-        private String subText(RideTotals.Period p, boolean twoLines) {
-            if (p.rides == 0) return "No rides";
-            return twoLines ? rides(p.rides) + "\n" + time(p.elapsedMs) : rides(p.rides) + " · " + time(p.elapsedMs);
-        }
-        private void rung(boolean shortLabel, boolean twoLines) {
+        /** Whether every tile's content fits a column of this width at this rung. */
+        private boolean fits(float column, boolean shortLabel, boolean twoLines, boolean stacked) {
             for (int i = 0; i < RideTotals.PERIODS; i++) {
-                String l = shortLabel ? SHORT[i] : FULL[i];
-                if (!l.contentEquals(label[i].getText())) label[i].setText(l);
-                String s = subText(periods[i], twoLines);
-                if (!s.contentEquals(sub[i].getText())) sub[i].setText(s);
+                RideTotals.Period p = periods[i];
+                float content = width(label[i], label(i, shortLabel));
+                content = Math.max(content, stacked ? Math.max(width(value[i], miles[i]), width(metric[i], kilometres[i])) : width(value[i], whole[i]));
+                content = Math.max(content, width(detail[i], detailText(p, twoLines)));
+                if (twoLines && p.rides > 0) content = Math.max(content, width(time[i], time(p)));
+                if (content + tile[i].getPaddingLeft() + tile[i].getPaddingRight() > column) return false;
+            }
+            return true;
+        }
+        private void apply(boolean shortLabel, boolean twoLines, boolean stacked) {
+            for (int i = 0; i < RideTotals.PERIODS; i++) {
+                RideTotals.Period p = periods[i];
+                label[i].setText(label(i, shortLabel));
+                value[i].setText(stacked ? miles[i] : whole[i]);
+                metric[i].setText(stacked ? kilometres[i] : "");
+                metric[i].setVisibility(stacked ? VISIBLE : GONE);
+                detail[i].setText(detailText(p, twoLines));
+                boolean timeLine = twoLines && p.rides > 0;
+                time[i].setText(timeLine ? time(p) : "");
+                time[i].setVisibility(timeLine ? VISIBLE : GONE);
             }
         }
+
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
             int width = MeasureSpec.getSize(widthSpec), gap = ui.dp(8);
             if (periods != null) {
-                float four = (width - 3f * gap) / 4f;
-                boolean[][] rungs = {{false, false}, {true, false}, {true, true}};
-                columns = 2; boolean[] chosen = {false, false};
-                for (boolean[] r : rungs) {
-                    boolean fits = true;
-                    for (int i = 0; i < RideTotals.PERIODS && fits; i++) fits = need(i, r[0], r[1]) <= four;
-                    if (fits) { columns = 4; chosen = r; break; }
+                float four = (width - 3f * gap) / 4f, two = (width - gap) / 2f;
+                boolean dual = units().equals("dual");
+                // {columns, short labels, count and time on two lines, miles above kilometres}
+                int[][] rungs = {{4, 0, 0, 0}, {4, 1, 1, 0}, {2, 0, 0, 0}, {2, 0, 1, 0}, {2, 0, 1, 1}, {2, 1, 1, 1}};
+                int chosen = rungs.length - 1;
+                for (int r = 0; r < rungs.length; r++) {
+                    if (rungs[r][3] == 1 && !dual) continue;
+                    if (fits(rungs[r][0] == 4 ? four : two, rungs[r][1] == 1, rungs[r][2] == 1, rungs[r][3] == 1)) { chosen = r; break; }
                 }
-                rung(chosen[0], chosen[1]);
+                columns = rungs[chosen][0];
+                // Text set only when the rung or the totals change, so measuring never asks for another layout.
+                if (chosen != applied || shown != appliedShown) {
+                    applied = chosen; appliedShown = shown;
+                    apply(rungs[chosen][1] == 1, rungs[chosen][2] == 1, rungs[chosen][3] == 1);
+                }
             }
-            int columnWidth = (width - (columns - 1) * gap) / columns, rows = RideTotals.PERIODS / columns, height = 0;
-            for (int row = 0; row < rows; row++) {
+            int columnWidth = (width - (columns - 1) * gap) / columns, height = 0;
+            for (int row = 0; row < RideTotals.PERIODS / columns; row++) {
                 int rowHeight = 0;
                 for (int c = 0; c < columns; c++) {
-                    View child = getChildAt(row * columns + c);
-                    child.measure(MeasureSpec.makeMeasureSpec(columnWidth, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
-                    rowHeight = Math.max(rowHeight, child.getMeasuredHeight());
+                    getChildAt(row * columns + c).measure(MeasureSpec.makeMeasureSpec(columnWidth, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+                    rowHeight = Math.max(rowHeight, getChildAt(row * columns + c).getMeasuredHeight());
                 }
-                // Equal heights across a row.
-                for (int c = 0; c < columns; c++) getChildAt(row * columns + c).measure(MeasureSpec.makeMeasureSpec(columnWidth, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(rowHeight, MeasureSpec.EXACTLY));
+                // A row's tiles share its height.
+                for (int c = 0; c < columns; c++)
+                    getChildAt(row * columns + c).measure(MeasureSpec.makeMeasureSpec(columnWidth, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(rowHeight, MeasureSpec.EXACTLY));
                 height += rowHeight + (row > 0 ? gap : 0);
             }
             setMeasuredDimension(width, height + ui.dp(10));
@@ -197,66 +246,11 @@ final class RideTotalsView {
                 int rowHeight = 0;
                 for (int c = 0; c < columns; c++) {
                     View child = getChildAt(row * columns + c);
-                    int x = c * (columnWidth + gap); int left = rtl ? getWidth() - x - columnWidth : x;
+                    int x = c * (columnWidth + gap), left = rtl ? getWidth() - x - columnWidth : x;
                     child.layout(left, y, left + columnWidth, y + child.getMeasuredHeight());
                     rowHeight = Math.max(rowHeight, child.getMeasuredHeight());
                 }
                 y += rowHeight + gap;
-            }
-        }
-    }
-
-    // ---- (c) a compact line -----------------------------------------------------------------------------------------
-    /**
-     * "Today 4.2 mi · 3 days 11.8 · Week 23.5 · Month 61.0": wraps only between periods, never inside one, and a dot
-     * never starts or ends a line.
-     */
-    private final class LineFlow extends ViewGroup {
-        private boolean[] skipped = new boolean[0];
-        LineFlow() { super(ui.context); }
-        void show() {
-            removeAllViews();
-            for (int i = 0; i < RideTotals.PERIODS; i++) {
-                RideTotals.Period p = periods[i];
-                if (i > 0) { TextView dot = ui.text("·", 13, false); dot.setTextColor(ui.dim); dot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); addView(dot); }
-                SpannableStringBuilder text = new SpannableStringBuilder(SHORT[i]);
-                text.setSpan(new ForegroundColorSpan(ui.muted), 0, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                text.append('\u00a0');
-                Formatted d = distance(p.km);
-                String[] parts = RideText.numberAndRest(d);
-                // The unit once, on the first period, as a sentence would; dual units keep both on each.
-                text.append(i == 0 || parts == null || units().equals("dual") ? d.toString().replace(' ', '\u00a0') : parts[0]);
-                TextView item = ui.text("", 13, false); item.setText(text); item.setSingleLine(true);
-                item.setContentDescription(spoken(i, p)); item.setFocusable(true);
-                addView(item);
-            }
-        }
-        @Override protected void onMeasure(int widthSpec, int heightSpec) {
-            int width = MeasureSpec.getSize(widthSpec), available = Math.max(1, width - getPaddingLeft() - getPaddingRight());
-            int x = 0, y = getPaddingTop(), rowHeight = 0, gap = ui.dp(7), lineGap = ui.dp(4);
-            skipped = new boolean[getChildCount()];
-            for (int i = 0; i < getChildCount(); i++) getChildAt(i).measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
-            for (int i = 0; i < getChildCount(); i++) {
-                View child = getChildAt(i);
-                boolean dot = i % 2 == 1;
-                if (dot) {
-                    // A dot goes only where the period after it fits on the same line.
-                    int after = x + child.getMeasuredWidth() + gap + getChildAt(i + 1).getMeasuredWidth();
-                    if (after > available) { skipped[i] = true; y += rowHeight + lineGap; x = 0; rowHeight = 0; continue; }
-                }
-                x += child.getMeasuredWidth() + gap; rowHeight = Math.max(rowHeight, child.getMeasuredHeight());
-            }
-            setMeasuredDimension(width, y + rowHeight + getPaddingBottom());
-        }
-        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
-            int x = 0, y = getPaddingTop(), rowHeight = 0, gap = ui.dp(7), lineGap = ui.dp(4);
-            boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
-            for (int i = 0; i < getChildCount(); i++) {
-                View child = getChildAt(i); int w = child.getMeasuredWidth(), h = child.getMeasuredHeight();
-                if (i < skipped.length && skipped[i]) { child.layout(0, 0, 0, 0); y += rowHeight + lineGap; x = 0; rowHeight = 0; continue; }
-                int left = rtl ? getWidth() - getPaddingRight() - x - w : getPaddingLeft() + x;
-                child.layout(left, y, left + w, y + h);
-                x += w + gap; rowHeight = Math.max(rowHeight, h);
             }
         }
     }

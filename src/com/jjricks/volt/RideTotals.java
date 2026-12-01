@@ -1,5 +1,6 @@
 package com.jjricks.volt;
 
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
 import java.util.Locale;
@@ -7,67 +8,119 @@ import java.util.TimeZone;
 import java.util.function.LongSupplier;
 
 /**
- * Riding totals for the Ride page (2.0.7, N1): distance, ride count and time for today, the last three calendar days,
- * this week and this month. Plain Java with no Android.
+ * Riding totals for the Ride page (2.0.7): distance, ride count and riding time for today, the last three calendar days,
+ * this week and this month. Plain Java with no Android, so tests/RideTotalsTest runs it.
  *
- * <p>Calendar periods in the phone's time zone: "3 days" is today and the two calendar days before it; the week starts
- * on the locale's first day of the week; the month is the calendar month. A ride counts in a period by its start time
- * (a ride over midnight counts on the day it started). Only saved rides are counted: the caller passes the stopped
- * rides from RideStore's list, which has no deleted ride and no ride held for Undo. A ride with no measured distance
- * still counts as a ride and its time, and adds no distance.
+ * <p>The periods are calendar periods in the phone's time zone, each from a local midnight:
+ * <ul>
+ *   <li>Today: since midnight.</li>
+ *   <li>3 days: today and the two calendar days before it.</li>
+ *   <li>This week: from the phone's first day of the week ({@link #firstDayOfWeek}).</li>
+ *   <li>This month: from the first of the calendar month.</li>
+ * </ul>
+ * Days are counted on the calendar, not in 24-hour steps, so a daylight-saving change day is one day like any other.
+ * A ride counts in a period by its start time: a ride over midnight counts on the day it started, and a ride that started
+ * after the end of today (a phone clock set back since) counts nowhere.
+ *
+ * <p>Only saved rides count. The caller passes RideStore's list, which has no deleted ride and no ride held for Undo (a
+ * too-short ride is moved out of it); the ride being recorded is left out here. A ride with no measured distance still
+ * counts as a ride and its time, and adds no distance.
  */
 final class RideTotals {
     static final int TODAY = 0, THREE_DAYS = 1, WEEK = 2, MONTH = 3, PERIODS = 4;
-    /** Where now comes from; the render harness sets a fixed day. */
+    /** Where now comes from: the wall clock, or a fixed day in the Ride page's validation. */
     static LongSupplier clock = System::currentTimeMillis;
 
     private RideTotals() {}
+
+    /** What a total needs from one saved ride. */
+    static final class Ride {
+        final long startWallMs, elapsedMs;
+        /** Null when the ride's distance was not measured. */
+        final Double km;
+        Ride(long startWallMs, Double km, long elapsedMs) { this.startWallMs = startWallMs; this.km = km; this.elapsedMs = elapsedMs; }
+        @Override public boolean equals(Object other) {
+            if (!(other instanceof Ride)) return false;
+            Ride ride = (Ride) other;
+            return ride.startWallMs == startWallMs && ride.elapsedMs == elapsedMs && java.util.Objects.equals(ride.km, km);
+        }
+        @Override public int hashCode() { return java.util.Objects.hash(startWallMs, elapsedMs, km); }
+    }
 
     /** One period's sums. */
     static final class Period {
         int rides;
         double km;
         long elapsedMs;
-        /** Rides in the period whose distance was not measured. */
-        int unmeasured;
     }
 
-    /** Each period's start, local midnight, in TODAY, THREE_DAYS, WEEK, MONTH order; and the end of today at index PERIODS. */
-    static long[] bounds(long now, TimeZone zone, Locale locale) {
-        Calendar day = Calendar.getInstance(zone, locale);
+    /**
+     * The phone's first day of the week (a Calendar day constant): Android 14's regional preference when the locale carries
+     * it (the Unicode "fw" extension, as in en-US-u-fw-mon), else the locale's own convention.
+     */
+    static int firstDayOfWeek(Locale locale) {
+        String fw = locale.getUnicodeLocaleType("fw");
+        if (fw != null) switch (fw) {
+            case "sun": return Calendar.SUNDAY;
+            case "mon": return Calendar.MONDAY;
+            case "tue": return Calendar.TUESDAY;
+            case "wed": return Calendar.WEDNESDAY;
+            case "thu": return Calendar.THURSDAY;
+            case "fri": return Calendar.FRIDAY;
+            case "sat": return Calendar.SATURDAY;
+            default: break;
+        }
+        return Calendar.getInstance(locale).getFirstDayOfWeek();
+    }
+
+    /**
+     * Each period's start, a local midnight, at TODAY, THREE_DAYS, WEEK and MONTH; and at PERIODS the end of today (the
+     * next local midnight), when the totals next change on their own.
+     */
+    static long[] bounds(long now, TimeZone zone, int firstDayOfWeek) {
+        Calendar day = Calendar.getInstance(zone, Locale.ROOT);
         day.setTimeInMillis(now);
         day.set(Calendar.HOUR_OF_DAY, 0); day.set(Calendar.MINUTE, 0); day.set(Calendar.SECOND, 0); day.set(Calendar.MILLISECOND, 0);
         long[] result = new long[PERIODS + 1];
         result[TODAY] = day.getTimeInMillis();
-        Calendar three = (Calendar) day.clone(); three.add(Calendar.DAY_OF_MONTH, -2);
-        result[THREE_DAYS] = three.getTimeInMillis();
-        Calendar week = (Calendar) day.clone();
-        int back = (week.get(Calendar.DAY_OF_WEEK) - week.getFirstDayOfWeek() + 7) % 7;
-        week.add(Calendar.DAY_OF_MONTH, -back);
-        result[WEEK] = week.getTimeInMillis();
-        Calendar month = (Calendar) day.clone(); month.set(Calendar.DAY_OF_MONTH, 1);
-        result[MONTH] = month.getTimeInMillis();
-        Calendar tomorrow = (Calendar) day.clone(); tomorrow.add(Calendar.DAY_OF_MONTH, 1);
-        result[PERIODS] = tomorrow.getTimeInMillis();
+        result[THREE_DAYS] = shifted(day, -2);
+        int back = (day.get(Calendar.DAY_OF_WEEK) - firstDayOfWeek + 7) % 7;
+        result[WEEK] = shifted(day, -back);
+        result[MONTH] = shifted(day, 1 - day.get(Calendar.DAY_OF_MONTH));
+        result[PERIODS] = shifted(day, 1);
         return result;
     }
+    /** The local midnight days from this one, on the calendar (a 23- or 25-hour day is still one day). */
+    private static long shifted(Calendar midnight, int days) {
+        Calendar other = (Calendar) midnight.clone();
+        other.add(Calendar.DAY_OF_MONTH, days);
+        // A zone whose clocks change at midnight has no 00:00 on that day; Calendar gives the first time that exists.
+        other.set(Calendar.HOUR_OF_DAY, 0); other.set(Calendar.MINUTE, 0); other.set(Calendar.SECOND, 0); other.set(Calendar.MILLISECOND, 0);
+        return other.getTimeInMillis();
+    }
 
-    /** The four periods' sums over these stopped rides. */
-    static Period[] of(List<RideStore.Summary> stopped, long now, TimeZone zone, Locale locale) {
-        long[] bounds = bounds(now, zone, locale);
+    /** The four periods' sums over these saved rides. */
+    static Period[] of(List<Ride> rides, long now, TimeZone zone, int firstDayOfWeek) {
+        long[] bounds = bounds(now, zone, firstDayOfWeek);
         Period[] periods = new Period[PERIODS];
         for (int i = 0; i < PERIODS; i++) periods[i] = new Period();
-        for (RideStore.Summary s : stopped) {
-            if (s.active || s.startWallMs >= bounds[PERIODS]) continue;
+        for (Ride ride : rides) {
+            if (ride.startWallMs >= bounds[PERIODS]) continue;
             for (int i = 0; i < PERIODS; i++) {
-                if (s.startWallMs < bounds[i]) continue;
+                if (ride.startWallMs < bounds[i]) continue;
                 Period p = periods[i];
                 p.rides++;
-                p.elapsedMs += Math.max(0, s.shownElapsedMs);
-                if (s.distanceKm == null || !Double.isFinite(s.distanceKm)) p.unmeasured++;
-                else p.km += Math.max(0, s.distanceKm);
+                p.elapsedMs += Math.max(0, ride.elapsedMs);
+                if (ride.km != null && Double.isFinite(ride.km)) p.km += Math.max(0, ride.km);
             }
         }
         return periods;
+    }
+
+    /** The saved rides among RideStore's summaries, as the Rides list shows them (its distance and time); the ride being recorded is left out. */
+    static List<Ride> saved(List<RideStore.Summary> summaries) {
+        List<Ride> rides = new ArrayList<>();
+        for (RideStore.Summary s : summaries) if (!s.active) rides.add(new Ride(s.startWallMs, s.distanceKm, s.shownElapsedMs));
+        return rides;
     }
 }
