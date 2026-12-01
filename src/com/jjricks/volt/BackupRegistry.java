@@ -58,6 +58,8 @@ final class BackupRegistry {
         add(app, MapStyle.KEY, String.class, PREFERENCES);
         // USGS saved by the old default rather than chosen (MapDefault.USGS_BY_DEFAULT_KEY) travels with map_tile_url.
         add(app, "map_usgs_by_default", Boolean.class, PREFERENCES);
+        // The map storage limit (MapStore.LIMIT_KEY, MB) travels; the stored map tiles never do (no-backup storage).
+        add(app, MapStore.LIMIT_KEY, Integer.class, PREFERENCES);
         // Automatic ride copies (RideAutoExport): the switch (ride_auto_export_json, the old ride JSON switch's key) and
         // the retired Route CSV switch travel, so an older backup with either on restores auto-save on, and an older Volt
         // restores a newer backup's switch as its ride JSON copy. The folder grant, the waiting rides and the last

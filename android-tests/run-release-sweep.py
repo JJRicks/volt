@@ -311,6 +311,10 @@ STEPS += [
     inst('map-style-344', PKG + '.MapStyleValidation', '-e', 'size_label', '344', size=PHONE[0]),
     inst('map-style-412', PKG + '.MapStyleValidation', '-e', 'size_label', '412', size='412x915'),
     inst('map-style-fold', PKG + '.MapStyleValidation', '-e', 'size_label', 'fold', size='790x820'),
+    # Map settings' Map storage rows (N5): the size line, the limit (a lower one trims at once) and Clear.
+    inst('map-storage-344', PKG + '.MapStorageValidation', '-e', 'theme', 'dark', '-e', 'size_label', '344', size=PHONE[0]),
+    inst('map-storage-344-large', PKG + '.MapStorageValidation', '-e', 'theme', 'light', '-e', 'text_scale', '1.4', '-e', 'size_label', '344-large', size=PHONE[0]),
+    inst('map-storage-fold', PKG + '.MapStorageValidation', '-e', 'theme', 'light', '-e', 'size_label', 'fold', size='790x820'),
     # Folding and unfolding keep the owner's place (2.0.5): the validation switches the size itself (wm size 2074x2153, the
     # Fold unfolded, and 1080x2400, at density 420) at each depth: Rides' details, expanded map and chart, a charge
     # recording and its chart, Battery & charging's sheet, a Settings page, Search and riding mode. Both Home styles: the

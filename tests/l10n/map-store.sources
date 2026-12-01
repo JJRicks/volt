@@ -1,0 +1,5 @@
+# The map store (N5, owner Dec 1 2026): a rolling, size-capped store of the map tiles Volt has shown, its limit setting
+# and that setting's backup round trip, eviction, Clear, the move from the old cache folder and failure cases
+# (MapStore). The backup classes and BackupTestStore are compiled by tests/run.sh.
+src/com/jjricks/volt/MapStore.java
+tests/l10n/MapStoreTest.java

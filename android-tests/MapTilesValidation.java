@@ -45,6 +45,11 @@ public final class MapTilesValidation extends ValidationInstrumentation {
             pauseReasonsAndOlderStatus();
             sourceDisplayNames();
             cacheDirectivesAndIsolation();
+            storeMovesOldCache();
+            storeMarksUse();
+            storeLimitWhileDownloading();
+            storeTwoViewsAndClear();
+            storeWriteFailure();
             result.putString("result", "PASS");
             result.putInt("check_count", checks.size());
             result.putStringArrayList("checks", checks);
@@ -239,6 +244,120 @@ public final class MapTilesValidation extends ValidationInstrumentation {
         checks.add("no-store/no-cache honored and provider caches isolated");
     }
 
+    /**
+     * N5: an update from the old layout (getCacheDir()/map-tiles/<provider>) moves the tiles into the map store once, and
+     * they show from there with no request; the old folder is gone. A move cut short (both folders) finishes.
+     */
+    private void storeMovesOldCache() throws Exception {
+        Fixture fixture = new Fixture("store-move");
+        fixture.enqueue(200).header("Cache-Control", "max-age=3600").header("ETag", "\"moved\"");
+        require(fixture.tiles.get(3, 1, 2) != null && fixture.calls == 1, "Cannot seed the tile to move");
+        File provider = fixture.provider(), legacy = new File(fixture.cache, "map-tiles");
+        require(legacy.mkdirs() && provider.renameTo(new File(legacy, provider.getName())) && !provider.exists(), "Cannot lay out the old cache");
+        MapTiles updated = fixture.create(MapSource.USGS_URL);
+        require(!legacy.exists() && fixture.image().isFile() && fixture.meta().isFile(), "The old cache did not move into the store");
+        require(updated.get(3, 1, 2) != null && fixture.calls == 1, "A moved tile was downloaded again");
+        // Cut short: the provider's folder is in both places, each with a tile the other lacks.
+        File half = new File(legacy, provider.getName());
+        require(half.mkdirs(), "Cannot lay out a half-moved cache");
+        write(new File(half, "3-9-9.png"), png);
+        Properties info = read(fixture.meta()); save(new File(half, "3-9-9.png.meta"), info);
+        fixture.create(MapSource.USGS_URL);
+        require(!legacy.exists() && new File(fixture.provider(), "3-9-9.png").isFile() && fixture.image().isFile(), "A half-finished move did not finish");
+        checks.add("map store: the old cache folder moves in once (also when cut short) and its tiles show with no request");
+    }
+
+    /** N5: a tile shown from the store, refreshed by a 304 or shown offline, is marked used (evicted last). */
+    private void storeMarksUse() throws Exception {
+        Fixture fixture = new Fixture("store-used");
+        fixture.enqueue(200).header("Cache-Control", "max-age=60").header("ETag", "\"v1\"");
+        require(fixture.tiles.get(3, 1, 2) != null, "Cannot seed the tile");
+        require(fixture.image().lastModified() / 1000 == fixture.now / 1000, "A saved tile is not marked used at its save");
+        long old = fixture.now - 86_400_000L;
+        require(fixture.image().setLastModified(old) && fixture.meta().setLastModified(old), "Cannot age the tile");
+        fixture.now += 61_000;
+        fixture.enqueue(304).header("Cache-Control", "max-age=60");
+        require(fixture.tiles.get(3, 1, 2) != null && fixture.calls == 2, "304 refresh failed");
+        require(fixture.image().lastModified() / 1000 == fixture.now / 1000 && fixture.meta().lastModified() / 1000 == fixture.now / 1000,
+                "A 304 refresh did not mark the tile used: " + fixture.image().lastModified() + " vs " + fixture.now);
+        // Offline, a must-revalidate tile isn't shown (as before the store) and isn't removed either.
+        Fixture strict = new Fixture("store-revalidate");
+        strict.enqueue(200).header("Cache-Control", "max-age=0, must-revalidate");
+        require(strict.tiles.get(3, 1, 2) != null, "Cannot seed a must-revalidate tile");
+        strict.offline = true; strict.now += 1000;
+        require(strict.tiles.get(3, 1, 2) == null && strict.calls == 2 && strict.image().isFile(),
+                "A must-revalidate tile was shown offline, or removed from the store");
+        // Offline, an ordinary expired tile shows from the store and is marked used.
+        Fixture stale = new Fixture("store-offline");
+        stale.enqueue(200).header("Cache-Control", "max-age=0");
+        require(stale.tiles.get(3, 1, 2) != null, "Cannot seed a stale tile");
+        require(stale.image().setLastModified(old), "Cannot age the stale tile");
+        stale.offline = true; stale.now += 120_000;
+        require(stale.tiles.get(3, 1, 2) != null && stale.image().lastModified() / 1000 == stale.now / 1000, "An offline tile shown from the store was not marked used");
+        checks.add("map store: 200 and 304 refreshes and offline use mark a tile used; a must-revalidate tile stays hidden offline but kept");
+    }
+
+    /** N5: a full store when a tile downloads: the tiles used longest ago go (other providers' too), the new one stays. */
+    private void storeLimitWhileDownloading() throws Exception {
+        Fixture fixture = new Fixture("store-limit");
+        // This provider's folder, before another provider's joins it (Fixture.provider expects one).
+        File own = fixture.provider();
+        MapStore store = MapTiles.store(fixture.context);
+        require(store.limit() == MapStore.limitMb(MapTiles.storedLimit(fixture.context)) * MapStore.MB, "The store's limit is not the setting's");
+        File other = store.provider("another-provider");
+        byte[] filler = new byte[200_000];
+        for (int i = 0; i < 6; i++) {
+            File tile = new File(other, "9-" + i + "-0.png");
+            write(tile, filler);
+            require(tile.setLastModified(fixture.now - (10 - i) * 3_600_000L), "Cannot age filler");
+        }
+        store.limit(MapStore.MB);
+        fixture.enqueue(200).header("Cache-Control", "max-age=60");
+        require(fixture.tiles.get(3, 1, 2) != null && new File(own, "3-1-2.png").isFile(), "The tile downloaded at the limit was not kept");
+        require(store.size() <= MapStore.MB && !new File(other, "9-0-0.png").exists() && new File(other, "9-5-0.png").isFile(),
+                "The store did not evict the tiles used longest ago: " + store.size());
+        checks.add("map store: a download at the limit keeps the new tile and evicts the tiles used longest ago, across providers");
+    }
+
+    /** N5: two map views (a ride map and its full-screen copy) share one store; Clear while one draws only re-downloads what it shows. */
+    private void storeTwoViewsAndClear() throws Exception {
+        Fixture fixture = new Fixture("store-views");
+        fixture.enqueue(200).header("Cache-Control", "max-age=3600");
+        require(fixture.tiles.get(3, 1, 2) != null, "Cannot seed the first view");
+        MapTiles fullScreen = fixture.create(MapSource.USGS_URL);
+        require(fullScreen.get(3, 1, 2) != null && fixture.calls == 1, "The second view did not use the shared store");
+        require(MapTiles.store(fixture.context) == MapTiles.store(fixture.context), "Two stores for one folder");
+        File pause = new File(fixture.provider(), MapStore.PAUSE);
+        Properties hold = new Properties(); hold.setProperty("until", "0"); save(pause, hold);
+        MapTiles.store(fixture.context).clear();
+        require(!fixture.image().exists() && pause.isFile(), "Clear left a tile, or removed the provider's hold");
+        fixture.offline = true;
+        require(fullScreen.get(3, 1, 2) == null && fixture.calls == 2, "A cleared tile still showed offline");
+        fixture.offline = false; fixture.now += 31_000;
+        fixture.enqueue(200).header("Cache-Control", "max-age=3600");
+        require(fixture.tiles.get(3, 1, 2) != null && fixture.calls == 3 && fullScreen.get(3, 1, 2) != null && fixture.calls == 3,
+                "After Clear a tile took more than one request for both views");
+        checks.add("map store: two views share one store; Clear keeps the provider's hold and a tile is downloaded again once, as shown");
+    }
+
+    /** N5: a tile write the folder refuses (as with full storage): the map still shows the tile, nothing throws. */
+    private void storeWriteFailure() throws Exception {
+        Fixture fixture = new Fixture("store-full");
+        fixture.enqueue(200).header("Cache-Control", "max-age=0");
+        require(fixture.tiles.get(3, 1, 2) != null, "Cannot seed the store");
+        File provider = fixture.provider();
+        require(provider.setWritable(false, false), "Cannot make the folder unwritable");
+        try {
+            fixture.enqueue(200).header("Cache-Control", "max-age=60");
+            require(fixture.tiles.get(3, 2, 2) != null && !new File(provider, "3-2-2.png").exists(), "A refused write hid the tile or wrote it anyway");
+        } finally {
+            provider.setWritable(true, true);
+        }
+        fixture.enqueue(200).header("Cache-Control", "max-age=60");
+        require(fixture.tiles.get(3, 2, 2) != null && new File(provider, "3-2-2.png").isFile(), "The store did not recover after the write failure");
+        checks.add("map store: a refused tile write still shows the tile and the store keeps working");
+    }
+
     /** B14: a source's shown name and credit from the catalog equal the English data names in English. */
     private void sourceDisplayNames() {
         require(MapSource.USGS.displayName().equals(MapSource.USGS.name) && "USGS Topo".equals(MapSource.USGS.shortName())
@@ -296,6 +415,7 @@ public final class MapTilesValidation extends ValidationInstrumentation {
 
     private final class Fixture implements MapTiles.ConnectionFactory {
         final File cache;
+        File store;
         final Context context;
         final Queue<Fake> responses = new ArrayDeque<>();
         final MapTiles tiles;
@@ -305,7 +425,12 @@ public final class MapTilesValidation extends ValidationInstrumentation {
         String address;
         Fixture(String name) {
             cache = new File(directory, name); cache.mkdirs();
-            context = new ContextWrapper(getTargetContext()) { @Override public File getCacheDir() { return cache; } };
+            store = new File(cache, "no-backup");
+            context = new ContextWrapper(getTargetContext()) {
+                @Override public File getCacheDir() { return cache; }
+                // The map store (MapStore) lives here; never the app's own no-backup folder.
+                @Override public File getNoBackupFilesDir() { return store; }
+            };
             tiles = create(MapSource.USGS_URL);
         }
         MapTiles create(String url) { return new MapTiles(context, url, this, () -> now); }
@@ -320,7 +445,7 @@ public final class MapTilesValidation extends ValidationInstrumentation {
             return response;
         }
         File provider() {
-            File[] providers = new File(cache, "map-tiles").listFiles();
+            File[] providers = new File(store, MapStore.DIRECTORY).listFiles();
             require(providers != null && providers.length == 1, "Fixture provider directory missing");
             return providers[0];
         }

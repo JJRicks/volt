@@ -428,6 +428,7 @@ public final class MapPreferences {
         body.addView(new ProviderControl(host));
         body.addView(new JustBackControl(host));
         body.addView(MapStyleControls.settingsRow(host));
+        body.addView(new MapStorageControl(host));
         ScrollView scroll = new ScrollView(host.activity()); scroll.addView(body);
         AlertDialog dialog = new AlertDialog.Builder(host.activity()).setView(scroll).setPositiveButton(T.commonDone(), null).create();
         dialog.getWindow().setBackgroundDrawable(ui.shape(ui.surface, 22, ui.outline)); Motion.present(dialog, Motion.DIALOG); dialog.show();
