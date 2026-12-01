@@ -66,6 +66,7 @@ jobs:
               python3 tests/hardware-sweep-test.py
               python3 tests/rides-timing-gate-test.py
               python3 tests/release-sweep-summary-test.py
+              python3 tests/shizuku-dependencies-test.py
               python3 -m unittest discover -s ops/ci -p "test_*.py" -q
             ' > "$RUNNER_TEMP/core-python.log" 2>&1 || status=$?
             echo "${status:-0}" > "$RUNNER_TEMP/core-python.status"
@@ -107,6 +108,17 @@ jobs:
           java-version: '17'
       - name: Android SDK (build-tools 36.1.0, platform android-36)
         run: bash .github/android-sdk.sh
+      # The jars come from the cache when the pins are unchanged (Maven Central has answered HTTP 429), keyed on the
+      # pinned names, URLs and SHA-256; --fetch checks every file's SHA-256 whether restored or downloaded.
+      - name: Shizuku cache key (the pins in setup/shizuku-dependencies.py)
+        id: shizuku-key
+        run: |
+          echo "key=shizuku-$(grep -E "^ +'[^']+[.](aar|jar)': [(]" setup/shizuku-dependencies.py | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
+      - name: Cached Shizuku dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .local/shizuku-dependencies
+          key: ${{ steps.shizuku-key.outputs.key }}
       - name: Pinned Shizuku dependencies (checksums in setup/shizuku-dependencies.py)
         run: python3 setup/shizuku-dependencies.py --fetch
       - name: Throwaway signing key for this run only
@@ -151,7 +163,17 @@ jobs:
           java-version: '17'
       - name: Android SDK (build-tools 36.1.0, platform android-36)
         run: bash ../workflow/.github/android-sdk.sh
-      # From the head, which pins the jars it builds with (--fetch exists since Oct 13 2026, before any open head).
+      # From the head, which pins the jars it builds with (--fetch exists since Oct 13 2026, before any open head). The
+      # cache as in android-build, keyed on the head's own pins, which works for a head from before the cache too.
+      - name: Shizuku cache key (the pins in setup/shizuku-dependencies.py)
+        id: shizuku-key
+        run: |
+          echo "key=shizuku-$(grep -E "^ +'[^']+[.](aar|jar)': [(]" setup/shizuku-dependencies.py | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
+      - name: Cached Shizuku dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: head/.local/shizuku-dependencies
+          key: ${{ steps.shizuku-key.outputs.key }}
       - name: Pinned Shizuku dependencies (checksums in setup/shizuku-dependencies.py)
         run: python3 setup/shizuku-dependencies.py --fetch
       - name: English proof (tools/l10n/prove-english.sh --pseudo)
