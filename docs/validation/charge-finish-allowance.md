@@ -31,16 +31,25 @@ where the time to 100% is still the current rate's:
   where it applies), then the whole finish.
 - **The rest of the constant-current part:** the charge still taken at full
   current, at the charge's own full current. While the percent holds, the
-  minutes it has held count this down.
-- **The fade:** from when the current falls to 90% of its full current, the
-  time left comes from how far it has fallen, so a fading current always counts
-  down and never reads as more charge to go.
+  minutes it has held count this down: from the step up to the level, or from
+  first sight when Volt first sees the charge there (a restart or a late look,
+  counted as just entered: the longer time).
+- **The fade:** once the current has stayed under 90% of its full current for
+  2 minutes (a short dip keeps the constant-current time), the time left comes
+  from how far it has fallen, so a fading current always counts down and never
+  reads as more charge to go.
+- **The full current** is the charge's held peak: the highest that three new
+  battery frames in a row all reach (each frame counted once, however often the
+  service looks at it). A lost link forgets it (the charger may be swapped
+  meanwhile), and so does a charge seen ending in the background.
 
 **GT3 Max seed (standard charger):** from 90%, 1.09 Ah at full current, 0.063
 Ah less a percent above it, then a 28-minute fade to 45% of the full current.
 It applies on the standard charger, or with no charger chosen, at a full
-current up to 1.25 times the seed's 1.27 A. A charge watched from below 90% at a
-lower current (a cold battery, a weaker charger) uses its own full current.
+current up to 1.25 times the seed's 1.27 A. A charge watched from its plug-in or
+from below 90% at a lower current (a cold battery, a weaker charger) uses its
+own full current. One first seen in the finish without its plug-in (a restart
+mid-fade sees only the faded current) keeps at least the seed's.
 
 **Generic, every other model and charger** (including a GT3 Max on a fast
 charger, which no recording has shown): no run-ahead (the rest of the rated
@@ -56,17 +65,31 @@ voltage), and the allowance changes nothing. A charge that ended short of 100%
 (such as the GT3 Max's charge that lost its link at 96%) teaches no finish.
 
 Charge done by plans with the same finish after the rated-capacity time to 90%.
-A limit of 100% is the time to 100%. A lower limit keeps its own time, up to
-the time to 100%.
+Where past charges give a provisional time to 100% (per-percent times joined to
+a finish), it is shown as it is and Charge done by plans with the longer of it
+and the finish. A limit of 100% is the time to 100%. A lower limit that past
+charges or a reference measured keeps its time; the current rate's time to it
+is kept up to the time to 100%.
 
 ## Plug-in catch-up (plug-v1)
 
 Just after plug-in, a gauge can race through a percent or two. The GT3 Max went
 from 37% to 40% in under two minutes, then took about five minutes a percent.
 Two such recordings read as "Recordings disagree" on What Volt has learned, and
-the fast percents look like fast charging. A percent left within the
-first five minutes of a recording now teaches nothing when it took at most a
-third of the time of the percent right after it.
+the fast percents look like fast charging. A percent now teaches nothing only
+where the gauge visibly outran the charge:
+
+- it was left within the first five minutes of the recording;
+- it is below 80%;
+- it took at most a third of the time of the percent right after it;
+- its power was within 25% of that percent's.
+
+A recording can't say whether it saw the plug-in itself: a new journal field
+makes the file unreadable to an older Volt. So the gauge racing at an unchanged
+power is the evidence. A recording started mid-charge measures intervals that
+follow the power, so it keeps them. Below 80% keeps every UT5 MAX finish as it
+was, including the high-speed charger's half-minute percents above 90% and the
+UT5 MAX's own jump above 83%.
 
 ## Accuracy on the full charge
 

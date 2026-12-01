@@ -51,6 +51,22 @@ public final class PlugInCatchUpTest {
                 .range(40, 43, 330, 1.27).hold(43, 35, 1.27).hold(44, 35, 1.27).range(45, 70, 330, 1.27), false);
         ChargeSessionStore.Summary l = summary(later);
         check(l.bins.get(43).minutes != null && l.bins.get(44).minutes != null, "Fast percents after the first five minutes are kept");
+        // Review F05: a recording started in the middle of a charge whose first percents went faster because the power was
+        // higher (a charger stepping down) measured them: they are kept.
+        ChargeSessionStore stepped = store();
+        ChargeJumpRecordings.record(stepped, ChargeSessionStore.Charger.STOCK, 0, new ChargeJumpRecordings.Plan()
+                .hold(50, 40, 2.5).hold(51, 60, 2.5).hold(52, 60, 2.5).range(53, 70, 330, 1.27), false);
+        ChargeSessionStore.Summary st = summary(stepped);
+        check(st.bins.get(51).minutes != null && st.bins.get(52).minutes != null, "Fast percents at a higher power are measured, not a catch-up");
+
+        // Review F05: a UT5 MAX high-speed charge recorded from 89% (its reference's timings: about a minute a percent to
+        // 92%, half a minute each 92% to 95%, 2.2 minutes for 95%, then the taper) keeps every interval it measured.
+        ChargeSessionStore fast89 = store();
+        ChargeJumpRecordings.record(fast89, ChargeSessionStore.Charger.HIGH_SPEED, 0, new ChargeJumpRecordings.Plan()
+                .hold(89, 30, 8).hold(90, 60, 8).hold(91, 60, 8).hold(92, 30, 8).hold(93, 30, 8).hold(94, 30, 8).hold(95, 132, 6)
+                .hold(96, 180, 4.5).hold(97, 240, 3.2).hold(98, 330, 2.2).hold(99, 480, 1.2), true);
+        ChargeSessionStore.Summary f89 = fast89.snapshot().curves.get(ChargeSessionStore.key("synthetic", ChargeSessionStore.Charger.HIGH_SPEED)).summary();
+        for (int bin = 90; bin <= 99; bin++) check(f89.bins.get(bin).minutes != null, "UT5 MAX high-speed from 89%: " + bin + "% kept");
         System.out.println("PlugInCatchUp: " + checks + " checks passed");
     }
 }

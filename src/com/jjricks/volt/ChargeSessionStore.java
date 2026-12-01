@@ -56,12 +56,18 @@ public final class ChargeSessionStore {
     static final double JUMP_RATIO = 3, JUMP_CURRENT = .25, JUMP_DIP = .5;
     /**
      * plug-v1: just after plug-in a gauge can catch up, racing through a percent or two that charging alone would take
-     * minutes for (a tester's GT3 Max went 37% to 40% in under two minutes, then about five minutes a percent). A percent
-     * left within CATCH_UP_MS of the recording's first reading teaches nothing (Session.evidence) when it took at most
-     * 1 / JUMP_RATIO of the time of the percent right after it, the first one left later. Otherwise two such recordings
-     * read as recordings disagreeing at those percents, and their times as charging that fast.
+     * minutes for (a tester's GT3 Max went 37% to 40% in under two minutes, then about five minutes a percent). Two such
+     * recordings read as recordings disagreeing at those percents, and their times as charging that fast. A percent
+     * teaches nothing (Session.evidence) only where the gauge visibly outran the charge, which a recording started in the
+     * middle of a charge, by hand or on connecting, never shows: it was left within CATCH_UP_MS of the recording's first
+     * reading, below CATCH_UP_BELOW, in at most 1 / JUMP_RATIO of the time of the percent right after it (the first one
+     * left later), at a power within CATCH_UP_POWER of that percent's. A recording cannot say whether it saw the plug-in
+     * itself (a journal line or header field an older Volt does not know makes the whole file unreadable to it), so the
+     * gauge racing at an unchanged power is the evidence. Below CATCH_UP_BELOW keeps every UT5 MAX finish, including the
+     * high-speed charger's half-minute percents above 90% and the scooter's own jump above 83%, exactly as before.
      */
     static final long CATCH_UP_MS = 5 * 60_000L;
+    static final double CATCH_UP_BELOW = 80, CATCH_UP_POWER = .25;
     public enum Charger { STOCK, HIGH_SPEED }
     public enum Stop { STOPPED, COMPLETE, CHARGING_ENDED, DISCONNECTED, PROFILE_CHANGED, READINGS_STOPPED, LIMIT, ERROR, PROCESS_ENDED, INTERRUPTED, RECOVERY_TIMEOUT, CONNECTION_FAILED, BLUETOOTH_OFF, PERMISSION_LOST, IDENTITY_CHANGED }
     public enum Source { CURRENT_RATE, STOCK_REFERENCE, PERSONAL, FAST_REFERENCE }
@@ -1442,20 +1448,24 @@ public final class ChargeSessionStore {
             return qualified?result:null;
         }
         /**
-         * plug-v1 (CATCH_UP_MS): the percents of kept ({bin, step out's mono}, in order) left within CATCH_UP_MS of first
-         * whose minutes are at most 1 / JUMP_RATIO of the next percent's, the first left later, teach nothing. Without that
-         * next percent (kept right after, one percent up) nothing changes.
+         * plug-v1 (CATCH_UP_MS): the percents of kept ({bin, step out's mono}, in order) left within CATCH_UP_MS of first,
+         * below CATCH_UP_BELOW, whose minutes are at most 1 / JUMP_RATIO of the next percent's (the first left later) at a
+         * power within CATCH_UP_POWER of its, teach nothing. Without that next percent (kept right after, one percent up,
+         * with a measured power) nothing changes; nor for a percent without a measured power.
          */
         private static void catchUp(Evidence result,List<long[]> kept,long first){
             int after=0;
             while(after<kept.size()&&kept.get(after)[1]-first<=CATCH_UP_MS)after++;
             if(after==0||after>=kept.size())return;
             int next=(int)kept.get(after)[0];
-            if(kept.get(after-1)[0]!=next-1||!Double.isFinite(result.minutes[next]))return;
-            double held=result.minutes[next];
+            if(kept.get(after-1)[0]!=next-1||!Double.isFinite(result.minutes[next])||!Double.isFinite(result.watts[next]))return;
+            double held=result.minutes[next],power=result.watts[next];
             for(int i=0;i<after;i++){
                 int bin=(int)kept.get(i)[0];
-                if(Double.isFinite(result.minutes[bin])&&result.minutes[bin]*JUMP_RATIO<=held){result.minutes[bin]=Double.NaN;result.watts[bin]=Double.NaN;}
+                if(bin<CATCH_UP_BELOW&&Double.isFinite(result.minutes[bin])&&result.minutes[bin]*JUMP_RATIO<=held
+                        &&Double.isFinite(result.watts[bin])&&Math.abs(result.watts[bin]-power)<=power*CATCH_UP_POWER){
+                    result.minutes[bin]=Double.NaN;result.watts[bin]=Double.NaN;
+                }
             }
         }
         /**

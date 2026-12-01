@@ -1832,6 +1832,8 @@ public final class ScooterService extends Service {
                     chargerDetection.observe(active.id,product,false,null,null,null,0,now);
                     // So does ChargeSlowdown's: a quick replug in a background pause starts a new charge, not the old status.
                     chargeSlowdown.observe(active.id,product,null,null,false,null,null,null,null,null,0);
+                    // And the finish's level clock and peak (FinishAllowance): a charger swapped in the pause has its own.
+                    chargeProgress.chargeEnded(active.id);
                 }
                 chargeEstimateHold.observe(active.id,product,facts.charging,effectiveChargeCharger(),chargerChosen(),null,null,now,now);
             }
@@ -2503,7 +2505,7 @@ public final class ScooterService extends Service {
     private void updateChargerDetection(){
         ScooterProfiles.Profile profile=profiles==null?null:profiles.active();
         if(destroyed||simulating()||profile==null){chargerDetection.reset();learnedCharger.reset();chargerHint.reset();chargeProgress.reset();chargeCurrent.reset();chargeTaper.reset();chargeSlowdown.reset();chargeEstimateHold.reset();return;}
-        if(ble!=null&&ble.currentTransportSerial().isEmpty()){chargerDetection.disconnected();learnedCharger.disconnected();chargerHint.disconnected();}
+        if(ble!=null&&ble.currentTransportSerial().isEmpty()){chargerDetection.disconnected();learnedCharger.disconnected();chargerHint.disconnected();chargeProgress.linkLost();}
         if(ble==null||!ble.ready()||ble.profile()==null||!profile.id.equals(ble.profile().id))return;
         long now=SystemClock.elapsedRealtime();
         ChargeSessionStore.Frame frame=chargeFrame(now,System.currentTimeMillis());
@@ -2519,7 +2521,8 @@ public final class ScooterService extends Service {
                 paired?frame.current.value:null,paired?frame.current.mono:0,now,stock,fast);
         chargerHint.observe(profile.id,frame.state.value==1d,paired?frame.soc.value:null,paired?frame.voltage.value:null,
                 paired?frame.current.value:null,paired?frame.current.mono:0,now,stock,fast);
-        chargeProgress.observe(profile.id,frame.state.value==1d,paired?frame.soc.value:null,paired?frame.current.value:null,now);
+        // The current's own frame time, so the finish's held peak counts each battery frame once (ChargeCurrentAverage too).
+        chargeProgress.observe(profile.id,frame.state.value==1d,paired?frame.soc.value:null,paired?frame.current.value:null,paired?frame.current.mono:0,now);
         chargeCurrent.observe(profile.id,frame.state.value==1d,paired?frame.current.value:null,paired?frame.current.mono:0);
         chargeTaper.observe(profile.id,frame.state.value==1d,paired?frame.voltage.value:null,paired?frame.current.value:null,now);
         // After detection, so the charger in effect is this frame's. The limit is the scooter's own (unknown counts as 100).

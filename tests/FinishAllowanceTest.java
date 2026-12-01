@@ -79,18 +79,20 @@ public final class FinishAllowanceTest {
             for (Reading r : charge) out.add(step(r));
             return out;
         }
-        ChargingEstimate.Result step(Reading r) {
+        ChargingEstimate.Result step(Reading r) { return step(r, MONO + r.t); }
+        /** The reading as its own frame, observed at nowMs (later than its frame: the same frame seen again). */
+        ChargingEstimate.Result step(Reading r, long nowMs) {
             long mono = MONO + r.t, wall = WALL + r.t;
-            progress.observe(PROFILE, true, r.soc, -r.amps, mono);
+            progress.observe(PROFILE, true, r.soc, -r.amps, mono, nowMs);
             average.observe(PROFILE, true, -r.amps, mono);
             ChargingEstimate.Value soc = live(r.soc, wall), rated = live(RATED, wall);
             ChargingEstimate.Value current = average.steady(PROFILE, live(-r.amps, wall), mono);
             ChargingEstimate.Result base = ChargingEstimate.calculate(live(1, wall), live(r.volts, wall), current, soc, rated,
                     limit == null ? new ChargingEstimate.Value(null, false, 0) : live(limit, wall));
             ChargingEstimate.Result shown = ChargingEstimate.forScooter(base, soc, rated, -1, charger, curve, new ChargeReferenceGate(),
-                    PROFILE + ":serial", wall, mono, progress.progress(PROFILE, mono), null, ChargeSlowdown.State.NONE);
+                    PROFILE + ":serial", wall, mono, progress.progress(PROFILE, nowMs), null, ChargeSlowdown.State.NONE);
             ChargingEstimate.Result usable = ChargingEstimate.withUsableCapacity(shown, base, soc, rated, null);
-            return finish ? ChargingEstimate.withFinishAllowance(usable, base, soc, rated, product, charger, progress.progress(PROFILE, mono)) : usable;
+            return finish ? ChargingEstimate.withFinishAllowance(usable, base, soc, rated, product, charger, progress.progress(PROFILE, nowMs)) : usable;
         }
     }
     private static ChargingEstimate.Value live(double n, long t) { return new ChargingEstimate.Value(n, true, t); }
@@ -106,6 +108,14 @@ public final class FinishAllowanceTest {
         limits();
         ut5Unchanged();
         firstCompleteCharge();
+        firstSeenMidHold();
+        repeatedFrame();
+        plugInLowCurrent();
+        linkLostAndChargeEnded();
+        provisionalPlansLonger();
+        learnedLimitStands();
+        shortDip();
+        if (args.length > 0) wiring(java.nio.file.Paths.get(args[0]));
         version();
         System.out.println("FinishAllowance: " + checks + " checks passed");
     }
@@ -324,6 +334,151 @@ public final class FinishAllowanceTest {
         store.stop(stop);
     }
     private static ChargeSessionStore.Value value(double v, long mono) { return new ChargeSessionStore.Value(v, mono, 0x72); }
+
+
+    /**
+     * Review F02: first seen at its top level mid-hold (a restart, a reconnect after a long silence) at full current, the
+     * time to 100% starts as just entered (the longer time) and counts down from first sight, not frozen there.
+     */
+    static void firstSeenMidHold() {
+        List<Reading> charge = charge(60, AMPS, true, 0, 22);
+        int hold = first(charge, 96);
+        List<Reading> late = charge.subList(at(charge, charge.get(hold).t / 60000d + 5), charge.size());
+        List<ChargingEstimate.Result> r = new Run(24182, ChargeSessionStore.Charger.STOCK, null, null, true).all(late, false);
+        double start = r.get(0).remainingMinutesToFull, tenLater = r.get(60).remainingMinutesToFull;
+        check(start >= actual(late, 0) && Math.abs(start - tenLater - 10) < .5, "First seen mid-hold counts down: " + start + " then " + tenLater);
+    }
+
+    /**
+     * Review F04: the same frame observed on several service updates counts once, so one stray reading (2 A in a 1.27 A
+     * charge) never becomes the peak, and at 91% at full current the time is still the constant-current one.
+     */
+    static void repeatedFrame() {
+        List<Reading> charge = charge(60, AMPS, true, 0, 22);
+        Run run = new Run(24182, ChargeSessionStore.Charger.STOCK, null, null, true);
+        run.progress.observe(PROFILE, false, null, null, MONO - 1000);
+        int stray = first(charge, 85), at91 = first(charge, 91);
+        ChargingEstimate.Result r = null;
+        for (int i = 0; i <= at91; i++) {
+            Reading reading = charge.get(i);
+            if (i == stray) {
+                Reading spike = new Reading(reading.t, reading.soc, reading.volts, 2.0, reading.tempC);
+                for (int again = 0; again < 4; again++) run.step(spike, MONO + reading.t + again * 1000L);
+                continue;
+            }
+            r = run.step(reading);
+        }
+        check(Math.abs(run.progress.progress(PROFILE, MONO + charge.get(at91).t).peakAmps - AMPS) < 1e-9, "The stray frame became the peak");
+        double left = actual(charge, at91);
+        check(Math.abs(r.remainingMinutesToFull - left) <= Math.max(6, left * .06), "A stray frame seen four times: at 91% " + r.remainingMinutesToFull + " for " + left);
+    }
+
+    /**
+     * Review F08: plugged in (seen) at 90% at a steady low current (a cold battery, 0.8 A), the charge's own current is
+     * its full current: the seed's model at 0.8 A, never the fade.
+     */
+    static void plugInLowCurrent() {
+        List<Reading> cold = charge(90, .8, true, 0, 0);
+        ChargingEstimate.Result r = new Run(24182, ChargeSessionStore.Charger.STOCK, null, null, true).all(cold, true).get(first(cold, 91));
+        Double model = FinishAllowance.minutes(FinishAllowance.GT3_MAX_STOCK, 91, .8, .8, 0);
+        check(r.remainingMinutesToFull > model - 5 && r.remainingMinutesToFull >= actual(cold, first(cold, 91)) - 8,
+                "Plugged in at 90% at 0.8 A: " + r.remainingMinutesToFull + " (the seed at 0.8 A: " + model + ")");
+    }
+
+    /**
+     * Review F01 and F10: a lost link (a charger may be swapped meanwhile) forgets the peak, and a charge seen ending in
+     * the background forgets the peak and the level clock, so a weaker charger after either is never read as the fade.
+     */
+    static void linkLostAndChargeEnded() {
+        for (int way = 0; way < 2; way++) {
+            Run run = new Run(24182, ChargeSessionStore.Charger.STOCK, null, null, true);
+            run.all(charge(60, 1.55, false, 0, 22).subList(0, 400), true);
+            if (way == 0) run.progress.linkLost(); else run.progress.chargeEnded(PROFILE);
+            List<Reading> weaker = charge(92, 1.0, true, 0, 22);
+            ChargingEstimate.Result r = null;
+            for (int i = 0; i < 40; i++) { Reading x = weaker.get(i); r = run.step(new Reading(x.t + 400 * STEP + 600_000, x.soc, x.volts, x.amps, x.tempC)); }
+            double left = actual(weaker, 39);
+            check(r.remainingMinutesToFull >= left - 8, (way == 0 ? "After a lost link" : "After a charge end") + ", a weaker charger: "
+                    + r.remainingMinutesToFull + " for " + left);
+        }
+    }
+
+    /**
+     * Review F06: a provisional time to 100% from past charges (per-percent times joined to a finish recording) is shown
+     * as it is, and Charge done by plans with the longer of it and the estimate without past charges, now with the finish.
+     */
+    static void provisionalPlansLonger() throws Exception {
+        ChargeSessionStore store = new ChargeSessionStore(Files.createTempDirectory("finish-allowance-provisional-").toFile());
+        record(store, 0, charge(40, AMPS, false, 45, 22), ChargeSessionStore.Stop.RECOVERY_TIMEOUT);
+        record(store, 1, charge(80, AMPS, true, 0, 22), ChargeSessionStore.Stop.COMPLETE);
+        ChargeSessionStore.Curve curve = store.snapshot().curves.get(ChargeSessionStore.key(PROFILE, ChargeSessionStore.Charger.STOCK));
+        List<Reading> next = charge(60, AMPS, true, 0, 22);
+        int i = first(next, 70);
+        ChargingEstimate.Result after = new Run(24182, ChargeSessionStore.Charger.STOCK, curve, null, true).all(next, true).get(i);
+        ChargingEstimate.Result before = new Run(24182, ChargeSessionStore.Charger.STOCK, curve, null, false).all(next, true).get(i);
+        ChargingEstimate.Result without = new Run(24182, ChargeSessionStore.Charger.STOCK, null, null, true).all(next, true).get(i);
+        check(after.learnedToFull && after.provisional && after.remainingMinutesToFull.equals(before.remainingMinutesToFull),
+                "The provisional time is shown as it was: " + after.status);
+        near(Math.max(before.planningMinutesToFull, without.planningMinutesToFull), after.planningMinutesToFull, 1e-9,
+                "Charge done by plans with the longer of the provisional time and the finish");
+        check(without.planningMinutesToFull > before.planningMinutesToFull, "Failing first: the plan without past charges now allows for the finish");
+    }
+
+    /**
+     * Review F07: a time to a 95% limit that past charges measured (two recordings, 30 minutes a percent from 90%) stands
+     * as it is, never cut to the finish's time to 100%.
+     */
+    static void learnedLimitStands() throws Exception {
+        ChargeSessionStore store = new ChargeSessionStore(Files.createTempDirectory("finish-allowance-limit-").toFile());
+        for (int day = 0; day < 2; day++) ChargeJumpRecordings.record(store, ChargeSessionStore.Charger.STOCK, day,
+                new ChargeJumpRecordings.Plan().range(80, 90, 336, AMPS).range(90, 96, 1800, AMPS).hold(96, 600, AMPS), false);
+        ChargeSessionStore.Curve curve = store.snapshot().curves.get(ChargeSessionStore.key("synthetic", ChargeSessionStore.Charger.STOCK));
+        List<Reading> next = charge(85, AMPS, true, 0, 22);
+        int i = first(next, 90);
+        Run withRun = new Run(24182, ChargeSessionStore.Charger.STOCK, curve, 95d, true), plainRun = new Run(24182, ChargeSessionStore.Charger.STOCK, curve, 95d, false);
+        ChargingEstimate.Result after = curveRun(withRun, next, i), plain = curveRun(plainRun, next, i);
+        check(plain.learnedToLimit && plain.remainingMinutesToLimit > 140, "Past charges measured the limit: " + plain.remainingMinutesToLimit + " " + plain.status);
+        check(after.remainingMinutesToLimit.equals(plain.remainingMinutesToLimit) && after.planningMinutesToLimit.equals(plain.planningMinutesToLimit),
+                "The measured time to the limit stands: " + after.remainingMinutesToLimit + " (was " + plain.remainingMinutesToLimit + ")");
+    }
+    private static ChargingEstimate.Result curveRun(Run run, List<Reading> charge, int index) {
+        run.progress.observe("synthetic", false, null, null, MONO - 1000);
+        ChargingEstimate.Result r = null;
+        for (int i = 0; i <= index; i++) r = run.step(charge.get(i));
+        return r;
+    }
+
+    /** Review F09: a one-minute dip under 90% of the full current at 91% keeps the constant-current time; only a lasting fall is the fade. */
+    static void shortDip() {
+        List<Reading> charge = charge(60, AMPS, true, 0, 22);
+        int at91 = first(charge, 91);
+        List<Reading> dipped = new ArrayList<>(charge);
+        for (int k = 0; k < 6; k++) { Reading x = dipped.get(at91 + k); dipped.set(at91 + k, new Reading(x.t, x.soc, x.volts, 1.1, x.tempC)); }
+        List<ChargingEstimate.Result> r = new Run(24182, ChargeSessionStore.Charger.STOCK, null, null, true).all(dipped, true);
+        for (int k = 0; k < 6; k++) {
+            double left = actual(charge, at91 + k);
+            check(r.get(at91 + k).remainingMinutesToFull >= left - 8, "A short dip read as the fade: " + r.get(at91 + k).remainingMinutesToFull + " for " + left);
+        }
+        List<Reading> fallen = new ArrayList<>(charge);
+        for (int k = 0; k < 30; k++) { Reading x = fallen.get(at91 + k); fallen.set(at91 + k, new Reading(x.t, x.soc, x.volts, 1.0, x.tempC)); }
+        List<ChargingEstimate.Result> f = new Run(24182, ChargeSessionStore.Charger.STOCK, null, null, true).all(fallen, true);
+        near(FinishAllowance.fade(FinishAllowance.GT3_MAX_STOCK, 1.0 / AMPS), f.get(at91 + 20).remainingMinutesToFull, .5, "A fall lasting past the hold is the fade");
+    }
+
+    /**
+     * ScooterService can't run on the JVM: its wiring is checked in the source. The tracker gets the current's own frame
+     * time (review F04), a lost link forgets the peak (F01), and the background not-charging report ends the finish's
+     * charge beside detection's and ChargeSlowdown's (F10).
+     */
+    static void wiring(java.nio.file.Path app) throws Exception {
+        String service = new String(Files.readAllBytes(app.resolve("src/com/jjricks/volt/ScooterService.java")), "UTF-8");
+        check(service.contains("chargeProgress.observe(profile.id,frame.state.value==1d,paired?frame.soc.value:null,paired?frame.current.value:null,paired?frame.current.mono:0,now);"),
+                "The tracker gets the current's frame time");
+        check(service.contains("chargerHint.disconnected();chargeProgress.linkLost();}"), "A lost link forgets the peak");
+        int pause = service.indexOf("if(Boolean.FALSE.equals(facts.charging)){");
+        int ended = service.indexOf("chargeProgress.chargeEnded(active.id);", pause);
+        check(pause > 0 && ended > pause && ended - pause < 700, "The background not-charging report ends the finish's charge");
+    }
 
     static void version() {
         check(ChargingEstimate.ESTIMATOR_VERSION.length() <= 64 && ChargingEstimate.ESTIMATOR_VERSION.matches("[A-Za-z0-9_.-]{1,64}"),

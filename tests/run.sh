@@ -233,7 +233,7 @@ java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ChargeJumpEstimatesTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.LearnNormalTemperatureTest
 # A scooter's usable charge per gauge percent, learned below 80% (usable-capacity-v1).
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.UsableCapacityTest
-java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.FinishAllowanceTest
+java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.FinishAllowanceTest "$APP_DIR"
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.PlugInCatchUpTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.StockStartupReferenceTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.StockChargeReferenceTest

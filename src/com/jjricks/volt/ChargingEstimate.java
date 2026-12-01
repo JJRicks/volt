@@ -947,29 +947,51 @@ public final class ChargingEstimate {
      * how far the current has fallen. Once this scooter's own past charges place the time to 100% (a complete charge
      * teaches its finish), they set it and this changes nothing. Below the start, the time to it stays the current rate's
      * (with the learned usable capacity, as shown); Charge done by plans with the same finish after the rated time to
-     * the start. A time to a lower limit is kept, up to the time to 100%; a limit of 100% is that time. productId is
+     * the start. A time to a lower limit is kept (past charges' or a reference's as it is, the current rate's up to the
+     * time to 100%); a limit of 100% is that time. A provisional time to 100% from past charges is shown as it is, and
+     * Charge done by plans with the longer of it and this finish (its rule for provisional evidence). productId is
      * ModelRegistry.chargeFinishProduct (0: a model Volt has no seed for); progress this charge's
      * (ChargeProgressTracker), or null. Nothing else in shown changes but its status.
      */
     public static Result withFinishAllowance(Result shown,Result baseline,Value soc,Value ratedAh,int productId,
             ChargeSessionStore.Charger charger,ChargeProgressTracker.Progress progress) {
-        if(shown==null||shown.remainingMinutesToFull==null||shown.learnedToFull||shown.referenceToFull||shown.stockPackModel
+        if(shown==null||shown.remainingMinutesToFull==null||shown.referenceToFull||shown.stockPackModel
+                ||shown.learnedToFull&&!shown.provisionalFull
                 ||baseline==null||!baseline.charging||baseline.inputAmps==null||baseline.inputAmps<MINIMUM_ETA_CURRENT_A
-                ||!valid(soc)||soc.number<0||soc.number>=100||!valid(ratedAh)||ratedAh.number<=0)return shown;
+                ||baseline.remainingMinutesToFull==null||!valid(soc)||soc.number<0||soc.number>=100||!valid(ratedAh)||ratedAh.number<=0)return shown;
         double amps=baseline.inputAmps,level=soc.number,rated=ratedAh.number;
         double peak=progress==null?Double.NaN:progress.peakAmps;
         FinishAllowance.Shape shape=FinishAllowance.shape(productId,charger,rated,Double.isFinite(peak)&&peak>amps?peak:amps);
         if(shape==null)return shown;
-        double full=FinishAllowance.fullAmps(shape,amps,peak,progress!=null&&Double.isFinite(progress.startSoc)&&progress.startSoc<shape.from);
-        Double finish=FinishAllowance.minutes(shape,level,amps,full,progress==null?Double.NaN:progress.levelMinutes);
+        // Its own full current: a charge watched from its plug-in or from below the finish (a cold or weak one's too).
+        boolean ownStart=progress!=null&&(progress.startObserved||Double.isFinite(progress.startSoc)&&progress.startSoc<shape.from);
+        double full=FinishAllowance.fullAmps(shape,amps,peak,ownStart);
+        // The fade's hold counts from the tracker's own peak; a seed's full current has no such clock.
+        double sinceFull=progress!=null&&Double.isFinite(peak)&&full==peak?progress.sinceFullMinutes:Double.NaN;
+        Double finish=FinishAllowance.minutes(shape,level,amps,full,progress==null?Double.NaN:progress.levelMinutes,sinceFull);
         // The current rate's own minutes above the finish's start, at the rated capacity (withUsableCapacity keeps it there).
         Double above=minutes(rated,100-Math.max(level,shape.from),amps);
         if(finish==null||above==null)return shown;
+        Double target=shown.targetPercent;
+        if(shown.learnedToFull){
+            // A provisional time to 100% plans with the longer of it and the estimate without past charges (withHistory,
+            // withObservedCurve): that estimate now allows for the finish too. Only Charge done by's minutes change.
+            double without=Math.max(0,baseline.remainingMinutesToFull-above)+finish;
+            Double planFull=shown.planningMinutesToFull==null?null:Double.valueOf(Math.max(shown.planningMinutesToFull,without));
+            Double planLimit=target!=null&&target==100&&shown.planningMinutesToLimit!=null
+                    ?Double.valueOf(Math.max(shown.planningMinutesToLimit,without)):shown.planningMinutesToLimit;
+            if(same(planFull,shown.planningMinutesToFull)&&same(planLimit,shown.planningMinutesToLimit))return shown;
+            return new Result(shown.charging,shown.inputWatts,shown.inputAmps,shown.remainingMinutesToLimit,shown.remainingMinutesToFull,target,
+                    shown.labelMsg,shown.status,shown.learnedToLimit,true,shown.learnedSessions,shown.referenceToLimit,false,shown.referenceCharger,
+                    shown.stockVoltageMatch,planLimit,planFull,false,shown.limitRate,shown.provisional,shown.provisionalNote,shown.provisionalFull);
+        }
         double shownFull=Math.max(0,shown.remainingMinutesToFull-above)+finish;
         Double planFull=shown.planningMinutesToFull==null?null:Double.valueOf(Math.max(0,shown.planningMinutesToFull-above)+finish);
-        Double target=shown.targetPercent,limit=shown.remainingMinutesToLimit,planLimit=shown.planningMinutesToLimit;
+        Double limit=shown.remainingMinutesToLimit,planLimit=shown.planningMinutesToLimit;
         if(target!=null&&target==100){limit=shownFull;planLimit=planFull;}
-        else{
+        else if(!shown.learnedToLimit&&!shown.referenceToLimit){
+            // A time to a lower limit that past charges or a reference measured stands as it is; the current rate's is
+            // kept up to the time to 100%.
             if(limit!=null)limit=Math.min(limit,shownFull);
             if(planLimit!=null&&planFull!=null)planLimit=Math.min(planLimit,planFull);
         }

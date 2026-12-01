@@ -49,6 +49,8 @@ public final class FinishAllowance {
      * end of an unknown charger's fade reads long rather than over.
      */
     public static final double GENERIC_FADE_MINUTES = 40, GENERIC_END = .3;
+    /** How long the current must stay under FADE_START of the full current before it is read as the fade. */
+    public static final double FADE_HOLD_MINUTES = 2;
     /** The least a finish shows short of 100%: the gauge's last step still takes a reading or two. */
     public static final double LAST_MINUTE = 1;
 
@@ -101,28 +103,36 @@ public final class FinishAllowance {
 
     /**
      * The full current a finish reads the fade against: the held peak where it is at least the live current, else the
-     * live current. watchedFromBelow: this charge was watched from below the finish's start, so its peak is its own full
-     * current, however low (a cold battery's or a weaker charger's). Otherwise (first seen in the finish: a late plug-in
-     * or a restart mid-fade, which sees only the faded current) a seed keeps at least its own full current where the
-     * peak is under SEED_LOW of it.
+     * live current. ownStart: this charge was watched from its plug-in, or from below the finish's start, so its peak
+     * is its own full current, however low (a cold battery's or a weaker charger's). Otherwise (first seen in the
+     * finish without its plug-in: a restart or a late look mid-fade, which sees only the faded current) a seed keeps at
+     * least its own full current where the peak is under SEED_LOW of it.
      */
-    public static double fullAmps(Shape shape, double liveAmps, double peakAmps, boolean watchedFromBelow) {
+    public static double fullAmps(Shape shape, double liveAmps, double peakAmps, boolean ownStart) {
         double full = Double.isFinite(peakAmps) && peakAmps > liveAmps ? peakAmps : liveAmps;
-        return shape != null && shape.seed && !watchedFromBelow && full < shape.amps * SEED_LOW ? shape.amps : full;
+        return shape != null && shape.seed && !ownStart && full < shape.amps * SEED_LOW ? shape.amps : full;
+    }
+
+    /** As below, without a fade hold: a current under FADE_START of the full current is the fade at once. */
+    public static Double minutes(Shape shape, double soc, double liveAmps, double fullAmps, double levelMinutes) {
+        return minutes(shape, soc, liveAmps, fullAmps, levelMinutes, Double.NaN);
     }
 
     /**
      * Minutes from soc to 100% within the finish (soc at or above shape.from; below it, the whole finish): liveAmps the
      * charge's current, fullAmps its full current (fullAmps), levelMinutes how long the percent has held this level (NaN:
-     * not seen entering it, counted as 0). Null without a usable current.
+     * counted as 0, just entered). sinceFullMinutes: how long since the current last read at least FADE_START of the
+     * full current (ChargeProgressTracker's sinceFullMinutes, where fullAmps is its peak; NaN: not known). A current
+     * under FADE_START is the fade only once it has stayed there FADE_HOLD_MINUTES, so a short dip keeps the
+     * constant-current time. Null without a usable current.
      */
-    public static Double minutes(Shape shape, double soc, double liveAmps, double fullAmps, double levelMinutes) {
+    public static Double minutes(Shape shape, double soc, double liveAmps, double fullAmps, double levelMinutes, double sinceFullMinutes) {
         if (shape == null || !(liveAmps > 0) || !(fullAmps > 0) || !Double.isFinite(soc) || !Double.isFinite(liveAmps)
                 || !Double.isFinite(fullAmps)) return null;
         if (soc >= 100) return 0d;
         double level = Math.max(shape.from, soc);
         double r = Math.min(1, liveAmps / fullAmps);
-        if (soc >= shape.from && r < FADE_START) return fade(shape, r);
+        if (soc >= shape.from && r < FADE_START && !(sinceFullMinutes < FADE_HOLD_MINUTES)) return fade(shape, r);
         double held = soc >= shape.from && Double.isFinite(levelMinutes) && levelMinutes > 0 ? levelMinutes : 0;
         double cc = shape.ccAh(level) / fullAmps * 60;
         return shape.fadeMinutes + Math.max(0, cc - held);

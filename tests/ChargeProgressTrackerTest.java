@@ -16,7 +16,7 @@ public final class ChargeProgressTrackerTest {
         t.observe("a", false, null, null, T0);
         t.observe("a", true, 95d, 1.27, T0 + MIN);
         ChargeProgressTracker.Progress p = t.progress("a", T0 + 2 * MIN);
-        check(Double.isNaN(p.levelMinutes), "The first level seen was not seen being entered");
+        check(Math.abs(p.levelMinutes - 1) < 1e-9, "The first level seen counts from first sight (review F02)");
         check(Double.isNaN(p.peakAmps), "One reading sets no peak");
         t.observe("a", true, 95d, 3.5, T0 + 2 * MIN);
         t.observe("a", true, 95d, 1.27, T0 + 3 * MIN);
@@ -32,20 +32,46 @@ public final class ChargeProgressTrackerTest {
         check(Math.abs(t.progress("a", T0 + 40 * MIN).levelMinutes - 36) < 1e-9, "Volt's own reconnect inside the silence limit keeps the clock");
         t.observe("a", true, 96d, .8, T0 + 40 * MIN + ChargeProgressTracker.MAX_SILENCE_MS + 1);
         p = t.progress("a", T0 + 72 * MIN);
-        check(Double.isNaN(p.levelMinutes) && Double.isNaN(p.peakAmps), "A long silence is a new charge: no level, no peak");
+        check(Math.abs(p.levelMinutes - 2) < 1e-3 && Double.isNaN(p.peakAmps), "A long silence is a new charge: its level from first sight, no peak");
         t.observe("a", true, 97d, .8, T0 + 73 * MIN);
         check(Math.abs(t.progress("a", T0 + 74 * MIN).levelMinutes - 1) < 1e-9, "The new charge's step starts its own clock");
         t.observe("a", false, 97d, 0d, T0 + 75 * MIN);
         check(t.progress("a", T0 + 75 * MIN) == null, "Unplugged: no charge");
         t.observe("a", true, 97d, .8, T0 + 76 * MIN);
-        check(Double.isNaN(t.progress("a", T0 + 76 * MIN).levelMinutes), "Plugged in again: the level is first seen, not entered");
+        check(t.progress("a", T0 + 76 * MIN).levelMinutes == 0, "Plugged in again: the level counts from first sight");
         t.observe("b", true, 97d, .8, T0 + 77 * MIN);
         check(t.progress("a", T0 + 77 * MIN) == null && Double.isNaN(t.progress("b", T0 + 77 * MIN).peakAmps), "Another scooter starts afresh");
         t.reset();
         check(t.progress("b", T0 + 78 * MIN) == null, "Reset forgets the level and the peak");
         ChargeProgressTracker restarted = new ChargeProgressTracker();
         restarted.observe("a", true, 96d, .7, T0 + 80 * MIN);
-        check(Double.isNaN(restarted.progress("a", T0 + 81 * MIN).levelMinutes), "After a restart the level was not seen being entered");
+        check(Math.abs(restarted.progress("a", T0 + 81 * MIN).levelMinutes - 1) < 1e-9, "After a restart the level counts from first sight");
+
+        // Review F04: the same frame observed on every service update counts once toward the held peak.
+        ChargeProgressTracker frames = new ChargeProgressTracker();
+        frames.observe("a", true, 50d, 1.27, T0, T0);
+        frames.observe("a", true, 50d, 1.27, T0 + 10_000, T0 + 10_000);
+        for (int again = 0; again < 4; again++) frames.observe("a", true, 50d, 2.0, T0 + 20_000, T0 + 20_000 + again * 1000);
+        frames.observe("a", true, 50d, 1.27, T0 + 30_000, T0 + 30_000);
+        frames.observe("a", true, 50d, 1.27, T0 + 40_000, T0 + 40_000);
+        check(Math.abs(frames.progress("a", T0 + 40_000).peakAmps - 1.27) < 1e-9, "A stray frame seen four times set the peak");
+        check(frames.progress("a", T0 + 40_000).sinceFullMinutes == 0, "Full current now");
+        frames.observe("a", true, 50d, 1.0, T0 + 50_000, T0 + 50_000);
+        check(Math.abs(frames.progress("a", T0 + 110_000).sinceFullMinutes - 70 / 60d) < 1e-9, "Minutes since the current last read full");
+        frames.observe("a", true, 50d, 1.0, T0 + 50_000, T0 + 200_000);
+        check(Math.abs(frames.progress("a", T0 + 200_000).peakAmps - 1.27) < 1e-9, "A repeat changes nothing");
+        // Review F01 and F10: a lost link forgets the peak only; a charge ended in the background forgets the level too.
+        frames.linkLost();
+        ChargeProgressTracker.Progress lost = frames.progress("a", T0 + 210_000);
+        check(Double.isNaN(lost.peakAmps) && Double.isNaN(lost.sinceFullMinutes) && Math.abs(lost.levelMinutes - 3.5) < 1e-9 && lost.ageMinutes > 3,
+                "A lost link forgets the peak, keeps the level and the age");
+        frames.chargeEnded("b");
+        check(frames.progress("a", T0 + 210_000).levelMinutes > 0, "Another scooter's end changes nothing");
+        frames.chargeEnded("a");
+        check(Double.isNaN(frames.progress("a", T0 + 210_000).levelMinutes), "A charge ended in the background forgets the level");
+        frames.observe("a", true, 50d, 1.0, T0 + 220_000, T0 + 220_000);
+        check(frames.progress("a", T0 + 220_000).levelMinutes == 0 && frames.progress("a", T0 + 220_000).ageMinutes > 3,
+                "The next reading starts the level again; the age is observe's"); 
     }
 
     public static void main(String[] args) {
