@@ -23,7 +23,7 @@ final class MapTiles {
     interface ConnectionFactory {
         HttpURLConnection open(URL address) throws IOException;
     }
-    private File directory;
+    private final File directory;
     private final MapStore store;
     private final String template;
     private final String userAgent;
@@ -47,11 +47,7 @@ final class MapTiles {
                 + " (Android; https://github.com/JJRicks/volt)";
         this.connections = connections;
         this.clock = clock;
-        // The folder versions before 2.0.7 cached this provider's tiles in (getCacheDir(), which Android may wipe when
-        // storage runs low). The old cache moves into the map store once (MapStore.migrate); the store's folder is used.
-        directory = new File(context.getCacheDir(), "map-tiles/" + digest(template));
         store = store(context);
-        MapStore.migrate(directory.getParentFile(), store.root());
         directory = store.provider(digest(template));
         directory.mkdirs();
         Properties pause = readMeta(new File(directory, "network.meta"));
@@ -64,11 +60,16 @@ final class MapTiles {
     }
 
     /**
-     * The map store (MapStore) every map view shares, in storage Android doesn't wipe (getNoBackupFilesDir), with the
-     * limit picked in Map settings (MapStore.LIMIT_KEY). Setting the limit is cheap; the store trims at its next save.
+     * The map store (MapStore) every map view and Map settings share, in storage Android doesn't wipe
+     * (getNoBackupFilesDir), with the limit picked in Map settings (MapStore.LIMIT_KEY). The cache versions before 2.0.7
+     * kept (getCacheDir(), which Android may wipe when storage runs low) moves in first, once (MapStore.migrate), so
+     * Map settings counts and clears it too. Setting the limit never waits on the store; a lower one trims off this
+     * thread at once (also one a restore brought).
      */
     static MapStore store(Context context) {
-        MapStore shared = MapStore.at(new File(context.getNoBackupFilesDir(), MapStore.DIRECTORY));
+        File root = new File(context.getNoBackupFilesDir(), MapStore.DIRECTORY);
+        MapStore.migrate(new File(context.getCacheDir(), MapStore.LEGACY_DIRECTORY), root);
+        MapStore shared = MapStore.at(root);
         shared.limit(MapStore.limitMb(storedLimit(context)) * MapStore.MB);
         return shared;
     }
@@ -118,7 +119,8 @@ final class MapTiles {
         long now = clock.getAsLong();
         // Shown from the store (fresh, after a 304 or offline): used last, so evicted last.
         if (cached != null) store.used(now, image, meta);
-        long replaced = MapStore.bytes(image, meta);
+        // The store's count mark first: a Clear or trim after it makes stored() count afresh rather than subtract replaced.
+        long counted = store.mark(), replaced = MapStore.bytes(image, meta);
         if (cached != null && number(info.getProperty("expires"), 0) > now) return cached;
         Bitmap fallback = Boolean.parseBoolean(info.getProperty("revalidate")) ? null : cached;
         if (networkPaused()) return fallback;
@@ -190,12 +192,14 @@ final class MapTiles {
             if (etag != null) refreshed.setProperty("etag", etag);
             if (modified != null) refreshed.setProperty("modified", modified);
             if (code == 304) {
-                if (!noStore) saveMeta(meta, refreshed);
-                else {
+                if (!noStore) {
+                    // A full disk refused the new meta: the store makes a little room.
+                    if (!saveMeta(meta, refreshed)) store.writeFailed();
+                } else {
                     image.delete();
                     meta.delete();
                 }
-                store.stored(now, replaced, image, meta);
+                store.stored(now, replaced, counted, image, meta);
                 succeeded();
                 return cached;
             }
@@ -223,10 +227,9 @@ final class MapTiles {
                 File temporary = new File(directory, image.getName() + ".part");
                 try {
                     try (OutputStream output = new FileOutputStream(temporary)) { output.write(bytes); }
-                    if (temporary.renameTo(image)) {
-                        saveMeta(meta, refreshed);
-                    }
-                } catch (IOException ignored) {
+                    // The image saved but not its meta (a full disk): the store makes a little room, as for the image.
+                    if (temporary.renameTo(image) && !saveMeta(meta, refreshed)) store.writeFailed();
+                } catch (IOException full) {
                     // A full cache must not hide an otherwise valid map response.
                     // The phone's storage is full (or the folder can't be written): the store makes a little room.
                     store.writeFailed();
@@ -238,7 +241,7 @@ final class MapTiles {
                 meta.delete();
             }
             // Counted, marked used and, past the limit, the tiles used longest ago evicted (MapStore.stored).
-            store.stored(now, replaced, image, meta);
+            store.stored(now, replaced, counted, image, meta);
             succeeded();
             return result;
         } catch (IOException e) {
@@ -330,17 +333,6 @@ final class MapTiles {
                 ? BitmapFactory.decodeFile(file.getPath()) : null;
     }
 
-    // Unused since 2.0.7: the map store (MapStore) keeps tiles by last use within the rider's limit instead, so a tile
-    // isn't dropped only for being old. It stays because a feature-text change can't remove its literal (G1).
-    private void pruneOldCache(long now) {
-        // Retain at least a week; no cache churn within the provider's minimum TTL.
-        File[] files = directory.listFiles();
-        if (files == null || files.length < 1000) return;
-        for (File file : files)
-            if (!file.getName().equals("network.meta")
-                    && now - file.lastModified() > 30L * 24 * 60 * 60 * 1000) file.delete();
-    }
-
     private static Properties readMeta(File file) {
         Properties info = new Properties();
         try (InputStream in = new FileInputStream(file)) { info.load(in); }
@@ -348,13 +340,15 @@ final class MapTiles {
         return info;
     }
 
-    private static void saveMeta(File file, Properties value) {
+    /** Writes a meta file whole (through a .part); false when it couldn't be written (a full disk). */
+    private static boolean saveMeta(File file, Properties value) {
         File temporary = new File(file.getParentFile(), file.getName() + ".part");
         try {
             try (OutputStream out = new FileOutputStream(temporary)) { value.store(out, "Tile cache"); }
-            temporary.renameTo(file);
-        } catch (IOException ignored) { }
-        finally { temporary.delete(); }
+            return temporary.renameTo(file);
+        } catch (IOException full) {
+            return false;
+        } finally { temporary.delete(); }
     }
 
     private static long number(String value, long fallback) {

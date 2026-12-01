@@ -34,10 +34,13 @@ public final class MapStoreTest {
             clearKeepsHolds();
             clearWhileSaving();
             twoViewsAtOnce();
+            limitNeverWaits();
+            clearDuringRevalidation();
             writeFailureShrinks();
             missingAndUnwritableFolders();
             migration();
             halfFinishedMigration();
+            migrationThatCannotMove();
             processDeathMidEviction();
             registry();
             backups();
@@ -48,7 +51,7 @@ public final class MapStoreTest {
     }
 
     /** The setting: 100, 250 or 1000 MB; absent or anything else (a hand edit, another type) is the 250 MB default. */
-    private static void limits() {
+    private static void limits() throws Exception {
         check(MapStore.LIMIT_KEY.equals("map_storage_limit_mb") && Arrays.equals(MapStore.LIMITS_MB, new int[]{100, 250, 1000})
                 && MapStore.DEFAULT_MB == 250 && MB == 1_000_000L, "the key, the choices, the 250 MB default, decimal MB");
         for (int mb : MapStore.LIMITS_MB) check(MapStore.limitMb(mb) == mb, "a pick reads as itself: " + mb);
@@ -58,7 +61,7 @@ public final class MapStoreTest {
                 "selector positions, an unknown limit on the default");
         File root = folder("limit-floor");
         MapStore store = MapStore.at(root);
-        store.limit(0);
+        settled(store.limit(0));
         check(store.limit() == MB, "a limit is never below 1 MB: " + store.limit());
         check(MapStore.at(root) == store && MapStore.at(new File(root.getPath())) == store, "one store per folder");
     }
@@ -67,14 +70,14 @@ public final class MapStoreTest {
     private static void capReachedMidDownload() throws Exception {
         File root = folder("cap");
         MapStore store = MapStore.at(root);
-        store.limit(10 * MB);
+        settled(store.limit(10 * MB));
         File provider = store.provider("osm");
         // Ten tiles of 1 MB used a minute apart (tile 0 longest ago), each with its .meta.
         for (int i = 0; i < 10; i++) tile(provider, "3-" + i + "-0", MB - 100, T0 + i * 60_000L);
         check(store.size() == 10 * MB, "seeded at the limit: " + store.size());
         long now = T0 + 20 * 60_000L;
         File[] fresh = tile(provider, "3-99-0", MB - 100, now);
-        store.stored(now, 0, fresh);
+        store.stored(now, 0, store.mark(), fresh);
         long size = store.size();
         check(size <= 10 * MB * MapStore.TRIM_PERCENT / 100, "trimmed to 90% of the limit: " + size);
         check(fresh[0].isFile() && fresh[1].isFile(), "the tile just downloaded stays");
@@ -89,12 +92,13 @@ public final class MapStoreTest {
         // A tile whose name begins with another's (3-1-2 and 3-1-20) is its own tile.
         File root2 = folder("prefix");
         MapStore prefixes = MapStore.at(root2);
-        prefixes.limit(2_500_000);
+        settled(prefixes.limit(2_500_000));
         File p2 = prefixes.provider("usgs");
         tile(p2, "3-1-2", MB - 100, T0);
         tile(p2, "3-1-20", MB - 100, T0 + 120_000);
         File[] third = tile(p2, "3-1-21", MB - 100, T0 + 240_000);
-        prefixes.stored(T0 + 240_000, 0, third);
+        prefixes.size();   // the tiles above were written here, not saved through the store: count them
+        prefixes.stored(T0 + 240_000, 0, prefixes.mark(), third);
         check(!new File(p2, "3-1-2.png").exists() && !new File(p2, "3-1-2.png.meta").exists() && new File(p2, "3-1-20.png").isFile()
                 && new File(p2, "3-1-20.png.meta").isFile() && third[0].isFile(), "3-1-20 isn't taken for 3-1-2's sidecar");
     }
@@ -103,13 +107,18 @@ public final class MapStoreTest {
     private static void lowerLimitTrimsAtOnce() throws Exception {
         File root = folder("lower");
         MapStore store = MapStore.at(root);
-        store.limit(1000 * MB);
+        settled(store.limit(1000 * MB));
         File provider = store.provider("osm");
         for (int i = 0; i < 20; i++) tile(provider, "5-" + i + "-1", MB / 2, T0 + i * 60_000L);
         long before = store.size();
-        store.limit(250 * MB); store.trim();
+        settled(store.limit(250 * MB)); store.trim();
         check(store.size() == before, "raising or keeping room removes nothing");
-        store.limit(4 * MB); store.trim();
+        // A lower limit trims at once on its own (off the setting thread): no save or trim() needed.
+        java.util.concurrent.Future<?> trimming = store.limit(4 * MB);
+        check(trimming != null, "a lower limit starts a trim");
+        trimming.get(10, java.util.concurrent.TimeUnit.SECONDS);
+        check(store.limit(4 * MB) == null && store.limit(250 * MB) == null, "the same or a higher limit starts none");
+        settled(store.limit(4 * MB));
         long after = store.size();
         check(after <= 4 * MB && after > 0, "a lower limit trims at once: " + after);
         check(new File(provider, "5-19-1.png").isFile() && !new File(provider, "5-0-1.png").exists(), "the most recent stay, the oldest go");
@@ -119,13 +128,14 @@ public final class MapStoreTest {
     private static void providersShareOneLimit() throws Exception {
         File root = folder("providers");
         MapStore store = MapStore.at(root);
-        store.limit(6 * MB);
+        settled(store.limit(6 * MB));
         File usgs = store.provider("usgs"), osm = store.provider("osm");
         for (int i = 0; i < 3; i++) tile(usgs, "7-" + i + "-0", MB - 100, T0 + i * 60_000L);
         for (int i = 0; i < 3; i++) tile(osm, "7-" + i + "-0", MB - 100, T0 + (10 + i) * 60_000L);
         long now = T0 + 30 * 60_000L;
+        store.size();
         File[] next = tile(osm, "7-9-0", MB - 100, now);
-        store.stored(now, 0, next);
+        store.stored(now, 0, store.mark(), next);
         check(store.size() <= 6 * MB * MapStore.TRIM_PERCENT / 100, "both folders count against the one limit: " + store.size());
         check(!new File(usgs, "7-0-0.png").exists() && new File(osm, "7-0-0.png").isFile(),
                 "the provider switched away from loses its oldest tiles first, the one in use keeps its own");
@@ -135,20 +145,21 @@ public final class MapStoreTest {
     private static void usedMarksLastUse() throws Exception {
         File root = folder("used");
         MapStore store = MapStore.at(root);
-        store.limit(3 * MB);
+        settled(store.limit(3 * MB));
         File provider = store.provider("osm");
         File[] old = tile(provider, "9-0-0", MB - 100, T0);
         tile(provider, "9-1-0", MB - 100, T0 + 60_000);
         tile(provider, "9-2-0", MB - 100, T0 + 120_000);
+        store.size();
         store.used(T0 + 30_000, old);
         check(old[0].lastModified() == T0, "used again within a minute: not rewritten");
         // A 304 refresh: MapTiles marks the tile used and saves its new meta (MapStore.stored), as it does after a 200.
         long refreshed = T0 + 600_000;
         store.used(refreshed, old);
         check(old[0].lastModified() == refreshed && old[1].lastModified() == refreshed, "a refreshed tile is marked used now");
-        store.stored(refreshed, MapStore.bytes(old), old);
+        store.stored(refreshed, MapStore.bytes(old), store.mark(), old);
         File[] next = tile(provider, "9-3-0", MB - 100, refreshed + 60_000);
-        store.stored(refreshed + 60_000, 0, next);
+        store.stored(refreshed + 60_000, 0, store.mark(), next);
         check(old[0].isFile() && !new File(provider, "9-1-0.png").exists(), "the refreshed tile outlives tiles used after its download");
         // The clock set back: a time ahead of now counts as old and is marked again.
         store.used(T0, old);
@@ -176,7 +187,7 @@ public final class MapStoreTest {
     private static void clearWhileSaving() throws Exception {
         File root = folder("clear-busy");
         MapStore store = MapStore.at(root);
-        store.limit(2 * MB);
+        settled(store.limit(2 * MB));
         File provider = store.provider("osm");
         AtomicReference<Throwable> failure = new AtomicReference<>();
         CountDownLatch go = new CountDownLatch(1);
@@ -188,7 +199,7 @@ public final class MapStoreTest {
                     // Clear may remove a tile between its write and its time being set: the write just didn't keep.
                     try { files = tile(provider, "4-" + i + "-0", 20_000, T0 + i * 1000L); } catch (IOException cleared) { continue; }
                     store.used(T0 + i * 1000L, files);
-                    store.stored(T0 + i * 1000L, 0, files);
+                    store.stored(T0 + i * 1000L, 0, store.mark(), files);
                 }
             } catch (Throwable t) { failure.set(t); }
         });
@@ -210,7 +221,7 @@ public final class MapStoreTest {
         File root = folder("two-views");
         MapStore first = MapStore.at(root), second = MapStore.at(root);
         check(first == second, "both views get the same store");
-        first.limit(3 * MB);
+        settled(first.limit(3 * MB));
         File provider = first.provider("osm");
         AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread[] views = new Thread[2];
@@ -221,7 +232,7 @@ public final class MapStoreTest {
                     MapStore store = view == 0 ? first : second;
                     for (int i = 0; i < 150; i++) {
                         File[] files = tile(provider, "6-" + i + "-" + view, 50_000, T0 + i * 2000L + view * 1000L);
-                        store.stored(T0 + i * 2000L + view * 1000L, 0, files);
+                        store.stored(T0 + i * 2000L + view * 1000L, 0, store.mark(), files);
                     }
                 } catch (Throwable t) { failure.set(t); }
             });
@@ -234,11 +245,54 @@ public final class MapStoreTest {
         check(new File(provider, "6-149-0.png").isFile() && new File(provider, "6-149-1.png").isFile(), "each view's latest tile stays");
     }
 
+    /** The limit is set and read without the store's lock, so a map view opening never waits for a scan (#659 F06). */
+    private static void limitNeverWaits() throws Exception {
+        MapStore store = MapStore.at(folder("limit-lock"));
+        CountDownLatch held = new CountDownLatch(1), release = new CountDownLatch(1);
+        Thread scanner = new Thread(() -> {
+            synchronized (store) {
+                held.countDown();
+                try { release.await(); } catch (InterruptedException ignored) { }
+            }
+        });
+        scanner.start();
+        held.await();
+        long started = System.nanoTime();
+        store.limit(100 * MB);   // its trim waits on the held lock; only the setting must not
+        long read = store.limit(), mark = store.mark();
+        long waited = (System.nanoTime() - started) / 1_000_000;
+        release.countDown();
+        scanner.join();
+        check(read == 100 * MB && mark >= 0 && waited < 1000, "setting and reading the limit waited on the store's lock: " + waited + " ms");
+    }
+
+    /** A Clear (or trim) while a tile is being refreshed: its old size isn't subtracted from the fresh count (#659 F07). */
+    private static void clearDuringRevalidation() throws Exception {
+        File root = folder("clear-refresh");
+        MapStore store = MapStore.at(root);
+        settled(store.limit(250 * MB));
+        File provider = store.provider("osm");
+        tile(provider, "5-0-0", 300_000, T0);
+        File[] refreshing = tile(provider, "5-1-0", 300_000, T0);
+        store.size();
+        long mark = store.mark(), replaced = MapStore.bytes(refreshing);   // MapTiles.get, before the request
+        store.clear();                                                     // Map settings' Clear meanwhile
+        File[] saved = tile(provider, "5-1-0", 300_000, T0 + 60_000);      // the 200 arrives and is saved
+        store.stored(T0 + 60_000, replaced, mark, saved);
+        check(store.counted() == MapStore.bytes(saved) && store.size() == MapStore.bytes(saved),
+                "the count after a Clear mid-refresh is the disk's: " + store.counted() + " vs " + MapStore.bytes(saved));
+        // Without a scan in between, the old size is subtracted as before.
+        long mark2 = store.mark(), replaced2 = MapStore.bytes(saved);
+        File[] again = tile(provider, "5-1-0", 200_000, T0 + 120_000);
+        store.stored(T0 + 120_000, replaced2, mark2, again);
+        check(store.counted() == MapStore.bytes(again), "a refresh with no scan between counts its new size once: " + store.counted());
+    }
+
     /** A write the phone's full storage refused: the store gives up its oldest tiles (a twentieth, at least 1 MB). */
     private static void writeFailureShrinks() throws Exception {
         File root = folder("full");
         MapStore store = MapStore.at(root);
-        store.limit(250 * MB);
+        settled(store.limit(250 * MB));
         File provider = store.provider("usgs");
         for (int i = 0; i < 10; i++) tile(provider, "8-" + i + "-0", 250_000, T0 + i * 60_000L);
         long before = store.size();
@@ -258,7 +312,7 @@ public final class MapStoreTest {
         check(store.size() == 0 && store.clear() == 0, "a missing store is empty");
         store.writeFailed(); store.trim();
         File[] absent = {new File(missing, "osm/1-1-1.png"), new File(missing, "osm/1-1-1.png.meta")};
-        store.stored(T0, 0, absent);
+        store.stored(T0, 0, store.mark(), absent);
         store.used(T0, absent);
         check(MapStore.bytes(absent) == 0, "missing files hold nothing");
         File blocked = folder("blocked");
@@ -275,7 +329,7 @@ public final class MapStoreTest {
         tile(oldOsm, "2-1-1", 6000, T0 + 60_000);
         write(new File(oldOsm, MapStore.PAUSE), 30, T0);
         MapStore store = MapStore.at(root);
-        store.limit(MB);
+        settled(store.limit(MB));
         check(store.size() == 0, "the store starts empty");
         MapStore.migrate(legacy, root);
         check(!legacy.exists(), "the old cache folder is removed");
@@ -292,7 +346,7 @@ public final class MapStoreTest {
         store.size();
         MapStore.migrate(legacy, root);
         File[] next = tile(new File(root, "ccc"), "4-9-0", 1000, T0 + 600_000);
-        store.stored(T0 + 600_000, 0, next);
+        store.stored(T0 + 600_000, 0, store.mark(), next);
         check(store.size() <= MB, "an oversized old cache is trimmed at the first save after the move: " + store.size());
     }
 
@@ -314,6 +368,34 @@ public final class MapStoreTest {
         check(new File(root, "aaa/3-0-0.png").isFile() && !new File(root, "stray-file").exists(), "the finished one stays; a stray file isn't moved");
     }
 
+    /** A move that can't happen (the store's folders can't be made or written): the old tiles stay for the next try (#659 F08). */
+    private static void migrationThatCannotMove() throws Exception {
+        File cache = folder("stuck-cache"), legacy = new File(cache, "map-tiles"), files = folder("stuck-files"), root = new File(files, MapStore.DIRECTORY);
+        tile(new File(legacy, "aaa"), "6-0-0", 1000, T0);
+        tile(new File(legacy, "bbb"), "6-1-0", 1000, T0);
+        // The store's folder can't be made: nothing moves, nothing is deleted.
+        check(files.setWritable(false), "cannot make the files folder read-only");
+        try {
+            MapStore.migrate(legacy, root);
+            check(new File(legacy, "aaa/6-0-0.png").isFile() && new File(legacy, "bbb/6-1-0.png.meta").isFile() && !root.exists(),
+                    "a store folder that can't be made lost the old tiles");
+        } finally {
+            files.setWritable(true);
+        }
+        // One provider's folder exists but can't be written: its tiles stay in the old cache; the other moves.
+        File aaa = new File(root, "aaa");
+        check(aaa.mkdirs() && aaa.setWritable(false), "cannot make a read-only provider folder");
+        try {
+            MapStore.migrate(legacy, root);
+            check(new File(legacy, "aaa/6-0-0.png").isFile() && new File(legacy, "aaa/6-0-0.png.meta").isFile(), "tiles that couldn't move were deleted");
+            check(new File(root, "bbb/6-1-0.png").isFile() && !new File(legacy, "bbb").exists(), "the provider that could move did");
+        } finally {
+            aaa.setWritable(true);
+        }
+        MapStore.migrate(legacy, root);
+        check(!legacy.exists() && new File(aaa, "6-0-0.png").isFile(), "the next try finishes the move");
+    }
+
     /**
      * Process death mid-eviction leaves a meta without its image, an image without its meta and a .part: a new process's
      * store (first seen with these files on disk) counts them and evicts them as tiles, oldest first.
@@ -328,11 +410,12 @@ public final class MapStoreTest {
         write(new File(provider, "2-2-0.png.part"), 400_000, T0 + 120_000);
         for (int i = 3; i < 6; i++) tile(provider, "2-" + i + "-0", 400_000, T0 + i * 60_000L);
         MapStore store = MapStore.at(root);
-        store.limit(2 * MB);
+        // Just over what is left, so setting it trims nothing and the next save does.
+        settled(store.limit(2_200_000));
         long counted = store.size();
         check(counted == 100 + 400_000 + 400_000 + 3 * 400_100, "a new process counts what is left: " + counted);
         File[] next = tile(provider, "2-9-0", 400_000, T0 + 900_000);
-        store.stored(T0 + 900_000, 0, next);
+        store.stored(T0 + 900_000, 0, store.mark(), next);
         check(!cut[1].exists() && !lone[0].exists() && !new File(provider, "2-2-0.png.part").exists(),
                 "the leftovers, used longest ago, go first");
         check(next[0].isFile() && new File(provider, "2-5-0.png").isFile() && store.size() <= 2 * MB, "the rest stays within the limit");
@@ -365,6 +448,11 @@ public final class MapStoreTest {
             check(MapStore.limitMb(after.get(MapStore.LIMIT_KEY)) == MapStore.limitMb(backed), "and means the same limit");
             check(Boolean.TRUE.equals(after.get("map_basemap_enabled")), "the basemap restores beside it");
         }
+    }
+
+    /** Waits for the trim a lower limit started (MapStore.limit), so a test seeds its store after it. */
+    private static void settled(java.util.concurrent.Future<?> trim) throws Exception {
+        if (trim != null) trim.get(10, java.util.concurrent.TimeUnit.SECONDS);
     }
 
     private static File folder(String name) {

@@ -304,6 +304,10 @@ public final class MapTilesValidation extends ValidationInstrumentation {
         File own = fixture.provider();
         MapStore store = MapTiles.store(fixture.context);
         require(store.limit() == MapStore.limitMb(MapTiles.storedLimit(fixture.context)) * MapStore.MB, "The store's limit is not the setting's");
+        // The lower limit first (its own trim runs off this thread: wait for it), then a store over it when a tile arrives.
+        java.util.concurrent.Future<?> lowered = store.limit(MapStore.MB);
+        require(lowered != null, "A lower limit started no trim");
+        lowered.get(10, java.util.concurrent.TimeUnit.SECONDS);
         File other = store.provider("another-provider");
         byte[] filler = new byte[200_000];
         for (int i = 0; i < 6; i++) {
@@ -311,7 +315,7 @@ public final class MapTilesValidation extends ValidationInstrumentation {
             write(tile, filler);
             require(tile.setLastModified(fixture.now - (10 - i) * 3_600_000L), "Cannot age filler");
         }
-        store.limit(MapStore.MB);
+        require(store.size() > MapStore.MB, "The filler did not fill the store");
         fixture.enqueue(200).header("Cache-Control", "max-age=60");
         require(fixture.tiles.get(3, 1, 2) != null && new File(own, "3-1-2.png").isFile(), "The tile downloaded at the limit was not kept");
         require(store.size() <= MapStore.MB && !new File(other, "9-0-0.png").exists() && new File(other, "9-5-0.png").isFile(),

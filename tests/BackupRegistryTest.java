@@ -20,7 +20,8 @@ public final class BackupRegistryTest {
     private static final Pattern CALL=Pattern.compile("\\b(?:get|put)(String|Int|Boolean|Long|Float|StringSet)\\(\\s*(\"((?:[^\"\\\\]|\\\\.)*)\"\\s*(\\+)?|([A-Za-z_][A-Za-z0-9_]*\\.)?([A-Z][A-Z0-9_]+)\\s*(\\+)?)");
     private static final Pattern CONSTANT=Pattern.compile("([A-Z][A-Z0-9_]+)\\s*=\\s*\"([^\"]*)\"");
     private static final Pattern NAMESPACE=Pattern.compile("getSharedPreferences\\(\\s*(?:\"([^\"]+)\"|([A-Za-z_][A-Za-z0-9_.]*))");
-    private static final Pattern ROOT=Pattern.compile("get(Files|NoBackupFiles|Cache)Dir\\(\\)\\s*,\\s*\"([^\"]+)\"\\s*(\\+)?|getDatabasePath\\(\\s*(?:\"([^\"]+)\"|([A-Z][A-Z0-9_.]*))");
+    // A root named by a literal or by a constant (MapStore.DIRECTORY, CRASH_FILE), which scan() resolves.
+    private static final Pattern ROOT=Pattern.compile("get(Files|NoBackupFiles|Cache)Dir\\(\\)\\s*,\\s*(?:\"([^\"]+)\"|((?:[A-Z][A-Za-z0-9]*\\.)?[A-Z][A-Z0-9_]*)\\b)\\s*(\\+)?|getDatabasePath\\(\\s*(?:\"([^\"]+)\"|([A-Z][A-Z0-9_.]*))");
     private static final Pattern JSON_RECEIVER=Pattern.compile("\\b(?:o|data|snapshot|saved|json|widget|slot|item|object|root)\\.$");
 
     public static void main(String[] args)throws Exception {
@@ -89,6 +90,15 @@ public final class BackupRegistryTest {
         check(BackupRegistry.root("no_backup/compat-tests")==null&&BackupRegistry.root("no_backup/compat-tests.tmp")==null,"guided-test records stay device-local (D4)");
         check(BackupRegistry.root("no_backup/charge-evidence")==null&&BackupRegistry.root("no_backup/charge-evidence/0b0c5e9e-2d1f-4c3a-9a51-7f5b2e8d1c00.tmp")==null&&BackupRegistry.root("no_backup/command-events")==null,"report diagnostics stay device-local, never in a backup");
         checks++;try{BackupRegistry.root("files/surprise");throw new AssertionError("unclassified root accepted");}catch(IllegalArgumentException expected){}
+        check(BackupRegistry.root("no_backup/map_tiles")==null&&BackupRegistry.root("no_backup/map_tiles/0123abcd/3-1-2.png")==null,"the map tile store stays on this phone, never in a backup");
+        // A root named by a constant is resolved and checked like a literal one (#659 review, F01); an unreadable one is reported.
+        Map<String,String> named=new HashMap<>();
+        named.put("Store.java","final class Store { static final String DIRECTORY = \"surprise_tiles\"; File a(Context c){return new File(c.getNoBackupFilesDir(), DIRECTORY);} }");
+        named.put("User.java","final class User { File b(Context c){return new File(c.getCacheDir(), Store.DIRECTORY);} File d(Context c){return new File(c.getFilesDir(), Hidden.NAME);} }");
+        List<String> found=scan(named);
+        check(found.contains("Store.java: storage root no_backup/surprise_tiles is unclassified; assign it in BackupRegistry"),"a root named by its own constant is checked: "+found);
+        check(found.contains("User.java: unresolved storage root Hidden.NAME; name it with a String constant BackupRegistryTest can read"),"an unreadable constant root is reported: "+found);
+        check(!found.toString().contains("cache/surprise_tiles"),"cache/ roots stay classified as the disposable cache: "+found);
     }
 
     private static void types()throws Exception {
@@ -146,8 +156,10 @@ public final class BackupRegistryTest {
             Matcher root=ROOT.matcher(text);
             while(root.find()) {
                 String path;
-                if(root.group(2)!=null)path=(root.group(1).equals("Files")?"files/":root.group(1).equals("Cache")?"cache/":"no_backup/")+root.group(2)+(root.group(3)!=null?"":"");
-                else {String name=root.group(4)!=null?root.group(4):resolve(constants,file.getKey(),root.group(5));if(name==null)continue;path="databases/"+name;}
+                if(root.group(1)!=null){String name=root.group(2)!=null?root.group(2):resolve(constants,file.getKey(),root.group(3));
+                    if(name==null){problems.add(file.getKey()+": unresolved storage root "+root.group(3)+"; name it with a String constant BackupRegistryTest can read");continue;}
+                    path=(root.group(1).equals("Files")?"files/":root.group(1).equals("Cache")?"cache/":"no_backup/")+name;}
+                else {String name=root.group(5)!=null?root.group(5):resolve(constants,file.getKey(),root.group(6));if(name==null)continue;path="databases/"+name;}
                 try{BackupRegistry.root(path);}catch(IllegalArgumentException unclassified){problems.add(file.getKey()+": storage root "+path+" is unclassified; assign it in BackupRegistry");}
             }
         }
