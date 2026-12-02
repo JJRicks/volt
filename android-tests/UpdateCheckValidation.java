@@ -212,7 +212,7 @@ public final class UpdateCheckValidation extends ValidationInstrumentation {
     }
 
     /**
-     * The open dialog's notes were cut: they end in "…", and right under their card the line says only the first notes fit,
+     * The open dialog's notes were cut: they end on a whole item (its full stop, no "…" after it), and right under their card the line says only the first notes fit,
      * whole (no ellipsis), inside the dialog's width. Scrolled into view for the screenshot.
      */
     private void cutLine(String shot) throws Exception {
@@ -223,7 +223,8 @@ public final class UpdateCheckValidation extends ValidationInstrumentation {
             TextView cut = (TextView) line[0], notes = (TextView) card[0];
             require("Only the first notes fit here.".contentEquals(cut.getText()), "The cut line reads \"" + cut.getText() + "\"");
             String shown = notes.getText().toString().trim();
-            require(shown.endsWith("…") && !shown.contains("Note 90"), "The notes are not cut: " + shown.substring(Math.max(0, shown.length() - 40)));
+            // Cut at a line break after a whole item, which ends a sentence: no ellipsis after its full stop (F7, Dec 1).
+            require(shown.endsWith("a little better.") && !shown.contains("Note 90"), "The notes are not cut at a whole item: " + shown.substring(Math.max(0, shown.length() - 40)));
             require(cut.getParent() == notes.getParent() && ((ViewGroup) cut.getParent()).indexOfChild(cut) == ((ViewGroup) notes.getParent()).indexOfChild(notes) + 1,
                     "The cut line is not right under the notes");
             cut.requestRectangleOnScreen(new android.graphics.Rect(0, 0, cut.getWidth(), cut.getHeight()), true);
