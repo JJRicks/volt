@@ -205,6 +205,12 @@ public final class DiagnosticsBundleTest {
         }
         for (String unlisted : new String[]{"map_tile_url", "last_ride_label", "ride_auto_export_folder", "riding_night_ride_area", "stats_favourites", "at=57", "charge_alerts_", "tiles.example"})
             require(!json.contains(unlisted), "an unlisted setting never shows: " + unlisted);
+        // The map storage limit (MapStore, 2.0.7) is a setting the report names, as a whole number of MB (#664 follow-up).
+        require(DiagnosticsSettings.KEYS.contains(MapStore.LIMIT_KEY), "the map storage limit is listed");
+        Map<String, Object> limit = new HashMap<>();
+        limit.put(MapStore.LIMIT_KEY, 1000);
+        require(Long.valueOf(1000).equals(((Map<?, ?>) DiagnosticsSettings.section(limit, null).get("app")).get(MapStore.LIMIT_KEY)),
+                "the map storage limit shows as its MB");
         require(DiagnosticsSettings.value(Double.NaN).equals(DiagnosticsSettings.SET) && DiagnosticsSettings.value(new Object()).equals(DiagnosticsSettings.SET)
                 && DiagnosticsSettings.value(7L).equals(7L) && DiagnosticsSettings.value("12:30").equals("12:30"), "values by type");
     }

@@ -94,6 +94,13 @@ final class HubSearchTables {
      * files that show them.
      */
     static final String SETTING_MAP_STYLE = "map_settings_style", SETTING_JUST_BACK_MAP = "map-settings-just-back";
+    /**
+     * Map settings' Map storage rows (MapStorageControl.TAG: the storage line with Clear, its note and the limit), in the
+     * same dialog as the two above and opened the same way (#659 review, F02). Spelled out as they are; HubSearchTest
+     * checks it is the tag the rows carry. Its page and words are here; it joins SCREEN_NAMED_SETTINGS with its shown
+     * name (MapStorageControl, through MoreScreen.searchTitle), so search lists it from then on.
+     */
+    static final String SETTING_MAP_STORAGE = "map_settings_storage";
 
     /** Every settings row search lists. */
     static final String[] SETTINGS = {
@@ -171,7 +178,7 @@ final class HubSearchTables {
                 return HubPages.RIDE_RIDING;
             case SETTING_RIDING_AUTO_RECORD: case SETTING_AUTO_SAVE: case SETTING_AUTO_SAVE_FOLDER:
             case SETTING_RIDE_AUTO_STOP: case SETTING_RECORD_BACKGROUND:
-            case SETTING_MAP_STYLE: case SETTING_JUST_BACK_MAP:
+            case SETTING_MAP_STYLE: case SETTING_JUST_BACK_MAP: case SETTING_MAP_STORAGE:
                 return HubPages.RIDE_RECORDING;
             case SETTING_REPORT_ISSUE: return HubPages.SERVICE_REPORTS;
             case SETTING_RIDE_BACKUPS: return HubPages.RIDE;
@@ -224,6 +231,8 @@ final class HubSearchTables {
             case SETTING_RECORD_BACKGROUND: return "start recording in the background background recording auto record";
             case SETTING_MAP_STYLE: return "dark map map style dark mode map night map dark tiles light map basemap style";
             case SETTING_JUST_BACK_MAP: return "map on home's last ride map on homes last ride just back map last ride map home map basemap";
+            case SETTING_MAP_STORAGE: return "map storage limit map storage storage limit clear map storage clear stored map tiles map tiles"
+                    + " offline maps offline map cache map space 100 mb 250 mb 1 gb";
             default: return null;
         }
     }
