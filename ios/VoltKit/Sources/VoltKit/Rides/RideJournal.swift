@@ -97,49 +97,7 @@ public enum RideJournal {
     /// 10^7 ("12.5", "0.001", "1234567.0") and as computerized scientific notation outside it ("1.0E-4", "1.2345678E7").
     /// Java 11's FloatingDecimal can print one digit more than the shortest for rare doubles; see rides-recorder-v1.json's
     /// "doubles" cases for what is held to it.
-    public static func javaDouble(_ value: Double) -> String {
-        if value.isNaN { return "NaN" }
-        if value.isInfinite { return value < 0 ? "-Infinity" : "Infinity" }
-        if value == 0 { return value.sign == .minus ? "-0.0" : "0.0" }
-        // Java prints the smallest subnormal with two digits.
-        if abs(value) == .leastNonzeroMagnitude { return value < 0 ? "-4.9E-324" : "4.9E-324" }
-        let (digits, exponent) = shortestDigits(abs(value))
-        let sign = value < 0 ? "-" : ""
-        // value = 0.d1d2d3... x 10^exponent
-        if exponent > 0 && exponent < 8 {
-            let count = digits.count
-            if count <= exponent {
-                return sign + String(digits) + String(repeating: "0", count: exponent - count) + ".0"
-            }
-            return sign + String(digits.prefix(exponent)) + "." + String(digits.dropFirst(exponent))
-        }
-        if exponent <= 0 && exponent > -3 {
-            return sign + "0." + String(repeating: "0", count: -exponent) + String(digits)
-        }
-        let rest = digits.dropFirst()
-        return sign + String(digits.first!) + "." + (rest.isEmpty ? "0" : String(rest)) + "E" + String(exponent - 1)
-    }
-
-    /// The shortest round-trip digits of a positive finite double (Swift's description gives them) and the exponent e
-    /// with value = 0.digits x 10^e.
-    private static func shortestDigits(_ value: Double) -> ([Character], Int) {
-        let text = value.description
-        var mantissa = Substring(text)
-        var exponent = 0
-        if let e = text.firstIndex(where: { $0 == "e" || $0 == "E" }) {
-            mantissa = text[..<e]
-            exponent = Int(text[text.index(after: e)...])!
-        }
-        var digits: [Character] = []
-        var pointAt: Int?
-        for c in mantissa {
-            if c == "." { pointAt = digits.count } else { digits.append(c) }
-        }
-        var point = pointAt ?? digits.count
-        while digits.first == "0" { digits.removeFirst(); point -= 1 }
-        while digits.last == "0" { digits.removeLast() }
-        return (digits, point + exponent)
-    }
+    public static func javaDouble(_ value: Double) -> String { ChargeJava.double(value) }
 
     // ---------------------------------------------------------------- reading numbers as Java does
 
