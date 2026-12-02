@@ -1,0 +1,541 @@
+// The summary maths of RideStore.java: a ride's journal rows replayed into its figures (distance, time, averages,
+// energy drawn and returned, coverage, how it ended) and its points. The maths only: the journal file, its CSV, the
+// caches (RideSummaryStore) and the exports stay to be ported with storage. RideRow mirrors the journal's events, with a
+// committed BEGIN/SENSOR/COMMIT frame as one `sample` row.
+
+public enum RideStore {
+    public static let maxSensorAgeMs: Int64 = 3000
+    public static let maxIntegrationIntervalMs: Int64 = 3000
+    public static let kmPerMile = 1.609344
+    public static let maxTrendPoints = 600
+    public static let minEfficiencyDistanceKm = 0.2
+    public static let minEfficiencyCoverage = 0.8
+    public static let stopAutoParked = "AUTO_PARKED_DISCONNECT"
+    public static let stopAutoQuiet = "AUTO_QUIET_DISCONNECT"
+    public static let stopAutoNoMotion = "automatic_no_motion"
+    public static let stopCharging = "automatic_charging"
+    public static let minKeepKm = 0.01 * kmPerMile
+    public static let minKeepMs: Int64 = 20_000
+    static let maxStopDetails = 80
+    /// The disconnect code a switched-off end saves in place of a native one.
+    static let switchedOffCode = -2
+
+    public enum CurrentDirection: String, Sendable { case UNCONFIRMED, POSITIVE_IS_DRAW, NEGATIVE_IS_DRAW
+        /// RideStore.direction: anything unknown is UNCONFIRMED.
+        public init(journal value: String) { self = CurrentDirection(rawValue: value) ?? .UNCONFIRMED }
+    }
+
+    /// One reading in a committed frame (RideStore.Sample): only what the maths reads.
+    public struct Sample: Equatable, Sendable {
+        public let number: Double?
+        public let sourceCmd: Int
+        public let updatedMonoMs: Int64
+        public init(number: Double?, sourceCmd: Int = -1, updatedMonoMs: Int64) {
+            self.number = RideJava.finite(number) ? number : nil; self.sourceCmd = sourceCmd; self.updatedMonoMs = updatedMonoMs
+        }
+    }
+
+    /// The journal's events.
+    public enum Row: Sendable {
+        case start(wallMs: Int64, monoMs: Int64, scooterId: String, label: String, direction: String)
+        case sample(wallMs: Int64, monoMs: Int64, values: [String: Sample])
+        /// A GAP row. `switchedOff`: the switch-off verdict's own gap (the service's markGapSwitchedOff right after its
+        /// markGap, whose reason is "Scooter switched off"), which never breaks the short-ride rule's coverage. Android's
+        /// journal replay doesn't read that mark back (only its live recording has it); this replay keeps it, so a
+        /// replayed ride gets the live recording's keep verdict.
+        case gap(wallMs: Int64, monoMs: Int64, switchedOff: Bool = false)
+        case heartbeat(wallMs: Int64, monoMs: Int64)
+        case recover
+        case stop(wallMs: Int64, monoMs: Int64, details: String)
+        case direction(String)
+        case note(String)
+        case rename(String)
+        case charge(String)
+    }
+
+    public struct Point: Equatable, Sendable {
+        public let wallMs, monotonicMs, elapsedMs: Int64
+        public let segment: Int
+        /// Cumulative speed coverage at this point.
+        let speedCoverageMs: Int64
+        public let voltageV, powerW, speedKmh, batteryPercent, odometerKm, chargingState: Double?
+    }
+
+    // ---------------------------------------------------------------- stop reasons
+
+    /// The stop reason for an automatic end whose countdown a switch-off started.
+    public static func switchedOffStopReason() -> String { quietStopReason(disconnectCode: switchedOffCode, phoneBluetoothOff: false) }
+    static func isSwitchedOffStop(_ details: String?) -> Bool { isQuietStop(details) && disconnectCode(stopParameters(details)) == switchedOffCode }
+    /// The stop reason for a went-quiet end; the stop adds the last reading itself (quietDetails).
+    public static func quietStopReason(disconnectCode: Int, phoneBluetoothOff: Bool) -> String {
+        stopAutoQuiet + ";code=" + String(disconnectCode) + (phoneBluetoothOff ? ";phone_bt=off" : "")
+    }
+    static func isQuietStop(_ details: String?) -> Bool {
+        guard let details else { return false }
+        return details == stopAutoQuiet || details.hasPrefix(stopAutoQuiet + ";")
+    }
+    /// The STOP row's details for a stop reason (RideStore.stop): the automatic tokens as they are, a went-quiet reason with
+    /// its last reading (`lastReadingMono`, -1 for none), anything else "" (the rider's stop).
+    public static func stopDetails(reason: String?, lastReadingMono: Int64) -> String {
+        if reason == stopAutoParked || reason == stopAutoNoMotion || reason == stopCharging { return reason! }
+        return isQuietStop(reason) ? quietDetails(reason, lastReadingMono) : ""
+    }
+    static func quietDetails(_ reason: String?, _ lastReadingMono: Int64) -> String {
+        let params = stopParameters(reason)
+        let details = stopAutoQuiet + ";last=" + String(lastReadingMono) + ";code=" + String(disconnectCode(params))
+            + (params["phone_bt"] == "off" ? ";phone_bt=off" : "")
+        return details.utf16.count <= maxStopDetails ? details : stopAutoQuiet
+    }
+    static func disconnectCode(_ params: [String: String]) -> Int {
+        let code = RideJava.parseLong(params["code"]) ?? -1
+        return code < Int64(Int32.min) || code > Int64(Int32.max) ? -1 : Int(code)
+    }
+    static func stopParameters(_ details: String?) -> [String: String] {
+        var params: [String: String] = [:]
+        guard let details else { return params }
+        let parts = details.split(separator: ";", omittingEmptySubsequences: false).map(String.init)
+        for part in parts.dropFirst() {
+            guard let eq = part.firstIndex(of: "="), eq > part.startIndex else { continue }
+            let key = String(part[..<eq])
+            if params[key] == nil { params[key] = String(part[part.index(after: eq)...]) }
+        }
+        return params
+    }
+
+    // ---------------------------------------------------------------- replay
+
+    /// Replays a journal's rows (RideStore.read): nil without a START row. `keepAllPoints` keeps every point (fullTrend),
+    /// otherwise the decimated preview; `inspector` sees every committed point as learned range's validation does.
+    public static func replay(_ rows: [Row], id: String, keepAllPoints: Bool = false,
+                              inspector: LearnedRangeEstimate.Inspector? = nil) -> Accumulator? {
+        var a: Accumulator?
+        for row in rows {
+            guard let current = a else {
+                if case let .start(wall, mono, scooterId, label, direction) = row {
+                    let started = Accumulator(id: id, scooterId: scooterId, label: label, wall: wall, mono: mono)
+                    started.keepAllPoints = keepAllPoints
+                    started.rangeInspector = inspector
+                    started.direction = CurrentDirection(journal: direction)
+                    a = started
+                }
+                continue
+            }
+            current.apply(row)
+        }
+        return a
+    }
+
+    /// A ride's summary from its rows; nil without a START row.
+    public static func summary(_ rows: [Row], id: String) -> Summary? { replay(rows, id: id).map { Summary($0) } }
+
+    // ---------------------------------------------------------------- the accumulator
+
+    /// RideStore.Accumulator: the running sums one journal replay builds.
+    public final class Accumulator {
+        let id, scooterId: String
+        var label: String
+        var notes = ""
+        let startWall, startMono: Int64
+        var lastWall: Int64, lastMono: Int64, elapsed: Int64 = 0, electricalMs: Int64 = 0, speedMs: Int64 = 0, movingMs: Int64 = 0, stationaryMs: Int64 = 0
+        var samples: Int64 = 0, gaps: Int64 = 0, clockDiscontinuities: Int64 = 0, directionChanges: Int64 = 0, confirmedMs: Int64 = 0,
+            unconfirmedMs: Int64 = 0, pointStride: Int64 = 1
+        var movingElectricalMs: Int64 = 0, stationaryElectricalMs: Int64 = 0, unknownMotionElectricalMs: Int64 = 0
+        public internal(set) var stopped = false
+        var recovered = false, odometerReset = false
+        var chargeExemption: String?
+        // The keep rule's facts (RideStore.kept, covered).
+        var odoReadings = 0
+        var firstSpeed: Int64 = -1, lastSpeed: Int64 = -1, speedAtMotion: Int64 = -1
+        var firstSpeedKmh = 0.0, lastSpeedKmh = 0.0
+        var speedSkipped = false, skippedAtMotion = false
+        var lastSpeedMeasured: Int64 = -1
+        var gapOpen = false, openGapSwitchedOff = false, gapReconnected = false
+        var stopReason = ""
+        var readingWall: Int64 = 0, readingMono: Int64 = 0, readingElapsed: Int64 = -1, readingGaps: Int64 = 0
+        var motionWall: Int64 = 0, motionElapsed: Int64 = -1, motionGaps: Int64 = 0, motionPush: Int64 = -1
+        var previousTrip: Double?
+        var direction = CurrentDirection.UNCONFIRMED
+        var startSoc, endSoc, startVoltage, minVoltage, maxVoltage, minTemperature, maxTemperature: Double?
+        var startOdo, endOdo, maxSpeed, peakPower, maxCurrent: Double?
+        var previousPower, previousSpeed: Double?
+        var currentSign = PowerSign()
+        var heldMs: Int64 = 0
+        var heldDrawWh = 0.0, heldRegeneratedWh = 0.0
+        var previousSignUnknown = false
+        var lastPoint: Point?
+        var throughputWh = 0.0, drawWh = 0.0, regeneratedWh = 0.0, speedDistance = 0.0, movingDistance = 0.0
+        var movingThroughputWh = 0.0, stationaryThroughputWh = 0.0, unknownMotionThroughputWh = 0.0
+        public internal(set) var points: [Point] = []
+        var keepAllPoints = false
+        var rangeInspector: LearnedRangeEstimate.Inspector?
+
+        init(id: String, scooterId: String, label: String, wall: Int64, mono: Int64) {
+            self.id = id; self.scooterId = scooterId; self.label = label
+            startWall = wall; lastWall = wall; startMono = mono; lastMono = mono
+        }
+
+        /// A live recording (the future recorder): starts as a START row would.
+        public convenience init(id: String, scooterId: String, label: String, wallMs: Int64, monoMs: Int64, direction: CurrentDirection) {
+            self.init(id: id, scooterId: RideJava.trim(scooterId, 160), label: RideJava.trim(label, 200), wall: wallMs, mono: monoMs)
+            self.direction = direction
+        }
+
+        /// Takes one journal row, as the replay does: live recording and replay share this path.
+        public func apply(_ row: Row) {
+            if case let .rename(label) = row { self.label = RideJava.trim(label, 200); return }
+            if stopped { return }
+            switch row {
+            case let .sample(wall, mono, values): accept(wall, mono, values)
+            case let .gap(wall, mono, switchedOff): gap(wall, mono); if switchedOff { markGapSwitchedOff() }
+            case let .heartbeat(wall, mono): heartbeat(wall, mono)
+            case .recover: recover()
+            case let .stop(wall, mono, details): stop(wall, mono); stopReason = RideJava.trim(details, RideStore.maxStopDetails)
+            case let .note(text): notes = text
+            case let .charge(text): chargeExemption = RideJava.trim(text, 40)
+            case let .direction(value):
+                let changed = CurrentDirection(journal: value)
+                if changed != direction && samples > 0 { directionChanges += 1 }
+                direction = changed; breakAnchor()
+            case .start, .rename: break
+            }
+        }
+
+        func linkGap() -> Bool { gapReconnected || gapOpen && !openGapSwitchedOff }
+        func gapBegins() { if firstSpeed >= 0 && !gapOpen { gapOpen = true; openGapSwitchedOff = false } }
+        /// The open gap is the switch-off the off verdict judges (RideStore.markGapSwitchedOff): it never breaks coverage
+        /// while nothing follows it. A live recorder calls it right after the verdict's gap; a replay gets it from the
+        /// gap row's `switchedOff`.
+        public func markGapSwitchedOff() { if gapOpen { openGapSwitchedOff = true } }
+        func breakAnchor() { previousPower = nil; previousSpeed = nil }
+        func recover() { recovered = true; gaps += 1; breakAnchor(); gapBegins() }
+        @discardableResult func advance(_ wall: Int64, _ mono: Int64) -> Int64 {
+            var dt = mono >= lastMono ? mono - lastMono : 0
+            if mono < lastMono { clockDiscontinuities += 1; gaps += 1; breakAnchor(); gapBegins() }
+            // On a reboot use wall time only for the missing coverage, never for energy.
+            if mono < lastMono && wall > lastWall { dt = wall - lastWall }
+            elapsed += dt; lastWall = wall; lastMono = mono; return dt
+        }
+        func gap(_ wall: Int64, _ mono: Int64) { advance(wall, mono); gaps += 1; breakAnchor(); gapBegins() }
+        func heartbeat(_ wall: Int64, _ mono: Int64) { advance(wall, mono); breakAnchor() }
+        func stop(_ wall: Int64, _ mono: Int64) { advance(wall, mono); stopped = true; breakAnchor() }
+
+        func accept(_ wall: Int64, _ mono: Int64, _ m: [String: Sample]) {
+            let previousMono = lastMono
+            let dt = advance(wall, mono)
+            if gapOpen { gapReconnected = true; gapOpen = false; openGapSwitchedOff = false }
+            let sameClock = mono >= previousMono
+            var voltage = RideStore.number(m, "voltage_v", mono), current = RideStore.number(m, "current_a", mono)
+            if let v = voltage, v <= 0 || v > 200 { voltage = nil }
+            if let c = current, abs(c) > 500 { current = nil }
+            let signPresentBefore = currentSign.present, signKnownBefore = currentSign.everKnown
+            if let signSample = m["current_sign_state"], let number = signSample.number { currentSign.signState(number) }
+            if let current { currentSign.current(current) }
+            // Time before a first sign state belongs to it: a scooter that starts answering 254 was never confirmed.
+            if !signPresentBefore && currentSign.latestUnknown {
+                heldMs += confirmedMs; heldDrawWh += drawWh; heldRegeneratedWh += regeneratedWh
+                confirmedMs = 0; drawWh = 0; regeneratedWh = 0
+            }
+            let signUnknown = currentSign.latestUnknown
+            var power: Double?
+            if let voltage, let current, let vs = m["voltage_v"], let cs = m["current_a"],
+               vs.updatedMonoMs == cs.updatedMonoMs && vs.sourceCmd == cs.sourceCmd { power = voltage * current }
+            var speed = RideStore.number(m, "speed_kmh", mono)
+            if let s = speed, s < 0 || s > 200 { speed = nil }
+            var soc = RideStore.number(m, "battery_percent", mono)
+            if let s = soc, s < 0 || s > 100 { soc = nil }
+            var odo = RideStore.number(m, "odometer_km", mono)
+            if let o = odo, o < 0 { odo = nil }
+            var temperature = RideStore.number(m, "temperature_c", mono)
+            let moved = RideStore.motion(self, m, mono, odo)
+            if let t = temperature, t < -60 || t > 150 { temperature = nil }
+            if let soc { if startSoc == nil { startSoc = soc }; endSoc = soc }
+            if let voltage {
+                if startVoltage == nil { startVoltage = voltage }
+                minVoltage = RideStore.min(minVoltage, voltage); maxVoltage = RideStore.max(maxVoltage, voltage)
+            }
+            if let temperature { minTemperature = RideStore.min(minTemperature, temperature); maxTemperature = RideStore.max(maxTemperature, temperature) }
+            if odo != nil { odoReadings += 1 }
+            if let odo {
+                if startOdo == nil { startOdo = odo }
+                if let endOdo, odo + 0.000001 < endOdo { odometerReset = true }
+                endOdo = odo
+            }
+            if let speed { maxSpeed = RideStore.max(maxSpeed, speed) }
+            if let power { peakPower = RideStore.max(peakPower, abs(power)) }
+            if let current { maxCurrent = RideStore.max(maxCurrent, abs(current)) }
+            let shortInterval = sameClock && dt > 0 && dt <= RideStore.maxIntegrationIntervalMs
+            if shortInterval, let previousPower, let power {
+                let energy = RideStore.segmentEnergy(previousPower, power, dt)
+                let throughput = energy.0 + energy.1
+                throughputWh += throughput; electricalMs += dt
+                if previousSpeed == nil || speed == nil {
+                    unknownMotionThroughputWh += throughput; unknownMotionElectricalMs += dt
+                } else if (previousSpeed! + speed!) / 2 > 0.5 {
+                    movingThroughputWh += throughput; movingElectricalMs += dt
+                } else { stationaryThroughputWh += throughput; stationaryElectricalMs += dt }
+                let draw = direction == .POSITIVE_IS_DRAW ? energy.0 : energy.1
+                let regen = direction == .POSITIVE_IS_DRAW ? energy.1 : energy.0
+                if direction == .UNCONFIRMED { unconfirmedMs += dt }
+                else if previousSignUnknown || signUnknown {
+                    // Into or out of an unknown state: the interval's energy mixes readings from it.
+                    if signKnownBefore { unconfirmedMs += dt }
+                    else { heldMs += dt; heldDrawWh += draw; heldRegeneratedWh += regen }
+                } else { confirmedMs += dt; drawWh += draw; regeneratedWh += regen }
+            }
+            // A first 0 or 1 settles what was held: confirmed only if the value's own sign bit had shown a negative.
+            if !signKnownBefore && currentSign.everKnown && heldMs > 0 {
+                if currentSign.sawNegative { confirmedMs += heldMs; drawWh += heldDrawWh; regeneratedWh += heldRegeneratedWh }
+                else { unconfirmedMs += heldMs }
+                heldMs = 0; heldDrawWh = 0; heldRegeneratedWh = 0
+            }
+            previousSignUnknown = signUnknown
+            if shortInterval, let previousSpeed, let speed {
+                let distance = (previousSpeed + speed) / 2 * Double(dt) / 3600000.0
+                speedDistance += distance; speedMs += dt
+                if (previousSpeed + speed) / 2 > 0.5 { movingMs += dt; movingDistance += distance }
+                else { stationaryMs += dt }
+            }
+            if let speed {
+                if firstSpeed < 0 { firstSpeed = elapsed; firstSpeedKmh = speed }
+                else if !(shortInterval && previousSpeed != nil) { speedSkipped = true }
+                lastSpeed = elapsed; lastSpeedKmh = speed
+                lastSpeedMeasured = Swift.max(firstSpeed, elapsed - (mono - m["speed_kmh"]!.updatedMonoMs))
+            }
+            if dt > RideStore.maxIntegrationIntervalMs && samples > 0 { gaps += 1 }
+            previousPower = power; previousSpeed = speed; samples += 1
+            let chargingState = RideStore.number(m, "charging_state", mono)
+            if voltage != nil || current != nil || speed != nil || soc != nil || odo != nil || temperature != nil || chargingState != nil {
+                readingWall = wall; readingMono = mono; readingElapsed = elapsed; readingGaps = gaps
+            }
+            if moved { motionWall = wall; motionElapsed = elapsed; motionGaps = gaps; speedAtMotion = lastSpeedMeasured; skippedAtMotion = speedSkipped }
+            let point = Point(wallMs: wall, monotonicMs: mono, elapsedMs: elapsed, segment: Int(Swift.min(Int64(Int32.max), gaps)),
+                              speedCoverageMs: speedMs, voltageV: voltage, powerW: power, speedKmh: speed, batteryPercent: soc,
+                              odometerKm: odo, chargingState: chargingState)
+            lastPoint = point
+            rangeInspector?.accept(point)
+            if keepAllPoints { points.append(point) }
+            else if (samples - 1) % pointStride == 0 {
+                if points.count >= RideStore.maxTrendPoints {
+                    var i = points.count - 2
+                    while i > 0 { points.remove(at: i); i -= 2 }
+                    pointStride *= 2
+                }
+                points.append(point)
+            }
+        }
+    }
+
+    /// Rule 3's motion, judged from the journal: a new speed or driving-status push (speed above 0 or status 1), or the
+    /// odometer or trip above its previous fresh value. Called before endOdo moves.
+    static func motion(_ a: Accumulator, _ m: [String: Sample], _ mono: Int64, _ odo: Double?) -> Bool {
+        var moved = false
+        let speed = number(m, "speed_kmh", mono), driving = number(m, "driving_status", mono)
+        if let push = m[speed != nil ? "speed_kmh" : "driving_status"], speed != nil || driving != nil, push.updatedMonoMs != a.motionPush {
+            a.motionPush = push.updatedMonoMs
+            moved = (speed.map { $0 > 0 && $0 <= 200 } ?? false) || driving == 1
+        }
+        if let odo, let endOdo = a.endOdo, odo > endOdo + 0.000001 { moved = true }
+        if let trip = number(m, "trip_km", mono), trip >= 0 {
+            if let previous = a.previousTrip, trip > previous + 0.000001 { moved = true }
+            a.previousTrip = trip
+        }
+        return moved
+    }
+
+    /// Energy between two power readings: (drawn on the positive side, on the negative side), split at the zero crossing.
+    static func segmentEnergy(_ a: Double, _ b: Double, _ dt: Int64) -> (Double, Double) {
+        let factor = Double(dt) / 3600000.0
+        if a >= 0 && b >= 0 { return ((a + b) * factor / 2, 0) }
+        if a <= 0 && b <= 0 { return (0, -(a + b) * factor / 2) }
+        let magnitude = abs(a) + abs(b)
+        let first = a * a / magnitude * factor / 2
+        let second = b * b / magnitude * factor / 2
+        return a > 0 ? (first, second) : (second, first)
+    }
+
+    /// A fresh reading: present, finite and at most maxSensorAgeMs old.
+    static func number(_ m: [String: Sample], _ key: String, _ mono: Int64) -> Double? {
+        guard let sample = m[key], let number = sample.number, sample.updatedMonoMs >= 0,
+              mono >= sample.updatedMonoMs, mono - sample.updatedMonoMs <= maxSensorAgeMs else { return nil }
+        return number
+    }
+
+    static func min(_ a: Double?, _ b: Double) -> Double { a.map { RideJava.min($0, b) } ?? b }
+    static func max(_ a: Double?, _ b: Double) -> Double { a.map { RideJava.max($0, b) } ?? b }
+    static func subtract(_ a: Double?, _ b: Double?) -> Double? {
+        guard let a, let b else { return nil }
+        return a - b
+    }
+
+    // ---------------------------------------------------------------- the keep rule (short rides)
+
+    /// The phone's answer when its track couldn't be read in full: no evidence for a discard.
+    public static let phoneTrackUnknown = Double.infinity
+
+    /// The keep rule (RideStore.kept): a finished ride is discarded only on positive evidence that it is under 20 s or
+    /// 0.01 mi. `phoneKm` is the phone track's distance (nil for none), asked only when it decides.
+    public static func kept(_ s: Summary, covered: Bool, odometerReadings: Int, heldKm: Double, phoneKm: (() -> Double?)?) -> Bool {
+        if covered {
+            if s.shownElapsedMs < minKeepMs { return false }
+            return measuredKm(s, odometerReadings: odometerReadings, heldKm: heldKm) + 1e-9 >= minKeepKm || phoneAtLeastMinimum(phoneKm)
+        }
+        return s.elapsedMs >= minKeepMs || phoneAtLeastMinimum(phoneKm)
+    }
+    private static func phoneAtLeastMinimum(_ phoneKm: (() -> Double?)?) -> Bool {
+        guard let km = phoneKm?() else { return false }
+        return km + 1e-9 >= minKeepKm
+    }
+    /// A covered ride's distance: the larger of the odometer's (two or more readings) and the speed's plus the held ends.
+    static func measuredKm(_ s: Summary, odometerReadings: Int, heldKm: Double) -> Double {
+        let odometer = odometerReadings >= 2 && s.distanceKm != nil ? s.distanceKm! : 0
+        let speed = (s.speedIntegratedDistanceKm ?? 0) + heldKm
+        return RideJava.max(odometer, speed)
+    }
+    /// How a ride ended, for coverage.
+    enum EndKind { case quiet, atStop, afterWait }
+    static func endKind(_ s: Summary) -> EndKind {
+        if s.stopReason == stopAutoParked || s.stopReason == stopAutoQuiet && !s.stopSwitchedOff { return .quiet }
+        return s.noMotionStop || s.stopSwitchedOff ? .afterWait : .atStop
+    }
+    /// Whether the speed integrator covered the whole window, start to end, with no interval it skipped.
+    static func covered(_ end: EndKind, stopElapsed: Int64, firstSpeed: Int64, windowEnd: Int64, skipped: Bool) -> Bool {
+        if end == .quiet || firstSpeed < 0 || firstSpeed > maxSensorAgeMs || windowEnd < firstSpeed || skipped { return false }
+        return end == .afterWait || stopElapsed - windowEnd <= maxSensorAgeMs
+    }
+    /// RideStore.stop with discardShort, for a stopped ride: whether it is too short to keep.
+    public static func tooShort(_ a: Accumulator, phoneKm: (() -> Double?)?) -> Bool {
+        let result = Summary(a), end = endKind(result)
+        let atMotion = end == .afterWait && a.motionElapsed >= 0
+        let skipped = a.linkGap() || (end != .afterWait ? a.speedSkipped : atMotion && a.skippedAtMotion)
+        let covered = covered(end, stopElapsed: a.elapsed, firstSpeed: a.firstSpeed, windowEnd: atMotion ? a.speedAtMotion : a.lastSpeedMeasured,
+                              skipped: skipped)
+        let heldKm = a.firstSpeed < 0 ? 0
+            : (a.firstSpeedKmh * Double(a.firstSpeed) + (end == .atStop ? a.lastSpeedKmh * Double(Swift.max(0, a.elapsed - a.lastSpeed)) : 0)) / 3_600_000.0
+        return !kept(result, covered: covered, odometerReadings: a.odoReadings, heldKm: heldKm, phoneKm: phoneKm)
+    }
+
+    // ---------------------------------------------------------------- the summary
+
+    /// Immutable, unit-explicit values; nil means insufficient evidence (RideStore.Summary).
+    public struct Summary: Sendable {
+        public let id, scooterId, label, notes, currentDirection, energyInterpretation: String
+        public let startMonotonicMs: Int64
+        public let startWallMs, endWallMs, elapsedMs, electricalCoverageMs, skippedElectricalMs, speedCoverageMs, movingMs, stationaryMs: Int64
+        public let sampleCount, gapCount, clockDiscontinuities, directionChanges: Int64
+        public let active, recovered, odometerReset, directionConfirmed: Bool
+        public let startBatteryPercent, endBatteryPercent, batteryDropPercent, startVoltageV, minimumVoltageV, maximumVoltageV,
+                   observedVoltageDropV, minimumTemperatureC, maximumTemperatureC, startOdometerKm, endOdometerKm, distanceKm,
+                   distanceMiles, speedIntegratedDistanceKm, averageSpeedKmh, movingAverageSpeedKmh, maximumSpeedKmh,
+                   averageAbsolutePowerW, peakAbsolutePowerW, maximumAbsoluteCurrentA, measuredThroughputWh, drawWh, regeneratedWh,
+                   returnedWh, netConsumptionWh, throughputWhPerKm, throughputWhPerMile, netWhPerKm, netWhPerMile: Double?
+        public let electricalCoverage, speedCoverage: Double
+        public let confirmedDirectionCoverageMs, unconfirmedDirectionCoverageMs: Int64
+        /// For a ride whose current is unsigned (PowerSign), the energy as a magnitude; nil otherwise.
+        public let unsignedDrawWh: Double?
+        public var unsignedCurrent: Bool { unsignedDrawWh != nil }
+        public let movingElectricalCoverageMs, stationaryElectricalCoverageMs, unknownMotionElectricalCoverageMs: Int64
+        public let movingThroughputWh, stationaryThroughputWh, unknownMotionThroughputWh: Double?
+        public let efficiencyStatus: String
+        /// Nil while recording; "" for a rider's stop; otherwise a STOP token.
+        public let stopReason: String?
+        public let automaticStop, noMotionStop, chargingStop, stopSwitchedOff, stopEndsAtMotion: Bool
+        public let shownEndWallMs, shownElapsedMs, shownGapCount: Int64
+        public let stopLastReadingMonotonicMs: Int64
+        public let stopDisconnectCode: Int
+        public let stopPhoneBluetoothOff: Bool
+
+        public init(_ a: Accumulator) {
+            id = a.id; scooterId = a.scooterId; label = a.label; notes = a.notes
+            currentDirection = a.direction.rawValue; startWallMs = a.startWall; startMonotonicMs = a.startMono
+            endWallMs = a.lastWall; elapsedMs = a.elapsed
+            electricalCoverageMs = a.electricalMs
+            skippedElectricalMs = Swift.max(0, a.elapsed - a.electricalMs)
+            speedCoverageMs = a.speedMs; movingMs = a.movingMs
+            stationaryMs = a.stationaryMs; sampleCount = a.samples
+            gapCount = a.gaps; clockDiscontinuities = a.clockDiscontinuities; directionChanges = a.directionChanges
+            active = !a.stopped; recovered = a.recovered; odometerReset = a.odometerReset
+            let details: String? = a.stopped ? a.stopReason : nil
+            let quiet = RideStore.isQuietStop(details)
+            let params = quiet ? RideStore.stopParameters(details) : [:]
+            stopReason = quiet ? RideStore.stopAutoQuiet : details
+            noMotionStop = stopReason == RideStore.stopAutoNoMotion
+            chargingStop = stopReason == RideStore.stopCharging
+            automaticStop = quiet || stopReason == RideStore.stopAutoParked
+            let last = RideJava.parseLong(params["last"]) ?? -1
+            stopLastReadingMonotonicMs = last < -1 ? -1 : last
+            stopDisconnectCode = RideStore.disconnectCode(params)
+            stopPhoneBluetoothOff = params["phone_bt"] == "off"
+            stopSwitchedOff = quiet && stopDisconnectCode == RideStore.switchedOffCode
+            let trim = (automaticStop || noMotionStop) && a.readingElapsed >= 0 && a.readingElapsed <= a.elapsed
+            let still = (noMotionStop || stopSwitchedOff) && a.motionElapsed >= 0 && a.motionElapsed <= a.elapsed
+            stopEndsAtMotion = still
+            shownEndWallMs = still ? a.motionWall : trim ? a.readingWall : a.lastWall
+            shownElapsedMs = still ? a.motionElapsed : trim ? a.readingElapsed : a.elapsed
+            shownGapCount = still ? a.motionGaps : trim ? a.readingGaps : a.gaps
+            let signedHeld = a.currentSign.signedRide
+            confirmedDirectionCoverageMs = a.confirmedMs + (signedHeld ? a.heldMs : 0)
+            unconfirmedDirectionCoverageMs = a.unconfirmedMs + (signedHeld ? 0 : a.heldMs)
+            movingElectricalCoverageMs = a.movingElectricalMs
+            stationaryElectricalCoverageMs = a.stationaryElectricalMs
+            unknownMotionElectricalCoverageMs = a.unknownMotionElectricalMs
+            movingThroughputWh = a.movingElectricalMs == 0 ? nil : a.movingThroughputWh
+            stationaryThroughputWh = a.stationaryElectricalMs == 0 ? nil : a.stationaryThroughputWh
+            unknownMotionThroughputWh = a.unknownMotionElectricalMs == 0 ? nil : a.unknownMotionThroughputWh
+            directionConfirmed = confirmedDirectionCoverageMs > 0 && unconfirmedDirectionCoverageMs == 0
+            unsignedDrawWh = !signedHeld && a.heldMs > 0 && a.unconfirmedMs == 0 ? a.heldDrawWh - a.heldRegeneratedWh : nil
+            startBatteryPercent = a.startSoc; endBatteryPercent = a.endSoc
+            batteryDropPercent = RideStore.subtract(a.startSoc, a.endSoc)
+            startVoltageV = a.startVoltage; minimumVoltageV = a.minVoltage
+            maximumVoltageV = a.maxVoltage
+            let voltageDrop = RideStore.subtract(a.startVoltage, a.minVoltage)
+            observedVoltageDropV = voltageDrop.map { RideJava.max(0, $0) }
+            minimumTemperatureC = a.minTemperature; maximumTemperatureC = a.maxTemperature
+            startOdometerKm = a.startOdo; endOdometerKm = a.endOdo
+            let odoDelta = RideStore.subtract(a.endOdo, a.startOdo)
+            let distance: Double? = !a.odometerReset && odoDelta != nil && odoDelta! >= 0 ? odoDelta : nil
+            distanceKm = distance
+            distanceMiles = distance.map { $0 / RideStore.kmPerMile }
+            speedIntegratedDistanceKm = a.speedMs == 0 ? nil : a.speedDistance
+            averageSpeedKmh = a.speedMs == 0 ? nil : a.speedDistance * 3600000 / Double(a.speedMs)
+            movingAverageSpeedKmh = a.movingMs == 0 ? nil : a.movingDistance * 3600000 / Double(a.movingMs)
+            maximumSpeedKmh = a.maxSpeed
+            averageAbsolutePowerW = a.electricalMs == 0 ? nil : a.throughputWh * 3600000 / Double(a.electricalMs)
+            peakAbsolutePowerW = a.peakPower; maximumAbsoluteCurrentA = a.maxCurrent
+            let throughput: Double? = a.electricalMs == 0 ? nil : a.throughputWh
+            measuredThroughputWh = throughput
+            let confirmedDrawWh = a.drawWh + (signedHeld ? a.heldDrawWh : 0), confirmedRegenWh = a.regeneratedWh + (signedHeld ? a.heldRegeneratedWh : 0)
+            drawWh = confirmedDirectionCoverageMs == 0 ? nil : confirmedDrawWh
+            regeneratedWh = confirmedDirectionCoverageMs == 0 ? nil : confirmedRegenWh
+            returnedWh = regeneratedWh
+            let net: Double? = directionConfirmed ? confirmedDrawWh - confirmedRegenWh : nil
+            netConsumptionWh = net
+            energyInterpretation = !directionConfirmed
+                ? "Absolute measured electrical throughput. Current direction is not confirmed for the full recording."
+                : "Configured current direction. Battery input can include charger input; it is not proof of regenerative braking."
+            electricalCoverage = a.elapsed == 0 ? 0 : Swift.min(1, Double(a.electricalMs) / Double(a.elapsed))
+            speedCoverage = a.elapsed == 0 ? 0 : Swift.min(1, Double(a.speedMs) / Double(a.elapsed))
+            let adequateDistance = distance != nil && distance! + 1e-9 >= RideStore.minEfficiencyDistanceKm
+            let adequateCoverage = electricalCoverage >= RideStore.minEfficiencyCoverage
+            let perKm: Double? = adequateDistance && adequateCoverage && throughput != nil ? throughput! / distance! : nil
+            throughputWhPerKm = perKm
+            throughputWhPerMile = perKm.map { $0 * RideStore.kmPerMile }
+            let netPerKm: Double? = adequateDistance && adequateCoverage && net != nil ? net! / distance! : nil
+            netWhPerKm = netPerKm
+            netWhPerMile = netPerKm.map { $0 * RideStore.kmPerMile }
+            efficiencyStatus = odometerReset ? "Odometer changed backwards; distance unavailable"
+                : !adequateDistance ? "Record at least 0.2 km of odometer distance"
+                : !adequateCoverage ? "Electrical coverage below 80%; efficiency unavailable"
+                : !directionConfirmed ? "Measured throughput per distance; current direction unconfirmed"
+                : "Measured net energy per distance; coverage is reported separately"
+        }
+
+        /// The stop reason as the analysis JSON names it (Summary.fields "stopReason").
+        public var stopReasonName: String? {
+            guard let stopReason else { return nil }
+            return stopReason == RideStore.stopAutoQuiet ? "automatic_quiet_disconnect"
+                : automaticStop ? "automatic_parked_disconnect" : stopReason.isEmpty ? "rider" : stopReason
+        }
+        /// Whether Volt ended it by itself (parked, went quiet, no motion or charging) rather than the rider.
+        public var endedByItself: Bool { automaticStop || noMotionStop || chargingStop }
+    }
+}

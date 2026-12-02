@@ -1,0 +1,300 @@
+// Ports of ChartScale.java (viewing ranges) and RideChartData.java's scooter series (the ride chart's data, not its
+// drawing). Not ported yet: the phone's series (GPS speed, elevation, GPS acceleration, GPS accuracy, the GPS distance
+// line), which need PhoneRideStore, and inferred regen on unsigned rides (RegenInference).
+import Foundation
+
+public enum ChartScale {
+    public struct Range: Equatable, Sendable {
+        public let min, max: Double
+        public init(_ min: Double, _ max: Double) { self.min = min; self.max = max }
+        public func at(_ fraction: Double) -> Double { min * (1 - fraction) + max * fraction }
+        public func fraction(_ value: Double) -> Double {
+            let fraction = (value / 2 - min / 2) / (max / 2 - min / 2)
+            return RideJava.max(0, RideJava.min(1, fraction))
+        }
+    }
+
+    /// A readable viewing range for a metric's values (ChartScale.range). Uses log10 and pow: compare within 1e-9.
+    public static func range(metric: String?, unit: String?, absolute: Bool, low lowIn: Double, high highIn: Double) -> Range {
+        let metric = (metric ?? "").lowercased(), unit = (unit ?? "").trimmingCharacters(in: .whitespaces)
+        var low = lowIn, high = highIn
+        if !low.isFinite || !high.isFinite { low = 0; high = 1 }
+        if low > high { swap(&low, &high) }
+        let percent = unit == "%" || metric.hasSuffix("_percent")
+        if percent {
+            if absolute { return Range(0, 100) }
+            low = RideJava.max(0, RideJava.min(100, low)); high = RideJava.max(0, RideJava.min(100, high))
+        }
+        let center = low / 2 + high / 2
+        let minimumSpan = unit == "V" ? 0.1 : unit == "W" ? RideJava.max(1, abs(center) * 0.02) : 1
+        if !absolute {
+            let half = RideJava.max(high / 2 - low / 2, minimumSpan / 2)
+            let padded = finite(half * 1.24)
+            var min = finite(center - padded), max = finite(center + padded)
+            if percent { min = RideJava.max(0, min); max = RideJava.min(100, max) }
+            if min == max { min = min.nextDown; max = max.nextUp }
+            return Range(finite(min), finite(max))
+        }
+        let signed = metric == "power_w" || metric == "current_a" || unit == "W" || unit == "A"
+        let floor = unit == "V" ? 0.1 : 1
+        if signed {
+            let extent = ceiling(finite(RideJava.max(floor, RideJava.max(abs(low), abs(high))) * 1.08))
+            return Range(-extent, extent)
+        }
+        let temperature = metric.contains("temperature") || unit == "°C" || unit == "°F"
+        let nonnegative = !temperature && (percent || ["V", "km/h", "mph", "km", "mi", "Ah", "Wh", "min"].contains(unit)
+            || metric.hasPrefix("speed_") || metric.hasPrefix("odometer_") || metric.contains("_count"))
+        let min = nonnegative || low >= 0 ? 0 : -ceiling(finite(abs(low) * 1.08))
+        var max = high > 0 ? ceiling(finite(high * 1.08)) : 0
+        if min == max { max = floor }
+        return Range(min, max)
+    }
+    private static func ceiling(_ value: Double) -> Double {
+        if value <= 0 { return 1 }
+        let magnitude = pow(10, log10(value).rounded(.down))
+        if magnitude == 0 { return value }
+        let scaled = value / magnitude
+        let nice: Double = scaled <= 1 ? 1 : scaled <= 1.5 ? 1.5 : scaled <= 2 ? 2 : scaled <= 2.5 ? 2.5
+            : scaled <= 3 ? 3 : scaled <= 4 ? 4 : scaled <= 5 ? 5 : scaled <= 6 ? 6 : scaled <= 8 ? 8 : 10
+        return finite(nice * magnitude)
+    }
+    private static func finite(_ value: Double) -> Double {
+        value == .infinity ? .greatestFiniteMagnitude : value == -.infinity ? -.greatestFiniteMagnitude : value
+    }
+}
+
+public enum RideChartData {
+    public static let keys = ["power_w", "speed_kmh", "gps_speed", "voltage_v", "battery_percent", "elevation", "gps_accel", "wh_per_distance"]
+    public static let colors: [UInt32] = [0xffe69f00, 0xff56b4e9, 0xff009e73, 0xffcc79a7, 0xfff0e442, 0xff0072b2, 0xffd55e00, 0xff999999]
+    public static let distanceKey = "distance", gpsDistanceLabel = "gps_distance"
+    public static let distanceColor: UInt32 = 0xffe3c08f, distanceIndex = 11
+
+    public struct Value: Equatable, Sendable {
+        public let time: Int64
+        public let value: Double?
+        public let segment: Int
+    }
+
+    public final class Series {
+        public let key, unit: String
+        public let index: Int
+        public let color: UInt32
+        public let values: [Value]
+        public let min, max: Double
+        public let scale: ChartScale.Range
+        public let endTime: Int64
+        public let typicalIntervalMs: Int64
+        private let hasData, ordered: Bool
+        private let observedHigh: Double
+
+        /// A ride series (build): padded bounds of its values, battery fixed to 0...100.
+        convenience init(index: Int, unit: String, values: [Value]) {
+            self.init(key: RideChartData.keys[index], unit: unit, color: RideChartData.colors[index], index: index, values: values, scale: nil, custom: false)
+        }
+        /// A recorded series with its own scale (the requested one when usable).
+        public convenience init(key: String, unit: String, color: UInt32, index: Int, values: [Value], scale: ChartScale.Range?) {
+            self.init(key: key, unit: unit, color: color, index: index, values: values, scale: scale, custom: true)
+        }
+        private init(key: String, unit: String, color: UInt32, index: Int, values: [Value], scale requested: ChartScale.Range?, custom: Bool) {
+            self.key = key; self.unit = unit; self.color = color; self.index = index; self.values = values
+            var low = Double.infinity, high = -Double.infinity, end: Int64 = 0
+            for p in values {
+                end = Swift.max(end, p.time)
+                if let v = p.value, v.isFinite { low = RideJava.min(low, v); high = RideJava.max(high, v) }
+            }
+            endTime = end
+            observedHigh = high.isFinite ? high : .nan
+            hasData = low.isFinite
+            var sorted = true, intervals: [Int64] = []
+            for i in values.indices.dropFirst() {
+                let delta = values[i].time - values[i - 1].time
+                if delta < 0 { sorted = false }
+                if delta > 0 { intervals.append(delta) }
+            }
+            ordered = sorted
+            intervals.sort()
+            typicalIntervalMs = intervals.isEmpty ? 1000 : intervals[intervals.count / 2]
+            if !low.isFinite { low = 0; high = 1 }
+            let chosen: ChartScale.Range
+            if custom {
+                if let requested, requested.min.isFinite, requested.max.isFinite, requested.max > requested.min { chosen = requested }
+                else { chosen = ChartScale.range(metric: key, unit: unit, absolute: false, low: low, high: high) }
+            } else {
+                let rawLow = low, rawHigh = high
+                if index == 4 { low = 0; high = 100 }
+                else if high == low { let pad = RideJava.max(1, abs(high) * 0.05); low -= pad; high += pad }
+                else { let pad = (high - low) * 0.06; low -= pad; high += pad }
+                chosen = low.isFinite && high.isFinite && high > low ? ChartScale.Range(low, high)
+                    : ChartScale.range(metric: key, unit: unit, absolute: false, low: rawLow, high: rawHigh)
+            }
+            scale = chosen; min = chosen.min; max = chosen.max
+        }
+
+        public var available: Bool { hasData }
+        /// A value lies above the scale's top, so it draws at the top edge.
+        public var clipsAbove: Bool { hasData && observedHigh > scale.max }
+
+        public func connects(_ left: Value?, _ right: Value?) -> Bool {
+            guard let left, let right, let l = left.value, let r = right.value, l.isFinite, r.isFinite else { return false }
+            return left.segment == right.segment && right.time > left.time && right.time - left.time <= Swift.max(10000, typicalIntervalMs * 3)
+        }
+
+        /// A real plotted sample, never interpolation or a value carried across a gap.
+        public func sampleAt(_ time: Double) -> Value? {
+            if !time.isFinite || values.isEmpty { return nil }
+            if !ordered {
+                for value in values where Double(value.time) == time { return value }
+                for i in values.indices.dropFirst() {
+                    let left = values[i - 1], right = values[i]
+                    if Double(left.time) < time && time < Double(right.time) && connects(left, right) {
+                        return time - Double(left.time) <= Double(right.time) - time ? left : right
+                    }
+                }
+                return nil
+            }
+            let next = bound(time, after: false)
+            if next < values.count && Double(values[next].time) == time { return values[next] }
+            if next == 0 || next == values.count { return nil }
+            let left = values[next - 1], right = values[next]
+            return connects(left, right) ? (time - Double(left.time) <= Double(right.time) - time ? left : right) : nil
+        }
+
+        /// Half-open point range including one neighbour on either side.
+        public func visibleRange(_ from: Double, _ to: Double) -> (Int, Int) {
+            if !ordered { return (0, values.count) }
+            let first = bound(from, after: false), end = bound(to, after: true)
+            return (Swift.max(0, first - 1), Swift.min(values.count, end + 1))
+        }
+
+        /// Pixel buckets keep first/last/min/max and every discontinuity; -(index + 1) starts a new path.
+        public func drawIndices(_ from: Double, _ to: Double, columns requested: Int) -> [Int] {
+            let columns = Swift.max(1, Swift.min(4096, requested))
+            var output: [Int] = []
+            let visible = visibleRange(from, to)
+            var first = -1, last = -1, low = -1, high = -1, bucket = -1
+            var start = true
+            var previous: Value?
+            var i = visible.0
+            while i < visible.1 {
+                let value = values[i]
+                let valid = value.value.map { $0.isFinite } ?? false
+                let nextBucket = RideJava.intCast(((Double(value.time) - from) / RideJava.max(1, to - from) * Double(columns)).rounded(.down))
+                let gap = previous == nil || !connects(previous, value)
+                if first >= 0 && (gap || nextBucket != bucket || !valid) {
+                    Self.emitBucket(&output, first, last, low, high, start); first = -1; start = gap || !valid
+                } else if gap || !valid { start = true }
+                if valid {
+                    if first < 0 { first = i; last = i; low = i; high = i; bucket = nextBucket }
+                    else {
+                        last = i
+                        if value.value! < values[low].value! { low = i }
+                        if value.value! > values[high].value! { high = i }
+                    }
+                }
+                previous = value
+                i += 1
+            }
+            if first >= 0 { Self.emitBucket(&output, first, last, low, high, start) }
+            return output
+        }
+        private static func emitBucket(_ out: inout [Int], _ first: Int, _ last: Int, _ low: Int, _ high: Int, _ startIn: Bool) {
+            var start = startIn, previous = -1
+            for i in [first, low, high, last].sorted() where i != previous {
+                out.append(start ? -i - 1 : i); start = false; previous = i
+            }
+        }
+        private func bound(_ time: Double, after: Bool) -> Int {
+            var low = 0, high = values.count
+            while low < high {
+                let middle = (low + high) >> 1, value = Double(values[middle].time)
+                if value < time || (after && value == time) { low = middle + 1 } else { high = middle }
+            }
+            return low
+        }
+    }
+
+    public static func defaults() -> [String] { ["power_w", "speed_kmh"] }
+
+    /// W / (km/h) = Wh/km; nil near a stop (under 3 km/h) or for a missing reading.
+    public static func energyPerDistance(powerW: Double?, speedKmh: Double?, miles: Bool) -> Double? {
+        guard let powerW, let speedKmh, powerW.isFinite, speedKmh.isFinite, speedKmh >= 3 else { return nil }
+        return powerW / speedKmh * (miles ? RideStore.kmPerMile : 1)
+    }
+
+    /// Confirmed sub-3 km/h stretches, in chart time.
+    public static func lowSpeedSpans(_ speed: Series?) -> [Double] {
+        guard let speed, speed.key == "speed_kmh" else { return [] }
+        let threshold = speed.unit == "mph" ? 3 / RideStore.kmPerMile : 3
+        var spans: [Double] = [], previous: Value?, extend = false
+        for value in speed.values {
+            var below = false
+            if speed.connects(previous, value), let p = previous!.value, let v = value.value {
+                below = p >= 0 && v >= 0 && p < threshold && v < threshold
+            }
+            if below {
+                if extend { spans[spans.count - 1] = Double(value.time) }
+                else { spans.append(Double(previous!.time)); spans.append(Double(value.time)) }
+            }
+            extend = below; previous = value
+        }
+        return spans
+    }
+
+    /// The scooter's series of build() (power, wheel speed, voltage, battery, energy per distance), in KEYS order, with
+    /// the phone's three (GPS speed, elevation, GPS acceleration) present and empty: no phone track yet.
+    public static func build(_ scooter: [RideStore.Point], miles: Bool) -> [Series] {
+        (0..<keys.count).map { index in
+            var values: [Value] = []
+            if index != 2 && index != 5 && index != 6 {
+                for p in scooter {
+                    var v: Double? = index == 0 ? p.powerW : index == 1 ? p.speedKmh : index == 3 ? p.voltageV : index == 4 ? p.batteryPercent
+                        : energyPerDistance(powerW: p.powerW, speedKmh: p.speedKmh, miles: miles)
+                    if index == 1, miles, let speed = v { v = speed / RideStore.kmPerMile }
+                    values.append(Value(time: p.elapsedMs, value: v, segment: p.segment))
+                }
+            }
+            let unit = index == 0 ? "W" : index == 1 || index == 2 ? (miles ? "mph" : "km/h") : index == 3 ? "V" : index == 4 ? "%"
+                : index == 5 ? (miles ? "ft" : "m") : index == 6 ? "m/s²" : miles ? "Wh/mi" : "Wh/km"
+            return Series(index: index, unit: unit, values: values)
+        }
+    }
+
+    /// The distance line from the scooter's odometer (RideChartData.distance with no phone track): km or mi since the
+    /// ride's first odometer reading. Nil where the GPS track would draw it instead (the odometer never moved or went
+    /// backwards); that needs PhoneRideStore.
+    public static func odometerDistance(_ scooter: [RideStore.Point], miles: Bool, ride: RideStore.Summary?) -> Series? {
+        let perKm = miles ? 1 / RideStore.kmPerMile : 1
+        let unit = miles ? "mi" : "km"
+        var values: [Value] = []
+        var first = ride?.startOdometerKm, previous: Double?, readings = 0
+        var backwards = ride?.odometerReset ?? false
+        for p in scooter {
+            guard let odometer = p.odometerKm, odometer.isFinite else { continue }
+            if first == nil { first = odometer }
+            if let previous, odometer + 0.000001 < previous { backwards = true }
+            if previous == nil || abs(odometer - previous!) > 0.000001 { readings += 1 }
+            previous = odometer
+            values.append(Value(time: p.elapsedMs, value: RideJava.max(0, odometer - first!) * perKm, segment: p.segment))
+        }
+        let summed = ride != nil && ride!.startOdometerKm != nil && ride!.endOdometerKm != nil
+        let gps = summed ? ride!.odometerReset || ride!.endOdometerKm! <= ride!.startOdometerKm! + 0.000001 || values.isEmpty : readings < 2 || backwards
+        if gps { return nil }
+        var high = 0.0
+        for v in values { high = RideJava.max(high, v.value!) }
+        return Series(key: distanceKey, unit: unit, color: distanceColor, index: distanceIndex, values: values,
+                      scale: ChartScale.range(metric: distanceKey, unit: unit, absolute: true, low: 0, high: high))
+    }
+
+    /// A finished ride's chart preview (RideStore.trend): at most maxPoints of the kept points, evenly spaced, the last
+    /// reading included.
+    public static func trendPoints(_ a: RideStore.Accumulator, maxPoints: Int = RideStore.maxTrendPoints) -> [RideStore.Point] {
+        if maxPoints <= 0 { return [] }
+        var source = a.points
+        if let last = a.lastPoint, source.last != last || source.isEmpty { source.append(last) }
+        let count = Swift.min(Swift.min(maxPoints, RideStore.maxTrendPoints), source.count)
+        return (0..<count).map { i in
+            let index = count <= 1 ? source.count - 1 : Int(Int64(i) * Int64(source.count - 1) / Int64(count - 1))
+            return source[index]
+        }
+    }
+}

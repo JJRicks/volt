@@ -38,6 +38,7 @@ changes.
 | `Models.swift` | `AdvertisedIdentity`, `DeviceDescriptor` (identity fields), `ModelRegistry.resolve` |
 | `ReadPolicy.swift` | `ReadPolicy` |
 | `Session.swift` | `BleController`'s owner check, read bundle and status poll |
+| `Rides/` (range and rides) | `PowerSign`, `LiveRangeEstimator`, `RangeReadout`, `LearnedRangeEstimate`, `RangeSource`, `RangeFollowPolicy`, `RangeFigure` (numbers), `RideText`, `RideStore`'s summary maths and keep rule (from journal rows; not the file), `RideAutoStopPolicy`, `RideChargeRule`, `RideAutoEnds`, `RideTotals`, `RideTotalsLadder`, `RideAverages`, `ChartScale`, `RideChartData` (the scooter's series) |
 
 ### Not ported yet
 
@@ -76,8 +77,9 @@ to `Parity/*.json`. Numbers are stored as the hex of their IEEE 754 bits, so the
 | `frames-v1.json` | Outbound frames (reads, lock, owner check), frames Java refuses, owner-check challenge replies (AES and XOR, all five keys), inbound parsing, the stream decoder chunk by chunk |
 | `readings-v1.json` | The readings catalogue, the readings that change after every reply in 13 scenarios (477 replies, 360 of them seeded random), driving-mode names, number formatting |
 | `models-v1.json` | The advertised model ID, and the model layer for serial and model ID combinations |
+| `rides-v1.json` | `tests/ParityExportRides.java`: PowerSign sequences; the live range over LiveRangeScenarios' rides and hand-made edges (compared within 1e-9 relative: it uses `exp`); the learned range over LearnedRangeEstimateTest's fixtures; 59 rides' summaries, evidence and shown text from their journal rows; 60 short rides through the keep rule; six rides' chart series (preview and full); the automatic ends; the riding totals across midnight, week, month and DST edges; the ladder and the averages |
 
-`tests/run.sh` checks that the files still match the Java and fails if they don't. After a deliberate change to the
+`tests/run.sh` checks that the files still match the Java and fails if they don't. One exception, `rides-v1.json` alone (`ParityExport.TOLERANT`): there the check lets a finite number differ from the committed one by up to 1e-9 relative, because its live-range and chart-scale values go through `exp`, `log10` and `pow`, which the JDK computes with each platform's own math library (the CI's Linux and a Mac differ in the last bits). This applies to every number in that file, not only those. A NaN or an infinity must keep its exact bits, and all other text in the file must match byte for byte. On the Swift side, only the live range and chart scales are compared with that tolerance; every other value is compared exactly. After a deliberate change to the
 Java behind them, run `bash tests/parity-export.sh`, port the change to VoltKit, and commit both together.
 
 ## volt-probe
