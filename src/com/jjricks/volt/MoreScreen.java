@@ -1343,9 +1343,10 @@ public final class MoreScreen implements AppScreen {
     private View updatesIndexRow;
     /** Recording settings' Map settings row, or null on a page without it. */
     private View mapRow;
-    /** Whether a search anchor names a row of the Map settings dialog (its Dark map row, its Map on Home's last ride switch). */
+    /** Whether a search anchor names a row of the Map settings dialog (its Dark map row, its Map on Home's last ride switch, its Map storage rows). */
     private static boolean heldByMap(String id) {
-        return HubSearchTables.SETTING_MAP_STYLE.equals(id) || HubSearchTables.SETTING_JUST_BACK_MAP.equals(id);
+        return HubSearchTables.SETTING_MAP_STYLE.equals(id) || HubSearchTables.SETTING_JUST_BACK_MAP.equals(id)
+                || HubSearchTables.SETTING_MAP_STORAGE.equals(id);
     }
     /** Whether a search anchor names a control the Updates sheet holds (its switch, its manual check). */
     private static boolean heldByUpdates(String id) {
@@ -1632,6 +1633,7 @@ public final class MoreScreen implements AppScreen {
         // Map settings' rows, named by the files that show them.
         if (HubSearchTables.SETTING_MAP_STYLE.equals(tag)) return MapStyleControls.name();
         if (HubSearchTables.SETTING_JUST_BACK_MAP.equals(tag)) return MapPreferences.justBackName();
+        if (HubSearchTables.SETTING_MAP_STORAGE.equals(tag)) return MapStorageControl.name();
         return null;
     }
     /** Keep screen awake's title, shown on its switch and named by search (searchRowTitles). */
