@@ -168,6 +168,8 @@ sources+=("$TEST_DIR/ParityExportControlsUi.java")
 sources+=("$TEST_DIR/ParityExportUnits.java")
 # The iPhone text catalog's cases (T in every language against ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings.json): ios/Parity/text-v1.json.
 sources+=("$TEST_DIR/ParityExportText.java")
+# The iPhone settings store's registry (BackupRegistry's rules and the read sites' defaults): ios/Parity/prefs-v1.json.
+sources+=("$TEST_DIR/ParityExportPrefs.java")
 # Charge recording's cases (ChargeSessionStore's journals, reading, learning and the folder): ios/Parity/charge-recorder-v1.json.
 sources+=("$TEST_DIR/ParityExportChargeRecorder.java")
 # Model compatibility suites (separate block to limit merge conflicts with sibling branches).

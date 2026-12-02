@@ -26,6 +26,7 @@ ios/VoltKit/Sources/VoltKit/Controls/WireCommands.swift	4	precondition messages
 ios/VoltKit/Sources/VoltKit/Crypto.swift	4	error messages
 ios/VoltKit/Sources/VoltKit/Frame.swift	15	protocol error messages
 ios/VoltKit/Sources/VoltKit/Outbound.swift	4	log descriptions (key hidden)
+ios/VoltKit/Sources/VoltKit/Prefs/PrefsRegistry.swift	303	registry notes on each backed-up key (where Android reads it, why it is kept): documentation data, never shown
 ios/VoltKit/Sources/VoltKit/Rides/LearnedRangeEstimate.swift	15	range estimate reasons: English in Java too (LearnedRangeEstimate); move with Android
 ios/VoltKit/Sources/VoltKit/Rides/RideChargeRule.swift	1	stored state encoding
 ios/VoltKit/Sources/VoltKit/Rides/RideStore.swift	7	ride summary notes: English in Java too (RideStore); move with Android
