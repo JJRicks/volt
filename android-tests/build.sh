@@ -116,6 +116,7 @@ javac --release 8 -encoding UTF-8 \
     "$SCRIPT_DIR/RevealMotionValidation.java" \
     "$SCRIPT_DIR/ChargeBarValidation.java" \
     "$SCRIPT_DIR/EstimateTipValidation.java" \
+    "$SCRIPT_DIR/KeepOnChargingValidation.java" \
     "$SCRIPT_DIR/ChargePictureValidation.java" \
     "$SCRIPT_DIR/JustBackBasemapValidation.java" \
     "$SCRIPT_DIR/RecordingMomentValidation.java" \

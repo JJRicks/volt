@@ -743,6 +743,8 @@ public final class BleController {
     private void close(State next){
         // Every end of a link (failed, suspend, disconnect, a new connect): the report's drive modes and power sign describe the connection only.
         telemetry.tally.clear();
+        // Keep-on's own write cut by this close is no answer from the scooter: told before its completion (KeepOnCharging.dropped).
+        if(keepOnCut!=null&&mutation!=null&&mutation.request!=null&&mutation.request.origin==MutationGate.Origin.AUTOMATIC_KEEP_ON)keepOnCut.run();
         if(discovering){discovery.onDisconnect(awake());finishDiscovery();event("Compatibility check interrupted");}
         // Disconnect, Bluetooth off, background pause or service end: the test stays outstanding and is never resumed automatically.
         if(test!=null&&!test.terminal()){test.onDisconnect(now());event("Guided test interrupted");}testParked=false;
@@ -1064,6 +1066,20 @@ public final class BleController {
         set("timed_charging",enabled?1:0,MutationGate.Origin.USER,true,completion);
     }
     /**
+     * Keep the scooter on while charging (KeepOnCharging): the lock duration only, under its own origin (MutationGate
+     * admits nothing else for it), through the rider's own command path; completion is true only once the scooter confirms.
+     */
+    public void setKeepOn(int value,Consumer<Boolean> completion){
+        set(KeepOnCharging.FEATURE,value,MutationGate.Origin.AUTOMATIC_KEEP_ON,false,completion);
+    }
+    /** Run when a link closes (Volt's own close or a loss) under a keep-on write, before that write's completion. */
+    private Runnable keepOnCut;
+    public void onKeepOnCut(Runnable listener){keepOnCut=listener;}
+    /** Told the key of every rider's change admitted here (origin USER), sent or already set: KeepOnCharging lets the rider win. */
+    private java.util.function.Consumer<String> userChange;
+    public void onUserChange(java.util.function.Consumer<String> listener){userChange=listener;}
+    private void userChanged(MutationGate.Origin origin,String key){if(origin==MutationGate.Origin.USER&&userChange!=null)userChange.accept(key);}
+    /**
      * Holds the change set() just accepted to a condition until its frame actually goes out. Accepted while stopped, riding
      * mode's unlock must not go out once moving, but a read still in flight can leave it queued: the check at the radio
      * boundary lets a USER unlock through while moving, on purpose for Home's recovery. A change that went out, or any other
@@ -1078,6 +1094,7 @@ public final class BleController {
         if(simulating()){
             if(simulation==null||!ready()){notice(M.bleConnectSimulatedFirst());return completed(completion,false);}
             CapabilityResolver.Decision d=check(request);if(!d.available()){logCommand(request,CommandLog.Outcome.REFUSED,-1,d.reason,null,-1);notice(d.reasonMessage());return completed(completion,false);}
+            userChanged(origin,key);
             if(SimulatedConfirmation.delayMs()!=0)return slowSimulated(request,d.variant,value,completion);
             try{Integer before=featureValue(key);simulation.set(key,value,d.variant);if(origin==MutationGate.Origin.EXPERIMENTAL&&before!=null)experimentBaselines.putIfAbsent(key,before);updateSimulation();
                 logCommand(request,CommandLog.Outcome.READBACK_SAME,-1,null,featureValue(key),0);quiet();return completed(completion,true);}
@@ -1087,6 +1104,7 @@ public final class BleController {
         // Proximity: a stale PIN state is refreshed first (below), as before; every other refusal stops here.
         boolean pinWait=proximity&&value==1&&(d.reason==CapabilityResolver.Reason.NEEDS_PIN||d.reason==CapabilityResolver.Reason.NEEDS_BOND);
         if(!d.available()&&!pinWait){refused(request,d);return completed(completion,false);}
+        userChanged(origin,key);
         Integer current=featureValue(key);if(!force&&current!=null&&current==value){notice(M.bleAlreadySet(f.label()));return completed(completion,true);}
         try{
             byte[] bytes;

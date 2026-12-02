@@ -176,6 +176,7 @@ public final class HubText {
     public static Msg estimateTip(ChargeEstimateTip.Tip tip) {
         switch (tip) {
             case OTHER_CHARGER: return M.hubEstimateTipCharger();
+            case KEEP_ON: return M.hubEstimateTipKeepOn();
             case NO_RECORDINGS: default: return M.hubEstimateTipRecord();
         }
     }
@@ -183,6 +184,7 @@ public final class HubText {
     public static Msg estimateTipShort(ChargeEstimateTip.Tip tip) {
         switch (tip) {
             case OTHER_CHARGER: return M.hubEstimateTipChargerShort();
+            case KEEP_ON: return M.hubEstimateTipKeepOnShort();
             case NO_RECORDINGS: default: return M.hubEstimateTipRecordShort();
         }
     }
@@ -198,6 +200,10 @@ public final class HubText {
     }
     /** Its Save button when the recording it offered has ended or was labelled since (#577 F03): nothing was changed. */
     public static Msg chargerTipNotSaved() { return M.hubChargerTipNotSaved(); }
+    /** Keep the scooter on's suggestion sheet: its title, its text (the scooter's lock duration now, "6 h"), its main button. */
+    public static Msg keepOnTipTitle() { return M.hubKeepOnTipTitle(); }
+    public static Msg keepOnTipText(CharSequence hours) { return M.hubKeepOnTipText(hours); }
+    public static Msg keepOnTipTurnOn() { return M.hubKeepOnTipTurnOn(); }
     /** The sheet's quiet button that hides the tip for good. */
     public static Msg estimateTipHide() { return M.hubEstimateTipHide(); }
     /**
@@ -712,6 +718,7 @@ public final class HubText {
             case HubSearchTables.ROW_CHARGE_ALERT: return M.mainAlertCharge();
             case HubSearchTables.ROW_LOW_ALERT: return M.mainAlertLow();
             case HubSearchTables.ROW_CHARGE_LIVE: return M.chargeLiveRow();
+            case HubSearchTables.ROW_KEEP_ON: return M.chargingKeepOnRow();
             case HubSearchTables.ROW_SECURITY_LINK: return M.mainRowSecurity();
             case HubSearchTables.ROW_SCOOTER_NAME: return M.mainRenameTitle();
             case HubSearchTables.ROW_MAINTENANCE: return M.maintenanceRow();
