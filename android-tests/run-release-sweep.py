@@ -487,7 +487,7 @@ STEPS += [inst('riding-chip-choices', T + 'RidingChipChoicesValidation')]
 # Riding chips holding a value past their widest (12,345.6 V held): Focus's rows at every width, each chip shown whole (a
 # widened chip wider than its row narrowed, not cut), and Trace's column, where a follower's growing value never narrows
 # the widened pill (the councils on #500).
-STEPS += [inst(f'riding-chip-fit-{part}', T + 'RidingChipRowValidation', '-e', 'part', part, size='344x882') for part in ('focus', 'trace')]
+STEPS += [inst(f'riding-chip-fit-{part}', T + 'RidingChipRowValidation', '-e', 'chips', part, size='344x882') for part in ('focus', 'trace')]
 # GPS accuracy: the riding reading in every state (no location permission at first; fixes from a GPS test provider) in
 # English and every shipped language, at 344 dp (the narrowest chip row, where a state's words must fit its 130dp@17sp
 # budget) and in the wide window (725x604, the chip and tile looks only); and the ride graph's line in English, German and

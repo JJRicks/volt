@@ -28,22 +28,22 @@ import java.util.function.BooleanSupplier;
  * past its widest sample, so it widens once.
  *
  * <ul>
- *   <li>-e part focus: Focus's rows (voltage, then the clock) measured at every width from roomy to tiny. Every chip shown
+ *   <li>-e chips focus: Focus's rows (voltage, then the clock) measured at every width from roomy to tiny. Every chip shown
  *       draws its value and name whole inside its pill: a widened chip wider than its row takes a tighter rung (or its
  *       compact form) instead of being clamped to the row and cut at its edge (RidingChipRows.narrowed). The sweep must
  *       reach such a width.</li>
- *   <li>-e part trace: Trace's column (voltage, then the odometer) at every width from roomy to narrow. Where the odometer
+ *   <li>-e chips trace: Trace's column (voltage, then the odometer) at every width from roomy to narrow. Where the odometer
  *       follows its value (its widest is too wide for the column), its value grows from 9.9 to 99,999.9 at the same
  *       width: the widened voltage pill never gets narrower when that moves the column to a tighter rung
  *       (RidingChipFit.Hold). The sweep must reach such a width.</li>
  * </ul>
  *
  * Simulator only, on a disposable app; takes a screenshot of each riding mode at the window's size. Run by
- * RidingChipRowValidation with -e part focus or trace (the test APK's manifest is at the most instrumentations a
+ * RidingChipRowValidation with -e chips focus or trace (the test APK's manifest is at the most instrumentations a
  * manifest may list).
  */
 final class RidingChipFitCheck {
-    private final ValidationInstrumentation run;
+    private final ValidationPart run;
     private String immersiveBefore;
     private MainActivity activity;
     private String profileId, part;
@@ -54,14 +54,14 @@ final class RidingChipFitCheck {
     private static final String FOCUS = "{\"v\":1,\"frame\":\"focus\",\"frames\":{\"focus\":{\"spots\":{\"chip_1\":\"voltage\",\"chip_2\":\"clock\"}}}}";
     private static final String TRACE = "{\"v\":1,\"frame\":\"trace\",\"frames\":{\"trace\":{\"spots\":{\"chip_1\":\"voltage\",\"chip_2\":\"odometer\"}}}}";
 
-    RidingChipFitCheck(ValidationInstrumentation run, String part) { this.run = run; this.part = part; }
+    RidingChipFitCheck(ValidationPart run, String part) { this.run = run; this.part = part; }
 
-    /** Runs -e part focus or trace into result (result, error, assertions, notes); the caller finishes. */
+    /** Runs -e chips focus or trace into result (result, error, assertions, notes); the caller finishes. */
     void run(Bundle result) {
         try {
             String hw = Build.HARDWARE.toLowerCase(Locale.ROOT);
             require(hw.contains("ranchu") || hw.contains("goldfish"), "emulator only");
-            require("focus".equals(part) || "trace".equals(part), "Unknown -e part " + part + " (focus or trace)");
+            require("focus".equals(part) || "trace".equals(part), "Unknown -e chips " + part + " (focus or trace)");
             // A disposable app only: this run seeds a profile and settings it doesn't put back.
             for (String store : new String[]{"app_settings", "profiles", "scooter"})
                 require(run.getTargetContext().getSharedPreferences(store, Context.MODE_PRIVATE).getAll().isEmpty(), "Refusing existing " + store + " preferences; clear the disposable app first");
@@ -217,7 +217,7 @@ final class RidingChipFitCheck {
         require(bitmap != null, "screenshot");
         File image = new File(evidence, name + ".png");
         try (FileOutputStream out = new FileOutputStream(image)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); }
-        TextCensus.write(run, image);
+        TextCensus.write(run.runner(), image);
     }
 
     private String shell(String command) throws Exception {

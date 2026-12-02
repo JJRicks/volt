@@ -26,16 +26,19 @@ import com.jjricks.volt.ScooterSimulation;
  * Riding mode's real chip row with its first chip unavailable (a drive mode the scooter hasn't given). The row is measured at
  * every width from roomy to tiny, so it lands on each compact rung's exact boundary whatever the fonts: every chip it keeps
  * has to fit whole, gaps included, and the first one shown has to start at the row's edge. Simulator only; takes no screenshots.
- * -e part focus or trace runs RidingChipFitCheck instead (a chip holding a value past its widest, 2.0.7).
+ * -e chips focus or trace runs RidingChipFitCheck instead (a chip holding a value past its widest, 2.0.7).
  */
 public final class RidingChipRowValidation extends ValidationPart {
     private MainActivity activity;
     private String profileId;
 
-    /** -e part row (default): the sweep below; focus or trace: a value kept past its widest (RidingChipFitCheck). */
+    /**
+     * -e chips focus or trace: a value kept past its widest (RidingChipFitCheck); without it, the sweep below. Not -e part,
+     * which PartsValidation takes for this class's name.
+     */
     private String part = "row";
 
-    @Override public void onCreate(Bundle args) { if (args != null) part = args.getString("part", "row"); start(); }
+    @Override public void onCreate(Bundle args) { if (args != null) part = args.getString("chips", "row"); start(); }
 
     @Override public void onStart() {
         Bundle result = new Bundle();
