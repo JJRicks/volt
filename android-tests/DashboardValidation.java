@@ -2094,9 +2094,17 @@ public final class DashboardValidation extends ValidationInstrumentation {
                 assertBatteryMode(batteryTile, true, "Fresh active charging state");
                 preview.remove("charge_limit_percent");
                 invoke(chargeTile, "refreshCharging", new Class<?>[] {Map.class}, preview);
-                require("Time to 100% if uncapped".equals(spoken((TextView)field(chargeTile, "chargingEtaLabel")))
-                        && "≈ 3h 38m".contentEquals(((TextView)field(chargeTile, "chargingEta")).getText()),
-                        "Unknown cutoff did not keep the hypothetical full estimate separate");
+                // To 100% from 50% at 2 A, 7.25 Ah is 3h 38m in a straight line. Since finish-v13 (#660), a model
+                // without its own finish model adds the slow finish of the last 10%, so the time is longer than that
+                // (and never the 80% cutoff's 2h 11m above).
+                String uncappedLabel = spoken((TextView)field(chargeTile, "chargingEtaLabel"));
+                String uncappedEta = String.valueOf(((TextView)field(chargeTile, "chargingEta")).getText());
+                java.util.regex.Matcher eta = java.util.regex.Pattern.compile("^≈ (\\d+)h(?: (\\d+)m)?$").matcher(uncappedEta);
+                int uncappedMinutes = eta.matches()
+                        ? Integer.parseInt(eta.group(1)) * 60 + (eta.group(2) == null ? 0 : Integer.parseInt(eta.group(2))) : -1;
+                require("Time to 100% if uncapped".equals(uncappedLabel) && uncappedMinutes >= 218 && uncappedMinutes <= 600,
+                        "Unknown cutoff did not keep the hypothetical full estimate separate (label '" + uncappedLabel
+                                + "', time '" + uncappedEta + "')");
                 require(String.valueOf(((TextView)field(chargeTile, "chargingEta")).getContentDescription()).contains("cutoff unknown"),
                         "Unknown charge cutoff was not explained");
                 TelemetryHistory.Reading current = preview.get("current_a");
