@@ -52,6 +52,10 @@ public final class ChargeCapture {
         if recorder.isActive { return false }
         refused = Self.blocked(simulating: simulating, riding: riding, linkedToActive: linkedToActive, frame: frame)
         if refused != nil { return false }
+        // Android samples the frame read at the start's own instant, so the first sample is never refused there. A frame
+        // stamped before the start (or past the longest session) would make the recorder stop itself with LIMIT, and a
+        // stop makes room by pruning: refuse it before anything is written, so a start that records nothing costs nothing.
+        if frame.mono < mono || frame.mono &- mono > Store.MAX_SESSION_MS { refused = .waitReadings; return false }
         do {
             if let label = automatic {
                 try recorder.startAutomatic(profile: profile, charger: label.charger, source: label.source, setting: label.setting,

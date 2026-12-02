@@ -119,17 +119,24 @@ public final class ChargeLibrary {
             if Self.leftover(name) { try? manager.removeItem(at: url(name)); continue }
             if !Self.journal(name) { continue }
             if name.hasSuffix(".csv") { saved += 1; continue }
-            let file = url(name)
-            if !Self.ended(file) { try Self.append(file, "end,INTERRUPTED\n") }
-            let recoveredName = String(name.dropLast(".active".count)) + ".csv"
-            let recovered = url(recoveredName)
-            do { try manager.moveItem(at: file, to: recovered) } catch { throw ChargeLibraryError.recording("Could not finalize interrupted charge") }
-            if Store.labelSource(recoveredName) != nil, let session = Self.read(recovered), !keeps(session) {
-                try? manager.removeItem(at: recovered); continue
-            }
-            justSaved.insert(recoveredName); saved += 1
+            if try recover(name) { saved += 1 }
         }
         if saved > maxRecordings { _ = try pruneTo(maxRecordings, Int64.max) }
+    }
+
+    /// A journal a process death left running (`<id>.active`): ended INTERRUPTED unless it has its end line, saved as
+    /// `.csv`, and deleted when it is an automatic one the rules would not keep. Returns whether it was kept.
+    private func recover(_ name: String) throws -> Bool {
+        let manager = FileManager.default, file = url(name)
+        if !Self.ended(file) { try Self.append(file, "end,INTERRUPTED\n") }
+        let recoveredName = String(name.dropLast(".active".count)) + ".csv"
+        let recovered = url(recoveredName)
+        do { try manager.moveItem(at: file, to: recovered) } catch { throw ChargeLibraryError.recording("Could not finalize interrupted charge") }
+        if Store.labelSource(recoveredName) != nil, let session = Self.read(recovered), !keeps(session) {
+            try? manager.removeItem(at: recovered); return false
+        }
+        justSaved.insert(recoveredName)
+        return true
     }
 
     private func keeps(_ session: Store.Session) -> Bool {
@@ -558,6 +565,8 @@ public final class ChargeLibrary {
         case unreadable
         /// Over the recording limit: only the newest that fit are added.
         case full
+        /// Storage refused the write (nothing of it is left behind); the caller may try again.
+        case failed
     }
 
     /// Restores a backup's plain journals (already moved to their destination scooter, reassignJournal), add-only, as
@@ -581,7 +590,7 @@ public final class ChargeLibrary {
             clocks.insert("\(journal.profile)|\(journal.startedWall)|\(journal.startedMono)")
         }
         var outcomes: [(id: String, outcome: RestoreOutcome)] = []
-        var candidates: [(index: Int, id: String, plain: Data, wall: Int64)] = []
+        var candidates: [(index: Int, id: String, plain: Data, wall: Int64, finished: Bool)] = []
         for item in incoming {
             let id = item.id.lowercased()
             guard ChargeJava.validId(id), !ChargeGzip.compressed(item.plain), let journal = Self.inspectJournal(item.plain) else {
@@ -608,7 +617,7 @@ public final class ChargeLibrary {
             if clocks.contains(clock) { outcomes.append((item.id, .conflict)); continue }
             clocks.insert(clock)
             outcomes.append((item.id, .added))
-            candidates.append((outcomes.count - 1, id, item.plain, journal.startedWall))
+            candidates.append((outcomes.count - 1, id, item.plain, journal.startedWall, journal.finished))
         }
         let room = Swift.max(0, maxRecordings - kept)
         if candidates.count > room {
@@ -618,14 +627,25 @@ public final class ChargeLibrary {
             candidates = candidates.filter { fit.contains($0.index) }
         }
         for candidate in candidates {
-            let file = url(candidate.id + ".csv")
-            // Never over an existing file, even one that appeared meanwhile: write to a temporary, then link it into place.
+            // A backup carries a running journal (no end line) as Android keeps it: `.active`, which this library's own
+            // recovery then ends INTERRUPTED and judges by the keep rule, as Android's does at its next start.
+            let name = candidate.id + (candidate.finished ? ".csv" : ".active")
+            // Never over an existing file, even one that appeared meanwhile: write to a temporary, then move it into place.
             let temporary = url(candidate.id + ".csv.repair")
             try? FileManager.default.removeItem(at: temporary)
-            guard FileManager.default.createFile(atPath: temporary.path, contents: candidate.plain) else { throw ChargeLibraryError.recording("Could not restore charge") }
+            guard FileManager.default.createFile(atPath: temporary.path, contents: candidate.plain) else {
+                outcomes[candidate.index].outcome = .failed; continue
+            }
             if candidate.wall > 0 { Self.setModified(temporary, candidate.wall) }
-            do { try FileManager.default.moveItem(at: temporary, to: file) }
-            catch { try? FileManager.default.removeItem(at: temporary); outcomes[candidate.index].outcome = .conflict }
+            do { try FileManager.default.moveItem(at: temporary, to: url(name)) }
+            catch {
+                try? FileManager.default.removeItem(at: temporary)
+                outcomes[candidate.index].outcome = Self.exists(url(name)) ? .conflict : .failed
+                continue
+            }
+            if !candidate.finished && name != activeName {
+                do { _ = try recover(name) } catch { outcomes[candidate.index].outcome = .failed }
+            }
         }
         return outcomes
     }

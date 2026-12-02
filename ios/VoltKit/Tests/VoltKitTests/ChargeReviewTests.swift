@@ -120,6 +120,47 @@ final class ChargeReviewTests: XCTestCase {
         XCTAssertEqual(names(dir), [])
     }
 
+    func testAnEarlyFirstFrameAtTheLimitCostsNoRecording() throws {
+        let dir = folder(); defer { try? FileManager.default.removeItem(at: dir) }
+        let library = try ChargeLibrary(directory: dir, maxRecordings: 2)
+        for i in 1...2 {
+            let file = dir.appendingPathComponent(String(format: "%08x-0000-4000-8000-000000000000.csv", i))
+            try journal("p1", wall: Self.WALL + Int64(i), mono: Self.MONO + Int64(i)).write(to: file)
+            ChargeLibrary.setModified(file, Self.WALL + Int64(i))
+        }
+        let before = try names(dir).map { ($0, try Data(contentsOf: dir.appendingPathComponent($0))) }
+        let c = ChargeCapture(recorder: ChargeRecorder(library: library))
+        XCTAssertFalse(try c.start(profile: "p1", serial: "S1", charger: .stock, frame: frame(-10), wall: Self.WALL, mono: Self.MONO, disconnectSequence: 0,
+                                   estimate: nil, simulating: false, riding: false, linkedToActive: true), "a frame 10 ms before the start")
+        XCTAssertEqual(c.refused, .waitReadings)
+        XCTAssertFalse(c.recorder.isActive)
+        let after = try names(dir).map { ($0, try Data(contentsOf: dir.appendingPathComponent($0))) }
+        XCTAssertEqual(after.map { $0.0 }, before.map { $0.0 }, "nothing pruned, nothing written")
+        XCTAssertEqual(after.map { $0.1 }, before.map { $0.1 })
+        XCTAssertEqual(try library.history("p1").count, 2)
+    }
+
+    func testRestoreReportsAStorageFailureAsFailed() throws {
+        let dir = folder()
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path); try? FileManager.default.removeItem(at: dir) }
+        let library = try ChargeLibrary(directory: dir)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path)
+        XCTAssertEqual(try library.restore([(id: id, plain: journal("p1"))]).map { $0.outcome }, [.failed])
+        XCTAssertEqual(names(dir), [])
+    }
+
+    func testAnUnfinishedBackedUpJournalIsRecoveredAsInterrupted() throws {
+        let dir = folder(); defer { try? FileManager.default.removeItem(at: dir) }
+        let library = try ChargeLibrary(directory: dir, rules: ChargeAutoRecordPolicy.keep)
+        let open = Data("charge-v2,p1,STOCK,\(Self.WALL),\(Self.MONO)\ns,\(Self.WALL),\(Self.MONO),50.0,50.0,-2.0,-100.0,,0,v1,,,,,,0\n".utf8)
+        let automatic = "0000abce-0000-c000-8000-000000000000" // a guess, too short to keep
+        let result = try library.restore([(id: id, plain: open), (id: automatic, plain: Data("charge-v2,p1,STOCK,\(Self.WALL + 9),\(Self.MONO)\n".utf8))])
+        XCTAssertEqual(result.map { $0.outcome }, [.added, .added])
+        XCTAssertEqual(names(dir), [id + ".csv"], "ended and saved; the short automatic one not kept")
+        let saved = try XCTUnwrap(library.recording("p1", id: id))
+        XCTAssertEqual(saved.stop, .interrupted)
+    }
+
     // MARK: F02: a stop that fails still reports
 
     private func running(_ dir: URL) throws -> ChargeCapture {
