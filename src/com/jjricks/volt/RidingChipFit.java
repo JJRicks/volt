@@ -497,6 +497,36 @@ final class RidingChipFit {
         return room;
     }
 
+    /**
+     * Trace's column: the rung a steady chip that widened (kept a value past its widest, a ±1000 ft fix) keeps its width at.
+     * The column shares one rung, and a chip that follows its value (Odometer past 999.9 at ~400 dp) can move it tighter
+     * while riding; a widened chip's width taken at the new rung was narrower, so its pill shrank under the rider though it
+     * only ever widens (the council on #500). Held from the first fit it widens at, at the widest rung it has widened at
+     * since, until the column's room or the window changes (a fold, a rotation, split screen), which fits the column
+     * afresh.
+     */
+    static final class Hold {
+        private int rung = -1, base, size;
+
+        /**
+         * The rung to take this chip's width at: the column's, or the held one where that is wider.
+         *
+         * @param base the column's room before any widening (fitColumn's base)
+         * @param size the row's width
+         * @param fitRung the column's rung now
+         * @param widened true when the chip's width at fitRung is past base (it holds a value kept past its widest)
+         */
+        int rung(int base, int size, int fitRung, boolean widened) {
+            if (rung >= 0 && (base != this.base || size != this.size)) rung = -1;
+            if (widened) {
+                this.base = base;
+                this.size = size;
+                rung = rung < 0 ? fitRung : Math.min(rung, fitRung);
+            }
+            return rung < 0 ? fitRung : Math.min(rung, fitRung);
+        }
+    }
+
     /** The text a chip draws in each form ({@link #drawn}), for {@link Reserve#see}. */
     static String[] drawnByForm(String full, String tight, String compact) {
         String[] out = new String[FORMS];

@@ -64,7 +64,8 @@ public final class RecordingMomentValidation extends ValidationInstrumentation {
     private ScooterService service;
     private Bundle args;
     private String size = "size", units = "mi", profile, language = "";
-    private boolean languageSet, heldOff;
+    private boolean languageSet, heldOff, fontScaleSet;
+    private String fontScaleBefore;
     private int assertions;
     private final ArrayList<String> checks = new ArrayList<>(), screenshots = new ArrayList<>();
     /** The mock-up's sample: 14:38 recorded, 2.5 mi (4.02 km), 73%, about 23 mi (37.2 km) left, 16.8 mph (27.04 km/h). */
@@ -85,6 +86,17 @@ public final class RecordingMomentValidation extends ValidationInstrumentation {
         try {
             admit();
             size = args.getString("size_label", "size");
+            // -e font_scale: the system's font size (Settings › Display size and text), read only now that the run is
+            // admitted and put back in finally; the app's own text size stops at 1.8x (Ui), the largest font goes past it.
+            String font = args.getString("font_scale", "");
+            if (!font.isEmpty()) {
+                require(Float.parseFloat(font) > 0, "-e font_scale must be a positive number");
+                fontScaleBefore = shell("settings get system font_scale").trim();
+                shell("settings put system font_scale " + font);
+                fontScaleSet = true;
+                await(() -> Math.abs(getTargetContext().getResources().getConfiguration().fontScale - Float.parseFloat(font)) < .01f
+                        || Math.abs(android.content.res.Resources.getSystem().getConfiguration().fontScale - Float.parseFloat(font)) < .01f, 10000, "The font size did not change to " + font);
+            }
             units = args.getString("units", "mi");
             String mode = args.getString("mode", "sim");
             require(mode.equals("sim") || mode.equals("range") || mode.equals("problem"), "Unknown -e mode " + mode + " (sim, range or problem)");
@@ -130,6 +142,11 @@ public final class RecordingMomentValidation extends ValidationInstrumentation {
                 activity.finish(); ScooterService.setUiVisible(false);
                 getTargetContext().stopService(new Intent(getTargetContext(), ScooterService.class)); }); } catch (Throwable ignored) {}
             if (languageSet) try { setLocale(""); } catch (Throwable ignored) {}
+            // Only what this run changed goes back: the font size it found.
+            if (fontScaleSet) try {
+                shell(fontScaleBefore == null || fontScaleBefore.isEmpty() || fontScaleBefore.equals("null") ? "settings delete system font_scale"
+                        : "settings put system font_scale " + fontScaleBefore);
+            } catch (Throwable ignored) {}
             finish("PASS".equals(result.getString("result")) ? 0 : 1, result);
         }
     }
@@ -158,12 +175,14 @@ public final class RecordingMomentValidation extends ValidationInstrumentation {
         require(Arrays.equals(parked, recording), "The Lock bar, the top area or the scooter name moved for the recording: " + describe(parked) + " -> " + describe(recording));
         requireFits();
         requireSameTime();
-        requireRange(parkedRange);
+        boolean readings = readingsShown();
+        if (readings) requireRange(parkedRange);
         requireRibbon(true);
         requireButton();
         shot("recording");
         checks.add(size + ": the recording moment in place of the battery card, nothing below it moved " + describe(recording)
-                + "; its time the Ride row's; its range the parked card's (\"" + text(stat(2)) + "\" for \"" + parkedRange + "\"); every part inside the area; the button whole and at least 48 dp");
+                + "; its time the Ride row's; " + (readings ? "its range the parked card's (\"" + onMain(() -> text(stat(2))) + "\" for \"" + parkedRange + "\")"
+                : "the readings row gave way (RecordingFit.layout: the largest text in the shortest area)") + "; every part inside the area; the button whole and at least 48 dp");
         openRidingFromButton();
         openRidePageFromMoment();
         storagePaused(parked);
@@ -561,7 +580,14 @@ public final class RecordingMomentValidation extends ValidationInstrumentation {
             View area = root().findViewWithTag(CleanHomeScreen.TAG_TOP), moment = view();
             Rect top = windowRect(area);
             require(windowRect(moment).equals(top), "The recording does not fill the top area: " + windowRect(moment) + " in " + top);
-            for (String tag : new String[]{RecordingFit.TAG_CLOCK, RecordingFit.TAG_STATS, RecordingFit.TAG_RIDING}) {
+            // The readings give way last, only where RecordingFit.layout says the area can't hold them (the largest text
+            // with the largest display size, #650 F03); everything else always shows.
+            boolean readings = readingsExpected();
+            View statsRow = moment.findViewWithTag(RecordingFit.TAG_STATS);
+            require(statsRow != null && statsRow.isShown() == readings, "The readings row is " + (statsRow != null && statsRow.isShown() ? "shown" : "hidden")
+                    + " where RecordingFit.layout " + (readings ? "keeps" : "drops") + " it");
+            for (String tag : readings ? new String[]{RecordingFit.TAG_CLOCK, RecordingFit.TAG_STATS, RecordingFit.TAG_RIDING}
+                    : new String[]{RecordingFit.TAG_CLOCK, RecordingFit.TAG_RIDING}) {
                 View part = moment.findViewWithTag(tag);
                 require(part != null && part.isShown(), tag + " is not shown");
                 View box = tag.equals(RecordingFit.TAG_CLOCK) ? (View) part.getParent() : part;
@@ -638,6 +664,22 @@ public final class RecordingMomentValidation extends ValidationInstrumentation {
     }
 
     private RecordingView.Stats stats() { return (RecordingView.Stats) field(view(), "stats"); }
+
+    /** On the main thread: whether RecordingFit.layout keeps the readings row for the moment's area, width and text scale. */
+    private boolean readingsExpected() {
+        RecordingView moment = view();
+        float density = moment.getResources().getDisplayMetrics().density;
+        return RecordingFit.layout(Math.round(moment.getHeight() / density), moment.getWidth() / density, (Float) field(moment, "textScale")).stats > 0;
+    }
+
+    /** Whether the readings row shows, and that it shows exactly where the layout keeps it. */
+    private boolean readingsShown() {
+        return onMain(() -> {
+            boolean shown = view().findViewWithTag(RecordingFit.TAG_STATS).isShown();
+            require(shown == readingsExpected(), "The readings row " + (shown ? "shows" : "is hidden") + " against RecordingFit.layout");
+            return shown;
+        });
+    }
     private float textScale() { return (Float) onMain(() -> field(view(), "textScale")); }
 
     /**
@@ -766,6 +808,15 @@ public final class RecordingMomentValidation extends ValidationInstrumentation {
         await(() -> service.ble.ready(), 10000, "The simulated scooter did not connect");
         main(() -> { service.ble.tickSimulation(); activity.redraw(); });
         settle();
+    }
+
+    private String shell(String command) throws Exception {
+        StringBuilder out = new StringBuilder();
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(
+                new android.os.ParcelFileDescriptor.AutoCloseInputStream(getUiAutomation().executeShellCommand(command))))) {
+            for (String line; (line = reader.readLine()) != null; ) out.append(line).append('\n');
+        }
+        return out.toString();
     }
 
     private void admit() {

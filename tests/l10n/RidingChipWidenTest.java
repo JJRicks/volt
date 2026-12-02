@@ -525,9 +525,13 @@ public final class RidingChipWidenTest {
         check(screen.contains(": wanted.get(chip).strictWidthAt(normal, rung, step, false),")
                 && screen.contains(": wanted.get(chip).strictWidthAt(normal, rung, step, true), canStep, base, Integer.MAX_VALUE);"),
                 "the column fits from the widest values, in its own room");
-        check(screen.contains("keptWidths[i] = wanted.get(i).widestWidthAt(normal, fit.rung, fit.steps[i], fit.compact[i]);")
+        check(screen.contains("keptWidths[i] = chip.widestWidthAt(normal, fit.rung, fit.steps[i], fit.compact[i]);")
                 && screen.contains("int room = RidingChipFit.columnRoom(base, size, keptWidths);"),
                 "the column's room widens once for a value past the widest, at the rung the chip is drawn at");
+        // ...or at the rung it widened at, where a follower has since moved the column tighter (RidingChipFit.Hold, #500).
+        check(screen.contains("int held = chip.hold.rung(base, size, fit.rung, keptWidths[i] > base);")
+                && screen.contains("keptWidths[i] = Math.max(keptWidths[i], chip.widestWidthAt(normal, held, heldStep[i], fit.compact[i]));"),
+                "a widened chip keeps the width it widened at when a follower tightens the column");
         check(screen.contains("if (group.getMinimumWidth() != columnWidth) group.setMinimumWidth(columnWidth);"),
                 "the column keeps its chips' widest width");
         // Focus's rows: split from the widest values; a chip past them hides its row's last chip, nothing changes row.

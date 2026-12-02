@@ -2444,7 +2444,7 @@ public final class MainActivity extends Activity implements ScreenHost {
             canvas.drawText(state,(left+right)/2,h/2-(metrics.ascent+metrics.descent)/2,head);
             return true;
         }
-        /** Locked: white knob on the right. Unlocked: red knob on the left. Tap anywhere or slide to change. */
+        /** Locked: a white knob on the right (the text colour on the light theme). Unlocked: red knob on the left. Tap anywhere or slide to change. */
         @Override protected void onDraw(Canvas canvas){
             super.onDraw(canvas);float x=0,y=0,w=getWidth(),h=getHeight();if(w<=0||h<=0)return;Boolean value=shown();
             boolean locked=Boolean.TRUE.equals(value),unlocked=Boolean.FALSE.equals(value);
@@ -2462,7 +2462,7 @@ public final class MainActivity extends Activity implements ScreenHost {
             LockSliderGeometry geometry=sliderGeometry();
             float knob=geometry.radius;
             float cx=geometry.centerFor(position);
-            int thumb=!available?design.dim:locked?android.graphics.Color.WHITE:design.accent;
+            int thumb=LockThumbInk.thumb(available,locked,design.dark,design.dim,design.accent,design.text,android.graphics.Color.WHITE);
             // Speed trail: a few faint, shrinking discs back to where the thumb was a moment ago,
             // inside the track and under the crisp thumb. It empties within ~60 ms of stopping.
             if(!trail.isEmpty()&&available&&Ui.motionEnabled()){
@@ -2479,11 +2479,12 @@ public final class MainActivity extends Activity implements ScreenHost {
                 }
             }else if(!trail.isEmpty()&&!Ui.motionEnabled())trail.clear();
             paint.setColor(thumb);canvas.drawCircle(cx,h/2,knob,paint);
-            int glyph=!available?design.surface:locked?design.bg:design.onAccent;
+            // Locked on the light theme: the text colour's thumb with a white padlock, as the dark theme's white one with a dark padlock.
+            int glyph=LockThumbInk.glyph(available,locked,design.dark,design.surface,design.bg,design.onAccent);
             // Waiting over a second for the scooter to confirm: the thumb turns a spinner where its padlock was.
             if(spinning&&waitLook.showing(SystemClock.elapsedRealtime())){
-                // On the light theme's white locked thumb the padlock's colour is too faint for a thin arc: the text colour there.
-                int ink=locked&&available&&!design.dark?design.text:glyph;
+                // In the padlock's colour, which stands out from the thumb on both themes (LockThumbInk).
+                int ink=glyph;
                 float ring=knob*.5f;RectF spot=new RectF(cx-ring,h/2-ring,cx+ring,h/2+ring);
                 if(PendingSpinner.draw(canvas,spot,paint,design.dp(2.5f),ink,Ui.withAlpha(ink,60))&&resumed&&isShown())postInvalidateOnAnimation();
                 paint.setStyle(Paint.Style.FILL);

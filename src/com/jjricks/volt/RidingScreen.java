@@ -2538,9 +2538,21 @@ final class RidingScreen implements AppScreen {
                         : wanted.get(chip).strictWidthAt(normal, rung, step, false),
                 (chip, rung, step) -> follows[chip] ? wanted.get(chip).nowWidthAt(normal, rung, step, true)
                         : wanted.get(chip).strictWidthAt(normal, rung, step, true), canStep, base, Integer.MAX_VALUE);
-        int[] keptWidths = new int[n];
-        for (int i = 0; i < n; i++)
-            if (!follows[i] && fit.shown[i]) keptWidths[i] = wanted.get(i).widestWidthAt(normal, fit.rung, fit.steps[i], fit.compact[i]);
+        int[] keptWidths = new int[n], heldRung = new int[n], heldStep = new int[n];
+        for (int i = 0; i < n; i++) {
+            heldRung[i] = fit.rung;
+            heldStep[i] = fit.steps[i];
+            if (follows[i] || !fit.shown[i]) continue;
+            Chip chip = wanted.get(i);
+            keptWidths[i] = chip.widestWidthAt(normal, fit.rung, fit.steps[i], fit.compact[i]);
+            // A widened chip keeps the width it widened at when a follower moves the column to a tighter rung.
+            int held = chip.hold.rung(base, size, fit.rung, keptWidths[i] > base);
+            if (held < fit.rung) {
+                heldRung[i] = held;
+                heldStep[i] = RidingChipFit.nameStep(marks, contents, fit.shown, i, held);
+                keptWidths[i] = Math.max(keptWidths[i], chip.widestWidthAt(normal, held, heldStep[i], fit.compact[i]));
+            }
+        }
         int room = RidingChipFit.columnRoom(base, size, keptWidths);
         int gap = ui.dp(CHIP_GAP_DP), shown = 0, columnWidth = 0;
         for (int i = 0; i < group.getChildCount(); i++) {
@@ -2554,10 +2566,13 @@ final class RidingScreen implements AppScreen {
                 // chip in its compact form too: as wide as its widest compact value, with a state's words shown only where
                 // they fit that width, else its dash. It used to take its text's width, so the dash and "Off" moved it and
                 // the column beside the speed (the council on #493). Only a chip following its value takes its text's width.
+                // A widened chip as wide as at the rung it holds (RidingChipFit.Hold), its words at the column's.
                 int width = follows[at] || room == Integer.MAX_VALUE ? -2
-                        : Math.min(room, chip.widthAt(normal, fit.rung, fit.steps[at], fit.compact[at]));
+                        : Math.min(room, Math.max(chip.widthAt(normal, fit.rung, fit.steps[at], fit.compact[at]),
+                                chip.widthAt(normal, heldRung[at], heldStep[at], fit.compact[at])));
                 // The column keeps the chip's widest width, which its own (usual) width never passes.
-                if (width >= 0) columnWidth = Math.max(columnWidth, Math.min(room, chip.widestWidthAt(normal, fit.rung, fit.steps[at], fit.compact[at])));
+                if (width >= 0) columnWidth = Math.max(columnWidth, Math.min(room, Math.max(chip.widestWidthAt(normal, fit.rung, fit.steps[at], fit.compact[at]),
+                        chip.widestWidthAt(normal, heldRung[at], heldStep[at], fit.compact[at]))));
                 chip.useRung(normal, fit.rung, fit.steps[at], fit.compact[at], width >= 0 ? width : room == Integer.MAX_VALUE ? -1 : room);
                 LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) chip.getLayoutParams();
                 if (p.width != width) p.width = width;
@@ -2680,6 +2695,22 @@ final class RidingScreen implements AppScreen {
                     (chip, rung, step) -> chips.get(chip).strictWidthAt(normal, rung, step, false),
                     (chip, rung, step) -> chips.get(chip).strictWidthAt(normal, rung, step, true), canStep, ui.dp(CHIP_GAP_DP), room, most);
         }
+        private String[][] marks(List<Chip> chips) {
+            String[][] out = new String[chips.size()][];
+            for (int i = 0; i < out.length; i++) out[i] = chips.get(i).marks();
+            return out;
+        }
+        private String[] contents(List<Chip> chips) {
+            String[] out = new String[chips.size()];
+            for (int i = 0; i < out.length; i++) out[i] = chips.get(i).content;
+            return out;
+        }
+        /** The chips the split put in a row: they hold the marks a narrowed chip's name is worked out against. */
+        private boolean[] inRows() {
+            boolean[] out = new boolean[split.row.length];
+            for (int i = 0; i < out.length; i++) out[i] = split.row[i] >= 0;
+            return out;
+        }
         /** Every chip picked, shown or not (a drive mode not in yet): what the unit line must take (RidingChipPlace). */
         private List<Chip> all() {
             List<Chip> all = new ArrayList<>();
@@ -2714,16 +2745,29 @@ final class RidingScreen implements AppScreen {
             int n = picked.size();
             widths = new int[n];
             showing = new boolean[n];
+            String[][] marks = null;
             for (int i = 0; i < n; i++) {
                 Chip chip = picked.get(i);
-                boolean inRow = split.row[i] >= 0;
+                boolean inRow = split.row[i] >= 0, tooWide = false;
                 if (inRow) {
-                    // Its own width: a usual-room reading's usual one until a value goes past it, never past the row.
-                    widths[i] = Math.min(room, chip.widthAt(normal, split.rung, split.step[i], split.compact[i]));
-                    chip.useRung(normal, split.rung, split.step[i], split.compact[i], widths[i]);
+                    // Its own width: a usual-room reading's usual one until a value goes past it. Wider than the row (a value
+                    // kept past its widest in a very narrow window), it takes a tighter rung or its compact form where that
+                    // fits, so its value isn't cut at the pill's edge (RidingChipRows.narrowed); never past the row.
+                    int rung = split.rung, step = split.step[i];
+                    boolean small = split.compact[i];
+                    if (chip.widthAt(normal, rung, step, small) > room) {
+                        if (marks == null) marks = marks(picked);
+                        int[] form = RidingChipRows.narrowed(marks, contents(picked), inRows(), i, rung, step, small, chip.canStep,
+                                (r, st, c) -> chip.widthAt(normal, r, st, c), room);
+                        rung = form[0]; step = form[1]; small = form[2] == 1;
+                    }
+                    // Too wide for its row in every form: it steps aside, whole or not at all, and keeps its row.
+                    tooWide = chip.widthAt(normal, rung, step, small) > room;
+                    widths[i] = Math.min(room, chip.widthAt(normal, rung, step, small));
+                    chip.useRung(normal, rung, step, small, widths[i]);
                     chip.measure(MeasureSpec.makeMeasureSpec(widths[i], MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(rowHeight, MeasureSpec.EXACTLY));
                 }
-                showing[i] = inRow && chip.wanted;
+                showing[i] = inRow && chip.wanted && !tooWide;
             }
             // A chip widened past its widest values (a ±1000 ft fix) can make its row too wide: the row's last chip steps
             // aside, and nothing changes row (RidingChipRows.fitting).
@@ -2793,6 +2837,8 @@ final class RidingScreen implements AppScreen {
         private boolean compactPlanned;
         /** True while a column fits this chip to the value on show, its widest being too wide for it (fitColumn). */
         boolean followsValue;
+        /** Trace's column: the rung this chip keeps its width at once it widened (fitColumn, RidingChipFit.Hold). */
+        final RidingChipFit.Hold hold = new RidingChipFit.Hold();
         private int rung = RidingChipFit.FULL, size = RidingChipFit.SIZE_NORMAL;
         /** The widest values, every figure the widest: in full, on the tightest rung, and in compact form. */
         private String[] fullSamples = new String[0], tightSamples = new String[0], compactSamples = new String[0];

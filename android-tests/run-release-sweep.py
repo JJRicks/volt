@@ -310,6 +310,13 @@ STEPS += [
     inst('recording-moment-344-large', PKG + '.RecordingMomentValidation', '-e', 'size_label', '344-large', '-e', 'text_scale', '1.3', size=PHONE[0]),
     inst('recording-moment-280-large', PKG + '.RecordingMomentValidation', '-e', 'size_label', '280-large', '-e', 'text_scale', '1.4', size='280x640'),
     inst('recording-moment-725', PKG + '.RecordingMomentValidation', '-e', 'size_label', '725', '-e', 'theme', 'light', '-e', 'units', 'dual', size=WIDE[0]),
+    # The largest system font (2x, -e font_scale) in a window short enough that the top area stops at its 208 dp floor (as
+    # the largest display size leaves it): the readings row gives way so the Open riding mode button stays whole inside the
+    # area (#650 F03), dark and light. 412 dp wide, so the button's words fit whole at 2x.
+    inst('recording-moment-412-short-largest', PKG + '.RecordingMomentValidation', '-e', 'size_label', '412-short-largest', '-e', 'font_scale', '2',
+         size='412x620'),
+    inst('recording-moment-412-short-largest-light', PKG + '.RecordingMomentValidation', '-e', 'size_label', '412-short-largest-light',
+         '-e', 'theme', 'light', '-e', 'font_scale', '2', size='412x620'),
     # The head row's warnings (scooter off, link lost, saving paused) whole by the narrow-label ladder in Italian, the
     # longest shipped words for them beside "Recording", at 1.3x text on the 344 dp phone and a 412 dp phone.
     inst('recording-moment-problem-344-it-large', PKG + '.RecordingMomentValidation', '-e', 'size_label', 'problem-344-it-large', '-e', 'mode', 'problem',
@@ -477,6 +484,10 @@ STEPS += [inst(f'maintenance-specs-{name}', T + 'MaintenanceSpecsValidation', '-
           for name, (size, theme, text), units in (('344', PHONE, 'km'), ('725', WIDE, 'mi'), ('344-large', ('344x882', 'dark', '1.4'), 'km'))]
 STEPS += [inst('riding-chip-row', T + 'RidingChipRowValidation', size='344x882')]
 STEPS += [inst('riding-chip-choices', T + 'RidingChipChoicesValidation')]
+# Riding chips holding a value past their widest (12,345.6 V held): Focus's rows at every width, each chip shown whole (a
+# widened chip wider than its row narrowed, not cut), and Trace's column, where a follower's growing value never narrows
+# the widened pill (the councils on #500).
+STEPS += [inst(f'riding-chip-fit-{part}', T + 'RidingChipRowValidation', '-e', 'chips', part, size='344x882') for part in ('focus', 'trace')]
 # GPS accuracy: the riding reading in every state (no location permission at first; fixes from a GPS test provider) in
 # English and every shipped language, at 344 dp (the narrowest chip row, where a state's words must fit its 130dp@17sp
 # budget) and in the wide window (725x604, the chip and tile looks only); and the ride graph's line in English, German and
@@ -501,6 +512,10 @@ STEPS += [inst('riding-config-menu', T + 'RidingConfigMenuValidation'),
 STEPS += [inst('riding-stopped-motion', T + 'RidingStoppedMotionValidation', size='344x882')]
 # The pending spinner on the lock switch and a controls row, on a slowed simulator (owner, Nov 23, 2.0.5 item 6).
 STEPS += [inst('control-pending', T + 'ControlPendingValidation', size='344x882')]
+# The lock switch's settled thumb, locked and unlocked, against its bar, and its padlock against it, on both themes at the
+# phone and the unfolded Fold (2.0.7: the light theme's locked thumb was white on the white Lock bar).
+STEPS += [inst(f'lock-thumb-{w}-{theme}', T + 'ControlPendingValidation', '-e', 'part', 'thumb', '-e', 'theme', theme, '-e', 'shots', f'thumb-{w}-{theme}', size=size)
+          for w, size in (('344', '344x882'), ('fold', '790x820')) for theme in ('light', 'dark')]
 STEPS += [inst('riding-battery-gauge', T + 'RidingBatteryGaugeValidation')]
 STEPS += [inst('riding-disconnected', T + 'RidingDisconnectedValidation', hidden_api=True),
           inst('riding-disconnected-narrow', T + 'RidingDisconnectedValidation', '-e', 'label', 'narrow', size='344x882', hidden_api=True)]

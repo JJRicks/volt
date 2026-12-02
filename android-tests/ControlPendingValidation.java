@@ -40,7 +40,8 @@ import java.util.function.BooleanSupplier;
  * animations off (animator scale 0) the spinner still shows, as a still picture, and the main thread goes idle.
  *
  * -e part all (default) runs the checks; -e part render takes only the mid-spinner pictures (lock and row) at the
- * window's size, in -e theme dark|light, named -e shots PREFIX.
+ * window's size, in -e theme dark|light, named -e shots PREFIX. -e part thumb checks the settled thumb, locked and
+ * unlocked, against its bar and its padlock against it, on that theme (thumb()).
  */
 public final class ControlPendingValidation extends ValidationInstrumentation {
     private static final long DELAY = 1000;
@@ -74,6 +75,7 @@ public final class ControlPendingValidation extends ValidationInstrumentation {
             require(evidence.mkdirs() || evidence.isDirectory(), "evidence directory");
             launch();
             if ("render".equals(part)) render();
+            else if ("thumb".equals(part)) thumb();
             else {
                 listenForAnnouncements();
                 lockTimings();
@@ -377,6 +379,65 @@ public final class ControlPendingValidation extends ValidationInstrumentation {
         await(() -> pending() == null, "picture's row change ends", 12000);
         delay(0);
     }
+
+    /**
+     * -e part thumb: the lock switch locked and unlocked, settled, on the window's theme (-e theme), pictures named -e
+     * shots. Drawn into a picture of its own, the thumb stands out from its bar (at least 3:1 where locked; the bar
+     * behind an unlocked thumb is a see-through tint) and its padlock from the thumb (a share of the pixels around its
+     * centre at least 3:1 against the thumb's fill). On the light theme the locked thumb was white on the white Lock bar
+     * with a near-white padlock (LockThumbInk, 2.0.7).
+     */
+    private void thumb() throws Exception {
+        delay(0);
+        for (boolean wanted : new boolean[]{true, false}) {
+            if (!Boolean.valueOf(wanted).equals(locked())) tapLock();
+            await(() -> Boolean.valueOf(wanted).equals(locked()) && pending() == null && Boolean.valueOf(wanted).equals(lockShown()),
+                    "the lock settles " + (wanted ? "locked" : "unlocked"));
+            settle(); SystemClock.sleep(500); settle();
+            String state = wanted ? "locked" : "unlocked";
+            shot(shots + "-" + state);
+            double[] seen = new double[3];
+            main(() -> {
+                View control = (View) field(activity, "lockControl");
+                require(control.isShown() && control.getWidth() > 0 && control.getHeight() > 0, "the lock switch on screen");
+                Bitmap picture = Bitmap.createBitmap(control.getWidth(), control.getHeight(), Bitmap.Config.ARGB_8888);
+                control.draw(new android.graphics.Canvas(picture));
+                Object geometry = call(control, "sliderGeometry");
+                float cx = (Float) call(geometry, "centerFor", (Float) field(control, "position")), radius = (Float) field(geometry, "radius");
+                int cy = control.getHeight() / 2;
+                int fill = picture.getPixel(Math.round(cx), Math.min(control.getHeight() - 1, Math.round(cy + radius * .8f)));
+                float density = activity.getResources().getDisplayMetrics().density;
+                int bar = picture.getPixel(wanted ? Math.round(10 * density) : control.getWidth() - Math.round(10 * density), cy);
+                int inside = 0, ink = 0, reach = Math.round(radius * .5f);
+                for (int y = cy - reach; y <= cy + reach; y++)
+                    for (int x = Math.round(cx) - reach; x <= Math.round(cx) + reach; x++) {
+                        if (x < 0 || y < 0 || x >= picture.getWidth() || y >= picture.getHeight() || (x - cx) * (x - cx) + (y - cy) * (y - cy) > reach * reach) continue;
+                        inside++;
+                        if (contrast(picture.getPixel(x, y), fill) >= 3) ink++;
+                    }
+                seen[0] = contrast(fill, bar);
+                seen[1] = inside == 0 ? 0 : ink / (double) inside;
+                seen[2] = android.graphics.Color.alpha(bar);
+                picture.recycle();
+            });
+            if (wanted) require(seen[2] == 255 && seen[0] >= 3, theme + ": the locked thumb is " + String.format(Locale.ROOT, "%.2f", seen[0]) + ":1 against its bar, under 3:1");
+            require(seen[1] >= .05, theme + ", " + state + ": the padlock is " + Math.round(seen[1] * 100) + "% of the thumb's middle at 3:1 or more, under 5%");
+            note(theme + ", " + state + ": thumb " + String.format(Locale.ROOT, "%.2f", seen[0]) + ":1 against the bar" + (wanted ? "" : " (a tint)")
+                    + ", padlock " + Math.round(seen[1] * 100) + "% of the thumb's middle");
+        }
+    }
+
+    /** WCAG's contrast ratio of two opaque colours. */
+    private static double contrast(int a, int b) {
+        double la = luminance(a), lb = luminance(b);
+        return (Math.max(la, lb) + .05) / (Math.min(la, lb) + .05);
+    }
+
+    private static double luminance(int colour) {
+        return .2126 * channel(android.graphics.Color.red(colour)) + .7152 * channel(android.graphics.Color.green(colour)) + .0722 * channel(android.graphics.Color.blue(colour));
+    }
+
+    private static double channel(int c) { double v = c / 255.0; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }
 
     // ---- Helpers -----------------------------------------------------------------------------------------------------
 

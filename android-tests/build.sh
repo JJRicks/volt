@@ -72,6 +72,7 @@ javac --release 8 -encoding UTF-8 \
     "$SCRIPT_DIR/ConnectionHapticsValidation.java" \
     "$SCRIPT_DIR/MotionPolishValidation.java" \
     "$SCRIPT_DIR/RidingChipRowValidation.java" \
+    "$SCRIPT_DIR/RidingChipFitCheck.java" \
     "$SCRIPT_DIR/RidingChipChoicesValidation.java" \
     "$SCRIPT_DIR/RidingBatteryGaugeValidation.java" \
     "$SCRIPT_DIR/RidingStoppedMotionValidation.java" \
