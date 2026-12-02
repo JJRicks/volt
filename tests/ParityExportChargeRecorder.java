@@ -52,6 +52,9 @@ final class ParityExportChargeRecorder {
         out.key("policy").open('[');
         policy(out);
         out.close(']');
+        out.key("rules").open('[');
+        rules(out);
+        out.close(']');
         out.close('}');
         return out.toString();
     }
@@ -552,6 +555,135 @@ final class ParityExportChargeRecorder {
     private static void duration(ParityExport.Json out,ChargeSessionStore.Duration d){
         if(d==null){out.nul();return;}
         out.open('[').dbl(d.minutes).num(d.sessions).bool(d.provisional).bool(d.single).dbl(d.joinedAt).close(']');
+    }
+
+
+    // ------------------------------------------------------------------------------------------------ recording rules
+
+    static ChargeSessionStore.Frame tick(long mono,double state,double soc,double volts,double amps,long age){
+        long at=mono-age;
+        return new ChargeSessionStore.Frame(WALL+mono,mono,value(state,at),value(soc,at),value(volts,at),value(amps,at),null);
+    }
+    private static void frameJson(ParityExport.Json out,ChargeSessionStore.Frame f){
+        out.key("frame");if(f==null){out.nul();return;}
+        out.open('{').key("wall").num(f.wall).key("mono").num(f.mono);
+        String[] keys={"state","soc","voltage","current"};ChargeSessionStore.Value[] values={f.state,f.soc,f.voltage,f.current};
+        for(int i=0;i<4;i++){out.key(keys[i]).open('{').key("mono").num(values[i].mono).key("source").num(values[i].source).key("value").dbl(values[i].value).close('}');}
+        out.key("temperature").nul().close('}');
+    }
+    private static void rules(ParityExport.Json out)throws Exception{
+        // ChargeRecoveryPolicy: one policy per run, each evaluate with its facts and result.
+        long start=MONO;
+        Object[][][] runs={
+            {{start+1000,"p","s",0L,true,true,true,true,true,"s",tick(start+1000,1,50,50,-2,0)}},
+            {{start+1000,"p","s",1L,true,true,true,true,true,"s",null},{start+2000,"q","s",0L,true,true,true,true,true,"s",null}},
+            {{start+1000,"p","t",0L,true,true,true,true,true,"s",null},{start+1000,"p","s",0L,false,true,true,true,true,"s",null},
+             {start+1000,"p","s",0L,true,false,true,true,true,"s",null},{start-1,"p","s",0L,true,true,true,true,true,"s",null},
+             {start+ChargeSessionStore.MAX_SESSION_MS,"p","s",0L,true,true,true,true,true,"s",null}},
+            {{start+1000,"p","s",0L,true,true,false,false,false,null,null}},
+            {{start+1000,"p","s",0L,true,true,true,true,true,"other",tick(start+1000,1,50,50,-2,0)}},
+            // A loss, waiting, a reconnect with stale readings, then fresh charging readings: resumed.
+            {{start+1000,"p","s",0L,true,true,false,false,true,null,null},{start+2000,"p","s",0L,true,true,false,false,true,null,null},
+             {start+3000,"p","s",0L,true,true,true,false,true,"s",tick(start+3000,1,50,50,-2,0)},
+             {start+4000,"p","s",0L,true,true,true,true,true,"s",tick(start+4000,1,50,50,-2,3500)},
+             {start+5000,"p","s",0L,true,true,true,true,true,"s",tick(start+5000,1,50,50,-2,0)},
+             {start+6000,"p","s",0L,true,true,true,true,true,"s",tick(start+6000,1,50,50,-2,0)}},
+            // A loss, then charging off below 99%: resumed into a pause; another loss, then state 2: ended.
+            {{start+1000,"p","s",0L,true,true,false,false,true,null,null},{start+9000,"p","s",0L,true,true,true,true,true,"s",tick(start+9000,0,50,50,0,0)},
+             {start+10000,"p","s",0L,true,true,false,false,true,null,null},{start+19000,"p","s",0L,true,true,true,true,true,"s",tick(start+19000,2,50,50,0,0)}},
+            // A loss at 99%, then charging ended with a paired reading: resumed; a loss that outlasts the timeout.
+            {{start+1000,"p","s",0L,true,true,false,false,true,null,null},{start+9000,"p","s",0L,true,true,true,true,true,"s",tick(start+9000,0,99,50,-0.5,0)},
+             {start+10000,"p","s",0L,true,true,false,false,true,null,null},{start+10000+ChargeRecoveryPolicy.RECOVERY_TIMEOUT_MS,"p","s",0L,true,true,false,false,true,null,null}},
+            {{start+1000,"p","s",0L,true,true,false,false,true,null,null},{start+500,"p","s",0L,true,true,false,false,true,null,null}},
+        };
+        for(Object[][] run:runs){
+            ChargeRecoveryPolicy policy=new ChargeRecoveryPolicy("p","s",start,0);
+            out.open('{').key("kind").str("recovery").key("steps").open('[');
+            StringBuilder results=new StringBuilder();
+            for(Object[] e:run){
+                ChargeSessionStore.Frame f=(ChargeSessionStore.Frame)e[10];
+                out.open('{').key("now").num((Long)e[0]).key("profile").str((String)e[1]).key("serial").str((String)e[2]).key("sequence").num((Long)e[3])
+                        .key("permissions").bool((Boolean)e[4]).key("bluetooth").bool((Boolean)e[5]).key("connected").bool((Boolean)e[6]).key("ready").bool((Boolean)e[7])
+                        .key("recoverable").bool((Boolean)e[8]).key("transport");
+                if(e[9]==null)out.nul();else out.str((String)e[9]);
+                frameJson(out,f);out.close('}');
+                ChargeRecoveryPolicy.Result r=policy.evaluate((Long)e[0],(String)e[1],(String)e[2],(Long)e[3],(Boolean)e[4],(Boolean)e[5],(Boolean)e[6],(Boolean)e[7],(Boolean)e[8],(String)e[9],f);
+                results.append(r.stop).append('/').append(r.record).append('/').append(r.beganRecovery).append('/').append(r.resumed).append('/').append(policy.recovering()).append('/').append(policy.remainingMs((Long)e[0]+1000)).append(' ');
+            }
+            out.close(']').key("expect").str(results.toString()).close('}');
+        }
+        for(String[] bad:new String[][]{{null,"s"},{"","s"},{"p",null},{"p",""}}){
+            String r;try{new ChargeRecoveryPolicy(bad[0],bad[1],start,0);r="ok";}catch(IllegalArgumentException e){r="throws";}
+            out.open('{').key("kind").str("recoveryBad").key("profile").str(String.valueOf(bad[0])).key("profileNull").bool(bad[0]==null)
+                    .key("serial").str(String.valueOf(bad[1])).key("serialNull").bool(bad[1]==null).key("expect").str(r).close('}');
+        }
+        // ChargeInvite.
+        Object[] stored={null,"dismissed","sent","later",Boolean.TRUE,"SENT"};
+        for(boolean chosen:new boolean[]{false,true})for(int i=0;i<stored.length;i++)
+            out.open('{').key("kind").str("invite").key("chosen").bool(chosen).key("stored").num(i).key("expect").str(String.valueOf(ChargeInvite.shows(chosen,stored[i]))).close('}');
+        String[][] handOvers={{"opened","paused","stopped+"},{"opened","paused","resumed","stopped+"},{"opened","stopped-"},{"opened","stoppedc"},{"stopped+"},{"opened","paused","stopped+","stopped+"}};
+        for(String[] steps:handOvers){
+            ChargeInvite.HandOver h=new ChargeInvite.HandOver();StringBuilder r=new StringBuilder();
+            for(String step:steps){
+                if(step.equals("opened"))h.opened();else if(step.equals("paused"))h.paused();else if(step.equals("resumed"))h.resumed();
+                else r.append(h.stopped(!step.equals("stopped-"),step.equals("stoppedc")));
+                r.append(h.pending()).append(' ');
+            }
+            out.open('{').key("kind").str("handOver").key("steps").str(String.join(" ",steps)).key("expect").str(r.toString()).close('}');
+        }
+        // ChargeEstimateTip.
+        List<Map<String,Object>> maps=new ArrayList<Map<String,Object>>();
+        maps.add(null);maps.add(new java.util.HashMap<String,Object>());
+        Map<String,Object> m=new java.util.HashMap<String,Object>();m.put("estimate_tip_hidden_no_recordings",Boolean.TRUE);maps.add(m);
+        m=new java.util.HashMap<String,Object>();m.put("estimate_tip_hidden_other_charger",Boolean.TRUE);m.put("estimate_tip_hidden_no_recordings","true");maps.add(m);
+        for(int mi=0;mi<maps.size();mi++)for(boolean shown:new boolean[]{false,true})for(Boolean saved:new Boolean[]{null,false,true})
+            for(boolean recording:new boolean[]{false,true})for(boolean other:new boolean[]{false,true}){
+                ChargeEstimateTip.Tip tip=ChargeEstimateTip.choose(shown,saved,recording,other,maps.get(mi));
+                out.open('{').key("kind").str("tip").key("map").num(mi).key("shown").bool(shown).key("saved").str(String.valueOf(saved)).key("recording").bool(recording).key("other").bool(other)
+                        .key("expect").str(tip+"/"+ChargeEstimateTip.withCharger(ChargeEstimateTip.choose(shown,saved,recording,maps.get(mi)),shown,other,maps.get(mi))
+                                +"/"+ChargeEstimateTip.withKeepOn(tip,shown,recording)+"/"+(tip==null?"":ChargeEstimateTip.icon(tip)+":"+tip.hiddenKey())).close('}');
+            }
+        for(int n:new int[]{0,1})for(boolean evidence:new boolean[]{false,true})
+            out.open('{').key("kind").str("saved").key("sessions").num(n).key("evidence").bool(evidence).key("expect").str(String.valueOf(ChargeEstimateTip.savedFromSnapshot(n,evidence))).close('}');
+        // RecordChargerHint: pure helpers, then observation runs against curves learned from the journals above.
+        for(double saved:new double[]{0,90,100,300})for(double live:new double[]{0.5,40,60,95,170,190,600})
+            out.open('{').key("kind").str("farOff").key("saved").dbl(saved).key("live").dbl(live).key("expect").str(String.valueOf(RecordChargerHint.farOff(saved,live))).close('}');
+        ChargeSessionStore.Charger[] chargers={null,ChargeSessionStore.Charger.STOCK,ChargeSessionStore.Charger.HIGH_SPEED};
+        ChargeSessionStore.LabelSource[] sources={null,ChargeSessionStore.LabelSource.GUESS,ChargeSessionStore.LabelSource.CHOSEN};
+        for(ChargeSessionStore.Charger c:chargers)for(int way:new int[]{-1,0,1})for(ChargeSessionStore.LabelSource src:sources)for(boolean recording:new boolean[]{false,true})
+            for(boolean slowed:new boolean[]{false,true})
+                out.open('{').key("kind").str("hintShow").key("charger").str(String.valueOf(c)).key("way").num(way).key("source").str(String.valueOf(src)).key("recording").bool(recording).key("slowed").bool(slowed)
+                        .key("expect").str(RecordChargerHint.otherFamily(c,way)+"/"+RecordChargerHint.show(true,true,recording,src,c,slowed,true)+"/"+RecordChargerHint.show(true,way!=0,recording,slowed,true)
+                                +"/"+RecordChargerHint.fileable(src,c)).close('}');
+        File dir=Files.createTempDirectory("charge-hint").toFile();
+        int[] journals={0,1,2,3,4};
+        for(int i:journals){File f=new File(dir,String.format("%08x-0000-4000-8000-000000000000.csv",i+1));Files.write(f.toPath(),TEXTS.get(i).getBytes(StandardCharsets.UTF_8));f.setLastModified(WALL+i);}
+        ChargeSessionStore.Snapshot snapshot=new ChargeSessionStore(dir).snapshot();
+        for(File f:dir.listFiles())f.delete();dir.delete();
+        ChargeSessionStore.Curve stock=snapshot.curves.get(ChargeSessionStore.key(PROFILE,ChargeSessionStore.Charger.STOCK)),fast=snapshot.curves.get(ChargeSessionStore.key(PROFILE,ChargeSessionStore.Charger.HIGH_SPEED));
+        String[] curveSets={"stock","fast","both"};
+        for(String set:curveSets)for(int variant=0;variant<5;variant++){
+            RecordChargerHint hint=new RecordChargerHint();StringBuilder r=new StringBuilder();
+            out.open('{').key("kind").str("hint").key("journals").str("0 1 2 3 4").key("curves").str(set).key("variant").num(variant).key("steps").open('[');
+            ChargeSessionStore.Curve s1=set.equals("fast")?null:stock,f1=set.equals("stock")?null:fast;
+            double amps=set.equals("fast")?-1.6:-6.5;
+            for(int k=0;k<40;k++){
+                long frameMs=MONO+k*5000L,now=frameMs+200;
+                String profile=variant==1&&k==20?OTHER:PROFILE;boolean charging=!(variant==2&&k==25);
+                double soc=64+k*0.05;if(variant==3&&k==30)soc=59;
+                if(variant==4&&k==18){hint.disconnected();r.append("d ");}
+                if(variant==4&&k==33)frameMs+=20000;
+                out.open('[').str(profile).bool(charging).dbl(soc).dbl(51.2).dbl(amps).num(frameMs).num(now).close(']');
+                hint.observe(profile,charging,soc,51.2,amps,frameMs,now,s1,f1);
+                r.append(hint.sustained(PROFILE,now)).append(':').append(hint.otherFamily(PROFILE,now)).append(' ');
+            }
+            out.close(']').key("expect").str(r.toString()).close('}');
+        }
+        out.open('{').key("kind").str("hintReset");
+        RecordChargerHint hint=new RecordChargerHint();
+        hint.observe(PROFILE,true,60d,51.2,-6.5,MONO,MONO,stock,null);hint.observe(null,true,60d,51.2,-6.5,MONO+5000,MONO+5000,stock,null);
+        hint.observe(PROFILE,true,null,51.2,-6.5,MONO+10000,MONO+10000,stock,null);hint.observe(PROFILE,true,60d,51.2,null,MONO+15000,MONO+15000,stock,null);
+        out.key("expect").str(hint.sustained(PROFILE,MONO+15000)+"/"+hint.otherFamily(PROFILE,MONO+15000)).close('}');
     }
 
     // ------------------------------------------------------------------------------------------------ policy

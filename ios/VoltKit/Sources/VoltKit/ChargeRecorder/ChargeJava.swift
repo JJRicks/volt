@@ -12,6 +12,8 @@ enum ChargeJava {
         if x.isNaN { return "NaN" }
         if x.isInfinite { return x < 0 ? "-Infinity" : "Infinity" }
         if x == 0 { return x.sign == .minus ? "-0.0" : "0.0" }
+        // Java's one documented exception to the shortest digits: Double.MIN_VALUE prints with two.
+        if abs(x) == Double.leastNonzeroMagnitude { return x < 0 ? "-4.9E-324" : "4.9E-324" }
         let negative = x < 0
         // Swift's description: shortest round-trip digits, as "123.45", "1e-05" or "1.2345e+20".
         var text = "\(abs(x))"

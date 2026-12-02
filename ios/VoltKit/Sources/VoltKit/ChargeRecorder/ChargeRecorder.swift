@@ -29,6 +29,9 @@ public final class ChargeRecorder {
 
     public init(library: ChargeLibrary) { self.library = library }
 
+    /// How the last recording ended (a stop asked for, or LIMIT from a sample or pause) and whether it was kept.
+    public private(set) var lastStop: (reason: Store.Stop, kept: Bool)?
+
     public var isActive: Bool { active != nil }
     /// The running journal's id, or nil.
     public var activeId: String? { active.map { String($0.lastPathComponent.dropLast(".active".count)) } }
@@ -266,6 +269,8 @@ public final class ChargeRecorder {
             do { try FileManager.default.moveItem(at: file, to: saved) } catch { throw ChargeLibraryError.recording("Charge could not be finalized") }
         }
         try library.saved(discarded ? nil : savedName)
-        return !discarded && ChargeLibrary.exists(saved)
+        let result = !discarded && ChargeLibrary.exists(saved)
+        lastStop = (reason, result)
+        return result
     }
 }
