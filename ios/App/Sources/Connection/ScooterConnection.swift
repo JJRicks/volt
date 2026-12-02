@@ -118,6 +118,12 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// This scooter's charging estimate (Android's ScooterService composition): one per connection, its setup from the
     /// saved scooter and the session's model. No learned curves or usable capacity yet: the iPhone keeps no charges.
     private(set) var chargeEstimator: ChargeEstimator?
+    /// The latest computed charging estimate (its planning minutes and pack model), for the charge schedule's context.
+    private(set) var planningEstimate: ChargingEstimate.Result?
+    /// Hears every finished change of this connection's sessions (the charge schedule's driver).
+    var onChangeFinished: ((Session, ChangeOutcome) -> Void)?
+    /// The session clock (readings' updatedMs and the estimator use it).
+    var nowMs: Int64 { scheduler.nowMs }
     /// The model facts the charging view needs, from the open session's descriptor.
     private var noChargeLimit = false, chargeAlertsOffered = false
     /// Whether the estimator last saw the link up, so a drop is observed once (the observers' disconnected/linkLost).
@@ -318,6 +324,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
 
     func sessionChangeFinished(_ s: Session, _ outcome: ChangeOutcome) {
+        // The charge schedule's writes (ChargeScheduleHub) hear every outcome first; they match their own session.
+        onChangeFinished?(s, outcome)
         // The panel's session, even when this connection already let it go (a change ends with its session).
         guard s === panel.session else { return }
         panel.finished(outcome, session: s)
@@ -398,6 +406,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// dropped), then the estimate every screen shows, held at plug-in (ChargeEstimator.estimate).
     private func updateCharging(observe: Bool) {
         guard let telemetry, let estimator = chargeEstimator else {
+            planningEstimate = nil
             if charging != nil { charging = nil }
             return
         }
@@ -409,6 +418,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         chargeLinked = linkUp
         // As Android: the plug-in hold ("Estimating time left") never applies while simulating.
         let estimate = estimator.estimate(frame)
+        planningEstimate = estimate.computed
         let shown = isSimulated ? estimate.computed : estimate.shown
         let next = ChargingDisplay.make(shown, level: frame.soc, noChargeLimit: noChargeLimit, alertsOffered: chargeAlertsOffered,
                                         slowdown: estimator.slowdownState(now),

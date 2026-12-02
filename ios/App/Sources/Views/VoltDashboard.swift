@@ -51,6 +51,7 @@ struct VoltDashboard: View {
                               label: L.charging, value: ValueText(text: state.chargingText, live: state.r.charging != nil), isText: true)
                 }
                 .id("reading-tiles") // renders: -voltScroll reading-tiles
+                linkTile(L.batteryTitle, symbol: "battery.75percent", route: .battery)
                 linkTile(L.controlsTitle, symbol: "cellularbars", route: .controls)
                 moreReadings
             }

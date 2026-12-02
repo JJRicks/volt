@@ -82,6 +82,9 @@ struct IOSDashboard: View {
             }
 
             Section {
+                NavigationLink(value: Route.battery) {
+                    Label(L.batteryTitle, systemImage: "battery.75percent")
+                }
                 NavigationLink(value: Route.controls) {
                     Label(L.controlsTitle, systemImage: "cellularbars")
                 }

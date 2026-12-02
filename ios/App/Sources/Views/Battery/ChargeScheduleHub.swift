@@ -1,0 +1,407 @@
+// Android's ScooterService composition of ChargeScheduleController (schedules(), chargeScheduleContext, the measuring
+// paths and chargeDoneNotice) for the Battery & charging page. One controller for the app, its record kept per scooter
+// (charge_schedule_owned_<scope>, never for a simulation's "simulation:" scope); every write goes through the open
+// session's gated writer (Session.syncClock, Session.setChargeStart, Session.change("timed_charging")), so
+// MutationGate decides each frame again and the readback confirms it. Nothing here writes at launch or at connect:
+// observe() only reconciles the saved record with what the scooter reports.
+
+import Combine
+import Foundation
+import UIKit
+import VoltKit
+
+final class ChargeScheduleHub: ObservableObject {
+    /// The controller's view now, for the page (nil before the first look).
+    @Published private(set) var view: ChargeScheduleController.View?
+    /// The last answer to show (Android's toast): set by an action's completion, cleared by the page after a while.
+    @Published var message: String?
+    /// Charge done by's measuring window: open, arming, whole minutes left.
+    @Published private(set) var measuring = false
+    @Published private(set) var arming = false
+    @Published private(set) var measureMinutes = 0
+    /// A Volt-armed start that passed without charging, to show once while Volt is on screen (maybeShowMissedStart).
+    @Published var missed: ChargeScheduleController.Missed?
+    /// The schedule test's last result, to show once (maybeShowScheduleTestResult).
+    @Published var testResult: ChargeScheduleController.TestResult?
+
+    let controller: ChargeScheduleController
+    private(set) var measure: ChargeDoneByMeasure!
+    private let driver: Driver
+    private let environment: MeasureEnvironment
+    private weak var model: AppModel?
+    private var connectionWatch: AnyCancellable?, modelWatch: AnyCancellable?
+    private var tickQueued = false
+    private var timer: Timer?
+    /// Tests: stands in for "Volt is on screen" (UIApplication's active state otherwise).
+    var visibleSource: (() -> Bool)?
+    /// Tests: the wall clock and zone the controller reads (the phone's otherwise).
+    var wallSource: (() -> Int64)?
+    var zoneSource: (() -> TimeZone)?
+
+    init(model: AppModel, defaults: UserDefaults) {
+        self.model = model
+        let driver = Driver()
+        self.driver = driver
+        controller = ChargeScheduleController(Store(defaults), driver)
+        environment = MeasureEnvironment()
+        driver.hub = self
+        environment.hub = self
+        measure = ChargeDoneByMeasure(controller: controller, driver: driver, environment: environment)
+        measure.notice = { [weak self] notice in self?.heard(notice) }
+        modelWatch = model.$connection.sink { [weak self] next in
+            DispatchQueue.main.async { self?.attach(next) }
+        }
+    }
+
+    // MARK: what the page and the work policy read
+
+    /// Android's holding(): measuring or testing keeps the connection out of sight.
+    var holding: Bool { measure.measuring() || controller.testing() }
+    var connection: ScooterConnection? { model?.connection }
+    var visible: Bool { visibleSource?() ?? (UIApplication.shared.applicationState == .active) }
+
+    /// Charge done by is offered with both of its writes on this model (MainActivity.chargeDoneOffered: shown with no
+    /// scooter too, held back by its reason).
+    var doneByOffered: Bool {
+        guard let d = connection?.session?.descriptor else { return true }
+        return ControlsPages.rowOffered("timed_charging", d) && ControlsPages.rowOffered("charge_start", d)
+    }
+    /// The Scheduled charging test: both writes, on the UT5 MAX (ScooterService.scheduleTestOffered).
+    var testOffered: Bool {
+        guard let s = connection?.session else { return false }
+        let d = s.descriptor
+        return ControlsPages.rowOffered("timed_charging", d) && ControlsPages.rowOffered("charge_start", d)
+            && s.decision("charge_start").layer == .ut5Max
+    }
+
+    // MARK: actions (each answer is shown in Android's words)
+
+    func setManual(_ on: Bool) {
+        controller.setManualEnabled(on, { [weak self] in self?.answered($0) })
+        tick()
+    }
+    func setManualStart(_ wallMs: Int64) {
+        controller.setManualStart(wallMs, { [weak self] in self?.answered($0) })
+        tick()
+    }
+    /// Charge done by's switch without the measuring offer (the offer is the page's dialog, from offerMeasure).
+    func setDoneBy(_ on: Bool) {
+        controller.setDoneEnabled(on, { [weak self] in self?.answered($0) })
+        tick()
+    }
+    /// savedNext: Charge done by is on but the scooter isn't ready, so the time waits for the next connection
+    /// (mainScheduleSavedNext).
+    func setDoneTime(hour: Int, minute: Int, savedNext: Bool = false) {
+        controller.setDoneTime(hour, minute, { [weak self] result in
+            guard let self else { return }
+            // A finish time edited while measuring: the window can only end sooner (retarget after the answer).
+            if result == nil { self.measure.retarget(hour * 60 + minute) }
+            if result == nil && savedNext { self.message = L.scheduleSavedNext }
+            self.answered(result)
+        })
+        tick()
+    }
+    /// Whether turning Charge done by on should first offer to measure (MainActivity.offerChargeMeasure).
+    var offerMeasure: Bool { measure.offered() }
+    func startMeasuring() -> Bool { let started = measure.start(); tick(); return started }
+    func stopMeasuring() { measure.cancel(); tick() }
+    func scheduleNow() { measure.scheduleNow(); tick() }
+    func startTest() -> String? {
+        let refused = controller.startTest { [weak self] result in
+            self?.testResult = result
+            self?.tick()
+        }
+        tick()
+        return refused
+    }
+    func cancelTest() { controller.cancelTest(); tick() }
+    func turnOffMissed() {
+        // Failure keeps the alert, so a later visit offers it again.
+        controller.turnOffMissed { [weak self] result in
+            self?.message = result.map { ChargeScheduleText.shown($0) ?? $0 } ?? L.scheduleOff
+            self?.tick()
+        }
+        missed = nil
+        tick()
+    }
+    func acknowledgeMissed() { controller.acknowledgeMissed(); missed = nil; tick() }
+
+    private func answered(_ result: String?) {
+        if let result { message = ChargeScheduleText.shown(result) }
+        tick()
+    }
+
+    // MARK: following the connection
+
+    private func attach(_ next: ScooterConnection?) {
+        driver.connectionChanged()
+        connectionWatch = next?.objectWillChange.sink { [weak self] _ in self?.queueTick() }
+        next?.onChangeFinished = { [weak self] session, outcome in self?.driver.finished(session, outcome) }
+        timer?.invalidate()
+        timer = next == nil ? nil : Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.tick() }
+        tick()
+    }
+
+    private func queueTick() {
+        guard !tickQueued else { return }
+        tickQueued = true
+        DispatchQueue.main.async { [weak self] in self?.tickQueued = false; self?.tick() }
+    }
+
+    /// Android runs these with each reading: the record against the scooter's report (never a write), the measuring
+    /// window, then what the page shows.
+    func tick() {
+        controller.observe()
+        measure.update()
+        let next = controller.view()
+        view = next
+        if measuring != measure.measuring() { measuring = measure.measuring() }
+        if arming != measure.arming() { arming = measure.arming() }
+        let minutes = measure.measuring() ? measure.minutesLeft() : 0
+        if measureMinutes != minutes { measureMinutes = minutes }
+        if missed == nil, let m = next.missed, !m.shown, visible {
+            missed = m
+            controller.missedShown()
+        }
+    }
+
+    /// The measuring window's end, as Android's chargeDoneNotice words it (a toast on screen; held for Volt's return
+    /// out of sight: the iPhone posts no notifications yet).
+    private func heard(_ notice: ChargeDoneByMeasure.Notice) {
+        let text: String
+        switch notice {
+        case .startSent(let start):
+            text = L.doneStartSent(L.clock(start, zone: zone()))
+        case .armed(let measured, let start, let doneBy, let confirmed):
+            let a = L.clock(start, zone: zone()), b = L.clock(doneBy, zone: zone())
+            var line = measured ? L.measureMeasured(a, b) : L.measurePlanned(a, b)
+            if confirmed > 0 && !visible { line = L.doneSafeToDisconnect(line) }
+            text = L.doneToastSet(line)
+        case .off: text = L.doneToastNotSet(L.measureOff)
+        case .result(let words): text = L.doneToastNotSet(L.measureResult(words))
+        case .notSet(let reason): text = L.doneToastNotSet(L.measureNotSet(reason))
+        case .closed: text = L.measureClosed
+        }
+        message = text
+        tick()
+    }
+
+    // MARK: the context (ScooterService.chargeScheduleContext)
+
+    func zone() -> TimeZone { zoneSource?() ?? TimeZone.current }
+    func nowWall() -> Int64 { wallSource?() ?? Int64((Date().timeIntervalSince1970 * 1000).rounded(.down)) }
+    /// The session clock: the readings' updatedMs and the estimator's progress use it.
+    func nowMono() -> Int64 { connection?.nowMs ?? SessionClock.continuousMs() }
+
+    /// The open session of the selected scooter's connection (or the simulation's), nil otherwise.
+    func liveSession() -> Session? {
+        guard let c = connection, c.phase == .ready, let s = c.session, s.state == .ready, sameScooter(c, s) else { return nil }
+        return s
+    }
+
+    /// Whose record: the selected scooter's, or the simulation's (never stored).
+    func scope() -> String {
+        if let c = connection, c.isSimulated {
+            let pid = c.session?.descriptor.advertisedPid ?? ""
+            return "simulation:" + pid
+        }
+        return model?.activeScooter?.id.uuidString ?? ""
+    }
+
+    /// The connection is the selected scooter's, with its saved serial (Android: active == transport profile, serials equal).
+    private func sameScooter(_ c: ScooterConnection, _ s: Session) -> Bool {
+        if c.isSimulated { return true }
+        guard let active = model?.activeScooter, c.scooterID == active.id else { return false }
+        guard let saved = active.serial, !saved.isEmpty else { return true }
+        return s.serial == saved
+    }
+
+    static let readingFreshMs: Int64 = 10_000
+
+    /// A minute of the day as today's wall time in the zone (the finish time's clock text).
+    static func todayAt(_ minute: Int, zone: TimeZone) -> Int64 {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let day = calendar.startOfDay(for: Date())
+        let at = calendar.date(bySettingHour: minute / 60, minute: minute % 60, second: 0, of: day) ?? day
+        return Int64(at.timeIntervalSince1970 * 1000)
+    }
+
+    /// The minute of the day of a wall time in the zone.
+    static func minuteOfDay(_ wallMs: Int64, zone: TimeZone) -> Int {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let parts = calendar.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: Double(wallMs) / 1000))
+        return (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+    }
+
+    private func fresh(_ metric: Metric?, _ now: Int64) -> Double? {
+        guard let metric, let v = metric.numericValue, v.isFinite, metric.updatedMs > 0,
+              now - metric.updatedMs <= ChargeScheduleHub.readingFreshMs else { return nil }
+        return v
+    }
+
+    func context() -> ChargeScheduleController.Context {
+        var c = ChargeScheduleController.Context()
+        c.now = nowWall()
+        c.mono = nowMono()
+        c.zone = zone()
+        c.scope = scope()
+        c.generation = driver.generation
+        guard let conn = connection, let s = conn.session else { return c }
+        let simulation = conn.isSimulated
+        c.linked = liveSession() != nil
+        c.ready = c.linked
+        let toggle = s.decision("timed_charging"), time = s.decision("charge_start")
+        // English ids (the controller keeps them in its saved status); the catalog shows English only for now.
+        c.toggleReason = toggle.available ? nil : CapabilityResolver.text(toggle.reason)
+        c.timeReason = time.available ? nil : CapabilityResolver.text(time.reason)
+        c.wholeHours = time.layer != .ut5Max
+        guard c.linked else { return c }
+        let now = s.runtime.nowMs
+        let status = s.status
+        let statusAge = status.observedMs < 0 ? Int64.max : now - status.observedMs
+        let statusFresh = statusAge <= ChargeScheduleHub.readingFreshMs
+        c.enabled = simulation || statusFresh ? toggle.current : nil
+        c.statusStale = !simulation && !statusFresh
+        let t = s.telemetry
+        let charging = t.metric("charging_state")
+        let chargingValue = fresh(charging, now)
+        c.charging = chargingValue.flatMap { $0 == 0 || $0 == 1 ? Int($0) : nil }
+        c.sampleMs = charging?.updatedMs ?? 0
+        c.soc = fresh(t.metric("battery_percent"), now)
+        c.target = fresh(t.metric("charge_limit_percent"), now)
+        let limit = t.metric("charge_limit_percent")
+        c.settingsLive = simulation || statusFresh && (c.target != nil || limit == nil || limit!.updatedMs <= 0)
+        if let raw = fresh(t.metric("scheduled_charge_time_raw"), now), raw >= 0, raw <= 4_294_967_295 { c.wireStart = Int64(raw) }
+        if c.charging == 1 {
+            c.estimateMinutes = conn.planningEstimate?.planningMinutesToLimit
+            // The UT5 MAX stock reference with no charger known yet (Automatic still identifying) plans nothing.
+            if ModelRegistry.chargeReferenceProduct(s.descriptor) == Ut5MaxStockChargeReference.PRODUCT_ID,
+               conn.chargeEstimator?.charger(now) == nil {
+                c.estimateUnavailableReason = L.chargerDetectionEnglish
+            }
+        }
+        return c
+    }
+
+    // MARK: the record, per scooter
+
+    final class Store: ChargeScheduleController.Store {
+        private let defaults: UserDefaults
+        init(_ defaults: UserDefaults) { self.defaults = defaults }
+        static func key(_ scope: String) -> String { "charge_schedule_owned_" + scope }
+        func read(_ scope: String) -> String? {
+            scope.hasPrefix("simulation:") ? nil : defaults.string(forKey: Store.key(scope))
+        }
+        func write(_ scope: String, _ value: String) {
+            if !scope.hasPrefix("simulation:") { defaults.set(value, forKey: Store.key(scope)) }
+        }
+    }
+
+    // MARK: the writes
+
+    /// The controller's scooter: each write through the session's gate, its completion true only for a confirmed write
+    /// (Android's finishMutation: the readback, or the clock's accepted reply), always on a later main-queue turn.
+    final class Driver: ChargeScheduleController.Driver {
+        weak var hub: ChargeScheduleHub?
+        /// The connection's generation (Android's connectionGeneration): a new session or connection counts up.
+        private(set) var generation = 0
+        private weak var lastSession: Session?
+        private struct Waiting {
+            let session: Session
+            let feature: String
+            let sent: (() -> Void)?
+            let done: (Bool) -> Void
+        }
+        private var waiting: Waiting?
+
+        func context() -> ChargeScheduleController.Context {
+            noteSession()
+            return hub?.context() ?? ChargeScheduleController.Context()
+        }
+
+        func clock(_ completion: @escaping (Bool) -> Void) {
+            guard let hub else { return later(completion, false) }
+            let now = hub.nowWall(), offset = hub.zone().secondsFromGMT(for: Date(timeIntervalSince1970: Double(now) / 1000))
+            send(nil, completion) { $0.syncClock(unixSeconds: now / 1000, tzOffsetSeconds: offset) }
+        }
+
+        func time(_ wallMs: Int64, _ offsetSeconds: Int, _ completion: @escaping (Bool) -> Void) {
+            time(wallMs, offsetSeconds, sent: {}, completion)
+        }
+
+        func time(_ wallMs: Int64, _ offsetSeconds: Int, sent: @escaping () -> Void, _ completion: @escaping (Bool) -> Void) {
+            guard let hub else { return later(completion, false) }
+            let now = hub.nowWall() / 1000
+            send(sent, completion) { $0.setChargeStart(unixSeconds: wallMs / 1000, tzOffsetSeconds: offsetSeconds, nowUnixSeconds: now) }
+        }
+
+        func enabled(_ enabled: Bool, _ completion: @escaping (Bool) -> Void) {
+            send(nil, completion) { $0.change("timed_charging", to: enabled ? 1 : 0) }
+        }
+
+        private func send(_ sent: (() -> Void)?, _ done: @escaping (Bool) -> Void, _ write: (Session) -> ChangeRequest) {
+            guard waiting == nil, let s = hub?.liveSession() else { return later(done, false) }
+            switch write(s) {
+            case .sent(let frame): waiting = Waiting(session: s, feature: frame.request.feature, sent: sent, done: done)
+            case .alreadySet: later(done, true)
+            case .refused, .invalid: later(done, false)
+            }
+        }
+
+        /// ScooterConnection passes every finished change of its sessions here first.
+        func finished(_ s: Session, _ outcome: ChangeOutcome) {
+            guard let w = waiting, w.session === s else { return }
+            let ok: Bool
+            switch outcome {
+            case .confirmed(let f, _): guard f == w.feature else { return }; ok = true
+            case .clockAccepted: guard w.feature == "clock_sync" else { return }; ok = true
+            case .rejected(let f, _), .acceptedUnreadable(let f), .notConfirmed(let f, _): guard f == w.feature else { return }; ok = false
+            case .cancelled(let f, _): guard f == w.feature else { return }; ok = false
+            }
+            waiting = nil
+            // A cancelled change never went out; any other did.
+            if case .cancelled = outcome {} else { w.sent?() }
+            later(w.done, ok)
+        }
+
+        /// A connection replaced: a write still waiting on a session that has ended is answered false (its session's
+        /// close normally answers it first).
+        func connectionChanged() {
+            noteSession()
+            if let w = waiting, w.session.state.isTerminal || hub?.connection?.session !== w.session {
+                waiting = nil
+                w.sent?()
+                later(w.done, false)
+            }
+        }
+
+        private func noteSession() {
+            let current = hub?.connection?.session
+            if current !== lastSession { generation += 1; lastSession = current }
+        }
+
+        private func later(_ done: @escaping (Bool) -> Void, _ ok: Bool) {
+            DispatchQueue.main.async { done(ok) }
+        }
+    }
+
+    // MARK: the measuring window's surroundings
+
+    final class MeasureEnvironment: ChargeDoneByMeasure.Environment {
+        weak var hub: ChargeScheduleHub?
+        var usable: Bool { hub?.connection.map { !$0.isSimulated } ?? false }
+        var profileId: String { hub?.connection?.isSimulated == true ? "" : hub?.scope() ?? "" }
+        /// The iPhone posts no notifications yet: the window's result waits for Volt's return (ChargeScheduleHub.heard).
+        var notificationsAllowed: Bool { true }
+        var visible: Bool { hub?.visible ?? false }
+        func progress(_ profile: String, _ mono: Int64) -> ChargeProgressTracker.Progress? {
+            hub?.connection?.chargeEstimator?.chargeProgress(mono)
+        }
+        var stockPackModel: Bool { hub?.connection?.planningEstimate?.stockPackModel ?? false }
+        var nowWall: Int64 { hub?.nowWall() ?? 0 }
+        var nowMono: Int64 { hub?.nowMono() ?? 0 }
+        func measured(_ op: ChargeScheduleController.Op) {}
+    }
+}

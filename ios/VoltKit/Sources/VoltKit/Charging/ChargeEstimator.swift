@@ -80,6 +80,8 @@ public final class ChargeEstimator {
     }
 
     /// Whether this charge is slowed now, and why (ChargeSlowdown, Android's chargeSlowdown()): the charging pill's state.
+    /// This charge's progress (the measuring window's: whether Volt saw it begin, or inferred its age).
+    public func chargeProgress(_ nowMs: Int64) -> ChargeProgressTracker.Progress? { progress.progress(setup.profile, nowMs) }
     public func slowdownState(_ nowMs: Int64) -> ChargeSlowdown.State { slowdown.state(setup.profile, nowMs) }
 
     /// Every observer afresh: another scooter (Android's resetChargeEstimateContext).

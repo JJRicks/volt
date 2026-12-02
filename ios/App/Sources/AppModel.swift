@@ -31,6 +31,8 @@ final class AppModel: ObservableObject {
     /// Tests: a stand-in for the Bluetooth transport of a saved scooter's connection.
     var makeTransport: ((_ scooter: UUID, _ scheduler: SessionScheduler) -> ConnectionTransport)?
     private var connectionWatch: AnyCancellable?
+    /// Scheduled charging and Charge done by (the Battery & charging page): one controller, a record per scooter.
+    private(set) lazy var chargeSchedule = ChargeScheduleHub(model: self, defaults: settings)
     private var refreshTimer: Timer?
     private let log = Logger(subsystem: "com.jjricks.volt", category: "app")
 
@@ -46,6 +48,7 @@ final class AppModel: ObservableObject {
         self.makeScheduler = makeScheduler
         saved = store.scooters
         store.onChange = { [weak self] in self?.saved = self?.store.scooters ?? [] }
+        _ = chargeSchedule // follows every connection from launch (observe only: it never writes at connect)
     }
 
     #if DEBUG
@@ -305,7 +308,7 @@ final class AppModel: ObservableObject {
         if let workReasonsSource { return workReasonsSource() }
         return WorkReasons(recording: false,        // isRecording(): ride recording
                     chargeRecording: false,  // isChargeRecording(): charge recording
-                    holding: false,          // holding(): keep-on's hold
+                    holding: chargeSchedule.holding, // holding(): Charge done by measuring, a schedule test (no keep-on yet)
                     chargeAlertHold: false,  // chargeAlertHold(): a watched charge alert
                     chargeLiveHold: false,   // chargeLiveHold(): Live charging
                     phoneSaving: false)      // phoneSaving(): a phone ride being saved
