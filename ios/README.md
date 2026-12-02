@@ -69,6 +69,9 @@ and refuses every such frame.
   "NAVEE".
 - **No service UUID in the advertisement.** The scooter doesn't advertise its service, so a background scan can't find
   it. Reconnect by the saved identifier, or scan in the foreground by name.
+- **Two clocks, as Android has.** `SessionScheduler.nowMs` counts device sleep (mach_continuous_time, Android's
+  elapsedRealtime): it ages the status, motion and warning evidence that admits a change, so a parked report from before
+  a sleep never admits Lock. `awakeMs` stops in sleep (Android's uptimeMillis): it times the scooter's silence.
 - **The poll follows the scooter's replies** as well as a timer, because iOS suspends timers in the background and wakes
   the app only when the scooter sends something.
 - **The advertised model ID comes from the manufacturer data**, which iOS hands over already parsed. Android's fallback

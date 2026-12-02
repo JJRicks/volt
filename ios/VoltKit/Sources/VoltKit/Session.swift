@@ -18,10 +18,31 @@ public protocol ScooterLink: AnyObject {
     func close()
 }
 
-/// Time and deferred work for a session: a monotonic clock in milliseconds, and work to run on the session's queue.
+/// Time and deferred work for a session, and work to run on the session's queue.
+///
+/// Two clocks, as Android's BleController has: `nowMs` must count the time the device sleeps (Android's
+/// elapsedRealtime; on Apple platforms mach_continuous_time, SessionClock.continuousMs), because it ages the evidence
+/// that admits a change (the status read, a parked motion report, a warning, readings): after a sleep they must read as
+/// old. `awakeMs` may stop while the device sleeps (Android's uptimeMillis): it times the scooter's own silence (the
+/// watchdog, the read policy's timeouts, the switched-off verdict), so a sleeping phone never counts its sleep as the
+/// scooter going quiet.
 public protocol SessionScheduler: AnyObject {
     var nowMs: Int64 { get }
+    var awakeMs: Int64 { get }
     func after(_ delayMs: Int64, _ work: @escaping () -> Void)
+}
+
+public extension SessionScheduler {
+    /// A scheduler with one clock uses it for both.
+    var awakeMs: Int64 { nowMs }
+}
+
+/// The platform clocks for a real session.
+public enum SessionClock {
+    /// Milliseconds that keep counting while the device sleeps (mach_continuous_time).
+    public static func continuousMs() -> Int64 { Int64(clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1_000_000) }
+    /// Milliseconds that stop while the device sleeps (mach_absolute_time).
+    public static func awakeMs() -> Int64 { Int64(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1_000_000) }
 }
 
 public enum SessionFailure: Equatable, Sendable {
@@ -141,8 +162,13 @@ public final class Session {
     private var statusSeen = false
     private var pendingSerial: Frame?, pendingStatus: Frame?
     private var lastFrameMs: Int64 = 0, lastPollMs: Int64 = 0, lastBatteryMs: Int64 = -1
-    /// When the last status read (BleController.statusRead) arrived; 0 before the first.
+    /// When the last status read (BleController.statusRead) arrived, on the awake clock (the silence watchdog); 0 before the first.
     private var lastStatusMs: Int64 = 0
+    /// When the latest status read arrived, on the clock that counts sleep (what its freshness is judged on).
+    private var statusMs: Int64 = 0
+    /// Whether this scooter has pushed (0x90/0x91/0x92) on an earlier connection (the saved profile's flag) or this one.
+    /// Android's Profile.pushesSeen: once true, the scooter is judged for being switched off whatever its model.
+    public private(set) var pushesSeen: Bool
     private var pollToken = 0
     /// The latest status read (0x70) and when it came: what every change is decided on.
     private var statusFrame: Frame?
@@ -164,8 +190,10 @@ public final class Session {
     /// - Parameters:
     ///   - expectedSerial: the saved scooter's serial; a different scooter fails the session after the owner check.
     ///   - advertisedPid: the Model ID from this scooter's advertisement, if one was seen (AdvertisedIdentity).
+    ///   - pushesSeenBefore: the saved scooter has pushed on an earlier connection (keep `pushesSeen` with the profile).
     public init(owner: OwnerIdentity, role: OwnerRole = .owner, expectedSerial: String? = nil, advertisedPid: String? = nil,
-                link: ScooterLink, scheduler: SessionScheduler) {
+                pushesSeenBefore: Bool = false, link: ScooterLink, scheduler: SessionScheduler) {
+        self.pushesSeen = pushesSeenBefore
         self.owner = owner
         self.role = role
         self.expectedSerial = expectedSerial
@@ -179,7 +207,7 @@ public final class Session {
     /// The link is up and status notifications are on: start the owner check.
     public func linkReady() {
         guard state == .idle else { return }
-        lastFrameMs = scheduler.nowMs
+        lastFrameMs = scheduler.awakeMs
         authenticate()
     }
 
@@ -216,10 +244,13 @@ public final class Session {
         guard !state.isTerminal else { return }
         generation += 1
         queue.removeAll()
-        if let pending = mutation { finishChange(.cancelled(feature: pending.frame.request.feature, reason: nil)) }
+        let pending = mutation
+        mutation = nil
         power.reset()
         setState(.closed)
         link.close()
+        // Only now, with the session terminal, does the delegate hear: a change started from its callback is refused.
+        if let pending { finishChange(Session.ended(pending)) }
     }
 
     // MARK: the owner check
@@ -234,7 +265,7 @@ public final class Session {
     }
 
     private func handle(_ f: Frame) {
-        lastFrameMs = scheduler.nowMs
+        lastFrameMs = scheduler.awakeMs
         if f.flag != 0 { fail(.unsupportedFirmware); return }
         if f.cmd == Opcode.auth {
             if f.error != 0 { fail(.ownerRejected(f.error)); return }
@@ -257,7 +288,7 @@ public final class Session {
                 send(.read(.serial))
                 send(.read(.vehicle))
                 for command in currentPolicy().afterAuth() { send(.read(command)) }
-                lastPollMs = scheduler.nowMs
+                lastPollMs = scheduler.awakeMs
                 schedulePoll()
             }
             return
@@ -272,7 +303,7 @@ public final class Session {
             return
         }
         guard authenticated else { return }
-        policy?.responded(cmd: f.cmd, status: f.error, dataLength: f.data.count - 1, nowMs: scheduler.nowMs)
+        policy?.responded(cmd: f.cmd, status: f.error, dataLength: f.data.count - 1, nowMs: scheduler.awakeMs)
         if f.cmd == 0x74 && f.error == 0 && f.data.count >= 2 {
             // As Java: US-ASCII, NULs removed, then String.trim() (every character up to U+0020 off both ends).
             var bytes = Array(f.data[1..<min(18, f.data.count)].filter { $0 != 0 })
@@ -285,19 +316,26 @@ public final class Session {
                 serial = received
                 identity = DeviceIdentity(serial: received, advertisedPid: identity.advertisedPid, transport: identity.transport)
                 _ = currentPolicy()
+                // As BleController.remember(): a settings read that arrived before the serial is judged again now the
+                // model is known (a UT5 MAX needs the full 14 bytes).
+                if let early = statusFrame, !statusRead(early) {
+                    statusFrame = nil; pendingStatus = nil; statusSeen = false; statusMs = 0
+                    event("An early status read is too short for this model: waiting for a full one")
+                }
             }
             if state != .ready { pendingSerial = f }
         }
         if statusRead(f) {
             statusSeen = true
-            lastStatusMs = scheduler.nowMs
+            lastStatusMs = scheduler.awakeMs
+            statusMs = scheduler.nowMs
             statusFrame = f
             if state != .ready { pendingStatus = f }
         }
         if state != .ready {
             if serial != nil && statusSeen {
                 setState(.ready)
-                power.start(scheduler.nowMs)
+                power.start(scheduler.awakeMs)
                 for pending in [pendingSerial, pendingStatus].compactMap({ $0 }) { feed(pending) }
                 pendingSerial = nil
                 pendingStatus = nil
@@ -312,7 +350,7 @@ public final class Session {
         observe(f)
         delegate?.sessionReadingsChanged(self)
         // Driven by replies too: a status reply that arrives after the interval brings the next poll forward.
-        if f.cmd == 0x70 && scheduler.nowMs - lastPollMs >= Session.pollIntervalMs { pollTick() }
+        if f.cmd == 0x70 && scheduler.awakeMs - lastPollMs >= Session.pollIntervalMs { pollTick() }
     }
 
     private func feed(_ f: Frame) {
@@ -349,7 +387,7 @@ public final class Session {
     }
 
     /// The latest status read as fields; empty before the first.
-    public var status: StatusFields { StatusFields.of(statusFrame, observedMs: statusFrame == nil ? -1 : lastStatusMs) }
+    public var status: StatusFields { StatusFields.of(statusFrame, observedMs: statusFrame == nil ? -1 : statusMs) }
 
     /// BleController.stationary: a current motion report showing no speed and no driving state.
     public var stationary: Bool {
@@ -421,6 +459,7 @@ public final class Session {
     }
 
     private func begin(_ frame: MutationFrame) -> ChangeRequest {
+        guard state == .ready, mutation == nil else { return .refused(.notConnected, ControlsText.reasonNotConnected) }
         mutationSequence += 1
         mutation = Pending(frame: frame, token: mutationSequence)
         event("Change \(frame.request.feature) queued")
@@ -458,7 +497,10 @@ public final class Session {
             speedRaw = Int(f.data[3]) * (f.cmd == 0x91 ? 10 : 1) + (f.cmd == 0x92 ? Int(f.data[4]) << 8 : 0)
             motionMs = now
         }
-        if f.error == 0 { power.frame(f.cmd, now) }
+        if f.error == 0 && power.frame(f.cmd, scheduler.awakeMs) && !pushesSeen {
+            pushesSeen = true
+            event("Scooter pushes its own reports: judged for being switched off from now on")
+        }
         guard var pending = mutation else { return }
         if pending.sent && f.cmd == pending.frame.cmd {
             if f.error != 0 { finishChange(.rejected(feature: pending.frame.request.feature, status: f.error)); return }
@@ -503,16 +545,21 @@ public final class Session {
         guard let pending = mutation, pending.token == token, !state.isTerminal else { return }
         let feature = pending.frame.request.feature
         let missing = feature == "clock_sync" || statusFrame == nil || ScooterCommands.find(feature).payloadOffset >= statusFrame!.data.count - 1
-        finishChange(pending.ack && missing ? .acceptedUnreadable(feature: feature) : .notConfirmed(feature: feature, lastRead: pending.lastRead))
+        let outcome: ChangeOutcome = pending.ack && missing ? .acceptedUnreadable(feature: feature)
+            : .notConfirmed(feature: feature, lastRead: pending.lastRead)
+        // Terminal first, then the outcome, so nothing started from the callback reaches the scooter.
+        mutation = nil
         fail(.changeNotConfirmed)
+        finishChange(outcome)
     }
 
     private func powerVerdict() -> ScooterPowerState.Result {
-        let now = scheduler.nowMs
+        let now = scheduler.nowMs, awake = scheduler.awakeMs
         func age(_ key: String) -> Int64 { telemetry.metric(key).map { $0.updatedMs < 0 ? -1 : now - $0.updatedMs } ?? -1 }
         let charging = ScooterPowerState.charging(telemetry.number("charging_state"), age("charging_state"), telemetry.number("current_a"), age("current_a"))
         let fresh = status.fresh(now, CapabilityResolver.statusMaxAgeMs)
-        return power.verdict(now, simulation: false, ready: state == .ready, armed: ScooterPowerState.armed(ModelRegistry.ut5Max(descriptor), false),
+        return power.verdict(awake, simulation: false, ready: state == .ready && statusFrame != nil,
+                             armed: ScooterPowerState.armed(ModelRegistry.ut5Max(descriptor), pushesSeen),
                              statusFresh: fresh, charging: charging)
     }
 
@@ -540,7 +587,7 @@ public final class Session {
 
     private func pollTick() {
         guard authenticated, !state.isTerminal else { return }
-        let now = scheduler.nowMs
+        let now = scheduler.awakeMs
         // As BleController.silentLink: no frame at all, or no status read, for the limit. Pushes alone don't keep a
         // stale status looking live.
         if now - lastFrameMs > Session.silenceLimitMs || (lastStatusMs > 0 && now - lastStatusMs > Session.silenceLimitMs) {
@@ -579,7 +626,7 @@ public final class Session {
         }
         // Last line of defence: only reads, the owner check, its reply and the one admitted change reach the link.
         guard MutationGate.mayTransmit(frame.bytes, mutation?.frame.bytes) else { event("Unadmitted write dropped"); pump(); return }
-        if case .read(let command) = frame.kind { policy?.requested(command, nowMs: scheduler.nowMs) }
+        if case .read(let command) = frame.kind { policy?.requested(command, nowMs: scheduler.awakeMs) }
         if case .change = frame.kind, var pending = mutation {
             pending.sent = true
             mutation = pending
@@ -606,10 +653,20 @@ public final class Session {
         generation += 1
         queue.removeAll()
         writing = false
-        if let pending = mutation { finishChange(.cancelled(feature: pending.frame.request.feature, reason: nil)) }
+        let pending = mutation
+        mutation = nil
         power.reset()
         setState(.failed(failure))
         if closeLink { link.close() }
+        // Terminal first (as above).
+        if let pending { finishChange(Session.ended(pending)) }
+    }
+
+    /// How a change ends with its session: one already written may have been applied, so it is not confirmed (as
+    /// BleController's RESULT_NOT_CONFIRMED); only one that never went out is cancelled.
+    private static func ended(_ pending: Pending) -> ChangeOutcome {
+        let feature = pending.frame.request.feature
+        return pending.sent ? .notConfirmed(feature: feature, lastRead: pending.lastRead) : .cancelled(feature: feature, reason: nil)
     }
 
     private func setState(_ next: SessionState) {
@@ -626,8 +683,15 @@ public final class ManualScheduler: SessionScheduler {
     private var tasks: [(at: Int64, order: Int, work: () -> Void)] = []
     private var counter = 0
     public private(set) var nowMs: Int64
+    /// Time slept (sleep(_:)): the awake clock leaves it out.
+    private var slept: Int64 = 0
+    public var awakeMs: Int64 { nowMs - slept }
 
     public init(startMs: Int64 = 1_000) { nowMs = startMs }
+
+    /// The device sleeps: the continuous clock jumps, the awake clock doesn't, and nothing runs. Timers due in between
+    /// run at the next advance, late, as a woken device runs them.
+    public func sleep(_ ms: Int64) { nowMs += ms; slept += ms }
 
     public func after(_ delayMs: Int64, _ work: @escaping () -> Void) {
         counter += 1

@@ -62,7 +62,7 @@ public final class SimulatedScooter: ScooterLink {
             if appliesChanges { apply(change.bytes) }
         case .read(let command):
             guard !silent, let data = replies[command] else { return }
-            reply(Int(command.rawValue), data)
+            reply(Int(command.rawValue), data, delayMs: readDelayMs[command])
         }
     }
 
@@ -92,10 +92,13 @@ public final class SimulatedScooter: ScooterLink {
     /// Sends an unsolicited report (0x90, 0x91, 0x92) as the scooter does while it is on.
     public func push(_ cmd: Int, _ dataWithStatus: [UInt8]) { reply(cmd, dataWithStatus) }
 
-    private func reply(_ cmd: Int, _ data: [UInt8]) {
+    /// A read's reply delay, where it differs from replyDelayMs (to change the order replies arrive in).
+    public var readDelayMs: [ReadCommand: Int64] = [:]
+
+    private func reply(_ cmd: Int, _ data: [UInt8], delayMs: Int64? = nil) {
         let packet = Wire.encode(cmd: cmd, data: data, lengthPresent: true, flag: 0)
         var at = 0
-        var delay = replyDelayMs
+        var delay = delayMs ?? replyDelayMs
         while at < packet.count {
             let chunk = Array(packet[at..<min(packet.count, at + chunkSize)])
             at += chunkSize

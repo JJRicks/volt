@@ -277,11 +277,13 @@ public enum ReadingsReport {
     }
 }
 
-/// A SessionScheduler on a dispatch queue, with a monotonic clock.
+/// A SessionScheduler on a dispatch queue. nowMs keeps counting while the Mac sleeps (it ages status and motion
+/// evidence); awakeMs doesn't (it times the scooter's silence). See SessionScheduler.
 public final class DispatchScheduler: SessionScheduler {
     private let queue: DispatchQueue
     public init(queue: DispatchQueue = .main) { self.queue = queue }
-    public var nowMs: Int64 { Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000) }
+    public var nowMs: Int64 { SessionClock.continuousMs() }
+    public var awakeMs: Int64 { SessionClock.awakeMs() }
     public func after(_ delayMs: Int64, _ work: @escaping () -> Void) {
         queue.asyncAfter(deadline: .now() + .milliseconds(Int(max(0, delayMs))), execute: work)
     }
