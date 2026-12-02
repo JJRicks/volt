@@ -92,6 +92,15 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(session.state, .failed(.unrecognisedScooter))
     }
 
+    func testSerialIsTrimmedAsJavaTrimsIt() {
+        // As BleController: only data bytes 1-17 count, NULs dropped, then String.trim(); later bytes are ignored.
+        let (session, _, _, _) = run { $0.replies[.serial] = [0] + Array("N25380000US000001".utf8) + [0, 0x0a, 0x41] }
+        let (padded, _, _, _) = run { $0.replies[.serial] = [0, 0x20] + Array("N25380000US00000".utf8) + [0x01] }
+        XCTAssertEqual(padded.state, .failed(.unrecognisedScooter)) // 16 characters left after the trim
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertEqual(session.serial, "N25380000US000001")
+    }
+
     func testSilentScooterLosesTheSignal() {
         let (session, _, _, _) = run(configure: { $0.silent = true }, ms: 15_000)
         XCTAssertEqual(session.state, .failed(.signalLost))

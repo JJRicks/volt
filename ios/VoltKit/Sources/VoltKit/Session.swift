@@ -217,8 +217,11 @@ public final class Session {
         guard authenticated else { return }
         policy?.responded(cmd: f.cmd, status: f.error, dataLength: f.data.count - 1, nowMs: scheduler.nowMs)
         if f.cmd == 0x74 && f.error == 0 && f.data.count >= 2 {
-            let bytes = f.data[1..<min(18, f.data.count)].filter { $0 != 0 }
-            let received = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespaces)
+            // As Java: US-ASCII, NULs removed, then String.trim() (every character up to U+0020 off both ends).
+            var bytes = Array(f.data[1..<min(18, f.data.count)].filter { $0 != 0 })
+            while let first = bytes.first, first <= 0x20 { bytes.removeFirst() }
+            while let last = bytes.last, last <= 0x20 { bytes.removeLast() }
+            let received = String(decoding: bytes, as: UTF8.self)
             guard bytes.allSatisfy({ $0 < 0x80 }), DeviceIdentity.validSerial(received) else { fail(.unrecognisedScooter); return }
             if let expectedSerial, !expectedSerial.isEmpty, expectedSerial != received { fail(.notExpectedScooter); return }
             if serial != received {

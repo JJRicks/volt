@@ -85,12 +85,17 @@ public final class BluetoothScooterLink: NSObject, ScooterLink {
         guard !closed, let peripheral, let command else { finishWrite(false); return }
         let bytes = frame.bytes
         if let writeFilter, !writeFilter(bytes) { finishWrite(false); return }
-        // As Volt on Android: write without response when the characteristic offers it.
-        if command.properties.contains(.writeWithoutResponse) {
+        // As Volt on Android: write without response when the characteristic offers it, but only when the frame fits
+        // one write (Android asks for a 185-byte MTU; iOS negotiates its own). A 24-byte challenge reply doesn't fit
+        // the default 20 bytes, so it goes as a write with response, which CoreBluetooth can split.
+        if command.properties.contains(.writeWithoutResponse)
+            && peripheral.maximumWriteValueLength(for: .withoutResponse) >= bytes.count {
             peripheral.writeValue(Data(bytes), for: command, type: .withoutResponse)
             if peripheral.canSendWriteWithoutResponse { finishWrite(true) } else { awaitingWriteReady = true }
-        } else {
+        } else if command.properties.contains(.write) {
             peripheral.writeValue(Data(bytes), for: command, type: .withResponse)
+        } else {
+            finishWrite(false)
         }
     }
 
