@@ -209,22 +209,51 @@ public final class ControlPanel {
         }
     }
 
-    private func sections(_ s: Session) -> [Section] {
-        let d = s.descriptor
+    /// Which rows each page shows for a model, and how: decided from the model alone, so it's kept per descriptor
+    /// (ModelRegistry.experimental compares the model with every listed one).
+    private enum Placement { case topSpeed, ordinary, experimental }
+    private struct Placed { let key: String; let placement: Placement }
+    private struct PagePlan { let page: String; let rows: [Placed] }
+    private var layout: (descriptor: DeviceDescriptor, pages: [PagePlan])?
+
+    private static func placement(_ id: String, _ d: DeviceDescriptor, topSpeed: Bool, lab: [String]) -> Placed? {
+        guard let f = ScooterCommands.feature(id), !ControlsPages.never.contains(id), f.type != .time, f.type != .pin,
+              !f.sensitive, !f.requiresBond else { return nil }
+        if id == "maximum_speed" && topSpeed { return Placed(key: id, placement: .topSpeed) }
+        if ControlsPages.rowOffered(id, d) { return Placed(key: id, placement: .ordinary) }
+        if ControlsPages.labOffered(id, d, lab: lab) { return Placed(key: id, placement: .experimental) }
+        return nil
+    }
+
+    private func pageLayout(_ d: DeviceDescriptor) -> [PagePlan] {
+        if let layout, layout.descriptor == d { return layout.pages }
         let lab = ModelRegistry.experimental(d)
         let topSpeed = ControlsPages.topSpeedCard(d)
-        return ControlPanel.pages.compactMap { page in
-            guard let spec = ControlsPages.spec(page) else { return nil }
-            let rows = spec.rows.compactMap { id -> Row? in
-                guard let f = ScooterCommands.feature(id), !ControlsPages.never.contains(id), f.type != .time, f.type != .pin,
-                      !f.sensitive, !f.requiresBond else { return nil }
-                if id == "maximum_speed" && topSpeed { return row(f, s, kind: .topSpeed) }
-                if ControlsPages.rowOffered(id, d) { return row(f, s, kind: nil) }
-                if ControlsPages.labOffered(id, d, lab: lab) { return experimentalRow(f, s) }
-                return nil
-            }
-            return rows.isEmpty ? nil : Section(page: page, title: ControlsText.pageTitles[page] ?? page, rows: rows)
+        var pages: [PagePlan] = []
+        for page in ControlPanel.pages {
+            guard let spec = ControlsPages.spec(page) else { continue }
+            let rows = spec.rows.compactMap { ControlPanel.placement($0, d, topSpeed: topSpeed, lab: lab) }
+            if !rows.isEmpty { pages.append(PagePlan(page: page, rows: rows)) }
         }
+        layout = (d, pages)
+        return pages
+    }
+
+    private func sections(_ s: Session) -> [Section] {
+        var out: [Section] = []
+        for plan in pageLayout(s.descriptor) {
+            var rows: [Row] = []
+            for item in plan.rows {
+                guard let f = ScooterCommands.feature(item.key) else { continue }
+                switch item.placement {
+                case .topSpeed: rows.append(row(f, s, kind: .topSpeed))
+                case .ordinary: rows.append(row(f, s, kind: nil))
+                case .experimental: rows.append(experimentalRow(f, s))
+                }
+            }
+            out.append(Section(page: plan.page, title: ControlsText.pageTitles[plan.page] ?? plan.page, rows: rows))
+        }
+        return out
     }
 
     /// The values a row offers: its decision's choices (or, for a number, every step of its variant), each allowed by
