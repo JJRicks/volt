@@ -168,6 +168,8 @@ done < <(grep -v '^#' "$TEST_DIR/parity-exports.tsv")
 sources+=("$APP_DIR/src/com/jjricks/volt/WorkReasons.java")
 # Its range and rides cases (tests/ParityExportRides.java; LiveRangeScenarios, RideText and RangeFigure come from the lists above and below).
 sources+=("$TEST_DIR/ParityExportRides.java" "$APP_DIR/src/com/jjricks/volt/RangeSource.java" "$APP_DIR/src/com/jjricks/volt/RideChargeRule.java")
+# Settings' cases (ParityExportSettings) run the language picker as it is.
+sources+=("$APP_DIR/src/com/jjricks/volt/LanguagePicker.java")
 # The replay kit's Java side and its synthetic folders (tools/ios/replay-compare.sh).
 sources+=("$TEST_DIR/RealDataDigest.java" "$TEST_DIR/RealDataFixtures.java")
 # Model compatibility suites (separate block to limit merge conflicts with sibling branches).

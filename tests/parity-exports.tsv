@@ -14,5 +14,6 @@ prefs	ParityExportPrefs.build
 readings	ParityExport.readings
 rides	ParityExportRides.rides
 rides-recorder	ParityExportRideRecorder.build
+settings	ParityExportSettings.build
 text	ParityExportText.build
 units	ParityExportUnits.units
