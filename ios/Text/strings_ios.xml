@@ -101,4 +101,9 @@
     <!-- Shown as written (formatted="false"), as Android's T shows such a key: the parity case for a literal %, which
          ios/Parity/text-v1.json checks. Not on a screen yet. -->
     <string name="ios_percent_literal" formatted="false">100% charged</string>
+    <!-- Settings › About & permissions on the iPhone: its Bluetooth permission row (Android's Nearby devices), and the
+         licence notes that apply to the iPhone app (Android's list is in MoreScreen.licenses). -->
+    <string name="ios_about_bluetooth">Bluetooth</string>
+    <string name="ios_about_license_saira">Saira typeface\nCopyright 2020 The Saira Project Authors. SIL Open Font License 1.1; not covered by the app\'s MIT licence.</string>
+    <string name="ios_about_license_protocol">Protocol research reference\npepperonas/navee-st3-pro, MIT License.</string>
 </resources>

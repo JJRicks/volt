@@ -56,6 +56,15 @@ final class SettingsParityTests: XCTestCase {
         }
     }
 
+    func testUnitsSummary() throws {
+        let cases = try list("unitsSummary")
+        XCTAssertEqual(cases.count, 24)
+        for c in cases {
+            XCTAssertEqual(UnitPreferences.summary(units: c["units"] as! String, temperature: c["temperature"] as! String,
+                                                   hours24: c["hours24"] as! Bool), c["value"] as? String)
+        }
+    }
+
     func testDisplayLocale() throws {
         for c in try list("displayLocale") {
             let current = Locale(identifier: (c["current"] as! String).replacingOccurrences(of: "-", with: "_"))

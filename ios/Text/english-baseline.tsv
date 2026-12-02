@@ -38,6 +38,7 @@ ios/VoltKit/Sources/VoltKit/Rides/RideRecorder.swift	3	journal gap reasons: file
 ios/VoltKit/Sources/VoltKit/Rides/RideStore.swift	7	ride summary notes: English in Java too (RideStore); move with Android
 ios/VoltKit/Sources/VoltKit/Rides/RideText.swift	1	Java number spellings (Infinity)
 ios/VoltKit/Sources/VoltKit/Session.swift	8	session event log lines (diagnostics); the app shows its own L text
+ios/VoltKit/Sources/VoltKit/Settings/AppSettingsRules.swift	11	language endonyms: data, as the generated AppLanguages.ENDONYMS (l10n/lang/*.tsv), each in its own language; DisplayTime.recent's fixed English "dd MMM" pattern, as in Java
 ios/VoltKit/Sources/VoltKit/Telemetry.swift	127	Telemetry catalogue: English ids and data, as Telemetry.java; display names come from ScooterReadingLabels
 ios/VoltKit/Sources/VoltKit/Text/TextCatalog.swift	2	assertion messages
 ios/VoltKit/Sources/VoltKit/Units/DisplayUnits.swift	1	Java number spellings (Infinity)

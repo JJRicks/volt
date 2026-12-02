@@ -71,6 +71,15 @@ final class ParityExportSettings {
                 out.key("phone24").bool(phone).key("is24").bool(is24).close('}');
             }
         out.close(']');
+        // The Units row's value (MoreScreen.unitsSummary): distance, temperature and the clock the time format gives.
+        out.key("unitsSummary").open('[');
+        for (String units : new String[] {"mi", "km", "dual", "x"})
+            for (String temperature : new String[] {"c", "f", "x"})
+                for (boolean hours24 : new boolean[] {false, true})
+                    out.open('{').key("units").str(units).key("temperature").str(temperature).key("hours24").bool(hours24)
+                            .key("value").str(("km".equals(units) ? "km" : "dual".equals(units) ? "mi + km" : "mi") + " · "
+                                    + ("f".equals(temperature) ? "°F" : "°C") + " · " + (hours24 ? "24h" : "12h")).close('}');
+        out.close(']');
         // Fmt.displayLocale: a shown language and the phone's locale.
         out.key("displayLocale").open('[');
         String[][] locales = {{"en", "en-US"}, {"en", "en-GB"}, {"en", "de-DE"}, {"de", "de-AT"}, {"de", "en-US"}, {"pt-BR", "pt-PT"},

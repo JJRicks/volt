@@ -252,3 +252,10 @@ public final class ConnectionFeedbackState<Source: Equatable> {
         return connected ? .connected : .disconnected
     }
 }
+
+extension UnitPreferences {
+    /// The Settings row's Units value (MoreScreen.unitsSummary): "mi · °C · 12h", the clock as the time format gives it.
+    public static func summary(units: String, temperature: String, hours24: Bool) -> String {
+        summary(units: units, temperature: temperature) + " · " + (hours24 ? "24h" : "12h")
+    }
+}

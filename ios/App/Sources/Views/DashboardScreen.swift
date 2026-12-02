@@ -169,11 +169,12 @@ struct DashboardState {
         return L.lastSeen(status == L.notConnected ? L.disconnectedWord : status, DashboardState.lastSeenText(lastSeen))
     }
 
-    /// The time alone when it was today, else the date as well, so yesterday's readings never look like today's.
-    static func lastSeenText(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
-        calendar.isDate(date, inSameDayAs: now)
-            ? date.formatted(date: .omitted, time: .shortened)
-            : date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+    /// Android's DisplayTime.recent: the time alone when it was today, else "01 DEC · " first, so yesterday's readings
+    /// never look like today's; the clock in Settings' time format (Units › Time format).
+    static func lastSeenText(_ date: Date, now: Date = Date(), zone: TimeZone = .current,
+                             use24Hour: Bool = AppSettingsState.use24Hour, locale: Locale = AppSettingsState.displayLocale) -> String {
+        DisplayTime.recent(wallMs: Int64((date.timeIntervalSince1970 * 1000).rounded()), nowMs: Int64((now.timeIntervalSince1970 * 1000).rounded()),
+                           use24Hour: use24Hour, zone: zone, locale: locale)
     }
 
     /// When this scooter's current carries no direction (PowerSign), the Current and Power tiles say so.
@@ -201,9 +202,7 @@ struct DashboardContent: View {
         case .ios: IOSDashboard(state: state, retry: retry, dismissNote: { connection.dismissNote() })
         }
         }
-        // iOS's haptics: a tap when the scooter opens, a warning when the connection stops for the owner.
-        .sensoryFeedback(.success, trigger: state.live) { _, live in live }
-        .sensoryFeedback(.warning, trigger: state.stoppedReason) { _, why in why != nil }
+        // The connection's haptics are Android's connection cues (ConnectionCues, at the app's root).
     }
 
     private func retry() {

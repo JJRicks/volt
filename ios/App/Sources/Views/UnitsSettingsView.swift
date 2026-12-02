@@ -10,21 +10,25 @@ import VoltKit
 struct UnitsSettingsView: View {
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
     @AppStorage(UnitPreferences.temperatureKey) private var temperature = UnitPreferences.temperatureDefault
+    @AppStorage(TimeFormat.pref.name) private var timeFormat = TimeFormat.fallback
 
     var body: some View {
         VoltPage(title: L.unitsTitle) {
-            UnitsField(title: L.unitsDistance, options: UnitPreferences.unitsOptions, selection: $units)
-            UnitsField(title: L.unitsTemperature, options: UnitPreferences.temperatureOptions, selection: $temperature)
+            UnitsField(title: L.unitsDistance, options: UnitPreferences.unitsOptions,
+                       selection: shown($units, UnitPreferences.normalizedUnits))
+            UnitsField(title: L.unitsTemperature, options: UnitPreferences.temperatureOptions,
+                       selection: shown($temperature, UnitPreferences.normalizedTemperature))
+            // Android's third field (MoreScreen.units): Follow system, 12 hour, 24 hour.
+            UnitsField(title: L.unitsTime, options: Array(zip(TimeFormat.names, TimeFormat.values)).map { (label: $0.0, value: $0.1) },
+                       selection: shown($timeFormat) { TimeFormat.values.contains($0) ? $0 : TimeFormat.fallback })
         }
         .navigationTitle("")
-        // A stored value Android doesn't know (none of its options) becomes Android's default, so a choice always shows.
-        .onAppear { normalize() }
     }
 
-    private func normalize() {
-        let u = UnitPreferences.normalizedUnits(units), t = UnitPreferences.normalizedTemperature(temperature)
-        if u != units { units = u }
-        if t != temperature { temperature = t }
+    /// A stored value Android doesn't know (none of its options) shows as Android's default, as segmentedField's restyle
+    /// selects it, and is never written back just by opening the page: only a pick writes.
+    private func shown(_ stored: Binding<String>, _ normalized: @escaping (String) -> String) -> Binding<String> {
+        Binding(get: { normalized(stored.wrappedValue) }, set: { if $0 != stored.wrappedValue { stored.wrappedValue = $0 } })
     }
 }
 
