@@ -66,7 +66,8 @@ struct LockBarView: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .disabled(bar.target == nil)
+        // While pending the bar stays at full strength (its knob spins); the tap itself does nothing (no target).
+        .disabled(bar.target == nil && !bar.pending)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(bar.pending ? ControlsText.lockUpdating : bar.accessibilityLabel)
         .accessibilityAddTraits(.isButton)
