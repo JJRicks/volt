@@ -42,11 +42,11 @@ private struct UnitsField: View {
                 VoltCard(padding: 0) {
                     VStack(spacing: 0) {
                         ForEach(Array(options.enumerated()), id: \.element.value) { index, option in
-                            if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1).padding(.leading, 18) }
+                            if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1).padding(.leading, VoltMetrics.cardPadding) }
                             Button { selection = option.value } label: {
                                 HStack {
                                     Text(option.label)
-                                        .font(Saira.font(.semibold, 18, relativeTo: .body))
+                                        .font(VoltType.rowTitle.font)
                                         .foregroundStyle(VoltPalette.text)
                                         .fixedSize(horizontal: false, vertical: true)
                                     Spacer(minLength: 8)
@@ -54,8 +54,9 @@ private struct UnitsField: View {
                                         Image(systemName: "checkmark").foregroundStyle(VoltPalette.accentText).accessibilityHidden(true)
                                     }
                                 }
-                                .padding(.horizontal, 18)
-                                .padding(.vertical, 14)
+                                .padding(.horizontal, VoltMetrics.cardPadding)
+                                .padding(.vertical, VoltMetrics.rowPaddingVertical)
+                                .frame(minHeight: VoltMetrics.rowMinHeight)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -81,20 +82,20 @@ struct UnitsRow: View {
 
     var body: some View {
         NavigationLink(value: Route.units) {
-            VoltCard(padding: 14, outlined: true) {
-                HStack(spacing: 14) {
+            VoltCard(padding: VoltMetrics.cardPadding, outlined: true) {
+                HStack(spacing: VoltMetrics.rowIconGap) {
                     VoltIconSquare(symbol: "ruler")
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L.unitsTitle)
-                            .font(Saira.font(.bold, 20, relativeTo: .title3))
+                            .font(VoltType.rowTitle.font)
                             .foregroundStyle(VoltPalette.text)
                         Text(UnitPreferences.summary(units: units, temperature: temperature))
-                            .font(Saira.font(.regular, 15, relativeTo: .subheadline))
+                            .font(VoltType.rowValue.font)
                             .foregroundStyle(VoltPalette.muted)
                     }
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.right")
-                        .font(.body.weight(.semibold))
+                        .voltSymbol(13, weight: .semibold)
                         .foregroundStyle(VoltPalette.muted)
                         .accessibilityHidden(true)
                 }
