@@ -1270,9 +1270,11 @@ final class ParityExportRides {
         for (String tag : new String[] {"en-US-u-fw-sun", "en-US-u-fw-mon", "en-GB-u-fw-tue", "de-DE-u-fw-wed", "en-US-u-fw-thu", "fr-FR-u-fw-fri", "en-US-u-fw-sat"})
             out.open('{').key("fw").str(Locale.forLanguageTag(tag).getUnicodeLocaleType("fw")).key("expect").num(RideTotals.firstDayOfWeek(Locale.forLanguageTag(tag))).close('}');
         out.close(']').key("cases").open('[');
-        String[] zones = {"UTC", "America/Boise", "Asia/Kolkata", "America/Havana", "Australia/Lord_Howe", "Pacific/Chatham"};
+        // Zones whose rules have stood for years, so every JDK and Apple OS agrees (Cuba changed its rules, so tzdata versions
+        // differ on Havana). Beirut changes its clocks at midnight.
+        String[] zones = {"UTC", "America/Boise", "Asia/Kolkata", "Asia/Beirut", "Australia/Lord_Howe", "Pacific/Chatham"};
         // Local times (zone's own) to take as now: ordinary days, month and week edges, DST change days, midnight itself.
-        int[][] nows = {{2026, 12, 2, 1, 39}, {2026, 12, 1, 0, 0}, {2026, 11, 30, 23, 59}, {2026, 3, 8, 12, 0}, {2026, 3, 9, 0, 30},
+        int[][] nows = {{2026, 12, 2, 1, 39}, {2026, 12, 1, 0, 0}, {2026, 11, 30, 23, 59}, {2026, 3, 8, 12, 0}, {2026, 3, 9, 0, 30}, {2026, 3, 29, 12, 0}, {2026, 10, 25, 12, 0},
                 {2026, 11, 1, 1, 30}, {2026, 11, 2, 9, 0}, {2026, 1, 1, 0, 0}, {2026, 2, 28, 23, 0}, {2026, 4, 5, 6, 0}, {2026, 10, 4, 8, 0},
                 {2026, 9, 27, 4, 0}, {2026, 12, 31, 23, 59}};
         Random random = new Random(19);
