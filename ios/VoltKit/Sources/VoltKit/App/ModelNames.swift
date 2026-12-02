@@ -1,5 +1,5 @@
 // A scooter's model name for the app's scooter list, ported from ModelRegistry.modelName (with its KNOWN table) in
-// Volt's src/com/jjricks/volt/ModelRegistry.java. Parity: ios/Parity/app-v1.json ("modelNames").
+// Volt's src/com/jjricks/volt/ModelRegistry.java, and its drive-mode label product (driveModeLabelProduct). Parity: ios/Parity/app-v1.json ("modelNames").
 //
 // The owner-typed model (DeviceDescriptor.ownerModel) isn't ported: the iPhone app has no "Which model is it?" yet.
 
@@ -13,6 +13,20 @@ public enum ModelNames {
         guard !d.advertisedPid.isEmpty, !resolution.conflict,
               resolution.layer == .oemGroup || resolution.layer == .shared else { return "" }
         return known[d.advertisedPid] ?? ""
+    }
+
+    /// ModelRegistry.driveModeLabelProduct: which model's drive-mode names to use (Telemetry.drivingModeLabel's product),
+    /// 0 for raw codes.
+    public static func driveModeLabelProduct(_ d: DeviceIdentity) -> Int {
+        let resolution = ModelRegistry.resolve(d)
+        if resolution.layer == .ut5Max { return 2538 }
+        guard !d.advertisedPid.isEmpty, !resolution.conflict, resolution.layer == .oemGroup || resolution.layer == .shared,
+              known[d.advertisedPid] != nil else { return 0 }
+        let pid = d.advertisedPid
+        // The ST3 Pro's own table; the UT5 Ultra X assumed to share the UT5 MAX's names (maintainer, Nov 2026).
+        if pid == "23452" { return 23452 }
+        if pid == "25852" { return 2538 }
+        return ["25462", "22131", "24162", "24182"].contains(pid) ? 25462 : 0
     }
 
     /// ModelRegistry.KNOWN's names by exact advertised Model ID (the photos and feature lists stay on Android for now).

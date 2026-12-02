@@ -119,7 +119,8 @@ struct VoltPill: View {
     }
 }
 
-/// Android's red "Simulation · Exit" bar while the simulation runs.
+/// Android's red "Simulation · Exit" bar while the simulation runs (at the top of the page here, under the
+/// navigation bar, so the bar's glass doesn't turn red).
 struct SimulationBanner: View {
     let exit: () -> Void
 
@@ -128,8 +129,10 @@ struct SimulationBanner: View {
             Text(L.simulationBanner)
                 .font(Saira.font(.bold, 17, relativeTo: .headline))
                 .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, minHeight: 44)
-                .background(VoltPalette.accent)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(VoltPalette.accent))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(L.simulationBannerAccessibility)

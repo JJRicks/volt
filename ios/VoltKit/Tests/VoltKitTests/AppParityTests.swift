@@ -12,6 +12,7 @@ final class AppParityTests: XCTestCase {
             let identity = DeviceIdentity(serial: item["serial"] as? String, advertisedPid: item["advertisedPid"] as? String,
                                           transport: transport)
             XCTAssertEqual(ModelNames.modelName(identity), item["expect"] as! String, "\(item)")
+            XCTAssertEqual(ModelNames.driveModeLabelProduct(identity), item["driveModeProduct"] as! Int, "\(item)")
         }
     }
 

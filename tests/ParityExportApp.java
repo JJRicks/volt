@@ -9,7 +9,8 @@ import java.util.List;
  * ios/VoltKit/Tests/VoltKitTests/AppParityTests.swift. Registered in ParityExport.main's files map, so tests/run.sh
  * checks it and tests/parity-export.sh rewrites it like the others.
  *
- * Covers the logic the app shell ports: a scooter's model name (ModelRegistry.modelName, for the scooter list), whether
+ * Covers the logic the app shell ports: a scooter's model name (ModelRegistry.modelName, for the scooter list) and its
+ * drive-mode names (ModelRegistry.driveModeLabelProduct, for the dashboard), whether
  * typed text is an owner key (KeyRoute.ofIdentityInput's TYPED shape, for Add a scooter), and the charging rule
  * (ScooterPowerState.charging, for the dashboard).
  */
@@ -20,7 +21,7 @@ final class ParityExportApp {
         ParityExport.Json out = new ParityExport.Json();
         out.open('{');
         out.key("format").str("volt-parity").key("version").num(ParityExport.VERSION).key("generator").str("tests/ParityExportApp.java")
-                .key("covers").str("ModelRegistry.modelName, KeyRoute.ofIdentityInput (typed owner keys) and ScooterPowerState.charging");
+                .key("covers").str("ModelRegistry.modelName and driveModeLabelProduct, KeyRoute.ofIdentityInput (typed owner keys) and ScooterPowerState.charging");
 
         out.key("modelNames").open('[');
         List<String> pids = new ArrayList<String>(Arrays.asList("", "2538", "25382", "25381", "2547", "9999", "12345", "65535",
@@ -40,7 +41,8 @@ final class ParityExportApp {
                     if (transport != DeviceDescriptor.Transport.STANDARD && !(serial.isEmpty() && (pid.equals("2538") || pid.equals("25382")))) continue;
                     DeviceDescriptor d = DeviceDescriptor.of(serial, pid, pid.isEmpty() ? 0 : 1, null, false, transport, 0);
                     out.open('{').key("serial").str(serial).key("advertisedPid").str(pid).key("transport").str(transport.name())
-                            .key("expect").str(ModelRegistry.modelName(d)).close('}');
+                            .key("expect").str(ModelRegistry.modelName(d))
+                            .key("driveModeProduct").num(ModelRegistry.driveModeLabelProduct(d)).close('}');
                 }
             }
         }

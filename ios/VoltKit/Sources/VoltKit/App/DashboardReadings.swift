@@ -24,6 +24,8 @@ public struct DashboardReadings: Equatable, Sendable {
     public var odometer: ReadingValue
     public var temperature: ReadingValue
     public var lock: LockReading
+    /// Telemetry.drivingModeLabel with the model's names ("SPORT"), or a raw code; nil before any mode arrived.
+    public var driveMode: String?
     /// ScooterPowerState.charging over fresh readings; nil before any charging state or current arrived.
     public var charging: Bool?
     /// Telemetry's catalogue, grouped in its own order; readings not supplied yet are left out.
@@ -32,7 +34,7 @@ public struct DashboardReadings: Equatable, Sendable {
     public static func == (a: DashboardReadings, b: DashboardReadings) -> Bool {
         a.batteryPercent == b.batteryPercent && a.voltage == b.voltage && a.current == b.current && a.power == b.power
             && a.speed == b.speed && a.range == b.range && a.odometer == b.odometer && a.temperature == b.temperature
-            && a.lock == b.lock && a.charging == b.charging
+            && a.lock == b.lock && a.driveMode == b.driveMode && a.charging == b.charging
             && a.groups.map(\.name) == b.groups.map(\.name) && a.groups.map(\.metrics) == b.groups.map(\.metrics)
     }
 
@@ -42,7 +44,8 @@ public struct DashboardReadings: Equatable, Sendable {
     public static let groupOrder = [Telemetry.groupBattery, Telemetry.groupRide, Telemetry.groupSettings,
                                     Telemetry.groupDevice, Telemetry.groupDiagnostics]
 
-    public init(telemetry t: Telemetry, nowMs: Int64) {
+    /// - Parameter driveModeProduct: ModelNames.driveModeLabelProduct for the scooter (0: raw codes).
+    public init(telemetry t: Telemetry, nowMs: Int64, driveModeProduct: Int = 0) {
         func value(_ key: String, _ decimals: Int, _ unit: String) -> ReadingValue {
             guard let n = t.number(key) else { return ReadingValue(number: nil, unit: unit, raw: nil) }
             return ReadingValue(number: JavaFormat.fixed(n, decimals), unit: unit, raw: n)
@@ -55,6 +58,7 @@ public struct DashboardReadings: Equatable, Sendable {
         range = value("remaining_range_km", 0, "km")
         odometer = value("odometer_km", 1, "km")
         temperature = value("temperature_c", 0, "°C")
+        driveMode = t.number("driving_mode").map { Telemetry.drivingModeLabel(productId: driveModeProduct, code: $0) }
         switch t.number("lock_status") {
         case 1: lock = .locked
         case 0: lock = .unlocked

@@ -225,7 +225,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     func refresh() { if let session { publishReadings(session) } }
 
     private func publishReadings(_ s: Session) {
-        let next = DashboardReadings(telemetry: s.telemetry, nowMs: scheduler.nowMs)
+        let next = DashboardReadings(telemetry: s.telemetry, nowMs: scheduler.nowMs,
+                                     driveModeProduct: ModelNames.driveModeLabelProduct(s.identity))
         if next != readings { readings = next }
     }
 

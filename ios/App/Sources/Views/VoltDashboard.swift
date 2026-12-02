@@ -15,6 +15,7 @@ struct VoltDashboard: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                if state.isSimulated { SimulationBanner(exit: exitSimulation) }
                 header
                 if state.busy || state.stoppedReason != nil { statusTile }
                 batteryTile
@@ -24,7 +25,7 @@ struct VoltDashboard: View {
                     SmallTile(symbol: "bolt", label: L.voltageShort, value: ValueText(state.r.voltage))
                     SmallTile(symbol: "arrow.up.arrow.down", label: L.currentShort, value: ValueText(state.r.current))
                     SmallTile(symbol: "gauge.with.dots.needle.33percent", label: L.powerShort, value: ValueText(state.r.power))
-                    SmallTile(symbol: "map", label: L.range, value: ValueText(state.r.range))
+                    SmallTile(symbol: "speedometer", label: L.speed, value: ValueText(state.r.speed))
                     SmallTile(symbol: "thermometer.medium", label: L.temperature, value: ValueText(state.r.temperature))
                     SmallTile(symbol: state.r.charging == true ? "bolt.batteryblock.fill" : "bolt.batteryblock",
                               label: L.charging, value: nil, text: state.chargingText)
@@ -39,9 +40,6 @@ struct VoltDashboard: View {
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if state.isSimulated { SimulationBanner(exit: exitSimulation) }
         }
         .background(VoltPalette.background.ignoresSafeArea())
         .navigationTitle("")
@@ -58,7 +56,7 @@ struct VoltDashboard: View {
             .font(Saira.font(.regular, 15, relativeTo: .subheadline))
             .foregroundStyle(VoltPalette.muted)
             Text(state.title)
-                .font(Saira.font(.bold, 34, relativeTo: .largeTitle))
+                .font(Saira.font(.bold, 30, relativeTo: .largeTitle))
                 .foregroundStyle(VoltPalette.text)
                 .accessibilityAddTraits(.isHeader)
         }
@@ -126,17 +124,19 @@ struct VoltDashboard: View {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: 16) {
                         Pair(label: L.odometer, value: ValueText(state.r.odometer)).frame(maxWidth: .infinity, alignment: .leading)
-                        Pair(label: L.speed, value: ValueText(state.r.speed)).frame(maxWidth: .infinity, alignment: .leading)
+                        Pair(label: L.driveMode, value: modeValue, accent: true).frame(maxWidth: .infinity, alignment: .leading)
                     }
                     VStack(alignment: .leading, spacing: 12) {
                         Pair(label: L.odometer, value: ValueText(state.r.odometer))
-                        Pair(label: L.speed, value: ValueText(state.r.speed))
+                        Pair(label: L.driveMode, value: modeValue, accent: true)
                     }
                 }
             }
             .opacity(state.live ? 1 : 0.55)
         }
     }
+
+    private var modeValue: ValueText { ValueText(text: state.r.driveMode ?? L.noReading) }
 
     private var batteryLabel: some View {
         Text(L.battery)
@@ -220,6 +220,7 @@ struct VoltTile<Content: View>: View {
 private struct Pair: View {
     let label: String
     let value: ValueText
+    var accent = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -228,9 +229,9 @@ private struct Pair: View {
                 .foregroundStyle(VoltPalette.muted)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(value.number).font(Saira.font(.bold, 28, relativeTo: .title)).monospacedDigit()
-                Text(value.unit).font(Saira.font(.semibold, 15, relativeTo: .subheadline))
+                if !value.unit.isEmpty { Text(value.unit).font(Saira.font(.semibold, 15, relativeTo: .subheadline)) }
             }
-            .foregroundStyle(VoltPalette.text)
+            .foregroundStyle(accent && value.number != L.noReading ? VoltPalette.accentText : VoltPalette.text)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
         }
@@ -287,7 +288,7 @@ private struct ChargeBar: View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
                 Capsule().fill(VoltPalette.track)
-                Capsule().fill(charging ? VoltPalette.ok : VoltPalette.text)
+                Capsule().fill(VoltPalette.accent)
                     .frame(width: max(0, min(1, fraction)) * g.size.width)
             }
         }

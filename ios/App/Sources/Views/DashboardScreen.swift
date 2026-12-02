@@ -131,4 +131,5 @@ struct ValueText {
         unit = v.number == nil ? "" : v.unit
     }
     var joined: String { unit.isEmpty ? number : number + " " + unit }
+    init(text: String) { number = text; unit = "" }
 }

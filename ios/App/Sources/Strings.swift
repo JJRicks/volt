@@ -115,6 +115,7 @@ enum L {
     static let speed = "Speed"
     static let range = "Est. range"
     static let odometer = "Odometer"
+    static let driveMode = "Drive mode"
     static let temperature = "Battery temp."
     static let lock = "Electronic lock"
     static let locked = "Locked"

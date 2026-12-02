@@ -61,6 +61,7 @@ struct IOSDashboard: View {
 
             Section(L.ride) {
                 ReadingRow(symbol: "speedometer", label: L.speed, value: ValueText(state.r.speed).joined)
+                ReadingRow(symbol: "gauge.with.needle", label: L.driveMode, value: state.r.driveMode ?? L.noReading)
                 ReadingRow(symbol: "map", label: L.range, value: ValueText(state.r.range).joined)
                 ReadingRow(symbol: "road.lanes", label: L.odometer, value: ValueText(state.r.odometer).joined)
             }
@@ -90,11 +91,10 @@ struct ReadingRow: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
-                Label(label, systemImage: symbol)
-                    .lineLimit(1)
-                    .layoutPriority(1)
+                // Fixed sizes: a row that would truncate falls back to the stacked form below.
+                Label(label, systemImage: symbol).fixedSize()
                 Spacer(minLength: 8)
-                valueView.lineLimit(1)
+                valueView.fixedSize()
             }
             VStack(alignment: .leading, spacing: 4) {
                 Label(label, systemImage: symbol)

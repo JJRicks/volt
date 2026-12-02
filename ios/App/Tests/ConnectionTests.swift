@@ -226,6 +226,7 @@ final class ScooterConnectionTests: XCTestCase {
         XCTAssertTrue(c.isSimulated)
         XCTAssertEqual(c.readings.batteryPercent, 74)
         XCTAssertEqual(c.readings.odometer.number, "707.1")
+        XCTAssertEqual(c.readings.driveMode, "SPORT", "the UT5 MAX's drive-mode names")
         XCTAssertEqual(c.readings.charging, true)
         XCTAssertFalse(c.readings.groups.isEmpty)
         let state = DashboardState(c)
