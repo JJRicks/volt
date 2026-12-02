@@ -87,3 +87,5 @@
 {"calls":1,"keys":3,"model":"gpt-6.2-sol","model_reported":"gpt-6.2-sol","provider":"openai","received":3,"stage":"backtranslate","when":"2026-12-02T03:03:26Z"}
 {"chunk":0,"keys":1,"model":"gpt-6.2-sol","provider":"openai","stage":"api-call","step":"backtranslate","usage":{"input_tokens":186,"input_tokens_details.cache_write_tokens":0,"input_tokens_details.cached_tokens":0,"output_tokens":65,"output_tokens_details.reasoning_tokens":0,"total_tokens":251},"when":"2026-12-02T03:23:50Z"}
 {"calls":1,"keys":1,"model":"gpt-6.2-sol","model_reported":"gpt-6.2-sol","provider":"openai","received":1,"stage":"backtranslate","when":"2026-12-02T03:23:50Z"}
+{"chunk":0,"keys":1,"model":"gpt-6.2-sol","provider":"openai","stage":"api-call","step":"backtranslate","usage":{"input_tokens":131,"input_tokens_details.cache_write_tokens":0,"input_tokens_details.cached_tokens":0,"output_tokens":59,"output_tokens_details.reasoning_tokens":36,"total_tokens":190},"when":"2026-12-02T03:36:56Z"}
+{"calls":1,"keys":1,"model":"gpt-6.2-sol","model_reported":"gpt-6.2-sol","provider":"openai","received":1,"stage":"backtranslate","when":"2026-12-02T03:36:56Z"}
