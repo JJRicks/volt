@@ -43,6 +43,7 @@ public final class ParityExport {
         files.put("readings-v" + VERSION + ".json", readings());
         files.put("models-v" + VERSION + ".json", models());
         files.put("app-v" + VERSION + ".json", ParityExportApp.app());
+        files.put("charging-v" + VERSION + ".json", ParityExportCharging.build(folder.toAbsolutePath().getParent().getParent()));
         files.put("rides-v" + VERSION + ".json", ParityExportRides.rides());
         int cases = 0;
         List<String> stale = new ArrayList<String>();
@@ -71,15 +72,17 @@ public final class ParityExport {
     /**
      * Files whose cases include values that went through Math.exp, log10 or pow (the live range, chart scales). The JDK
      * computes those on each platform's own math library, so the last bits differ between this Mac and the CI's Linux:
-     * there, a finite number (the hex of its bits) may differ from the committed one by 1e-9 relative. A non-finite number
+     * there, a finite number (the hex of its bits; in the charging file its Double.toString text) may differ from the committed one by 1e-9 relative. A non-finite number
      * (NaN, an infinity) must have the same bits, and everything else must be byte for byte the same. The Swift tests hold those values to the same tolerance and every other value exactly.
      */
-    private static final java.util.Set<String> TOLERANT = new java.util.HashSet<String>(Arrays.asList("rides-v" + VERSION + ".json"));
+    private static final java.util.Set<String> TOLERANT = new java.util.HashSet<String>(Arrays.asList("rides-v" + VERSION + ".json", "charging-v" + VERSION + ".json"));
     private static final java.util.regex.Pattern NUMBER = java.util.regex.Pattern.compile("\"([0-9a-f]{16})\"");
 
     private static boolean matches(String name, byte[] committed, byte[] wanted) {
         if (Arrays.equals(committed, wanted)) return true;
         if (!TOLERANT.contains(name)) return false;
+        // The charging file writes numbers as Double.toString text (frames as CSV lines), so it is compared token by token.
+        if (name.startsWith("charging-")) return ParityExportCharging.matches(name, committed, wanted);
         String a = new String(committed, StandardCharsets.UTF_8), b = new String(wanted, StandardCharsets.UTF_8);
         java.util.regex.Matcher x = NUMBER.matcher(a), y = NUMBER.matcher(b);
         int ax = 0, by = 0;
