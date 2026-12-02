@@ -71,6 +71,33 @@ final class TextCatalogParityTests: XCTestCase {
         }
     }
 
+    /// Every key the Swift sources name exists in the catalog, as a plural where they call plural() and a string
+    /// elsewhere (Java's T fails such a key at compile time; here a missing one would assert at run time).
+    func testEverySourceKeyIsInTheCatalog() throws {
+        let ios = Parity.folder.deletingLastPathComponent()
+        let pattern = try NSRegularExpression(pattern: #"TextCatalog\.(string|plural|template)\("([a-z0-9_]+)""#)
+        var seen = 0
+        for top in ["App/Sources", "VoltKit/Sources"] {
+            let root = ios.appendingPathComponent(top)
+            let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)!
+            for case let url as URL in files where url.pathExtension == "swift" {
+                let text = try String(contentsOf: url, encoding: .utf8)
+                for m in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                    let call = String(text[Range(m.range(at: 1), in: text)!]), key = String(text[Range(m.range(at: 2), in: text)!])
+                    XCTAssertTrue(TextCatalog.has(key), "\(url.lastPathComponent): no catalog key \(key)")
+                    XCTAssertEqual(TextCatalog.isPlural(key), call == "plural", "\(url.lastPathComponent): \(key) called as \(call)")
+                    seen += 1
+                }
+            }
+        }
+        XCTAssertGreaterThan(seen, 200)
+        for key in [ChargeLabel.Key.waitingData, .notCharging, .waitingReadings, .outOfRange, .capacityUnknown, .waitingBattery,
+                    .estimatingShort, .noEstimate, .currentRate, .highSpeedReference, .stockReference, .pastCharges,
+                    .chargerMismatch, .rateBased, .estimating] {
+            XCTAssertTrue(TextCatalog.has(key.rawValue), key.rawValue)
+        }
+    }
+
     func testOnlyEnglishIsSwitchedOn() {
         XCTAssertEqual(TextCatalog.enabledLanguages, ["en"])
         XCTAssertEqual(TextCatalog.language, "en")
