@@ -472,7 +472,7 @@ final class ParityExportChargeRecorder {
             for(String item:names){
                 File file=new File(dir,item);
                 out.open('{').key("name").str(item).key("compressed").bool(ChargeSessionStore.compressed(file)).key("expect").str(String.valueOf(ChargeSessionStore.gzipComment(file)));
-                out.key("plainLength").num(readPlain(file).length).key("sha256").str(sha256(Files.readAllBytes(file.toPath()))).close('}');
+                out.key("plainLength").num(readPlain(file).length).key("gzipSha256").str(sha256(Files.readAllBytes(file.toPath()))).close('}');
             }
             out.close(']');
             // One compressed file as Java wrote it, for Swift to read.
@@ -480,7 +480,7 @@ final class ParityExportChargeRecorder {
                 out.key("gzipName").str(item).key("gzip").str(Base64.getEncoder().encodeToString(Files.readAllBytes(new File(dir,item).toPath())));break;
             }
         }
-        snapshot(out,store.snapshot());
+        snapshot(out,store.snapshot(),!maintain);
         out.key("history").open('[');
         for(String profile:new String[]{PROFILE,OTHER,"bad profile"}){
             for(ChargeSessionStore.HistorySession h:store.history(profile,2)){
@@ -504,6 +504,15 @@ final class ParityExportChargeRecorder {
     private static byte[] readPlain(File file)throws IOException{
         try(java.io.InputStream in=ChargeSessionStore.open(file)){java.io.ByteArrayOutputStream all=new java.io.ByteArrayOutputStream();byte[] b=new byte[65536];for(int n;(n=in.read(b))!=-1;)all.write(b,0,n);return all.toByteArray();}catch(java.util.zip.ZipException|java.io.EOFException e){return new byte[0];}
     }
+    /**
+     * ParityExport's check for this file: byte for byte, except the compressed files' bytes ("gzipSha256", "gzip"), which
+     * come from the JDK's zlib build (the Mac's matches Darwin's, which the Swift tests compare against; a Linux JDK may
+     * deflate differently). Everything else, the facts and the plain journals inside included, must match exactly.
+     */
+    static boolean matches(byte[] committed,byte[] wanted){
+        return strip(new String(committed,StandardCharsets.UTF_8)).equals(strip(new String(wanted,StandardCharsets.UTF_8)));
+    }
+    private static String strip(String json){return json.replaceAll("\"gzipSha256\":\"[0-9a-f]{64}\"","\"gzipSha256\":\"\"").replaceAll("\"gzip\":\"[A-Za-z0-9+/=]*\"","\"gzip\":\"\"");}
     private static String sha256(byte[] bytes)throws Exception{
         java.security.MessageDigest sha=java.security.MessageDigest.getInstance("SHA-256");StringBuilder hex=new StringBuilder();
         for(byte b:sha.digest(bytes))hex.append(String.format("%02x",b));return hex.toString();
@@ -511,8 +520,10 @@ final class ParityExportChargeRecorder {
     private static String repeat(String s,int n){StringBuilder b=new StringBuilder();for(int i=0;i<n;i++)b.append(s);return b.toString();}
     private static String listing(File dir){String[] names=dir.list();Arrays.sort(names);return String.join(" ",names);}
 
-    private static void snapshot(ParityExport.Json out,ChargeSessionStore.Snapshot snapshot){
-        out.key("snapshot").open('{').key("sessions").num(snapshot.sessions).key("bytes").num(snapshot.bytes);
+    /** bytes: only for plain folders (compressed sizes depend on the JDK's zlib build). */
+    private static void snapshot(ParityExport.Json out,ChargeSessionStore.Snapshot snapshot,boolean bytes){
+        out.key("snapshot").open('{').key("sessions").num(snapshot.sessions);
+        if(bytes)out.key("bytes").num(snapshot.bytes);
         out.key("qualified").open('[');
         for(String profile:new String[]{PROFILE,OTHER})for(ChargeSessionStore.Charger c:ChargeSessionStore.Charger.values())out.num(snapshot.qualifiedRecordings(profile,c));
         out.close(']');

@@ -267,7 +267,7 @@ final class ChargeRecorderParityTests: XCTestCase {
                     let plain = ChargeGzip.open(data)
                     XCTAssertEqual(plain?.count ?? 0, (facts["plainLength"] as! NSNumber).intValue, "\(name) \(file): plain length")
                     if let source = sources[file] { XCTAssertEqual(plain, Data(source.utf8), "\(name) \(file): the plain journal inside") }
-                    XCTAssertEqual(P.sha256(data), facts["sha256"] as? String, "\(name) \(file): the compressed file, byte for byte")
+                    XCTAssertEqual(P.sha256(data), facts["gzipSha256"] as? String, "\(name) \(file): the compressed file, byte for byte")
                 }
                 if let gzip = library["gzip"] as? String, let file = library["gzipName"] as? String {
                     let data = try XCTUnwrap(Data(base64Encoded: gzip))
@@ -305,7 +305,7 @@ final class ChargeRecorderParityTests: XCTestCase {
 
     private func checkSnapshot(_ snapshot: Store.Snapshot, _ expect: [String: Any], _ name: String) throws {
         XCTAssertEqual(snapshot.sessions, (expect["sessions"] as! NSNumber).intValue, "\(name): sessions")
-        XCTAssertEqual(snapshot.bytes, P.int64(expect["bytes"]), "\(name): bytes")
+        if expect["bytes"] != nil { XCTAssertEqual(snapshot.bytes, P.int64(expect["bytes"]), "\(name): bytes") }
         var qualified: [Int] = []
         for profile in ["p-synthetic-1", "p-synthetic-2"] { for charger in Store.Charger.allCases { qualified.append(snapshot.qualifiedRecordings(profile, charger)) } }
         XCTAssertEqual(qualified, (expect["qualified"] as! [NSNumber]).map { $0.intValue }, "\(name): qualified")

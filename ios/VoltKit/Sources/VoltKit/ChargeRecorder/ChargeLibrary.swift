@@ -529,3 +529,20 @@ public final class ChargeLibrary {
         Self.setModified(file, modified)
     }
 }
+
+extension ChargeSessionStore.Snapshot {
+    /// This scooter's learned curve for one charger (ScooterService.learnedCurve), or nil.
+    public func curve(_ profile: String, _ charger: ChargeSessionStore.Charger) -> ChargeSessionStore.Curve? {
+        curves[ChargeSessionStore.key(profile, charger)]
+    }
+
+    /// The estimate's setup with what this scooter's saved charges teach: its stock and high-speed curves and its usable
+    /// capacity, scoped to the scooter as Android scopes them (by profile; per charger for the curves).
+    public func learned(into setup: ChargeEstimator.Setup) -> ChargeEstimator.Setup {
+        var result = setup
+        result.stockCurve = curve(setup.profile, .stock)
+        result.fastCurve = curve(setup.profile, .highSpeed)
+        result.usable = usableCapacity[setup.profile]
+        return result
+    }
+}

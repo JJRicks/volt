@@ -158,3 +158,25 @@ final class ChargeCaptureTests: XCTestCase {
         XCTAssertEqual(try library.recordings("p1").count, 1)
     }
 }
+
+final class ChargeLearningTests: XCTestCase {
+    func testTheSnapshotFillsTheEstimatorsSetupForItsScooterOnly() throws {
+        let json = try ChargeRecorderParity.load()
+        let texts = ChargeRecorderParity.texts(json)
+        let dir = ChargeRecorderParity.temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for i in 0..<5 {
+            try Data(texts[i].utf8).write(to: dir.appendingPathComponent(String(format: "%08x-0000-4000-8000-000000000000.csv", i + 1)))
+        }
+        let snapshot = try ChargeLibrary(directory: dir).snapshot()
+        let mine = snapshot.learned(into: ChargeEstimator.Setup(profile: "p-synthetic-1", serial: "S", referenceProduct: 0, finishProduct: 0))
+        XCTAssertEqual(mine.stockCurve?.charger, .stock)
+        XCTAssertEqual(mine.fastCurve?.charger, .highSpeed)
+        XCTAssertEqual(mine.usable?.profile, "p-synthetic-1")
+        XCTAssertEqual(ChargeEstimator(setup: mine).usableCapacity?.profile, "p-synthetic-1")
+        let other = snapshot.learned(into: ChargeEstimator.Setup(profile: "p-synthetic-2", serial: "S", referenceProduct: 0, finishProduct: 0))
+        XCTAssertNil(other.stockCurve)
+        XCTAssertNil(other.fastCurve)
+        XCTAssertNil(other.usable)
+    }
+}
