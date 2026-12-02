@@ -4,8 +4,14 @@
 //   -VoltHardwareSweep list        print the plan (what would change, to what, what's skipped and why); reads only
 //   -VoltHardwareSweep run         change, read back and restore every control on HardwareSweep.include
 //   -VoltSweepLock                 with run: also lock/unlock (parked, not charging, fresh lock state only)
-//   -VoltSweepScooter <name>       which saved scooter, when more than one is saved
+//   -VoltSweepScooter <name>       which saved scooter, by the name the scooter list shows (its typed name, else its
+//                                  model name); needed when more than one is saved, and it must match exactly one
 //   -VoltSweepSimulation           against the app's simulated scooter instead (no Bluetooth)
+//   -VoltSweepAcknowledgeUnfinished  run even though an earlier sweep left a step unfinished (after checking it)
+//
+// Before each change the control and its original value are written to Documents/hardware-sweep-unfinished.json, and
+// removed once its restore is confirmed. If the app dies in between, the next launch (list or run) shows that step first,
+// and run refuses until it is acknowledged with -VoltSweepAcknowledgeUnfinished.
 //
 // It connects to the saved scooter the normal way (AppModel.connect: the same matcher, the same Keychain key), waits
 // until the session is ready, runs, and writes Documents/hardware-sweep-<UTC time>.json and .txt (no owner key, no
@@ -67,15 +73,25 @@ final class HardwareSweepController: ObservableObject, HardwareSweepHost {
             line("Using the simulated scooter")
         } else {
             let saved = model.store.scooters
+            let shown = saved.map { model.displayName($0) }
+            let choices = "Saved scooters: " + shown.map { "\"\($0)\"" }.joined(separator: ", ") + "."
             var pick: SavedScooter?
             if let at = arguments.firstIndex(of: "-VoltSweepScooter"), at + 1 < arguments.count {
-                pick = saved.first { $0.name == arguments[at + 1] }
+                // By what the scooter list shows; exactly one must match.
+                let wanted = arguments[at + 1]
+                let matches = saved.filter { model.displayName($0) == wanted }
+                if matches.count == 1 { pick = matches[0] } else {
+                    trouble = (matches.isEmpty ? "No saved scooter is shown as \"\(wanted)\". " : "More than one saved scooter is shown as \"\(wanted)\". ")
+                        + choices
+                }
             } else if saved.count == 1 {
                 pick = saved[0]
+            } else {
+                trouble = saved.isEmpty ? "No saved scooter. Add one first." : "Several saved scooters: name one with -VoltSweepScooter <name>. " + choices
             }
             guard let pick else {
-                trouble = saved.isEmpty ? "No saved scooter. Add one first." : "Several saved scooters: name one with -VoltSweepScooter <name>."
                 verdict = "Nothing was run."
+                line(trouble)
                 return
             }
             connection = model.connect(pick.id)
@@ -83,7 +99,16 @@ final class HardwareSweepController: ObservableObject, HardwareSweepHost {
         }
         let info = Bundle.main.infoDictionary
         let build = "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?")) DEBUG"
-        let runner = HardwareSweepRunner(host: self, options: options, appBuild: build)
+        guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            trouble = "No Documents folder for the sweep's trail."
+            verdict = "Nothing was run."
+            return
+        }
+        // The simulated scooter keeps its own trail, so a simulation run never shows or clears a real scooter's.
+        let simulated = arguments.contains("-VoltSweepSimulation")
+        let trail = FileHardwareSweepTrail(url: documents.appendingPathComponent(simulated ? "hardware-sweep-unfinished-simulation.json"
+                                                                                           : "hardware-sweep-unfinished.json"))
+        let runner = HardwareSweepRunner(host: self, options: options, trail: trail, appBuild: build)
         runner.onProgress = { [weak self] text in self?.line(text) }
         runner.onFinished = { [weak self] report in self?.finished(report) }
         self.runner = runner
