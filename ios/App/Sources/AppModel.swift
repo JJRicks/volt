@@ -222,6 +222,11 @@ final class AppModel: ObservableObject {
     /// Android's auto_connect (MoreScreen's My scooters › Connection & recording), on by default.
     static let autoConnectKey = PrefsRegistry.App.autoConnect.name
     static let autoConnectDefault = PrefsRegistry.App.autoConnect.defaultValue!
+    #if DEBUG
+    /// Launched for the DEBUG hardware sweep: opening the app never connects by itself, so the sweep's own pick is the
+    /// only connection.
+    var sweepHoldsConnection = HardwareSweep.Options.parse(ProcessInfo.processInfo.arguments) != nil
+    #endif
 
     /// The scooter Home shows: the one last selected (added or connected), else the first saved; nil with none saved.
     var activeScooter: SavedScooter? {
@@ -275,6 +280,10 @@ final class AppModel: ObservableObject {
     /// connection is already under way.
     @discardableResult
     func autoConnectOnOpen() -> ConnectLast? {
+        #if DEBUG
+        // The DEBUG hardware sweep chooses and opens the one connection itself (HardwareSweepScreen).
+        if sweepHoldsConnection { return nil }
+        #endif
         guard autoConnect else { return nil }
         if let connection, !AppModel.disconnected(connection.phase) { return nil }
         return connectLast()
