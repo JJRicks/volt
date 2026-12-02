@@ -117,13 +117,13 @@ public struct DashboardReadings: Equatable, Sendable {
         }
         batteryPercent = t.number("battery_percent").map { Int($0) }
         batteryLive = live.contains("battery_percent")
-        voltage = value("voltage_v", 1, "V")
-        current = value("current_a", 1, "A", magnitude: !currentSigned)
-        power = value("power_w", 0, "W", magnitude: !currentSigned)
-        speed = value("speed_kmh", 1, "km/h")
-        range = value("remaining_range_km", 0, "km")
-        odometer = value("odometer_km", 1, "km")
-        temperature = value("temperature_c", 0, "°C")
+        voltage = value("voltage_v", 1, TextCatalog.string("units_volt"))
+        current = value("current_a", 1, TextCatalog.string("units_amp"), magnitude: !currentSigned)
+        power = value("power_w", 0, TextCatalog.string("units_watt"), magnitude: !currentSigned)
+        speed = value("speed_kmh", 1, UnitWords.kmh)
+        range = value("remaining_range_km", 0, UnitWords.km)
+        odometer = value("odometer_km", 1, UnitWords.km)
+        temperature = value("temperature_c", 0, UnitWords.celsius)
         self.currentSigned = currentSigned
         driveMode = t.number("driving_mode").map { Telemetry.drivingModeLabel(productId: driveModeProduct, code: $0) }
         driveModeLive = live.contains("driving_mode")

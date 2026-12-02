@@ -1,6 +1,5 @@
-// The words the charging estimate shows, in one place so the languages can come later (English only for now). Each
-// key is the Android string's name; the English is the Android app's (res/values/strings_charging.xml,
-// strings_charge_live.xml). The estimate's status sentences are not here: like Java's, they are fixed English
+// The words the charging estimate shows, from the text catalog (Text/TextCatalog.swift) under the Android string names
+// (res/values/strings_charging.xml, strings_charge_live.xml, strings_dashboard.xml). The estimate's status sentences are not here: like Java's, they are fixed English
 // diagnostic wording that code compares (ChargingEstimate.statusBesideLimit, knownFullCutoff).
 import Foundation
 
@@ -40,31 +39,22 @@ public struct ChargeLabel: Equatable, Sendable {
 public enum ChargingText {
     public static func english(_ label: ChargeLabel) -> String {
         switch label.key {
-        case .waitingData: return "Waiting for data"
-        case .notCharging: return "Not charging"
-        case .waitingReadings: return "Waiting for readings"
-        case .outOfRange: return "Readings out of range"
-        case .capacityUnknown: return "Capacity unknown"
-        case .waitingBattery: return "Waiting for battery %"
-        case .estimatingShort: return "Estimating"
-        case .noEstimate: return "No estimate"
-        case .currentRate: return "Current rate"
-        case .highSpeedReference: return "High-speed reference"
-        case .stockReference: return "Stock reference"
-        case .pastCharges: return label.count == 1 ? "From \(label.count) past charge" : "From \(label.count) past charges"
-        case .chargerMismatch: return "Charger mismatch \u{00B7} rate estimate"
-        case .rateBased: return "Rate-based estimate"
-        case .estimating: return "Estimating time left"
+        case .pastCharges: return TextCatalog.plural(label.key.rawValue, label.count, label.count)
         case .lowCurrent: return ChargingEstimate.LOW_CURRENT
+        default: return TextCatalog.string(label.key.rawValue)
         }
     }
 
     // Charge alerts (ChargeAlertPolicy): res/values/strings_charging.xml's charging_alert_*. Numbers as Fmt.integer.
 
     /// charging_alert_level_full, or fmt_percent.
-    public static func alertLevel(_ level: Int) -> String { level >= 100 ? "Full" : "\(level)%" }
+    public static func alertLevel(_ level: Int) -> String {
+        level >= 100 ? TextCatalog.string("charging_alert_level_full") : TextCatalog.string("fmt_percent", level)
+    }
     /// charging_alert_watch_full, or charging_alert_watch_title.
-    public static func alertWatchTitle(_ target: Int) -> String { target >= 100 ? "Charging to full" : "Charging to \(target)%" }
+    public static func alertWatchTitle(_ target: Int) -> String {
+        target >= 100 ? TextCatalog.string("charging_alert_watch_full") : TextCatalog.string("charging_alert_watch_title", target)
+    }
     /// The watch notification's line: Java builds it in English in ChargeAlertPolicy.watchText.
     public static func alertWatchText(_ percent: Int?, _ fresh: Bool, _ target: Int) -> String {
         let goal = target >= 100 ? "alert when full" : "alert at \(target)%"
@@ -74,19 +64,18 @@ public enum ChargingText {
     /// charging_alert_title_full, _low, _charged, _paused.
     public static func alertTitle(_ event: ChargeAlertPolicy.Event, _ level: Int) -> String {
         switch event {
-        case .full: return "Fully charged"
-        case .low: return "Battery low"
-        case .charge: return "Charged to \(level)%"
-        default: return "Charge alert paused"
+        case .full: return TextCatalog.string("charging_alert_title_full")
+        case .low: return TextCatalog.string("charging_alert_title_low")
+        case .charge: return TextCatalog.string("charging_alert_title_charged", level)
+        default: return TextCatalog.string("charging_alert_title_paused")
         }
     }
     /// charging_alert_text_paused, charging_alert_text_time_limit (plural), charging_alert_text_level.
     public static func alertText(_ event: ChargeAlertPolicy.Event, _ scooter: String, _ percent: Int, hours: Int) -> String {
         switch event {
-        case .paused: return "Volt lost the connection to \(scooter). Open Volt to keep watching this charge."
-        case .timeLimit:
-            return "Volt stopped watching after \(hours) hour\(hours == 1 ? "" : "s"). Open Volt to keep watching this charge."
-        default: return "\(scooter) is at \(percent)%."
+        case .paused: return TextCatalog.string("charging_alert_text_paused", scooter)
+        case .timeLimit: return TextCatalog.plural("charging_alert_text_time_limit", hours, hours)
+        default: return TextCatalog.string("charging_alert_text_level", scooter, percent)
         }
     }
 
@@ -94,54 +83,68 @@ public enum ChargingText {
     // charging hero and its time tile. Numbers as Fmt (US digits) until the languages come.
 
     /// dashboard_charging, dashboard_charging_limit.
-    public static let charging = "Charging"
-    public static func chargingLimit(_ percent: String) -> String { "Charging \u{00B7} limit \(percent)%" }
+    public static var charging: String { TextCatalog.string("dashboard_charging") }
+    public static func chargingLimit(_ percent: String) -> String { TextCatalog.string("dashboard_charging_limit", percent) }
     /// dashboard_charging_slowed and its ladder; _hot, _cold with and without the temperature.
-    public static let slowed = "Charging slowed", slowedShort = "Slowed"
-    public static let hot = "Charging slowed \u{00B7} battery hot", hotShort = "Slowed \u{00B7} battery hot", hotCompact = "Battery hot"
-    public static let cold = "Charging slowed \u{00B7} battery cold", coldShort = "Slowed \u{00B7} battery cold", coldCompact = "Battery cold"
-    public static func slowedHot(_ d: String) -> String { "Charging slowed \u{00B7} battery hot (\(d)\u{00B0})" }
-    public static func slowedHotShort(_ d: String) -> String { "Slowed \u{00B7} battery hot \(d)\u{00B0}" }
-    public static func slowedHotCompact(_ d: String) -> String { "Battery hot \u{00B7} \(d)\u{00B0}" }
-    public static func slowedCold(_ d: String) -> String { "Charging slowed \u{00B7} battery cold (\(d)\u{00B0})" }
-    public static func slowedColdShort(_ d: String) -> String { "Slowed \u{00B7} battery cold \(d)\u{00B0}" }
-    public static func slowedColdCompact(_ d: String) -> String { "Battery cold \u{00B7} \(d)\u{00B0}" }
+    public static var slowed: String { TextCatalog.string("dashboard_charging_slowed") }
+    public static var slowedShort: String { TextCatalog.string("dashboard_charging_slowed_short") }
+    public static var hot: String { TextCatalog.string("dashboard_charging_hot") }
+    public static var hotShort: String { TextCatalog.string("dashboard_charging_hot_short") }
+    public static var hotCompact: String { TextCatalog.string("dashboard_charging_hot_compact") }
+    public static var cold: String { TextCatalog.string("dashboard_charging_cold") }
+    public static var coldShort: String { TextCatalog.string("dashboard_charging_cold_short") }
+    public static var coldCompact: String { TextCatalog.string("dashboard_charging_cold_compact") }
+    public static func slowedHot(_ d: String) -> String { TextCatalog.string("dashboard_charging_slowed_hot", d) }
+    public static func slowedHotShort(_ d: String) -> String { TextCatalog.string("dashboard_charging_slowed_hot_short", d) }
+    public static func slowedHotCompact(_ d: String) -> String { TextCatalog.string("dashboard_charging_slowed_hot_compact", d) }
+    public static func slowedCold(_ d: String) -> String { TextCatalog.string("dashboard_charging_slowed_cold", d) }
+    public static func slowedColdShort(_ d: String) -> String { TextCatalog.string("dashboard_charging_slowed_cold_short", d) }
+    public static func slowedColdCompact(_ d: String) -> String { TextCatalog.string("dashboard_charging_slowed_cold_compact", d) }
     /// dashboard_charging_power, its compact rung.
-    public static let chargingPower = "Charging power", chargingPowerCompact = "Power"
+    public static var chargingPower: String { TextCatalog.string("dashboard_charging_power") }
+    public static var chargingPowerCompact: String { TextCatalog.string("dashboard_charging_power_compact") }
     /// fmt_quantity with units_watt.
-    public static func watts(_ number: String) -> String { "\(number) W" }
+    public static func watts(_ number: String) -> String { TextCatalog.string("fmt_quantity", number, TextCatalog.string("units_watt")) }
     /// fmt_percent.
-    public static func percent(_ number: String) -> String { "\(number)%" }
+    public static func percent(_ number: String) -> String { TextCatalog.string("fmt_percent", number) }
     /// dashboard_charge_time_to, _compact.
-    public static func timeTo(_ target: String) -> String { "Time to \(target)" }
-    public static func timeToCompact(_ target: String) -> String { "To \(target)" }
+    public static func timeTo(_ target: String) -> String { TextCatalog.string("dashboard_charge_time_to", target) }
+    public static func timeToCompact(_ target: String) -> String { TextCatalog.string("dashboard_charge_time_to_compact", target) }
     /// dashboard_charge_time_uncapped and its ladder.
-    public static let timeUncapped = "Time to 100% if uncapped", timeUncappedShort = "To 100% if uncapped", timeUncappedCompact = "100% if uncapped"
+    public static var timeUncapped: String { TextCatalog.string("dashboard_charge_time_uncapped") }
+    public static var timeUncappedShort: String { TextCatalog.string("dashboard_charge_time_uncapped_short") }
+    public static var timeUncappedCompact: String { TextCatalog.string("dashboard_charge_time_uncapped_compact") }
     /// dashboard_charge_time_full and its ladder.
-    public static let timeFull = "Time to full (est.)", timeFullShort = "Time to full (est.)", timeFullCompact = "To full (est.)"
+    public static var timeFull: String { TextCatalog.string("dashboard_charge_time_full") }
+    public static var timeFullShort: String { TextCatalog.string("dashboard_charge_time_full_short") }
+    public static var timeFullCompact: String { TextCatalog.string("dashboard_charge_time_full_compact") }
     /// dashboard_low_current, dashboard_at_target.
-    public static let lowCurrent = "Low current", atTarget = "At target"
+    public static var lowCurrent: String { TextCatalog.string("dashboard_low_current") }
+    public static var atTarget: String { TextCatalog.string("dashboard_at_target") }
     /// dashboard_duration_hours, _narrow, dashboard_duration_minutes.
-    public static func durationHours(_ h: String, _ m: String) -> String { "\u{2248} \(h)h \(m)m" }
-    public static func durationHoursNarrow(_ h: String, _ m: String) -> String { "\u{2248}\(h)h \(m)m" }
-    public static func durationMinutes(_ m: String) -> String { "\u{2248} \(m)m" }
+    public static func durationHours(_ h: String, _ m: String) -> String { TextCatalog.string("dashboard_duration_hours", h, m) }
+    public static func durationHoursNarrow(_ h: String, _ m: String) -> String { TextCatalog.string("dashboard_duration_hours_narrow", h, m) }
+    public static func durationMinutes(_ m: String) -> String { TextCatalog.string("dashboard_duration_minutes", m) }
     /// dashboard_hero_time, _tag, _status, _tag_status: what VoiceOver reads for a time.
     public static func heroTime(_ name: String, _ value: String, tag: String?, status: String?) -> String {
-        var text = "\(name), \(value)"
-        if let tag { text += ", \(tag)" }
-        if let status, !status.isEmpty { text += ". \(status)" }
-        return text
+        let status = status.flatMap { $0.isEmpty ? nil : $0 }
+        switch (tag, status) {
+        case let (tag?, status?): return TextCatalog.string("dashboard_hero_time_tag_status", name, value, tag, status)
+        case let (tag?, nil): return TextCatalog.string("dashboard_hero_time_tag", name, value, tag)
+        case let (nil, status?): return TextCatalog.string("dashboard_hero_time_status", name, value, status)
+        default: return TextCatalog.string("dashboard_hero_time", name, value)
+        }
     }
     /// dashboard_charge_time_other, dashboard_charge_time_switch.
-    public static func timeOther(_ name: String) -> String { "Other time: \(name)" }
-    public static let timeSwitch = "Switch time"
-    /// dashboard_hero_charge, _limit, _not_reported, _not_reported_limit (the plurals' "other" forms).
+    public static func timeOther(_ name: String) -> String { TextCatalog.string("dashboard_charge_time_other", name) }
+    public static var timeSwitch: String { TextCatalog.string("dashboard_charge_time_switch") }
+    /// dashboard_hero_charge, _limit, _not_reported, _not_reported_limit.
     public static func heroCharge(_ level: String?, limit: String?) -> String {
         switch (level, limit) {
-        case let (l?, m?): return "Charge \(l) percent, charge limit \(m) percent"
-        case let (l?, nil): return "Charge \(l) percent"
-        case let (nil, m?): return "Charge not reported, charge limit \(m) percent"
-        default: return "Charge not reported"
+        case let (l?, m?): return TextCatalog.string("dashboard_hero_charge_limit", l, m)
+        case let (l?, nil): return TextCatalog.string("dashboard_hero_charge", l)
+        case let (nil, m?): return TextCatalog.string("dashboard_hero_charge_not_reported_limit", m)
+        default: return TextCatalog.string("dashboard_hero_charge_not_reported")
         }
     }
 }

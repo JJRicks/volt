@@ -38,19 +38,7 @@ public final class ParityExport {
             System.exit(2);
         }
         Path folder = Paths.get(args[1]);
-        Map<String, String> files = new LinkedHashMap<String, String>();
-        files.put("frames-v" + VERSION + ".json", frames());
-        files.put("readings-v" + VERSION + ".json", readings());
-        files.put("models-v" + VERSION + ".json", models());
-        files.put("app-v" + VERSION + ".json", ParityExportApp.app());
-        files.put("controls-v" + VERSION + ".json", ParityExportControls.controls());
-        files.put("charging-v" + VERSION + ".json", ParityExportCharging.build(folder.toAbsolutePath().getParent().getParent()));
-        files.put("rides-v" + VERSION + ".json", ParityExportRides.rides());
-        files.put("controls-ui-v" + VERSION + ".json", ParityExportControlsUi.build(folder.toAbsolutePath().getParent().getParent()));
-        files.put("units-v" + VERSION + ".json", ParityExportUnits.units());
-        files.put("rides-recorder-v" + VERSION + ".json", ParityExportRideRecorder.build());
-        files.put("prefs-v" + VERSION + ".json", ParityExportPrefs.build(folder.toAbsolutePath().getParent().getParent()));
-        files.put("charge-recorder-v" + VERSION + ".json", ParityExportChargeRecorder.build());
+        Map<String, String> files = exports(folder.toAbsolutePath().getParent().getParent());
         int cases = 0;
         List<String> stale = new ArrayList<String>();
         for (Map.Entry<String, String> file : files.entrySet()) {
@@ -73,6 +61,39 @@ public final class ParityExport {
         }
         System.out.println("iPhone parity cases " + (args[0].equals("--write") ? "written" : "match Volt's Java output")
                 + ": " + cases + " cases in " + files.size() + " files");
+    }
+
+    /**
+     * Every file tests/parity-exports.tsv lists, in its order: each from its exporter's static method, called with the
+     * repository root when it takes one. A list, one line per file, so exporters added in parallel don't collide here.
+     */
+    static Map<String, String> exports(Path repo) throws Exception {
+        Map<String, String> files = new LinkedHashMap<String, String>();
+        for (String line : Files.readAllLines(repo.resolve("tests/parity-exports.tsv"), StandardCharsets.UTF_8)) {
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            String[] cells = line.split("\t");
+            String target = cells[1];
+            Class<?> type = Class.forName("com.jjricks.volt." + target.substring(0, target.lastIndexOf('.')));
+            String name = target.substring(target.lastIndexOf('.') + 1);
+            Method method;
+            Object[] arguments;
+            try {
+                method = type.getDeclaredMethod(name, Path.class);
+                arguments = new Object[] {repo};
+            } catch (NoSuchMethodException none) {
+                method = type.getDeclaredMethod(name);
+                arguments = new Object[0];
+            }
+            method.setAccessible(true);
+            try {
+                files.put(cells[0] + "-v" + VERSION + ".json", (String) method.invoke(null, arguments));
+            } catch (java.lang.reflect.InvocationTargetException failure) {
+                Throwable cause = failure.getCause();
+                if (cause instanceof Exception) throw (Exception) cause;
+                throw (Error) cause;
+            }
+        }
+        return files;
     }
 
     /**

@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The iPhone app's own English: text Android doesn't show (iPhone-only screens, Keychain, the Simulator banner).
+     Same format and rules as res/values/strings_*.xml (l10n/README.md, "Writing strings"); keys start with ios_.
+     tools/l10n/gen_ios_catalog.py adds these to the iPhone's catalog in English only; the language lane translates them
+     before any other language is switched on (work/ios-port/text-catalog-STATE.md lists them). -->
+<resources xmlns:volt="https://volt.jjricks.com/ns/l10n"
+    xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <string name="ios_scooters_yours">Your scooters</string>
+    <string name="ios_scooters_none">No scooters yet.</string>
+    <string name="ios_scooters_none_hint">Add your scooter with its owner key, or try Volt without one.</string>
+    <string name="ios_simulation_try">Try it without a scooter</string>
+    <string name="ios_simulation_try_hint">A simulated UT5 MAX on its charger. Nothing connects.</string>
+    <string name="ios_scooters_forget_message">Removes its connection setup and owner key from this iPhone.</string>
+    <string name="ios_scooters_forget_save_key_title">Save the owner key first</string>
+    <string name="ios_scooters_forget_save_key_body">This iPhone holds the only copy Volt has of this scooter\'s owner key, and the scooter stays tied to it. Write it down or copy it somewhere safe before you forget the scooter.</string>
+    <string name="ios_key_copy">Copy key</string>
+    <string name="ios_key_copied">Copied</string>
+    <string name="ios_key_saved_confirm">I\'ve saved this key somewhere safe</string>
+    <string name="ios_keys_saved_confirm">I\'ve saved these keys somewhere safe</string>
+    <string name="ios_key_saved_label">Saved key</string>
+    <string name="ios_key_pending_label">New key, not confirmed yet</string>
+    <string name="ios_key_replace_pending_title">Replace the waiting key?</string>
+    <string name="ios_key_replace_pending_message">A new key for this scooter is still waiting for its owner check. Adding another key replaces it.</string>
+    <string name="ios_key_replace_pending_save_body">The scooter may already be tied to the waiting key. Write it down or copy it somewhere safe before you replace it.</string>
+    <string name="ios_simulation_scooter_name">Simulated UT5 MAX</string>
+    <string name="ios_ble_waiting">Waiting for Bluetooth</string>
+    <string name="ios_ble_off">Bluetooth is off</string>
+    <string name="ios_ble_denied">Bluetooth access is off for Volt in Settings</string>
+    <string name="ios_ble_unsupported">Bluetooth isn\'t available on this device</string>
+    <string name="ios_connection_searching">Looking for the scooter</string>
+    <string name="ios_connection_reconnecting">Reconnecting</string>
+    <string name="ios_connection_checking_owner">Checking the owner key</string>
+    <string name="ios_connection_opening">Reading the scooter</string>
+    <string name="ios_key_none">No owner key is saved for this scooter</string>
+    <string name="ios_key_kept_previous">The scooter refused the new owner key. Volt kept the key that worked before.</string>
+    <string name="ios_key_not_this_scooter">This isn\'t the saved scooter, so Volt didn\'t offer its key</string>
+    <string name="ios_scan_nearby">Scooters nearby</string>
+    <string name="ios_scan_nothing">No scooters found yet. Switch the scooter on and keep this iPhone close to it.</string>
+    <string name="ios_scan_name_changes">A scooter\'s advertised name can change. Volt recognises yours by its Bluetooth address and serial number.</string>
+    <string name="ios_scan_already_saved">Already saved</string>
+    <string name="ios_qr_title">Scan a QR code</string>
+    <string name="ios_qr_later">Coming later: scan the key from Volt\'s pairing page.</string>
+    <string name="ios_key_placeholder">12 characters</string>
+    <string name="ios_key_hint">12 characters, 0–9 and A–F. Spaces, colons and dashes are fine.</string>
+    <string name="ios_key_invalid">That isn\'t an owner key: it needs exactly 12 characters, 0–9 and A–F.</string>
+    <string name="ios_key_stored">Volt keeps the key in this iPhone\'s Keychain and sends it only to your scooter.</string>
+    <string name="ios_key_show">Show key</string>
+    <string name="ios_key_hide">Hide key</string>
+    <string name="ios_name_optional">Name (optional)</string>
+    <string name="ios_key_save_failed">Volt couldn\'t save the key to the Keychain.</string>
+    <string name="ios_charging_unknown">Charging state unknown</string>
+    <string name="ios_more_readings">More readings</string>
+    <string name="ios_last_known">last known</string>
+    <string name="ios_direction_unknown">direction unknown</string>
+    <string name="ios_look">Look</string>
+    <string name="ios_look_ios">iOS</string>
+    <string name="ios_readings_none">No readings yet.</string>
+    <string name="ios_key_box_accessibility">Owner key, %1$d of 12 characters entered</string>
+    <string name="ios_key_count">%1$d of 12</string>
+    <string name="ios_signal_dbm">%1$d dBm</string>
+    <string name="ios_signal_dbm_accessibility">Signal %1$d dBm</string>
+    <string name="ios_failure_owner_rejected">The scooter refused this owner key</string>
+    <string name="ios_failure_owner_check">The owner check didn\'t finish</string>
+    <string name="ios_failure_unrecognised">This scooter\'s serial isn\'t one Volt recognises</string>
+    <string name="ios_failure_not_expected">This isn\'t the saved scooter (its serial is different)</string>
+    <string name="ios_failure_firmware">This scooter\'s firmware encrypts its replies, which Volt doesn\'t support yet</string>
+    <string name="ios_failure_write">Sending to the scooter failed</string>
+    <string name="ios_failure_write_timeout">The scooter stopped answering</string>
+    <string name="ios_failure_change_not_confirmed">The scooter didn\'t confirm a change in time</string>
+    <string name="ios_owner_check_challenge">Owner check passed (challenge)</string>
+    <string name="ios_owner_check_simple">Owner check passed (simple challenge)</string>
+    <string name="ios_owner_check_free">Owner check passed (no challenge)</string>
+    <string name="ios_owner_check_pending">Owner check not done yet</string>
+    <string name="ios_lock_switch_locked">Electronic lock, locked</string>
+    <string name="ios_lock_switch_unlocked">Electronic lock, unlocked</string>
+    <string name="ios_updating_accessibility">Updating</string>
+    <string name="ios_controls_experimental_not_on_phone">Tried from Experimental controls, which aren\'t on iPhone yet.</string>
+    <string name="ios_controls_unknown_model">Volt doesn\'t know this model\'s controls yet. Readings and the lock work.</string>
+    <string name="ios_controls_not_connected">Connect to change these controls.</string>
+    <string name="ios_ble_permission_needed">Bluetooth permission needed</string>
+    <string name="ios_ble_allow">Allow Bluetooth</string>
+    <!-- The DEBUG hardware sweep's screen (HardwareSweepScreen.swift): a developer tool, never in a release build.
+         Its report text (HardwareSweep.swift) stays English: the coordinator's tools read it. -->
+    <string name="ios_sweep_saved_choices">Saved scooters: %1$s.</string>
+    <string name="ios_sweep_pick_none">No saved scooter is shown as \"%1$s\".</string>
+    <string name="ios_sweep_pick_several_named">More than one saved scooter is shown as \"%1$s\".</string>
+    <string name="ios_sweep_pick_empty">No saved scooter. Add one first.</string>
+    <string name="ios_sweep_pick_several">Several saved scooters: name one with -VoltSweepScooter &lt;name&gt;.</string>
+    <string name="ios_sweep_simulated_scooter">Simulated scooter</string>
+    <string name="ios_sweep_using_simulation">Using the simulated scooter</string>
+    <string name="ios_sweep_nothing_run">Nothing was run.</string>
+    <string name="ios_sweep_connecting">Connecting to %1$s</string>
+    <string name="ios_sweep_no_documents">No Documents folder for the sweep\'s trail.</string>
+    <string name="ios_sweep_report_files">Report: Documents/%1$s.json and .txt</string>
+    <string name="ios_sweep_report_failed">Couldn\'t write the report: %1$s</string>
+    <string name="ios_sweep_verdict">Verdict</string>
+    <string name="ios_sweep_plan">Plan (reads only)</string>
+    <string name="ios_sweep_progress">Progress</string>
+    <string name="ios_sweep_title_list">Hardware sweep: list</string>
+    <string name="ios_sweep_title">Hardware sweep</string>
+    <!-- Shown as written (formatted="false"), as Android's T shows such a key: the parity case for a literal %, which
+         ios/Parity/text-v1.json checks. Not on a screen yet. -->
+    <string name="ios_percent_literal" formatted="false">100% charged</string>
+</resources>
