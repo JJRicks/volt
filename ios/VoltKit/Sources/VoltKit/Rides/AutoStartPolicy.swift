@@ -14,13 +14,14 @@
 
 public final class AutoStartPolicy {
     /// Settings switches, off by default.
-    public static let autoRecordKey = "auto_record_rides", autoRideModeKey = "riding_auto_open"
+    /// Names and defaults from the settings store (PrefsRegistry.App).
+    public static let autoRecordKey = PrefsRegistry.App.autoRecordRides.name, autoRideModeKey = PrefsRegistry.App.ridingAutoOpen.name
     /// Lets auto-record also start while Volt is in the background; absent means off.
-    public static let autoRecordBackgroundKey = "auto_record_background"
+    public static let autoRecordBackgroundKey = PrefsRegistry.App.autoRecordBackground.name
     /// The Rides GPS route switch, on by default.
-    public static let phoneGpsKey = "phone_gps"
+    public static let phoneGpsKey = PrefsRegistry.App.phoneGps.name
     /// Set while the rider's last answer to auto-record's location offer stands as a decline (this phone only).
-    public static let locationAskedKey = "auto_record_location_asked"
+    public static let locationAskedKey = PrefsRegistry.App.autoRecordLocationAsked.name
     /// The longest a speed reading may have been held.
     public static let speedFreshMs: Int64 = 3000
     /// A real loss this long ends the riding session.

@@ -11,7 +11,7 @@ import Foundation
 
 public final class RideRecorder {
     /// The setting that switches the automatic ends (ScooterService.RIDE_AUTO_STOP), on by default.
-    public static let autoStopKey = "ride_auto_stop"
+    public static let autoStopKey = PrefsRegistry.App.rideAutoStop.name
     /// The gap reasons ScooterService writes.
     public static let switchedOffGap = "Scooter switched off", disconnectedGap = "Bluetooth disconnected", serviceEndedGap = "Service ended"
     /// How long an Undo offer made out of sight stands (ScooterService.UNDO_NOTICE_MS: the notice's 10 minutes).

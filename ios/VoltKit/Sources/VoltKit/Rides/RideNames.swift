@@ -6,7 +6,7 @@ import Foundation
 
 public enum RideNames {
     /// The clock setting (DisplayTime.is24Hour): "system" (the phone's), "12h" or "24h".
-    public static let timeFormatKey = "time_format"
+    public static let timeFormatKey = PrefsRegistry.App.timeFormat.name
     /// How old a drive-mode reading may be to name the ride (RidesScreen: 7 s).
     public static let modeFreshMs: Int64 = 7_000
 
