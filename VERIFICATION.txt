@@ -25,7 +25,7 @@ Draft, December 1, 2026. The release checks below are still to run.
   (2.0.6's record in this file), #671 and #679 change docs only; none
   changes the app. #682 (the update notes' ellipsis after a sentence end
   and Clear emptying the old cache), the language top-up for this
-  release's 45 new texts and this release's own version, changelog and
+  release's 44 new texts and this release's own version, changelog and
   docs come after them.
   [PHASE 2: the last PR merged before the release commit; for each PR,
   CI on its merged head and the independent review on the head that
@@ -40,7 +40,7 @@ Draft, December 1, 2026. The release checks below are still to run.
   android-tests/AndroidManifest.xml is covered (the script's own guard).
   [PHASE 2: confirm the step list and counts on the release commit.]
 - Languages: [PHASE 2: ship_check --release --aapt required result and the
-  per-language counts, from the release commit. Before the top-up, 45
+  per-language counts, from the release commit. Before the top-up, 44
   keys per language fell back to English: charging_keep_on_row,
   charging_keep_on_row_detail, charging_keep_on_line,
   charging_keep_on_line_short, hub_estimate_tip_keep_on,
