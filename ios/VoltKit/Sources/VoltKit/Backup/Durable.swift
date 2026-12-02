@@ -1,0 +1,81 @@
+// Durability for the restore transaction (BackupTransaction, AppDataArchive.syncDirectory and the files it writes):
+// a file's bytes and a folder's names are on disk before the code that relies on them goes on.
+//
+// On Apple platforms fsync(2) only hands the data to the drive, which may keep it in its own cache and write it later
+// or out of order; a power loss can still lose it. fcntl(F_FULLFSYNC) also asks the drive to flush that cache, and is
+// what Apple documents for data that must survive. So every sync here is F_FULLFSYNC, falling back to fsync only where
+// the file system refuses F_FULLFSYNC (it returns an error rather than doing less). Linux (tests only) uses fsync.
+// A folder is synced through a descriptor of the folder itself, which makes its new, renamed and removed names durable.
+import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+
+enum Durable {
+    /// Flushes an open descriptor to stable storage.
+    static func sync(_ fd: Int32) -> Bool {
+        #if canImport(Darwin)
+        if fcntl(fd, F_FULLFSYNC) == 0 { return true }
+        #endif
+        return fsync(fd) == 0
+    }
+    /// AppDataArchive.syncDirectory: a folder's entries on disk; never a link, never a file.
+    static func syncDirectory(_ url: URL) throws {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue, !BackupFiles.isLink(url) else {
+            throw BackupError("backup_engine_restore_storage_cannot_synchronized")
+        }
+        let fd = open(url.path, O_RDONLY)
+        guard fd >= 0 else { throw BackupError("backup_engine_restore_storage_cannot_synchronized") }
+        defer { close(fd) }
+        guard sync(fd) else { throw BackupError("backup_engine_restore_storage_cannot_synchronized") }
+    }
+    /// A written file's bytes on disk (Java's getFD().sync()).
+    static func syncFile(_ url: URL) throws {
+        let fd = open(url.path, O_RDONLY)
+        guard fd >= 0, sync(fd) else {
+            if fd >= 0 { close(fd) }
+            throw BackupError("backup_engine_there_not_enough_available")
+        }
+        close(fd)
+    }
+    /// Writes a whole small file and syncs it, then wipes the caller's bytes (BackupTransaction.writeFile).
+    static func writeFile(_ url: URL, _ bytes: inout [UInt8]) throws {
+        defer { bytes.wipe() }
+        let sink = try FileSink(creating: url)
+        do { try sink.write(bytes); try sink.close() } catch { try? sink.close(sync: false); throw error }
+    }
+    /// AppDataArchive.copyFile: a regular file copied in blocks within its limit, synced.
+    static func copyFile(_ from: URL, _ to: URL, limit: Int64) throws {
+        guard BackupFiles.isFile(from) else { throw BackupError("backup_engine_restore_file_unavailable") }
+        _ = try BackupFiles.extract(try ByteSource(file: from), to: to, limit: limit)
+    }
+    /// Renames without replacing an existing name (Java's Files.move without REPLACE_EXISTING). On a file system that
+    /// ignores case, a name differing only in case counts as existing.
+    static func moveNew(_ from: URL, _ to: URL) throws {
+        guard !FileManager.default.fileExists(atPath: to.path), !BackupFiles.isLink(to) else { throw BackupError("backup_engine_recording_storage_changed_during") }
+        do { try FileManager.default.moveItem(at: from, to: to) } catch { throw BackupError("backup_engine_recording_storage_changed_during") }
+    }
+    /// rename(2): atomic, replacing the target (Java's ATOMIC_MOVE with REPLACE_EXISTING).
+    static func replace(_ from: URL, _ to: URL) throws {
+        guard rename(from.path, to.path) == 0 else { throw BackupError("backup_engine_could_not_prepare_restore") }
+    }
+    /// RideArchive.identity: the file's device and inode, in Java's UnixFileKey spelling, never following a link.
+    static func identity(_ url: URL) throws -> String {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { throw BackupError("backup_engine_recording_storage_does_not_support") }
+        let device = UInt64(truncatingIfNeeded: Int64(info.st_dev))
+        let inode = UInt64(info.st_ino)
+        return "(dev=" + String(device, radix: 16) + ",ino=" + String(inode) + ")"
+    }
+    /// The bytes of a folder's direct files (BackupTransaction.size).
+    static func size(_ folder: URL) -> Int64 {
+        var total: Int64 = 0
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
+            total += max(0, BackupArchive.size(folder.appendingPathComponent(name)))
+        }
+        return total
+    }
+}
