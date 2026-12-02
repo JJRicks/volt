@@ -615,7 +615,11 @@ counting instead. A one-byte field that wraps while Volt isn't connected looks
 like a reset and is carried over as one, from the last number seen: the
 distance across it isn't counted, and Undo doesn't restore it. A scooter that
 reports both whole km and tenths is followed by the tenths, and no change of
-field drops the total. An orange dot by the odometer sends out a sonar
+field drops the total. A short v1 report (no 32-bit odometer bytes) is left
+out of a whole-km record unless it is the same counter, so it never starts a
+carry-over (a reset at the very switch to such reports keeps the whole-km
+total); while a report the record leaves out lasts, Home and riding mode show
+the record's last value. An orange dot by the odometer sends out a sonar
 ring until the number is tapped once (a still dot with animations off or while
 moving; nothing in riding mode);
 the tap explains it and offers an Undo of the latest carry-over (also from
