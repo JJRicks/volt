@@ -55,8 +55,10 @@ struct VoltDashboard: View {
             .padding(.bottom, 24)
             #if DEBUG
             .onAppear {
-                // Renders of the lock bar: bring it on screen once the readings (and the charging view above it) are in.
-                if RenderSetup.current?.screen.hasPrefix("lock-") == true {
+                // Renders of the lock bar (and of the Bluetooth states' lock card with -voltScrollLock YES): bring it on screen
+                // once the readings (and the charging view above it) are in.
+                if let screen = RenderSetup.current?.screen,
+                   screen.hasPrefix("lock-") || (screen.hasPrefix("bluetooth-") && UserDefaults.standard.bool(forKey: "voltScrollLock")) {
                     for delay in [1.5, 3.0, 5.0, 7.5, 8.6] {
                         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { proxy.scrollTo(VoltDashboard.lockBarID, anchor: .center) }
                     }
