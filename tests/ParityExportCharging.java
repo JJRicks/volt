@@ -432,9 +432,15 @@ final class ParityExportCharging {
 
     /** A synthetic recording: from start to end at amps on a rated pack (minutes per percent), with noise and a finish. */
     private static Evidence synthetic(Random random, int from, int to, double amps, double rated, double volts, double noise, boolean finish) {
+        return synthetic(random, from, to, amps, rated, volts, noise, finish, 0.35);
+    }
+
+    /** As above; slowing: how much longer each percent from 90% takes than the one before it, as a share of the bulk's. */
+    private static Evidence synthetic(Random random, int from, int to, double amps, double rated, double volts, double noise, boolean finish,
+            double slowing) {
         Evidence e = new Evidence();
         for (int bin = from; bin < to; bin++) {
-            double slow = bin >= 90 ? 1 + (bin - 89) * 0.35 : 1;
+            double slow = bin >= 90 ? 1 + (bin - 89) * slowing : 1;
             e.minutes[bin] = rated / 100 / amps * 60 * slow * (1 + noise * random.nextGaussian());
             e.watts[bin] = volts * amps / (bin >= 90 ? slow : 1) * (1 + noise * random.nextGaussian());
         }
@@ -556,6 +562,13 @@ final class ParityExportCharging {
             {STOCK, new Evidence[] {synthetic(random, 40, 100, 2.6, 12.8, 50.2, 0.02, false), synthetic(random, 40, 100, 0.9, 12.8, 50.2, 0.02, false)}},
             {FAST, new Evidence[] {synthetic(random, 55, 100, 7.5, 12.8, 51.0, 0.03, true), synthetic(random, 60, 100, 7.5, 12.8, 51.0, 0.03, true),
                     synthetic(random, 20, 45, 7.5, 12.8, 51.0, 0.03, false)}},
+            // 4: stock, two agreeing recordings that stop at 92% (a limit's charges): past charges' time to a limit, not to 100%.
+            {STOCK, new Evidence[] {synthetic(random, 15, 92, 1.95, 12.8, 52.0, 0.02, false), synthetic(random, 25, 92, 1.95, 12.8, 52.0, 0.02, false)}},
+            // 5: a UT5 MAX standard-charger history at its own bulk power, three recordings (beside the stock reference).
+            {STOCK, new Evidence[] {synthetic(random, 30, 100, 1.98, 15.3, 52.0, 0.02, false), synthetic(random, 40, 100, 1.98, 15.3, 52.0, 0.02, false),
+                    synthetic(random, 45, 100, 1.98, 15.3, 52.0, 0.02, false)}},
+            // 6: the same with a quicker finish than the reference's: history shorter than the bundled time (guarded, blended).
+            {STOCK, new Evidence[] {synthetic(random, 30, 100, 2.2, 15.3, 50.0, 0.02, false, 0.02), synthetic(random, 40, 100, 2.2, 15.3, 50.0, 0.02, false, 0.02)}},
         };
         for (Object[] spec : specs) {
             ChargeSessionStore.Charger charger = (ChargeSessionStore.Charger) spec[0];
@@ -764,7 +777,7 @@ final class ParityExportCharging {
         }
     }
 
-    /** The UT5 MAX with the owner's learned curves (curves 4 and 5, from every recording: history, not a holdout). */
+    /** The UT5 MAX with the owner's learned curves (curves 7 and 8, from every recording: history, not a holdout). */
     private static void withHistory(Path repo, List<Trace> traces) throws Exception {
         List<List<FastChargeTaperReplay.Sample>> sessions = FastChargeTaperReplay.read(sessionsCsv(repo));
         int[][] picks = {{9, 100}, {9, 80}, {15, 100}, {15, 90}, {3, 95}, {13, 100}};
@@ -772,7 +785,7 @@ final class ParityExportCharging {
             List<FastChargeTaperReplay.Sample> session = sessions.get(pick[0]);
             ChargeSessionStore.Charger charger = ChargeSessionStore.Charger.valueOf(session.get(0).charger);
             Trace trace = new Trace("owner session " + pick[0] + " with the owner's learned curves (" + charger + ", limit " + pick[1] + ")");
-            trace.stockCurve = 4; trace.fastCurve = 5; trace.every = 10;
+            trace.stockCurve = 7; trace.fastCurve = 8; trace.every = 10;
             trace.chosen = pick[0] == 13 ? null : charger;
             trace.alert = pick[1] == 100 ? 90d : null;
             long start = FastChargeTaperReplay.mono(session.get(0));
@@ -783,6 +796,21 @@ final class ParityExportCharging {
             }
             traces.add(trace);
         }
+        // A UT5 MAX standard charge whose pack voltage the pack model finds implausible for its gauge (it declines): the stock
+        // reference with the voltage match, its full-charge allowance, and the owner's history beside it (blend, guard).
+        for (int k = 0; k < 3; k++) {
+            Trace implausible = new Trace("UT5 MAX standard charger, pack model declines, " + (k == 0 ? "with longer" : k == 1 ? "without" : "with shorter")
+                    + " history (limit " + (k == 2 ? "100" : "95") + ")");
+            implausible.chosen = STOCK; implausible.every = 6;
+            if (k != 1) implausible.stockCurve = k == 0 ? 5 : 6;
+            charge(implausible, 9_000_000_000L, 10_000, 1300, 50, 15.3, 1.98, 48.7, 0.075, null, k == 2 ? 100d : 95d, 101, 1);
+            traces.add(implausible);
+        }
+        // An unmapped model whose past charges stop at 92%: their time to an 85% limit, carried on to 100% beside it (limitRate).
+        Trace carried = new Trace("unmapped model, past charges to a limit only (limit 85)");
+        carried.reference = -1; carried.finish = 0; carried.chosen = STOCK; carried.stockCurve = 4; carried.every = 6;
+        charge(carried, 9_000_000_000L, 10_000, 900, 30, 12.8, 2.6, 46.0, 0.1, null, 85d, 101, 1);
+        traces.add(carried);
         // An unmapped model with no limit (charge alerts offered there), alert at 80: minutesToAlert beside the time to 100%.
         Trace alert = new Trace("unmapped model, no charge limit, charge alert at 80");
         alert.reference = -1; alert.finish = 0; alert.alert = 80d; alert.every = 6;

@@ -246,7 +246,7 @@ final class ChargingParityTests: XCTestCase {
                 case "estimateJoinedStrict": duration(curve.estimateJoined(soc, x, false))
                 case "estimateFinishing": duration(curve.estimateFinishing(soc, x))
                 case "estimateFinishingVolts":
-                    let volts = c < 4 ? (curve.charger == .stock ? 50.2 : 51.0) : (curve.charger == .stock ? 52.5 : 53.0)
+                    let volts = c < 7 ? (curve.charger == .stock ? 50.2 : 51.0) : (curve.charger == .stock ? 52.5 : 53.0)
                     duration(curve.estimateFinishing(soc, x, volts + 0.3))
                 case "powerMatch": XCTAssertEqual(curve.powerMatch(soc, x).rawValue, expect as? String, context)
                 case "powerMatchSingle": XCTAssertEqual(curve.powerMatch(soc, x, true).rawValue, expect as? String, context)
@@ -270,7 +270,7 @@ final class ChargingParityTests: XCTestCase {
                 checked += 1
             }
         }
-        XCTAssertEqual(curves.count, 6)
+        XCTAssertEqual(curves.count, 9)
         XCTAssertGreaterThan(checked, 3000)
         print("charging curves: \(checked) cases, \(numbers.exact) numbers exact, \(numbers.close) within 1e-9")
     }
