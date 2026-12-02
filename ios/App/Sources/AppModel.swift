@@ -69,14 +69,19 @@ final class AppModel: ObservableObject {
         return scooter
     }
 
-    /// The key Forget shows so the owner can save it first (masked until they reveal it). nil: no key stored.
-    func keyToSaveBeforeForgetting(_ id: UUID) -> String? { keys.keyText(for: id) }
+    /// Every key Forget would delete (the saved one, and a pending new one if any), shown so the owner can save them
+    /// first (masked until revealed). Empty: no key stored.
+    func keysToSaveBeforeForgetting(_ id: UUID) -> [(key: String, pending: Bool)] {
+        let saved = keys.keyText(for: id)
+        return keys.keysForForget(id).map { ($0, $0 != saved) }
+    }
 
     /// Forgets a scooter and its key. Refused (false) while it has a key the owner hasn't confirmed saving: no path drops
     /// an owner key without a saved copy (ForgetGate).
     @discardableResult
     func forget(_ id: UUID, ownerConfirmedSaved: Bool) -> Bool {
-        guard ForgetGate.mayForget(hasKey: keys.hasKey(for: id), ownerConfirmedSaved: ownerConfirmedSaved) else { return false }
+        let hasAnyKey = keys.hasKey(for: id) || keys.hasPending(for: id)
+        guard ForgetGate.mayForget(hasKey: hasAnyKey, ownerConfirmedSaved: ownerConfirmedSaved) else { return false }
         if connection?.scooterID == id { disconnect() }
         try? keys.remove(for: id)
         store.remove(id)
@@ -106,9 +111,10 @@ final class AppModel: ObservableObject {
             keys.promotePending(for: id)
             store.record(id, peripheralID: candidate?.peripheralID, address: candidate?.hardwareAddress, advertisedPid: pid, serial: serial)
         }
-        c.onStopped = { _ in
-            // A new key that didn't pass is dropped; the key that worked before stays.
-            guard keys.hasPending(for: id) else { return nil }
+        c.onStopped = { failure in
+            // A new key is dropped only when the scooter refused it; any other stop (another scooter, unsupported
+            // firmware...) keeps it for the next attempt and shows the real failure. The saved key was never touched.
+            guard case .ownerRejected = failure, keys.hasPending(for: id) else { return nil }
             keys.discardPending(for: id)
             return keys.hasKey(for: id) ? L.keptPreviousKey : nil
         }

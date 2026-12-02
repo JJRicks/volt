@@ -111,6 +111,20 @@ public final class OwnerKeyStore {
         try backend.write(Data(key.utf8), account: OwnerKeyStore.pendingAccount(scooter))
     }
 
+    /// The pending key as text, for Forget's "save it first" step (it would be deleted too). Never logged.
+    public func pendingKeyText(for scooter: UUID) -> String? {
+        guard let data = (try? backend.read(account: OwnerKeyStore.pendingAccount(scooter))) ?? nil else { return nil }
+        return OwnerKeyText.normalize(String(decoding: data, as: UTF8.self))
+    }
+
+    /// Every key Forget would delete, saved first, then a pending one that differs; each must be shown before deleting.
+    public func keysForForget(_ scooter: UUID) -> [String] {
+        var keys: [String] = []
+        if let saved = keyText(for: scooter) { keys.append(saved) }
+        if let pending = pendingKeyText(for: scooter), !keys.contains(pending) { keys.append(pending) }
+        return keys
+    }
+
     public func hasPending(for scooter: UUID) -> Bool {
         ((try? backend.read(account: OwnerKeyStore.pendingAccount(scooter))) ?? nil) != nil
     }

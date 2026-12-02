@@ -25,7 +25,8 @@ struct IOSDashboard: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel(L.battery + " " + state.batteryText + (state.r.batteryPercent != nil ? "%" : ""))
                     if let line = state.rangeLine {
-                        Text(line).font(.title3).foregroundStyle(.secondary)
+                        Text(line).font(.title3).foregroundStyle(state.r.range.live ? .secondary : .tertiary)
+                            .accessibilityValue(state.r.range.live ? "" : L.lastKnown)
                     }
                     Gauge(value: Double(state.r.batteryPercent ?? 0), in: 0...100) { EmptyView() }
                         .gaugeStyle(.linearCapacity)
@@ -53,8 +54,8 @@ struct IOSDashboard: View {
 
             Section(L.battery) {
                 ReadingRow(symbol: "bolt", label: L.voltage, value: ValueText(state.r.voltage).joined, live: state.r.voltage.live)
-                ReadingRow(symbol: "arrow.up.arrow.down", label: L.current, value: ValueText(state.r.current).joined, live: state.r.current.live)
-                ReadingRow(symbol: "gauge.with.dots.needle.33percent", label: L.power, value: ValueText(state.r.power).joined, live: state.r.power.live)
+                ReadingRow(symbol: "arrow.up.arrow.down", label: state.directionNote.map { L.current + " (" + $0 + ")" } ?? L.current, value: ValueText(state.r.current).joined, live: state.r.current.live)
+                ReadingRow(symbol: "gauge.with.dots.needle.33percent", label: state.directionNote.map { L.power + " (" + $0 + ")" } ?? L.power, value: ValueText(state.r.power).joined, live: state.r.power.live)
                 ReadingRow(symbol: "thermometer.medium", label: L.temperature, value: ValueText(state.r.temperature).joined, live: state.r.temperature.live)
             }
 
@@ -102,6 +103,7 @@ struct ReadingRow: View {
             }
         }
         .accessibilityElement(children: .combine)
+        .accessibilityValue(live ? "" : L.lastKnown)
     }
 
     private var valueView: some View {

@@ -156,6 +156,13 @@ final class PendingKeyTests: XCTestCase {
         keys.promotePending(for: id)
         XCTAssertFalse(keys.hasPending(for: id))
         XCTAssertEqual(keys.keyText(for: id), "ABCDEF012345")
+        // Forget's list: the saved key, then a different pending one; a pending copy of the saved key isn't listed twice.
+        XCTAssertEqual(keys.keysForForget(id), ["ABCDEF012345"])
+        try keys.savePending("860012345678", for: id)
+        XCTAssertEqual(keys.keysForForget(id), ["ABCDEF012345", "860012345678"])
+        XCTAssertEqual(keys.pendingKeyText(for: id), "860012345678")
+        keys.discardPending(for: id)
+        XCTAssertNil(keys.pendingKeyText(for: id))
         XCTAssertThrowsError(try keys.savePending("nope", for: id))
         try keys.savePending("ABCDEF012345", for: id)
         try keys.remove(for: id)
@@ -282,10 +289,21 @@ final class DispatchSessionSchedulerTests: XCTestCase {
         scheduler.runDue()
         XCTAssertEqual(ran, ["gap", "poll"])
         XCTAssertEqual(scheduler.pendingCount, 1)
+        XCTAssertEqual(scheduler.awakeMs, scheduler.nowMs, "one injected clock serves both")
         scheduler.cancelAll()
         now += 5_000
         scheduler.runDue()
         XCTAssertEqual(ran, ["gap", "poll"])
+    }
+}
+
+final class DispatchClockTests: XCTestCase {
+    func testDefaultClocksAreSessionClocks() {
+        let scheduler = DispatchSessionScheduler(queue: DispatchQueue(label: "never-drained"))
+        let continuous = SessionClock.continuousMs(), awake = SessionClock.awakeMs()
+        XCTAssertLessThanOrEqual(abs(scheduler.nowMs - continuous), 50, "nowMs counts through sleep (continuous)")
+        XCTAssertLessThanOrEqual(abs(scheduler.awakeMs - awake), 50, "awakeMs stops in sleep")
+        XCTAssertGreaterThanOrEqual(scheduler.nowMs, scheduler.awakeMs)
     }
 }
 
@@ -315,7 +333,10 @@ final class DashboardReadingsTests: XCTestCase {
         XCTAssertTrue(r.groups.allSatisfy { $0.metrics.allSatisfy { $0.value != nil } })
         // Only reads, owner check and challenge replies were ever written.
         for frame in scene.scooter.written {
-            switch frame.kind { case .ownerCheck, .challengeReply, .read: break }
+            switch frame.kind {
+            case .ownerCheck, .challengeReply, .read: break
+            case .change: XCTFail("the app shell never sends a change: \(frame)")
+            }
         }
     }
 

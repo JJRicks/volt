@@ -15,14 +15,21 @@ public final class DispatchSessionScheduler: CatchUpScheduler {
     private var counter = 0
     private let queue: DispatchQueue
     private let clock: () -> Int64
+    private let awakeClock: () -> Int64
 
-    /// - Parameter clock: monotonic milliseconds; defaults to awake time (as Android's SystemClock.uptimeMillis).
-    public init(queue: DispatchQueue = .main, clock: (() -> Int64)? = nil) {
+    /// - Parameters:
+    ///   - clock: SessionScheduler.nowMs, which keeps counting while the device sleeps (SessionClock.continuousMs, as
+    ///     Android's elapsedRealtime): reading freshness and the controls gate age by it. Tasks are due on it too.
+    ///   - awakeClock: SessionScheduler.awakeMs, which stops while the device sleeps (SessionClock.awakeMs, Android's
+    ///     uptimeMillis): the scooter-silence watchdog uses it.
+    public init(queue: DispatchQueue = .main, clock: (() -> Int64)? = nil, awakeClock: (() -> Int64)? = nil) {
         self.queue = queue
-        self.clock = clock ?? { Int64(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1_000_000) }
+        self.clock = clock ?? { SessionClock.continuousMs() }
+        self.awakeClock = awakeClock ?? (clock ?? { SessionClock.awakeMs() })
     }
 
     public var nowMs: Int64 { clock() }
+    public var awakeMs: Int64 { awakeClock() }
 
     public var pendingCount: Int { tasks.count }
 

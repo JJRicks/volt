@@ -27,6 +27,8 @@ enum VoltPalette {
     static let ok = dynamic(0x1E8A47, 0x5FCB7E)
     static let outline = dynamic(0xDADAD5, 0x3A3B37)
     static let track = dynamic(0xE2E2DD, 0x2E2F2C)
+    /// Secondary text that is no longer current (a stale range line): fainter than muted.
+    static let stale = dynamic(0x9C9E98, 0x63655F)
 }
 
 extension UIColor {

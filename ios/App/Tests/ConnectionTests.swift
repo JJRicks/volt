@@ -22,6 +22,8 @@ private final class FakeTransport: ConnectionTransport {
     private(set) var shutdowns = 0
     /// Every scooter this transport made, one per open (a closed SimulatedScooter stays closed).
     private(set) var scooters: [SimulatedScooter] = []
+    /// Adjusts each new scooter's replies.
+    var configure: ((SimulatedScooter) -> Void)?
 
     init(scheduler: ManualScheduler, candidate: ScooterCandidate?) {
         self.scheduler = scheduler
@@ -40,6 +42,7 @@ private final class FakeTransport: ConnectionTransport {
         opens += 1
         scooter = SimulatedScooter(owner: scooterKey, style: .aes, serial: serial, scheduler: scheduler)
         scooters.append(scooter)
+        configure?(scooter)
         if dropOwnerCheck { mute = MuteLink(scheduler: scheduler) { [weak self] in self?.events?.transportLost() } }
         events?.transportConnecting()
         scheduler.after(100) { [weak self] in self?.events?.transportReady() }
@@ -100,7 +103,10 @@ final class ScooterConnectionTests: XCTestCase {
         XCTAssertEqual(transport.opens, 1)
         // Read-only: nothing but the owner check, its challenge reply and reads.
         for frame in transport.written {
-            switch frame.kind { case .ownerCheck, .challengeReply, .read: continue }
+            switch frame.kind {
+            case .ownerCheck, .challengeReply, .read: continue
+            case .change: XCTFail("the app shell never sends a change: \(frame)")
+            }
         }
     }
 
@@ -201,8 +207,56 @@ final class ScooterConnectionTests: XCTestCase {
         XCTAssertNil(c.readings.charging, "no charging claim without a live link")
         XCTAssertNotNil(c.lastSeen)
         XCTAssertEqual(transport.opens, 2, "a pending connect is issued at once")
+        // While the new attempt connects and checks the owner, the last readings stay (dimmed), not blank.
+        clock.advance(150)
+        XCTAssertNotEqual(c.phase, .ready)
+        XCTAssertEqual(c.readings.batteryPercent, 67)
+        XCTAssertEqual(c.readings.voltage.number, "52.3")
+        XCTAssertFalse(c.readings.voltage.live)
         clock.advance(3_000)
         XCTAssertEqual(c.phase, .ready)
+        XCTAssertTrue(c.readings.voltage.live)
+    }
+
+    func testAFailedRetryKeepsTheLastReadings() {
+        let saved = SavedScooter(peripheralID: peripheral, advertisedPid: "25382", serial: testSerial)
+        let (c, transport, clock) = connection(saved: saved, candidate: ScooterCandidate(peripheralID: peripheral))
+        c.start()
+        clock.advance(3_000)
+        transport.dropOwnerCheck = true
+        c.transportLost()
+        clock.advance(ScooterConnection.ownerCheckDeadlineMs + 2_000)
+        XCTAssertNotEqual(c.phase, .ready)
+        XCTAssertEqual(c.readings.batteryPercent, 67, "a timed-out owner check doesn't blank the dashboard")
+        XCTAssertEqual(c.readings.lock, .locked)
+        XCTAssertFalse(c.readings.lockLive)
+    }
+
+    func testGt3MaxDriveModeWaitsForTheHomeReportAndItsCurrentHasNoDirection() {
+        let saved = SavedScooter(peripheralID: peripheral, advertisedPid: "24182")
+        let (c, transport, clock) = connection(saved: saved, candidate: ScooterCandidate(peripheralID: peripheral, advertisedPid: "24182"))
+        transport.advertisedPid = "24182"
+        transport.serial = "N2418000US0000001"
+        transport.configure = { scooter in
+            // A GT3 Max answers 0x79 with 254 and reports an unsigned current.
+            scooter.replies[.batteryExtra] = [0, 0, 254]
+            var battery = scooter.replies[.battery]!
+            battery[10] = 0x00
+            scooter.replies[.battery] = battery
+        }
+        c.start()
+        clock.advance(3_000)
+        XCTAssertEqual(c.phase, .ready)
+        XCTAssertNil(c.readings.driveMode, "the settings byte isn't a GT3 Max's drive mode")
+        XCTAssertFalse(c.readings.currentSigned)
+        XCTAssertEqual(DashboardState(c).directionNote, L.directionUnknown)
+        // The home report brings the mode: 2 is Drive on the GT5 Max's table, which the GT3 Max uses.
+        var home = [UInt8](repeating: 0, count: 19)
+        home[2] = 2
+        home[3] = 70
+        transport.scooter.push(0x90, home)
+        clock.advance(100)
+        XCTAssertEqual(c.readings.driveMode, "DRIVE")
     }
 
     func testSilenceEndsTheSessionThenReconnects() {
@@ -319,7 +373,7 @@ final class AppModelTests: XCTestCase {
         // Forget never drops the only copy of a key unconfirmed.
         XCTAssertFalse(model.forget(s.id, ownerConfirmedSaved: false))
         XCTAssertEqual(model.saved.count, 1)
-        XCTAssertEqual(model.keyToSaveBeforeForgetting(s.id), "860012345678", "the key Forget shows to save")
+        XCTAssertEqual(model.keysToSaveBeforeForgetting(s.id).map(\.key), ["860012345678", "ABCDEF012345"], "every key Forget would delete: saved and pending")
         XCTAssertTrue(model.forget(s.id, ownerConfirmedSaved: true))
         XCTAssertTrue(model.saved.isEmpty)
         XCTAssertTrue(secrets.accounts.isEmpty)
@@ -329,7 +383,7 @@ final class AppModelTests: XCTestCase {
         let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), makeScheduler: { ManualScheduler() })
         let s = SavedScooter(hardwareAddress: "11:22:33:44:55:66")
         model.store.put(s)
-        XCTAssertNil(model.keyToSaveBeforeForgetting(s.id))
+        XCTAssertTrue(model.keysToSaveBeforeForgetting(s.id).isEmpty)
         XCTAssertTrue(model.forget(s.id, ownerConfirmedSaved: false))
         XCTAssertTrue(model.saved.isEmpty)
     }
@@ -365,6 +419,51 @@ final class AppModelTests: XCTestCase {
         model.connect(s.id)
     }
 
+    func testForgetShowsThePendingKeyItWouldDeleteToo() throws {
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), makeScheduler: { ManualScheduler() })
+        let sighting = ScanSighting(id: UUID(), name: "NAVEE", rssi: -50, advertisedPid: "25382",
+                                    address: HardwareAddress(text: "11:22:33:44:55:66"))
+        let s = try model.add(sighting, keyText: testKey, name: "")
+        _ = try model.add(sighting, keyText: "ABCDEF012345", name: "") // pending, the owner left before the check
+        let shown = model.keysToSaveBeforeForgetting(s.id)
+        XCTAssertEqual(shown.map(\.key), [testKey, "ABCDEF012345"], "both keys it would delete are shown")
+        XCTAssertEqual(shown.map(\.pending), [false, true])
+        XCTAssertFalse(model.forget(s.id, ownerConfirmedSaved: false))
+        XCTAssertTrue(model.keys.hasPending(for: s.id))
+        XCTAssertTrue(model.forget(s.id, ownerConfirmedSaved: true))
+        XCTAssertFalse(model.keys.hasPending(for: s.id))
+        // A pending key alone (no saved one) still needs the confirmation.
+        let t = SavedScooter(hardwareAddress: "22:22:33:44:55:66")
+        model.store.put(t)
+        try model.keys.savePending("ABCDEF012345", for: t.id)
+        XCTAssertEqual(model.keysToSaveBeforeForgetting(t.id).map(\.key), ["ABCDEF012345"])
+        XCTAssertFalse(model.forget(t.id, ownerConfirmedSaved: false))
+    }
+
+    func testAPendingKeySurvivesStopsThatArentARefusal() throws {
+        // The new key is right, but the scooter in range turns out to be another one (its serial differs).
+        let secrets = InMemorySecretBackend()
+        let clock = ManualScheduler()
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: secrets, makeScheduler: { clock })
+        let peripheral = UUID()
+        let sighting = ScanSighting(id: peripheral, name: "NAVEE", rssi: -50, advertisedPid: "25382",
+                                    address: HardwareAddress(text: "11:22:33:44:55:66"))
+        let s = try model.add(sighting, keyText: testKey, name: "")
+        model.store.record(s.id, serial: "N2538000US0000009")
+        model.makeTransport = { _, scheduler in
+            let t = FakeTransport(scheduler: scheduler as! ManualScheduler,
+                                  candidate: ScooterCandidate(peripheralID: peripheral, hardwareAddress: sighting.address))
+            t.scooterKey = "ABCDEF012345"
+            return t
+        }
+        _ = try model.add(sighting, keyText: "ABCDEF012345", name: "")
+        let c = try XCTUnwrap(model.connect(s.id, addPick: peripheral, fresh: true))
+        clock.advance(3_000)
+        XCTAssertEqual(c.phase, .stopped(L.failure(.notExpectedScooter)), "the real failure, not 'refused'")
+        XCTAssertTrue(model.keys.hasPending(for: s.id), "kept for the next attempt")
+        XCTAssertEqual(model.keys.keyText(for: s.id), testKey)
+    }
+
     func testReAddWithTheRightNewKeyReplacesTheOldOne() throws {
         let (model, s, c, _) = try readd(newKey: "ABCDEF012345", scooterKey: "ABCDEF012345")
         XCTAssertEqual(c.phase, .ready)
@@ -395,6 +494,27 @@ final class AppModelTests: XCTestCase {
         model.disconnect()
         XCTAssertNil(model.connection)
         XCTAssertEqual(c.phase, .closed)
+    }
+}
+
+final class DashboardWordsTests: XCTestCase {
+    func testLastSeenHasADateWhenItIsntToday() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Boise")!
+        let now = Date(timeIntervalSince1970: 1_796_198_400) // a fixed instant
+        let earlier = now.addingTimeInterval(-60)
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: now)!
+        XCTAssertEqual(DashboardState.lastSeenText(earlier, now: now, calendar: calendar),
+                       earlier.formatted(date: .omitted, time: .shortened))
+        let old = DashboardState.lastSeenText(yesterday, now: now, calendar: calendar)
+        XCTAssertNotEqual(old, yesterday.formatted(date: .omitted, time: .shortened), "yesterday shows its date")
+        XCTAssertTrue(old.contains(yesterday.formatted(.dateTime.day())))
+    }
+
+    func testStaleValuesReadAsLastKnown() {
+        XCTAssertNil(ValueText(text: "52.0", live: true).accessibilityValue)
+        XCTAssertEqual(ValueText(text: "52.0", live: false).accessibilityValue, L.lastKnown)
+        XCTAssertEqual(ValueText(ReadingValue(number: "1.0", unit: "A", raw: 1, live: false)).accessibilityValue, L.lastKnown)
     }
 }
 

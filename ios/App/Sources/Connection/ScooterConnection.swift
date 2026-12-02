@@ -164,12 +164,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             }
         }
         guard let owner = keyFor() else { return stop(L.noKey) }
-        powerSign = PowerSign()
         let s = Session(owner: owner, expectedSerial: saved()?.serial, advertisedPid: transport.advertisedPid ?? saved()?.advertisedPid,
                         link: transport.link, scheduler: scheduler)
         s.delegate = self
         session = s
-        telemetry = s.telemetry
+        // The last readings stay (dimmed) until this session opens and publishes its own: see adopt(_:).
         transport.attach(s)
         s.linkReady()
         catchUp()
@@ -217,6 +216,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             ownerCheckVariant = s.ownerCheckVariant
             serial = s.serial
             opened = true
+            adopt(s)
             phase = .ready
             if let serial = s.serial { onOpened?(serial, transport.candidate, transport.advertisedPid) }
             publishReadings(s)
@@ -254,8 +254,15 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         if next != readings { readings = next }
     }
 
-    private func publishReadings(_ s: Session) {
+    /// The new session's readings replace the last ones only once it has opened (serial and status read).
+    private func adopt(_ s: Session) {
+        guard telemetry !== s.telemetry else { return }
         telemetry = s.telemetry
+        powerSign = PowerSign()
+    }
+
+    private func publishReadings(_ s: Session) {
+        adopt(s)
         driveModeProduct = ModelNames.driveModeLabelProduct(s.identity)
         // PowerSign (Android's live displays): whether this scooter's current carries a direction.
         if let state = s.telemetry.metric("current_sign_state"), let n = state.numericValue, n.isFinite { powerSign.signState(n) }

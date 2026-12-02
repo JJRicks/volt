@@ -83,7 +83,7 @@ struct ScootersView: View {
         }
         #endif
         .sheet(item: $forgetting) { row in
-            ForgetSheet(row: row, key: model.keyToSaveBeforeForgetting(row.id)) { confirmed in
+            ForgetSheet(row: row, keys: model.keysToSaveBeforeForgetting(row.id)) { confirmed in
                 model.forget(row.id, ownerConfirmedSaved: confirmed)
             }
         }
@@ -170,19 +170,20 @@ struct ScooterCard: View {
 /// the sheet shows the key (masked, with reveal and Copy) and Forget waits for the owner to confirm they've saved it.
 struct ForgetSheet: View {
     let row: ScooterRow
-    /// The stored key, nil when there's none (then Forget needs no confirmation).
-    let key: String?
+    /// Every key Forget would delete (saved, and a pending new one), each shown before the owner confirms. Empty: no
+    /// key (then Forget needs no confirmation).
+    let keys: [(key: String, pending: Bool)]
     /// Forgets; returns false if refused.
     let forget: (_ confirmedSaved: Bool) -> Bool
     @Environment(\.dismiss) private var dismiss
     @State private var revealed = false
     @State private var confirmed = false
-    @State private var copied = false
+    @State private var copied: String?
 
     var body: some View {
         NavigationStack {
             VoltPage(title: L.forgetTitle(row.title), subtitle: L.forgetMessage) {
-                if let key {
+                if !keys.isEmpty {
                     VoltCard(outlined: true) {
                         VStack(alignment: .leading, spacing: 12) {
                             Text(L.forgetSaveKeyTitle)
@@ -191,20 +192,14 @@ struct ForgetSheet: View {
                             Text(L.forgetSaveKeyBody)
                                 .font(Saira.font(.regular, 16, relativeTo: .subheadline))
                                 .foregroundStyle(VoltPalette.muted)
-                            Text(revealed ? ForgetSheet.grouped(key) : "•••• •••• ••••")
-                                .font(Saira.font(.semibold, 26, relativeTo: .title2))
-                                .monospaced()
-                                .foregroundStyle(VoltPalette.text)
-                                .textSelection(.enabled)
-                                .padding(.vertical, 4)
-                                .accessibilityLabel(L.ownerKey)
-                                .accessibilityValue(revealed ? ForgetSheet.grouped(key) : L.keyBoxAccessibility(12))
-                            ViewThatFits(in: .horizontal) {
-                                HStack(spacing: 16) { revealButton; copyButton }
-                                VStack(alignment: .leading, spacing: 8) { revealButton; copyButton }
+                            ForEach(keys, id: \.key) { item in keyBlock(item.key, pending: item.pending) }
+                            Button { revealed.toggle() } label: {
+                                Label(revealed ? L.hideKey : L.showKey, systemImage: revealed ? "eye.slash" : "eye")
                             }
+                            .font(Saira.font(.semibold, 17, relativeTo: .body))
+                            .foregroundStyle(VoltPalette.accentText)
                             Toggle(isOn: $confirmed) {
-                                Text(L.savedKeyConfirm)
+                                Text(keys.count > 1 ? L.savedKeysConfirm : L.savedKeyConfirm)
                                     .font(Saira.font(.semibold, 17, relativeTo: .body))
                                     .foregroundStyle(VoltPalette.text)
                             }
@@ -216,7 +211,7 @@ struct ForgetSheet: View {
                 VStack(spacing: 10) {
                     Button(L.forget) { if forget(confirmed) { dismiss() } }
                         .buttonStyle(VoltPrimaryButtonStyle())
-                        .disabled(!ForgetGate.mayForget(hasKey: key != nil, ownerConfirmedSaved: confirmed))
+                        .disabled(!ForgetGate.mayForget(hasKey: !keys.isEmpty, ownerConfirmedSaved: confirmed))
                     Button(L.cancel) { dismiss() }
                         .font(Saira.font(.semibold, 17, relativeTo: .body))
                         .foregroundStyle(VoltPalette.accentText)
@@ -226,26 +221,30 @@ struct ForgetSheet: View {
         }
     }
 
-    private var revealButton: some View {
-        Button { revealed.toggle() } label: {
-            Label(revealed ? L.hideKey : L.showKey, systemImage: revealed ? "eye.slash" : "eye")
+    private func keyBlock(_ key: String, pending: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(pending ? L.pendingKeyLabel : L.savedKeyLabel)
+                .font(Saira.font(.regular, 15, relativeTo: .subheadline))
+                .foregroundStyle(VoltPalette.muted)
+            Text(revealed ? ForgetSheet.grouped(key) : "•••• •••• ••••")
+                .font(Saira.font(.semibold, 26, relativeTo: .title2))
+                .monospaced()
+                .foregroundStyle(VoltPalette.text)
+                .textSelection(.enabled)
+                .accessibilityLabel(pending ? L.pendingKeyLabel : L.savedKeyLabel)
+                .accessibilityValue(revealed ? ForgetSheet.grouped(key) : L.keyBoxAccessibility(12))
+            Button {
+                // This device only, and gone after two minutes: the key shouldn't linger on the pasteboard or sync.
+                UIPasteboard.general.setItems([[UTType.plainText.identifier: key]],
+                                              options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
+                copied = key
+            } label: {
+                Label(copied == key ? L.copied : L.copyKey, systemImage: copied == key ? "checkmark" : "doc.on.doc")
+            }
+            .font(Saira.font(.semibold, 17, relativeTo: .body))
+            .foregroundStyle(VoltPalette.accentText)
         }
-        .font(Saira.font(.semibold, 17, relativeTo: .body))
-        .foregroundStyle(VoltPalette.accentText)
-    }
-
-    private var copyButton: some View {
-        Button {
-            guard let key else { return }
-            // This device only, and gone after two minutes: the key shouldn't linger on the pasteboard or sync.
-            UIPasteboard.general.setItems([[UTType.plainText.identifier: key]],
-                                          options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
-            copied = true
-        } label: {
-            Label(copied ? L.copied : L.copyKey, systemImage: copied ? "checkmark" : "doc.on.doc")
-        }
-        .font(Saira.font(.semibold, 17, relativeTo: .body))
-        .foregroundStyle(VoltPalette.accentText)
+        .padding(.vertical, 4)
     }
 
     /// "860012345678" → "8600 1234 5678".

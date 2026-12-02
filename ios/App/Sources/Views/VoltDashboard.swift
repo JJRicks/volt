@@ -23,8 +23,10 @@ struct VoltDashboard: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: columns),
                           alignment: .leading, spacing: 12) {
                     SmallTile(symbol: "bolt", label: L.voltageShort, value: ValueText(state.r.voltage))
-                    SmallTile(symbol: "arrow.up.arrow.down", label: L.currentShort, value: ValueText(state.r.current))
-                    SmallTile(symbol: "gauge.with.dots.needle.33percent", label: L.powerShort, value: ValueText(state.r.power))
+                    SmallTile(symbol: "arrow.up.arrow.down", label: L.currentShort, value: ValueText(state.r.current),
+                              note: state.directionNote)
+                    SmallTile(symbol: "gauge.with.dots.needle.33percent", label: L.powerShort, value: ValueText(state.r.power),
+                              note: state.directionNote)
                     SmallTile(symbol: "speedometer", label: L.speed, value: ValueText(state.r.speed))
                     SmallTile(symbol: "thermometer.medium", label: L.temperature, value: ValueText(state.r.temperature))
                     SmallTile(symbol: state.r.charging == true ? "bolt.batteryblock.fill" : "bolt.batteryblock",
@@ -113,10 +115,13 @@ struct VoltDashboard: View {
                 .minimumScaleFactor(0.6)
                 .lineLimit(1)
                 .accessibilityElement(children: .combine)
+                .accessibilityValue(state.r.batteryLive ? "" : L.lastKnown)
                 if let line = state.rangeLine {
+                    // The range estimate ages by its own rule too: a stale one is fainter and read as last known.
                     Text(line)
                         .font(Saira.font(.regular, 20, relativeTo: .title3))
-                        .foregroundStyle(VoltPalette.muted)
+                        .foregroundStyle(state.r.range.live ? VoltPalette.muted : VoltPalette.stale)
+                        .accessibilityValue(state.r.range.live ? "" : L.lastKnown)
                 }
                 ChargeBar(fraction: Double(state.r.batteryPercent ?? 0) / 100, charging: state.r.charging == true)
                     .padding(.vertical, 6)
@@ -175,6 +180,7 @@ struct VoltDashboard: View {
                 Spacer(minLength: 0)
             }
             .accessibilityElement(children: .combine)
+            .accessibilityValue(state.r.lockLive ? "" : L.lastKnown)
         }
     }
 
@@ -235,6 +241,7 @@ private struct Pair: View {
             .minimumScaleFactor(0.7)
         }
         .accessibilityElement(children: .combine)
+        .accessibilityValue(value.accessibilityValue ?? "")
     }
 }
 
@@ -243,6 +250,8 @@ private struct SmallTile: View {
     let symbol: String
     let label: String
     let value: ValueText
+    /// A small line under the value (current and power: "direction unknown").
+    var note: String? = nil
     /// A word (Charging), not a number with a unit.
     var isText = false
 
@@ -272,11 +281,18 @@ private struct SmallTile: View {
                 .minimumScaleFactor(0.6)
                 .foregroundStyle(value.live ? VoltPalette.text : VoltPalette.muted)
             }
+            if let note {
+                Text(note)
+                    .font(Saira.font(.regular, 13, relativeTo: .caption))
+                    .foregroundStyle(VoltPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, minHeight: 0, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(VoltPalette.surface))
         .accessibilityElement(children: .combine)
+        .accessibilityValue(value.accessibilityValue ?? "")
     }
 }
 

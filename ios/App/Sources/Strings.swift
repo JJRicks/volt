@@ -24,6 +24,9 @@ enum L {
     static let copyKey = "Copy key"
     static let copied = "Copied"
     static let savedKeyConfirm = "I've saved this key somewhere safe"
+    static let savedKeysConfirm = "I've saved these keys somewhere safe"
+    static let savedKeyLabel = "Saved key"
+    static let pendingKeyLabel = "New key, not yet accepted by the scooter"
     static let cancel = "Cancel"
     static let genericScooter = "NAVEE scooter"
     static let unknownModel = "Model not identified"
@@ -62,6 +65,7 @@ enum L {
         case .writeTimedOut: return "The scooter stopped answering"
         case .signalLost: return "Signal lost"
         case .linkLost: return "Connection lost"
+        case .changeNotConfirmed: return "The scooter didn't confirm a change in time"
         }
     }
     static let noKey = "No owner key is saved for this scooter"
@@ -137,6 +141,8 @@ enum L {
     static let ride = "Ride"
     static func lastSeen(_ state: String, _ time: String) -> String { "\(state) · last seen \(time)" }
     static let disconnectedWord = "Disconnected"
+    /// VoiceOver's word for a muted (not live) reading.
+    static let lastKnown = "last known"
     static let directionUnknown = "direction unknown"
     static let readOnlyNote = "Lock and unlock arrive in a later version. Volt only reads from the scooter for now."
     static let look = "Look"

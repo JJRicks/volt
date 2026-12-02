@@ -17,6 +17,13 @@ public struct ReadingValue: Equatable, Sendable {
     public let live: Bool
 
     public var available: Bool { number != nil }
+
+    public init(number: String?, unit: String, raw: Double?, live: Bool) {
+        self.number = number
+        self.unit = unit
+        self.raw = raw
+        self.live = live
+    }
 }
 
 public enum LockReading: Equatable, Sendable { case locked, unlocked, unknown }

@@ -106,9 +106,18 @@ struct DashboardState {
     /// Android's connection line when the link isn't live: "Disconnected · last seen 2:49 AM" (or Reconnecting…).
     var statusLine: String {
         guard !live, let lastSeen else { return status }
-        return L.lastSeen(status == L.notConnected ? L.disconnectedWord : status,
-                          lastSeen.formatted(date: .omitted, time: .shortened))
+        return L.lastSeen(status == L.notConnected ? L.disconnectedWord : status, DashboardState.lastSeenText(lastSeen))
     }
+
+    /// The time alone when it was today, else the date as well, so yesterday's readings never look like today's.
+    static func lastSeenText(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        calendar.isDate(date, inSameDayAs: now)
+            ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+    }
+
+    /// When this scooter's current carries no direction (PowerSign), the Current and Power tiles say so.
+    var directionNote: String? { r.currentSigned ? nil : L.directionUnknown }
     var batteryText: String { r.batteryPercent.map(String.init) ?? L.noReading }
 }
 
@@ -149,4 +158,6 @@ struct ValueText {
     }
     var joined: String { unit.isEmpty ? number : number + " " + unit }
     init(text: String, live: Bool) { number = text; unit = ""; self.live = live }
+    /// VoiceOver's value for a muted reading: it's read as last known, never as current.
+    var accessibilityValue: String? { live ? nil : L.lastKnown }
 }
