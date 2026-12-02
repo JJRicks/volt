@@ -15,6 +15,38 @@ import VoltKit
 /// The scale Volt's own text size adds on top of Dynamic Type (Ui.textScale): VoltTypeSpec.font multiplies by it.
 enum VoltTextScale {
     static var factor: CGFloat = 1
+
+    /// The factor for one text style at the iPhone's current text size. Below 100% it always applies; above, it grows
+    /// text only up to the iPhone's own largest size for that style, so the two sizes together never draw text past
+    /// Dynamic Type's largest (where words would break mid-word): at Accessibility XXXL it adds nothing.
+    static func factor(for style: Font.TextStyle) -> CGFloat {
+        guard factor > 1 else { return factor }
+        let metrics = UIFontMetrics(forTextStyle: style.uiStyle)
+        let now = metrics.scaledValue(for: 100, compatibleWith: UITraitCollection(preferredContentSizeCategory: contentSize))
+        let largest = metrics.scaledValue(for: 100, compatibleWith: UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge))
+        return min(factor, max(1, largest / now))
+    }
+
+    /// The iPhone's text size, set by AppSettingsRoot from the environment (UIApplication's while it isn't).
+    static var contentSize: UIContentSizeCategory = .large
+}
+
+private extension Font.TextStyle {
+    var uiStyle: UIFont.TextStyle {
+        switch self {
+        case .largeTitle: return .largeTitle
+        case .title: return .title1
+        case .title2: return .title2
+        case .title3: return .title3
+        case .headline: return .headline
+        case .subheadline: return .subheadline
+        case .callout: return .callout
+        case .footnote: return .footnote
+        case .caption: return .caption1
+        case .caption2: return .caption2
+        default: return .body
+        }
+    }
 }
 
 /// The app's settings read from UserDefaults under Android's names (PrefsRegistry.App), and applied.
@@ -55,13 +87,15 @@ struct AppSettingsRoot: ViewModifier {
     @AppStorage(PrefsRegistry.App.textScale.name) private var textScale: Double = 1
     @AppStorage(PrefsRegistry.App.appLanguage.name) private var language = ""
     @AppStorage(PrefsRegistry.App.timeFormat.name) private var timeFormat: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     func body(content: Content) -> some View {
         let _ = AppSettingsState.applyScaleAndLanguage()
+        let _ = VoltTextScale.contentSize = UIContentSizeCategory(typeSize)
         content
             // A new text size, language or time format builds the pages again (Android's rebuild); the path is the
             // Router's, so the same pages come back.
-            .id(RebuildKey(scale: textScale, language: TextCatalog.language, timeFormat: timeFormat ?? ""))
+            .id(RebuildKey(scale: textScale, language: TextCatalog.language, timeFormat: timeFormat ?? "", typeSize: typeSize))
             .environment(\.locale, AppSettingsState.displayLocale)
             .onAppear { AppSettingsState.applyAppearance(theme) }
             .onChange(of: theme) { _, new in AppSettingsState.applyAppearance(new) }
@@ -71,6 +105,7 @@ struct AppSettingsRoot: ViewModifier {
         let scale: Double
         let language: String
         let timeFormat: String
+        let typeSize: DynamicTypeSize
     }
 }
 

@@ -70,6 +70,23 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(VoltTextScale.factor, 0.75, accuracy: 1e-6)
     }
 
+    /// Two text sizes multiplied: Volt's 140% grows text only up to Dynamic Type's own largest size, never past it.
+    func testVoltsSizeStopsAtDynamicTypesLargest() {
+        let saved = (VoltTextScale.factor, VoltTextScale.contentSize)
+        defer { VoltTextScale.factor = saved.0; VoltTextScale.contentSize = saved.1 }
+        VoltTextScale.factor = CGFloat(TextSize.scale(progress: TextSize.maxProgress))
+        VoltTextScale.contentSize = .large
+        XCTAssertEqual(VoltTextScale.factor(for: .body), VoltTextScale.factor, accuracy: 1e-6)
+        VoltTextScale.contentSize = .accessibilityExtraExtraExtraLarge
+        XCTAssertEqual(VoltTextScale.factor(for: .body), 1, accuracy: 1e-6)
+        VoltTextScale.contentSize = .accessibilityLarge
+        XCTAssertGreaterThan(VoltTextScale.factor(for: .body), 1)
+        XCTAssertLessThanOrEqual(VoltTextScale.factor(for: .body), VoltTextScale.factor)
+        // Smaller than 100% always applies.
+        VoltTextScale.factor = 0.8
+        XCTAssertEqual(VoltTextScale.factor(for: .body), 0.8, accuracy: 1e-6)
+    }
+
     /// Opening Settings, its Units page and the sheets never rewrites a value the app doesn't know.
     func testUnknownValuesAreShownAsAndroidButNeverWrittenBack() {
         let d = UserDefaults.standard
