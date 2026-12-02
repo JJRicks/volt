@@ -7,6 +7,7 @@ import VoltKit
 struct VoltDashboard: View {
     let state: DashboardState
     let retry: () -> Void
+    let exitSimulation: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var columns: Int { typeSize.isAccessibilitySize ? 1 : typeSize >= .xxLarge ? 2 : 3 }
@@ -39,6 +40,9 @@ struct VoltDashboard: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if state.isSimulated { SimulationBanner(exit: exitSimulation) }
+        }
         .background(VoltPalette.background.ignoresSafeArea())
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
@@ -47,7 +51,7 @@ struct VoltDashboard: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Circle().fill(state.live ? VoltPalette.ok : VoltPalette.muted).frame(width: 8, height: 8).accessibilityHidden(true)
                 Text(state.live ? state.status + " · " + state.ownerCheck : state.status)
             }
@@ -87,23 +91,23 @@ struct VoltDashboard: View {
     private var batteryTile: some View {
         VoltTile {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text(L.battery)
-                        .font(Saira.font(.medium, 17, relativeTo: .headline))
-                        .foregroundStyle(VoltPalette.muted)
-                    Spacer()
-                    if state.r.charging == true {
-                        Label(L.charging, systemImage: "bolt.fill")
-                            .font(Saira.font(.semibold, 15, relativeTo: .subheadline))
-                            .padding(.horizontal, 10).padding(.vertical, 4)
-                            .background(Capsule().fill(VoltPalette.accent.opacity(0.14)))
-                            .foregroundStyle(VoltPalette.accentText)
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        batteryLabel
+                        Spacer()
+                        chargingPill
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        batteryLabel
+                        chargingPill
                     }
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 2) {
                     Text(state.batteryText)
                         .font(Saira.font(.bold, 84, relativeTo: .largeTitle))
                         .monospacedDigit()
+                        // Saira's line box is tall: pull the hero's empty space in a little.
+                        .padding(.vertical, -8)
                     if state.r.batteryPercent != nil {
                         Text("%").font(Saira.font(.semibold, 34, relativeTo: .title))
                     }
@@ -131,6 +135,24 @@ struct VoltDashboard: View {
                 }
             }
             .opacity(state.live ? 1 : 0.55)
+        }
+    }
+
+    private var batteryLabel: some View {
+        Text(L.battery)
+            .font(Saira.font(.medium, 17, relativeTo: .headline))
+            .foregroundStyle(VoltPalette.muted)
+            .fixedSize()
+    }
+
+    @ViewBuilder private var chargingPill: some View {
+        if state.r.charging == true {
+            Label(L.charging, systemImage: "bolt.fill")
+                .font(Saira.font(.semibold, 15, relativeTo: .subheadline))
+                .fixedSize()
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .background(Capsule().fill(VoltPalette.accent.opacity(0.14)))
+                .foregroundStyle(VoltPalette.accentText)
         }
     }
 
@@ -217,6 +239,7 @@ private struct Pair: View {
 }
 
 private struct SmallTile: View {
+    @ScaledMetric(relativeTo: .title3) private var iconHeight: CGFloat = 28
     let symbol: String
     let label: String
     let value: ValueText?
@@ -227,6 +250,7 @@ private struct SmallTile: View {
             Image(systemName: symbol)
                 .font(.title3)
                 .foregroundStyle(VoltPalette.accentText)
+                .frame(height: iconHeight, alignment: .leading)
                 .accessibilityHidden(true)
             Text(label)
                 .font(Saira.font(.regular, 15, relativeTo: .subheadline))

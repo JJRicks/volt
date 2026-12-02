@@ -8,7 +8,7 @@ import VoltKit
 enum L {
     // MARK: Scooters
     static let appName = "Volt"
-    static let scooters = "Scooters"
+    static let scooters = "My scooters"
     static let yourScooters = "Your scooters"
     static let noScooters = "No scooters yet."
     static let noScootersHint = "Add your scooter with its owner key, or try Volt without one."
@@ -16,15 +16,20 @@ enum L {
     static let trySimulation = "Try it without a scooter"
     static let trySimulationHint = "A simulated UT5 MAX on its charger. Nothing connects."
     static let forget = "Forget"
-    static let forgetTitle = "Forget this scooter?"
-    static let forgetMessage = "Volt removes its owner key from this iPhone. You'll need the key again to add it back."
+    static func forgetTitle(_ name: String) -> String { "Forget \(name)?" }
+    static let forgetThis = "Forget this scooter"
+    static let forgetMessage = "Removes its connection setup and owner key from this iPhone."
     static let cancel = "Cancel"
     static let genericScooter = "NAVEE scooter"
-    static let unknownModel = "Model not identified yet"
+    static let unknownModel = "Model not identified"
     static let simulatedScooter = "Simulated UT5 MAX"
 
     // MARK: Connection states
-    static let notConnected = "Not connected"
+    static let notConnected = "Offline"
+    static let currentScooter = "Current"
+    static let simulationBanner = "Simulation · Exit"
+    static let simulationBannerAccessibility = "Simulation, sample data. Tap to exit simulation."
+    static let emptyScooters = "Your saved scooters will appear here."
     static let waitingForBluetooth = "Waiting for Bluetooth"
     static let bluetoothOff = "Bluetooth is off"
     static let bluetoothDenied = "Bluetooth access is off for Volt in Settings"
@@ -67,14 +72,23 @@ enum L {
     }
 
     // MARK: Add a scooter
+    static let findTitle = "Find your scooter"
+    static let found = "Found your scooter"
     static let nearby = "Scooters nearby"
-    static let scanning = "Looking for scooters…"
+    static let scanning = "Looking for your scooter"
     static let nothingNearby = "No scooters found yet. Switch the scooter on and keep this iPhone close to it."
     static let nameChanges = "A scooter's advertised name can change. Volt recognises yours by its Bluetooth address and serial number."
     static let alreadySaved = "Already saved"
     static let qrTitle = "Scan a QR code"
     static let qrComingLater = "Coming later: scan the key from Volt's pairing page."
     static let ownerKey = "Owner key"
+    static let enterOwnerKey = "Enter owner key"
+    static let notAPassword = "Not a password."
+    static let hexOnly = "Only 0–9 and A–F."
+    static let nameYourScooter = "Name your scooter"
+    static let scooterName = "Scooter name"
+    static let saveAndContinue = "Save and continue"
+    static func keyBoxAccessibility(_ n: Int) -> String { "Owner key, \(n) of 12 characters entered" }
     static let ownerKeyPlaceholder = "12 characters"
     static let ownerKeyHint = "12 characters, 0–9 and A–F. Spaces, colons and dashes are fine."
     static func ownerKeyCount(_ n: Int) -> String { "\(n) of 12" }

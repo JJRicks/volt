@@ -1,6 +1,7 @@
 name: iPhone core (ios/)
 
-# Builds and tests the Swift package in ios/ (VoltKit, VoltBLE, volt-probe) and replays the parity cases. Only when
+# Builds and tests the Swift package in ios/ (VoltKit, VoltBLE, volt-probe) and replays the parity cases; builds the
+# iPhone app (ios/App) for the iOS Simulator with signing off and runs its unit tests there. Only when
 # ios/ or what the parity cases come from changes; tests/run.sh (core-tests) checks the Java side of the same cases.
 on:
   push:
@@ -16,6 +17,8 @@ on:
       - 'src/com/jjricks/volt/ModelRegistry.java'
       - 'src/com/jjricks/volt/ReadPolicy.java'
       - '.github/workflows/ios.yml'
+      # The app bundles the Android app's Saira font files.
+      - 'res/font/**'
   pull_request:
     paths: *ios-paths
   workflow_dispatch:
@@ -45,3 +48,50 @@ jobs:
         run: swift build
       - name: Test (unit tests and the parity cases in ios/Parity)
         run: swift test
+
+  app:
+    # The iPhone app shell: generate the Xcode project (XcodeGen), build it for the iOS Simulator with signing off,
+    # then run its unit tests on a simulator. No secrets, no team, no certificates: the test run signs locally
+    # ("Sign to Run Locally"), which the Simulator's Keychain needs.
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ios/App
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: XcodeGen
+        run: brew install xcodegen && xcodegen --version
+      - name: Generate the project
+        run: xcodegen generate
+      - name: Pick a simulator
+        id: sim
+        run: |
+          xcodebuild -version
+          # The first available iPhone simulator on the runner's newest iOS runtime.
+          udid=$(xcrun simctl list devices available -j | python3 -I -c '
+          import json, sys
+          data = json.load(sys.stdin)["devices"]
+          runtimes = sorted((r for r in data if "iOS" in r), key=lambda r: [int(x) for x in r.rsplit("iOS-", 1)[1].split("-")])
+          for r in reversed(runtimes):
+              phones = [d for d in data[r] if d["name"].startswith("iPhone")]
+              if phones:
+                  print(phones[0]["udid"]); break
+          ')
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+      - name: Build for the iOS Simulator (signing off)
+        run: >-
+          xcodebuild -project Volt.xcodeproj -scheme Volt -configuration Debug -sdk iphonesimulator
+          -destination "id=${{ steps.sim.outputs.udid }}" -derivedDataPath build/dd
+          CODE_SIGNING_ALLOWED=NO build
+      - name: Build Release too (no DEBUG-only code may be needed by it)
+        run: >-
+          xcodebuild -project Volt.xcodeproj -scheme Volt -configuration Release -sdk iphonesimulator
+          -destination "id=${{ steps.sim.outputs.udid }}" -derivedDataPath build/dd
+          CODE_SIGNING_ALLOWED=NO build
+      - name: Unit tests on the simulator
+        run: >-
+          xcodebuild -project Volt.xcodeproj -scheme Volt -destination "id=${{ steps.sim.outputs.udid }}"
+          -derivedDataPath build/dd test

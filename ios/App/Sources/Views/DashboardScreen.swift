@@ -70,6 +70,7 @@ struct DashboardState {
     let busy: Bool
     let stoppedReason: String?
     let ownerCheck: String
+    let isSimulated: Bool
     let r: DashboardReadings
 
     init(_ c: ScooterConnection) {
@@ -85,6 +86,7 @@ struct DashboardState {
         }
         if case .stopped(let why) = c.phase { stoppedReason = why } else { stoppedReason = nil }
         ownerCheck = L.ownerCheck(c.ownerCheckVariant)
+        isSimulated = c.isSimulated
         r = c.readings
     }
 
@@ -105,11 +107,12 @@ struct DashboardContent: View {
     @ObservedObject var connection: ScooterConnection
     let look: DashboardLook
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var router: Router
 
     var body: some View {
         let state = DashboardState(connection)
         switch look {
-        case .volt: VoltDashboard(state: state, retry: retry)
+        case .volt: VoltDashboard(state: state, retry: retry, exitSimulation: { model.disconnect(); router.path = [] })
         case .ios: IOSDashboard(state: state, retry: retry)
         }
     }

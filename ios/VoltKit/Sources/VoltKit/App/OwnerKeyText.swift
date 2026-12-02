@@ -3,7 +3,7 @@
 
 public enum OwnerKeyText {
     /// Java's `[\s:\-]`: \s is ASCII whitespace only (space, tab, newline, vertical tab, form feed, return).
-    static let separators: Set<Unicode.Scalar> = [" ", "\t", "\n", "\u{0B}", "\u{0C}", "\r", ":", "-"]
+    public static let separators: Set<Unicode.Scalar> = [" ", "\t", "\n", "\u{0B}", "\u{0C}", "\r", ":", "-"]
 
     /// The key as Volt stores it (12 upper-case hex characters), or nil when the text isn't one owner key.
     public static func normalize(_ text: String) -> String? {

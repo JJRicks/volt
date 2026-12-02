@@ -1,5 +1,8 @@
-// Add a scooter: a foreground scan for scooters named like NAVEE, each with its model (from the advertised Model ID)
-// and signal; pick one, then type its owner key (OwnerKeyView). The QR route comes later: its place is marked below.
+// Add a scooter, in the Android setup's look and words: "Find your scooter" lists the scooters named like NAVEE in a
+// foreground scan, each with its model (from the advertised Model ID) and signal; pick one, then "Enter owner key"
+// (six two-character boxes, masked with a reveal toggle, "Name your scooter", "Save and continue").
+// The order differs from Android's (key first, then the scan) because an iPhone must pick the scooter before a key
+// can be tied to it. The QR route comes later: its place is marked below.
 
 import Combine
 import SwiftUI
@@ -11,90 +14,122 @@ struct AddScooterView: View {
     @EnvironmentObject private var router: Router
 
     var body: some View {
-        List {
-            Section {
-                switch hub.availability {
-                case .off: Label(L.bluetoothOff, systemImage: "exclamationmark.triangle")
-                case .unauthorized: Label(L.bluetoothDenied, systemImage: "exclamationmark.triangle")
-                case .unsupported:
-                    VStack(alignment: .leading, spacing: 6) {
-                        Label(L.bluetoothUnsupported, systemImage: "exclamationmark.triangle")
-                        Button(L.trySimulation) {
-                            model.startSimulation()
-                            router.path = [.simulation]
-                        }
-                    }
-                case .unknown, .ready:
-                    if hub.sightings.isEmpty {
-                        HStack(spacing: 12) {
+        VoltPage(title: L.findTitle, subtitle: hub.sightings.isEmpty ? nil : L.found) {
+            switch hub.availability {
+            case .off: notice(L.bluetoothOff)
+            case .unauthorized: notice(L.bluetoothDenied)
+            case .unsupported:
+                notice(L.bluetoothUnsupported)
+                Button(L.trySimulation) {
+                    model.startSimulation()
+                    router.path = [.simulation]
+                }
+                .buttonStyle(VoltPrimaryButtonStyle())
+            case .unknown, .ready:
+                if hub.sightings.isEmpty {
+                    VoltCard {
+                        HStack(spacing: 14) {
                             ProgressView()
-                            Text(hub.scanning ? L.scanning : L.nothingNearby).foregroundStyle(.secondary)
-                        }
-                    }
-                    ForEach(hub.sightings) { s in
-                        NavigationLink(value: Route.addKey(s.id)) {
-                            SightingRow(sighting: s, saved: ScooterMatcher.match(s.candidate, among: model.saved) != nil)
+                            Text(L.scanning)
+                                .font(Saira.font(.regular, 17, relativeTo: .body))
+                                .foregroundStyle(VoltPalette.muted)
                         }
                     }
                 }
-            } header: {
-                HStack {
-                    Text(L.nearby)
-                    if hub.scanning && !hub.sightings.isEmpty { ProgressView().controlSize(.mini) }
+                ForEach(hub.sightings) { s in
+                    NavigationLink(value: Route.addKey(s.id)) {
+                        SightingCard(sighting: s, saved: ScooterMatcher.match(s.candidate, among: model.saved) != nil)
+                    }
+                    .buttonStyle(.plain)
                 }
-            } footer: {
-                Text(L.nameChanges)
+                if hub.scanning && !hub.sightings.isEmpty {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(L.scanning).font(Saira.font(.regular, 15, relativeTo: .subheadline))
+                    }
+                    .foregroundStyle(VoltPalette.muted)
+                    .padding(.horizontal, 4)
+                }
             }
+            Text(L.nameChanges)
+                .font(Saira.font(.regular, 15, relativeTo: .footnote))
+                .foregroundStyle(VoltPalette.muted)
+                .padding(.horizontal, 4)
 
             // QR CODE ROUTE (later): the pairing page will show the owner key as a QR code for the camera to scan, with
-            // the grouped text below it as the typed fallback (the plan's store-build key routes). Until then this row
-            // is a disabled placeholder.
-            Section {
-                Label(L.qrTitle, systemImage: "qrcode.viewfinder")
-                    .foregroundStyle(.secondary)
-            } footer: {
-                Text(L.qrComingLater)
+            // the grouped text as the typed fallback (the plan's store-build key routes). Until then this card is a
+            // disabled placeholder.
+            VoltCard(padding: 14, outlined: true) {
+                HStack(spacing: 14) {
+                    VoltIconSquare(symbol: "qrcode.viewfinder", tint: VoltPalette.muted)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L.qrTitle).font(Saira.font(.bold, 18, relativeTo: .headline)).foregroundStyle(VoltPalette.muted)
+                        Text(L.qrComingLater).font(Saira.font(.regular, 15, relativeTo: .subheadline)).foregroundStyle(VoltPalette.muted)
+                    }
+                    Spacer(minLength: 0)
+                }
             }
+            .accessibilityElement(children: .combine)
+            .padding(.top, 8)
         }
-        .listStyle(.insetGrouped)
-        .navigationTitle(L.addScooter)
-        .navigationBarTitleDisplayMode(.inline)
         .onAppear { if RenderMode.isOff { hub.startScan() } }
         .onDisappear { if RenderMode.isOff { hub.stopScan() } }
     }
+
+    private func notice(_ text: String) -> some View {
+        VoltCard {
+            Label(text, systemImage: "exclamationmark.triangle")
+                .font(Saira.font(.semibold, 17, relativeTo: .body))
+                .foregroundStyle(VoltPalette.text)
+        }
+    }
 }
 
-struct SightingRow: View {
+struct SightingCard: View {
     let sighting: ScanSighting
     let saved: Bool
+    var chevron = true
 
     var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(sighting.name.isEmpty ? L.genericScooter : sighting.name).font(.headline)
-                Text(sighting.modelName.isEmpty ? L.unknownModel : sighting.modelName)
-                    .font(.subheadline).foregroundStyle(.secondary)
-                if saved {
-                    Text(L.alreadySaved).font(.footnote).foregroundStyle(.secondary)
+        VoltCard(padding: 14, outlined: true) {
+            HStack(spacing: 14) {
+                VoltIconSquare(symbol: "scooter")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(sighting.name.isEmpty ? L.genericScooter : sighting.name)
+                        .font(Saira.font(.bold, 19, relativeTo: .headline))
+                        .foregroundStyle(VoltPalette.text)
+                    Text(sighting.modelName.isEmpty ? L.unknownModel : sighting.modelName)
+                        .font(Saira.font(.regular, 16, relativeTo: .subheadline))
+                        .foregroundStyle(VoltPalette.muted)
+                    HStack(spacing: 6) {
+                        Image(systemName: "cellularbars", variableValue: SightingCard.strength(sighting.rssi))
+                            .foregroundStyle(VoltPalette.accentText)
+                        Text(L.signal(sighting.rssi))
+                            .font(Saira.font(.regular, 15, relativeTo: .footnote))
+                            .foregroundStyle(VoltPalette.muted)
+                            .monospacedDigit()
+                        if saved { VoltPill(text: L.alreadySaved) }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(L.signalAccessibility(sighting.rssi) + (saved ? ", " + L.alreadySaved : ""))
+                }
+                Spacer(minLength: 0)
+                if chevron {
+                    Image(systemName: "chevron.right")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(VoltPalette.muted)
+                        .accessibilityHidden(true)
                 }
             }
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 2) {
-                Image(systemName: "cellularbars", variableValue: SightingRow.strength(sighting.rssi))
-                    .foregroundStyle(.tint)
-                Text(L.signal(sighting.rssi)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(L.signalAccessibility(sighting.rssi))
         }
-        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
     }
 
     /// -100 dBm and below: no bars; -50 and above: full.
     static func strength(_ rssi: Int) -> Double { min(1, max(0, Double(rssi + 100) / 50)) }
 }
 
-/// Pick → key: the owner key for the picked scooter, typed, masked with a reveal toggle.
+/// The owner-key entry's state: the typed text, the reveal toggle and the name.
 final class OwnerKeyEntry: ObservableObject {
     @Published var keyText = ""
     @Published var revealed = false
@@ -104,8 +139,17 @@ final class OwnerKeyEntry: ObservableObject {
     var normalized: String? { OwnerKeyText.normalize(keyText) }
     var canSave: Bool { normalized != nil }
     var countText: String { L.ownerKeyCount(min(OwnerKeyText.digitCount(keyText), 99)) }
-    /// Shown once the text is long enough to judge, so typing isn't scolded halfway.
-    var showsInvalid: Bool { !keyText.isEmpty && normalized == nil && OwnerKeyText.digitCount(keyText) >= 12 }
+    /// Shown once the text holds something that can't be a key (a non-hex character, or too long), not while typing.
+    var showsInvalid: Bool {
+        !keyText.isEmpty && normalized == nil
+            && (OwnerKeyText.digitCount(keyText) >= 12 || !keyText.unicodeScalars.allSatisfy {
+                $0.properties.isASCIIHexDigit || OwnerKeyText.separators.contains($0) })
+    }
+    /// The hex digits typed so far (separators dropped), upper-case, for the six boxes.
+    var digits: [Character] {
+        Array(keyText.unicodeScalars.filter { !OwnerKeyText.separators.contains($0) }.map { Character($0) }.prefix(12))
+            .map { Character($0.uppercased()) }
+    }
 }
 
 struct OwnerKeyView: View {
@@ -119,77 +163,65 @@ struct OwnerKeyView: View {
     private var sighting: ScanSighting? { hub.sightings.first { $0.id == sightingID } ?? hub.lastSighting(sightingID) }
 
     var body: some View {
-        Form {
-            if let s = sighting {
-                Section(L.pickedScooter) {
-                    SightingRow(sighting: s, saved: false)
+        VoltPage(title: L.enterOwnerKey, subtitle: L.notAPassword) {
+            if let s = sighting { SightingCard(sighting: s, saved: false, chevron: false) }
+
+            KeyBoxes(entry: entry, focused: $keyFocused)
+
+            HStack {
+                Text(entry.countText).monospacedDigit()
+                Spacer()
+                Button {
+                    entry.revealed.toggle()
+                } label: {
+                    Label(entry.revealed ? L.hideKey : L.showKey, systemImage: entry.revealed ? "eye.slash" : "eye")
                 }
+                .foregroundStyle(VoltPalette.accentText)
             }
-            Section {
-                HStack(spacing: 8) {
-                    Group {
-                        if entry.revealed {
-                            TextField(L.ownerKeyPlaceholder, text: $entry.keyText)
-                        } else {
-                            SecureField(L.ownerKeyPlaceholder, text: $entry.keyText)
-                        }
-                    }
-                    .focused($keyFocused)
-                    .font(.body.monospaced())
-                    .textInputAutocapitalization(.characters)
-                    .autocorrectionDisabled()
-                    .keyboardType(.asciiCapable)
-                    .submitLabel(.done)
-                    .accessibilityLabel(L.ownerKey)
-                    Button {
-                        entry.revealed.toggle()
-                    } label: {
-                        Image(systemName: entry.revealed ? "eye.slash" : "eye")
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(entry.revealed ? L.hideKey : L.showKey)
+            .font(Saira.font(.regular, 16, relativeTo: .subheadline))
+            .foregroundStyle(VoltPalette.muted)
+            .padding(.horizontal, 4)
+
+            VStack(alignment: .leading, spacing: 6) {
+                if entry.showsInvalid {
+                    Text(L.hexOnly).foregroundStyle(VoltPalette.accentText)
                 }
-                HStack {
-                    Text(entry.countText).monospacedDigit()
-                    Spacer()
-                    if entry.canSave { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityHidden(true) }
-                }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            } header: {
-                Text(L.ownerKey)
-            } footer: {
-                VStack(alignment: .leading, spacing: 6) {
-                    if entry.showsInvalid { Text(L.ownerKeyInvalid).foregroundStyle(.red) }
-                    Text(L.ownerKeyHint)
-                    Text(L.ownerKeyStored)
-                }
+                Text(L.ownerKeyHint)
+                Text(L.ownerKeyStored)
             }
-            Section(L.nameOptional) {
-                TextField(sighting.map { $0.modelName.isEmpty ? L.genericScooter : $0.modelName } ?? L.genericScooter, text: $entry.name)
+            .font(Saira.font(.regular, 15, relativeTo: .footnote))
+            .foregroundStyle(VoltPalette.muted)
+            .padding(.horizontal, 4)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(L.nameYourScooter)
+                    .font(Saira.font(.regular, 16, relativeTo: .subheadline))
+                    .foregroundStyle(VoltPalette.muted)
+                TextField(L.scooterName, text: $entry.name,
+                          prompt: Text(sighting.map { $0.modelName.isEmpty ? L.scooterName : $0.modelName } ?? L.scooterName)
+                              .foregroundStyle(VoltPalette.muted))
+                    .font(Saira.font(.regular, 20, relativeTo: .body))
+                    .foregroundStyle(VoltPalette.text)
                     .textInputAutocapitalization(.words)
+                    .padding(.horizontal, 18).padding(.vertical, 16)
+                    .background(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1.5))
             }
+            .padding(.top, 8)
+
             if let error = entry.error {
-                Section { Text(error).foregroundStyle(.red) }
+                Text(error).font(Saira.font(.semibold, 16, relativeTo: .body)).foregroundStyle(VoltPalette.accentText)
             }
-            Section {
-                Button(action: save) {
-                    Text(L.save).frame(maxWidth: .infinity).fontWeight(.semibold)
-                }
+        } bottom: {
+            Button(L.saveAndContinue, action: save)
+                .buttonStyle(VoltPrimaryButtonStyle())
                 .disabled(!entry.canSave || sighting == nil)
-            }
         }
-        .navigationTitle(L.ownerKey)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(L.save, action: save).disabled(!entry.canSave || sighting == nil)
-            }
-        }
+        .navigationTitle("")
         .onAppear {
             #if DEBUG
-            if RenderSetup.current?.screen == "key", entry.keyText.isEmpty { entry.keyText = RenderSetup.demoKey }
+            if RenderSetup.current?.screen == "key", entry.keyText.isEmpty { entry.keyText = RenderSetup.demoKey; return }
             #endif
+            keyFocused = true
         }
     }
 
@@ -203,6 +235,56 @@ struct OwnerKeyView: View {
         } catch {
             entry.error = L.saveFailed
         }
+    }
+}
+
+/// Android's six owner-key boxes, two characters each. One hidden text field takes the typing (and pastes); the boxes
+/// show it, masked unless revealed.
+private struct KeyBoxes: View {
+    @ObservedObject var entry: OwnerKeyEntry
+    var focused: FocusState<Bool>.Binding
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let digits = entry.digits
+        ZStack {
+            TextField("", text: $entry.keyText)
+                .focused(focused)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+                .keyboardType(.asciiCapable)
+                .foregroundStyle(.clear)
+                .tint(.clear)
+                .accessibilityLabel(L.ownerKey)
+                .accessibilityValue(entry.revealed ? String(digits) : L.keyBoxAccessibility(digits.count))
+            let rows = typeSize.isAccessibilitySize ? [0..<3, 3..<6] : [0..<6]
+            VStack(spacing: 10) {
+                ForEach(rows, id: \.lowerBound) { range in
+                    HStack(spacing: 8) {
+                        ForEach(range, id: \.self) { i in box(i, digits) }
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { focused.wrappedValue = true }
+            .accessibilityHidden(true)
+        }
+    }
+
+    private func box(_ i: Int, _ digits: [Character]) -> some View {
+        let pair = digits.dropFirst(i * 2).prefix(2)
+        let text = entry.revealed ? String(pair) : String(repeating: "•", count: pair.count)
+        let active = focused.wrappedValue && digits.count / 2 == i && digits.count < 12
+        return Text(text.isEmpty ? " " : text)
+            .font(Saira.font(.semibold, 24, relativeTo: .title2))
+            .monospaced()
+            .foregroundStyle(VoltPalette.text)
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+            .frame(maxWidth: .infinity, minHeight: 64)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(VoltPalette.surface))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(active ? VoltPalette.accent : VoltPalette.outline, lineWidth: active ? 2 : 1))
     }
 }
 
