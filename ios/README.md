@@ -37,18 +37,27 @@ changes.
 | `Telemetry.swift` | `Telemetry` (the readings; not riding mode's speed follower or the diagnostics tally) |
 | `Models.swift` | `AdvertisedIdentity`, `DeviceDescriptor` (identity fields), `ModelRegistry.resolve` |
 | `ReadPolicy.swift` | `ReadPolicy` |
-| `Session.swift` | `BleController`'s owner check, read bundle and status poll |
+| `Session.swift` | `BleController`'s owner check, read bundle and status poll, and its gated change path (send, acknowledgement, follow-up reads, confirmation by readback, timeout) |
+| `Controls/` | `ModelRegistry` (every rule and per-model fact), `DeviceDescriptor`, `FeatureVariant`, `KickStartTry`, `ScooterCommands`, `WireCommands`, `StatusFields`, `CapabilityResolver`, `MutationGate`, `ScooterPowerState`, `KeepOnCharging` (decisions, no timers), `NaveeModels` (as `ScooterModels`), `SimulatorModels`, `SettingsRows`, `SettingsChange` |
 
 ### Not ported yet
 
-Everything else: setting writes, lock and unlock (the frame is built for parity, but no session can send it),
-`ScooterCommands`, `CapabilityResolver`, the rest of `ModelRegistry`, the PIN, ride and charge recording, every
-estimate, backups, the text catalog, and every screen.
+Everything else: the PIN, proximity unlock and releasing the scooter (deliberately: no iPhone code can build those
+frames), guided tests and Experimental controls tries on a scooter, ride and charge recording, every estimate, backups,
+the text catalog beyond the controls' English (`ControlsText`), and every screen.
 
 **Controls are gated per model from the start.** Phase 0 names one control, lock, and only for a standard-transport
 scooter (`ControlGate`). A model Volt hasn't identified gets readings and lock only, never another model's controls.
-When settings are ported they come from `ModelRegistry`'s per-model rules and `FEATURES.txt`'s evidence, with no
-fallback to the UT5 MAX's list.
+Settings come from `ModelRegistry`'s per-model rules, with no fallback to the UT5 MAX's list.
+
+**How writes are gated.** The app asks the session for a model, control and value (`Session.change(_:to:)`,
+`lock(_:)`). `ControlWriter` asks `MutationGate` (`CapabilityResolver` on this model's rule, fresh status, the motion
+check and the value's domain) and only then builds the frame, through `WireCommands`, whose `WriteOpcode` has no case
+for releasing the scooter (0x50), the PIN (0x63, 0x7A), proximity unlock (0x61), firmware, unbind or reset. The
+result is a `MutationFrame` with no public initialiser, sent as `OutboundFrame.change`: the session sends one at a
+time, checks it again just before it goes, lets nothing but reads, the owner check and that one change through
+`MutationGate.mayTransmit`, and confirms it by reading the setting back. volt-probe's `ReadOnlyAllowList` is unchanged
+and refuses every such frame.
 
 ### Differences from Android
 
@@ -75,6 +84,7 @@ to `Parity/*.json`. Numbers are stored as the hex of their IEEE 754 bits, so the
 | --- | --- |
 | `frames-v1.json` | Outbound frames (reads, lock, owner check), frames Java refuses, owner-check challenge replies (AES and XOR, all five keys), inbound parsing, the stream decoder chunk by chunk |
 | `readings-v1.json` | The readings catalogue, the readings that change after every reply in 13 scenarios (477 replies, 360 of them seeded random), driving-mode names, number formatting |
+| `controls-v1.json` | From `tests/ParityExportControls.java`: the catalogue and its builders, `validPayload` over every short payload, 1124 descriptors (every official-app and named model ID by region, firmware and identity) with their facts and rules, decisions and admissions with boundary values and frame bytes, the write gate by origin, `ScooterPowerState`, `KeepOnCharging`, the line-up and the simulator's models |
 | `models-v1.json` | The advertised model ID, and the model layer for serial and model ID combinations |
 
 `tests/run.sh` checks that the files still match the Java and fails if they don't. After a deliberate change to the

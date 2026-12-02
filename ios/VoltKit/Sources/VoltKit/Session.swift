@@ -2,8 +2,10 @@
 // BleController runs them (authenticate(), incoming(), refresh(), pollTick()), with no Bluetooth in it. The real
 // CoreBluetooth transport (VoltBLE) and the simulated scooter (SimulatedScooter) both sit behind ScooterLink.
 //
-// Phase 0 sessions only read: the only frames they can send are OutboundFrame's (the owner check, its challenge
-// reply and read requests). The poll is driven by the scooter's replies as well as by the scheduler, because iOS
+// The only frames a session can send are OutboundFrame's: the owner check, its challenge reply, read requests, and
+// one admitted change at a time (change(_:to:), built by ControlWriter after MutationGate admits the model, control and
+// value). Every frame passes MutationGate.mayTransmit just before it reaches the link, and a change is confirmed by
+// reading the setting back, as BleController does. The poll is driven by the scooter's replies as well as by the scheduler, because iOS
 // suspends timers in the background and wakes the app only when the scooter sends something.
 
 import Foundation
@@ -38,6 +40,36 @@ public enum SessionFailure: Equatable, Sendable {
     /// Nothing heard from the scooter, or no status read answered, for Session.silenceLimitMs.
     case signalLost
     case linkLost
+    /// A change was sent but not confirmed in time (BleController's COMMAND_CONFIRMATION_TIMEOUT also ends the link).
+    case changeNotConfirmed
+}
+
+/// How one change ended (BleController's result tokens).
+public enum ChangeOutcome: Equatable, Sendable {
+    /// The scooter acknowledged it and a fresh readback shows the value.
+    case confirmed(feature: String, value: Int)
+    /// The clock has no readback: the acknowledgement ends it.
+    case clockAccepted
+    /// The scooter answered the write with an error status.
+    case rejected(feature: String, status: Int)
+    /// Acknowledged, but the firmware doesn't report the field, so it can't be read back.
+    case acceptedUnreadable(feature: String)
+    /// Not confirmed in time (the readback showed another value, or nothing came).
+    case notConfirmed(feature: String, lastRead: Int?)
+    /// Dropped before it was sent: the gate refused it on a re-check, or the session ended.
+    case cancelled(feature: String, reason: CapabilityResolver.Reason?)
+}
+
+/// What change(_:to:) did with a request.
+public enum ChangeRequest: Equatable, Sendable {
+    /// Admitted and queued; the delegate hears how it ends.
+    case sent(MutationFrame)
+    /// The scooter already reads this value: nothing was sent.
+    case alreadySet
+    /// The gate refused it: the reason, and the words a row shows.
+    case refused(CapabilityResolver.Reason, String)
+    /// The builder refused the value.
+    case invalid(String)
 }
 
 public enum SessionState: Equatable, Sendable {
@@ -62,11 +94,14 @@ public protocol SessionDelegate: AnyObject {
     func sessionReadingsChanged(_ session: Session)
     /// One line for a log. Never carries the owner key or a frame's bytes.
     func sessionEvent(_ session: Session, _ text: String)
+    /// A change ended (confirmed, rejected, not confirmed or cancelled).
+    func sessionChangeFinished(_ session: Session, _ outcome: ChangeOutcome)
 }
 
 public extension SessionDelegate {
     func sessionReadingsChanged(_ session: Session) {}
     func sessionEvent(_ session: Session, _ text: String) {}
+    func sessionChangeFinished(_ session: Session, _ outcome: ChangeOutcome) {}
 }
 
 public final class Session {
@@ -109,6 +144,22 @@ public final class Session {
     /// When the last status read (BleController.statusRead) arrived; 0 before the first.
     private var lastStatusMs: Int64 = 0
     private var pollToken = 0
+    /// The latest status read (0x70) and when it came: what every change is decided on.
+    private var statusFrame: Frame?
+    /// Motion and warning from the scooter's pushes (BleController's driving, speedRaw, motionMs, warning, warningMs).
+    private var driving = 0, speedRaw = 0, motionMs: Int64 = 0, warning = 0, warningMs: Int64 = 0
+    /// Whether the scooter is switched off but answering.
+    public let power = ScooterPowerState()
+    /// The one admitted change: queued, sent, acknowledged, then confirmed by readback or timed out.
+    private struct Pending { let frame: MutationFrame; var sent = false, ack = false; var lastRead: Int?; let token: Int }
+    private var mutation: Pending?
+    private var mutationSequence = 0
+    /// How long a sent change has to be acknowledged and read back (BleController: 6.5 s).
+    public static let changeTimeoutMs: Int64 = 6500
+    /// The follow-up reads go out this long after the acknowledgement.
+    public static let followUpDelayMs: Int64 = 250
+    /// A motion report or warning is current for this long.
+    public static let motionFreshMs: Int64 = 6000
 
     /// - Parameters:
     ///   - expectedSerial: the saved scooter's serial; a different scooter fails the session after the owner check.
@@ -165,6 +216,8 @@ public final class Session {
         guard !state.isTerminal else { return }
         generation += 1
         queue.removeAll()
+        if let pending = mutation { finishChange(.cancelled(feature: pending.frame.request.feature, reason: nil)) }
+        power.reset()
         setState(.closed)
         link.close()
     }
@@ -238,11 +291,13 @@ public final class Session {
         if statusRead(f) {
             statusSeen = true
             lastStatusMs = scheduler.nowMs
+            statusFrame = f
             if state != .ready { pendingStatus = f }
         }
         if state != .ready {
             if serial != nil && statusSeen {
                 setState(.ready)
+                power.start(scheduler.nowMs)
                 for pending in [pendingSerial, pendingStatus].compactMap({ $0 }) { feed(pending) }
                 pendingSerial = nil
                 pendingStatus = nil
@@ -254,6 +309,7 @@ public final class Session {
             return
         }
         feed(f)
+        observe(f)
         delegate?.sessionReadingsChanged(self)
         // Driven by replies too: a status reply that arrives after the interval brings the next poll forward.
         if f.cmd == 0x70 && scheduler.nowMs - lastPollMs >= Session.pollIntervalMs { pollTick() }
@@ -262,6 +318,9 @@ public final class Session {
     private func feed(_ f: Frame) {
         // Never the PIN (0x7A) or PIN setting (0x63) replies; Telemetry keeps only reading opcodes anyway.
         if f.cmd == 0x7a || f.cmd == 0x63 { return }
+        // As BleController.feed: before every 0x70, whether this model's settings byte 1 is its acceleration setting
+        // rather than the drive mode (ModelRegistry.settingsByteIsAcceleration).
+        if f.cmd == 0x70 { telemetry.setSettingsByteIsAcceleration(ModelRegistry.settingsByteIsAcceleration(descriptor)) }
         telemetry.accept(cmd: f.cmd, dataWithStatus: f.data, elapsedMs: scheduler.nowMs)
     }
 
@@ -276,6 +335,185 @@ public final class Session {
     private func statusRead(_ f: Frame) -> Bool {
         f.cmd == 0x70 && f.error == 0 && f.data.count >= 4 && f.data[3] <= 1
             && (f.data.count >= 14 || ModelRegistry.resolve(identity).layer != .ut5Max)
+    }
+
+    // MARK: changes (lock, unlock and settings), gated
+
+    /// What Volt knows about this scooter's identity now: the serial, the advertised model ID, this session's firmware.
+    public var descriptor: DeviceDescriptor {
+        let fw = DeviceDescriptor.Firmware(meter: telemetry.metric("meter_version")?.value, controller: telemetry.metric("controller_version")?.value,
+                                           bms: telemetry.metric("battery_version")?.value, screen: telemetry.metric("screen_version")?.value,
+                                           uwb: telemetry.metric("uwb_version")?.value, observedMs: telemetry.metric("meter_version")?.updatedMs ?? -1)
+        return DeviceDescriptor.of(serial: serial, advertisedPid: identity.advertisedPid, advertisedWallMs: identity.advertisedPid.isEmpty ? 0 : 1,
+                                   firmware: fw, firmwareThisSession: fw.any, transport: identity.transport, role: role.rawValue)
+    }
+
+    /// The latest status read as fields; empty before the first.
+    public var status: StatusFields { StatusFields.of(statusFrame, observedMs: statusFrame == nil ? -1 : lastStatusMs) }
+
+    /// BleController.stationary: a current motion report showing no speed and no driving state.
+    public var stationary: Bool {
+        let now = scheduler.nowMs
+        return motionMs > 0 && now >= motionMs && now - motionMs < Session.motionFreshMs && speedRaw == 0 && driving == 0
+    }
+
+    /// The runtime the gate decides on (BleController.runtime). No discovery, guided test or recording runs here yet.
+    public var runtime: CapabilityResolver.Runtime {
+        var rt = CapabilityResolver.Runtime()
+        let now = scheduler.nowMs
+        rt.ready = state == .ready
+        rt.busy = mutation != nil
+        let verdict = powerVerdict()
+        rt.scooterOff = verdict.off
+        rt.offWordsSuspended = rt.scooterOff && !power.shownOff(verdict)
+        rt.stationary = stationary
+        rt.motionSeen = motionMs > 0
+        rt.warningActive = warning != 0 && now - warningMs < Session.motionFreshMs
+        rt.owner = role == .owner
+        rt.nowMs = now
+        return rt
+    }
+
+    /// This control's decision now (a row's state).
+    public func decision(_ feature: String) -> CapabilityResolver.Decision { CapabilityResolver.decide(feature, descriptor, status, runtime) }
+    /// Every control this model has, in the catalogue's order.
+    public func decisions() -> [CapabilityResolver.Decision] { CapabilityResolver.all(descriptor, status, runtime) }
+    /// The change in flight, if any.
+    public var pendingChange: MutationFrame? { mutation?.frame }
+
+    /// Lock (true) or unlock (false). Unlocking follows the recovery rule: no motion or warning check.
+    @discardableResult
+    public func lock(_ locked: Bool) -> ChangeRequest { change("lock", to: locked ? 1 : 0) }
+
+    /// Changes one control to one value, if this model's rules admit it now.
+    @discardableResult
+    public func change(_ feature: String, to value: Int) -> ChangeRequest {
+        let d = descriptor, s = status, rt = runtime
+        let current = ScooterCommands.known(feature) ? CapabilityResolver.decide(feature, d, s, rt) : nil
+        switch ControlWriter.admit(feature, value, descriptor: d, status: s, runtime: rt) {
+        case .refused(let reason, let words): return .refused(reason, words)
+        case .invalid(let words): return .invalid(words)
+        case .admitted(let frame):
+            if let current, current.current == value { return .alreadySet }
+            return begin(frame)
+        }
+    }
+
+    /// Sets the charging start time (local seconds from the time zone offset).
+    @discardableResult
+    public func setChargeStart(unixSeconds: Int64, tzOffsetSeconds: Int, nowUnixSeconds: Int64) -> ChangeRequest {
+        switch ControlWriter.admitChargeStart(unixSeconds, tzOffsetSeconds: tzOffsetSeconds, nowUnixSeconds: nowUnixSeconds,
+                                              descriptor: descriptor, status: status, runtime: runtime) {
+        case .refused(let reason, let words): return .refused(reason, words)
+        case .invalid(let words): return .invalid(words)
+        case .admitted(let frame): return begin(frame)
+        }
+    }
+
+    /// Sets the scooter's clock (the manual button; Volt never does it by itself).
+    @discardableResult
+    public func syncClock(unixSeconds: Int64, tzOffsetSeconds: Int) -> ChangeRequest {
+        switch ControlWriter.admitClock(unixSeconds, tzOffsetSeconds: tzOffsetSeconds, descriptor: descriptor, status: status, runtime: runtime) {
+        case .refused(let reason, let words): return .refused(reason, words)
+        case .invalid(let words): return .invalid(words)
+        case .admitted(let frame): return begin(frame)
+        }
+    }
+
+    private func begin(_ frame: MutationFrame) -> ChangeRequest {
+        mutationSequence += 1
+        mutation = Pending(frame: frame, token: mutationSequence)
+        event("Change \(frame.request.feature) queued")
+        // Writes go ahead of queued reads, as BleController's addFirst.
+        queue.insert(.change(frame), at: 0)
+        pump()
+        return .sent(frame)
+    }
+
+    /// Just before the change's frame goes out: the gate again (with this change not counted as busy) and the same bytes.
+    private func readmit(_ pending: Pending) -> CapabilityResolver.Reason? {
+        var rt = runtime
+        rt.busy = false
+        let r = pending.frame.request, d = descriptor, s = status
+        let outcome: ControlWriter.Outcome
+        switch r.kind {
+        case .set: outcome = ControlWriter.admit(r.feature, r.value, origin: r.origin, descriptor: d, status: s, runtime: rt)
+        case .chargeStart, .clock:
+            let decision = MutationGate.check(r, d, s, rt)
+            return decision.available ? nil : decision.reason
+        }
+        switch outcome {
+        case .admitted(let again): return again.bytes == pending.frame.bytes ? nil : .busy
+        case .refused(let reason, _): return reason
+        case .invalid: return .modelExcluded
+        }
+    }
+
+    /// Motion, warnings and pushes, as BleController.incoming reads them.
+    private func observe(_ f: Frame) {
+        let now = scheduler.nowMs
+        if f.cmd == 0x90 && f.error == 0 && f.data.count >= 9 { warning = Int(f.data[1]); warningMs = now }
+        if (f.cmd == 0x91 || f.cmd == 0x92) && f.error == 0 && f.data.count >= (f.cmd == 0x91 ? 4 : 5) {
+            driving = Int(f.data[2])
+            speedRaw = Int(f.data[3]) * (f.cmd == 0x91 ? 10 : 1) + (f.cmd == 0x92 ? Int(f.data[4]) << 8 : 0)
+            motionMs = now
+        }
+        if f.error == 0 { power.frame(f.cmd, now) }
+        guard var pending = mutation else { return }
+        if pending.sent && f.cmd == pending.frame.cmd {
+            if f.error != 0 { finishChange(.rejected(feature: pending.frame.request.feature, status: f.error)); return }
+            if pending.frame.request.kind == .clock { finishChange(.clockAccepted); return }
+            if !pending.ack {
+                pending.ack = true
+                mutation = pending
+                let session = generation, token = pending.token, feature = pending.frame.request.feature
+                scheduler.after(Session.followUpDelayMs) { [weak self] in
+                    guard let self, self.generation == session, self.mutation?.token == token else { return }
+                    for cmd in ScooterCommands.followUpReads(feature) {
+                        if let read = ReadCommand(rawValue: UInt8(cmd)) { self.send(.read(read)) }
+                    }
+                }
+            }
+            return
+        }
+        if statusRead(f) && pending.ack { confirm(f, &pending) }
+    }
+
+    /// BleController.confirmMutation: the readback must show the target.
+    private func confirm(_ f: Frame, _ pending: inout Pending) {
+        let request = pending.frame.request
+        if let time = pending.frame.time {
+            if ScooterCommands.timeReadback(f) == time { finishChange(.confirmed(feature: request.feature, value: request.value)) }
+            return
+        }
+        let value: Int?
+        if let v = pending.frame.variant, v.decode != .ut5Feature { value = v.read(StatusFields.of(f, observedMs: scheduler.nowMs)) }
+        else { value = ScooterCommands.find(request.feature).readback(f) }
+        if let value { pending.lastRead = value; mutation = pending }
+        if value == pending.frame.target { finishChange(.confirmed(feature: request.feature, value: pending.frame.target)) }
+    }
+
+    private func finishChange(_ outcome: ChangeOutcome) {
+        mutation = nil
+        event("Change finished: \(outcome)")
+        delegate?.sessionChangeFinished(self, outcome)
+    }
+
+    private func changeTimedOut(_ token: Int) {
+        guard let pending = mutation, pending.token == token, !state.isTerminal else { return }
+        let feature = pending.frame.request.feature
+        let missing = feature == "clock_sync" || statusFrame == nil || ScooterCommands.find(feature).payloadOffset >= statusFrame!.data.count - 1
+        finishChange(pending.ack && missing ? .acceptedUnreadable(feature: feature) : .notConfirmed(feature: feature, lastRead: pending.lastRead))
+        fail(.changeNotConfirmed)
+    }
+
+    private func powerVerdict() -> ScooterPowerState.Result {
+        let now = scheduler.nowMs
+        func age(_ key: String) -> Int64 { telemetry.metric(key).map { $0.updatedMs < 0 ? -1 : now - $0.updatedMs } ?? -1 }
+        let charging = ScooterPowerState.charging(telemetry.number("charging_state"), age("charging_state"), telemetry.number("current_a"), age("current_a"))
+        let fresh = status.fresh(now, CapabilityResolver.statusMaxAgeMs)
+        return power.verdict(now, simulation: false, ready: state == .ready, armed: ScooterPowerState.armed(ModelRegistry.ut5Max(descriptor), false),
+                             statusFresh: fresh, charging: charging)
     }
 
     private func currentPolicy() -> ReadPolicy {
@@ -331,7 +569,26 @@ public final class Session {
     private func pump() {
         guard !state.isTerminal, !writing, !queue.isEmpty else { return }
         let frame = queue.removeFirst()
+        if case .change(let change) = frame.kind {
+            // A change that became unsafe while queued is cancelled, never sent.
+            guard let pending = mutation, pending.frame == change, !pending.sent else { event("Unadmitted queued write dropped"); pump(); return }
+            if let reason = readmit(pending) {
+                finishChange(.cancelled(feature: change.request.feature, reason: reason))
+                pump(); return
+            }
+        }
+        // Last line of defence: only reads, the owner check, its reply and the one admitted change reach the link.
+        guard MutationGate.mayTransmit(frame.bytes, mutation?.frame.bytes) else { event("Unadmitted write dropped"); pump(); return }
         if case .read(let command) = frame.kind { policy?.requested(command, nowMs: scheduler.nowMs) }
+        if case .change = frame.kind, var pending = mutation {
+            pending.sent = true
+            mutation = pending
+            let token = pending.token, session = generation
+            scheduler.after(Session.changeTimeoutMs) { [weak self] in
+                guard let self, self.generation == session else { return }
+                self.changeTimedOut(token)
+            }
+        }
         writing = true
         writeOperation += 1
         let operation = writeOperation, session = generation
@@ -349,6 +606,8 @@ public final class Session {
         generation += 1
         queue.removeAll()
         writing = false
+        if let pending = mutation { finishChange(.cancelled(feature: pending.frame.request.feature, reason: nil)) }
+        power.reset()
         setState(.failed(failure))
         if closeLink { link.close() }
     }

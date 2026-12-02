@@ -41,6 +41,8 @@ public enum ControlsText {
     public static let refusalSpeedLimitRange = "Off or 8–32 km/h"
     public static let refusalDriveSpeedLimitRange = "Off or 5–20 km/h"
     public static let refusalNotAvailable = "Not available now"
+    /// BleController.WHOLE_HOUR: a charge start off the UT5 MAX must be a whole local hour within 48 hours.
+    public static let refusalWholeHour = "Choose a whole hour within 48 hours"
 
     // controls_caution_*
     public static let cautionAsks = "The official app asks before this change."

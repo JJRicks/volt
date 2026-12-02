@@ -271,6 +271,7 @@ public enum ReadingsReport {
             case .writeTimedOut: return "FAILED: a write timed out"
             case .signalLost: return "FAILED: no reply, or no status reply, from the scooter for 12 s"
             case .linkLost: return "FAILED: the Bluetooth link dropped"
+            case .changeNotConfirmed: return "FAILED: a change wasn't confirmed (volt-probe never sends one)"
             }
         }
     }

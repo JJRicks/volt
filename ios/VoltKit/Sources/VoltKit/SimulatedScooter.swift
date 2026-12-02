@@ -55,6 +55,11 @@ public final class SimulatedScooter: ScooterLink {
             let answer = Array(frame.bytes[5..<(frame.bytes.count - 3)])
             challengePassed = answer == expected
             reply(0x31, [challengePassed ? 0 : 3])
+        case .change(let change):
+            changes.append(change)
+            guard acknowledgesChanges else { return }
+            reply(change.cmd, [0])
+            if appliesChanges { apply(change.bytes) }
         case .read(let command):
             guard !silent, let data = replies[command] else { return }
             reply(Int(command.rawValue), data)
@@ -62,6 +67,27 @@ public final class SimulatedScooter: ScooterLink {
     }
 
     public func close() { closed = true }
+
+    /// Changes the session sent, in order.
+    public private(set) var changes: [MutationFrame] = []
+    /// A scooter that ignores writes (no acknowledgement), or acknowledges them and keeps its old value.
+    public var acknowledgesChanges = true
+    public var appliesChanges = true
+
+    /// Applies a write to the status reply as a UT5 MAX keeps it: the catalogue control with this opcode and selector.
+    private func apply(_ frame: [UInt8]) {
+        guard var status = replies[.vehicle] else { return }
+        let cmd = Int(frame[3]), payload = Array(frame[5..<(frame.count - 3)]).map(Int.init)
+        if cmd == 0x6f && payload.count == 5 {
+            if payload[0] == 3, status.count >= 32 { for i in 0..<4 { status[28 + i] = UInt8(payload[1 + i]) } }
+        } else if let f = ScooterCommands.catalog().first(where: { $0.cmd == cmd && $0.selector == Array(payload.dropLast()) }),
+                  status.count > f.payloadOffset + 1, let value = payload.last {
+            let old = Int(status[f.payloadOffset + 1])
+            let raw = f.zeroIsOff ? value : (old & ~f.readbackMask) | ((value << f.readbackShift) & f.readbackMask)
+            status[f.payloadOffset + 1] = UInt8(raw & 255)
+        }
+        replies[.vehicle] = status
+    }
 
     /// Sends an unsolicited report (0x90, 0x91, 0x92) as the scooter does while it is on.
     public func push(_ cmd: Int, _ dataWithStatus: [UInt8]) { reply(cmd, dataWithStatus) }
