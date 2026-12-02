@@ -42,8 +42,8 @@ enum ChargeScheduleClock {
 }
 
 /// Java's Double.toString and Double.parseDouble, Integer.parseInt, Long.parseLong and Boolean.parseBoolean, for the
-/// saved record's text.
-enum JavaText {
+/// saved record's text. JavaText itself (modified UTF-8, String.trim, compareTo) is in Backup/JavaData.swift.
+extension JavaText {
     /// Double.toString: plain decimals from 10^-3 up to 10^7 (always one digit after the point), else d.dddE±n. The
     /// digits are the shortest that read back the same; JDK 19+ prints those, older JDKs and Android can print a longer
     /// form for a rare value, which reads back to the same double.
