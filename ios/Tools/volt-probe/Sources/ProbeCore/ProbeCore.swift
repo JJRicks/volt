@@ -9,7 +9,8 @@ import VoltKit
 /// boundary (AllowListedLink and BluetoothScooterLink.writeFilter), whatever built the frame.
 public enum ReadOnlyAllowList {
     /// The reads Volt sends while reading (ReadPolicy, ScooterCommands.diagnosticReads): never 0x7A, the PIN.
-    public static let reads: Set<UInt8> = Set(ReadCommand.allCases.map(\.rawValue))
+    /// Written out here rather than taken from VoltKit, so a change there can't widen this list.
+    public static let reads: Set<UInt8> = [0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x79, 0x7b]
 
     public static func permits(_ bytes: [UInt8]) -> Bool { verdict(bytes) == nil }
 

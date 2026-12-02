@@ -31,6 +31,11 @@ final class AllowListTests: XCTestCase {
         }
     }
 
+    func testTheReadListIsVoltsReadBundle() {
+        XCTAssertEqual(ReadOnlyAllowList.reads, Set(ReadPolicy.legacyAfterAuth.map(\.rawValue)))
+        XCTAssertFalse(ReadOnlyAllowList.reads.contains(0x7a))
+    }
+
     func testEverythingThatChangesTheScooterIsRefused() throws {
         XCTAssertFalse(ReadOnlyAllowList.permits(Wire.lock(true)))
         XCTAssertFalse(ReadOnlyAllowList.permits(Wire.lock(false)))
