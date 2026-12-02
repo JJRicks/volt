@@ -1404,6 +1404,7 @@ public final class HubValidation extends ValidationInstrumentation {
                 problem = place[0] != null ? place[0] : !"sheet".equals(place[1]) ? "it did not open in the Map settings dialog (" + place[1] + ")" : null;
             }
             if (problem == null) problem = mapSettingsThroughRebuild();
+            if (problem == null) problem = mapSettingsLeavesWithItsPage();
             backToSearch();
             return problem == null ? null : "Map storage with an online map on: " + problem;
         } finally {
@@ -1475,6 +1476,37 @@ public final class HubValidation extends ValidationInstrumentation {
             restore.commit();
             settle();
         }
+    }
+
+    /**
+     * Map settings, still open from mapSettingsThroughRebuild, is held by the page built again (MoreScreen took it over
+     * from the page before the rebuild, so its Close refreshes the page on screen), and a rebuild onto another page, as a
+     * notification's tap makes (MainActivity.onNewIntent: the page set, then rebuild), closes it: it stayed over the
+     * new page (#677 review, F01). Then Search is opened again from Home, as searchTargets opened it. Null when all holds.
+     */
+    private String mapSettingsLeavesWithItsPage() throws Exception {
+        android.app.Dialog dialog = onMain(() -> {
+            Object screen = field(activity, "screen");
+            List<Object> parts = new ArrayList<>();
+            parts.add(screen);
+            if (screen.getClass().getSimpleName().equals("HubPageScreen")) parts.addAll((List<?>) field(screen, "parts"));
+            for (Object part : parts) {
+                Object held = fieldOrNull(part, "mapDialog");
+                if (held instanceof android.app.Dialog) return (android.app.Dialog) held;
+            }
+            return null;
+        });
+        if (dialog == null || !onMain(dialog::isShowing)) return "the page built again at a rebuild does not hold Map settings";
+        String was = onMain(() -> (String) field(activity, "selectedPage"));
+        main(() -> { invoke(activity, "showPage", new Class<?>[]{String.class}, HubPages.HOME); activity.rebuild(); });
+        settle();
+        boolean open = onMain(dialog::isShowing);
+        if (open) main(dialog::dismiss);
+        settle();
+        tapTag("home-search");
+        arrived(HubPages.SEARCH, HubPages.HOME, HubPages.SEARCH);
+        hideKeyboard();
+        return open ? "Map settings opened on " + was + " stayed open over Home after a rebuild onto Home (as a notification's tap makes)" : null;
     }
 
     /** The first view under view whose class name ends with suffix, or null. Main thread. */

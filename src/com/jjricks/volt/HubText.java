@@ -405,6 +405,18 @@ public final class HubText {
     }
 
     /**
+     * ScooterService.recordingError's words where they show (the Ride page's live card, the recording notification): the
+     * full words for its pause, rendered when read, so a language change while saving is paused shows the new language
+     * there too (#676 review, F01: the service kept the words in the language they were set in). Null while it saves;
+     * the words as set (set) only for a pause without words of its own.
+     */
+    public static String recordingError(RecordingFit.Pause pause, String set) {
+        if (set == null) return null;
+        Msg words = recordingPaused(pause, true);
+        return words == null ? set : words.render();
+    }
+
+    /**
      * The recording view's spoken text while saving is paused: as recordingSpoken, with the paused words (full) after the
      * time in place of any link problem, which matters less while nothing is being saved.
      */

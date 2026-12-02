@@ -133,7 +133,10 @@ class LanguageChecksTest(unittest.TestCase):
                               ("Can't read the lock state", "Kilit durumu okunamıyor"),
                               ("Not yet tried", "Henüz denenmedi"), ("This can't be undone", "Bu geri alınamaz"),
                               ("Volt won't delete it", "Volt bunu silmeyecek"), ("Don't lock it", "Kilitlemeyin"),
-                              ("Volt isn't affiliated", "Volt ilişkili değildir"), ("Never", "Hiçbir zaman")):
+                              ("Volt isn't affiliated", "Volt ilişkili değildir"), ("Never", "Hiçbir zaman"),
+                              # "while not" (2.0.7 maintenance_how_brake_*).
+                              ("With the scooter off and not charging", "Scooter kapalı ve şarjda değilken"),
+                              ("With the scooter off and not charging", "Scooter kapalıyken ve şarj olmuyorken")):
             self.assertEqual(self.tr_polarity(english, text), [], text)
         # Added and dropped negation are still errors.
         self.assertEqual(self.tr_polarity("Confirmed", "Onaylanmadı"), ["error"])
@@ -957,6 +960,8 @@ class FirstWaveRealGlossaryTest(unittest.TestCase):
          "Non appena attivato, l'allarme suona quando viene rilevato un movimento"),
         # fr "ne ... plus" (no longer) negates.
         ("fr", "Alarm sound off", "Le son d'alarme ne sera plus activé"),
+        # fr "N·m" is a unit, not the elided "n'" (2.0.7).
+        ("fr", "%1$s ± %2$s N·m", "%1$s ± %2$s N·m"),
     )
     NEGATED_THROUGH_A_COPULA = (
         ("fr", "Alarm stays on when the device is moved", "L'alarme ne sera plus activée quand l'appareil est déplacé"),

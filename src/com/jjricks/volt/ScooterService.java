@@ -457,6 +457,10 @@ public final class ScooterService extends Service {
         // Capture the last genuine values before suppressing listeners and Bluetooth callbacks.
         observeTelemetry();
         persistHistory(true);
+        // The connection ends here without observeMaintenance's end-of-connection writes: what it counted and hasn't
+        // written (maintenance distance, the odometer record's left-out reading) is written now, so a backup or a restore
+        // started mid-connection keeps it (#674 review, F07). The writes are apply()s the commits below wait for.
+        flushMaintenance();
         DataMaintenance.enter();
         dataMaintenance = true;
         stopChargeAlarm();
@@ -2766,7 +2770,12 @@ public final class ScooterService extends Service {
     }
 
     public boolean isRecording(){return rides!=null&&rides.activeId()!=null;}
-    public String recordingError(){return recordingError;}
+    /**
+     * The recording's error words, read in today's language from its pause (HubText.recordingError), so a language
+     * changed while saving is paused shows the new language on the Ride page and in the notification; the field holds
+     * the words as they were set, for the toast at that moment and as the "an error is set" flag (#676 review, F01).
+     */
+    public String recordingError(){return HubText.recordingError(recordingPause,recordingError);}
     /** The state behind recordingError: NONE while it is null, else storage full while recording or a failed save. */
     public RecordingFit.Pause recordingPause(){return recordingError==null?RecordingFit.Pause.NONE:recordingPause;}
     public boolean phoneSaving(){return phoneSavingCount>0;}
@@ -3604,6 +3613,13 @@ public final class ScooterService extends Service {
         return simulating() ? MaintenanceKeeper.simulationScope(id) : id;
     }
 
+    /** Writes what this connection counted and hasn't written yet: the maintenance distance and the odometer record. */
+    private void flushMaintenance() {
+        if (maintenanceFed.isEmpty()) return;
+        if (maintenance != null) maintenance.flush(maintenanceFed);
+        if (odometerRecords != null) odometerRecords.flush(maintenanceFed);
+    }
+
     /**
      * Feeds the connected scooter's odometer into its maintenance count, once per new reading. Only the
      * scooter Volt is connected to counts, and only readings from this connection (Telemetry clears on
@@ -3787,10 +3803,11 @@ public final class ScooterService extends Service {
         OdometerCarry record = odometer == null || odometer.number == null ? null : odometerRecord();
         if (record == null) return readings;
         // A cached reading older than the record (a newer record restored meanwhile) shows the record's own reading.
-        // It is then dated by the record's own last reading, so the last-seen text names when that total was read.
+        // It is then dated by the record's own last reading, so the last-seen text names when that total was read; so is
+        // a cached reading the record left out (a short report's 16 bits), which also shows the record's own reading.
         // A live reading from a report the record leaves out (a short report's 16 bits) shows the record's own last reading.
         double shown = record.shownKm(odometer.number, odometer.capturedWallMs, odometer.live, ble.telemetry.odometerBits(), ble.telemetry.odometerExtended());
-        long seen = record.shownWallMs(odometer.capturedWallMs, odometer.live);
+        long seen = record.shownWallMs(odometer.number, odometer.capturedWallMs, odometer.live);
         if (shown == odometer.number && seen == odometer.capturedWallMs) return readings;
         Map<String, TelemetryHistory.Reading> result = new LinkedHashMap<>(readings);
         result.put(odometer.key, new TelemetryHistory.Reading(odometer.key, odometer.label, odometer.group,
@@ -4219,7 +4236,7 @@ public final class ScooterService extends Service {
                 isChargeRecording() ? chargeCaptureStatus() : phoneSaving()
                         ? null
                         : isRecording()
-                                ? (recordingError == null ? rideDistanceText(ride) : recordingError)
+                                ? (recordingError == null ? rideDistanceText(ride) : recordingError())
                                 : ble.linked() ? connectedText() : ble.displayMessage();
         boolean sensorWarning = isRecording() && phoneStatus().startsWith("Phone sensor storage");
         if (sensorWarning) {
@@ -4585,7 +4602,7 @@ public final class ScooterService extends Service {
         if (guardedLifecycle) { chargeWorker.shutdown(); capacityWorker.shutdown(); super.onDestroy(); return; }
         unwatchChannels();
         if(rideAutoExport!=null)rideAutoExport.shutdown();
-        if(maintenance!=null&&!maintenanceFed.isEmpty()&&!dataMaintenance)maintenance.flush(maintenanceFed);
+        if(!dataMaintenance)flushMaintenance();
         if(chargeMeasure.active()){chargeMeasure.finish();chargeDoneNotice(false,T.serviceMeasureClosed());}destroyed=true;stopChargeAlarm();finishChargeCapture(ChargeSessionStore.Stop.PROCESS_ENDED);chargeWorker.shutdown();workActive=false;if(running==this)running=null;if(settings!=null)settings.unregisterOnSharedPreferenceChangeListener(settingsChanged);handler.removeCallbacksAndMessages(null);capacityWorker.shutdown();capacityPending.clear();rangePending.clear();persistHistory(true);if(history!=null)history.close();stopPhoneRecording();if(isRecording())try{
                 rides.markGap(
                         System.currentTimeMillis(), SystemClock.elapsedRealtime(), "Service ended");

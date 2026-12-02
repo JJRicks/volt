@@ -2749,6 +2749,7 @@ final class RidingScreen implements AppScreen {
             for (int i = 0; i < n; i++) {
                 Chip chip = picked.get(i);
                 boolean inRow = split.row[i] >= 0, tooWide = false;
+                chip.overRow = false;
                 if (inRow) {
                     // Its own width: a usual-room reading's usual one until a value goes past it. Wider than the row (a value
                     // kept past its widest in a very narrow window), it takes a tighter rung or its compact form where that
@@ -2761,8 +2762,12 @@ final class RidingScreen implements AppScreen {
                                 (r, st, c) -> chip.widthAt(normal, r, st, c), room);
                         rung = form[0]; step = form[1]; small = form[2] == 1;
                     }
-                    // Too wide for its row in every form: it steps aside, whole or not at all, and keeps its row.
-                    tooWide = chip.widthAt(normal, rung, step, small) > room;
+                    // Too wide for its row in every form: it steps aside, whole or not at all, and keeps its row; only while
+                    // the value on show doesn't fit either. Held that wide by a value it kept (one ±1000 ft fix), it shows
+                    // at the row's width once its value fits again (RidingChipRows.stepsAside), and a new value fits it
+                    // again (overRow).
+                    chip.overRow = chip.widthAt(normal, rung, step, small) > room;
+                    tooWide = RidingChipRows.stepsAside(chip.widthAt(normal, rung, step, small), chip.nowWidthAt(normal, rung, step, small), room);
                     widths[i] = Math.min(room, chip.widthAt(normal, rung, step, small));
                     chip.useRung(normal, rung, step, small, widths[i]);
                     chip.measure(MeasureSpec.makeMeasureSpec(widths[i], MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(rowHeight, MeasureSpec.EXACTLY));
@@ -2837,6 +2842,11 @@ final class RidingScreen implements AppScreen {
         private boolean compactPlanned;
         /** True while a column fits this chip to the value on show, its widest being too wide for it (fitColumn). */
         boolean followsValue;
+        /**
+         * True while Focus's rows hold this chip at its row's width, the values it kept being wider than the row in every
+         * form: it shows only while the value on show fits there, so each new value fits it again (ChipRows).
+         */
+        boolean overRow;
         /** Trace's column: the rung this chip keeps its width at once it widened (fitColumn, RidingChipFit.Hold). */
         final RidingChipFit.Hold hold = new RidingChipFit.Hold();
         private int rung = RidingChipFit.FULL, size = RidingChipFit.SIZE_NORMAL;
@@ -3229,7 +3239,7 @@ final class RidingScreen implements AppScreen {
             String was = full;
             full = value;
             // A planned compact form shows a state's words where they fit: a new state works that out again.
-            if (RidingChipFit.refitsCompact(compactPlanned, was, full) || followsValue && !TextUtils.equals(was, full)) requestLayout();
+            if (RidingChipFit.refitsCompact(compactPlanned, was, full) || (followsValue || overRow) && !TextUtils.equals(was, full)) requestLayout();
             tight = s.seconds && s.mainShort != null ? s.mainShort.toString() : null;
             // The dash in place of a state's words, where the fit asked for it; a reading in figures shows as it is.
             compact = !s.seconds && s.mainShort != null ? s.mainShort.toString() : null;
