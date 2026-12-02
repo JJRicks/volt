@@ -31,8 +31,14 @@ public protocol BackupRestoreStorage: BackupStorage {
 public extension BackupRestoreStorage {
     func syncDirectory(_ directory: URL) throws { try Durable.syncDirectory(directory) }
     func usableSpace(_ directory: URL) -> Int64 {
-        let values = try? directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-        return values?.volumeAvailableCapacityForImportantUsage ?? Int64.max
+        // Java's File.getUsableSpace gives 0 when it can't tell, which refuses the restore; so does this.
+        #if canImport(Darwin)
+        if let important = (try? directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage {
+            return important
+        }
+        #endif
+        let free = (try? FileManager.default.attributesOfFileSystem(forPath: directory.path))?[.systemFreeSize] as? NSNumber
+        return free?.int64Value ?? 0
     }
     func step(_ boundary: String) throws {}
 }

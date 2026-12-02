@@ -4,6 +4,7 @@
 # returns the file's JSON. tests/run.sh compiles each class listed; ParityExport.main writes or checks each file.
 app	ParityExportApp.app
 backup	ParityExportBackup.build
+backup-restore	ParityExportBackupPlan.build
 charge-recorder	ParityExportChargeRecorder.build
 charging	ParityExportCharging.build
 connection	ParityExportConnection.connection

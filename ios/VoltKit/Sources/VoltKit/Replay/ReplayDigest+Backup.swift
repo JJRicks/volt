@@ -57,12 +57,54 @@ extension ReplayDigest {
                 bytes.withUnsafeBytes { hash.update($0) }
                 put("entry " + entry.name, "\(bytes.count) " + hex(hash.finish()))
                 if let prefs = try? BackupPreferences.decode(bytes, subset: entry.name != "preferences.bin") { put("prefs " + entry.name, typeCounts(prefs)) }
+            } else if entry.name == BackupArchive.MANIFEST {
+                let bytes = try BackupFiles.readBounded(zip, RideArchive.MAX_MANIFEST)
+                bytes.withUnsafeBytes { hash.update($0) }
+                put("entry " + entry.name, "\(bytes.count) " + hex(hash.finish()))
+                for (k, v) in manifestFields(bytes) { put(k, v) }
             } else {
                 final class Discard: ByteSink { func write(_ bytes: UnsafeRawBufferPointer) throws {} }
                 let size = try BackupFiles.copy(zip, Discard(), limit: .max, hash: hash)
                 put("entry " + entry.name, "\(size) " + hex(hash.finish()))
             }
         }
+    }
+    /// The manifest's fields one by one, as RealDataDigest.manifest: format, version, the creation time (its own field,
+    /// the one a rewrite changes), the app version code, and for a version 2 backup the registry version, the complete
+    /// flag, each category's item count and bytes and the number of saved scooters; for a ride file the number of
+    /// scooters; then the entry count and total bytes. Never a scooter's id, name or serial, nor a path.
+    static func manifestFields(_ bytes: [UInt8]) -> [(String, String)] {
+        var m: [(String, String)] = []
+        do {
+            var input = JavaDataReader(bytes)
+            let format = try input.readUTF()
+            m.append(("manifest format", format))
+            m.append(("manifest version", String(try input.readInt())))
+            m.append(("manifest created", String(try input.readLong())))
+            if format == BackupArchive.FORMAT {
+                m.append(("manifest appVersionCode", String(try input.readInt())))
+                m.append(("manifest registry", String(try input.readInt())))
+                m.append(("manifest complete", String(try input.readBoolean())))
+                var categories: [String] = []
+                for _ in 0..<max(0, Int(try input.readInt())) {
+                    let id = try input.readUTF(), items = try input.readInt(), size = try input.readLong()
+                    categories.append("\(id)=\(items)/\(size)")
+                }
+                m.append(("manifest categories", categories.joined(separator: " ")))
+                let profiles = try input.readInt()
+                for _ in 0..<max(0, Int(profiles)) { _ = try input.readUTF(); _ = try input.readUTF(); _ = try input.readUTF() }
+                m.append(("manifest profiles", String(profiles)))
+            } else if format == "volt-full-app-data" {
+                m.append(("manifest appVersionCode", String(try input.readInt())))
+            } else if format == RideArchive.FORMAT {
+                let profiles = try input.readInt()
+                for _ in 0..<max(0, Int(profiles)) { _ = try input.readUTF(); _ = try input.readUTF() }
+                m.append(("manifest profiles", String(profiles)))
+            } else { throw BackupError.io("unknown format") }
+            m.append(("manifest entries", String(try input.readInt())))
+            m.append(("manifest total", String(try input.readLong())))
+        } catch { return [("manifest", "unreadable")] }
+        return m
     }
     /// "namespace:type=count,…" for each namespace holding keys, types in a fixed order.
     static func typeCounts(_ prefs: BackupPrefs) -> String {
