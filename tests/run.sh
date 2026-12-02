@@ -157,6 +157,8 @@ sources+=("$APP_DIR/src/com/jjricks/volt/ScooterOffWords.java")
 sources+=("$APP_DIR/src/com/jjricks/volt/KeyRoute.java" "$APP_DIR/src/com/jjricks/volt/NewOwnerKey.java" "$TEST_DIR/KeyRouteTest.java")
 # The iPhone parity kit's exporter (reads ProtocolTest's and TelemetryTest's fixtures; run after javac, below).
 sources+=("$TEST_DIR/ParityExport.java")
+# The iPhone app shell's golden cases (model names, typed owner keys, the charging rule): ios/Parity/app-v1.json.
+sources+=("$TEST_DIR/ParityExportApp.java")
 # Model compatibility suites (separate block to limit merge conflicts with sibling branches).
 COMPAT_TESTS=(DeviceDescriptor AdvertisedIdentity StatusFields WireCommands ModelRegistry ScooterPowerState CapabilityResolver MutationGate ReadPolicy DiscoveryCoordinator CompatibilityReport TestJournal GuidedTest ReportInvite ConnectionReport UpdateCheck VersionName DriveModeSurvey NaveeModels IssueReport ModelTiles CommandLog DiagnosticsBundle CrashRecord ProximityFollowUp)
 for name in "${COMPAT_TESTS[@]}"; do sources+=("$APP_DIR/src/com/jjricks/volt/$name.java" "$TEST_DIR/${name}Test.java"); done
