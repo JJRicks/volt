@@ -43,6 +43,7 @@ public final class ParityExport {
         files.put("readings-v" + VERSION + ".json", readings());
         files.put("models-v" + VERSION + ".json", models());
         files.put("app-v" + VERSION + ".json", ParityExportApp.app());
+        files.put("rides-v" + VERSION + ".json", ParityExportRides.rides());
         int cases = 0;
         List<String> stale = new ArrayList<String>();
         for (Map.Entry<String, String> file : files.entrySet()) {
@@ -52,8 +53,9 @@ public final class ParityExport {
             if (args[0].equals("--write")) {
                 Files.createDirectories(folder);
                 Files.write(path, wanted);
-            } else if (!Files.exists(path) || !Arrays.equals(Files.readAllBytes(path), wanted)) {
+            } else if (!Files.exists(path) || !matches(file.getKey(), Files.readAllBytes(path), wanted)) {
                 stale.add(file.getKey());
+                if (Files.exists(path)) firstDifference(file.getKey(), new String(Files.readAllBytes(path), StandardCharsets.UTF_8), file.getValue());
             }
         }
         if (!stale.isEmpty()) {
@@ -64,6 +66,50 @@ public final class ParityExport {
         }
         System.out.println("iPhone parity cases " + (args[0].equals("--write") ? "written" : "match Volt's Java output")
                 + ": " + cases + " cases in " + files.size() + " files");
+    }
+
+    /**
+     * Files whose cases include values that went through Math.exp, log10 or pow (the live range, chart scales). The JDK
+     * computes those on each platform's own math library, so the last bits differ between this Mac and the CI's Linux:
+     * there, a finite number (the hex of its bits) may differ from the committed one by 1e-9 relative. A non-finite number
+     * (NaN, an infinity) must have the same bits, and everything else must be byte for byte the same. The Swift tests hold those values to the same tolerance and every other value exactly.
+     */
+    private static final java.util.Set<String> TOLERANT = new java.util.HashSet<String>(Arrays.asList("rides-v" + VERSION + ".json"));
+    private static final java.util.regex.Pattern NUMBER = java.util.regex.Pattern.compile("\"([0-9a-f]{16})\"");
+
+    private static boolean matches(String name, byte[] committed, byte[] wanted) {
+        if (Arrays.equals(committed, wanted)) return true;
+        if (!TOLERANT.contains(name)) return false;
+        String a = new String(committed, StandardCharsets.UTF_8), b = new String(wanted, StandardCharsets.UTF_8);
+        java.util.regex.Matcher x = NUMBER.matcher(a), y = NUMBER.matcher(b);
+        int ax = 0, by = 0;
+        while (true) {
+            boolean fx = x.find(), fy = y.find();
+            if (fx != fy) return false;
+            if (!fx) return a.substring(ax).equals(b.substring(by));
+            if (!a.substring(ax, x.start()).equals(b.substring(by, y.start()))) return false;
+            double u = Double.longBitsToDouble(Long.parseUnsignedLong(x.group(1), 16)), v = Double.longBitsToDouble(Long.parseUnsignedLong(y.group(1), 16));
+            // Equal bits, or two finite values within 1e-9 relative; a non-finite value (NaN, an infinity) only matches its own bits.
+            boolean same = x.group(1).equals(y.group(1))
+                    || Double.isFinite(u) && Double.isFinite(v) && Math.abs(u - v) <= 1e-9 * Math.max(Math.abs(u), Math.abs(v));
+            if (!same) return false;
+            ax = x.end(); by = y.end();
+        }
+    }
+
+    /** Names the first line where a committed file and the Java output part, to show which cases moved. */
+    private static void firstDifference(String name, String committed, String wanted) {
+        String[] a = committed.split("\n", -1), b = wanted.split("\n", -1);
+        for (int i = 0; i < Math.max(a.length, b.length); i++) {
+            String x = i < a.length ? a[i] : "", y = i < b.length ? b[i] : "";
+            if (x.equals(y)) continue;
+            int at = 0;
+            while (at < Math.min(x.length(), y.length()) && x.charAt(at) == y.charAt(at)) at++;
+            int from = Math.max(0, at - 200);
+            System.err.println(name + " line " + (i + 1) + ", column " + (at + 1) + ":\n  committed: ..." + x.substring(from, Math.min(x.length(), at + 120))
+                    + "\n  Java now:  ..." + y.substring(from, Math.min(y.length(), at + 120)));
+            return;
+        }
     }
 
     /** Cases: one per object that carries an "expect" (or "changed") field. */
