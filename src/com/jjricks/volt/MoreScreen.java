@@ -128,6 +128,8 @@ public final class MoreScreen implements AppScreen {
     private final List<Runnable> valueRefreshers = new ArrayList<>();
     private final List<SegmentedSelector> preferenceSelectors = new ArrayList<>();
     private final List<AlertDialog> dialogs = new ArrayList<>();
+    /** Map settings while it shows over this page (mapSettings), or null; never in dialogs, so a rebuild leaves it open. */
+    private AlertDialog mapDialog;
     private final List<Row> profileEditActions = new ArrayList<>();
     private LinearLayout scooterList;
     private TextView addScooterButton, scooterListNotice;
@@ -1437,9 +1439,11 @@ public final class MoreScreen implements AppScreen {
     private AlertDialog mapSettings() {
         AlertDialog dialog = MapPreferences.show(host);
         if (dialog == null) return null;
-        // Listed with this page's other dialogs: it closes with the page, and search's checks find the rows it holds.
-        dialogs.add(dialog);
-        dialog.setOnDismissListener(d -> { dialogs.remove(dialog); if (!closed) refresh(); });
+        // Kept apart from this page's dialogs, which close() dismisses: Map settings stays open through a rebuild (a
+        // rotation, a fold, a service rebind), as it did before #674, so a custom map's setup open over it still ends in
+        // its consent step (ProviderControl.enable needs the control attached; #674 review, F04). Search's checks read it here.
+        mapDialog = dialog;
+        dialog.setOnDismissListener(d -> { if (mapDialog == dialog) mapDialog = null; if (!closed) refresh(); });
         return dialog;
     }
     /** Android 16's per-app Live Updates setting; Volt's notification settings where that page is missing. */
