@@ -42,19 +42,19 @@ public final class ChargeMeasureWindow {
     public init() {}
 
     /// Measuring helps only when the cautious start leaves room for it.
-    public static func useful(_ nowWall: Int64, _ cautiousStartWall: Int64) -> Bool { cautiousStartWall - nowWall >= MIN_USEFUL_MS }
+    public static func useful(_ nowWall: Int64, _ cautiousStartWall: Int64) -> Bool { cautiousStartWall &- nowWall >= MIN_USEFUL_MS }
 
     public func active() -> Bool { isActive }
     /// Arming was requested and its scooter writes are still in flight.
     public func arming() -> Bool { isActive && isArming }
-    public func remainingMs(_ nowMono: Int64) -> Int64 { isActive ? max(0, deadlineMono - nowMono) : 0 }
+    public func remainingMs(_ nowMono: Int64) -> Int64 { isActive ? max(0, deadlineMono &- nowMono) : 0 }
 
     /// The deadline is the earlier of the bounded window and the cautious plan's own start. False where Java throws.
     @discardableResult
     public func start(_ profile: String?, _ minute: Int, _ nowMono: Int64, _ nowWall: Int64, _ cautiousStartWall: Int64) -> Bool {
         guard let profile, !profile.isEmpty, minute >= 0, minute < 1440, nowMono > 0, Self.useful(nowWall, cautiousStartWall) else { return false }
         self.profile = profile; self.minute = minute; startedMono = nowMono
-        deadlineMono = nowMono + min(Self.MAX_MS, cautiousStartWall - nowWall)
+        deadlineMono = nowMono &+ min(Self.MAX_MS, cautiousStartWall &- nowWall)
         isActive = true; isArming = false
         return true
     }
@@ -82,7 +82,7 @@ public final class ChargeMeasureWindow {
     public func retarget(_ minute: Int, _ nowMono: Int64, _ nowWall: Int64, _ cautiousStartWall: Int64) {
         if !isActive || isArming || minute < 0 || minute >= 1440 { return }
         self.minute = minute
-        deadlineMono = min(deadlineMono, nowMono + max(0, cautiousStartWall - nowWall))
+        deadlineMono = min(deadlineMono, nowMono &+ max(0, cautiousStartWall &- nowWall))
     }
 
     /// Owner's "Schedule now": arm at once with whatever the charge's age is known to be.

@@ -50,7 +50,14 @@ public final class ChargeEstimator {
         }
     }
 
-    public var setup: Setup
+    /// Changing scooters starts every observer afresh (Android's resetChargeEstimateContext); changing the charger setting
+    /// resets the reference gate (Android's settings listener on charge_charger_), as both do there.
+    public var setup: Setup {
+        didSet {
+            if setup.profile != oldValue.profile || setup.serial != oldValue.serial { resetAll() }
+            else if setup.chosenCharger != oldValue.chosenCharger { gate.reset() }
+        }
+    }
     let detection = ChargerDetection(), learned = LearnedChargerMatch(), progress = ChargeProgressTracker()
     let current = ChargeCurrentAverage(), taper = FastChargeTaper(), slowdown = ChargeSlowdown(), hold = ChargeEstimateHold()
     let gate = ChargeReferenceGate()
@@ -63,8 +70,25 @@ public final class ChargeEstimator {
         return detection.selected(setup.profile, nowMs) ?? learned.selected(setup.profile, nowMs)
     }
 
-    /// One frame through every charge observer (updateChargerDetection's order). A stale charging state changes nothing.
+    /// Every observer afresh: another scooter (Android's resetChargeEstimateContext).
+    public func resetAll() {
+        gate.reset(); detection.reset(); learned.reset(); progress.reset(); current.reset(); taper.reset(); slowdown.reset(); hold.reset()
+    }
+
+    /// This scooter's learned curve for a family, or nil: a curve that belongs to another scooter is never used
+    /// (Android looks curves up by the active profile and charger).
+    public func curve(_ charger: ChargeSessionStore.Charger?) -> ChargeSessionStore.Curve? {
+        guard let charger else { return nil }
+        let curve = charger == .stock ? setup.stockCurve : setup.fastCurve
+        guard let curve, curve.profile == setup.profile, curve.charger == charger else { return nil }
+        return curve
+    }
+
+    /// One frame through every charge observer (updateChargerDetection's order), then, as Android's changed() does after
+    /// them, the reference gate is reset whenever the reference can't be kept (a lost link, stale or unpaired readings,
+    /// not charging), whether or not an estimate is asked for. A stale charging state observes nothing else.
     public func observe(_ f: Frame) {
+        defer { if !canRetainReference(f) { gate.reset() } }
         let profile = setup.profile, now = f.nowMs
         if !f.linked { detection.disconnected(); learned.disconnected(); progress.linkLost(); return }
         guard let state = f.chargingState, state.isFinite else { return }
@@ -72,7 +96,7 @@ public final class ChargeEstimator {
         let paired = f.soc != nil && f.volts != nil && f.amps != nil && f.frameMs > 0
         let soc = paired ? f.soc : nil, volts = paired ? f.volts : nil, amps = paired ? f.amps : nil, mono: Int64 = paired ? f.frameMs : 0
         detection.observe(profile, setup.referenceProduct, charging, soc, volts, amps, mono, now)
-        learned.observe(profile, charging, soc, volts, amps, mono, now, setup.stockCurve, setup.fastCurve)
+        learned.observe(profile, charging, soc, volts, amps, mono, now, curve(.stock), curve(.highSpeed))
         progress.observe(profile, charging, soc, amps, mono, now)
         current.observe(profile, charging, amps, mono)
         taper.observe(profile, charging, volts, amps, now)
@@ -96,7 +120,7 @@ public final class ChargeEstimator {
         let amps = current.steady(setup.profile, rawAmps, now)
         let baseline = ChargingEstimate.calculate(state, volts, amps, soc, rated, V(limit, limit != nil, stamp))
         let charger = self.charger(now)
-        let curve = charger == nil ? nil : charger == .stock ? setup.stockCurve : setup.fastCurve
+        let curve = self.curve(charger)
         let shown: ChargingEstimate.Result?
         if !canRetainReference(f) {
             gate.reset()

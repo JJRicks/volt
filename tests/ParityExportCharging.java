@@ -74,7 +74,13 @@ final class ParityExportCharging {
             return detected != null ? detected : learned.selected(PROFILE, now);
         }
 
+        /** updateChargerDetection, then changed()'s reset of the gate whenever the reference can't be kept. */
         void observe(Frame f) {
+            observeOnly(f);
+            if (!canRetain(f)) gate.reset();
+        }
+
+        private void observeOnly(Frame f) {
             long now = f.now;
             if (!f.linked) { detection.disconnected(); learned.disconnected(); progress.linkLost(); return; }
             if (f.state == null || !Double.isFinite(f.state)) return;
@@ -619,6 +625,8 @@ final class ParityExportCharging {
     static final class Trace {
         final String name; int reference = 2538, finish = 2538; ChargeSessionStore.Charger chosen; Integer stockCurve, fastCurve;
         UsableCapacity.Learned usable; Double alert;
+        /** Frames without a link are only observed: no estimate is asked for them (the app's screens are not drawn). */
+        boolean skipUnlinked;
         /** Record a step every this many frames, and at every change of what the estimate shows. */
         int every = 1;
         final List<Frame> frames = new ArrayList<Frame>();
@@ -813,6 +821,18 @@ final class ParityExportCharging {
         carried.reference = -1; carried.finish = 0; carried.chosen = STOCK; carried.stockCurve = 4; carried.every = 6;
         charge(carried, 9_000_000_000L, 10_000, 900, 30, 12.8, 2.6, 46.0, 0.1, null, 85d, 101, 1);
         traces.add(carried);
+        // Review of #692 (F03): the stock reference admitted at 89% and 106 W, the link lost with no estimate asked, then a
+        // reconnect at 95.4 W: the gate was reset with the lost link, so the reference's 20% grace no longer holds it.
+        Trace regained = new Trace("UT5 MAX standard charger: reference admitted, link lost unseen, back outside its band");
+        regained.chosen = STOCK; regained.skipUnlinked = true;
+        long r0 = 9_000_000_000L;
+        regained.frames.add(new Frame(r0 - 20_000, 0d, 89d, null, null, 0, null, 15.3, 100d));
+        for (int k = 0; k < 6; k++) regained.frames.add(new Frame(r0 + k * 2_000, 1d, 89d, 53.0, -2.0, r0 + k * 2_000, null, 15.3, 100d));
+        Frame gone = new Frame(r0 + 14_000, 1d, null, null, null, 0, null, 15.3, 100d);
+        gone.linked = false;
+        regained.frames.add(gone);
+        for (int k = 0; k < 4; k++) regained.frames.add(new Frame(r0 + 16_000 + k * 2_000, 1d, 89d, 53.0, -1.8, r0 + 16_000 + k * 2_000, null, 15.3, 100d));
+        traces.add(regained);
         // An unmapped model with no limit (charge alerts offered there), alert at 80: minutesToAlert beside the time to 100%.
         Trace alert = new Trace("unmapped model, no charge limit, charge alert at 80");
         alert.reference = -1; alert.finish = 0; alert.alert = 80d; alert.every = 6;
@@ -836,6 +856,7 @@ final class ParityExportCharging {
         if (trace.usable == null) out.nul(); else value(out, a(trace.usable.ahPer100, trace.usable.recordings, trace.usable.provisional));
         out.key("alert");
         dbl(out, trace.alert);
+        out.key("skipUnlinked").bool(trace.skipUnlinked);
         out.close('}');
         // Each frame, as one comma-separated line: now less the trace's base, charging state, soc, volts, amps, frameMs (-1
         // when it is now itself), temperature, rated Ah, charge limit and 1 when linked. An empty field is a null reading.
@@ -852,6 +873,7 @@ final class ParityExportCharging {
         for (int i = 0; i < trace.frames.size(); i++) {
             Frame f = trace.frames.get(i);
             p.observe(f);
+            if (trace.skipUnlinked && !f.linked) continue;
             ChargingEstimate.Result computed = p.computed(f, f.limit);
             boolean holding = p.hold.holding(PROFILE, f.now);
             ChargingEstimate.Result shown = holding ? ChargingEstimate.estimating(computed) : computed;
@@ -983,6 +1005,17 @@ final class ParityExportCharging {
         r.add(step(60_000, "CONNECTED", 1d, 76d, 0, false, true));
         r.add(step(60_000, "CONNECTED", 1d, 91d, 0, true, false));
         runs.add(r);
+        // Review of #692 (F01): saved state with the extreme last-seen times: Java's longs wrap, nothing traps.
+        for (String seen : new String[] {"-9223372036854775808", "9223372036854775807"}) {
+            r = new ArrayList<Object[]>();
+            r.add(op("settings", 1, 80, 1, 20, 1, 0));
+            r.add(op("load", "session=1;start=40;best=60;fired=0;seen=" + seen + ";low=0"));
+            r.add(step(1000, "CONNECTED", 1d, 61d, 0, true, true));
+            r.add(op("load", "session=1;start=40;best=60;fired=0;seen=" + seen + ";low=1"));
+            r.add(step(1000, "CONNECTED", 0d, 10d, 0, true, true));
+            r.add(step(-5_000_000L, "CONNECTED", 1d, 85d, 0, true, true));
+            runs.add(r);
+        }
         Random random = new Random(80261202);
         String[] links = {"CONNECTED", "CONNECTED", "CONNECTED", "RECONNECTING", "LOST"};
         for (int n = 0; n < 8; n++) {
@@ -1039,6 +1072,7 @@ final class ParityExportCharging {
             else if (kind.equals("skip")) policy.skip();
             else if (kind.equals("resume")) policy.resume();
             else if (kind.equals("idle")) policy.idle();
+            else if (kind.equals("load")) policy = new ChargeAlertPolicy(policy.settings(), ChargeAlertPolicy.State.decode((String) o[1]));
             else if (kind.equals("restore")) policy = new ChargeAlertPolicy(ChargeAlertPolicy.Settings.decode(policy.settings().encode()),
                     ChargeAlertPolicy.State.decode(policy.state().encode()));
             else {

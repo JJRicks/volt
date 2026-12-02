@@ -198,9 +198,9 @@ final class ChargingParityTests: XCTestCase {
                         Store.FinishingCurve(points: points.map { p in
                             let v = ChargingParity.numbers(p)
                             return Store.FinishPoint(mono: Int64(v[0]), soc: v[1], power: abs(v[2]), voltage: v[3])
-                        })
+                        })!
                     }
-                    return Store.Evidence(minutes: ChargingParity.numbers(e["minutes"]), watts: ChargingParity.numbers(e["watts"]), finishing: finish)
+                    return Store.Evidence(minutes: ChargingParity.numbers(e["minutes"]), watts: ChargingParity.numbers(e["watts"]), finishing: finish)!
                 }
                 return Store.Curve(profile: "fixture", charger: charger, sessions: sessions)
             }
@@ -214,9 +214,9 @@ final class ChargingParityTests: XCTestCase {
                                    Store.FinishingCurve(points: (f["points"] as! [Any]).map { p in
                                        let v = ChargingParity.numbers(p)
                                        return Store.FinishPoint(mono: Int64(v[0]), soc: v[1], power: v[2], voltage: v[3])
-                                   })
+                                   })!
                                },
-                               finishingSource: finishing.map { UInt64($0["source"] as! String)! })
+                               finishingSource: finishing.map { UInt64($0["source"] as! String)! })!
         }
     }
 
@@ -296,6 +296,7 @@ final class ChargingParityTests: XCTestCase {
                 stockCurve: (setup["stockCurve"] as? Int).map { curves[$0] }, fastCurve: (setup["fastCurve"] as? Int).map { curves[$0] },
                 usable: usable))
             let alert = ChargingParity.num(setup["alert"])
+            let skipUnlinked = setup["skipUnlinked"] as? Bool ?? false
             let base = Int64(trace["base"] as! Int)
             let frameList = (trace["frames"] as! [String]).map { line -> ChargeEstimator.Frame in
                 let f = line.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
@@ -312,6 +313,7 @@ final class ChargingParityTests: XCTestCase {
             for (i, f) in frameList.enumerated() {
                 // The Java loop: observe, the computed estimate, the hold, then the alert's estimate on every frame.
                 estimator.observe(f)
+                if skipUnlinked && !f.linked { frames += 1; continue }
                 let computed = estimator.computedEstimate(f, f.limit)
                 let holding = estimator.hold.holding("fixture", f.nowMs)
                 let shown = holding ? ChargingEstimate.estimating(computed) : computed
@@ -423,6 +425,7 @@ final class ChargeAlertParityTests: XCTestCase {
                 case "skip": policy.skip()
                 case "resume": policy.resume()
                 case "idle": policy.idle()
+                case "load": policy = Policy(policy.settings, Policy.State.decode(o[1] as? String))
                 case "restore": policy = Policy(Policy.Settings.decode(policy.settings.encode()), Policy.State.decode(policy.state.encode()))
                 default:
                     let after = Int64(o[1] as! Int), age = Int64(o[5] as! Int)

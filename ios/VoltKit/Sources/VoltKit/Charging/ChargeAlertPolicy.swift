@@ -1,6 +1,7 @@
 // Port of ChargeAlertPolicy.java: battery alerts (charge level, full, low) for scooters without a native charge limit.
 // Opt-in (everything off by default, each delivery its own choice) and persistent (State's text survives reconnects and
 // restarts, so one charge alerts once). It never sends a scooter command and never alerts on a setting change.
+// Clock arithmetic wraps as Java's longs do (&-, &+): a damaged saved time never traps.
 // Whether a model is offered alerts (Java's offered(DeviceDescriptor), CapabilityResolver) is the caller's input until
 // the capability rules are ported. Notifications and the alarm are not here: step returns the event to deliver.
 import Foundation
@@ -88,7 +89,7 @@ public final class ChargeAlertPolicy {
     /// A charge alert is armed for this charge: the caller may hold the connection (bounded by HOLD_MS).
     public func watching() -> Bool { watchingNow }
     /// When the current watch must end at the latest, on the monotonic clock; 0 when not watching.
-    public func watchDeadline() -> Int64 { watchingNow ? watchSince + Self.HOLD_MS : 0 }
+    public func watchDeadline() -> Int64 { watchingNow ? watchSince &+ Self.HOLD_MS : 0 }
     /// The last battery percentage seen (fresh or not) and whether the latest step had it fresh.
     public func percent() -> Int? { lastPct }
     public func percentFresh() -> Bool { lastFresh }
@@ -127,7 +128,7 @@ public final class ChargeAlertPolicy {
         if let was = wasChargeOn, chargeOn && !was { chargeBaseline = true }
         if let was = wasLowOn, lowOn && !was { lowBaseline = true }
         wasChargeOn = chargeOn; wasLowOn = lowOn
-        let continuous = stepPct != nil && stepState != nil && stepMono > 0 && nowMono >= stepMono && nowMono - stepMono <= Self.FRESH_MS
+        let continuous = stepPct != nil && stepState != nil && stepMono > 0 && nowMono >= stepMono && nowMono &- stepMono <= Self.FRESH_MS
         let basePct = continuous ? stepPct : pct, baseState = continuous ? stepState : state01
         if (lowBaseline || chargeBaseline), let basePct, let baseState {
             if lowBaseline {
@@ -144,7 +145,7 @@ public final class ChargeAlertPolicy {
         stepPct = pct != nil && state01 != nil ? pct : nil; stepState = stepPct != nil ? state01 : nil; stepMono = nowMono
         if connected { lostSince = 0; paused = false } else if lostSince == 0 { lostSince = nowMono }
         if let pct, let state01 {
-            if state.session && (nowWall - state.seenWall > Self.SESSION_GAP_MS || nowWall < state.seenWall - Self.SEEN_STEP_MS) { end() }
+            if state.session && (nowWall &- state.seenWall > Self.SESSION_GAP_MS || nowWall < state.seenWall &- Self.SEEN_STEP_MS) { end() }
             if state.session && pct < state.bestPct - 1 { end() }
             if state01 == 1 {
                 stoppedSince = 0
@@ -155,7 +156,7 @@ public final class ChargeAlertPolicy {
                 seen(pct, nowWall)
                 if chargeOn && settings.chargeAt == 100 && pct >= Self.FULL_FROM && due(100) { event = fire(100) }
                 if stoppedSince == 0 || nowMono < stoppedSince { stoppedSince = nowMono }
-                else if nowMono - stoppedSince > Self.STOP_MS { end() }
+                else if nowMono &- stoppedSince > Self.STOP_MS { end() }
             }
             if state01 == 0 && lowOn && !state.lowLatched && pct < settings.lowBelow {
                 state.lowLatched = true; dirty = true; if event == .none { event = .low }
@@ -163,13 +164,13 @@ public final class ChargeAlertPolicy {
         }
         if let pct, state.lowLatched, pct > settings.lowBelow + Self.LOW_REARM { state.lowLatched = false; dirty = true }
         var want = chargeOn && state.session && due(settings.chargeAt) && !capped && !paused
-            && (stoppedSince == 0 || nowMono - stoppedSince <= Self.STOP_MS)
-        if want && !connected && (link == .lost || nowMono - lostSince > Self.RECONNECT_MS) {
+            && (stoppedSince == 0 || nowMono &- stoppedSince <= Self.STOP_MS)
+        if want && !connected && (link == .lost || nowMono &- lostSince > Self.RECONNECT_MS) {
             want = false
             if watchingNow { paused = true; if event == .none { event = .paused } }
         }
         if want && watchSince == 0 { watchSince = nowMono }
-        if want && (nowMono - watchSince >= Self.HOLD_MS || nowMono < watchSince) {
+        if want && (nowMono &- watchSince >= Self.HOLD_MS || nowMono < watchSince) {
             want = false; capped = true; if event == .none { event = .timeLimit }
         }
         if !want { watchSince = 0 }
@@ -189,11 +190,11 @@ public final class ChargeAlertPolicy {
     }
     private func seen(_ pct: Int, _ wall: Int64) {
         if pct > state.bestPct { state.bestPct = pct; dirty = true }
-        if abs(wall - state.seenWall) >= Self.SEEN_STEP_MS { state.seenWall = wall; dirty = true }
+        if Self.javaAbs(wall &- state.seenWall) >= Self.SEEN_STEP_MS { state.seenWall = wall; dirty = true }
     }
     static func fresh(_ value: Double?, _ mono: Int64, _ now: Int64) -> Bool {
         guard let value else { return false }
-        return value.isFinite && mono > 0 && now >= mono && now - mono <= FRESH_MS
+        return value.isFinite && mono > 0 && now >= mono && now &- mono <= FRESH_MS
     }
 
     /// The level the dashboard counts down to while charging (the charge alert's, until the battery reaches it).
@@ -236,6 +237,8 @@ public final class ChargeAlertPolicy {
         // Java's Math.round(float): floor(x + 0.5f) in float arithmetic.
         return min + Int((Float(v - min) / Float(STEP) + Float(0.5)).rounded(.down)) * STEP
     }
+    /// Java's Math.abs on a long: Long.MIN_VALUE stays itself (negative) instead of trapping.
+    static func javaAbs(_ value: Int64) -> Int64 { value == Int64.min ? value : abs(value) }
     static func clamp(_ value: Int) -> Int { max(0, min(100, value)) }
     static func bit(_ value: Bool) -> String { value ? "1" : "0" }
     static func number(_ text: String?, _ fallback: Int) -> Int {

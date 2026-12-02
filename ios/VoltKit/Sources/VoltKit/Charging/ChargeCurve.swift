@@ -20,8 +20,9 @@ extension ChargeSessionStore {
         public var minutes: [Double]
         public var watts: [Double]
         public var finishing: FinishingCurve?
-        public init(minutes: [Double], watts: [Double], finishing: FinishingCurve?) {
-            precondition(minutes.count == 100 && watts.count == 100)
+        /// Nil unless both arrays hold the 100 one-percent bins.
+        public init?(minutes: [Double], watts: [Double], finishing: FinishingCurve?) {
+            guard minutes.count == 100, watts.count == 100 else { return nil }
             self.minutes = minutes; self.watts = watts; self.finishing = finishing
         }
     }
@@ -32,11 +33,13 @@ extension ChargeSessionStore {
         public let points: [FinishPoint]
         private let reach: [Double]
 
-        public init(points: [FinishPoint]) {
-            precondition(!points.isEmpty)
+        /// Nil for damaged data: no points, or a battery level that isn't a finite 0-100 (the first one included, which
+        /// every query reads).
+        public init?(points: [FinishPoint]) {
+            guard let first = points.first, first.soc.isFinite, first.soc >= 0, first.soc <= 100,
+                  points.allSatisfy({ $0.soc.isFinite && $0.soc >= 0 && $0.soc <= 100 }) else { return nil }
             self.points = points
             var reach = [Double](repeating: .nan, count: 101)
-            let first = points[0]
             var level = chInt(first.soc.rounded(.up))
             for point in points {
                 while level <= 100 && point.soc >= Double(level) { reach[level] = Double(point.mono - first.mono) / 60000; level += 1 }
@@ -153,10 +156,12 @@ extension ChargeSessionStore {
 
         /// A curve with the state Java's constructor left (per-percent minutes, power, counts, recordings as bits,
         /// single-recording power, family power, the finishes and their recordings): for a curve restored or replayed.
-        public init(profile: String, charger: Charger, qualifiedSessions: Int, minutes: [Double], watts: [Double], counts: [Int],
-                    sources: [UInt64], singleWatts: [Bool], familyWatts: [Double], finishing: [FinishingCurve], finishingSource: [UInt64]) {
-            precondition([minutes.count, watts.count, counts.count, sources.count, singleWatts.count, familyWatts.count].allSatisfy { $0 == 100 })
-            precondition(finishing.count == finishingSource.count)
+        /// Nil for damaged data (a bin array not 100 long, finishes and their recordings of different lengths, a negative
+        /// count), so a restore drops the curve instead of stopping the app.
+        public init?(profile: String, charger: Charger, qualifiedSessions: Int, minutes: [Double], watts: [Double], counts: [Int],
+                     sources: [UInt64], singleWatts: [Bool], familyWatts: [Double], finishing: [FinishingCurve], finishingSource: [UInt64]) {
+            guard [minutes.count, watts.count, counts.count, sources.count, singleWatts.count, familyWatts.count].allSatisfy({ $0 == 100 }),
+                  finishing.count == finishingSource.count, qualifiedSessions >= 0, counts.allSatisfy({ $0 >= 0 }) else { return nil }
             self.profile = profile; self.charger = charger; self.qualifiedSessions = qualifiedSessions
             self.minutes = minutes; self.watts = watts; self.counts = counts; self.sources = sources; self.singleWatts = singleWatts
             self.familyWattsBins = familyWatts; self.finishing = finishing; self.finishingSource = finishingSource
