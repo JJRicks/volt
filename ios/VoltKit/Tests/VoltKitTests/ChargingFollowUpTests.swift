@@ -54,6 +54,23 @@ final class ChargingFollowUpTests: XCTestCase {
         XCTAssertGreaterThan(kept, 20)
     }
 
+    /// #694 r1 (release-gated before any charge restore): a finish whose level starts below 0% is refused by both the
+    /// restore and from, where the reach table would otherwise be indexed below 0. A finish from 0% still restores.
+    func testNegativeStartFinishIsRefused() {
+        let negative = Self.points(from: -12)
+        XCTAssertNil(ChargeSessionStore.FinishingCurve(points: negative), "init(points:) refuses a start below 0%")
+        XCTAssertNil(ChargeSessionStore.FinishingCurve.from(points: negative), "from(points:) refuses a start below 0%")
+        // from starts at the first rise: -1% then 0% keeps the finish from 0%; the restore refuses the -1% reading.
+        let minusOne = Self.points(from: -1)
+        XCTAssertNil(ChargeSessionStore.FinishingCurve(points: minusOne))
+        let fromZero = ChargeSessionStore.FinishingCurve.from(points: minusOne)
+        XCTAssertEqual(fromZero?.points.first?.soc, 0)
+        XCTAssertEqual(fromZero?.minutesFromStart(0), 0)
+        let zero = Self.points(from: 0)
+        XCTAssertNotNil(ChargeSessionStore.FinishingCurve(points: zero))
+        XCTAssertEqual(ChargeSessionStore.FinishingCurve(points: zero)?.minutesFromStart(0), 0)
+    }
+
     /// A restored finish is checked as from checks a recording: damaged times, levels or power come back nil.
     func testRestoredFinishIsValidated() {
         let good = Self.points()
