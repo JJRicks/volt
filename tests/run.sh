@@ -168,6 +168,8 @@ sources+=("$TEST_DIR/ParityExportControlsUi.java")
 sources+=("$TEST_DIR/ParityExportUnits.java")
 # The iPhone text catalog's cases (T in every language against ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings.json): ios/Parity/text-v1.json.
 sources+=("$TEST_DIR/ParityExportText.java")
+# Charge recording's cases (ChargeSessionStore's journals, reading, learning and the folder): ios/Parity/charge-recorder-v1.json.
+sources+=("$TEST_DIR/ParityExportChargeRecorder.java")
 # Model compatibility suites (separate block to limit merge conflicts with sibling branches).
 COMPAT_TESTS=(DeviceDescriptor AdvertisedIdentity StatusFields WireCommands ModelRegistry ScooterPowerState CapabilityResolver MutationGate ReadPolicy DiscoveryCoordinator CompatibilityReport TestJournal GuidedTest ReportInvite ConnectionReport UpdateCheck VersionName DriveModeSurvey NaveeModels IssueReport ModelTiles CommandLog DiagnosticsBundle CrashRecord ProximityFollowUp)
 for name in "${COMPAT_TESTS[@]}"; do sources+=("$APP_DIR/src/com/jjricks/volt/$name.java" "$TEST_DIR/${name}Test.java"); done

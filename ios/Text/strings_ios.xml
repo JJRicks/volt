@@ -79,4 +79,23 @@
     <string name="ios_controls_not_connected">Connect to change these controls.</string>
     <string name="ios_ble_permission_needed">Bluetooth permission needed</string>
     <string name="ios_ble_allow">Allow Bluetooth</string>
+    <!-- The DEBUG hardware sweep's screen (HardwareSweepScreen.swift): a developer tool, never in a release build.
+         Its report text (HardwareSweep.swift) stays English: the coordinator's tools read it. -->
+    <string name="ios_sweep_saved_choices">Saved scooters: %1$s.</string>
+    <string name="ios_sweep_pick_none">No saved scooter is shown as \"%1$s\".</string>
+    <string name="ios_sweep_pick_several_named">More than one saved scooter is shown as \"%1$s\".</string>
+    <string name="ios_sweep_pick_empty">No saved scooter. Add one first.</string>
+    <string name="ios_sweep_pick_several">Several saved scooters: name one with -VoltSweepScooter &lt;name&gt;.</string>
+    <string name="ios_sweep_simulated_scooter">Simulated scooter</string>
+    <string name="ios_sweep_using_simulation">Using the simulated scooter</string>
+    <string name="ios_sweep_nothing_run">Nothing was run.</string>
+    <string name="ios_sweep_connecting">Connecting to %1$s</string>
+    <string name="ios_sweep_no_documents">No Documents folder for the sweep\'s trail.</string>
+    <string name="ios_sweep_report_files">Report: Documents/%1$s.json and .txt</string>
+    <string name="ios_sweep_report_failed">Couldn\'t write the report: %1$s</string>
+    <string name="ios_sweep_verdict">Verdict</string>
+    <string name="ios_sweep_plan">Plan (reads only)</string>
+    <string name="ios_sweep_progress">Progress</string>
+    <string name="ios_sweep_title_list">Hardware sweep: list</string>
+    <string name="ios_sweep_title">Hardware sweep</string>
 </resources>

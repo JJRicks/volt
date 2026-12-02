@@ -6,6 +6,9 @@ ios/App/Sources/Theme.swift	4	font names
 ios/VoltKit/Sources/VoltKit/App/DashboardReadings.swift	1	Telemetry group id compared, not shown
 ios/VoltKit/Sources/VoltKit/App/HardwareAddress.swift	1	debug description
 ios/VoltKit/Sources/VoltKit/App/ModelNames.swift	46	model names: data, as ModelRegistry.KNOWN on Android
+ios/VoltKit/Sources/VoltKit/ChargeRecorder/ChargeJava.swift	2	Java number spellings (Infinity)
+ios/VoltKit/Sources/VoltKit/ChargeRecorder/ChargeLibrary.swift	20	charge store errors in English, as ChargeSessionStore.java throws them; JSON export field templates
+ios/VoltKit/Sources/VoltKit/ChargeRecorder/ChargeRecorder.swift	7	charge store errors in English, as ChargeSessionStore.java throws them; journal line formats
 ios/VoltKit/Sources/VoltKit/Charging/ChargeAlertPolicy.swift	2	stored state encoding, not shown
 ios/VoltKit/Sources/VoltKit/Charging/ChargeMeasureWindow.swift	5	English in Java too (ChargeMeasureWindow reasons); move with Android
 ios/VoltKit/Sources/VoltKit/Charging/ChargeTypes.swift	3	errors and number spellings, not shown
