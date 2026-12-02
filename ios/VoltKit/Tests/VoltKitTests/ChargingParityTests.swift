@@ -15,6 +15,25 @@ typealias Store = ChargeSessionStore
 enum ChargingParity {
     static func load() throws -> [String: Any] { try Parity.load("charging-v1.json") }
 
+    /// Java's saved alert state as the Swift port keeps it (review of #692 r2): a seen time outside the wall clock's
+    /// range is dropped with the session and its levels (ChargeAlertPolicy.State.decode). always: the run loaded such a
+    /// time, so Java still holds it after its step ended the session: only the time differs.
+    static func rejectingSeen(_ state: String, always: Bool = false) -> String {
+        var fields = state.split(separator: ";").map(String.init)
+        guard let i = fields.firstIndex(where: { $0.hasPrefix("seen=") }), let seen = Int64(fields[i].dropFirst(5)),
+              seen < 0 || seen > ChargeAlertPolicy.State.MAX_SEEN_WALL_MS else { return state }
+        fields[i] = "seen=0"
+        if !always {
+            for (k, field) in fields.enumerated() {
+                if field.hasPrefix("session=") { fields[k] = "session=0" }
+                if field.hasPrefix("start=") || field.hasPrefix("best=") || field.hasPrefix("fired=") {
+                    fields[k] = String(field.prefix(while: { $0 != "=" })) + "=0"
+                }
+            }
+        }
+        return fields.joined(separator: ";")
+    }
+
     /// A number as Java wrote it (Double.toString), or nil for JSON null.
     static func num(_ value: Any?) -> Double? {
         guard let text = value as? String else { return nil }
@@ -155,12 +174,12 @@ final class ChargingParityTests: XCTestCase {
                 one(FinishAllowance.minutes(shape, n(1), n(2), n(3), n(4), n(5)))
             case "usable.combine":
                 let recordings = (args[0] as! [Any]).map { ChargingParity.numbers($0) }
-                let l = UsableCapacity.combine(recordings)
+                let l = UsableCapacity.combine(recordings, profile: "fixture")
                 guard let e = expect as? [Any] else { XCTAssertNil(l, context); continue }
                 guard let l else { XCTFail("\(context): Swift nil"); continue }
                 numbers.check(l.ahPer100, ChargingParity.num(e[0]), libm: false, context)
                 XCTAssertEqual(l.recordings, e[1] as! Int, context); XCTAssertEqual(l.provisional, e[2] as! Bool, context)
-            case "usable.usable": one(UsableCapacity.usable(UsableCapacity.Learned(ahPer100: n(0), recordings: 2, provisional: false), n(1)))
+            case "usable.usable": one(UsableCapacity.usable(UsableCapacity.Learned(profile: "fixture", ahPer100: n(0), recordings: 2, provisional: false), n(1)))
             case "usable.minutes": one(UsableCapacity.minutes(n(0), n(1), n(2), n(3), n(4)))
             case "slowdown.coldExplains": XCTAssertEqual(ChargeSlowdown.coldExplains(on(0), n(1), n(2)), expect as! Bool, context)
             case "estimate.extraBulkMinutes": one(ChargingEstimate.extraBulkMinutes(n(0), n(1), n(2), n(3), on(4), n(5), n(6), n(7)))
@@ -288,7 +307,7 @@ final class ChargingParityTests: XCTestCase {
             let name = trace["name"] as! String
             let setup = trace["setup"] as! [String: Any]
             let usable = (setup["usable"] as? [Any]).map {
-                UsableCapacity.Learned(ahPer100: ChargingParity.num($0[0])!, recordings: $0[1] as! Int, provisional: $0[2] as! Bool)
+                UsableCapacity.Learned(profile: "fixture", ahPer100: ChargingParity.num($0[0])!, recordings: $0[1] as! Int, provisional: $0[2] as! Bool)
             }
             let estimator = ChargeEstimator(setup: ChargeEstimator.Setup(
                 profile: "fixture", serial: "serial", referenceProduct: setup["reference"] as! Int, finishProduct: setup["finish"] as! Int,
@@ -390,7 +409,8 @@ final class ChargeAlertParityTests: XCTestCase {
             let context = "\(fn) \(args)"
             switch fn {
             case "settings.decode": XCTAssertEqual(Policy.Settings.decode(args[0] as? String).encode(), expect as? String, context)
-            case "state.decode": XCTAssertEqual(Policy.State.decode(args[0] as? String).encode(), expect as? String, context)
+            case "state.decode":
+                XCTAssertEqual(Policy.State.decode(args[0] as? String).encode(), (expect as? String).map { ChargingParity.rejectingSeen($0) }, context)
             case "settings.new": XCTAssertEqual(Policy.Settings(true, args[0] as! Int, true, args[1] as! Int, true, false).encode(), expect as? String, context)
             case "countdownLevel":
                 XCTAssertEqual(Policy.countdownLevel(args[1] as! Bool, Self.samples[args[0] as! Int], ChargingParity.num(args[2])), expect as? Int, context)
@@ -412,8 +432,12 @@ final class ChargeAlertParityTests: XCTestCase {
 
     func testRunsMatchJava() throws {
         let alerts = try ChargingParity.load()["alerts"] as! [String: Any]
-        var checked = 0
+        var checked = 0, rejected = 0
         for (n, run) in (alerts["runs"] as! [[[Any]]]).enumerated() {
+            // Review of #692 r2: a saved time outside the wall clock's range is rejected on decode here, where Java
+            // keeps it and ends the session at the next step: the same events and levels follow, but the state's
+            // seen time (and whether that step dirtied it) differ until the run loads again.
+            var loadedOutOfRange = false
             var mono: Int64 = 5_000_000, wall: Int64 = 1_800_000_000_000
             var policy = Policy(nil, nil)
             for (k, row) in run.enumerated() {
@@ -425,7 +449,9 @@ final class ChargeAlertParityTests: XCTestCase {
                 case "skip": policy.skip()
                 case "resume": policy.resume()
                 case "idle": policy.idle()
-                case "load": policy = Policy(policy.settings, Policy.State.decode(o[1] as? String))
+                case "load":
+                    policy = Policy(policy.settings, Policy.State.decode(o[1] as? String))
+                    if let text = o[1] as? String, ChargingParity.rejectingSeen(text) != text { rejected += 1; loadedOutOfRange = true }
                 case "restore": policy = Policy(Policy.Settings.decode(policy.settings.encode()), Policy.State.decode(policy.state.encode()))
                 default:
                     let after = Int64(o[1] as! Int), age = Int64(o[5] as! Int)
@@ -439,13 +465,15 @@ final class ChargeAlertParityTests: XCTestCase {
                 XCTAssertEqual(policy.watchDeadline(), Int64(row[3] as! Int), "\(context): deadline")
                 XCTAssertEqual(policy.percent(), row[4] as? Int, "\(context): percent")
                 XCTAssertEqual(policy.percentFresh(), row[5] as! Bool, "\(context): fresh")
-                XCTAssertEqual(policy.takeDirty(), row[6] as! Bool, "\(context): dirty")
-                XCTAssertEqual(policy.state.encode(), row[7] as! String, "\(context): state")
+                let dirty = policy.takeDirty()
+                if !loadedOutOfRange { XCTAssertEqual(dirty, row[6] as! Bool, "\(context): dirty") }
+                XCTAssertEqual(policy.state.encode(), ChargingParity.rejectingSeen(row[7] as! String, always: loadedOutOfRange && o[0] as! String != "load"), "\(context): state")
                 XCTAssertEqual(policy.settings.encode(), row[8] as! String, "\(context): settings")
                 checked += 1
             }
         }
         XCTAssertGreaterThan(checked, 1000)
+        XCTAssertEqual(rejected, 4, "the two extreme-time runs load twice each")
     }
 }
 

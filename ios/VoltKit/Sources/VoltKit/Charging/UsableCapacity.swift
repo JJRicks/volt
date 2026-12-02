@@ -10,31 +10,36 @@ public enum UsableCapacity {
     public static let MIN_SHARE = 0.8, DEAD_BAND = 0.97
 
     /// What the recordings say: ampere-hours per 100 gauge points, from how many recordings, and whether only one.
+    /// Tagged with the scooter profile whose recordings taught it (Android keys it by profile in its snapshot,
+    /// usableCapacity.get(activeProfileId())), so another battery's capacity is never used: ChargeEstimator checks
+    /// the tag against its own profile, as it does for learned curves.
     public struct Learned: Equatable, Sendable {
+        public let profile: String
         public let ahPer100: Double
         public let recordings: Int
         public let provisional: Bool
-        public init(ahPer100: Double, recordings: Int, provisional: Bool) {
-            self.ahPer100 = ahPer100; self.recordings = recordings; self.provisional = provisional
+        public init(profile: String, ahPer100: Double, recordings: Int, provisional: Bool) {
+            self.profile = profile; self.ahPer100 = ahPer100; self.recordings = recordings; self.provisional = provisional
         }
     }
 
-    /// Each recording's (ampere-hours, steps) below BULK_LIMIT. Nil when none counts, or two or more count and none agree.
-    public static func combine(_ recordings: [[Double]?]?) -> Learned? {
+    /// Each recording's (ampere-hours, steps) below BULK_LIMIT, all from one profile's recordings. Nil when none counts,
+    /// or two or more count and none agree.
+    public static func combine(_ recordings: [[Double]?]?, profile: String) -> Learned? {
         var values: [Double] = []
         for r in recordings ?? [] {
             if let r, r.count >= 2, r[1] >= Double(MIN_LEVELS), r[0].isFinite, r[0] > 0 { values.append(r[0] / r[1] * 100) }
         }
         if values.isEmpty { return nil }
-        if values.count == 1 { return Learned(ahPer100: values[0], recordings: 1, provisional: true) }
+        if values.count == 1 { return Learned(profile: profile, ahPer100: values[0], recordings: 1, provisional: true) }
         if values.count == 2 {
             let a = values[0], b = values[1]
-            return abs(a - b) <= chMin(a, b) * AGREEMENT ? Learned(ahPer100: (a + b) / 2, recordings: 2, provisional: false) : nil
+            return abs(a - b) <= chMin(a, b) * AGREEMENT ? Learned(profile: profile, ahPer100: (a + b) / 2, recordings: 2, provisional: false) : nil
         }
         let median = Self.median(values)
         var sum = 0.0, agreeing = 0
         for value in values where abs(value - median) <= median * AGREEMENT { sum += value; agreeing += 1 }
-        return agreeing >= 2 ? Learned(ahPer100: sum / Double(agreeing), recordings: agreeing, provisional: false) : nil
+        return agreeing >= 2 ? Learned(profile: profile, ahPer100: sum / Double(agreeing), recordings: agreeing, provisional: false) : nil
     }
 
     static func median(_ values: [Double]) -> Double {

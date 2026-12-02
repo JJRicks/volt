@@ -89,4 +89,59 @@ public enum ChargingText {
         default: return "\(scooter) is at \(percent)%."
         }
     }
+
+    // The dashboard's charging view (res/values/strings_dashboard.xml, strings_fmt.xml, strings_units.xml): Android's
+    // charging hero and its time tile. Numbers as Fmt (US digits) until the languages come.
+
+    /// dashboard_charging, dashboard_charging_limit.
+    public static let charging = "Charging"
+    public static func chargingLimit(_ percent: String) -> String { "Charging \u{00B7} limit \(percent)%" }
+    /// dashboard_charging_slowed and its ladder; _hot, _cold with and without the temperature.
+    public static let slowed = "Charging slowed", slowedShort = "Slowed"
+    public static let hot = "Charging slowed \u{00B7} battery hot", hotShort = "Slowed \u{00B7} battery hot", hotCompact = "Battery hot"
+    public static let cold = "Charging slowed \u{00B7} battery cold", coldShort = "Slowed \u{00B7} battery cold", coldCompact = "Battery cold"
+    public static func slowedHot(_ d: String) -> String { "Charging slowed \u{00B7} battery hot (\(d)\u{00B0})" }
+    public static func slowedHotShort(_ d: String) -> String { "Slowed \u{00B7} battery hot \(d)\u{00B0}" }
+    public static func slowedHotCompact(_ d: String) -> String { "Battery hot \u{00B7} \(d)\u{00B0}" }
+    public static func slowedCold(_ d: String) -> String { "Charging slowed \u{00B7} battery cold (\(d)\u{00B0})" }
+    public static func slowedColdShort(_ d: String) -> String { "Slowed \u{00B7} battery cold \(d)\u{00B0}" }
+    public static func slowedColdCompact(_ d: String) -> String { "Battery cold \u{00B7} \(d)\u{00B0}" }
+    /// dashboard_charging_power, its compact rung.
+    public static let chargingPower = "Charging power", chargingPowerCompact = "Power"
+    /// fmt_quantity with units_watt.
+    public static func watts(_ number: String) -> String { "\(number) W" }
+    /// fmt_percent.
+    public static func percent(_ number: String) -> String { "\(number)%" }
+    /// dashboard_charge_time_to, _compact.
+    public static func timeTo(_ target: String) -> String { "Time to \(target)" }
+    public static func timeToCompact(_ target: String) -> String { "To \(target)" }
+    /// dashboard_charge_time_uncapped and its ladder.
+    public static let timeUncapped = "Time to 100% if uncapped", timeUncappedShort = "To 100% if uncapped", timeUncappedCompact = "100% if uncapped"
+    /// dashboard_charge_time_full and its ladder.
+    public static let timeFull = "Time to full (est.)", timeFullShort = "Time to full (est.)", timeFullCompact = "To full (est.)"
+    /// dashboard_low_current, dashboard_at_target.
+    public static let lowCurrent = "Low current", atTarget = "At target"
+    /// dashboard_duration_hours, _narrow, dashboard_duration_minutes.
+    public static func durationHours(_ h: String, _ m: String) -> String { "\u{2248} \(h)h \(m)m" }
+    public static func durationHoursNarrow(_ h: String, _ m: String) -> String { "\u{2248}\(h)h \(m)m" }
+    public static func durationMinutes(_ m: String) -> String { "\u{2248} \(m)m" }
+    /// dashboard_hero_time, _tag, _status, _tag_status: what VoiceOver reads for a time.
+    public static func heroTime(_ name: String, _ value: String, tag: String?, status: String?) -> String {
+        var text = "\(name), \(value)"
+        if let tag { text += ", \(tag)" }
+        if let status, !status.isEmpty { text += ". \(status)" }
+        return text
+    }
+    /// dashboard_charge_time_other, dashboard_charge_time_switch.
+    public static func timeOther(_ name: String) -> String { "Other time: \(name)" }
+    public static let timeSwitch = "Switch time"
+    /// dashboard_hero_charge, _limit, _not_reported, _not_reported_limit (the plurals' "other" forms).
+    public static func heroCharge(_ level: String?, limit: String?) -> String {
+        switch (level, limit) {
+        case let (l?, m?): return "Charge \(l) percent, charge limit \(m) percent"
+        case let (l?, nil): return "Charge \(l) percent"
+        case let (nil, m?): return "Charge not reported, charge limit \(m) percent"
+        default: return "Charge not reported"
+        }
+    }
 }

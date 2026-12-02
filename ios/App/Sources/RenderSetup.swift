@@ -3,6 +3,8 @@
 // a render runs on in-memory storage.
 //
 //   -voltRender scooters | forget | add | key | replace | dashboard | more | stale | more-stale      the screen to open
+//   -voltRender charging-early | charging-mid | charging-top    the dashboard while charging: 22% to 100%, 55% to an
+//                                                               80% limit, 96.5% to 100% in the tapering finish
 //   -dashboardLook volt | ios                                 the dashboard's look (also the DEBUG switch's setting)
 
 #if DEBUG
@@ -54,6 +56,12 @@ struct RenderSetup {
             router.path = [.add, .addKey(s.id)]
         case "dashboard":
             model.startSimulation()
+            router.path = [.simulation]
+        case "charging-early", "charging-mid", "charging-top":
+            let charge = screen == "charging-early" ? SimulationScene.Charge(startPercent: 22.3, limit: 100)
+                : screen == "charging-mid" ? SimulationScene.Charge(startPercent: 55.4, limit: 80)
+                : SimulationScene.Charge(startPercent: 96.5, limit: 100)
+            model.startSimulation(charge: charge)
             router.path = [.simulation]
         case "more":
             model.startSimulation()

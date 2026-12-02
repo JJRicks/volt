@@ -54,6 +54,8 @@ public final class ChargeAlertPolicy {
         /// firedAt: the highest level alerted this session (100 after Stop watching); 0 for none.
         var startPct = 0, bestPct = 0, firedAt = 0
         var seenWall: Int64 = 0
+        /// The last wall-clock time a saved state may hold: 9999-12-31T23:59:59.999Z.
+        static let MAX_SEEN_WALL_MS: Int64 = 253_402_300_799_999
         public init() {}
         public func encode() -> String {
             "session=\(bit(session));start=\(startPct);best=\(bestPct);fired=\(firedAt);seen=\(seenWall);low=\(bit(lowLatched))"
@@ -63,7 +65,14 @@ public final class ChargeAlertPolicy {
             let s = State()
             s.session = f["session"] == "1"; s.lowLatched = f["low"] == "1"
             s.startPct = clamp(number(f["start"], 0)); s.bestPct = clamp(number(f["best"], 0)); s.firedAt = clamp(number(f["fired"], 0))
-            if let seen = f["seen"].flatMap(javaParseLong) { s.seenWall = seen } else { s.session = false }
+            if let seen = f["seen"].flatMap(javaParseLong) {
+                if seen >= 0 && seen <= State.MAX_SEEN_WALL_MS { s.seenWall = seen } else {
+                    // A saved time outside the wall clock's range (before 1970, after 9999) is damaged: the saved
+                    // session is dropped as Java's step would end it (end(): no session, no levels), and the time
+                    // never reaches the step's clock arithmetic. iOS only: Java keeps the number, and its longs wrap.
+                    s.session = false; s.startPct = 0; s.bestPct = 0; s.firedAt = 0
+                }
+            } else { s.session = false }
             if s.session && s.startPct > s.bestPct { s.session = false }
             return s
         }
@@ -196,6 +205,10 @@ public final class ChargeAlertPolicy {
         guard let value else { return false }
         return value.isFinite && mono > 0 && now >= mono && now &- mono <= FRESH_MS
     }
+
+    /// Java's offered(DeviceDescriptor): a model Volt has evidence for whose charge limit isn't a known encoding (it has
+    /// no native limit, so the app offers alerts instead).
+    public static func offered(_ d: DeviceDescriptor?) -> Bool { SimulatorModels.chargeAlertsOffered(d) }
 
     /// The level the dashboard counts down to while charging (the charge alert's, until the battery reaches it).
     public static func countdownLevel(_ offered: Bool, _ settings: Settings?, _ percent: Double?) -> Int? {

@@ -74,6 +74,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     @Published private(set) var lastSeen: Date?
     @Published private(set) var ownerCheckVariant = ""
     @Published private(set) var serial: String?
+    /// The charging view while the scooter charges (Android's charging hero), nil otherwise: never shown unless the
+    /// estimate says charging, which needs a fresh charging_state of 1.
+    @Published private(set) var charging: ChargingDisplay?
+    /// The time tile's chosen reading (ChargeTimeReadings.LIMIT or FULL), kept per saved scooter.
+    @Published private(set) var chargeTimePreferred = ChargeTimeReadings.LIMIT
     var isSimulated: Bool { transport.isSimulated }
 
     /// Called once per session when it opens (serial read), to update the saved scooter.
@@ -101,6 +106,16 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private var driveModeProduct = 0
     private var powerSign = PowerSign()
     private var deadlineToken = 0
+    /// This scooter's charging estimate (Android's ScooterService composition): one per connection, its setup from the
+    /// saved scooter and the session's model. No learned curves or usable capacity yet: the iPhone keeps no charges.
+    private(set) var chargeEstimator: ChargeEstimator?
+    /// The model facts the charging view needs, from the open session's descriptor.
+    private var noChargeLimit = false, chargeAlertsOffered = false
+    /// Whether the estimator last saw the link up, so a drop is observed once (the observers' disconnected/linkLost).
+    private var chargeLinked = false
+    private let defaults: UserDefaults
+    /// Tests: each frame the estimator observes, in order.
+    var onChargeFrame: ((ChargeEstimator.Frame) -> Void)?
 
     /// - Parameters:
     ///   - saved: the saved scooter as it is now (nil for the simulation).
@@ -109,8 +124,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     ///   - allSaved: every saved scooter, so an ambiguous match (two saved scooters fit equally) gets no key.
     init(scooterID: UUID?, title: String, transport: ConnectionTransport, scheduler: SessionScheduler,
          saved: @escaping () -> SavedScooter?, allSaved: @escaping () -> [SavedScooter] = { [] },
-         keyFor: @escaping () -> OwnerIdentity?, addPick: UUID? = nil) {
+         keyFor: @escaping () -> OwnerIdentity?, addPick: UUID? = nil, defaults: UserDefaults = .standard) {
         self.scooterID = scooterID
+        self.defaults = defaults
         self.title = title
         self.transport = transport
         self.scheduler = scheduler
@@ -119,6 +135,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         self.keyFor = keyFor
         self.addPick = addPick
         transport.events = self
+        if let key = chargeTimeKey { chargeTimePreferred = ChargeTimeReadings.preferred(defaults.string(forKey: key)) }
     }
 
     func start() {
@@ -252,6 +269,53 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let next = DashboardReadings(telemetry: telemetry, nowMs: scheduler.nowMs, linkUp: phase == .ready,
                                      driveModeProduct: driveModeProduct, currentSigned: powerSign.signedNow)
         if next != readings { readings = next }
+        updateCharging(observe: false)
+    }
+
+    // MARK: charging
+
+    /// The profile the estimator keys its observers by: the saved scooter, or the simulation.
+    var chargeProfile: String { scooterID?.uuidString ?? "simulation" }
+    /// Where the time tile's choice is kept: saved scooters only (the simulation keeps it in memory).
+    private var chargeTimeKey: String? { scooterID.flatMap { ChargeTimeReadings.key($0.uuidString) } }
+
+    /// The time tile's other reading becomes the one shown, and is remembered for this scooter.
+    func switchChargeTime() {
+        guard let charging, charging.two else { return }
+        let shown = ChargeTimeReadings.shown(true, chargeTimePreferred)
+        chargeTimePreferred = ChargeTimeReadings.other(shown)
+        if let key = chargeTimeKey { defaults.set(ChargeTimeReadings.encode(chargeTimePreferred), forKey: key) }
+    }
+
+    /// The estimator's setup for this session: the saved scooter's profile, the transport's serial, the model's products.
+    private func chargeSetup(_ s: Session) -> ChargeEstimator.Setup {
+        let d = s.descriptor
+        // The simulation's charger is the one its scene plugged in (Android's simulation does the same); a real scooter's
+        // is Automatic: detection, then the learned match (none yet on iPhone).
+        return ChargeEstimator.Setup(profile: chargeProfile, serial: s.serial ?? "",
+                                     referenceProduct: ModelRegistry.chargeReferenceProduct(d), finishProduct: ModelRegistry.chargeFinishProduct(d),
+                                     chosenCharger: isSimulated ? SimulationScene.charger : nil)
+    }
+
+    /// One pass of Android's order: the frame through the charge observers (observe: a new reading arrived, or the link
+    /// dropped), then the estimate every screen shows, held at plug-in (ChargeEstimator.estimate).
+    private func updateCharging(observe: Bool) {
+        guard let telemetry, let estimator = chargeEstimator else {
+            if charging != nil { charging = nil }
+            return
+        }
+        let linkUp = phase == .ready
+        let now = scheduler.nowMs
+        let frame = ChargeFrames.frame(telemetry, nowMs: now, linkUp: linkUp)
+        // As updateChargerDetection: readings are observed only while the session is open; the drop itself once.
+        if (observe && linkUp) || (chargeLinked && !linkUp) { estimator.observe(frame); onChargeFrame?(frame) }
+        chargeLinked = linkUp
+        // As Android: the plug-in hold ("Estimating time left") never applies while simulating.
+        let estimate = estimator.estimate(frame)
+        let shown = isSimulated ? estimate.computed : estimate.shown
+        let next = ChargingDisplay.make(shown, level: frame.soc, noChargeLimit: noChargeLimit, alertsOffered: chargeAlertsOffered,
+                                        slowdown: estimator.slowdownState(now))
+        if next != charging { charging = next }
     }
 
     /// The new session's readings replace the last ones only once it has opened (serial and status read).
@@ -263,12 +327,26 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     private func publishReadings(_ s: Session) {
         adopt(s)
+        let setup = chargeSetup(s)
+        if let estimator = chargeEstimator {
+            // Same scooter: the profile stays; a new serial or model starts the observers afresh (ChargeEstimator.setup).
+            if estimator.setup.serial != setup.serial || estimator.setup.referenceProduct != setup.referenceProduct
+                || estimator.setup.finishProduct != setup.finishProduct { estimator.setup = setup }
+        } else {
+            chargeEstimator = ChargeEstimator(setup: setup)
+        }
+        noChargeLimit = ModelRegistry.noChargeLimit(s.descriptor)
+        chargeAlertsOffered = ChargeAlertPolicy.offered(s.descriptor)
         driveModeProduct = ModelNames.driveModeLabelProduct(s.identity)
         // PowerSign (Android's live displays): whether this scooter's current carries a direction.
         if let state = s.telemetry.metric("current_sign_state"), let n = state.numericValue, n.isFinite { powerSign.signState(n) }
         if let current = s.telemetry.number("current_a"), current.isFinite { powerSign.current(current) }
         lastSeen = Date()
-        refresh()
+        guard let telemetry else { return }
+        let next = DashboardReadings(telemetry: telemetry, nowMs: scheduler.nowMs, linkUp: phase == .ready,
+                                     driveModeProduct: driveModeProduct, currentSigned: powerSign.signedNow)
+        if next != readings { readings = next }
+        updateCharging(observe: true)
     }
 
     /// The owner check gets an answer within ownerCheckDeadlineMs, or this attempt fails and reconnects (a reply lost
