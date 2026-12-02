@@ -83,4 +83,8 @@
     <string name="charging_schedule_enable_not_confirmed" volt:src="634e2ebcee0b6520bffd2454e166fd1de348658d" volt:attempt="2">Inizio ricarica modificato, ma attivazione della programmazione non confermata</string>
     <string name="charging_schedule_connection_changed" volt:src="25fe61147b8404efb684ce3a9bfda49efc2c7207">La connessione è cambiata; controlla la programmazione del monopattino prima di riprovare</string>
     <string name="charging_schedule_stopped_before_finish" volt:src="7bc9b4b59362f543f1dda93235a136bf1848b91b">Volt si è interrotta prima del termine; controlla che la ricarica programmata sia disattivata</string>
+    <string name="charging_keep_on_row" volt:src="cf06927fcaab79d104a249b47de6d185815454c2">Mantieni acceso il monopattino durante la ricarica</string>
+    <string name="charging_keep_on_row_detail" volt:src="60430110660bf622667ba9cce0318ab71b228e45">La durata del blocco verrà impostata a 24 h mentre si ricarica bloccato, poi verrà ripristinata la tua</string>
+    <string name="charging_keep_on_line" volt:src="357e31a5e6fcbc47f917582e551b4ac1d985aee0">Durata del blocco %1$s durante la ricarica · poi di nuovo %2$s</string>
+    <string name="charging_keep_on_line_short" volt:src="6936c522a876c255a4ff54a1b012ccf140248fdc">Blocco %1$s · poi %2$s</string>
 </resources>

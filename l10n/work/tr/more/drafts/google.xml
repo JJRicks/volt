@@ -352,6 +352,7 @@
     <string name="more_update_failed" volt:src="841ba55d76f8a09530691c3c36367d258b287db7">Güncellemeler kontrol edilemedi</string>
     <string name="more_update_no_answer" volt:src="e9d440be6236bce382694acec8a4f32b5d799bb6">GitHub yanıt vermedi. Bağlantınızı kontrol edin ve yeniden deneyin.</string>
     <string name="more_update_unreadable" volt:src="f48e551519d69b7cea27ece3681cb6b9826b5674">GitHub’ın yanıtı Volt’un okuyabileceği bir biçimde değildi. Daha sonra yeniden deneyin veya tarayıcınızda sürümler sayfasına bakın.</string>
+    <string name="more_update_notes_cut" volt:src="9114a99405ef0d777da9eb4a37a660169fab1391">Buraya yalnızca ilk notlar sığdı.</string>
     <string name="more_update_open" volt:src="61d071defd0b87c7672db50a772370e52654fa3e">Sürüm sayfasını aç</string>
     <string name="more_update_no_browser" volt:src="17a3b79ad2d6b7db025f9d4f5ec6c216d9f41798">Sürüm sayfasını açabilecek bir tarayıcı bulunamadı</string>
     <string name="more_update_available_body_download" volt:src="fb89df6fe7ad6b42d1f42351d795fa59a824d9a3">Yüklü sürüm: %1$s. Yeni sürümü indirin ve bunun üzerine yükleyin; verileriniz korunur.</string>

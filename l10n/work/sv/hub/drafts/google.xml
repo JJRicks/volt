@@ -165,4 +165,9 @@
     <string name="hub_settings_section_about" volt:src="6e44444ab3475c72debc9c18d401486ec9525c77">Om</string>
     <string name="hub_done_by_enable" volt:src="5788727f67a69c019150c29e83b6ed19afc723e4">Aktivera</string>
     <string name="hub_done_by_finish" volt:src="10ddb96ce8684534811909cebbb00490ce6a86ad">Klar senast kl.</string>
+    <string name="hub_estimate_tip_keep_on" volt:src="5ace7cd4c285186e0c35bc0fa997da665724a245">Håll elsparkcykeln påslagen</string>
+    <string name="hub_estimate_tip_keep_on_short" volt:src="524fccd423a0852c52d71aa3ae7ee2c02fceb981">Håll den påslagen</string>
+    <string name="hub_keep_on_tip_title" volt:src="ad7a124a26bb63844319c5afbf5db40222f6760c">Vill du hålla elsparkcykeln påslagen?</string>
+    <string name="hub_keep_on_tip_text" volt:src="b851a567de60911fd0863ef76c45d23cb3f5a949">En låst elsparkcykel stängs av när dess låstid löper ut, här efter %1$s, innan den här laddningen är klar. Volt kan ställa in 24 h medan den laddar och ställa tillbaka till %1$s efteråt.</string>
+    <string name="hub_keep_on_tip_turn_on" volt:src="59c2a42a235a5f6abafad61c972935fdefba9143">Slå på</string>
 </resources>

@@ -81,4 +81,8 @@
     <string name="charging_schedule_enable_not_confirmed" volt:src="634e2ebcee0b6520bffd2454e166fd1de348658d">De laadstart is veranderd, maar het is niet bevestigd dat het laadschema aanstaat.</string>
     <string name="charging_schedule_connection_changed" volt:src="25fe61147b8404efb684ce3a9bfda49efc2c7207">De verbinding is veranderd; controleer het laadschema van de step voordat je het opnieuw probeert.</string>
     <string name="charging_schedule_stopped_before_finish" volt:src="7bc9b4b59362f543f1dda93235a136bf1848b91b">Volt is gestopt voordat het klaar was; controleer of gepland laden uitstaat.</string>
+    <string name="charging_keep_on_row" volt:src="cf06927fcaab79d104a249b47de6d185815454c2">Step aan laten tijdens opladen</string>
+    <string name="charging_keep_on_row_detail" volt:src="60430110660bf622667ba9cce0318ab71b228e45">Dit stelt de vergrendelduur in op 24 u terwijl de step vergrendeld wordt opgeladen en zet daarna je instelling terug.</string>
+    <string name="charging_keep_on_line" volt:src="357e31a5e6fcbc47f917582e551b4ac1d985aee0">Vergrendelduur %1$s bij opladen · daarna weer %2$s</string>
+    <string name="charging_keep_on_line_short" volt:src="6936c522a876c255a4ff54a1b012ccf140248fdc">Vergrendelduur %1$s · dan %2$s</string>
 </resources>

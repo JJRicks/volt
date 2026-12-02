@@ -165,4 +165,9 @@
     <string name="hub_settings_section_about" volt:src="6e44444ab3475c72debc9c18d401486ec9525c77">Info</string>
     <string name="hub_done_by_enable" volt:src="5788727f67a69c019150c29e83b6ed19afc723e4">Einschalten</string>
     <string name="hub_done_by_finish" volt:src="10ddb96ce8684534811909cebbb00490ce6a86ad">Fertig geladen bis</string>
+    <string name="hub_estimate_tip_keep_on" volt:src="5ace7cd4c285186e0c35bc0fa997da665724a245">Scooter eingeschaltet lassen</string>
+    <string name="hub_estimate_tip_keep_on_short" volt:src="524fccd423a0852c52d71aa3ae7ee2c02fceb981">Eingeschaltet lassen</string>
+    <string name="hub_keep_on_tip_title" volt:src="ad7a124a26bb63844319c5afbf5db40222f6760c">Scooter eingeschaltet lassen?</string>
+    <string name="hub_keep_on_tip_text" volt:src="b851a567de60911fd0863ef76c45d23cb3f5a949">Ein gesperrter Scooter schaltet sich aus, wenn seine Sperrdauer abläuft, hier nach %1$s und bevor dieser Ladevorgang beendet ist. Volt kann die Sperrdauer während des Ladens auf 24 h einstellen und danach wieder auf %1$s zurückstellen.</string>
+    <string name="hub_keep_on_tip_turn_on" volt:src="59c2a42a235a5f6abafad61c972935fdefba9143">Einschalten</string>
 </resources>

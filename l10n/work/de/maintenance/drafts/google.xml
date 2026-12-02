@@ -29,6 +29,16 @@
     <string name="maintenance_manual_add" volt:src="95d6e5a052d3fe877eab432a0687687067e5a545">Hinzufügen</string>
     <string name="maintenance_manual_added" volt:src="8cd3db4cf159ed1f6fbf53d2face254189c232ef">Hinzugefügt</string>
     <string name="maintenance_manual_unknown" volt:src="482974707753e3476207b7426e32b4f266abe3b3">Unbekanntes Modell. Volt kann Intervalle aus der Anleitung auflisten, sobald bekannt ist, welches Modell dies ist.</string>
+    <string name="maintenance_spec_pressure" volt:src="7dbfd20e12c40987e891c53473507eb7bd7d4d6c">%1$s–%2$s psi (≈ %3$s–%4$s bar)</string>
+    <string name="maintenance_spec_torque" volt:src="c88f67ba426da9bbaa021b7456e478ead4de9a8b">%1$s ± %2$s N·m</string>
+    <string name="maintenance_how_inflate" volt:src="a5761a5f80b8ab0083cb9dabc1954652d96add59">Pumpe den Reifen auf, bis der Druck in diesem Bereich liegt.</string>
+    <string name="maintenance_how_tread" volt:src="eda14b0220ab39752640de2b1ef3caeb5b61adad">Prüfe, ob der Reifen rissig, verformt oder abgenutzt ist.</string>
+    <string name="maintenance_how_stem_screw" volt:src="b7ebab7c89327480232a06939094b36db1db203c">Ziehe die Schraube fest, die die Lenkereinheit mit dem Vorbau verbindet.</string>
+    <string name="maintenance_how_brake_nut" volt:src="6f791ff924b600e51f846a2a007b3d63a007ef38">Wenn der Scooter ausgeschaltet ist und nicht lädt, drehe die Mutter an der Gewindestange gegen den Uhrzeigersinn, falls die Bremse zu fest ist, und im Uhrzeigersinn, falls sie zu locker ist.</string>
+    <string name="maintenance_how_brake_disc" volt:src="5d29a6f4c19eaf773f82252c75f3a213c6b15e07">Wenn der Scooter ausgeschaltet ist und nicht lädt, löse die Schraube, ziehe das Ende des Bremszugs straff, ziehe dann den Schwenkarm der Scheibenbremse nach außen, falls die Bremse zu fest ist, oder drücke ihn nach vorne, falls sie zu locker ist, und ziehe die Schraube wieder fest.</string>
+    <string name="maintenance_how_brake_both" volt:src="8fff80912c443c724dadd4ea770469dbd2d15e8a">Vergewissere dich zuerst, dass der Scooter ausgeschaltet ist und nicht lädt. Scheibenbremse: Löse die Schraube, ziehe das Ende des Bremszugs straff, ziehe dann den Schwenkarm nach außen, falls zu fest, oder drücke ihn nach vorne, falls zu locker, und ziehe die Schraube wieder fest. Mechanische Bremse: Drehe die Mutter an der Gewindestange gegen den Uhrzeigersinn, falls zu fest, und im Uhrzeigersinn, falls zu locker.</string>
+    <string name="maintenance_how_steering" volt:src="20b6cd95e83153461f51fba31628b477f8880270">Drehe den Lenker um 60° nach links und rechts: Der Lenkwinkel sollte korrekt sein und die Lenkung frei von Widerstand und Klemmen.</string>
+    <string name="maintenance_how_battery" volt:src="8bea987e01f424de37114861881ddfc9dbad09e3">Lade den Scooter vollständig auf, bevor du ihn längere Zeit ungenutzt lässt, und schalte ihn alle 60 Tage ein, um ihn zu laden.</string>
     <string name="maintenance_history" volt:src="2deed1ef9f0ed4e22b4caa9f0fa01a841518d557">Verlauf</string>
     <plurals name="maintenance_history_done" volt:src="a11b919e8001bc0f8d2c1bd600cc5b407c213078">
         <item quantity="one">%1$d Prüfung erledigt</item>

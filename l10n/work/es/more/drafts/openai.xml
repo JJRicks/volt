@@ -355,6 +355,7 @@
     <string name="more_update_failed" volt:src="841ba55d76f8a09530691c3c36367d258b287db7">No se pudieron buscar actualizaciones</string>
     <string name="more_update_no_answer" volt:src="e9d440be6236bce382694acec8a4f32b5d799bb6">GitHub no respondió. Comprueba tu conexión e inténtalo de nuevo.</string>
     <string name="more_update_unreadable" volt:src="f48e551519d69b7cea27ece3681cb6b9826b5674">Volt no pudo leer la respuesta de GitHub. Inténtalo de nuevo más tarde o consulta la página de versiones en tu navegador.</string>
+    <string name="more_update_notes_cut" volt:src="9114a99405ef0d777da9eb4a37a660169fab1391">Aquí solo caben las primeras notas.</string>
     <string name="more_update_open" volt:src="61d071defd0b87c7672db50a772370e52654fa3e">Abrir página de versiones</string>
     <string name="more_update_no_browser" volt:src="17a3b79ad2d6b7db025f9d4f5ec6c216d9f41798">Ningún navegador pudo abrir la página de versiones</string>
     <string name="more_update_available_body_download" volt:src="fb89df6fe7ad6b42d1f42351d795fa59a824d9a3">Tienes la versión %1$s. Descarga la nueva versión e instálala sobre esta; tus datos se conservarán.</string>
