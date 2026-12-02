@@ -3,6 +3,8 @@
 // a render runs on in-memory storage.
 //
 //   -voltRender scooters | forget | add | key | replace | dashboard | more | stale | more-stale      the screen to open
+//   -voltRender controls | controls@<page> | lock-locked | lock-unlocked | lock-pending | lock-refused | lock-notconfirmed |
+//               lock-disconnected                             the Controls page (scrolled to a page's section), the lock bar
 //   -voltRender charging-early | charging-mid | charging-top    the dashboard while charging: 22% to 100%, 55% to an
 //                                                               80% limit, 96.5% to 100% in the tapering finish
 //   -dashboardLook volt | ios                                 the dashboard's look (also the DEBUG switch's setting)
@@ -54,7 +56,7 @@ struct RenderSetup {
             try? model.keys.save(RenderSetup.demoKey, for: saved.id)
             try? model.keys.savePending(RenderSetup.waitingKey, for: saved.id)
             router.path = [.add, .addKey(s.id)]
-        case "dashboard":
+        case "dashboard", "lock-locked":
             model.startSimulation()
             router.path = [.simulation]
         case "charging-early", "charging-mid", "charging-top":
@@ -66,11 +68,31 @@ struct RenderSetup {
         case "more":
             model.startSimulation()
             router.path = [.simulation, .moreReadings]
-        case "stale", "more-stale":
+        case "stale", "more-stale", "lock-disconnected":
             // The simulation's link ends after a few seconds: last-known values, "Disconnected · last seen".
             let c = model.startSimulation()
-            router.path = screen == "stale" ? [.simulation] : [.simulation, .moreReadings]
+            router.path = screen == "more-stale" ? [.simulation, .moreReadings] : [.simulation]
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { c.close() }
+        case let s where s == "controls" || s.hasPrefix("controls@"):
+            model.startSimulation()
+            router.path = [.simulation, .controls]
+        case "lock-unlocked", "lock-pending", "lock-refused", "lock-notconfirmed":
+            // The lock bar's states, through the real gated path on the simulated scooter.
+            let c = model.startSimulation()
+            router.path = [.simulation]
+            func at(_ seconds: Double, _ work: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work) }
+            switch screen {
+            case "lock-unlocked": at(2) { c.lock(false) }
+            case "lock-pending":
+                // The scooter never answers the write: the bar waits (and would end "not confirmed" after 6.5 s).
+                at(2) { c.simulationScene?.scooter.acknowledgesChanges = false; c.lock(false) }
+            case "lock-refused":
+                at(1.5) { c.lock(false) }
+                at(3) { c.simulationScene?.speedRaw = 120 }
+                at(4.5) { c.lock(true) }
+            default:
+                at(1.5) { c.simulationScene?.scooter.acknowledgesChanges = false; c.lock(false) }
+            }
         case "forget":
             #if DEBUG
             router.renderForget = model.store.scooters.first?.id

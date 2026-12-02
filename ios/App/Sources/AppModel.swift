@@ -73,13 +73,16 @@ final class AppModel: ObservableObject {
                 throw AddError.pendingKeyNotSaved
             }
             let typed = OwnerKeyText.normalize(keyText)
-            if typed != nil, keys.pendingKeyText(for: existing.id) == typed {
+            if !keys.hasKey(for: existing.id) {
+                // No saved key (none yet, or a Forget interrupted with only a pending key left): the typed key becomes
+                // the saved one, and a pending key goes (shown and confirmed above when it differs).
+                try keys.save(keyText, for: existing.id)
+                keys.discardPending(for: existing.id)
+            } else if typed != nil, keys.pendingKeyText(for: existing.id) == typed {
                 // The same new key again: it keeps waiting for the owner check.
             } else if keys.hasKey(for: existing.id) {
                 if keys.keyText(for: existing.id) == typed { keys.discardPending(for: existing.id) }
                 else { try keys.savePending(keyText, for: existing.id) }
-            } else {
-                try keys.save(keyText, for: existing.id)
             }
             store.record(existing.id, peripheralID: sighting.id, address: sighting.address, advertisedPid: sighting.advertisedPid)
             if !trimmedName.isEmpty, var s = store.scooter(existing.id) { s.name = trimmedName; store.put(s) }

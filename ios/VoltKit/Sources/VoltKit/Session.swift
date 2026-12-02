@@ -442,9 +442,19 @@ public final class Session {
         case .refused(let reason, let words): return .refused(reason, words)
         case .invalid(let words): return .invalid(words)
         case .admitted(let frame):
-            if let current, current.current == value { return .alreadySet }
+            if let current, lastReported(feature, current) == value { return .alreadySet }
             return begin(frame)
         }
+    }
+
+    /// The control's value by its newest report: for the lock, the newer of the status read (0x70) and the scooter's
+    /// push (0x90), as Telemetry and the lock bar keep it, so a change is never called already set from an older one.
+    func lastReported(_ feature: String, _ decision: CapabilityResolver.Decision) -> Int? {
+        if feature == "lock", let metric = telemetry.metric("lock_status"), metric.updatedMs >= 0,
+           statusFrame == nil || metric.updatedMs >= statusMs, let value = metric.numericValue, value == 0 || value == 1 {
+            return Int(value)
+        }
+        return decision.current
     }
 
     /// Sets the charging start time (local seconds from the time zone offset).

@@ -1,7 +1,7 @@
 # Volt for iPhone
 
 **Status: phase 1 ("Connect") under way.** The scooter core in Swift, a first iPhone app shell (`App/`: saved
-scooters, Add a scooter, a read-only dashboard, Simulation), a Mac tool for hardware checks, and the tests that keep
+scooters, Add a scooter, a dashboard with the lock bar, a Controls page, Simulation), a Mac tool for hardware checks, and the tests that keep
 the Swift and the Android Java giving the same answers. Nothing here is in any store. The first
 public version waits for feature parity with the Android app.
 
@@ -111,10 +111,17 @@ xcodebuild -project Volt.xcodeproj -scheme Volt -destination 'platform=iOS Simul
   `App/Config/Local.xcconfig` (not committed), the xcodebuild command line or the environment sets it.
 - **Screens:** My scooters (model, name, connection state); Add a scooter (a foreground scan, then the owner key,
   typed and masked with a reveal toggle; the QR route's place is marked); the dashboard (connection and owner-check
-  state, battery, voltage, current, power, speed, the scooter's range estimate, lock state read-only, odometer,
+  state, battery, voltage, current, power, speed, the scooter's range estimate, the lock bar, odometer,
   charging (while charging, Android's charging view: the pill, the percent, the bar with the limit's marker, Charging
-  power and the time to full or to the limit, two readings switched by a tap), drive mode, and "More readings" by Telemetry's groups); Simulation ("Try it without a scooter").
-- **No write controls yet.** Lock and unlock arrive with the gated write path.
+  power and the time to full or to the limit, two readings switched by a tap), drive mode, "Controls" and "More
+  readings" by Telemetry's groups); Controls (the rows the resolver offers this model, in Android's page order:
+  `ControlsPages`); Simulation ("Try it without a scooter").
+- **Writes only through the gate.** The lock bar (a slide, as Android's Home lock) and the Controls page change the
+  scooter only through `ScooterConnection.lock` / `change`, i.e. `Session.lock` / `Session.change` (CapabilityResolver,
+  MutationGate, readback). `ControlPanel` (VoltKit) builds what they show: each row offers exactly the values its
+  decision allows, so no value outside the official range is ever presented; never the PIN, proximity unlock,
+  releasing the scooter, firmware, charge-start times or Scheduled charging (until Android's ChargeScheduleController
+  flow is ported). A change with no readback in time reconnects, as on Android.
 - **Whose key goes where:** before connecting, a scooter is a saved one by its CoreBluetooth identifier or by the
   address in its advertisement, and only when no other saved scooter fits as well; after the owner check its serial
   must match. A key is never offered to anything else, except the one scooter picked in Add. Keys live only in the
@@ -123,7 +130,7 @@ xcodebuild -project Volt.xcodeproj -scheme Volt -destination 'platform=iOS Simul
   reply can bring the next request while iOS holds the app's timers; a dropped link is reopened with a pending
   connect, which never times out. Proved only on hardware (phase 1's exit test).
 - **DEBUG builds only:** a one-time key import for a developer's real-iPhone test (`Documents/dev-import/key.txt`
-  and `mac.txt`, deleted after reading), a dashboard look switch (A, Volt; B, native iOS, for comparison), and
+  and `mac.txt`, deleted once imported; a refused import's files move to `dev-import/refused/<time>-<n>-key.txt`, never over an earlier one and never deleted, and a marker stops the same file being retried), a dashboard look switch (A, Volt; B, native iOS, for comparison), and
   `-voltRender <screen>` launch arguments that open a screen with made-up data for simulator renders. None of it is in
   a Release build.
 
@@ -139,6 +146,7 @@ to `Parity/*.json`. Numbers are stored as the hex of their IEEE 754 bits, so the
 | `readings-v1.json` | The readings catalogue, the readings that change after every reply in 13 scenarios (477 replies, 360 of them seeded random), driving-mode names, number formatting |
 | `controls-v1.json` | From `tests/ParityExportControls.java`: the catalogue and its builders, `validPayload` over every short payload, 1124 descriptors (every official-app and named model ID by region, firmware and identity) with their facts and rules, decisions and admissions with boundary values and frame bytes, the write gate by origin, `ScooterPowerState`, `KeepOnCharging`, the line-up and the simulator's models |
 | `models-v1.json` | The advertised model ID, and the model layer for serial and model ID combinations |
+| `controls-ui-v1.json` | `ControlsPages` (every page's rows, cards, links and Lab entries, `pageOf`) and the rows each of 53 models offers by MainActivity's rules (`tests/ParityExportControlsUi.java`) |
 | `app-v1.json` | Model names and drive-mode name tables for serial and model ID combinations, typed owner keys, the simulator's serial region (`tests/ParityExportApp.java`) |
 | `rides-v1.json` | `tests/ParityExportRides.java`: PowerSign sequences; the live range over LiveRangeScenarios' rides and hand-made edges (compared within 1e-9 relative: it uses `exp`); the learned range over LearnedRangeEstimateTest's fixtures; 59 rides' summaries, evidence and shown text from their journal rows; 60 short rides through the keep rule; six rides' chart series (preview and full); the automatic ends; the riding totals across midnight, week, month and DST edges; the ladder and the averages |
 | `charging-v1.json` | From `tests/ParityExportCharging.java`: the charging layers' functions over grids (with `StockPackParity`'s cases), learned curves (synthetic evidence, and the committed owner charges through the production store) with their queries, 43 charges (33,483 readings) run frame by frame through the observers and the estimate (the committed owner charges, `StockVoltageReplayTrace`'s, synthetic ones), charge alert and measuring-window runs, and `FinishingCurve.from` over 87 finish recordings (valid, each rule broken, seeded damage). Its numbers are Java's `Double.toString`, which round-trips exactly. |

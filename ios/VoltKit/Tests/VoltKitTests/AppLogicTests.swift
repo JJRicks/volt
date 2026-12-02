@@ -215,6 +215,12 @@ final class DevKeyImportTests: XCTestCase {
         try text.write(to: documents.appendingPathComponent("dev-import/" + name), atomically: true, encoding: .utf8)
     }
 
+    /// Files kept under dev-import/refused/ whose name ends with this (each refusal gets its own prefix).
+    private func refused(_ suffix: String) -> [String] {
+        let folder = documents.appendingPathComponent("dev-import/refused")
+        return ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasSuffix(suffix) }.sorted()
+    }
+
     private func exists(_ name: String) -> Bool {
         FileManager.default.fileExists(atPath: documents.appendingPathComponent("dev-import/" + name).path)
     }
@@ -274,16 +280,70 @@ final class DevKeyImportTests: XCTestCase {
         }
         XCTAssertEqual(keys.pendingKeyText(for: existing.id), "ABCDEF012345")
         XCTAssertEqual(keys.keyText(for: existing.id), "860012345678")
-        XCTAssertFalse(exists("key.txt"), "deleted even when refused")
-        // The working key itself: nothing changes.
-        try FileManager.default.createDirectory(at: documents.appendingPathComponent("dev-import"), withIntermediateDirectories: true)
+        XCTAssertFalse(exists("key.txt"), "never retried automatically")
+        XCTAssertEqual(refused("-key.txt").count, 1, "a refused import's files are kept aside")
+        // The working key itself while a different key waits: refused too (the waiting key is never dropped unseen).
+        try write("key.txt", "860012345678")
+        try write("mac.txt", "11:22:33:44:55:66")
+        guard case .refused = DevKeyImport.run(documents: documents, scooters: scooters, keys: keys, log: { _ in }) else {
+            return XCTFail("the saved key's import ignored the waiting key")
+        }
+        XCTAssertEqual(keys.pendingKeyText(for: existing.id), "ABCDEF012345")
+        XCTAssertEqual(refused("-key.txt").count, 2, "never over the earlier one")
+        XCTAssertFalse(exists("key.txt"))
+        // With nothing waiting, the working key itself: nothing changes.
+        keys.discardPending(for: existing.id)
         try write("key.txt", "860012345678")
         try write("mac.txt", "11:22:33:44:55:66")
         XCTAssertEqual(DevKeyImport.run(documents: documents, scooters: scooters, keys: keys) { _ in }, .imported(existing.id))
         XCTAssertEqual(keys.keyText(for: existing.id), "860012345678")
+        XCTAssertFalse(exists("key.txt"))
     }
 
-    func testRefusesBadFilesButStillDeletesThem() throws {
+    func testAPendingOnlyScooterTakesTheSameKeyAsItsSavedKey() throws {
+        // An interrupted Forget of an older build could leave only a pending key.
+        let scooters = SavedScooterStore(storage: InMemoryScooterListStorage())
+        let keys = OwnerKeyStore(backend: InMemorySecretBackend())
+        let existing = SavedScooter(name: "Mine", hardwareAddress: "66:55:44:33:22:11")
+        scooters.put(existing)
+        try keys.savePending("ABCDEF012345", for: existing.id)
+        try write("key.txt", "111111111111")
+        try write("mac.txt", "11:22:33:44:55:66")
+        guard case .refused = DevKeyImport.run(documents: documents, scooters: scooters, keys: keys, log: { _ in }) else {
+            return XCTFail("a pending-only key was bypassed")
+        }
+        XCTAssertNil(keys.keyText(for: existing.id))
+        try write("key.txt", "ABCDEF012345")
+        try write("mac.txt", "11:22:33:44:55:66")
+        XCTAssertEqual(DevKeyImport.run(documents: documents, scooters: scooters, keys: keys) { _ in }, .imported(existing.id))
+        XCTAssertEqual(keys.keyText(for: existing.id), "ABCDEF012345")
+        XCTAssertFalse(keys.hasPending(for: existing.id))
+    }
+
+    func testForgetDeletesThePendingSlotFirst() throws {
+        final class FailingSecondDelete: SecretBackend {
+            var items: [String: Data] = [:]
+            var deletes = 0
+            func read(account: String) throws -> Data? { items[account] }
+            func write(_ data: Data, account: String) throws { items[account] = data }
+            func delete(account: String) throws {
+                deletes += 1
+                if deletes == 2 { throw SecretStoreError.keychain(-1) }
+                items[account] = nil
+            }
+        }
+        let backend = FailingSecondDelete()
+        let keys = OwnerKeyStore(backend: backend)
+        let id = UUID()
+        try keys.save("860012345678", for: id)
+        try keys.savePending("ABCDEF012345", for: id)
+        XCTAssertThrowsError(try keys.remove(for: id))
+        // Interrupted after the first delete: the saved key is left, never a pending key on its own.
+        XCTAssertFalse(keys.hasPending(for: id))
+        XCTAssertEqual(keys.keyText(for: id), "860012345678")
+    }
+
+    func testRefusesBadFilesAndMovesThemAside() throws {
         for (key, mac) in [("86001234567", "11:22:33:44:55:66"), ("86:00:12:34:56:78", "11:22:33:44:55:66"),
                            ("860012345678", "not an address"), ("860012345678", "")] {
             try write("key.txt", key)
@@ -294,11 +354,60 @@ final class DevKeyImportTests: XCTestCase {
                                            keys: OwnerKeyStore(backend: backend)) { logs.append($0) }
             guard case .refused = outcome else { return XCTFail("\(key) \(mac): \(outcome)") }
             XCTAssertTrue(backend.accounts.isEmpty)
-            XCTAssertFalse(exists("key.txt"))
-            XCTAssertFalse(exists("mac.txt"))
+            XCTAssertFalse(exists("key.txt"), "never retried automatically")
+            XCTAssertEqual(refused("-key.txt").count, 1, "kept aside")
+            XCTAssertEqual(refused("-mac.txt").count, mac.isEmpty ? 0 : 1)
+            try? FileManager.default.removeItem(at: documents.appendingPathComponent("dev-import/refused"))
+            try? FileManager.default.removeItem(at: documents.appendingPathComponent("dev-import/" + DevKeyImport.refusedMarkerName))
             XCTAssertFalse(logs.joined().contains("8600"), "no key in the log")
             try FileManager.default.createDirectory(at: documents.appendingPathComponent("dev-import"), withIntermediateDirectories: true)
         }
+    }
+
+    func testTwoRefusalsInARowKeepBothKeys() throws {
+        let backend = InMemorySecretBackend()
+        for key in ["86001234567", "ABCDEF01234"] { // both one character short
+            try write("key.txt", key)
+            try write("mac.txt", "11:22:33:44:55:66")
+            guard case .refused = DevKeyImport.run(documents: documents, scooters: SavedScooterStore(storage: InMemoryScooterListStorage()),
+                                                   keys: OwnerKeyStore(backend: backend), log: { _ in }) else { return XCTFail(key) }
+        }
+        let kept = refused("-key.txt")
+        XCTAssertEqual(kept.count, 2)
+        let texts = Set(kept.compactMap { try? String(contentsOf: documents.appendingPathComponent("dev-import/refused/" + $0), encoding: .utf8) })
+        XCTAssertEqual(texts, ["86001234567", "ABCDEF01234"], "both keys survive")
+        XCTAssertTrue(backend.accounts.isEmpty)
+    }
+
+    func testARefusedFileThatCantMoveStaysAndIsntRetried() throws {
+        final class NoMoves: FileManager {
+            override func moveItem(at srcURL: URL, to dstURL: URL) throws { throw CocoaError(.fileWriteNoPermission) }
+        }
+        let scooters = SavedScooterStore(storage: InMemoryScooterListStorage())
+        let keys = OwnerKeyStore(backend: InMemorySecretBackend())
+        let existing = SavedScooter(name: "Mine", hardwareAddress: "66:55:44:33:22:11")
+        scooters.put(existing)
+        try keys.save("860012345678", for: existing.id)
+        try keys.savePending("ABCDEF012345", for: existing.id)
+        try write("key.txt", "111111111111")
+        try write("mac.txt", "11:22:33:44:55:66")
+        let files = NoMoves()
+        guard case .refused = DevKeyImport.run(documents: documents, scooters: scooters, keys: keys, fileManager: files, log: { _ in }) else {
+            return XCTFail("imported over a waiting key")
+        }
+        XCTAssertTrue(exists("key.txt"), "never deleted when it can't be moved")
+        // The reason goes away, but the same file isn't tried again by itself: the marker, not its presence, says so.
+        keys.discardPending(for: existing.id)
+        guard case .refused = DevKeyImport.run(documents: documents, scooters: scooters, keys: keys, fileManager: files, log: { _ in }) else {
+            return XCTFail("a refused file was retried")
+        }
+        XCTAssertNil(keys.pendingKeyText(for: existing.id))
+        XCTAssertEqual(keys.keyText(for: existing.id), "860012345678")
+        XCTAssertTrue(exists("key.txt"))
+        // A new key.txt is tried.
+        try FileManager.default.removeItem(at: documents.appendingPathComponent("dev-import/key.txt"))
+        try write("key.txt", "860012345678")
+        XCTAssertEqual(DevKeyImport.run(documents: documents, scooters: scooters, keys: keys, fileManager: files) { _ in }, .imported(existing.id))
     }
 
     func testNothingWithoutAKeyFile() throws {

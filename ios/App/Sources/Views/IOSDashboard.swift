@@ -77,11 +77,14 @@ struct IOSDashboard: View {
             }
 
             Section {
+                NavigationLink(value: Route.controls) {
+                    Label(L.controlsTitle, systemImage: "cellularbars")
+                }
                 NavigationLink(value: Route.moreReadings) {
                     Label(L.moreReadings, systemImage: "list.bullet.rectangle")
                 }
             } footer: {
-                Text(L.readOnlyNote)
+                Text(state.ownerCheck)
             }
         }
         .listStyle(.insetGrouped)

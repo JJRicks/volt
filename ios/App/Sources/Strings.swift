@@ -26,7 +26,7 @@ enum L {
     static let savedKeyConfirm = "I've saved this key somewhere safe"
     static let savedKeysConfirm = "I've saved these keys somewhere safe"
     static let savedKeyLabel = "Saved key"
-    static let pendingKeyLabel = "New key, not yet accepted by the scooter"
+    static let pendingKeyLabel = "New key, not confirmed yet"
     static let cancel = "Cancel"
     static let replacePendingTitle = "Replace the waiting key?"
     static let replacePendingMessage = "A new key for this scooter is still waiting for its owner check. Adding another key replaces it."
@@ -150,7 +150,9 @@ enum L {
     /// at all (the dash), adds nothing.
     static func staleAccessibility(live: Bool, hasValue: Bool) -> String { live || !hasValue ? "" : lastKnown }
     static let directionUnknown = "direction unknown"
-    static let readOnlyNote = "Lock and unlock arrive in a later version. Volt only reads from the scooter for now."
+    /// The dashboard's way to the Controls page (Android's dock "Controls") and the page's title (hub_subject_controls).
+    static let controlsTitle = "Controls"
+    static let continueWord = "Continue"
     static let look = "Look"
     static let lookVolt = "Volt"
     static let lookIOS = "iOS"

@@ -1,5 +1,5 @@
-// The connected scooter's dashboard: connection and owner-check state, live readings and "More readings". Read-only:
-// lock and unlock come with the gated write path in a later PR, so the lock state is shown, never offered.
+// The connected scooter's dashboard: connection and owner-check state, live readings, the lock bar (lock and unlock
+// through the gated write path: ScooterConnection.lock), "Controls" and "More readings"
 // Two looks behind a DEBUG-only switch until the owner picks one: (A) "Volt", close to the Android app, and (B) "iOS".
 
 import SwiftUI
@@ -73,6 +73,10 @@ struct DashboardState {
     let isSimulated: Bool
     let lastSeen: Date?
     let r: DashboardReadings
+    /// The lock bar and the Controls page (ControlPanel).
+    let controls: ControlPanel.Snapshot
+    /// Not connecting or connected: the lock bar offers Connect.
+    let canConnect: Bool
     /// The charging view while the scooter charges (Android's charging hero), else nil.
     let charging: ChargingDisplay?
     /// The charging time tile's chosen reading (ChargeTimeReadings.LIMIT or FULL).
@@ -94,6 +98,11 @@ struct DashboardState {
         ownerCheck = L.ownerCheck(c.ownerCheckVariant)
         isSimulated = c.isSimulated
         r = c.readings
+        controls = c.controls
+        switch c.phase {
+        case .idle, .closed, .stopped: canConnect = true
+        default: canConnect = false
+        }
         charging = c.charging
         chargeTimePreferred = c.chargeTimePreferred
     }
@@ -138,7 +147,7 @@ struct DashboardContent: View {
         Group {
         switch look {
         case .volt: VoltDashboard(state: state, retry: retry, exitSimulation: { model.disconnect(); router.path = [] },
-                                  switchChargeTime: { connection.switchChargeTime() })
+                                  lock: { connection.lock($0) }, switchChargeTime: { connection.switchChargeTime() })
         case .ios: IOSDashboard(state: state, retry: retry)
         }
         }

@@ -99,6 +99,62 @@ public enum ControlsText {
         "Security": "Security", "Ride": "Ride", "Lights & sound": "Lights & sound", "Preferences": "Preferences", "Battery": "Battery",
     ]
 
+    // The iPhone's lock bar and Controls page (ControlPanel). Android's words where Android shows the same thing.
+    /// main_lock_title
+    public static let lockTitle = "Lock"
+    /// main_lock_locked, main_lock_unlocked, main_lock_state_unknown, main_lock_updating
+    public static let lockLocked = "Locked"
+    public static let lockUnlocked = "Unlocked"
+    public static let lockStateUnknown = "Lock state unknown"
+    public static let lockUpdating = "Updating…"
+    /// main_lock_action_lock, main_lock_action_unlock: what a tap does.
+    public static let lockActionLock = "Lock"
+    public static let lockActionUnlock = "Unlock"
+    /// main_lock_last_known_word_locked / _unlocked
+    public static let lockLastKnownLocked = "Last known: locked"
+    public static let lockLastKnownUnlocked = "Last known: unlocked"
+    /// VoiceOver's lock bar: its label is the state (main_lock_switch_*'s first part); the hint names the action
+    /// (lockActionLock / lockActionUnlock), which a double-tap or the custom action does.
+    public static let lockSwitchLocked = "Electronic lock, locked"
+    public static let lockSwitchUnlocked = "Electronic lock, unlocked"
+    public static let lockSwitchUnavailable = "Electronic lock state unavailable"
+    /// ble_lock_connection_lost: the change ended before it was sent.
+    public static let lockConnectionLost = "Connection lost before the lock changed"
+    /// ble_lock_not_confirmed: sent, then no readback in time or the link dropped. Never says it didn't change.
+    public static let lockNotConfirmed = "The scooter didn't confirm the lock change"
+
+    /// ble_result_*: a control's latest result.
+    public static let resultConfirmed = "Confirmed"
+    public static let resultNotConfirmed = "Change not confirmed"
+    public static func resultRejected(_ code: Int) -> String { "Rejected (\(code))" }
+    public static let resultCancelled = "Cancelled before sending"
+    public static let resultAcceptedUnreadable = "Accepted; state not exposed by firmware"
+    /// main_chip_rejected, main_chip_not_confirmed: a failed change's note (Android's failureWords).
+    public static let chipRejected = "Rejected"
+    public static let chipNotConfirmed = "Not confirmed"
+    /// VoiceOver's value while a change waits, after the last confirmed state.
+    public static let updatingAccessibility = "Updating"
+    /// main_speed_confirming_visible
+    public static let confirming = "Confirming…"
+    /// main_row_unconfirmed: an owner saw this model keep its old value after a change.
+    public static let rowUnconfirmed = "Unconfirmed here"
+    /// hub_experimental_badge
+    public static let experimentalBadge = "Experimental"
+    /// The iPhone has no Experimental controls yet (Android tries them as journalled guided tests).
+    public static let experimentalNotOnPhone = "Tried from Experimental controls, which aren't on iPhone yet."
+    /// The page for a model Volt can't map: readings and lock only.
+    public static let noControlsForModel = "Volt doesn't know this model's controls yet. Readings and the lock work."
+    public static let controlsNotConnected = "Connect to change these controls."
+    /// main_join_note
+    public static func joinNote(_ a: String, _ b: String) -> String { "\(a) · \(b)" }
+
+    /// hub_subject_* and hub_page_*: the Controls page's sections, by ControlsPages page id.
+    public static let pageTitles: [String: String] = [
+        "controls": "Controls", "controls.assists": "Assists", "controls.limits": "Speed limits", "battery": "Battery & charging",
+        "battery.modes": "Battery modes", "lights": "Lights & sound", "lights.line": "Line lights", "lights.star": "Star lights",
+        "security": "Security",
+    ]
+
     // controls_series_*
     static let seriesAbout: [String: String] = [
         "UT": "High performance", "NT": "All-terrain", "XT": "Off-road", "N": "SUV-style and older", "ST": "Premium commuting",

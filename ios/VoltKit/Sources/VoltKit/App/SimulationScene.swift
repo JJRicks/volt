@@ -27,7 +27,17 @@ public final class SimulationScene {
     public private(set) var battery: Double
     public let charge: Charge
     private let odometerTenths = 7071
-    public var locked = true
+    /// The lock as the simulated scooter holds it (its status reply), so a confirmed lock or unlock stays.
+    public var locked: Bool {
+        get { (scooter.replies[.vehicle].map { $0.count > 3 ? $0[3] : 1 } ?? 1) != 0 }
+        set {
+            guard var status = scooter.replies[.vehicle], status.count > 3 else { return }
+            status[3] = newValue ? 1 : 0
+            scooter.replies[.vehicle] = status
+        }
+    }
+    /// Riding speed in the ride report (0: parked), for tests of the gate's motion rule.
+    public var speedRaw = 0
     /// The charger the scene has plugged in: the standard one. As Android's simulation, the app takes it as the charger
     /// in effect (ScooterService.detectedCharger while simulating) instead of waiting for detection, which only
     /// recognises a standard charger below 86%.
@@ -41,12 +51,29 @@ public final class SimulationScene {
         scooter = SimulatedScooter(owner: SimulationScene.ownerKey, style: .aes, serial: SimulationScene.serial, scheduler: scheduler)
         // One notification per frame: pushes and poll replies sent at the same moment must not interleave their chunks.
         scooter.chunkSize = 255
+        // A UT5 MAX's usual settings (US): top speed 50 km/h, energy recovery Low, traction control on, kick-start 3 km/h,
+        // dual motor, tail light on. The rest stay 0 (off), as SimulatedScooter's status has them.
+        if var status = scooter.replies[.vehicle] {
+            if status.count > 32 { status[32] = UInt8(max(0, min(100, charge.limit))) }
+            for (key, value) in [("maximum_speed", 50), ("energy_recovery", 30), ("traction_control", 1), ("start_speed", 3),
+                                 ("dual_drive", 1), ("headlight", 1)] {
+                guard let f = ScooterCommands.feature(key), f.payloadOffset + 1 < status.count else { continue }
+                let at = f.payloadOffset + 1
+                status[at] = UInt8((Int(status[at]) & ~f.readbackMask) | ((value << f.readbackShift) & f.readbackMask))
+            }
+            scooter.replies[.vehicle] = status
+        }
         refreshReplies()
     }
 
     public var batteryPercent: Int { Int(battery.rounded(.down)) }
+    /// The charge limit the simulated scooter holds now (status byte 31): the scene's, until Controls writes another.
+    public var limit: Int {
+        guard let status = scooter.replies[.vehicle], status.count > 32 else { return charge.limit }
+        return Int(status[32])
+    }
     /// Charging until the battery reaches the limit.
-    public var charging: Bool { battery < Double(charge.limit) }
+    public var charging: Bool { battery < Double(limit) }
     /// The standard charger's shape, after Volt's UT5 MAX reference (Ut5MaxStockChargeReference): about 110 W to 99%,
     /// then the 99% stage, which tapers from 110 W to 37 W over FINISH_SECONDS before the gauge shows 100%.
     static let FINISH_SECONDS = 26.0 * 60
@@ -64,7 +91,7 @@ public final class SimulationScene {
         tick += 1
         if charging {
             let step = battery < 99 ? chargeAmps / (Self.ratedAh * 3600) * 100 : 1 / Self.FINISH_SECONDS
-            battery = min(Double(charge.limit), battery < 99 ? min(99, battery + step) : battery + step)
+            battery = min(Double(limit), battery < 99 ? min(99, battery + step) : battery + step)
         }
         refreshReplies()
         scooter.push(0x90, homeReport())
@@ -90,6 +117,8 @@ public final class SimulationScene {
     func rideReport() -> [UInt8] {
         var d = [UInt8](repeating: 0, count: 19)
         d[1] = UInt8(batteryPercent)
+        d[2] = speedRaw > 0 ? 1 : 0 // driving status
+        d[3] = UInt8(speedRaw & 255); d[4] = UInt8((speedRaw >> 8) & 255)
         d[5] = UInt8(rangeKm)
         d[6] = 0x4c; d[7] = 0x00 // trip 7.6 km
         d[8] = 23 // trip minutes
@@ -104,10 +133,9 @@ public final class SimulationScene {
 
     private func refreshReplies() {
         var replies = SimulatedScooter.standardReplies(serial: SimulationScene.serial)
-        var status = replies[.vehicle]!
-        status[3] = locked ? 1 : 0
-        status[32] = UInt8(max(0, min(100, charge.limit)))
-        replies[.vehicle] = status
+        // The settings the scooter holds (writes the session sent and the simulator applied) stay: it starts locked,
+        // with the scene's charge limit, and a charge limit written from Controls moves where charging stops.
+        if let kept = scooter.replies[.vehicle] { replies[.vehicle] = kept }
         var battery = [UInt8](repeating: 0, count: 37)
         battery[2] = UInt8(batteryPercent)
         put32(&battery, 3, UInt32(millivolts))
