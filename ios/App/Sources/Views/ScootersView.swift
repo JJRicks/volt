@@ -1,6 +1,7 @@
-// My scooters, as Android's (MoreScreen's scooter list): "Add a scooter" first, then a card per saved scooter with
-// its name, the "Current" pill and connection state, the model, and a Connect or Disconnect button; then the
-// simulation. Tapping a card opens its dashboard.
+// My scooters (Settings › My scooters, HubPages.SETTINGS_SCOOTERS), as Android's (MoreScreen's scooter list): "Add a
+// scooter" first, then a card per saved scooter with its name, the "Current" pill (the active scooter) and connection
+// state, the model, and a Connect or Disconnect button; then Connection & recording's "Connect automatically".
+// Tapping a card or its Connect makes that scooter the active one, connects, and goes back to Home, as Android does.
 
 import SwiftUI
 import UniformTypeIdentifiers
@@ -10,6 +11,14 @@ struct ScootersView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var router: Router
     @State private var forgetting: ScooterRow?
+
+    /// Android's Connect on a scooter row: that scooter becomes the active one (a simulation ends), connects, and Home
+    /// shows it.
+    private func useAndGoHome(_ id: UUID) {
+        if model.connection?.isSimulated == true { model.disconnect() }
+        model.connect(id)
+        router.path = []
+    }
 
     var body: some View {
         VoltPage(title: L.scooters) {
@@ -38,44 +47,26 @@ struct ScootersView: View {
             }
             ForEach(rows) { row in
                 ScooterCard(row: row,
-                            isCurrent: model.connection?.scooterID == row.id,
-                            open: {
-                                model.connect(row.id)
-                                router.path.append(.dashboard(row.id))
-                            },
+                            isCurrent: model.activeScooter?.id == row.id,
+                            linked: model.connection.map { $0.scooterID == row.id && !AppModel.disconnected($0.phase) } ?? false,
+                            open: { useAndGoHome(row.id) },
                             toggle: {
-                                if model.connection?.scooterID == row.id && model.connection?.phase != .closed {
+                                if model.connection?.scooterID == row.id,
+                                   let phase = model.connection?.phase, !AppModel.disconnected(phase) {
                                     model.disconnect()
                                 } else {
-                                    model.connect(row.id)
+                                    useAndGoHome(row.id)
                                 }
                             },
                             forget: { forgetting = row })
             }
 
-            Button {
-                model.startSimulation()
-                router.path.append(.simulation)
-            } label: {
-                VoltCard(padding: 14, outlined: true) {
-                    HStack(spacing: 14) {
-                        VoltIconSquare(symbol: "play.fill")
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L.trySimulation)
-                                .font(Saira.font(.bold, 20, relativeTo: .title3))
-                                .foregroundStyle(VoltPalette.text)
-                            Text(L.trySimulationHint)
-                                .font(Saira.font(.regular, 15, relativeTo: .subheadline))
-                                .foregroundStyle(VoltPalette.muted)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                }
+            // Connection & recording (moved here from App preferences on Android): the iPhone has its first row,
+            // Connect automatically. Refresh rate and Background connection aren't ported yet (nav-STATE.md).
+            SettingsLabel(text: L.connectionSection)
+            SettingsGroup {
+                SettingsToggleRow(title: L.autoConnect, isOn: Binding(get: { model.autoConnect }, set: { model.autoConnect = $0 }))
             }
-            .buttonStyle(.plain)
-            .padding(.top, 8)
-
-            UnitsRow()
         }
         .navigationTitle("")
         #if DEBUG
@@ -95,6 +86,8 @@ struct ScootersView: View {
 struct ScooterCard: View {
     let row: ScooterRow
     let isCurrent: Bool
+    /// Connecting or connected: the button is Disconnect.
+    var linked = false
     let open: () -> Void
     let toggle: () -> Void
     let forget: () -> Void
@@ -132,7 +125,7 @@ struct ScooterCard: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isButton)
 
-                Button(isCurrent && row.status != L.notConnected ? L.disconnect : L.connect, action: toggle)
+                Button(linked ? L.disconnect : L.connect, action: toggle)
                     .buttonStyle(VoltPrimaryButtonStyle())
             }
             .overlay(alignment: .topTrailing) {
