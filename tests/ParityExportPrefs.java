@@ -109,6 +109,7 @@ final class ParityExportPrefs {
         ABSENT.put(MapStore.LIMIT_KEY, MapStore.limitMb(null));
         ABSENT.put("charge_live_lock_detail", ChargeLiveState.Detail.of(null).id);
         ABSENT.put("charge_live_chip", ChargeLiveState.Chip.of(null).id);
+        ABSENT.put(ChargeEstimateTip.HIDDEN_PREFIX, ChargeEstimateTip.hidden(ChargeEstimateTip.Tip.values()[0], new HashMap<String, Object>()));
     }
 
     static String type(Class<?> type) {

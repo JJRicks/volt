@@ -92,6 +92,12 @@ public struct PrefRule: Equatable, Sendable {
     public let reads: [String]
     public let about: String
 
+    /// A string key's choices (its settings row's stored values, in Android's order), else [].
+    public var choices: [String] {
+        if case let .oneOf(values) = allowed { return values }
+        return []
+    }
+
     /// Rule.matches: the exact key, or a longer name starting with the prefix.
     public func matches(_ name: String) -> Bool {
         prefix ? name.hasPrefix(key) && name.count > key.count : name == key

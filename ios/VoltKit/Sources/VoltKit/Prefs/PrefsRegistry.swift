@@ -598,6 +598,11 @@ public enum PrefsRegistry {
         "path": "The owner key capture path picked in Android's setup",
     ]
 
+    /// Fallbacks checked by hand where Android's readers have no getX default to export: key, and the Java that reads it.
+    public static let handChecked: [String: String] = [
+        "home_style_chosen": "BackupArchive and HomeStylePrefs: Boolean.TRUE.equals(stored), so a missing key is false",
+    ]
+
     /// Keys Android no longer reads or writes, registered so older backups that hold them restore them.
     public static let retired = ["phone_placement", "developer_options", "scooter_menu_v1_", "scooter_menu_editing"]
 }

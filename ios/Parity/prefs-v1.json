@@ -66,7 +66,7 @@
     {"namespace":"app_settings","key":"ride_discard_pending","prefix":false,"type":"string","category":null,"reason":"Device, window or boot-session state","perProfile":false,"slot":false,"replaceOnly":false,"reads":["\"\""]},
     {"namespace":"app_settings","key":"ride_charge_wait","prefix":false,"type":"string","category":null,"reason":"Device, window or boot-session state","perProfile":false,"slot":false,"replaceOnly":false,"reads":["null"]},
     {"namespace":"app_settings","key":"charge_invite","prefix":false,"type":"string","category":"preferences","reason":null,"perProfile":false,"slot":false,"replaceOnly":false,"reads":[]},
-    {"namespace":"app_settings","key":"estimate_tip_hidden_","prefix":true,"type":"boolean","category":"preferences","reason":null,"perProfile":false,"slot":false,"replaceOnly":false,"reads":[]},
+    {"namespace":"app_settings","key":"estimate_tip_hidden_","prefix":true,"type":"boolean","category":"preferences","reason":null,"perProfile":false,"slot":false,"replaceOnly":false,"reads":[],"absent":"false"},
     {"namespace":"app_settings","key":"release_held","prefix":false,"type":"stringSet","category":null,"reason":"Device, window or boot-session state","perProfile":false,"slot":false,"replaceOnly":false,"reads":["null"]},
     {"namespace":"app_settings","key":"release_owed","prefix":false,"type":"stringSet","category":null,"reason":"Device, window or boot-session state","perProfile":false,"slot":false,"replaceOnly":false,"reads":["null"]},
     {"namespace":"app_settings","key":"ride_auto_export_route_csv","prefix":false,"type":"boolean","category":"preferences","reason":null,"perProfile":false,"slot":false,"replaceOnly":false,"reads":["false"]},
