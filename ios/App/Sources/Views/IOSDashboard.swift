@@ -33,7 +33,17 @@ struct IOSDashboard: View {
                         .tint(state.r.charging == true ? Color.green : Color.accentColor)
                         .accessibilityHidden(true)
                     if state.r.charging == true {
-                        Label(L.charging, systemImage: "bolt.fill").font(.subheadline.weight(.semibold)).foregroundStyle(.green)
+                        Label(state.charging?.pillRungs.first ?? L.charging, systemImage: "bolt.fill")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(.green)
+                    }
+                    // The charging estimate (the same ChargingDisplay as look A), each time as a plain line.
+                    if let charging = state.charging {
+                        if let watts = charging.watts {
+                            LabeledContent(ChargingText.chargingPower, value: watts)
+                        }
+                        ForEach(Array(charging.readings.enumerated()), id: \.offset) { _, reading in
+                            LabeledContent(reading.labels[0], value: reading.tag.map { reading.value + " · " + $0 } ?? reading.value)
+                        }
                     }
                 }
                 .padding(.vertical, 6)

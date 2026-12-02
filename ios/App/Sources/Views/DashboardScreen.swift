@@ -73,6 +73,10 @@ struct DashboardState {
     let isSimulated: Bool
     let lastSeen: Date?
     let r: DashboardReadings
+    /// The charging view while the scooter charges (Android's charging hero), else nil.
+    let charging: ChargingDisplay?
+    /// The charging time tile's chosen reading (ChargeTimeReadings.LIMIT or FULL).
+    let chargeTimePreferred: Int
 
     init(_ c: ScooterConnection) {
         title = c.title
@@ -90,6 +94,8 @@ struct DashboardState {
         ownerCheck = L.ownerCheck(c.ownerCheckVariant)
         isSimulated = c.isSimulated
         r = c.readings
+        charging = c.charging
+        chargeTimePreferred = c.chargeTimePreferred
     }
 
     var lockText: String {
@@ -131,7 +137,8 @@ struct DashboardContent: View {
         let state = DashboardState(connection)
         Group {
         switch look {
-        case .volt: VoltDashboard(state: state, retry: retry, exitSimulation: { model.disconnect(); router.path = [] })
+        case .volt: VoltDashboard(state: state, retry: retry, exitSimulation: { model.disconnect(); router.path = [] },
+                                  switchChargeTime: { connection.switchChargeTime() })
         case .ios: IOSDashboard(state: state, retry: retry)
         }
         }

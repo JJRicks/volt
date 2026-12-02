@@ -78,6 +78,9 @@ public final class ChargeEstimator {
         return usable
     }
 
+    /// Whether this charge is slowed now, and why (ChargeSlowdown, Android's chargeSlowdown()): the charging pill's state.
+    public func slowdownState(_ nowMs: Int64) -> ChargeSlowdown.State { slowdown.state(setup.profile, nowMs) }
+
     /// Every observer afresh: another scooter (Android's resetChargeEstimateContext).
     public func resetAll() {
         gate.reset(); detection.reset(); learned.reset(); progress.reset(); current.reset(); taper.reset(); slowdown.reset(); hold.reset()

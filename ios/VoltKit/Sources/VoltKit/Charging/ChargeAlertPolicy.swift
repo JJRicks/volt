@@ -206,6 +206,10 @@ public final class ChargeAlertPolicy {
         return value.isFinite && mono > 0 && now >= mono && now &- mono <= FRESH_MS
     }
 
+    /// Java's offered(DeviceDescriptor): a model Volt has evidence for whose charge limit isn't a known encoding (it has
+    /// no native limit, so the app offers alerts instead).
+    public static func offered(_ d: DeviceDescriptor?) -> Bool { SimulatorModels.chargeAlertsOffered(d) }
+
     /// The level the dashboard counts down to while charging (the charge alert's, until the battery reaches it).
     public static func countdownLevel(_ offered: Bool, _ settings: Settings?, _ percent: Double?) -> Int? {
         guard offered, let settings, settings.charge, settings.chargeAt < 100 else { return nil }
