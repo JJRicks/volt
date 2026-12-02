@@ -162,6 +162,8 @@ sources+=("$TEST_DIR/ParityExport.java" "$TEST_DIR/ParityExportCharging.java")
 while IFS=$'\t' read -r _ target || [[ -n "$target" ]]; do
     [[ -n "$target" ]] && sources+=("$TEST_DIR/${target%.*}.java")
 done < <(grep -v '^#' "$TEST_DIR/parity-exports.tsv")
+# The connection policy's cases (ParityExportConnection) need Android's WorkReasons.
+sources+=("$APP_DIR/src/com/jjricks/volt/WorkReasons.java")
 # Its range and rides cases (tests/ParityExportRides.java; LiveRangeScenarios, RideText and RangeFigure come from the lists above and below).
 sources+=("$TEST_DIR/ParityExportRides.java" "$APP_DIR/src/com/jjricks/volt/RangeSource.java" "$APP_DIR/src/com/jjricks/volt/RideChargeRule.java")
 # Model compatibility suites (separate block to limit merge conflicts with sibling branches).

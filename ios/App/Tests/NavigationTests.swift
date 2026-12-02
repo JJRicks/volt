@@ -91,11 +91,13 @@ final class NavigationTests: XCTestCase {
         XCTAssertNil(launched.autoConnectOnOpen())
         XCTAssertEqual(launched.connectLast(), .alreadyConnecting)
         XCTAssertEqual(transports[second.id]?.opens, 1)
-        // Home's lock card offers Cancel while connecting: it ends the attempt, and Home shows the scooter idle.
+        // Home's lock card offers Cancel while connecting: it ends the attempt, and Home keeps the scooter's connection,
+        // closed, with its last readings and Connect.
         XCTAssertTrue(DashboardState(launched.connection!).busy)
         launched.disconnect()
         launched.showIdle(second.id)
-        XCTAssertEqual(launched.connection?.phase, .idle)
+        XCTAssertEqual(launched.connection?.phase, .closed)
+        XCTAssertEqual(launched.connection?.scooterID, second.id)
         XCTAssertTrue(DashboardState(launched.connection!).canConnect)
     }
 
