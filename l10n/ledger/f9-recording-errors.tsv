@@ -1,0 +1,9 @@
+# Ledger for f9-recording-errors: one row per original Java expression whose literals left src/.
+# Format: tools/l10n/ledger_check.py and l10n/README.md.
+#
+# F9 (2.0.7, #652 r1 F03), the recording's own error texts in ScooterService, English in every language since 1.5.0:
+# the failed save (stopRide) and the paused save (storage full while recording). Both now read the catalog keys Clean
+# Home already shows for the same states; #675 first gave the failed save the key's exact English.
+location	pieces	key	kind	note
+src/com/jjricks/volt/ScooterService.java:2804	["Storage full: free space, then Retry save"]	hub_recording_save_failed	exact	
+src/com/jjricks/volt/ScooterService.java:3283	["Paused: storage full"]	hub_recording_paused_storage	exact	
