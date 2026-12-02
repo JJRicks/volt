@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>com.jjricks.volt.probe</string>
+	<key>CFBundleName</key>
+	<string>volt-probe</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Volt's iOS test tool connects to your scooter for a read-only session.</string>
+</dict>
+</plist>
