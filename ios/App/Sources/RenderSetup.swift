@@ -14,6 +14,8 @@
 //   -voltRender units                                         the Units settings page
 //   -voltRender home-empty | home-offline | home-connecting    Home with no saved scooter (Welcome), with a saved
 //                                                               scooter not connected (auto_connect off), and connecting
+//   -voltRender bluetooth-off | bluetooth-denied | bluetooth-unsupported   Home for a saved scooter while Bluetooth is
+//                                                               off, not allowed or missing (a stand-in transport says so)
 //   -voltRender settings | settings-sim | developer            Settings (simulating: its Developer options value), and
 //                                                               Developer options while simulating
 //   -units mi | km | dual, -temperature_unit c | f            the unit settings (UserDefaults' argument domain)
@@ -41,7 +43,8 @@ struct RenderSetup {
         let settings = UserDefaults(suiteName: "volt-render")!
         settings.removePersistentDomain(forName: "volt-render")
         let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings)
-        if ["scooters", "forget", "home-offline", "home-connecting", "settings", "settings-sim"].contains(screen) {
+        if ["scooters", "forget", "home-offline", "home-connecting", "settings", "settings-sim",
+            "bluetooth-off", "bluetooth-denied", "bluetooth-unsupported"].contains(screen) {
             model.store.put(SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01",
                                          advertisedPid: "25382", serial: "N2538000US0000001"))
             model.store.put(SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "23452"))
@@ -93,6 +96,10 @@ struct RenderSetup {
         case "developer":
             model.startSimulation()
             router.path = [.settings, .developer]
+        case "bluetooth-off", "bluetooth-denied", "bluetooth-unsupported":
+            let why: BluetoothAvailability = screen == "bluetooth-off" ? .off : screen == "bluetooth-denied" ? .unauthorized : .unsupported
+            model.makeTransport = { _, _ in UnavailableTransport(why) }
+            if let id = model.activeScooter?.id { model.connect(id) }
         case "home-connecting":
             // Bluetooth in the Simulator never finds the scooter: the connection stays in its first, busy phase.
             if let id = model.activeScooter?.id { model.connect(id) }
@@ -141,5 +148,18 @@ struct RenderSetup {
             break
         }
     }
+}
+/// Renders only: a transport whose Bluetooth is off, not allowed or missing (what CoreBluetooth reports).
+final class UnavailableTransport: ConnectionTransport {
+    weak var events: TransportEvents?
+    private let why: BluetoothAvailability
+    init(_ why: BluetoothAvailability) { self.why = why }
+    var link: ScooterLink { fatalError("never ready") }
+    var isSimulated: Bool { false }
+    var candidate: ScooterCandidate? { nil }
+    var advertisedPid: String? { nil }
+    func open() { DispatchQueue.main.async { [weak self] in guard let self else { return }; self.events?.transportUnavailable(self.why) } }
+    func attach(_ session: Session) {}
+    func shutdown() {}
 }
 #endif

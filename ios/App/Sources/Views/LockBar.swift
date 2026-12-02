@@ -13,6 +13,8 @@ struct LockBarView: View {
     let bar: ControlPanel.LockBar
     /// Connect, shown with an unknown or last-known state when the connection is idle or stopped; nil hides it.
     let connect: (() -> Void)?
+    /// The Connect button's words (Allow Bluetooth while the permission is missing, as Android's Allow Nearby devices).
+    var connectTitle: String = L.connect
     let toggle: (_ lock: Bool) -> Void
     /// Android's Cancel in the same place while connecting (MainActivity.updateConnectionAction: busy); nil hides it.
     var cancel: (() -> Void)? = nil
@@ -228,7 +230,7 @@ struct LockBarView: View {
             .accessibilityLabel(L.cancelConnection)
         } else if let connect {
             Button(action: connect) {
-                Text(L.connect)
+                Text(connectTitle)
                     .font(Saira.font(.semibold, 18, relativeTo: .body))
                     .padding(.horizontal, 18).padding(.vertical, 10)
                     .background(Capsule().fill(VoltPalette.accent))

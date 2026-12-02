@@ -9,11 +9,16 @@ import VoltKit
 private final class ConnectingTransport: ConnectionTransport {
     weak var events: TransportEvents?
     private(set) var opens = 0
+    /// When set, CoreBluetooth reports this instead of connecting (off, not allowed, unsupported).
+    var unavailable: BluetoothAvailability?
     var link: ScooterLink { fatalError("never ready") }
     var isSimulated: Bool { false }
     var candidate: ScooterCandidate? { nil }
     var advertisedPid: String? { nil }
-    func open() { opens += 1; events?.transportConnecting() }
+    func open() {
+        opens += 1
+        if let unavailable { events?.transportUnavailable(unavailable) } else { events?.transportConnecting() }
+    }
     func attach(_ session: Session) {}
     func shutdown() {}
 }
@@ -25,6 +30,8 @@ final class NavigationTests: XCTestCase {
     /// The saved list and Keychain, shared by every model a test makes (a relaunch reads the same ones).
     private var storage: InMemoryScooterListStorage!
     private var secrets: InMemorySecretBackend!
+    /// What every new transport reports (nil: it connects).
+    private var bluetooth: BluetoothAvailability?
 
     override func setUp() {
         suite = "volt-nav-tests-\(UUID().uuidString)"
@@ -32,6 +39,7 @@ final class NavigationTests: XCTestCase {
         transports = [:]
         storage = InMemoryScooterListStorage()
         secrets = InMemorySecretBackend()
+        bluetooth = nil
     }
 
     override func tearDown() { settings.removePersistentDomain(forName: suite) }
@@ -41,6 +49,7 @@ final class NavigationTests: XCTestCase {
                              makeScheduler: { ManualScheduler() })
         model.makeTransport = { [unowned self] id, _ in
             let t = ConnectingTransport()
+            t.unavailable = self.bluetooth
             self.transports[id] = t
             return t
         }
@@ -164,5 +173,59 @@ final class NavigationTests: XCTestCase {
         let added = try model.add(sighting, keyText: "860012345678", name: "")
         XCTAssertNotEqual(added.id, old.id)
         XCTAssertEqual(model.activeScooter?.id, added.id, "ScooterProfiles.create selects the new profile")
+    }
+
+    // MARK: Bluetooth off, not allowed, unsupported (round 1, F03)
+
+    private func homeState(_ why: BluetoothAvailability) -> (AppModel, SavedScooter, DashboardState) {
+        bluetooth = why
+        let model = makeModel()
+        let s = save(model, "02:00:00:00:00:01")
+        XCTAssertEqual(model.autoConnectOnOpen(), .connecting(s.id))
+        XCTAssertEqual(model.connection?.phase, .waitingForBluetooth(why))
+        return (model, s, DashboardState(model.connection!))
+    }
+
+    func testBluetoothOffSaysSoAndOffersConnect() {
+        let (model, s, state) = homeState(.off)
+        XCTAssertEqual(state.bluetooth, .off)
+        XCTAssertEqual(state.bluetoothReason, "Bluetooth off", "Android's ble_bluetooth_off")
+        XCTAssertEqual(state.status, "Bluetooth off")
+        XCTAssertTrue(state.canConnect, "Android: DISCONNECTED, the lock card offers Connect")
+        XCTAssertEqual(state.connectTitle, L.connect)
+        XCTAssertFalse(state.busy)
+        // Connect tries again from the start.
+        bluetooth = nil
+        model.connect(s.id, fresh: true)
+        XCTAssertEqual(model.connection?.phase, .connecting)
+        XCTAssertNil(DashboardState(model.connection!).bluetooth)
+    }
+
+    func testBluetoothNotAllowedSaysSoAndOffersTheSettingsApp() {
+        let (_, _, state) = homeState(.unauthorized)
+        XCTAssertEqual(state.bluetoothReason, "Bluetooth permission needed")
+        XCTAssertTrue(state.canConnect)
+        XCTAssertEqual(state.connectTitle, "Allow Bluetooth", "Android's Allow Nearby devices, here the Settings app")
+        XCTAssertFalse(state.busy)
+    }
+
+    func testBluetoothUnsupportedSaysSoAndOffersNothing() {
+        let (_, _, state) = homeState(.unsupported)
+        XCTAssertEqual(state.bluetoothReason, "This phone does not support Bluetooth.")
+        XCTAssertFalse(state.canConnect)
+        XCTAssertFalse(state.busy, "no Cancel either")
+    }
+
+    func testTurningConnectAutomaticallyOnConnectsAtOnce() {
+        let model = makeModel()
+        let s = save(model, "02:00:00:00:00:01")
+        model.autoConnect = false
+        XCTAssertNil(model.connection)
+        model.autoConnect = true
+        XCTAssertEqual(model.connection?.scooterID, s.id, "ScooterService: applyWorkPolicy(true) on the change")
+        XCTAssertEqual(model.connection?.phase, .connecting)
+        // Turning it off leaves a connection alone, as Android's does.
+        model.autoConnect = false
+        XCTAssertEqual(model.connection?.phase, .connecting)
     }
 }

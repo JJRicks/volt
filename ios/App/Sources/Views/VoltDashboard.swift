@@ -27,12 +27,12 @@ struct VoltDashboard: View {
             VStack(alignment: .leading, spacing: 12) {
                 if state.isSimulated { SimulationBanner(exit: exitSimulation) }
                 header
-                if state.busy || state.stoppedReason != nil { statusTile }
+                if state.busy || state.stoppedReason != nil || state.bluetooth != nil { statusTile }
                 if let charging = state.charging {
                     ChargingHero(display: charging, preferred: state.chargeTimePreferred, switchTime: switchChargeTime)
                 }
                 batteryTile
-                LockBarView(bar: state.controls.lock, connect: state.canConnect ? retry : nil, toggle: lock,
+                LockBarView(bar: state.controls.lock, connect: state.canConnect ? retry : nil, connectTitle: state.connectTitle, toggle: lock,
                             cancel: state.busy && !state.isSimulated ? cancel : nil)
                     .id(VoltDashboard.lockBarID)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: columns),
@@ -127,9 +127,9 @@ struct VoltDashboard: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
                     if state.busy { ProgressView() }
-                    Text(state.stoppedReason ?? state.status)
+                    Text(state.stoppedReason ?? state.bluetoothReason ?? state.status)
                         .font(Saira.font(.semibold, 18, relativeTo: .headline))
-                        .foregroundStyle(state.stoppedReason == nil ? VoltPalette.text : VoltPalette.accentText)
+                        .foregroundStyle(state.stoppedReason == nil && state.bluetooth == nil ? VoltPalette.text : VoltPalette.accentText)
                 }
                 if state.stoppedReason != nil {
                     Button(action: retry) {

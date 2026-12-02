@@ -31,6 +31,17 @@ struct DashboardScreen: View {
         }
         .toolbar {
             #if DEBUG
+            // The iOS look has no Home header: the same two routes, the scooter switcher and Settings.
+            if look == .ios {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { router.path = [.settings, .scooters] } label: { Image(systemName: "scooter") }
+                        .accessibilityLabel(L.switchScooterDescription(connection?.title ?? L.scooters))
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { router.path = [.settings] } label: { Image(systemName: "gearshape") }
+                        .accessibilityLabel(L.settings)
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Picker(L.look, selection: $lookRaw) {
@@ -79,8 +90,22 @@ struct DashboardState {
     let r: DashboardReadings
     /// The lock bar and the Controls page (ControlPanel).
     let controls: ControlPanel.Snapshot
-    /// Not connecting or connected: the lock bar offers Connect.
+    /// Not connecting or connected: the lock bar offers Connect (or, with Bluetooth not allowed, Allow Bluetooth).
     let canConnect: Bool
+    /// Why Bluetooth keeps the scooter from connecting (off, not allowed, unsupported), as Android's BLUETOOTH_OFF and
+    /// NEARBY_NEEDED notices: nil otherwise. Home shows it and its action.
+    let bluetooth: BluetoothAvailability?
+    /// The lock card's action while Bluetooth isn't allowed: Allow Bluetooth (the Settings app), else Connect.
+    var connectTitle: String { bluetooth == .unauthorized ? L.allowBluetooth : L.connect }
+    /// Home's words for `bluetooth`.
+    var bluetoothReason: String? {
+        switch bluetooth {
+        case .off: return L.homeBluetoothOff
+        case .unauthorized: return L.homeBluetoothNeeded
+        case .unsupported: return L.homeNoBluetooth
+        default: return nil
+        }
+    }
     /// The charging view while the scooter charges (Android's charging hero), else nil.
     let charging: ChargingDisplay?
     /// The charging time tile's chosen reading (ChargeTimeReadings.LIMIT or FULL).
@@ -92,6 +117,9 @@ struct DashboardState {
         live = c.phase == .ready
         switch c.phase {
         case .ready: status = c.isSimulated ? L.simulated : L.connected
+        case .waitingForBluetooth(.off): status = L.homeBluetoothOff
+        case .waitingForBluetooth(.unauthorized): status = L.homeBluetoothNeeded
+        case .waitingForBluetooth(.unsupported): status = L.homeNoBluetooth
         default: status = ScooterRow.status(c.phase)
         }
         switch c.phase {
@@ -99,6 +127,10 @@ struct DashboardState {
         default: busy = false
         }
         if case .stopped(let why) = c.phase { stoppedReason = why } else { stoppedReason = nil }
+        switch c.phase {
+        case .waitingForBluetooth(let why) where why == .off || why == .unauthorized || why == .unsupported: bluetooth = why
+        default: bluetooth = nil
+        }
         lastSeen = c.lastSeen
         ownerCheck = L.ownerCheck(c.ownerCheckVariant)
         isSimulated = c.isSimulated
@@ -106,6 +138,9 @@ struct DashboardState {
         controls = c.controls
         switch c.phase {
         case .idle, .closed, .stopped: canConnect = true
+        // Android: a Bluetooth-off failure leaves the link DISCONNECTED, and the lock card offers Connect (Allow Nearby
+        // devices without the permission). Unsupported offers nothing: no Bluetooth to connect with.
+        case .waitingForBluetooth(.off), .waitingForBluetooth(.unauthorized): canConnect = true
         default: canConnect = false
         }
         charging = c.charging
@@ -153,7 +188,7 @@ struct DashboardContent: View {
         let state = DashboardState(connection, units: units, temperature: temperature)
         Group {
         switch look {
-        case .volt: VoltDashboard(state: state, retry: retry, exitSimulation: { model.exitSimulation(); router.path = [] },
+        case .volt: VoltDashboard(state: state, retry: state.bluetooth == .unauthorized ? openSettings : retry, exitSimulation: { model.exitSimulation(); router.path = [] },
                                   lock: { connection.lock($0) }, switchChargeTime: { connection.switchChargeTime() },
                                   cancel: { model.disconnect() },
                                   openScooters: { router.path = [.settings, .scooters] },
@@ -167,7 +202,14 @@ struct DashboardContent: View {
     }
 
     private func retry() {
-        if let id = connection.scooterID { model.connect(id) } else { connection.start() }
+        guard let id = connection.scooterID else { connection.start(); return }
+        // Connect while Bluetooth was off: a fresh attempt (the waiting one has nothing new to try).
+        if case .waitingForBluetooth = connection.phase { model.connect(id, fresh: true) } else { model.connect(id) }
+    }
+
+    /// Allow Bluetooth: iOS asks only once, so the route is the Settings app's page for Volt.
+    private func openSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
     }
 }
 

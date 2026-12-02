@@ -236,7 +236,13 @@ final class AppModel: ObservableObject {
 
     var autoConnect: Bool {
         get { settings.object(forKey: AppModel.autoConnectKey) as? Bool ?? AppModel.autoConnectDefault }
-        set { settings.set(newValue, forKey: AppModel.autoConnectKey); objectWillChange.send() }
+        set {
+            settings.set(newValue, forKey: AppModel.autoConnectKey)
+            objectWillChange.send()
+            // Android's preference listener applies it at once (ScooterService: applyWorkPolicy(true)): turning it on
+            // connects to the active scooter without leaving the page.
+            if newValue { autoConnectOnOpen() }
+        }
     }
 
     /// What BleController.connectLast did.

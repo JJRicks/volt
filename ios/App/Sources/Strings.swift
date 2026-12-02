@@ -184,6 +184,12 @@ enum L {
     /// onboarding_welcome_title, onboarding_welcome_get_started: Android's first-run Welcome.
     static let welcomeTitle = "Your scooter, no cloud"
     static let getStarted = "Get started"
+    /// Home while Bluetooth keeps it from connecting, in Android's words (ble_bluetooth_off, ble_nearby_needed with
+    /// iOS's name for the permission, main_action_allow_nearby likewise, main_scan_no_bluetooth).
+    static let homeBluetoothOff = "Bluetooth off"
+    static let homeBluetoothNeeded = "Bluetooth permission needed"
+    static let allowBluetooth = "Allow Bluetooth"
+    static let homeNoBluetooth = "This phone does not support Bluetooth."
 
     /// Telemetry's group names are English data; these are the words shown for them.
     static func group(_ name: String) -> String {
