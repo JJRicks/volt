@@ -41,6 +41,7 @@ public final class ChargeEstimator {
         /// The charger setting: nil is Automatic (detection, then the learned match).
         public var chosenCharger: ChargeSessionStore.Charger?
         public var stockCurve, fastCurve: ChargeSessionStore.Curve?
+        /// This scooter's learned usable capacity; one tagged with another profile is ignored (usableCapacity).
         public var usable: UsableCapacity.Learned?
 
         public init(profile: String, serial: String, referenceProduct: Int, finishProduct: Int, chosenCharger: ChargeSessionStore.Charger? = nil,
@@ -68,6 +69,13 @@ public final class ChargeEstimator {
     public func charger(_ nowMs: Int64) -> ChargeSessionStore.Charger? {
         if let chosen = setup.chosenCharger { return chosen }
         return detection.selected(setup.profile, nowMs) ?? learned.selected(setup.profile, nowMs)
+    }
+
+    /// This scooter's learned usable capacity, or nil: one learned from another scooter's recordings is never used
+    /// (Android looks it up by the active profile).
+    public var usableCapacity: UsableCapacity.Learned? {
+        guard let usable = setup.usable, usable.profile == setup.profile else { return nil }
+        return usable
     }
 
     /// Every observer afresh: another scooter (Android's resetChargeEstimateContext).
@@ -130,7 +138,7 @@ public final class ChargeEstimator {
                                                 setup.profile + ":" + setup.serial, rawAmps.observedMs, now, progress.progress(setup.profile, now),
                                                 taper.tracking(setup.profile) ? taper : nil, slowdown.state(setup.profile, now))
         }
-        let usable = ChargingEstimate.withUsableCapacity(shown, baseline, soc, rated, setup.usable)
+        let usable = ChargingEstimate.withUsableCapacity(shown, baseline, soc, rated, usableCapacity)
         return ChargingEstimate.withFinishAllowance(usable, baseline, soc, rated, setup.finishProduct, charger, progress.progress(setup.profile, now))
     }
 
