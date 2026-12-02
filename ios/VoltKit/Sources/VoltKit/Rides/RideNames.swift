@@ -47,7 +47,9 @@ public enum RideNames {
         if hourCycle == "h12" && !pattern.contains("h") && !pattern.contains("K") { pattern = "h:mm a" }
         if hourCycle == "h23" && !pattern.contains("H") && !pattern.contains("k") { pattern = "HH:mm" }
         let formatter = DateFormatter()
-        formatter.locale = locale
+        // The printing locale carries the forced hour cycle too: with the phone's own locale, its 24-Hour Time setting
+        // would otherwise rewrite the pattern's hours.
+        formatter.locale = patternLocale
         formatter.timeZone = zone
         formatter.dateFormat = pattern
         return formatter.string(from: date)

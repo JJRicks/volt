@@ -188,15 +188,20 @@ public enum RideJournal {
         defer { try? handle.close() }
         var reader = RecordReader()
         var carry = Data()
-        while true {
-            let piece: Data
-            do { piece = try handle.read(upToCount: 1 << 20) ?? Data() } catch { throw Failure.unreadable(file.lastPathComponent) }
-            if piece.isEmpty { break }
-            carry.append(piece)
-            guard let last = carry.lastIndex(of: 0x0A) else { continue }
-            let whole = carry[carry.startIndex...last]
-            try reader.feed(decode(Data(whole)).utf16, body)
-            carry = Data(carry[carry.index(after: last)...])
+        var done = false
+        while !done {
+            // Each piece in its own autorelease pool: FileHandle's reads are autoreleased, and a whole journal's pieces
+            // would otherwise stay alive until the caller's pool drains.
+            try autoreleasepool {
+                let piece: Data
+                do { piece = try handle.read(upToCount: 1 << 20) ?? Data() } catch { throw Failure.unreadable(file.lastPathComponent) }
+                if piece.isEmpty { done = true; return }
+                carry.append(piece)
+                guard let last = carry.lastIndex(of: 0x0A) else { return }
+                let whole = carry[carry.startIndex...last]
+                try reader.feed(decode(Data(whole)).utf16, body)
+                carry = Data(carry[carry.index(after: last)...])
+            }
         }
         if !carry.isEmpty { try reader.feed(decode(carry).utf16, body) }
     }
@@ -372,6 +377,42 @@ public enum RideJournal {
             }
         }
         return out
+    }
+
+    /// RideStore.repairTail on a file, one record at a time: the same output as `repaired`, written through a buffer to
+    /// "<name>.repair" and moved over the journal. Memory stays at one record, the frame being read (at most 161 rows)
+    /// and the write buffer, whatever the journal's size.
+    static func repair(file: URL) throws {
+        let temporary = file.deletingLastPathComponent().appendingPathComponent(file.lastPathComponent + ".repair")
+        let manager = FileManager.default
+        try? manager.removeItem(at: temporary)
+        guard manager.createFile(atPath: temporary.path, contents: nil), let out = try? FileHandle(forWritingTo: temporary) else {
+            throw Failure.unreadable(temporary.lastPathComponent)
+        }
+        var buffer = Data()
+        func put(_ row: [String]) throws {
+            buffer.append(contentsOf: csvRow(row).utf8)
+            if buffer.count >= 1 << 16 { try autoreleasepool { try out.write(contentsOf: buffer) }; buffer.removeAll(keepingCapacity: true) }
+        }
+        do {
+            var pending: [[String]]?
+            try forEachRecord(in: file) { row in
+                if row.count != 15 { return }
+                switch row[1] {
+                case "BEGIN": pending = [row]
+                case "SENSOR": if pending != nil && pending!.count <= maxMetrics { pending!.append(row) }
+                case "COMMIT":
+                    if let frame = pending, frame[0][5] == row[5] { for r in frame { try put(r) }; try put(row) }
+                    pending = nil
+                default: pending = nil; try put(row)
+                }
+            }
+            if !buffer.isEmpty { try out.write(contentsOf: buffer) }
+            try out.synchronize()
+            try out.close()
+        } catch { try? out.close(); try? manager.removeItem(at: temporary); throw error }
+        do { _ = try manager.replaceItemAt(file, withItemAt: temporary) }
+        catch { try? manager.removeItem(at: temporary); throw Failure.unreadable(file.lastPathComponent) }
     }
 
     /// Whether a sample key is one the journal never keeps (RideStore.isSecret).

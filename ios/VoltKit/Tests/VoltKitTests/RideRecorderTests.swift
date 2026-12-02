@@ -1,6 +1,7 @@
 // RideRecorder: ScooterService's ride paths driven by a simulated Session's readings and a manual clock. The journal it
 // writes is RideLibrary's (held to Java's bytes in RideRecorderParityTests); these check which rows each path writes.
 import Foundation
+import Darwin
 import XCTest
 @testable import VoltKit
 
@@ -127,7 +128,7 @@ final class RideRecorderTests: XCTestCase {
         XCTAssertTrue(recorder.isRecording)
         // Posted once: a second qualifying reading before it runs posts nothing more.
         XCTAssertFalse(recorder.observeCharge(profile: "scooter-1", live: true, readingMono: 3_100, movingFast: false, nowMs: 3_100))
-        let outcome = try XCTUnwrap(recorder.runPostedChargeEnd(live: true, readingMono: 3_200, movingFast: false, nowMs: 3_200,
+        let outcome = try XCTUnwrap(recorder.runPostedChargeEnd(profile: "scooter-1", live: true, readingMono: 3_200, movingFast: false, nowMs: 3_200,
                                                                 wallMs: Self.wall0 + 2_200))
         XCTAssertEqual(outcome.rideId, id)
         XCTAssertEqual(outcome.reason, RideStore.stopCharging)
@@ -140,7 +141,7 @@ final class RideRecorderTests: XCTestCase {
         let (recorder, _) = try setUp(hold: false)
         let id = try recorder.start(scooterId: "scooter-1", label: "Hand", wallMs: Self.wall0, monoMs: 1_000, byHand: true, liveCharging: true)
         XCTAssertFalse(recorder.observeCharge(profile: "scooter-1", live: true, readingMono: 3_000, movingFast: false, nowMs: 3_000))
-        XCTAssertNil(try recorder.runPostedChargeEnd(live: true, readingMono: 3_000, movingFast: false, nowMs: 3_000, wallMs: Self.wall0 + 2_000))
+        XCTAssertNil(try recorder.runPostedChargeEnd(profile: "scooter-1", live: true, readingMono: 3_000, movingFast: false, nowMs: 3_000, wallMs: Self.wall0 + 2_000))
         XCTAssertTrue(recorder.isRecording)
         XCTAssertEqual(try rows(recorder, id).filter { $0[1] == "CHARGE" }.map { $0[14] }, ["YES"])
     }
@@ -241,6 +242,13 @@ final class RideRecorderTests: XCTestCase {
         let gb = RideNames.defaultName(wallMs: 1_764_669_600_000 + 4 * 3_600_000, zone: utc, locale: Locale(identifier: "en_GB"), use24Hour: false, mode: nil)
         XCTAssertTrue(gb.lowercased().contains("pm") && gb.contains("2:00"), gb)
         XCTAssertTrue(RideNames.defaultName(wallMs: 1_764_669_600_000 + 4 * 3_600_000, zone: utc, locale: us, use24Hour: true, mode: nil).hasSuffix("14:00"))
+        // #702 r2 F04: the phone's own 24-Hour Time switch shows up as the locale's hours keyword; Volt's choice wins.
+        let phone24 = RideNames.defaultName(wallMs: 1_764_669_600_000 + 4 * 3_600_000, zone: utc, locale: Locale(identifier: "en_US@hours=h23"),
+                                            use24Hour: false, mode: nil)
+        XCTAssertTrue(phone24.uppercased().contains("PM") && phone24.contains("2:00") && !phone24.contains("14:00"), phone24)
+        let phone12 = RideNames.defaultName(wallMs: 1_764_669_600_000 + 4 * 3_600_000, zone: utc, locale: Locale(identifier: "en_US@hours=h12"),
+                                            use24Hour: true, mode: nil)
+        XCTAssertTrue(phone12.hasSuffix("14:00") && !phone12.uppercased().contains("PM"), phone12)
         XCTAssertTrue(RideNames.is24Hour(timeFormat: "24h", phone24Hour: false))
         XCTAssertFalse(RideNames.is24Hour(timeFormat: "12h", phone24Hour: true))
         XCTAssertTrue(RideNames.is24Hour(timeFormat: "system", phone24Hour: true))
@@ -262,11 +270,11 @@ final class RideRecorderTests: XCTestCase {
             recorder.discardsShort = false
             let id = try recorder.start(scooterId: "scooter-1", label: "Blip", wallMs: Self.wall0, monoMs: 1_000, byHand: false, liveCharging: nil)
             XCTAssertTrue(recorder.observeCharge(profile: "scooter-1", live: true, readingMono: 3_000, movingFast: false, nowMs: 3_000))
-            XCTAssertNil(try recorder.runPostedChargeEnd(live: later, readingMono: 3_100, movingFast: false, nowMs: 3_100, wallMs: Self.wall0 + 2_100))
+            XCTAssertNil(try recorder.runPostedChargeEnd(profile: "scooter-1", live: later, readingMono: 3_100, movingFast: false, nowMs: 3_100, wallMs: Self.wall0 + 2_100))
             XCTAssertEqual(recorder.library.activeId, id, "\(String(describing: later))")
             XCTAssertNil(recorder.chargeEndPosted)
             // Nothing runs twice.
-            XCTAssertNil(try recorder.runPostedChargeEnd(live: true, readingMono: 3_200, movingFast: false, nowMs: 3_200, wallMs: Self.wall0 + 2_200))
+            XCTAssertNil(try recorder.runPostedChargeEnd(profile: "scooter-1", live: true, readingMono: 3_200, movingFast: false, nowMs: 3_200, wallMs: Self.wall0 + 2_200))
             XCTAssertTrue(recorder.isRecording)
         }
     }
@@ -347,6 +355,82 @@ final class RideRecorderTests: XCTestCase {
         XCTAssertEqual(points.last?.monotonicMs, 1_000 + 1_301 * 1000)
         XCTAssertEqual(points.first?.monotonicMs, 2_000)
     }
+
+    /// #702 r2 F06: the charge end takes readings only from the ride's own scooter, at the post and at the recheck.
+    func testAnotherScootersChargingNeverEndsTheRide() throws {
+        let (recorder, root) = try setUp()
+        let id = try recorder.start(scooterId: "scooter-A", label: "A", wallMs: Self.wall0, monoMs: 1_000, byHand: false, liveCharging: nil)
+        recorder.serviceEnded(wallMs: Self.wall0 + 1_000, monoMs: 2_000)
+        let reopened = RideRecorder(library: try RideLibrary(directory: root.appendingPathComponent("rides"), heldDirectory: root.appendingPathComponent("held")),
+                                    autoStart: AutoStartPolicy())
+        XCTAssertEqual(reopened.library.activeId, id)
+        // B connected and charging: no post, and a posted end from A's blip isn't completed by B's reading either.
+        XCTAssertFalse(reopened.observeCharge(profile: "scooter-B", live: true, readingMono: 5_000, movingFast: false, nowMs: 5_000))
+        XCTAssertNil(reopened.chargeEndPosted)
+        XCTAssertTrue(reopened.observeCharge(profile: "scooter-A", live: true, readingMono: 6_000, movingFast: false, nowMs: 6_000))
+        XCTAssertNil(try reopened.runPostedChargeEnd(profile: "scooter-B", live: true, readingMono: 6_100, movingFast: false, nowMs: 6_100,
+                                                     wallMs: Self.wall0 + 6_100))
+        XCTAssertEqual(reopened.library.activeId, id)
+    }
+
+    /// #702 r2 F02, F05: the Undo folder is kept out of device backups, and expired entries go when the library opens.
+    func testTheHoldFolderIsOutOfBackupsAndPurgedAtOpen() throws {
+        let (recorder, root) = try setUp()
+        let id = try recorder.start(scooterId: "scooter-1", label: "Short", wallMs: Self.wall0, monoMs: 1_000, byHand: true, liveCharging: false)
+        XCTAssertTrue(try XCTUnwrap(recorder.stop(wallMs: Self.wall0 + 5_000, monoMs: 6_000)).discarded)
+        let held = root.appendingPathComponent("held")
+        XCTAssertEqual(try held.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        _ = try RideLibrary(directory: root.appendingPathComponent("rides"), heldDirectory: held, nowWallMs: Self.wall0 + 5_000 + RideHold.keepMs)
+        XCTAssertNotNil(recorder.library.hold.heldAt(id))
+        _ = try RideLibrary(directory: root.appendingPathComponent("rides"), heldDirectory: held, nowWallMs: Self.wall0 + 5_001 + RideHold.keepMs)
+        XCTAssertNil(recorder.library.hold.heldAt(id))
+    }
+
+    /// #702 r2 F01: repairing a large journal streams it: the same bytes as the whole-text repair, without holding the
+    /// file's rows (peak memory grows by far less than the journal's size).
+    func testRepairingALargeJournalStreams() throws {
+        let root = try RecorderParity.temporaryFolder()
+        folders.append(root)
+        let url = root.appendingPathComponent("big.csv")
+        let frame = { (n: Int) -> String in
+            let w = Self.wall0 + Int64(n) * 1000, m = Int64(n) * 1000, f = String(n)
+            var text = RideJournal.row("BEGIN", w, m, frame: f, value: "8")
+            for k in 0..<8 { text += RideJournal.row("SENSOR", w, m, frame: f, key: "key_\(k)", value: "12.5", text: "12.5 units", cmd: "114", updated: String(m)) }
+            return text + RideJournal.row("COMMIT", w, m, frame: f, value: "8")
+        }
+        guard FileManager.default.createFile(atPath: url.path, contents: nil), let out = try? FileHandle(forWritingTo: url) else { return XCTFail() }
+        try out.write(contentsOf: Data((RideJournal.header + RideJournal.row("START", Self.wall0, 0, key: "s", direction: "POSITIVE_IS_DRAW")).utf8))
+        var chunk = ""
+        for n in 1...28_000 {
+            chunk += frame(n)
+            if n % 500 == 0 { try out.write(contentsOf: Data(chunk.utf8)); chunk = "" }
+        }
+        try out.write(contentsOf: Data((chunk + RideJournal.row("BEGIN", 1, 1, frame: "x", value: "1") + "1,SENSOR,torn").utf8))
+        try out.close()
+        let size = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber).int64Value
+        XCTAssertGreaterThan(size, 20_000_000)
+        let before = Self.footprint(), peakBefore = Self.peakFootprint()
+        try RideJournal.repair(file: url)
+        let peak = Self.peakFootprint()
+        // A whole-text repair holds the decoded text and every row: several times the file. Streaming stays far below it:
+        // the process's peak never rises more than a quarter of the journal above where the repair started.
+        XCTAssertLessThanOrEqual(peak, Swift.max(peakBefore, before + size / 4),
+                                 "peak \(peak), before \(before), earlier peak \(peakBefore), journal \(size)")
+        let repaired = try Data(contentsOf: url)
+        XCTAssertEqual(repaired.suffix(200).last, 0x0A)
+        XCTAssertFalse(String(decoding: repaired.suffix(400), as: UTF8.self).contains("torn"))
+        XCTAssertEqual(Int64(repaired.count), size - Int64(Data((RideJournal.row("BEGIN", 1, 1, frame: "x", value: "1") + "1,SENSOR,torn").utf8).count))
+    }
+    private static func vmInfo() -> task_vm_info_data_t {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        _ = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        return info
+    }
+    private static func footprint() -> Int64 { Int64(vmInfo().phys_footprint) }
+    private static func peakFootprint() -> Int64 { Int64(vmInfo().ledger_phys_footprint_peak) }
 
     /// The #690 review's follow-up: a recovery or a later gap clears the switch-off mark, so a Bluetooth loss after a
     /// switch-off breaks coverage as any loss does.

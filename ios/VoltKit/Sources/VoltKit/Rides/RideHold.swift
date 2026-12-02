@@ -42,7 +42,7 @@ public final class RideHold {
         let entry = entry(id)
         if files.fileExists(atPath: entry.path) { return false }
         do {
-            try files.createDirectory(at: root, withIntermediateDirectories: true)
+            try prepare()
             try files.createDirectory(at: entry, withIntermediateDirectories: false)
         } catch { return false }
         if !moveIn(entry, moving) { putBack(entry, moving); try? files.removeItem(at: entry); return false }
@@ -103,6 +103,15 @@ public final class RideHold {
         lock.lock(); defer { lock.unlock() }
         guard RideHold.validId(id), isDirectory(entry(id)) else { return nil }
         return modified(entry(id))
+    }
+
+    /// Makes the holding folder, kept out of device backups (iCloud, a computer's): a held ride is outside every backup.
+    func prepare() throws {
+        try files.createDirectory(at: root, withIntermediateDirectories: true)
+        var url = root
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try url.setResourceValues(values)
     }
 
     private func moveIn(_ entry: URL, _ moving: [URL]) -> Bool {

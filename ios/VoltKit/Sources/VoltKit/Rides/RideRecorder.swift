@@ -145,10 +145,14 @@ public final class RideRecorder {
     /// stop (returns true; chargeEndPosted names the ride), as Android posts it to its handler: the caller runs
     /// runPostedChargeEnd on its next turn with the readings current then, which checks again before saving.
     @discardableResult
+    /// `profile` is the scooter the reading comes from (the selected scooter, linked): a reading from any scooter but the
+    /// ride's is no reading for the ride, so it never ends or decides it.
     public func observeCharge(profile: String?, live: Bool?, readingMono: Int64, movingFast: Bool, nowMs: Int64) -> Bool {
         chargeRule.observe(profile: profile, live: live, nowMs: nowMs)
         guard let id = library.activeId else { return false }
         if !chargeRule.tracks(id) { chargeRule.rideRecovered(id, startMs: -1, stored: RideChargeRule.Exempt.of(library.activeChargeExemption)) }
+        let ours = profile != nil && profile == library.activeScooterId
+        let live = ours ? live : nil, movingFast = ours && movingFast
         let ends = chargeRule.endsRide(id, live: live, readingMs: live == nil ? -1 : readingMono, movingFast: movingFast)
         keepChargeStanding(chargeRule.exempt(id))
         guard ends, chargeEndPosted == nil else { return false }
@@ -161,10 +165,13 @@ public final class RideRecorder {
     /// The posted charge end (ScooterService 3108-3119): only for the same ride still recording, and only when the rule
     /// still says so with the readings current now (`live` nil when the link is gone or the reading stale). One try per
     /// ride: it is marked tried before the stop.
-    public func runPostedChargeEnd(live: Bool?, readingMono: Int64, movingFast: Bool, nowMs: Int64, wallMs: Int64,
+    /// `profile`: the scooter the current reading comes from; another scooter's reading is no reading (the ride stays).
+    public func runPostedChargeEnd(profile: String?, live: Bool?, readingMono: Int64, movingFast: Bool, nowMs: Int64, wallMs: Int64,
                                    phoneKm: (() -> Double?)? = nil) throws -> StopOutcome? {
         guard let id = chargeEndPosted else { return nil }
         chargeEndPosted = nil
+        let ours = profile != nil && profile == library.activeScooterId
+        let live = ours ? live : nil, movingFast = ours && movingFast
         guard id == library.activeId,
               chargeRule.endsRide(id, live: live, readingMs: live == nil ? -1 : readingMono, movingFast: movingFast) else { return nil }
         chargeRule.stopTried(id)

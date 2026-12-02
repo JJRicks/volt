@@ -30,11 +30,15 @@ public final class RideLibrary {
     /// restart never bridges the lost interval with stale readings. `heldDirectory` is where discarded rides wait for Undo
     /// (outside the ride list and backups; by default "rides-held" beside the ride folder, as Android's no-backup
     /// "rides-held"). `makeId` names new rides (a lowercase UUID, as Java's).
-    public init(directory: URL, heldDirectory: URL? = nil, makeId: @escaping () -> String = { UUID().uuidString.lowercased() }) throws {
+    /// Held rides past their Undo day go at open (`nowWallMs`, the wall clock), as Android purges at service start.
+    public init(directory: URL, heldDirectory: URL? = nil, nowWallMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+                makeId: @escaping () -> String = { UUID().uuidString.lowercased() }) throws {
         self.directory = directory
         self.hold = RideHold(root: heldDirectory ?? directory.deletingLastPathComponent().appendingPathComponent("rides-held", isDirectory: true))
         self.makeId = makeId
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? hold.prepare()
+        hold.purge(nowWallMs: nowWallMs)
         for (id, url) in try journals() {
             // A journal whose tail is STOP and then only whole RENAME rows is finished: its last 16 KB say so and how it
             // ended, and it isn't replayed now (RideStore's deferFinished, as Android's service opens it). get/list
@@ -48,7 +52,7 @@ public final class RideLibrary {
         }
         if let active {
             let url = file(active.id)
-            try write(url, RideJournal.repaired(text(url)), append: false)
+            try RideJournal.repair(file: url)
             try write(url, RideJournal.row("RECOVER", active.lastWall, active.lastMono, details: "Recorder process restarted"), append: true)
             active.recover()
         }
@@ -183,7 +187,7 @@ public final class RideLibrary {
             guard let saved = try read(url, id: id) else { throw RideLibraryError.missing }
             ride = saved
         }
-        try write(url, RideJournal.repaired(text(url)), append: false)
+        try RideJournal.repair(file: url)
         try write(url, RideJournal.row("RENAME", ride.lastWall, ride.lastMono, details: clean), append: true)
         ride.label = clean
         cache[id] = nil
