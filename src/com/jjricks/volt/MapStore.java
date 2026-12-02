@@ -230,17 +230,52 @@ final class MapStore {
         }
     }
 
+    /** Old caches Clear has set aside to delete: a sibling of LEGACY_DIRECTORY that migrate never reads. */
+    static final String CLEARING_PREFIX = LEGACY_DIRECTORY + "-clearing-";
+    /** Tests only: runs once the old cache is set aside, before it is measured and deleted (with MIGRATION free). */
+    static volatile Runnable clearingStarted;
+
     /**
      * Map settings' Clear for the old cache: deletes whatever migrate left in it (tiles it couldn't move: a store folder
-     * that couldn't be made, a rename that failed), so Clear empties both (#664 F01). Returns the bytes freed.
+     * that couldn't be made, a rename that failed), so Clear empties both (#664 F01). Each provider's network.meta (its
+     * pause or denial hold) stays where it was, as the store's own Clear keeps it, and moves in with the next migrate.
+     * Under the migration lock the old cache is only renamed aside and its holds put back: a map opening meanwhile
+     * (MapTiles.store, which migrates) never waits on the measuring or the deletes, which run after. A crash between
+     * leaves a set-aside folder migrate never reads; the next Clear puts its holds back (unless one is there already)
+     * and deletes the rest. Returns the bytes freed.
      */
     static long clearLegacy(File legacy) {
+        File parent = legacy.getAbsoluteFile().getParentFile();
+        long freed = 0;
+        List<File> aside = new ArrayList<>();
         synchronized (MIGRATION) {
-            if (!legacy.exists()) return 0;
-            long freed = held(legacy);
-            remove(legacy);
-            return freed - held(legacy);
+            if (legacy.isFile()) {
+                long length = legacy.length();
+                if (legacy.delete()) freed += length;
+            } else if (legacy.isDirectory()) {
+                legacy.renameTo(new File(parent, CLEARING_PREFIX + System.nanoTime()));
+            }
+            File[] siblings = parent == null ? null : parent.listFiles();
+            if (siblings != null) for (File sibling : siblings)
+                if (sibling.isDirectory() && sibling.getName().startsWith(CLEARING_PREFIX)) aside.add(sibling);
+            for (File folder : aside) {
+                File[] providers = folder.listFiles();
+                if (providers != null) for (File provider : providers) {
+                    File hold = new File(provider, PAUSE), back = new File(legacy, provider.getName());
+                    if (!hold.isFile() || new File(back, PAUSE).exists()) continue;
+                    back.mkdirs();
+                    hold.renameTo(new File(back, PAUSE));
+                }
+            }
         }
+        Runnable started = clearingStarted;
+        if (started != null) started.run();
+        for (File folder : aside) {
+            long before = held(folder);
+            remove(folder);
+            freed += before - held(folder);
+        }
+        return freed;
     }
 
     /** The bytes in a file, or in every file under a folder. */

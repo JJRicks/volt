@@ -45,6 +45,8 @@ public final class MapStoreTest {
             halfFinishedMigration();
             migrationThatCannotMove();
             clearTakesStuckOldTiles();
+            clearKeepsOldHolds();
+            clearLeavesMigrationFree();
             processDeathMidEviction();
             registry();
             backups();
@@ -482,11 +484,76 @@ public final class MapStoreTest {
         store.clear();
         check(new File(legacy, "aaa/7-0-0.png").isFile(), "the store's own Clear doesn't reach the old cache");
         check(MapStore.clearLegacy(legacy) == 1100 && !legacy.exists(), "Clear removes the stuck old tiles and their folder");
+        check(asideFolders(cache) == 0, "nothing is left set aside after Clear");
         check(MapStore.clearLegacy(legacy) == 0 && !legacy.exists(), "a second Clear with no old cache does nothing");
         check(store.size() == 0 && cache.isDirectory(), "the store stays empty; only the old cache's folder goes");
         File file = new File(cache, "map-tiles");
         write(file, 10, T0);
         check(MapStore.clearLegacy(file) == 10 && !file.exists(), "a stray file in the old cache's place goes too");
+    }
+
+    /**
+     * #682 r1: a provider's hold (network.meta: a pause or a denial) in the old cache stays through Clear, as the store's own
+     * Clear keeps it, and moves into the store's provider folder (where MapTiles reads it) with the next migrate. A Clear cut
+     * short by a crash (a set-aside folder left behind) is finished by the next one, its holds put back.
+     */
+    private static void clearKeepsOldHolds() throws Exception {
+        File cache = folder("hold-cache"), legacy = new File(cache, "map-tiles"), root = new File(folder("hold-files"), MapStore.DIRECTORY);
+        tile(new File(legacy, "aaa"), "8-0-0", 1000, T0);
+        write(new File(legacy, "aaa/" + MapStore.PAUSE), 30, T0);
+        tile(new File(legacy, "bbb"), "8-1-0", 2000, T0);
+        check(MapStore.clearLegacy(legacy) == 1100 + 2100, "Clear frees the old tiles, not the hold");
+        File hold = new File(legacy, "aaa/" + MapStore.PAUSE);
+        check(hold.length() == 30 && !new File(legacy, "aaa/8-0-0.png").exists() && !new File(legacy, "aaa/8-0-0.png.meta").exists(), "the hold stays, its provider's tiles go");
+        check(!new File(legacy, "bbb").exists() && asideFolders(cache) == 0, "a provider with no hold goes whole; nothing is left aside");
+        MapStore.migrate(legacy, root);
+        check(new File(root, "aaa/" + MapStore.PAUSE).length() == 30 && !legacy.exists(), "the next migrate moves the hold to where MapTiles reads it");
+        MapStore store = MapStore.at(root);
+        check(store.size() == 0 && store.clear() == 0 && new File(root, "aaa/" + MapStore.PAUSE).isFile(), "the store counts no tiles and its Clear keeps the hold too");
+        // A Clear cut short: a set-aside folder with a tile and a hold, and an old cache with its own newer hold for aaa.
+        File aside = new File(cache, MapStore.CLEARING_PREFIX + "1");
+        tile(new File(aside, "aaa"), "8-2-0", 500, T0);
+        write(new File(aside, "aaa/" + MapStore.PAUSE), 20, T0);
+        check(new File(aside, "ccc").mkdirs() && new File(legacy, "aaa").mkdirs(), "folders for a cut-short Clear");
+        write(new File(aside, "ccc/" + MapStore.PAUSE), 40, T0);
+        write(new File(legacy, "aaa/" + MapStore.PAUSE), 30, T0);
+        check(MapStore.clearLegacy(legacy) == 600 + 20, "the next Clear deletes what the cut-short one set aside");
+        check(new File(legacy, "aaa/" + MapStore.PAUSE).length() == 30 && new File(legacy, "ccc/" + MapStore.PAUSE).length() == 40,
+                "its holds are put back, never over a hold already there");
+        check(asideFolders(cache) == 0 && !new File(legacy, "aaa/8-2-0.png").exists(), "and nothing set aside remains");
+    }
+
+    /**
+     * #682 r1: the migration lock is held only to set the old cache aside, never through the measuring or the deletes, so a
+     * map opening during Clear (MapTiles.store migrates first) doesn't wait on them.
+     */
+    private static void clearLeavesMigrationFree() throws Exception {
+        File cache = folder("free-cache"), legacy = new File(cache, "map-tiles");
+        for (int i = 0; i < 5; i++) tile(new File(legacy, "aaa"), "9-" + i + "-0", 1000, T0);
+        File otherLegacy = new File(folder("free-other-cache"), "map-tiles"), otherRoot = new File(folder("free-other-files"), MapStore.DIRECTORY);
+        tile(new File(otherLegacy, "bbb"), "9-9-0", 1000, T0);
+        boolean[] migrated = {false}, tilesThere = {false};
+        MapStore.clearingStarted = () -> {
+            tilesThere[0] = new File(cache, "map-tiles").exists() || asideFolders(cache) == 1;
+            Thread map = new Thread(() -> MapStore.migrate(otherLegacy, otherRoot));
+            map.start();
+            try { map.join(5000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            migrated[0] = !map.isAlive();
+        };
+        try {
+            check(MapStore.clearLegacy(legacy) == 5 * 1100, "Clear frees every old tile");
+        } finally {
+            MapStore.clearingStarted = null;
+        }
+        check(tilesThere[0], "the hook runs before the deletes");
+        check(migrated[0] && new File(otherRoot, "bbb/9-9-0.png").isFile(), "a migrate during Clear's measuring and deletes doesn't wait for them");
+    }
+
+    private static int asideFolders(File cache) {
+        int n = 0;
+        File[] files = cache.listFiles();
+        if (files != null) for (File file : files) if (file.getName().startsWith(MapStore.CLEARING_PREFIX)) n++;
+        return n;
     }
 
     /**
