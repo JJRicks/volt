@@ -36,6 +36,8 @@ private struct ControlsList: View {
 
     var body: some View {
         let snapshot = connection.controls
+        ScrollViewReader { proxy in
+        VStack(alignment: .leading, spacing: 16) {
         if connection.isSimulated { SimulationBanner(exit: exitSimulation) }
         if !snapshot.live {
             Text(ControlsText.controlsNotConnected)
@@ -52,7 +54,7 @@ private struct ControlsList: View {
             }
         }
         ForEach(snapshot.sections) { section in
-            if section.page != ControlsPages.controls { VoltSectionLabel(text: section.title) }
+            if section.page != ControlsPages.controls { VoltSectionLabel(text: section.title).id(section.page) }
             ForEach(section.rows.filter { $0.kind == .topSpeed }) { row in TopSpeedCard(row: row, live: snapshot.live, pick: pick) }
             let rows = section.rows.filter { $0.kind != .topSpeed }
             if !rows.isEmpty {
@@ -73,6 +75,17 @@ private struct ControlsList: View {
                 Button(L.continueWord) { connection.change(ask.key, to: ask.value) }
                 Button(L.cancel, role: .cancel) {}
             }
+        }
+        #if DEBUG
+        .onAppear {
+            // Renders of the page's lower sections: -voltRender controls@<page id>.
+            if let screen = RenderSetup.current?.screen, screen.hasPrefix("controls@") {
+                let page = String(screen.dropFirst("controls@".count))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { proxy.scrollTo(page, anchor: .top) }
+            }
+        }
+        #endif
+        }
     }
 
     private func pick(_ key: String, _ value: Int) {
@@ -87,6 +100,7 @@ private struct TopSpeedCard: View {
     let live: Bool
     let pick: (String, Int) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -124,22 +138,25 @@ private struct TopSpeedCard: View {
     private func speedButton(_ option: ControlPanel.Option) -> some View {
         let on = row.current == option.value
         let waiting = row.pendingValue == option.value
-        return Button { pick(row.key, option.value) } label: {
+        // Android's selected speed: the page's dark in dark mode, its text colour in light, with the other as ink.
+        let fill: Color = scheme == .dark ? VoltPalette.background : VoltPalette.text
+        let ink: Color = scheme == .dark ? VoltPalette.text : VoltPalette.background
+        return Button { if !on { pick(row.key, option.value) } } label: {
             VStack(spacing: 4) {
-                if waiting { ProgressView().tint(on ? VoltPalette.text : .white).frame(height: 18) }
-                else { Image(systemName: "cellularbars").font(.body).foregroundStyle(on ? VoltPalette.accentText : .white) }
+                if waiting { ProgressView().tint(.white).frame(height: 18) }
+                else { Image(systemName: "cellularbars").font(.body).foregroundStyle(on ? VoltPalette.accent : .white) }
                 Text(String(option.value))
                     .font(Saira.font(.bold, 22, relativeTo: .title3))
                     .monospacedDigit()
-                    .foregroundStyle(on ? VoltPalette.text : .white)
+                    .foregroundStyle(on ? ink : .white)
             }
             .frame(maxWidth: .infinity, minHeight: 64)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(on ? VoltPalette.background : Color.black.opacity(0.16)))
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(on ? fill : Color.black.opacity(0.16)))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(on ? Color.white.opacity(0.6) : Color.white.opacity(0.25), lineWidth: on ? 2 : 1))
         }
         .buttonStyle(.plain)
-        .disabled(!row.enabled || on)
+        .disabled(!row.enabled && !on)
         .opacity(row.enabled || on ? 1 : 0.6)
         .accessibilityLabel(option.label)
         .accessibilityAddTraits(on ? .isSelected : [])
@@ -155,8 +172,9 @@ private struct ControlRowView: View {
     var body: some View {
         Group {
             if typeSize.isAccessibilitySize {
+                // The largest sizes: the name gets the whole width (no icon square), the control under it.
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 12) { VoltIconSquare(symbol: ControlIcons.symbol(row.key)); title }
+                    title
                     control
                 }
             } else {

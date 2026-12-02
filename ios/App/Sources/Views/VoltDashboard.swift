@@ -12,16 +12,19 @@ struct VoltDashboard: View {
     var lock: (Bool) -> Void = { _ in }
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    static let lockBarID = "lock-bar"
     private var columns: Int { typeSize.isAccessibilitySize ? 1 : typeSize >= .xxLarge ? 2 : 3 }
 
     var body: some View {
         ScrollView {
+            ScrollViewReader { proxy in
             VStack(alignment: .leading, spacing: 12) {
                 if state.isSimulated { SimulationBanner(exit: exitSimulation) }
                 header
                 if state.busy || state.stoppedReason != nil { statusTile }
                 batteryTile
                 LockBarView(bar: state.controls.lock, connect: state.canConnect ? retry : nil, toggle: lock)
+                    .id(VoltDashboard.lockBarID)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: columns),
                           alignment: .leading, spacing: 12) {
                     SmallTile(symbol: "bolt", label: L.voltageShort, value: ValueText(state.r.voltage))
@@ -39,6 +42,15 @@ struct VoltDashboard: View {
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
+            #if DEBUG
+            .onAppear {
+                // Renders of the lock bar at the largest text sizes: bring it on screen.
+                if RenderSetup.current?.screen.hasPrefix("lock-") == true, typeSize.isAccessibilitySize {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { proxy.scrollTo(VoltDashboard.lockBarID, anchor: .center) }
+                }
+            }
+            #endif
+            }
         }
         .background(VoltPalette.background.ignoresSafeArea())
         .navigationTitle("")

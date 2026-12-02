@@ -29,6 +29,17 @@ public final class SimulationScene {
         scooter = SimulatedScooter(owner: SimulationScene.ownerKey, style: .aes, serial: SimulationScene.serial, scheduler: scheduler)
         // One notification per frame: pushes and poll replies sent at the same moment must not interleave their chunks.
         scooter.chunkSize = 255
+        // A UT5 MAX's usual settings (US): top speed 50 km/h, energy recovery Low, traction control on, kick-start 3 km/h,
+        // dual motor, tail light on. The rest stay 0 (off), as SimulatedScooter's status has them.
+        if var status = scooter.replies[.vehicle] {
+            for (key, value) in [("maximum_speed", 50), ("energy_recovery", 30), ("traction_control", 1), ("start_speed", 3),
+                                 ("dual_drive", 1), ("headlight", 1)] {
+                guard let f = ScooterCommands.feature(key), f.payloadOffset + 1 < status.count else { continue }
+                let at = f.payloadOffset + 1
+                status[at] = UInt8((Int(status[at]) & ~f.readbackMask) | ((value << f.readbackShift) & f.readbackMask))
+            }
+            scooter.replies[.vehicle] = status
+        }
         refreshReplies()
     }
 

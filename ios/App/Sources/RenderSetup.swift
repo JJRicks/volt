@@ -3,7 +3,8 @@
 // a render runs on in-memory storage.
 //
 //   -voltRender scooters | forget | add | key | replace | dashboard | more | stale | more-stale      the screen to open
-//   -voltRender controls | lock-unlocked | lock-pending | lock-refused | lock-notconfirmed   the Controls page, the lock bar
+//   -voltRender controls | controls@<page> | lock-locked | lock-unlocked | lock-pending | lock-refused | lock-notconfirmed |
+//               lock-disconnected                             the Controls page (scrolled to a page's section), the lock bar
 //   -dashboardLook volt | ios                                 the dashboard's look (also the DEBUG switch's setting)
 
 #if DEBUG
@@ -53,18 +54,18 @@ struct RenderSetup {
             try? model.keys.save(RenderSetup.demoKey, for: saved.id)
             try? model.keys.savePending(RenderSetup.waitingKey, for: saved.id)
             router.path = [.add, .addKey(s.id)]
-        case "dashboard":
+        case "dashboard", "lock-locked":
             model.startSimulation()
             router.path = [.simulation]
         case "more":
             model.startSimulation()
             router.path = [.simulation, .moreReadings]
-        case "stale", "more-stale":
+        case "stale", "more-stale", "lock-disconnected":
             // The simulation's link ends after a few seconds: last-known values, "Disconnected · last seen".
             let c = model.startSimulation()
-            router.path = screen == "stale" ? [.simulation] : [.simulation, .moreReadings]
+            router.path = screen == "more-stale" ? [.simulation, .moreReadings] : [.simulation]
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { c.close() }
-        case "controls":
+        case let s where s == "controls" || s.hasPrefix("controls@"):
             model.startSimulation()
             router.path = [.simulation, .controls]
         case "lock-unlocked", "lock-pending", "lock-refused", "lock-notconfirmed":

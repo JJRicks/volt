@@ -12,8 +12,11 @@ struct LockBarView: View {
     /// Connect, shown with an unknown or last-known state when the connection is idle or stopped; nil hides it.
     let connect: (() -> Void)?
     let toggle: (_ lock: Bool) -> Void
-    @ScaledMetric(relativeTo: .title3) private var knob: CGFloat = 52
+    @ScaledMetric(relativeTo: .title3) private var scaledKnob: CGFloat = 52
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var taps = 0
+    /// The knob grows with the text, up to a size that leaves the word room on one line.
+    private var knob: CGFloat { min(scaledKnob, 68) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -41,13 +44,14 @@ struct LockBarView: View {
         } label: {
             HStack(spacing: 6) {
                 if bar.state == .unlocked && !bar.pending { knobView }
+                // One line, never broken mid-word: the word shrinks a little at the largest sizes instead.
                 Text(bar.word)
                     .font(Saira.font(.bold, 22, relativeTo: .title3))
                     .foregroundStyle(VoltPalette.text)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.8)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
                     .frame(maxWidth: .infinity)
-                if !bar.pending {
+                if !bar.pending && !typeSize.isAccessibilitySize {
                     Image(systemName: bar.state == .unlocked ? "chevron.right" : "chevron.left")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(VoltPalette.muted)
@@ -94,7 +98,7 @@ struct LockBarView: View {
                     connectButton
                 }
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 14) { offlineIcon; offlineWord }
+                    offlineWord
                     connectButton
                 }
             }
@@ -113,7 +117,7 @@ struct LockBarView: View {
 
     private var offlineWord: some View {
         Text(bar.word)
-            .font(Saira.font(.semibold, 20, relativeTo: .title3))
+            .font(Saira.font(.semibold, 18, relativeTo: .title3))
             .foregroundStyle(VoltPalette.muted)
             .fixedSize(horizontal: false, vertical: true)
     }
