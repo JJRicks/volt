@@ -1,0 +1,160 @@
+// Home's recording moment (CleanHomeScreen's RecordingView, HomeMoment.RECORDING), the short-ride Undo bar
+// (ShortRideUndoBar) and the ride messages (Android's toasts), shown over every page.
+
+import SwiftUI
+import VoltKit
+
+/// While a ride records (and the charging view isn't up, which wins: HomeMoment.choose), Home's top shows it: the dot
+/// and "Recording" with "Started 9:24 AM" (or the link's problem in orange), the recording's time in large figures,
+/// then Trip and Battery. A tap opens the Ride page, where End is: the moment adds no way to end a ride (RecordingView).
+/// Its speed ribbon, the range cell and Open riding mode wait for riding mode (ride-screens-STATE.md).
+struct HomeRecordingMoment: View {
+    @EnvironmentObject private var model: AppModel
+    var body: some View { MomentContent(rides: model.rides, model: model) }
+}
+
+private struct MomentContent: View {
+    @ObservedObject var rides: RideController
+    let model: AppModel
+    @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
+    @AppStorage(PrefsRegistry.App.homeMomentRecording.name) private var momentOn = true
+
+    var body: some View {
+        if momentOn, let ride = rides.active {
+            NavigationLink(value: Route.ride) {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    moment(ride, nowWall: Int64(context.date.timeIntervalSince1970 * 1000))
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("home-recording")
+        }
+    }
+
+    private func moment(_ ride: RideStore.Summary, nowWall: Int64) -> some View {
+        let f = model.rideFacts()
+        let problem: String? = f.link.switchedOff ? L.rideScooterOff
+            : f.link.connected ? nil
+            : model.connection.map { AppModel.linkUp($0.phase) || $0.phase == .reconnecting || $0.phase == .connecting || $0.phase == .searching } == true
+                ? L.rideReconnecting : L.rideNotConnected
+        let elapsed = max(ride.elapsedMs, nowWall - ride.startWallMs)
+        let trip = ride.distanceKm.map { RideText.distance($0, units: units).text } ?? L.noReading
+        let battery = RideFormat.change(ride.batteryDropPercent) ?? L.noReading
+        let started = L.rideStarted(RideFormat.timeOfDay(ride.startWallMs, use24: RideFormat.uses24Hour()))
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Circle().strokeBorder(VoltPalette.accent, lineWidth: problem == nil ? 0 : 2)
+                    .background(Circle().fill(problem == nil ? VoltPalette.accent : .clear))
+                    .frame(width: 12, height: 12)
+                Text(L.rideRecordingState).font(VoltType.cardHeading.font).foregroundStyle(VoltPalette.accentText)
+                Spacer(minLength: 8)
+                Text(problem ?? started).font(VoltType.caption.font)
+                    .foregroundStyle(problem == nil ? VoltPalette.muted : RideColors.orange).lineLimit(1)
+            }
+            Text(RideFormat.clock(elapsed))
+                .font(VoltType.heroPercent.font).monospacedDigit().foregroundStyle(VoltPalette.text)
+                .lineLimit(1).minimumScaleFactor(0.6)
+            Divider()
+            HStack(alignment: .top) {
+                cell(L.rideMomentTrip, trip, live: f.link.recordsReadings)
+                cell(L.rideMomentBattery, battery, live: f.link.recordsReadings)
+            }
+            Divider()
+        }
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L.rideMomentSpoken(elapsed, problem: problem,
+                                               readings: [(L.rideMomentTrip, trip == L.noReading ? "" : trip),
+                                                          (L.rideMomentBattery, battery == L.noReading ? "" : battery)]))
+    }
+
+    private func cell(_ name: String, _ value: String, live: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(name).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+            Text(value).font(VoltType.tileValue.font).foregroundStyle(live ? VoltPalette.text : VoltPalette.stale).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Over every page: the short-ride Undo bar (ShortRideUndoBar: "Ride not saved, too short" and Undo, 8 seconds), and
+/// a ride message for a moment.
+struct RideOverlay: View {
+    @EnvironmentObject private var model: AppModel
+    var body: some View { OverlayContent(rides: model.rides) }
+}
+
+private struct OverlayContent: View {
+    @ObservedObject var rides: RideController
+    /// ShortRideUndoBar.SHOW_MS.
+    static let showMs: Int64 = 8_000
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if let message = rides.message {
+                Text(message.text)
+                    .font(VoltType.body.font).foregroundStyle(VoltPalette.text)
+                    .padding(.horizontal, 16).padding(.vertical, 12)
+                    .background(Capsule().fill(VoltPalette.raised))
+                    .overlay(Capsule().strokeBorder(VoltPalette.outline, lineWidth: 1))
+                    .accessibilityAddTraits(.updatesFrequently)
+                    .accessibilityIdentifier("ride-message")
+                    .onAppear { UIAccessibility.post(notification: .announcement, argument: message.text) }
+            }
+            if let offer = rides.undoOffer {
+                UndoBar(offer: offer, undo: { rides.undo(offer.rideId) }, expired: { rides.undoExpired(offer.rideId) })
+            }
+        }
+        .frame(maxWidth: 560)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 12)
+        .animation(.easeOut(duration: 0.2), value: rides.undoOffer)
+        .animation(.easeOut(duration: 0.2), value: rides.message)
+    }
+}
+
+private struct UndoBar: View {
+    let offer: RideController.UndoOffer
+    let undo: () -> Void
+    let expired: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(L.rideNotSavedShort).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(L.undo, action: undo)
+                .font(VoltType.button.font).foregroundStyle(VoltPalette.text)
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.raised))
+                .accessibilityIdentifier("short_ride_undo_button")
+        }
+        .padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 6)
+        .frame(minHeight: 56)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(VoltPalette.surface).shadow(radius: 6, y: 2))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1))
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .accessibilityIdentifier("short_ride_undo")
+        .task(id: offer) {
+            UIAccessibility.post(notification: .announcement, argument: L.rideNotSavedShort)
+            try? await Task.sleep(nanoseconds: UInt64(OverlayContent.showMs) * 1_000_000)
+            if !Task.isCancelled { expired() }
+        }
+    }
+}
+
+/// Settings › My scooters' Connection & recording: Android's two ride switches after its connection switches
+/// (MoreScreen: ride_auto_stop on by default, auto_record_rides off). Its background switch waits for the background
+/// lane, and Keep screen awake for its own.
+struct RideSwitchRows: View {
+    @AppStorage(PrefsRegistry.App.rideAutoStop.name) private var autoStop = PrefsRegistry.App.rideAutoStop.defaultValue ?? true
+    @AppStorage(PrefsRegistry.App.autoRecordRides.name) private var autoRecord = PrefsRegistry.App.autoRecordRides.defaultValue ?? false
+
+    var body: some View {
+        Divider().overlay(VoltPalette.outline).padding(.leading, 18)
+        SettingsToggleRow(title: L.rideAutoStop, subtitle: L.rideAutoStopSub, isOn: $autoStop)
+        Divider().overlay(VoltPalette.outline).padding(.leading, 18)
+        SettingsToggleRow(title: L.rideAutoRecord, subtitle: L.rideAutoRecordSub, isOn: $autoRecord)
+    }
+}

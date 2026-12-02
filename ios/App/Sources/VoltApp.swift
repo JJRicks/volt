@@ -68,6 +68,8 @@ enum Route: Hashable {
     case units
     /// Settings › Developer options (HubPages.SETTINGS_DEVELOPER): where Android enters Simulation.
     case developer
+    /// HubPages.RIDE: the Ride page (RidesScreen's summary).
+    case ride
 }
 
 final class Router: ObservableObject {
@@ -96,10 +98,13 @@ struct RootView: View {
                     case .settings: SettingsView()
                     case .units: UnitsSettingsView()
                     case .developer: DeveloperOptionsView()
+                    case .ride: RidePageView()
                     }
                 }
         }
         .environmentObject(router)
+        // The short-ride Undo bar and the ride messages, over every page (ShortRideUndoBar sits in the window's decor).
+        .overlay(alignment: .bottom) { RideOverlay() }
         // Volt in front or not (Android's onResume/onPause: ScooterService.applyVisibility). Opening the app connects to
         // the active scooter when auto_connect is on (connectLast while visible and disconnected); leaving it with no
         // work and Background connection off ends the connection after ten seconds. Renders never connect on their own.

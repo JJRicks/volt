@@ -258,6 +258,8 @@ public final class RideLibrary {
         return Listing(rides: result.sorted { a, b in a.startWallMs != b.startWallMs ? a.startWallMs > b.startWallMs : a.id < b.id },
                        unreadable: unreadable)
     }
+    /// The journals' ride ids, unordered (a loader reads them one get(_:) at a time, then listing() from memory).
+    public func journalIds() throws -> [String] { try journals().map { $0.0 } }
     /// Every readable ride (listing().rides).
     public func list() throws -> [RideStore.Summary] { try listing().rides }
 

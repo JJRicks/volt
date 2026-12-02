@@ -1,0 +1,83 @@
+// What the ride recorder reads from the connection (ScooterService's ble.* reads at each tick and change), gathered on
+// the main thread for RideController.
+
+import Foundation
+import VoltKit
+
+extension AppModel {
+    func rideFacts() -> RideController.Facts {
+        var f = RideController.Facts()
+        let selected = activeScooter
+        f.profile = selected?.id.uuidString
+        f.serial = selected?.serial
+        f.visible = backgroundStop.visible
+        f.riderDisconnects = riderDisconnects
+        guard let c = connection else { return f }
+        let now = rides.clock.nowMs
+        f.simulating = c.isSimulated && c.phase != .closed
+        if f.simulating { return f }
+        let bound = c.scooterID?.uuidString
+        if let s = c.session, AppModel.linkUp(c.phase) {
+            let number = Int(bitPattern: UInt(bitPattern: ObjectIdentifier(s).hashValue))
+            f.link = s.rideLink(profile: bound, transport: number)
+            f.generation = number
+            f.transport = s
+            let speed = s.speedSample
+            f.speedRaw = speed.raw; f.speedMs = speed.ms
+            f.movingFast = ChargeAutoRecordPolicy.movedAway(true, speed.raw, speed.ms, now)
+            let ours = bound != nil && bound == f.profile
+            f.ready = c.phase == .ready && ours
+            if c.phase == .ready { f.metrics = s.telemetry.metrics }
+            if f.ready {
+                f.mode = RideNames.modeLabel(s.telemetry.metric("driving_mode"),
+                                             driveModeProduct: ModelRegistry.driveModeLabelProduct(s.descriptor), nowMs: now)
+                if let state = s.telemetry.metric("charging_state") {
+                    let value = ChargeSessionStore.Value(state.numericValue, mono: state.updatedMs, source: state.sourceCmd)
+                    f.liveCharging = ChargeAutoRecordPolicy.liveCharging(value, now)
+                    f.chargingMono = state.updatedMs
+                }
+                f.odometerKm = AppModel.fresh(s.telemetry.metric("odometer_km"), now)
+                f.tripKm = AppModel.fresh(s.telemetry.metric("trip_km"), now)
+            }
+        } else {
+            f.link = .down(AppModel.loss(c.phase))
+        }
+        return f
+    }
+
+    /// ScooterService.scooterChangeUnavailable's recording rule: while a ride records, switching scooter, forgetting one
+    /// or starting the simulation is refused with "Stop the current recording first".
+    func refuseScooterChange() -> Bool {
+        guard rides.recording else { return false }
+        rides.notify(L.stopRecordingFirst)
+        return true
+    }
+
+    /// BleController.connected(): the transport's link is up (the owner check may still run).
+    static func linkUp(_ phase: ScooterConnection.Phase) -> Bool {
+        switch phase {
+        case .checkingOwner, .opening, .ready: return true
+        default: return false
+        }
+    }
+
+    /// RideAutoStopPolicy.loss: the phone's Bluetooth off, no permission, or a drop Volt reconnects from.
+    static func loss(_ phase: ScooterConnection.Phase) -> RideAutoStopPolicy.Loss {
+        switch phase {
+        case .waitingForBluetooth(let why):
+            switch why {
+            case .off: return RideAutoStopPolicy.loss(permissions: true, bluetoothEnabled: false, recoverable: true)
+            case .unauthorized, .unsupported: return RideAutoStopPolicy.loss(permissions: false, bluetoothEnabled: true, recoverable: false)
+            default: return .RECOVERABLE
+            }
+        case .closed, .stopped, .idle: return .UNRECOVERABLE
+        default: return .RECOVERABLE
+        }
+    }
+
+    /// ScooterService.rideDistance: a reading no older than RideStore.maxSensorAgeMs, else NaN.
+    static func fresh(_ m: Metric?, _ now: Int64) -> Double {
+        guard let m, let v = m.numericValue, m.updatedMs > 0, now >= m.updatedMs, now - m.updatedMs <= RideStore.maxSensorAgeMs else { return .nan }
+        return v
+    }
+}

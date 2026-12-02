@@ -101,4 +101,7 @@
     <!-- Shown as written (formatted="false"), as Android's T shows such a key: the parity case for a literal %, which
          ios/Parity/text-v1.json checks. Not on a screen yet. -->
     <string name="ios_percent_literal" formatted="false">100% charged</string>
+    <!-- The Ride page's recent rides while they load (under Android's placeholder rows, after 1.5 s): %1$s rides read so
+         far, %2$s rides in all, both whole numbers. iPhone-only for now; Android gets the same line later. -->
+    <string name="ios_rides_loading_progress">Reading rides… %1$s of %2$s</string>
 </resources>

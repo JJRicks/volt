@@ -1655,6 +1655,7 @@
 "ios_qr_later":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Coming later: scan the key from Volt's pairing page."}}}},
 "ios_qr_title":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Scan a QR code"}}}},
 "ios_readings_none":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"No readings yet."}}}},
+"ios_rides_loading_progress":{"comment":"The Ride page's recent rides while they load (under Android's placeholder rows, after 1.5 s): %1$s rides read so far, %2$s rides in all, both whole numbers. iPhone-only for now; Android gets the same line later.","extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Reading rides… %1$@ of %2$@"}}}},
 "ios_scan_already_saved":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Already saved"}}}},
 "ios_scan_name_changes":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"A scooter's advertised name can change. Volt recognises yours by its Bluetooth address and serial number."}}}},
 "ios_scan_nearby":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Scooters nearby"}}}},

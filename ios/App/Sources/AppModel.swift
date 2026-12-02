@@ -15,6 +15,10 @@ final class AppModel: ObservableObject {
     let bluetooth: BluetoothHub
     /// Android's app_settings and the profiles' "active" id: auto_connect, and which saved scooter Home shows.
     let settings: UserDefaults
+    /// Ride recording and the recent rides (RideController).
+    let rides: RideController
+    /// The rider's Disconnects (BleController.intentionalDisconnectSequence): each cancels a ride's automatic end.
+    private(set) var riderDisconnects: Int64 = 0
     private let makeScheduler: () -> SessionScheduler
     /// The background stop's clock and timer (SessionScheduler.nowMs: Android's elapsedRealtime).
     private let policyClock: SessionScheduler
@@ -37,15 +41,18 @@ final class AppModel: ObservableObject {
     init(storage: ScooterListStorage, secrets: SecretBackend, bluetooth: BluetoothHub = BluetoothHub(),
          settings: UserDefaults = .standard,
          makeScheduler: @escaping () -> SessionScheduler = { DispatchSessionScheduler() },
-         policyClock: SessionScheduler? = nil) {
+         policyClock: SessionScheduler? = nil, ridesRoot: URL? = nil) {
         self.settings = settings
         self.policyClock = policyClock ?? DispatchSessionScheduler()
+        rides = RideController(root: ridesRoot ?? RideController.applicationSupport(), settings: settings, clock: self.policyClock)
         store = SavedScooterStore(storage: storage)
         keys = OwnerKeyStore(backend: secrets)
         self.bluetooth = bluetooth
         self.makeScheduler = makeScheduler
         saved = store.scooters
         store.onChange = { [weak self] in self?.saved = self?.store.scooters ?? [] }
+        rides.facts = { [weak self] in self?.rideFacts() ?? RideController.Facts() }
+        rides.onRecordingChanged = { [weak self] in self?.objectWillChange.send(); self?.applyWorkPolicy() }
     }
 
     #if DEBUG
@@ -133,6 +140,7 @@ final class AppModel: ObservableObject {
     func forget(_ id: UUID, ownerConfirmedSaved: Bool) -> Bool {
         let hasAnyKey = keys.hasKey(for: id) || keys.hasPending(for: id)
         guard ForgetGate.mayForget(hasKey: hasAnyKey, ownerConfirmedSaved: ownerConfirmedSaved) else { return false }
+        if refuseScooterChange() { return false }
         if connection?.scooterID == id { dropConnection() }
         try? keys.remove(for: id)
         LastKnownStore(defaults: settings).remove(id)
@@ -147,6 +155,7 @@ final class AppModel: ObservableObject {
     @discardableResult
     func connect(_ id: UUID, addPick: UUID? = nil, fresh: Bool = false) -> ScooterConnection? {
         guard store.scooter(id) != nil else { return nil }
+        if connection?.scooterID != id, refuseScooterChange() { return nil }
         select(id)
         if let connection, connection.scooterID == id, !fresh {
             if connection.phase == .closed || connection.phase == .idle || isStopped(connection.phase) { connection.start() }
@@ -197,6 +206,7 @@ final class AppModel: ObservableObject {
     @discardableResult
     func startSimulation(charge: SimulationScene.Charge = SimulationScene.Charge()) -> ScooterConnection {
         if let connection, connection.isSimulated, connection.phase != .closed { return connection }
+        if let connection, refuseScooterChange() { return connection }
         dropConnection()
         let scheduler = makeScheduler()
         let c = ScooterConnection(scooterID: nil, title: L.simulatedScooter, transport: SimulatedTransport(scheduler: scheduler, charge: charge),
@@ -221,6 +231,7 @@ final class AppModel: ObservableObject {
     func disconnect() {
         guard let connection else { return }
         if connection.isSimulated { dropConnection(); return }
+        riderDisconnects += 1
         connection.close()
     }
 
@@ -240,7 +251,7 @@ final class AppModel: ObservableObject {
             self?.objectWillChange.send()
             // A Bluetooth event that wakes a suspended app runs an overdue background stop (the timer couldn't), after
             // this change has been published.
-            DispatchQueue.main.async { self?.checkBackgroundStopOnWake() }
+            DispatchQueue.main.async { self?.checkBackgroundStopOnWake(); self?.rides.linkChanged() }
         }
         // The charging rule ages its readings: re-read them every few seconds even if nothing arrives.
         refreshTimer?.invalidate()
@@ -303,7 +314,7 @@ final class AppModel: ObservableObject {
     /// iPhone yet: each line becomes its feature's state when that feature arrives.
     var workReasons: WorkReasons {
         if let workReasonsSource { return workReasonsSource() }
-        return WorkReasons(recording: false,        // isRecording(): ride recording
+        return WorkReasons(recording: rides.recording, // isRecording(): ride recording
                     chargeRecording: false,  // isChargeRecording(): charge recording
                     holding: false,          // holding(): keep-on's hold
                     chargeAlertHold: false,  // chargeAlertHold(): a watched charge alert
@@ -327,6 +338,8 @@ final class AppModel: ObservableObject {
     /// onPause. Leaving with no reason and the Background connection off ends the connection after ten seconds
     /// (BleController.suspend); coming back cancels that and connects with auto_connect on (applyWorkPolicy(true)).
     func appVisible(_ visible: Bool) {
+        // Android opens its ride store and warms the ride list when its service starts: here when Volt first comes up.
+        if visible { rides.open() }
         let shown = backgroundStop.setVisible(visible, nowMs: policyClock.nowMs, reasons: workReasons,
                                               backgroundConnection: policyBackgroundConnection)
         switch shown {
