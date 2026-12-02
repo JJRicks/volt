@@ -13,6 +13,8 @@ final class AppModel: ObservableObject {
     let store: SavedScooterStore
     let keys: OwnerKeyStore
     let bluetooth: BluetoothHub
+    /// Android's app_settings and the profiles' "active" id: auto_connect, and which saved scooter Home shows.
+    let settings: UserDefaults
     private let makeScheduler: () -> SessionScheduler
     /// Tests: a stand-in for the Bluetooth transport of a saved scooter's connection.
     var makeTransport: ((_ scooter: UUID, _ scheduler: SessionScheduler) -> ConnectionTransport)?
@@ -21,7 +23,9 @@ final class AppModel: ObservableObject {
     private let log = Logger(subsystem: "com.jjricks.volt", category: "app")
 
     init(storage: ScooterListStorage, secrets: SecretBackend, bluetooth: BluetoothHub = BluetoothHub(),
+         settings: UserDefaults = .standard,
          makeScheduler: @escaping () -> SessionScheduler = { DispatchSessionScheduler() }) {
+        self.settings = settings
         store = SavedScooterStore(storage: storage)
         keys = OwnerKeyStore(backend: secrets)
         self.bluetooth = bluetooth
@@ -67,6 +71,13 @@ final class AppModel: ObservableObject {
     @discardableResult
     func add(_ sighting: ScanSighting, keyText: String, name: String, pendingKeySaved: Bool = false) throws -> SavedScooter {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let added = try addScooter(sighting, keyText: keyText, trimmedName: trimmedName, pendingKeySaved: pendingKeySaved)
+        // Android's ScooterProfiles.create selects the new profile: it becomes the one Home shows.
+        select(added.id)
+        return added
+    }
+
+    private func addScooter(_ sighting: ScanSighting, keyText: String, trimmedName: String, pendingKeySaved: Bool) throws -> SavedScooter {
         if let existing = ScooterMatcher.match(sighting.candidate, among: store.scooters)?.scooter {
             if pendingKeyAtRisk(sighting, keyText: keyText) != nil,
                !ForgetGate.mayForget(hasKey: true, ownerConfirmedSaved: pendingKeySaved) {
@@ -116,14 +127,31 @@ final class AppModel: ObservableObject {
 
     // MARK: connections
 
-    /// The connection for this saved scooter, starting one if needed.
+    /// The connection for this saved scooter, starting one if needed. Connecting a scooter makes it the active one
+    /// (Android's My scooters: Connect uses that profile), so Home shows it.
     @discardableResult
     func connect(_ id: UUID, addPick: UUID? = nil, fresh: Bool = false) -> ScooterConnection? {
+        guard store.scooter(id) != nil else { return nil }
+        select(id)
         if let connection, connection.scooterID == id, !fresh {
-            if connection.phase == .closed || isStopped(connection.phase) { connection.start() }
+            if connection.phase == .closed || connection.phase == .idle || isStopped(connection.phase) { connection.start() }
             return connection
         }
-        guard let scooter = store.scooter(id) else { return nil }
+        let c = makeConnection(id, addPick: addPick)
+        use(c)
+        c.start()
+        return c
+    }
+
+    /// Home for a saved scooter that isn't connected: its connection, idle (nothing starts, no Bluetooth), so Home shows
+    /// Android's offline dashboard with the lock card's Connect. Does nothing while any connection is in use.
+    func showIdle(_ id: UUID) {
+        guard connection == nil, store.scooter(id) != nil else { return }
+        use(makeConnection(id, addPick: nil))
+    }
+
+    private func makeConnection(_ id: UUID, addPick: UUID?) -> ScooterConnection {
+        let scooter = store.scooter(id)!
         disconnect()
         let store = self.store, keys = self.keys
         let scheduler = makeScheduler()
@@ -144,8 +172,6 @@ final class AppModel: ObservableObject {
             keys.discardPending(for: id)
             return keys.hasKey(for: id) ? L.keptPreviousKey : nil
         }
-        use(c)
-        c.start()
         return c
     }
 
@@ -160,6 +186,14 @@ final class AppModel: ObservableObject {
         use(c)
         c.start()
         return c
+    }
+
+    /// Leaves the simulation (the banner's Exit, Developer options' switch): Home goes back to the active scooter, and
+    /// connects to it as opening the app would.
+    func exitSimulation() {
+        guard connection?.isSimulated == true else { return }
+        disconnect()
+        autoConnectOnOpen()
     }
 
     func disconnect() {
@@ -180,6 +214,73 @@ final class AppModel: ObservableObject {
     }
 
     private func isStopped(_ p: ScooterConnection.Phase) -> Bool { if case .stopped = p { return true } else { return false } }
+
+    // MARK: the active scooter and connecting automatically
+
+    /// Android's ScooterProfiles: the "active" profile id (select), and active(): that profile, else the first saved.
+    static let activeKey = "active"
+    /// Android's auto_connect (MoreScreen's My scooters › Connection & recording), on by default.
+    static let autoConnectKey = "auto_connect"
+    static let autoConnectDefault = true
+
+    /// The scooter Home shows: the one last selected (added or connected), else the first saved; nil with none saved.
+    var activeScooter: SavedScooter? {
+        ActiveScooter.pick(id: settings.string(forKey: AppModel.activeKey), among: saved)
+    }
+
+    func select(_ id: UUID) {
+        guard settings.string(forKey: AppModel.activeKey) != id.uuidString else { return }
+        settings.set(id.uuidString, forKey: AppModel.activeKey)
+        objectWillChange.send()
+    }
+
+    var autoConnect: Bool {
+        get { settings.object(forKey: AppModel.autoConnectKey) as? Bool ?? AppModel.autoConnectDefault }
+        set { settings.set(newValue, forKey: AppModel.autoConnectKey); objectWillChange.send() }
+    }
+
+    /// What BleController.connectLast did.
+    enum ConnectLast: Equatable {
+        /// Simulating: the simulation stays (Android's connectSimulation).
+        case simulation
+        /// No saved scooter (Android's NO_PROFILE notice).
+        case noScooter
+        /// The active scooter has no owner key (Profile.configured() is false): nothing to connect with.
+        case notConfigured
+        /// Already connecting to, or connected to, the active scooter.
+        case alreadyConnecting
+        case connecting(UUID)
+    }
+
+    /// Android's BleController.connectLast: connects to the active scooter, with its refusals. (Its "held back" refusal,
+    /// a release that went out unconfirmed, has no iPhone counterpart yet: the iPhone app has no Release.)
+    @discardableResult
+    func connectLast() -> ConnectLast {
+        if let connection, connection.isSimulated, connection.phase != .closed { return .simulation }
+        guard let p = activeScooter else { return .noScooter }
+        guard keys.keyForOwnerCheck(p.id) != nil else { return .notConfigured }
+        if let connection, connection.scooterID == p.id, !AppModel.disconnected(connection.phase) { return .alreadyConnecting }
+        connect(p.id)
+        return .connecting(p.id)
+    }
+
+    /// The app came to the front (ScooterService.applyWorkPolicy while visible): with auto_connect on and nothing
+    /// connecting or connected (Android's BleController.State.DISCONNECTED), connectLast. Nil: auto_connect is off or a
+    /// connection is already under way.
+    @discardableResult
+    func autoConnectOnOpen() -> ConnectLast? {
+        guard autoConnect else { return nil }
+        if let connection, !AppModel.disconnected(connection.phase) { return nil }
+        return connectLast()
+    }
+
+    /// Android's DISCONNECTED: not searching, connecting, checking the owner or connected.
+    static func disconnected(_ p: ScooterConnection.Phase) -> Bool {
+        switch p {
+        case .idle, .closed, .stopped: return true
+        default: return false
+        }
+    }
 
     // MARK: the scooter list
 
@@ -224,5 +325,14 @@ struct ScooterRow: Identifiable, Equatable {
         case .ready: return L.connected
         case .stopped(let why): return why
         }
+    }
+}
+
+/// Android's ScooterProfiles.active(): the profile whose id is stored as "active", else the first saved one (also what
+/// remove() falls back to when the active one goes), else none.
+enum ActiveScooter {
+    static func pick(id: String?, among saved: [SavedScooter]) -> SavedScooter? {
+        if let id, let match = saved.first(where: { $0.id.uuidString == id }) { return match }
+        return saved.first
     }
 }

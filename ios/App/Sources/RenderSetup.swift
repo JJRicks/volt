@@ -12,6 +12,10 @@
 //                                                               field (from ~2 s; the next status read shows it)
 //   -voltRender controls-lastknown-speed@<page>                the same from Maximum speed's field on (its card grey)
 //   -voltRender units                                         the Units settings page
+//   -voltRender home-empty | home-offline | home-connecting    Home with no saved scooter (Welcome), with a saved
+//                                                               scooter not connected (auto_connect off), and connecting
+//   -voltRender settings | settings-sim | developer            Settings (simulating: its Developer options value), and
+//                                                               Developer options while simulating
 //   -units mi | km | dual, -temperature_unit c | f            the unit settings (UserDefaults' argument domain)
 //   -dashboardLook volt | ios                                 the dashboard's look (also the DEBUG switch's setting)
 
@@ -33,8 +37,11 @@ struct RenderSetup {
     static let waitingKey = "ABCD EF01 2345"
 
     func makeModel() -> AppModel {
-        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend())
-        if screen == "scooters" || screen == "forget" {
+        // Renders keep their settings (the active scooter, auto_connect) off the real ones.
+        let settings = UserDefaults(suiteName: "volt-render")!
+        settings.removePersistentDomain(forName: "volt-render")
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings)
+        if ["scooters", "forget", "home-offline", "home-connecting", "settings"].contains(screen) {
             model.store.put(SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01",
                                          advertisedPid: "25382", serial: "N2538000US0000001"))
             model.store.put(SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "23452"))
@@ -64,31 +71,44 @@ struct RenderSetup {
             router.path = [.add, .addKey(s.id)]
         case "dashboard", "lock-locked":
             model.startSimulation()
-            router.path = [.simulation]
+            router.path = []
         case "charging-early", "charging-mid", "charging-top", "charging-mid-note":
             let charge = screen == "charging-early" ? SimulationScene.Charge(startPercent: 22.3, limit: 100)
                 : screen.hasPrefix("charging-mid") ? SimulationScene.Charge(startPercent: 55.4, limit: 80)
                 : SimulationScene.Charge(startPercent: 96.5, limit: 100)
             model.startSimulation(charge: charge)
-            router.path = [.simulation]
+            router.path = []
         case "more":
             model.startSimulation()
-            router.path = [.simulation, .moreReadings]
+            router.path = [.moreReadings]
         case "units":
-            router.path = [.units]
+            router.path = [.settings, .units]
+        case "scooters":
+            router.path = [.settings, .scooters]
+        case "settings":
+            router.path = [.settings]
+        case "settings-sim":
+            model.startSimulation()
+            router.path = [.settings]
+        case "developer":
+            model.startSimulation()
+            router.path = [.settings, .developer]
+        case "home-connecting":
+            // Bluetooth in the Simulator never finds the scooter: the connection stays in its first, busy phase.
+            if let id = model.activeScooter?.id { model.connect(id) }
         case "stale", "more-stale", "lock-disconnected":
             // The simulation's link ends after a few seconds: last-known values, "Disconnected · last seen".
             let c = model.startSimulation()
-            router.path = screen == "more-stale" ? [.simulation, .moreReadings] : [.simulation]
+            router.path = screen == "more-stale" ? [.moreReadings] : []
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { c.close() }
         case let s where s == "controls" || s.hasPrefix("controls@"):
             model.startSimulation()
-            router.path = [.simulation, .controls]
+            router.path = [.controls]
         case let s where s.hasPrefix("controls-lastknown@") || s.hasPrefix("controls-lastknown-speed@"):
             // A status too short for Low Battery Mode's field (offset 32), or (-speed) for every field from Maximum
             // speed's (offset 25), after one that had them: their last known values.
             let c = model.startSimulation()
-            router.path = [.simulation, .controls]
+            router.path = [.controls]
             let keep = s.hasPrefix("controls-lastknown-speed@") ? 26 : 33
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                 if let scene = c.simulationScene, let status = scene.scooter.replies[.vehicle] {
@@ -98,7 +118,7 @@ struct RenderSetup {
         case "lock-unlocked", "lock-pending", "lock-refused", "lock-notconfirmed":
             // The lock bar's states, through the real gated path on the simulated scooter.
             let c = model.startSimulation()
-            router.path = [.simulation]
+            router.path = []
             func at(_ seconds: Double, _ work: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work) }
             switch screen {
             case "lock-unlocked": at(2) { c.lock(false) }
@@ -113,6 +133,7 @@ struct RenderSetup {
                 at(1.5) { c.simulationScene?.scooter.acknowledgesChanges = false; c.lock(false) }
             }
         case "forget":
+            router.path = [.settings, .scooters]
             #if DEBUG
             router.renderForget = model.store.scooters.first?.id
             #endif

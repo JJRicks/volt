@@ -1,0 +1,184 @@
+// Android's Hub on the iPhone (HubPages): Home is the root and shows the active scooter (ScooterProfiles.active), or
+// the simulation while one runs; with no saved scooter, Android's first-run Welcome. Settings, its My scooters and
+// Developer options pages hang off Home as HubPages.PARENTS has them. Pages the iPhone doesn't have yet are left out
+// (work/ios-port/nav-STATE.md lists them in Android's Home order).
+
+import SwiftUI
+import VoltKit
+
+struct HomeScreen: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        // A simulation stays on Home until it's exited (its link may end by itself: last-known readings).
+        if let c = model.connection, c.isSimulated {
+            DashboardScreen(scooterID: nil)
+        } else if let active = model.activeScooter {
+            DashboardScreen(scooterID: active.id).id(active.id)
+        } else {
+            EmptyHome()
+        }
+    }
+}
+
+/// No saved scooter: Android opens on setup's Welcome ("Your scooter, no cloud", Get started). Its paths to an owner key
+/// are Android's own (USB, Shizuku, a backup); the iPhone's one path is Add a scooter, so Get started opens it.
+/// Settings stays reachable for Units and Developer options' Simulation, as Android's Skip leads to Home's gear.
+struct EmptyHome: View {
+    @EnvironmentObject private var router: Router
+
+    var body: some View {
+        VoltPage(title: L.welcomeTitle, subtitle: L.emptyScooters) {
+            EmptyView()
+        } bottom: {
+            Button(L.getStarted) { router.path = [.add] }
+                .buttonStyle(VoltPrimaryButtonStyle())
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { router.path = [.settings] } label: { Image(systemName: "gearshape") }
+                    .accessibilityLabel(L.settings)
+                    .tint(VoltPalette.text)
+            }
+        }
+    }
+}
+
+/// Settings (HubPages.SETTINGS), in Android's order with only the rows the iPhone has: Units; Scooters & data's My
+/// scooters; About's Developer options.
+struct SettingsView: View {
+    @EnvironmentObject private var model: AppModel
+    @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
+    @AppStorage(UnitPreferences.temperatureKey) private var temperature = UnitPreferences.temperatureDefault
+
+    var body: some View {
+        VoltPage(title: L.settings) {
+            SettingsGroup {
+                SettingsLinkRow(title: L.unitsTitle, value: UnitPreferences.summary(units: units, temperature: temperature), route: .units)
+            }
+            SettingsLabel(text: L.settingsSectionScooters)
+            SettingsGroup {
+                SettingsLinkRow(title: L.scooters, subtitle: scootersSubtitle, route: .scooters)
+            }
+            SettingsLabel(text: L.settingsSectionAbout)
+            SettingsGroup {
+                SettingsLinkRow(title: L.developerOptions, value: simulating ? L.simulating : nil, valueColor: VoltPalette.lab,
+                                route: .developer)
+            }
+        }
+        .navigationTitle(L.settings)
+    }
+
+    private var simulating: Bool { model.connection?.isSimulated == true && model.connection?.phase != .closed }
+
+    /// Android's "UT5 MAX · connected": the active scooter and its state.
+    private var scootersSubtitle: String? {
+        guard let active = model.activeScooter, let row = model.rows().first(where: { $0.id == active.id }) else { return nil }
+        return row.title + " · " + row.status.lowercased()
+    }
+}
+
+/// Settings › Developer options (HubPages.SETTINGS_DEVELOPER): Android's "Simulate scooter as connected" switch.
+struct DeveloperOptionsView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        let on = model.connection?.isSimulated == true && model.connection?.phase != .closed
+        VoltPage(title: L.developerOptions) {
+            SettingsGroup {
+                SettingsToggleRow(title: L.simulateScooter, isOn: Binding(
+                    get: { on },
+                    set: { if $0 { model.startSimulation() } else { model.exitSimulation() } }))
+            }
+            if on {
+                Text(L.simulationActive)
+                    .font(Saira.font(.regular, 15, relativeTo: .footnote))
+                    .foregroundStyle(VoltPalette.muted)
+                    .padding(.horizontal, 4)
+            }
+        }
+        .navigationTitle(L.developerOptions)
+    }
+}
+
+// MARK: Android's settings rows (MoreScreen's group, row and toggle row)
+
+struct SettingsLabel: View {
+    let text: String
+    var body: some View {
+        Text(text.uppercased())
+            .font(Saira.font(.semibold, 14, relativeTo: .footnote))
+            .kerning(1.2)
+            .foregroundStyle(VoltPalette.muted)
+            .padding(.horizontal, 6)
+            .padding(.top, 8)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct SettingsGroup<Content: View>: View {
+    @ViewBuilder let content: Content
+    var body: some View {
+        VoltCard(padding: 0) {
+            VStack(spacing: 0) { content }
+        }
+    }
+}
+
+struct SettingsLinkRow: View {
+    let title: String
+    var subtitle: String? = nil
+    var value: String? = nil
+    var valueColor: Color = VoltPalette.muted
+    let route: Route
+
+    var body: some View {
+        NavigationLink(value: route) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(Saira.font(.regular, 19, relativeTo: .body))
+                        .foregroundStyle(VoltPalette.text)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(Saira.font(.regular, 15, relativeTo: .subheadline))
+                            .foregroundStyle(VoltPalette.muted)
+                    }
+                }
+                Spacer(minLength: 8)
+                if let value {
+                    Text(value)
+                        .font(Saira.font(.regular, 17, relativeTo: .body))
+                        .foregroundStyle(valueColor)
+                        .multilineTextAlignment(.trailing)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(VoltPalette.muted)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            .frame(minHeight: 56)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct SettingsToggleRow: View {
+    let title: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            Text(title)
+                .font(Saira.font(.regular, 19, relativeTo: .body))
+                .foregroundStyle(VoltPalette.text)
+        }
+        .tint(VoltPalette.accent)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .frame(minHeight: 56)
+    }
+}

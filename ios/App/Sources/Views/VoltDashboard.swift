@@ -11,6 +11,11 @@ struct VoltDashboard: View {
     /// Lock (true) or unlock (false), through ScooterConnection.lock.
     var lock: (Bool) -> Void = { _ in }
     var switchChargeTime: () -> Void = {}
+    /// The lock card's Cancel while connecting (Android's busy connection action).
+    var cancel: (() -> Void)? = nil
+    /// Home's header (CleanHomeScreen): the name switches scooter (My scooters), the gear opens Settings.
+    var openScooters: (() -> Void)? = nil
+    var openSettings: (() -> Void)? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
 
     static let lockBarID = "lock-bar"
@@ -27,7 +32,8 @@ struct VoltDashboard: View {
                     ChargingHero(display: charging, preferred: state.chargeTimePreferred, switchTime: switchChargeTime)
                 }
                 batteryTile
-                LockBarView(bar: state.controls.lock, connect: state.canConnect ? retry : nil, toggle: lock)
+                LockBarView(bar: state.controls.lock, connect: state.canConnect ? retry : nil, toggle: lock,
+                            cancel: state.busy && !state.isSimulated ? cancel : nil)
                     .id(VoltDashboard.lockBarID)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: columns),
                           alignment: .leading, spacing: 12) {
@@ -80,13 +86,39 @@ struct VoltDashboard: View {
             }
             .font(Saira.font(.regular, 15, relativeTo: .subheadline))
             .foregroundStyle(VoltPalette.muted)
-            Text(state.title)
-                .font(Saira.font(.bold, 30, relativeTo: .largeTitle))
-                .foregroundStyle(VoltPalette.text)
-                .accessibilityAddTraits(.isHeader)
+            HStack(alignment: .center, spacing: 8) {
+                if let openScooters {
+                    Button(action: openScooters) { name.frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L.switchScooterDescription(state.title))
+                } else {
+                    name.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                // Android's search button sits before the gear; the iPhone has no Search page yet (nav-STATE.md).
+                if let openSettings {
+                    Button(action: openSettings) {
+                        Image(systemName: "gearshape")
+                            .font(.title3)
+                            .foregroundStyle(VoltPalette.text)
+                            .frame(width: 44, height: 44)
+                            .background(Circle().fill(VoltPalette.surface))
+                            .frame(width: 48, height: 48)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L.settings)
+                }
+            }
         }
         .padding(.horizontal, 4)
         .padding(.top, 4)
+    }
+
+    private var name: some View {
+        Text(state.title)
+            .font(Saira.font(.bold, 30, relativeTo: .largeTitle))
+            .foregroundStyle(VoltPalette.text)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private var statusTile: some View {

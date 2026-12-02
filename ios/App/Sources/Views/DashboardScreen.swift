@@ -42,7 +42,7 @@ struct DashboardScreen: View {
             }
             #endif
             ToolbarItem(placement: .topBarTrailing) {
-                if let connection, connection.phase != .closed {
+                if let connection, connection.isSimulated ? connection.phase != .closed : connection.phase == .ready {
                     Button(L.disconnect) { model.disconnect() }
                 }
             }
@@ -51,6 +51,10 @@ struct DashboardScreen: View {
 
     private var notConnected: some View {
         VStack(spacing: 16) {
+            if let scooterID {
+                // Home for a saved scooter: its idle connection, so the offline dashboard shows (with Connect).
+                Color.clear.onAppear { model.showIdle(scooterID) }
+            }
             Image(systemName: "scooter").font(.largeTitle).foregroundStyle(.secondary).accessibilityHidden(true)
             Text(L.notConnected).font(.title3)
             Button(L.connect) {
@@ -149,8 +153,11 @@ struct DashboardContent: View {
         let state = DashboardState(connection, units: units, temperature: temperature)
         Group {
         switch look {
-        case .volt: VoltDashboard(state: state, retry: retry, exitSimulation: { model.disconnect(); router.path = [] },
-                                  lock: { connection.lock($0) }, switchChargeTime: { connection.switchChargeTime() })
+        case .volt: VoltDashboard(state: state, retry: retry, exitSimulation: { model.exitSimulation(); router.path = [] },
+                                  lock: { connection.lock($0) }, switchChargeTime: { connection.switchChargeTime() },
+                                  cancel: { model.disconnect() },
+                                  openScooters: { router.path = [.settings, .scooters] },
+                                  openSettings: { router.path = [.settings] })
         case .ios: IOSDashboard(state: state, retry: retry)
         }
         }

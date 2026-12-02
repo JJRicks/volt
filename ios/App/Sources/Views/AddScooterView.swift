@@ -22,7 +22,7 @@ struct AddScooterView: View {
                 notice(L.bluetoothUnsupported)
                 Button(L.trySimulation) {
                     model.startSimulation()
-                    router.path = [.simulation]
+                    router.path = []
                 }
                 .buttonStyle(VoltPrimaryButtonStyle())
             case .unknown, .ready:
@@ -264,7 +264,8 @@ struct OwnerKeyView: View {
             entry.keyText = ""
             // A fresh connection, so a new key for a saved scooter is tried now (it stays pending until it passes).
             model.connect(scooter.id, addPick: s.id, fresh: true)
-            router.path = [.dashboard(scooter.id)]
+            // Android: the new scooter is the active one and setup ends on Home.
+            router.path = []
             return true
         } catch AppModel.AddError.pendingKeyNotSaved {
             return false
