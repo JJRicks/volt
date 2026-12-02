@@ -118,9 +118,9 @@ enum L {
     static func signalAccessibility(_ rssi: Int) -> String { TextCatalog.string("ios_signal_dbm_accessibility", rssi) }
 
     // MARK: Units (VoltKit's UnitWords: Android's More › Units wording)
-    static let unitsTitle = UnitWords.title
-    static let unitsDistance = UnitWords.distance
-    static let unitsTemperature = UnitWords.temperature
+    static var unitsTitle: String { UnitWords.title }
+    static var unitsDistance: String { UnitWords.distance }
+    static var unitsTemperature: String { UnitWords.temperature }
 
     // MARK: Dashboard
     static var battery: String { TextCatalog.string("dashboard_battery") }
@@ -162,6 +162,35 @@ enum L {
     static var lookVolt: String { TextCatalog.string("app_name") }
     static var lookIOS: String { TextCatalog.string("ios_look_ios") }
     static var noReadingsYet: String { TextCatalog.string("ios_readings_none") }
+
+    // MARK: Home and navigation (Android's Hub: HubPages, CleanHomeScreen's header, Settings, My scooters)
+    /// home_settings_description, hub_page_settings.
+    static var settings: String { TextCatalog.string("hub_page_settings") }
+    /// home_switch_scooter_description: the Home header's name, which opens My scooters.
+    static func switchScooterDescription(_ name: String) -> String { TextCatalog.string("home_switch_scooter_description", name) }
+    /// hub_settings_section_scooters, hub_settings_section_about.
+    static var settingsSectionScooters: String { TextCatalog.string("hub_settings_section_scooters") }
+    static var settingsSectionAbout: String { TextCatalog.string("hub_settings_section_about") }
+    /// more_section_developer, more_dev_simulate, more_dev_simulating, more_dev_simulation_active.
+    static var developerOptions: String { TextCatalog.string("more_section_developer") }
+    static var simulateScooter: String { TextCatalog.string("more_dev_simulate") }
+    static var simulating: String { TextCatalog.string("more_dev_simulating") }
+    static var simulationActive: String { TextCatalog.string("more_dev_simulation_active") }
+    /// more_prefs_connection, more_prefs_auto_connect (My scooters' Connection section).
+    static var connectionSection: String { TextCatalog.string("more_prefs_connection") }
+    static var autoConnect: String { TextCatalog.string("more_prefs_auto_connect") }
+    /// main_action_cancel_description, main_action_connect_description (Home's lock card).
+    static var cancelConnection: String { TextCatalog.string("main_action_cancel_description") }
+    static var connectScooter: String { TextCatalog.string("main_action_connect_description") }
+    /// onboarding_welcome_title, onboarding_welcome_get_started: Android's first-run Welcome.
+    static var welcomeTitle: String { TextCatalog.string("onboarding_welcome_title") }
+    static var getStarted: String { TextCatalog.string("onboarding_welcome_get_started") }
+    /// Home while Bluetooth keeps it from connecting, in Android's words (ble_bluetooth_off, ble_nearby_needed with
+    /// iOS's name for the permission, main_action_allow_nearby likewise, main_scan_no_bluetooth).
+    static var homeBluetoothOff: String { TextCatalog.string("ble_bluetooth_off") }
+    static var homeBluetoothNeeded: String { TextCatalog.string("ios_ble_permission_needed") }
+    static var allowBluetooth: String { TextCatalog.string("ios_ble_allow") }
+    static var homeNoBluetooth: String { TextCatalog.string("main_scan_no_bluetooth") }
 
     /// Telemetry's group names are English ids; these are the words shown for them (Android's ScooterReadingLabels.group).
     static func group(_ name: String) -> String { ScooterReadingLabels.group(name) }

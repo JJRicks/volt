@@ -13,7 +13,7 @@ struct MoreReadingsView: View {
     var body: some View {
         VoltPage(title: L.moreReadings) {
             if let c = model.connection {
-                ReadingsList(connection: c, exitSimulation: { model.disconnect(); router.path = [] })
+                ReadingsList(connection: c, exitSimulation: { model.exitSimulation(); router.path = [] })
             } else {
                 Text(L.noReadingsYet)
                     .font(Saira.font(.regular, 17, relativeTo: .body))

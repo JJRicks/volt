@@ -77,4 +77,6 @@
     <string name="ios_controls_experimental_not_on_phone">Tried from Experimental controls, which aren\'t on iPhone yet.</string>
     <string name="ios_controls_unknown_model">Volt doesn\'t know this model\'s controls yet. Readings and the lock work.</string>
     <string name="ios_controls_not_connected">Connect to change these controls.</string>
+    <string name="ios_ble_permission_needed">Bluetooth permission needed</string>
+    <string name="ios_ble_allow">Allow Bluetooth</string>
 </resources>
