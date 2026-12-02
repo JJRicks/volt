@@ -274,16 +274,65 @@ final class DevKeyImportTests: XCTestCase {
         }
         XCTAssertEqual(keys.pendingKeyText(for: existing.id), "ABCDEF012345")
         XCTAssertEqual(keys.keyText(for: existing.id), "860012345678")
-        XCTAssertFalse(exists("key.txt"), "deleted even when refused")
-        // The working key itself: nothing changes.
-        try FileManager.default.createDirectory(at: documents.appendingPathComponent("dev-import"), withIntermediateDirectories: true)
+        XCTAssertTrue(exists("key.txt"), "a refused import keeps its files")
+        // The working key itself while a different key waits: refused too (the waiting key is never dropped unseen).
         try write("key.txt", "860012345678")
         try write("mac.txt", "11:22:33:44:55:66")
+        guard case .refused = DevKeyImport.run(documents: documents, scooters: scooters, keys: keys, log: { _ in }) else {
+            return XCTFail("the saved key's import ignored the waiting key")
+        }
+        XCTAssertEqual(keys.pendingKeyText(for: existing.id), "ABCDEF012345")
+        XCTAssertTrue(exists("key.txt"))
+        // With nothing waiting, the working key itself: nothing changes.
+        keys.discardPending(for: existing.id)
         XCTAssertEqual(DevKeyImport.run(documents: documents, scooters: scooters, keys: keys) { _ in }, .imported(existing.id))
         XCTAssertEqual(keys.keyText(for: existing.id), "860012345678")
+        XCTAssertFalse(exists("key.txt"))
     }
 
-    func testRefusesBadFilesButStillDeletesThem() throws {
+    func testAPendingOnlyScooterTakesTheSameKeyAsItsSavedKey() throws {
+        // An interrupted Forget of an older build could leave only a pending key.
+        let scooters = SavedScooterStore(storage: InMemoryScooterListStorage())
+        let keys = OwnerKeyStore(backend: InMemorySecretBackend())
+        let existing = SavedScooter(name: "Mine", hardwareAddress: "66:55:44:33:22:11")
+        scooters.put(existing)
+        try keys.savePending("ABCDEF012345", for: existing.id)
+        try write("key.txt", "111111111111")
+        try write("mac.txt", "11:22:33:44:55:66")
+        guard case .refused = DevKeyImport.run(documents: documents, scooters: scooters, keys: keys, log: { _ in }) else {
+            return XCTFail("a pending-only key was bypassed")
+        }
+        XCTAssertNil(keys.keyText(for: existing.id))
+        try write("key.txt", "ABCDEF012345")
+        XCTAssertEqual(DevKeyImport.run(documents: documents, scooters: scooters, keys: keys) { _ in }, .imported(existing.id))
+        XCTAssertEqual(keys.keyText(for: existing.id), "ABCDEF012345")
+        XCTAssertFalse(keys.hasPending(for: existing.id))
+    }
+
+    func testForgetDeletesThePendingSlotFirst() throws {
+        final class FailingSecondDelete: SecretBackend {
+            var items: [String: Data] = [:]
+            var deletes = 0
+            func read(account: String) throws -> Data? { items[account] }
+            func write(_ data: Data, account: String) throws { items[account] = data }
+            func delete(account: String) throws {
+                deletes += 1
+                if deletes == 2 { throw SecretStoreError.keychain(-1) }
+                items[account] = nil
+            }
+        }
+        let backend = FailingSecondDelete()
+        let keys = OwnerKeyStore(backend: backend)
+        let id = UUID()
+        try keys.save("860012345678", for: id)
+        try keys.savePending("ABCDEF012345", for: id)
+        XCTAssertThrowsError(try keys.remove(for: id))
+        // Interrupted after the first delete: the saved key is left, never a pending key on its own.
+        XCTAssertFalse(keys.hasPending(for: id))
+        XCTAssertEqual(keys.keyText(for: id), "860012345678")
+    }
+
+    func testRefusesBadFilesAndKeepsThem() throws {
         for (key, mac) in [("86001234567", "11:22:33:44:55:66"), ("86:00:12:34:56:78", "11:22:33:44:55:66"),
                            ("860012345678", "not an address"), ("860012345678", "")] {
             try write("key.txt", key)
@@ -294,8 +343,9 @@ final class DevKeyImportTests: XCTestCase {
                                            keys: OwnerKeyStore(backend: backend)) { logs.append($0) }
             guard case .refused = outcome else { return XCTFail("\(key) \(mac): \(outcome)") }
             XCTAssertTrue(backend.accounts.isEmpty)
-            XCTAssertFalse(exists("key.txt"))
-            XCTAssertFalse(exists("mac.txt"))
+            XCTAssertTrue(exists("key.txt"), "a refused import keeps its files")
+            XCTAssertEqual(exists("mac.txt"), !mac.isEmpty)
+            try? FileManager.default.removeItem(at: documents.appendingPathComponent("dev-import/mac.txt"))
             XCTAssertFalse(logs.joined().contains("8600"), "no key in the log")
             try FileManager.default.createDirectory(at: documents.appendingPathComponent("dev-import"), withIntermediateDirectories: true)
         }

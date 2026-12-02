@@ -26,7 +26,7 @@ enum L {
     static let savedKeyConfirm = "I've saved this key somewhere safe"
     static let savedKeysConfirm = "I've saved these keys somewhere safe"
     static let savedKeyLabel = "Saved key"
-    static let pendingKeyLabel = "New key, not yet accepted by the scooter"
+    static let pendingKeyLabel = "New key, not confirmed yet"
     static let cancel = "Cancel"
     static let replacePendingTitle = "Replace the waiting key?"
     static let replacePendingMessage = "A new key for this scooter is still waiting for its owner check. Adding another key replaces it."

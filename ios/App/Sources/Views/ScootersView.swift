@@ -179,6 +179,8 @@ struct KeySaveSheet: View {
     let keys: [(key: String, pending: Bool)]
     /// Runs the action; returns false if refused.
     let act: (_ confirmedSaved: Bool) -> Bool
+    /// Shown inside the sheet when the action fails once the owner confirmed (Add's Keychain save); nil shows nothing.
+    var failure: String? = nil
 
     /// Forget: removes the scooter and every key it has.
     static func forget(row: ScooterRow, keys: [(key: String, pending: Bool)], forget: @escaping (Bool) -> Bool) -> KeySaveSheet {
@@ -189,13 +191,15 @@ struct KeySaveSheet: View {
     /// Add with another key while one is waiting for the owner check: the scooter may already be tied to that one.
     static func replacePending(_ pending: String, add: @escaping (Bool) -> Bool) -> KeySaveSheet {
         KeySaveSheet(title: L.replacePendingTitle, subtitle: L.replacePendingMessage, saveTitle: L.forgetSaveKeyTitle,
-                     saveBody: L.replacePendingSaveBody, actionTitle: L.saveAndContinue, keys: [(pending, true)], act: add)
+                     saveBody: L.replacePendingSaveBody, actionTitle: L.saveAndContinue, keys: [(pending, true)], act: add,
+                     failure: L.saveFailed)
     }
 
     @Environment(\.dismiss) private var dismiss
     @State private var revealed = false
     @State private var confirmed = false
     @State private var copied: String?
+    @State private var failed = false
 
     var body: some View {
         NavigationStack {
@@ -226,7 +230,16 @@ struct KeySaveSheet: View {
                 }
             } bottom: {
                 VStack(spacing: 10) {
-                    Button(actionTitle) { if act(confirmed) { dismiss() } }
+                    if failed, let failure {
+                        Text(failure)
+                            .font(Saira.font(.semibold, 16, relativeTo: .body))
+                            .foregroundStyle(VoltPalette.accentText)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Button(actionTitle) {
+                        if act(confirmed) { dismiss() } else { failed = confirmed || keys.isEmpty }
+                    }
                         .buttonStyle(VoltPrimaryButtonStyle())
                         .disabled(!ForgetGate.mayForget(hasKey: !keys.isEmpty, ownerConfirmedSaved: confirmed))
                     Button(L.cancel) { dismiss() }

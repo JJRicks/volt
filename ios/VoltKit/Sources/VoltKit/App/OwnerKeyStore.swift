@@ -88,9 +88,10 @@ public final class OwnerKeyStore {
     }
 
     /// Removes the key and any pending one. Callers check ForgetGate first: never drop the only copy unconfirmed.
+    /// The pending slot goes first, so an interrupted Forget leaves the saved key (never a pending key on its own).
     public func remove(for scooter: UUID) throws {
-        try backend.delete(account: scooter.uuidString)
         try backend.delete(account: OwnerKeyStore.pendingAccount(scooter))
+        try backend.delete(account: scooter.uuidString)
     }
 
     /// The stored key as text (12 upper-case hex characters), for Forget's "save it first" step. Never logged.

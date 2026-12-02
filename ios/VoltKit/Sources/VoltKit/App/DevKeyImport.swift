@@ -1,10 +1,11 @@
 // DEBUG builds only: a one-time owner-key import for a developer's test on a real iPhone, with no Add a scooter step.
 // At launch the app looks for Documents/dev-import/key.txt (one line: the 12-hex-character key) and mac.txt (the
 // scooter's advertised address), saves the key to the Keychain for the saved scooter at that address (adding one if
-// there is none), then deletes both files whatever happened, and logs only "dev key imported". Like Add, it never
+// there is none), then deletes both files, and logs only "dev key imported". A refused import keeps its files (so the
+// developer can see what went wrong and fix them) and logs only the reason, never the key. Like Add, it never
 // overwrites a working key: for a scooter that already has a different one, the import waits as a pending key until it
-// passes the owner check, and a different key already waiting is never replaced (it can't be shown here). Release
-// builds don't contain this code at all.
+// passes the owner check, and a different key already waiting is never replaced or dropped (it can't be shown here),
+// even when the import is the saved key itself. Release builds don't contain this code at all.
 
 #if DEBUG
 import Foundation
@@ -17,7 +18,8 @@ public enum DevKeyImport {
         /// The scooter already had a different working key: the import waits as its pending key until the owner check
         /// passes (OwnerKeyStore.savePending), so a mistyped import can't replace the key that works.
         case pending(UUID)
-        /// The files were there but unusable (the reason names no key or address). Both were deleted anyway.
+        /// The files were there but unusable, or a different key is waiting (the reason names no key or address). The
+        /// files stay.
         case refused(String)
     }
 
@@ -29,16 +31,15 @@ public enum DevKeyImport {
         let folder = documents.appendingPathComponent(folderName, isDirectory: true)
         let keyFile = folder.appendingPathComponent("key.txt"), macFile = folder.appendingPathComponent("mac.txt")
         guard fileManager.fileExists(atPath: keyFile.path) else { return .nothing }
-        defer {
+        let outcome = importFiles(keyFile: keyFile, macFile: macFile, scooters: scooters, keys: keys)
+        switch outcome {
+        case .imported, .pending:
+            log("dev key imported")
             try? fileManager.removeItem(at: keyFile)
             try? fileManager.removeItem(at: macFile)
             if let left = try? fileManager.contentsOfDirectory(atPath: folder.path), left.isEmpty {
                 try? fileManager.removeItem(at: folder)
             }
-        }
-        let outcome = importFiles(keyFile: keyFile, macFile: macFile, scooters: scooters, keys: keys)
-        switch outcome {
-        case .imported, .pending: log("dev key imported")
         case .refused(let reason): log("dev key import refused: " + reason)
         case .nothing: break
         }
@@ -61,17 +62,22 @@ public enum DevKeyImport {
         let id = scooter.id
         let key = OwnerKeyText.normalize(trimmed)
         // A working key stays put (as in Add): a different import waits for the owner check instead.
+        let waiting = keys.pendingKeyText(for: id)
         if let working = keys.keyText(for: id), working != key {
-            if let waiting = keys.pendingKeyText(for: id) {
+            if let waiting {
                 return waiting == key ? .pending(id) : .refused("a different new key is already waiting for this scooter")
             }
             do { try keys.savePending(trimmed, for: id) } catch { return .refused("the Keychain refused the key") }
             return .pending(id)
         }
+        // The saved key again, or no saved key: a different key already waiting is never dropped or bypassed unseen.
+        if let waiting, waiting != key { return .refused("a different new key is already waiting for this scooter") }
         if scooters.scooter(id) == nil { scooters.put(scooter) }
         if keys.keyText(for: id) == nil {
             do { try keys.save(trimmed, for: id) } catch { return .refused("the Keychain refused the key") }
         }
+        // A pending copy of the same key is now the saved key.
+        if waiting != nil { keys.discardPending(for: id) }
         return .imported(id)
     }
 }

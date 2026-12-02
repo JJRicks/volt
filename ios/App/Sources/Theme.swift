@@ -33,6 +33,12 @@ enum VoltPalette {
     /// VoltThemeTests checks the numbers).
     static let staleHex: (light: UInt32, dark: UInt32) = (0x878983, 0x75776F)
     static let stale = dynamic(staleHex.light, staleHex.dark)
+    /// The same line below the default Dynamic Type size, where it is no longer large text: at least 4.5:1 on the card
+    /// (4.66:1 light, 4.62:1 dark), still fainter than muted.
+    static let staleSmallHex: (light: UInt32, dark: UInt32) = (0x737570, 0x878981)
+    static let staleSmall = dynamic(staleSmallHex.light, staleSmallHex.dark)
+    /// The stale colour for a text size: below the default size, the 4.5:1 one.
+    static func stale(for size: DynamicTypeSize) -> Color { size < .large ? staleSmall : stale }
 }
 
 /// WCAG 2 contrast ratio of two sRGB colours (1...21).

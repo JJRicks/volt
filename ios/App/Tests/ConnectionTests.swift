@@ -506,6 +506,26 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.keys.keyText(for: s.id), testKey)
     }
 
+    func testAddAfterAnInterruptedForgetWithOnlyAPendingKey() throws {
+        let (model, s, sighting) = try waitingKey()
+        try model.keys.remove(for: s.id) // the store as an interrupted Forget of an older build could leave it:
+        try model.keys.savePending("ABCDEF012345", for: s.id) // a pending key and no saved one
+        XCTAssertFalse(model.keys.hasKey(for: s.id))
+        // Another key: the pending one is shown first, then the typed key becomes the saved key.
+        XCTAssertEqual(model.pendingKeyAtRisk(sighting, keyText: "111111111111"), "ABCDEF012345")
+        XCTAssertThrowsError(try model.add(sighting, keyText: "111111111111", name: ""))
+        _ = try model.add(sighting, keyText: "111111111111", name: "", pendingKeySaved: true)
+        XCTAssertEqual(model.keys.keyText(for: s.id), "111111111111")
+        XCTAssertFalse(model.keys.hasPending(for: s.id))
+        // The same key as the pending one: it becomes the saved key with nothing to confirm.
+        try model.keys.remove(for: s.id)
+        try model.keys.savePending("ABCDEF012345", for: s.id)
+        XCTAssertNil(model.pendingKeyAtRisk(sighting, keyText: "abcdef012345"))
+        _ = try model.add(sighting, keyText: "abcdef012345", name: "")
+        XCTAssertEqual(model.keys.keyText(for: s.id), "ABCDEF012345")
+        XCTAssertFalse(model.keys.hasPending(for: s.id))
+    }
+
     func testReAddWithTheWaitingKeyKeepsIt() throws {
         let (model, s, sighting) = try waitingKey()
         XCTAssertNil(model.pendingKeyAtRisk(sighting, keyText: "abcdef 012345"), "the same key typed again: nothing at risk")
@@ -584,6 +604,13 @@ final class DashboardWordsTests: XCTestCase {
             XCTAssertLessThan(ratio, contrastRatio(muted, card))
         }
         XCTAssertEqual(contrastRatio(0x000000, 0xFFFFFF), 21, accuracy: 0.001)
+        // Below the default Dynamic Type size the line is no longer large text: 4.5:1, still fainter than muted.
+        for (stale, card, muted) in [(VoltPalette.staleSmallHex.light, VoltPalette.surfaceHex.light, UInt32(0x62645E)),
+                                     (VoltPalette.staleSmallHex.dark, VoltPalette.surfaceHex.dark, UInt32(0x9A9C95))] {
+            let ratio: Double = contrastRatio(stale, card)
+            XCTAssertGreaterThanOrEqual(ratio, 4.5, String(format: "%06X on %06X: %.2f:1", stale, card, ratio))
+            XCTAssertLessThan(ratio, contrastRatio(muted, card))
+        }
     }
 }
 

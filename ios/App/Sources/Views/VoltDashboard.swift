@@ -120,7 +120,7 @@ struct VoltDashboard: View {
                     // The range estimate ages by its own rule too: a stale one is fainter and read as last known.
                     Text(line)
                         .font(Saira.font(.regular, 20, relativeTo: .title3))
-                        .foregroundStyle(state.r.range.live ? VoltPalette.muted : VoltPalette.stale)
+                        .foregroundStyle(state.r.range.live ? VoltPalette.muted : VoltPalette.stale(for: typeSize))
                         .accessibilityValue(state.r.range.live ? "" : L.lastKnown)
                 }
                 ChargeBar(fraction: Double(state.r.batteryPercent ?? 0) / 100, charging: state.r.charging == true)
