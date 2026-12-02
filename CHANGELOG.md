@@ -1,5 +1,59 @@
 # Changelog
 
+## 2.0.7 — 2026-12-02
+
+Volt 2.0.7 adds riding totals to the Ride page, puts the manual's tire pressure, torque and a short how-to on the Maintenance page, keeps the map tiles you've viewed on the phone up to a limit you choose, allows for the slow finish at the top of a charge on scooters other than the UT5 MAX, and can keep a locked scooter on while it charges. Plus fixes to recording, the odometer and riding mode.
+
+- **Riding totals.** The Ride page shows how far you've ridden **Today**, over **3 days**, **This week** and **This month**, above Recent rides, each with its number of rides and riding time.
+- **Maintenance numbers.** Each row from your model's manual on the Maintenance page now shows the number the manual prints for that job, such as the tire pressure in psi (with bar) or a screw's torque in N·m, and one short line on how to do it, above the page it cites.
+- **Map storage.** The map tiles you've viewed now stay on the phone, up to a limit you choose in **Map settings** (100 MB, 250 MB or 1 GB), so the maps still show those places offline. The tiles viewed longest ago go first, and **Clear** empties the store.
+- **A truer time to full near the top (all but the UT5 MAX).** The time to 100% now allows for the charger's slow finish instead of counting down as if full power lasted to 100%. Before, a GT3 Max at 96% could show 24 minutes for an hour's wait, and the time grew as the current faded.
+- **Keep the scooter on while charging.** A locked scooter turns itself off when its lock duration runs out, even on its charger, and Volt's connection and charge recording end with it. A new switch in **Battery & charging**, off to start, sets the lock duration to 24 h while a locked scooter charges and puts yours back when the charge ends.
+- **Recording errors in your language.** When storage fills during a ride, the message on the Ride page, in the recording notification and in the pop-up now follows Volt's language, as Clean Home already did. It was always in English.
+- **Update notes say when they were cut.** When a release's notes are too long for the update dialog, it now says **Only the first notes fit here.**, and notes cut right after a full stop no longer end in a stray "…".
+- **Languages:** all new and changed text in this release is translated in all ten beta languages, with no English fallback. The What's new notes themselves stay in English.
+
+### Rides and recording
+
+- **Riding totals.** Only saved rides count, with the same distance and time the Rides list shows, in your units; the ride being recorded counts once it's saved. A ride counts, whole, on the day it started. **3 days** is today and the two days before, and the week starts on your phone's first day of the week. The tiles turn over at midnight while the page is open. A period whose rides have no measured distance shows **—**, and one where only some do shows the sum as a minimum (**≥**). On a narrow screen or with large text, the labels shorten (**Week**, **Month**) and the tiles go two to a row, then one, instead of being cut.
+- **A held short ride lasts its day.** A short ride held for **Undo** is now kept where Android doesn't clear it when the phone runs low on storage, so it can still come back for the whole 24 hours. Rides held before the update move over and keep their time.
+- **No "Ride saved" beside a pause.** A ride that ended after a storage-full pause no longer shows **Ride saved** next to **Paused: storage full** on Clean Home.
+- **Storage full, in your language.** **Storage full: free space, then Retry save** and **Paused: storage full** now come in Volt's language everywhere they show, and switch with it if you change the language while they're up.
+
+### Charging
+
+- **The slow finish.** On scooters without their own finish model (all but the UT5 MAX), the last 10% now includes the time the charger spends at full current while the percent holds, and then its fade, so the time keeps counting down while the percent stands still. The GT3 Max on its standard charger uses a finish measured on a real charge; other models and chargers use a cautious general one, which errs long. **Charge done by** plans with the same finish. Once Volt has recorded one of your own complete charges, what it learned from that sets the time, as before.
+- **Better learning.** A percent the battery gauge races through just after you plug in no longer teaches Volt a wrong time, so **What Volt has learned** stops saying recordings disagree over it. On models without charger detection, a first automatic charge that was really on the high-speed charger stops shaping the standard charger's times once your own standard charges disagree with it.
+- **Estimating after a charger swap (UT5 MAX).** A charger swapped while Volt is in the background no longer ends **Estimating time left** a minute early with a time for the wrong charger.
+- **Keep the scooter on while charging.** It acts only on a locked scooter whose lock duration is under 24 h, once per charge, and only on models whose lock duration Volt has confirmed; it never changes any other setting. A complete charge puts your value back at once. Below that, charging has to stay off for 3 minutes, so a charger's short pause keeps the 24 h. If the connection drops first, Volt puts your value back the next time it connects and the scooter isn't charging. If you change the lock duration yourself, in Volt or in NAVEE's app, Volt leaves yours alone, and turning the switch off mid-charge puts it back at once. Home's charging view says so in one line, for example **Lock duration 24 h while charging · back to 6 h after**. The first time a locked charge would outlast your lock duration, Home suggests the switch once. The switch is kept in backups.
+
+### Maintenance
+
+- **The manual's numbers.** Tire pressure is shown as the manual prints it in psi, with Volt's conversion to bar marked ≈; screw torque in N·m. Each how-to line is shortened from the manual's own words. Models whose manual Volt cites show them; the UT5 MAX and the S65C don't have them yet and look as before.
+
+### Maps
+
+- **Map storage.** Tiles live in Volt's own storage, which Android doesn't clear by itself, and never go into backups; the limit does. Lowering the limit trims the store at once. **Clear** asks first, removes only map tiles (your rides and routes stay), and also empties any tiles left in the old cache. Tiles saved before the update move into the store the first time a map opens. If the phone is full, the map still shows the tile and the store frees a little room. Volt still downloads a tile only when a map shows it: there's no "download this area", which the map providers' terms don't allow.
+- **Search finds Map storage.** It opens Map settings with the storage rows in view.
+- **Map settings** now closes when a notification's tap opens another page, and still stays open through a rotation or a fold.
+
+### Riding mode
+
+- **Chips come back.** In Focus, a chip too wide for its row in any form, such as the GPS chip after one very wide fix in a narrow window, now steps aside instead of being cut off, and comes back once its value fits again.
+- **Chips fit better.** On Trace, a chip that widened for a long value no longer shrinks when another chip's value grows. In a short row, chips take their shorter names before one hides, so the Clock stays and only the last chip gives way, and a GPS state keeps its words while a shorter name fits.
+
+### Home and the odometer
+
+- **The locked lock switch in the light theme.** Its thumb is now dark with a white padlock; it was white on the white bar.
+- **The Ride clock at the largest text.** At the largest text and display size, Trip, Battery and Range give way so **Open riding mode** stays whole.
+- **Odometer fixes.** When the scooter sends a short status report now and then, Home and riding mode no longer show a much smaller lifetime odometer for it, live or after a disconnect, and the reading shown offline carries its own time. A reset of the scooter's odometer around the switch from whole kilometres to tenths is now caught and carried over like any other reset. A backup or restore started while connected keeps the odometer's latest state.
+
+### Upgrading and going back
+
+- Nothing needs doing to update, and scooters you've already set up keep working as before. Ride and charge exports and charge recordings keep 2.0.6's format.
+- If you go back to 2.0.6 while **Keep the scooter on while charging** holds a charge at 24 h, set your lock duration back by hand. 2.0.6 doesn't see the stored map tiles and downloads tiles again as its maps show them.
+- A backup made by 2.0.7 restores only in 2.0.7 or later: Volt 2.0.6 refuses it and says the backup needs a newer app version.
+
 ## 2.0.6 — 2026-11-25
 
 Volt 2.0.6 ends a ride when you plug the scooter in, so the charge recording and the live charging card can take over, stops keeping accidental short rides (with an Undo), shows **Charging slowed** sooner, makes a recording ride a Live Update on Android 16, and adds a Ride clock to Clean Home while a ride records. Plus fixes to the recording rules.
