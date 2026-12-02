@@ -1403,6 +1403,7 @@ public final class HubValidation extends ValidationInstrumentation {
                 String[] place = onMain(() -> placeOf(anchor));
                 problem = place[0] != null ? place[0] : !"sheet".equals(place[1]) ? "it did not open in the Map settings dialog (" + place[1] + ")" : null;
             }
+            if (problem == null) problem = mapSettingsThroughRebuild();
             backToSearch();
             return problem == null ? null : "Map storage with an online map on: " + problem;
         } finally {
@@ -1410,6 +1411,78 @@ public final class HubValidation extends ValidationInstrumentation {
             if (prior instanceof Boolean) restore.putBoolean(key, (Boolean) prior); else restore.remove(key);
             restore.commit();
         }
+    }
+
+    /**
+     * Map settings open over Recording settings stays open through a rebuild (a rotation, a fold or a service rebind:
+     * MainActivity.rebuild), as before #674 (#674 review, F04: listing it with the page's dialogs closed it there). Then a
+     * custom map's setup opened over it (ProviderControl.chose(3), as tapping Custom does) and still open at a second
+     * rebuild ends in its consent step once a source is saved and the setup closes: its control is still attached, so
+     * enable() shows the explanation instead of returning early with nothing turned on. The consent is cancelled; every
+     * map preference touched is put back. Null when all of that holds.
+     */
+    private String mapSettingsThroughRebuild() throws Exception {
+        // Map settings as the page holds it: MoreScreen.mapDialog, or (as #674 had it) among the page's dialogs.
+        // The page or, on a Hub page, one of its parts (as placeOf looks).
+        android.app.Dialog dialog = onMain(() -> {
+            Object screen = field(activity, "screen");
+            List<Object> parts = new ArrayList<>();
+            parts.add(screen);
+            if (screen.getClass().getSimpleName().equals("HubPageScreen")) parts.addAll((List<?>) field(screen, "parts"));
+            for (Object part : parts) {
+                Object held = fieldOrNull(part, "mapDialog"), listed = fieldOrNull(part, "dialogs");
+                if (held instanceof android.app.Dialog) return (android.app.Dialog) held;
+                if (listed instanceof List) for (Object d : (List<?>) listed)
+                    if (d instanceof android.app.Dialog && ((android.app.Dialog) d).isShowing() && ((android.app.Dialog) d).getWindow() != null
+                            && ((android.app.Dialog) d).getWindow().getDecorView().findViewWithTag("map_settings_storage") != null) return (android.app.Dialog) d;
+            }
+            return null;
+        });
+        if (dialog == null || !onMain(dialog::isShowing)) return "Map settings is not open over the page";
+        main(() -> activity.rebuild()); settle();
+        if (!onMain(dialog::isShowing)) return "Map settings closed at a rebuild (a rotation or a fold)";
+        String[] keys = {"map_tile_url", "map_tile_attribution", "map_tile_attribution_url", "map_basemap_enabled", "map_basemap_explained"};
+        java.util.Map<String, Object> prior = new java.util.HashMap<>();
+        for (String k : keys) prior.put(k, onMain(() -> settings().getAll().get(k)));
+        Object[] control = {null};
+        try {
+            require(settings().edit().remove("map_tile_url").remove("map_basemap_enabled").remove("map_basemap_explained").commit(), "Map fixture failed");
+            settle();
+            main(() -> control[0] = firstOfClass(dialog.getWindow().getDecorView(), "MapPreferences$ProviderControl"));
+            if (control[0] == null) return "Map settings has no provider control";
+            // Custom, with no custom source saved: the setup dialog opens over Map settings.
+            main(() -> invoke(control[0], "chose", new Class<?>[]{int.class}, 3));
+            settle();
+            main(() -> activity.rebuild()); settle();
+            if (!onMain(dialog::isShowing)) return "Map settings closed at a rebuild with a custom map's setup over it";
+            // The setup saves a source and closes, as its Save does after its checks.
+            require(settings().edit().putString("map_tile_url", "https://tiles.example.com/{z}/{x}/{y}.png").putString("map_tile_attribution", "Example")
+                    .putString("map_tile_attribution_url", "https://tiles.example.com/").commit(), "Custom source fixture failed");
+            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK); settle();
+            if (!onMain(dialog::isShowing)) return "Closing the custom setup closed Map settings too";
+            Object prompt = onMain(() -> fieldOrNull(control[0], "prompt"));
+            boolean asked = prompt instanceof android.app.Dialog && onMain(((android.app.Dialog) prompt)::isShowing);
+            if (!asked) return "A custom map saved after a rebuild did not reach its consent step (map_basemap_enabled="
+                    + onMain(() -> settings().getAll().get("map_basemap_enabled")) + ")";
+            main(() -> ((android.app.Dialog) prompt).cancel()); settle();
+            return null;
+        } finally {
+            SharedPreferences.Editor restore = settings().edit();
+            for (String k : keys) {
+                Object v = prior.get(k);
+                if (v instanceof Boolean) restore.putBoolean(k, (Boolean) v); else if (v instanceof String) restore.putString(k, (String) v); else restore.remove(k);
+            }
+            restore.commit();
+            settle();
+        }
+    }
+
+    /** The first view under view whose class name ends with suffix, or null. Main thread. */
+    private static View firstOfClass(View view, String suffix) {
+        if (view == null) return null;
+        if (view.getClass().getName().endsWith(suffix)) return view;
+        if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) { View found = firstOfClass(((ViewGroup) view).getChildAt(i), suffix); if (found != null) return found; }
+        return null;
     }
 
     /**
@@ -1560,9 +1633,12 @@ public final class HubValidation extends ValidationInstrumentation {
         parts.add(screen);
         if (screen.getClass().getSimpleName().equals("HubPageScreen")) parts.addAll((List<?>) field(screen, "parts"));
         for (Object part : parts) {
-            Object dialogs = fieldOrNull(part, "dialogs");
-            if (!(dialogs instanceof List)) continue;
-            for (Object dialog : (List<?>) dialogs) {
+            Object dialogs = fieldOrNull(part, "dialogs"), held = fieldOrNull(part, "mapDialog");
+            List<Object> open = new ArrayList<>();
+            if (dialogs instanceof List) open.addAll((List<?>) dialogs);
+            // Map settings is kept apart from the page's dialogs (MoreScreen.mapDialog) so a rebuild leaves it open.
+            if (held != null) open.add(held);
+            for (Object dialog : open) {
                 if (!(dialog instanceof android.app.Dialog) || !((android.app.Dialog) dialog).isShowing() || ((android.app.Dialog) dialog).getWindow() == null) continue;
                 View control = ((android.app.Dialog) dialog).getWindow().getDecorView().findViewWithTag(anchor);
                 if (control == null) continue;
