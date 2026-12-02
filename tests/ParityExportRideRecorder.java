@@ -72,7 +72,13 @@ final class ParityExportRideRecorder {
             values.add(raw / 10.0); values.add(raw * 0.1); values.add(raw / 100.0); values.add(raw * 0.01); values.add(raw / 1000.0);
             values.add(raw * 0.001); values.add(raw * 1.609344); values.add(raw / 1.609344); values.add(raw * 0.0001);
         }
-        for (int i = 0; i < 1500; i++) values.add(random.nextDouble() * Math.pow(10, random.nextInt(30) - 12));
+        // Powers of ten by multiplication and division only: Math.pow's last bits differ between platforms' JDKs.
+        for (int i = 0; i < 1500; i++) {
+            int exponent = random.nextInt(30) - 12;
+            double scale = 1;
+            for (int k = 0; k < Math.abs(exponent); k++) scale = exponent > 0 ? scale * 10 : scale / 10;
+            values.add(random.nextDouble() * scale);
+        }
         for (int i = 0; i < 1500; i++) {
             double d = Double.longBitsToDouble(random.nextLong());
             if (!Double.isNaN(d)) values.add(d);
