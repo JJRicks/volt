@@ -225,6 +225,30 @@ final class ControlPanelTests: XCTestCase {
         XCTAssertEqual(rig.row("charge_limit")?.current, 80, "the fields it has still read")
     }
 
+    /// #693 r2: once a status lacks a field it reported before, the row shows the last known value, not a dash, and
+    /// neither the row nor a tap can write it (Android: actual = live else displayFeatures(); available needs live).
+    func testALaterStatusWithoutTheFieldKeepsItsLastKnownValueGreyed() {
+        let rig = open()
+        let before = rig.row("low_power")!
+        XCTAssertNotNil(before.current)
+        XCTAssertFalse(before.lastKnown)
+        XCTAssertTrue(before.enabled)
+        let known = before.current!
+        let limit = rig.row("charge_limit")!.current
+        if let status = rig.scene.scooter.replies[.vehicle] { rig.scene.scooter.replies[.vehicle] = Array(status.prefix(33)) }
+        rig.run(70) // past the status poll and its freshness
+        let after = rig.row("low_power")!
+        XCTAssertEqual(after.current, known, "the last known value, never a dash or Off")
+        XCTAssertTrue(after.lastKnown)
+        XCTAssertFalse(after.enabled)
+        let other = before.options.first { $0.value != known }!.value
+        guard case .refused(.fieldAbsent, _) = rig.panel.change("low_power", to: other) else { return XCTFail("a last known value wrote") }
+        XCTAssertTrue(rig.scene.scooter.changes.isEmpty)
+        let charge = rig.row("charge_limit")!
+        XCTAssertEqual(charge.current, limit, "the fields it still reports stay live")
+        XCTAssertFalse(charge.lastKnown)
+    }
+
     func testTheLockBarTakesTheNewestReportFromEither0x70Or0x90() {
         let rig = open()
         XCTAssertEqual(rig.lock.state, .locked)

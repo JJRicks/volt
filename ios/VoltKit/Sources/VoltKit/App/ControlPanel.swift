@@ -89,7 +89,7 @@ public final class ControlPanel {
         public let unit: String
         /// Every value the row offers: exactly those its decision allows, in order.
         public let options: [Option]
-        /// The scooter's value by readback, or nil.
+        /// The scooter's value by readback, else its last known value (lastKnown), or nil.
         public let current: Int?
         public let currentText: String?
         /// A tap may ask for a change now (the gate decides again when it's sent).
@@ -98,6 +98,9 @@ public final class ControlPanel {
         public let pendingValue: Int?
         /// The latest result, refusal, or "Unconfirmed here"; nil when there's nothing to say.
         public let note: String?
+        /// current is the last value a status reported, which the latest one lacks: drawn greyed, never writable
+        /// (Android: actual = the live value, else displayFeatures(); a row is available only with a live value).
+        public var lastKnown: Bool = false
         public var id: String { key }
         public var pending: Bool { pendingValue != nil }
         /// The toggle's On value (1, or the second option), for a switch.
@@ -136,6 +139,8 @@ public final class ControlPanel {
     /// Each control's latest result and when it came (the connection's session clock, shared by its sessions).
     private var results: [String: (result: Result, atMs: Int64)] = [:]
     private var lastLock: LockBar.State = .unknown
+    /// Each readable control's last reported value (Android's displayFeatures, kept here for the connection only).
+    private var lastKnown: [String: Int] = [:]
     private var confirmations = 0
 
     public init() {}
@@ -161,9 +166,10 @@ public final class ControlPanel {
         guard offered(feature, session).contains(value) else {
             return record(feature, .invalid(ControlsText.refusalOutsideDomain))
         }
-        // A toggle whose field the latest status doesn't report is unknown, never Off: a tap writes nothing.
+        // A field the latest status doesn't report is unknown (a toggle never Off; any other row at most its last known
+        // value, greyed): a tap writes nothing (Android's rows are available only with a live value).
         let decision = session.decision(feature)
-        if ScooterCommands.feature(feature)?.type == .toggle, decision.variant?.readable == true, decision.current == nil {
+        if decision.variant?.readable == true, decision.current == nil {
             return record(feature, .refused(.fieldAbsent, ControlsText.reasonFieldAbsent))
         }
         return record(feature, session.change(feature, to: value))
@@ -338,15 +344,22 @@ public final class ControlPanel {
             default: return .choice
             }
         }()
-        let current = decision.current
+        let reported = decision.current
+        if let reported { lastKnown[f.key] = reported }
+        // The latest status lacks a readable field: its last known value, greyed and not writable.
+        let remembered = reported == nil && decision.variant?.readable == true ? lastKnown[f.key] : nil
+        let current = reported ?? remembered
         let live = s.state == .ready
         let pending = s.pendingChange.flatMap { $0.request.feature == f.key ? $0.request.value : nil }
         // A toggle with no reported value is unknown (never shown or written as Off).
         let unknownToggle = kind == .toggle && current == nil
         let enabled = live && pending == nil && s.pendingChange == nil && decision.rowTappable && !values.isEmpty && !unknownToggle
-        return Row(key: f.key, label: f.label, about: f.description, kind: kind, unit: decision.variant?.unit ?? f.unit, options: options,
-                   current: current, currentText: current.map { decision.label($0) }, enabled: enabled, pendingValue: pending,
-                   note: note(f.key, decision, pending: pending != nil, live: live, descriptor: s.descriptor))
+            && remembered == nil
+        var row = Row(key: f.key, label: f.label, about: f.description, kind: kind, unit: decision.variant?.unit ?? f.unit, options: options,
+                      current: current, currentText: current.map { decision.label($0) }, enabled: enabled, pendingValue: pending,
+                      note: note(f.key, decision, pending: pending != nil, live: live, descriptor: s.descriptor))
+        row.lastKnown = remembered != nil
+        return row
     }
 
     private func experimentalRow(_ f: ScooterCommands.Feature, _ s: Session) -> Row {

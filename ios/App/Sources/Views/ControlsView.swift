@@ -134,7 +134,7 @@ private struct TopSpeedCard: View {
 
     /// Android's red gradient while live; grey when only last-seen values are known.
     private var cardFill: AnyShapeStyle {
-        guard live else { return AnyShapeStyle(VoltPalette.raised) }
+        guard live, !row.lastKnown else { return AnyShapeStyle(VoltPalette.raised) }
         let deep = Color(red: 0.72, green: 0.1, blue: 0.13)
         return AnyShapeStyle(LinearGradient(colors: [VoltPalette.accent, deep], startPoint: .topLeading, endPoint: .bottomTrailing))
     }
@@ -213,7 +213,8 @@ private struct ControlRowView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(row.label)
                 .font(Saira.font(.medium, 19, relativeTo: .body))
-                .foregroundStyle(VoltPalette.text)
+                // Android greys the name of a row it can't change from a live value (its last known value).
+                .foregroundStyle(row.lastKnown ? VoltPalette.muted : VoltPalette.text)
                 .fixedSize(horizontal: false, vertical: true)
             if row.kind == .experimental {
                 Text(ControlsText.experimentalBadge.uppercased())
