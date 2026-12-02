@@ -127,7 +127,7 @@ final class RideRecorderParityTests: XCTestCase {
             defer { try? FileManager.default.removeItem(at: root) }
             let ridesFolder = root.appendingPathComponent("rides"), held = root.appendingPathComponent("held")
             let makeId = RecorderParity.ids()
-            var library = try RideLibrary(directory: ridesFolder, makeId: makeId)
+            var library = try RideLibrary(directory: ridesFolder, heldDirectory: held, makeId: makeId)
             var ids: [String] = []
             for op in script["ops"] as! [[Any]] {
                 func long(_ i: Int) -> Int64 { (op[i] as! NSNumber).int64Value }
@@ -152,7 +152,6 @@ final class RideRecorderParityTests: XCTestCase {
                     let outcome: String
                     do { try library.rename(id: ids[Int(long(1))], name: op[2] as? String); outcome = "ok" } catch { outcome = "refused" }
                     XCTAssertEqual(outcome, op[3] as? String, "\(name): rename")
-                case "hold": library.hold = RideHold(root: held)
                 case "stop":
                     let index = library.activeId.flatMap { ids.firstIndex(of: $0) } ?? -1
                     let km = RecorderParity.double(op[5]), answer = op[6] as? Bool
@@ -173,7 +172,7 @@ final class RideRecorderParityTests: XCTestCase {
                     let journal = try library.journal(ids[Int(long(1))])
                     let handle = try FileHandle(forWritingTo: journal)
                     try handle.seekToEnd(); try handle.write(contentsOf: Data((op[2] as! String).utf8)); try handle.close()
-                    library = try RideLibrary(directory: ridesFolder, makeId: makeId)
+                    library = try RideLibrary(directory: ridesFolder, heldDirectory: held, makeId: makeId)
                 default: XCTFail("\(name): unknown op \(op[0])")
                 }
             }

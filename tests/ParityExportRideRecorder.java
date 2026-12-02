@@ -163,6 +163,8 @@ final class ParityExportRideRecorder {
             folders.add(folder);
             held = new File(folder, "held");
             store = new RideStore(new File(folder, "rides"));
+            // As ScooterService does at every start: a discarded ride is always held for its Undo window.
+            store.holdDiscards(new RideHold(held));
         }
         File rides() { return new File(folder, "rides"); }
         File journal(int index) { return new File(rides(), ids.get(index) + ".csv"); }
@@ -216,7 +218,6 @@ final class ParityExportRideRecorder {
             catch (IllegalArgumentException | IOException refused) { ops.str("refused"); }
             ops.close(']');
         }
-        void holdOn() { ops.open('[').str("hold").close(']'); store.holdDiscards(new RideHold(held)); }
         /** phoneKm: null for none, NaN for "never asked" (no supplier); discarding: null for none, else its answer. */
         void stop(long wall, long mono, String reason, boolean discardShort, Double phoneKm, Boolean discarding) throws Exception {
             ops.open('[').str("stop").num(wall).num(mono).str(reason).bool(discardShort);
@@ -252,6 +253,7 @@ final class ParityExportRideRecorder {
             ops.open('[').str("crash").num(index).str(torn).close(']');
             try (FileOutputStream append = new FileOutputStream(journal(index), true)) { append.write(torn.getBytes(StandardCharsets.UTF_8)); }
             store = new RideStore(rides());
+            store.holdDiscards(new RideHold(held));
         }
     }
 
@@ -401,12 +403,11 @@ final class ParityExportRideRecorder {
         Script s = new Script("the short-ride rule, Undo and purge", out);
         Random random = new Random(54);
         long wall = 1_764_800_000_000L, mono = 40_000_000L;
-        // No hold: deleted at once.
+        // Too short: held, and stays held.
         s.direction("POSITIVE_IS_DRAW");
         s.start("synthetic-scooter-1", "Too short", wall, mono, null);
         ride(s, random, wall, mono, 1, 5);
         s.stop(wall + 6_000, mono + 6_000, "", true, null, null);
-        s.holdOn();
         // Held, then brought back.
         s.start("synthetic-scooter-1", "Held", wall + 100_000, mono + 100_000, null);
         ride(s, random, wall + 100_000, mono + 100_000, 1, 8);

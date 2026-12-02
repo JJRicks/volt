@@ -11,9 +11,10 @@ final class RideRecorderTests: XCTestCase {
     private func setUp(hold: Bool = true) throws -> (RideRecorder, URL) {
         let root = try RecorderParity.temporaryFolder()
         folders.append(root)
-        let library = try RideLibrary(directory: root.appendingPathComponent("rides"), makeId: RecorderParity.ids())
-        if hold { library.hold = RideHold(root: root.appendingPathComponent("held")) }
-        return (RideRecorder(library: library), root)
+        let library = try RideLibrary(directory: root.appendingPathComponent("rides"), heldDirectory: root.appendingPathComponent("held"),
+                                      makeId: RecorderParity.ids())
+        // Each test its own auto-record holds (the app shares one: AutoStartPolicy.shared).
+        return (RideRecorder(library: library, autoStart: AutoStartPolicy()), root)
     }
     private func session() -> (Session, ManualScheduler) {
         let clock = ManualScheduler()
@@ -100,23 +101,34 @@ final class RideRecorderTests: XCTestCase {
         XCTAssertFalse(recorder.undo(id))
     }
 
-    func testWithoutAHoldAShortRideIsDeleted() throws {
-        let (recorder, _) = try setUp(hold: false)
+    /// #702 F10: the hold is part of the library: without a folder named, discarded rides wait in "rides-held" beside the
+    /// rides, and Undo brings them back.
+    func testAShortRideIsAlwaysHeldAndUndoWorks() throws {
+        let root = try RecorderParity.temporaryFolder()
+        folders.append(root)
+        let recorder = RideRecorder(library: try RideLibrary(directory: root.appendingPathComponent("rides")), autoStart: AutoStartPolicy())
         let id = try recorder.start(scooterId: "scooter-1", label: "Short", wallMs: Self.wall0, monoMs: 1_000, byHand: true, liveCharging: false)
         XCTAssertTrue(try XCTUnwrap(recorder.stop(wallMs: Self.wall0 + 5_000, monoMs: 6_000)).discarded)
         XCTAssertFalse(FileManager.default.fileExists(atPath: try recorder.library.journal(id).path))
-        XCTAssertFalse(recorder.undo(id))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("rides-held/\(id)/\(id).csv").path))
+        XCTAssertTrue(recorder.undo(id))
+        XCTAssertEqual(try recorder.library.list().map(\.id), [id])
     }
 
     func testAChargeEndsAnAutomaticRide() throws {
         let (recorder, _) = try setUp(hold: false)
         recorder.discardsShort = false
         let id = try recorder.start(scooterId: "scooter-1", label: "Auto", wallMs: Self.wall0, monoMs: 1_000, byHand: false, liveCharging: nil)
-        // A reading from before the start never ends it; one after it does, once.
-        XCTAssertNil(try recorder.observeCharge(profile: "scooter-1", live: true, readingMono: 900, movingFast: false, nowMs: 1_500, wallMs: Self.wall0 + 500))
-        XCTAssertNil(try recorder.observeCharge(profile: "scooter-1", live: true, readingMono: 2_000, movingFast: true, nowMs: 2_000, wallMs: Self.wall0 + 1_000))
-        let outcome = try XCTUnwrap(recorder.observeCharge(profile: "scooter-1", live: true, readingMono: 3_000, movingFast: false, nowMs: 3_000,
-                                                           wallMs: Self.wall0 + 2_000))
+        // A reading from before the start never ends it, nor one while ridden fast; one after it posts the stop.
+        XCTAssertFalse(recorder.observeCharge(profile: "scooter-1", live: true, readingMono: 900, movingFast: false, nowMs: 1_500))
+        XCTAssertFalse(recorder.observeCharge(profile: "scooter-1", live: true, readingMono: 2_000, movingFast: true, nowMs: 2_000))
+        XCTAssertTrue(recorder.observeCharge(profile: "scooter-1", live: true, readingMono: 3_000, movingFast: false, nowMs: 3_000))
+        XCTAssertEqual(recorder.chargeEndPosted, id)
+        XCTAssertTrue(recorder.isRecording)
+        // Posted once: a second qualifying reading before it runs posts nothing more.
+        XCTAssertFalse(recorder.observeCharge(profile: "scooter-1", live: true, readingMono: 3_100, movingFast: false, nowMs: 3_100))
+        let outcome = try XCTUnwrap(recorder.runPostedChargeEnd(live: true, readingMono: 3_200, movingFast: false, nowMs: 3_200,
+                                                                wallMs: Self.wall0 + 2_200))
         XCTAssertEqual(outcome.rideId, id)
         XCTAssertEqual(outcome.reason, RideStore.stopCharging)
         XCTAssertTrue(outcome.endedByItself)
@@ -127,7 +139,8 @@ final class RideRecorderTests: XCTestCase {
     func testARideStartedByHandWhileChargingIsExempt() throws {
         let (recorder, _) = try setUp(hold: false)
         let id = try recorder.start(scooterId: "scooter-1", label: "Hand", wallMs: Self.wall0, monoMs: 1_000, byHand: true, liveCharging: true)
-        XCTAssertNil(try recorder.observeCharge(profile: "scooter-1", live: true, readingMono: 3_000, movingFast: false, nowMs: 3_000, wallMs: Self.wall0 + 2_000))
+        XCTAssertFalse(recorder.observeCharge(profile: "scooter-1", live: true, readingMono: 3_000, movingFast: false, nowMs: 3_000))
+        XCTAssertNil(try recorder.runPostedChargeEnd(live: true, readingMono: 3_000, movingFast: false, nowMs: 3_000, wallMs: Self.wall0 + 2_000))
         XCTAssertTrue(recorder.isRecording)
         XCTAssertEqual(try rows(recorder, id).filter { $0[1] == "CHARGE" }.map { $0[14] }, ["YES"])
     }
@@ -224,6 +237,10 @@ final class RideRecorderTests: XCTestCase {
         XCTAssertTrue(twelve.hasPrefix("Dec 2, 2025 - 10:00"), twelve)
         XCTAssertTrue(twelve.hasSuffix("AM - SPORT"), twelve)
         XCTAssertEqual(RideNames.defaultName(wallMs: 1_764_669_600_000, zone: utc, locale: us, use24Hour: true, mode: nil), "Dec 2, 2025 - 10:00")
+        // #702 F05: Volt's 12-hour choice holds in a 24-hour locale, and its 24-hour choice in a 12-hour one.
+        let gb = RideNames.defaultName(wallMs: 1_764_669_600_000 + 4 * 3_600_000, zone: utc, locale: Locale(identifier: "en_GB"), use24Hour: false, mode: nil)
+        XCTAssertTrue(gb.lowercased().contains("pm") && gb.contains("2:00"), gb)
+        XCTAssertTrue(RideNames.defaultName(wallMs: 1_764_669_600_000 + 4 * 3_600_000, zone: utc, locale: us, use24Hour: true, mode: nil).hasSuffix("14:00"))
         XCTAssertTrue(RideNames.is24Hour(timeFormat: "24h", phone24Hour: false))
         XCTAssertFalse(RideNames.is24Hour(timeFormat: "12h", phone24Hour: true))
         XCTAssertTrue(RideNames.is24Hour(timeFormat: "system", phone24Hour: true))
@@ -235,6 +252,100 @@ final class RideRecorderTests: XCTestCase {
         XCTAssertEqual(RideNames.modeLabel(mode(7, 10_000), driveModeProduct: 2538, nowMs: 11_000), "Mode 7 (raw)")
         XCTAssertEqual(RideNames.modeLabel(mode(nil, 10_000), driveModeProduct: 2538, nowMs: 11_000), "")
         XCTAssertEqual(RideNames.modeLabel(mode(3, 12_000), driveModeProduct: 2538, nowMs: 11_000), "")
+    }
+
+    /// #702 F09: a charging blip posts the stop, and the posted step checks again with the readings current then: a
+    /// disconnect (no fresh reading) or a not-charging reading keeps the ride, as Android's handler post does.
+    func testAChargingBlipThenADisconnectOrNotChargingKeepsTheRide() throws {
+        for later in [nil, false] as [Bool?] {
+            let (recorder, _) = try setUp()
+            recorder.discardsShort = false
+            let id = try recorder.start(scooterId: "scooter-1", label: "Blip", wallMs: Self.wall0, monoMs: 1_000, byHand: false, liveCharging: nil)
+            XCTAssertTrue(recorder.observeCharge(profile: "scooter-1", live: true, readingMono: 3_000, movingFast: false, nowMs: 3_000))
+            XCTAssertNil(try recorder.runPostedChargeEnd(live: later, readingMono: 3_100, movingFast: false, nowMs: 3_100, wallMs: Self.wall0 + 2_100))
+            XCTAssertEqual(recorder.library.activeId, id, "\(String(describing: later))")
+            XCTAssertNil(recorder.chargeEndPosted)
+            // Nothing runs twice.
+            XCTAssertNil(try recorder.runPostedChargeEnd(live: true, readingMono: 3_200, movingFast: false, nowMs: 3_200, wallMs: Self.wall0 + 2_200))
+            XCTAssertTrue(recorder.isRecording)
+        }
+    }
+
+    /// #702 F07: a ride takes readings only from its own scooter. A's ride recovered while B is connected writes nothing
+    /// of B's: the link to B is A gone (one GAP, then heartbeats).
+    func testARecoveredRideIgnoresAnotherScootersReadings() throws {
+        let (recorder, root) = try setUp()
+        let id = try recorder.start(scooterId: "scooter-A", label: "A", wallMs: Self.wall0, monoMs: 1_000, byHand: true, liveCharging: false)
+        recorder.serviceEnded(wallMs: Self.wall0 + 1_000, monoMs: 2_000)
+        let reopened = RideRecorder(library: try RideLibrary(directory: root.appendingPathComponent("rides"), heldDirectory: root.appendingPathComponent("held")),
+                                    autoStart: AutoStartPolicy())
+        XCTAssertEqual(reopened.library.activeId, id)
+        let b = Metric(group: "Ride", key: "speed_kmh", label: "Speed", value: "20.0 km/h", numericValue: 20, sourceCmd: 0x76, updatedMs: 3_000)
+        let linkB = RideAutoStopPolicy.Link.up(profile: "scooter-B", serial: "N2538000US0000002", transport: 2, frameMono: 3_000, motionMono: 3_000,
+                                               speedRaw: 200, driving: 1, switchedOff: false, pushMono: 3_000)
+        for tick in 0..<3 { try reopened.record(wallMs: Self.wall0 + 3_000 + Int64(tick) * 1000, monoMs: 3_000 + Int64(tick) * 1000, link: linkB, metrics: [b]) }
+        let events = try rows(reopened, id).map { $0[1] }
+        XCTAssertFalse(events.contains("SENSOR"))
+        XCTAssertEqual(Array(events.suffix(4)), ["GAP", "HEARTBEAT", "HEARTBEAT", "HEARTBEAT"])
+        // The automatic ends: no policy from B's link or the selected B's serial; built once A's link is back.
+        reopened.observeAutoStop(monoMs: 6_000, link: linkB, profile: "scooter-B", serial: "N2538000US0000002")
+        XCTAssertNil(reopened.autoStop)
+        reopened.observeAutoStop(monoMs: 7_000, link: up(7_000), profile: "scooter-B", serial: "N2538000US0000002")
+        XCTAssertNil(reopened.autoStop)
+        let linkA = RideAutoStopPolicy.Link.up(profile: "scooter-A", serial: "N2538000US0000001", transport: 3, frameMono: 8_000, motionMono: 8_000,
+                                               speedRaw: 150, driving: 1, switchedOff: false, pushMono: 8_000)
+        reopened.observeAutoStop(monoMs: 8_000, link: linkA, profile: "scooter-B", serial: "N2538000US0000002")
+        XCTAssertEqual(reopened.autoStop?.profile, "scooter-A")
+        XCTAssertEqual(reopened.autoStop?.serial, "N2538000US0000001")
+        try reopened.record(wallMs: Self.wall0 + 8_000, monoMs: 8_000, link: linkA, metrics: [Metric(group: b.group, key: b.key, label: b.label,
+            value: b.value, numericValue: 15, sourceCmd: 0x76, updatedMs: 8_000)])
+        XCTAssertEqual(try rows(reopened, id).filter { $0[1] == "SENSOR" }.count, 1)
+    }
+
+    /// #702 F03: one unreadable journal costs only itself: list and totals give the others and name it.
+    func testAnUnreadableJournalCostsOnlyItself() throws {
+        let (recorder, root) = try setUp()
+        recorder.discardsShort = false
+        let good = try recorder.start(scooterId: "scooter-1", label: "Good", wallMs: Self.wall0, monoMs: 1_000, byHand: true, liveCharging: false)
+        _ = try recorder.stop(wallMs: Self.wall0 + 60_000, monoMs: 61_000)
+        let bad = "0f0e0d0c-0b0a-4908-8706-050403020100"
+        try Data((RideJournal.header + String(repeating: "x", count: 70_000) + "\n").utf8)
+            .write(to: root.appendingPathComponent("rides/\(bad).csv"))
+        let listing = try recorder.library.listing()
+        XCTAssertEqual(listing.rides.map(\.id), [good])
+        XCTAssertEqual(listing.unreadable, [bad])
+        XCTAssertEqual(try recorder.library.totals(now: Self.wall0 + 70_000, zone: TimeZone(identifier: "UTC")!, firstDayOfWeek: 2)[RideTotals.today].rides, 1)
+        // A fresh library opens beside it too.
+        XCTAssertEqual(try RideLibrary(directory: root.appendingPathComponent("rides")).list().map(\.id), [good])
+    }
+
+    /// #702 F02: a damaged journal's extreme clocks never trap: Java's long arithmetic wraps, and so does the replay.
+    func testExtremeClocksReplayWithoutTrapping() throws {
+        let row = { (event: String, wall: Int64, mono: Int64) in RideJournal.row(event, wall, mono) }
+        var text = RideJournal.header + RideJournal.row("START", 0, Int64.min + 1, key: "s", direction: "POSITIVE_IS_DRAW")
+        text += row("HEARTBEAT", Int64.max, Int64.max) + row("HEARTBEAT", Int64.min, Int64.min) + row("GAP", Int64.max, 0)
+        text += RideJournal.row("BEGIN", Int64.max, Int64.max, frame: "1", value: "1")
+            + RideJournal.row("SENSOR", Int64.max, Int64.max, frame: "1", key: "speed_kmh", value: "10.0", cmd: "1", updated: String(Int64.min + 5))
+            + RideJournal.row("COMMIT", Int64.max, Int64.max, frame: "1", value: "1")
+        text += row("STOP", Int64.min, Int64.max)
+        let summary = try XCTUnwrap(RideJournal.replay(text, id: "x").map { RideStore.Summary($0) })
+        XCTAssertFalse(summary.active)
+        _ = RideJournal.utc(Int64.min); _ = RideJournal.utc(Int64.max)
+    }
+
+    /// #702 F04: the recording's preview ends at its latest point, as RideStore.trendPoints adds it.
+    func testTheRecordingsPreviewEndsAtItsLatestPoint() throws {
+        let (recorder, _) = try setUp()
+        let id = try recorder.start(scooterId: "scooter-1", label: "Long", wallMs: Self.wall0, monoMs: 1_000, byHand: true, liveCharging: false)
+        for i in 1...1_301 {
+            let mono = 1_000 + Int64(i) * 1000
+            try recorder.library.sample(wallMs: Self.wall0 + Int64(i) * 1000, monoMs: mono,
+                                        readings: [("speed_kmh", RideJournal.Reading(number: 12, updatedMonoMs: mono))])
+        }
+        let points = try XCTUnwrap(recorder.library.points(id))
+        XCTAssertLessThanOrEqual(points.count, RideStore.maxTrendPoints)
+        XCTAssertEqual(points.last?.monotonicMs, 1_000 + 1_301 * 1000)
+        XCTAssertEqual(points.first?.monotonicMs, 2_000)
     }
 
     /// The #690 review's follow-up: a recovery or a later gap clears the switch-off mark, so a Bluetooth loss after a

@@ -18,7 +18,7 @@ public enum RideNames {
     /// The name. `mode` is modeLabel's answer ("" or nil for none).
     public static func defaultName(wallMs: Int64, zone: TimeZone, locale: Locale, use24Hour: Bool, mode: String?) -> String {
         let date = Date(timeIntervalSince1970: Double(wallMs) / 1000)
-        let clock = wallMs <= 0 ? "" : format(use24Hour ? "Hm" : "hm", date, zone, locale)
+        let clock = wallMs <= 0 ? "" : format(use24Hour ? "Hm" : "hm", date, zone, locale, hourCycle: use24Hour ? "h23" : "h12")
         return format("yMMMd", date, zone, locale) + " - " + clock + (mode == nil || mode!.isEmpty ? "" : " - " + mode!)
     }
 
@@ -33,11 +33,23 @@ public enum RideNames {
         return label.hasSuffix(Telemetry.rawSuffix) ? "Mode " + label : label
     }
 
-    private static func format(_ template: String, _ date: Date, _ zone: TimeZone, _ locale: Locale) -> String {
+    /// `hourCycle` (h12 or h23) forces Volt's clock choice: a template alone follows the iPhone's own 24-Hour Time switch,
+    /// where Android's getBestDateTimePattern keeps the skeleton's hours. The locale's hc keyword asks ICU for it, and a
+    /// pattern that still has the other hours is rewritten.
+    private static func format(_ template: String, _ date: Date, _ zone: TimeZone, _ locale: Locale, hourCycle: String? = nil) -> String {
+        var patternLocale = locale
+        if let hourCycle {
+            var components = Locale.Components(locale: locale)
+            components.hourCycle = hourCycle == "h12" ? .oneToTwelve : .zeroToTwentyThree
+            patternLocale = Locale(components: components)
+        }
+        var pattern = DateFormatter.dateFormat(fromTemplate: template, options: 0, locale: patternLocale) ?? template
+        if hourCycle == "h12" && !pattern.contains("h") && !pattern.contains("K") { pattern = "h:mm a" }
+        if hourCycle == "h23" && !pattern.contains("H") && !pattern.contains("k") { pattern = "HH:mm" }
         let formatter = DateFormatter()
         formatter.locale = locale
         formatter.timeZone = zone
-        formatter.dateFormat = DateFormatter.dateFormat(fromTemplate: template, options: 0, locale: locale)
+        formatter.dateFormat = pattern
         return formatter.string(from: date)
     }
 }

@@ -44,6 +44,8 @@ public final class AutoStartPolicy {
     private var fastSinceMs: Int64 = -1
 
     public init() {}
+    /// The process's one policy (the service's static AUTO_START), so a hold survives a recorder made again.
+    nonisolated(unsafe) public static let shared = AutoStartPolicy()
 
     /// A current link reporting a speed above zero, received within speedFreshMs.
     public static func moving(connected: Bool, speedRaw: Int, sampleMs: Int64, nowMs: Int64) -> Bool {

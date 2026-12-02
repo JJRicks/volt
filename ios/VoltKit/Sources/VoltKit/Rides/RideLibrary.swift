@@ -14,8 +14,8 @@ public final class RideLibrary {
     private var active: RideStore.Accumulator?
     private var defaultDirection = RideStore.CurrentDirection.UNCONFIRMED
     private var cache: [String: (size: Int64, modified: Date, summary: RideStore.Summary)] = [:]
-    /// Where a ride the short-ride rule discards goes, for Undo; nil deletes it at once.
-    public var hold: RideHold?
+    /// Where a ride the short-ride rule discards goes for its Undo window (Android always holds one: RideHold).
+    public let hold: RideHold
     /// When this library last stopped and saved a ride (the stop's wall time), or -1.
     public private(set) var lastStopWallMs: Int64 = -1
     /// Whether that stop was automatic (parked, went quiet, no motion or charging) rather than the rider's.
@@ -27,9 +27,12 @@ public final class RideLibrary {
 
     /// Opens (creating it if needed) the folder. An unfinished journal, the newest by its start, is the active ride
     /// again: its unfinished trailing frame is removed and a RECOVER row ("Recorder process restarted") appended, so a
-    /// restart never bridges the lost interval with stale readings. `makeId` names new rides (a lowercase UUID, as Java's).
-    public init(directory: URL, makeId: @escaping () -> String = { UUID().uuidString.lowercased() }) throws {
+    /// restart never bridges the lost interval with stale readings. `heldDirectory` is where discarded rides wait for Undo
+    /// (outside the ride list and backups; by default "rides-held" beside the ride folder, as Android's no-backup
+    /// "rides-held"). `makeId` names new rides (a lowercase UUID, as Java's).
+    public init(directory: URL, heldDirectory: URL? = nil, makeId: @escaping () -> String = { UUID().uuidString.lowercased() }) throws {
         self.directory = directory
+        self.hold = RideHold(root: heldDirectory ?? directory.deletingLastPathComponent().appendingPathComponent("rides-held", isDirectory: true))
         self.makeId = makeId
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
         for (id, url) in try journals() {
@@ -131,10 +134,7 @@ public final class RideLibrary {
         var tooShort = discardShort && RideStore.tooShort(active, phoneKm: phoneKm)
         if tooShort, let discarding, !discarding(result.id) { tooShort = false }
         let url = file(result.id)
-        if tooShort {
-            if let hold { lastStopDiscarded = hold.hold(result.id, wallMs: wallMs, files: [url]) }
-            else { lastStopDiscarded = (try? files.removeItem(at: url)) != nil }
-        } else { lastStopDiscarded = false }
+        lastStopDiscarded = tooShort && hold.hold(result.id, wallMs: wallMs, files: [url])
         if lastStopDiscarded { cache[result.id] = nil; return result }
         lastStopWallMs = wallMs
         lastStopAutomatic = result.endedByItself
@@ -188,6 +188,8 @@ public final class RideLibrary {
     static let javaWhitespace = CharacterSet(charactersIn: Unicode.Scalar(0)...Unicode.Scalar(0x20))
 
     public var activeId: String? { active?.id }
+    /// The recording's scooter (its START row's), or nil when nothing records.
+    public var activeScooterId: String? { active?.scooterId }
     public var activeSummary: RideStore.Summary? { active.map { RideStore.Summary($0) } }
 
     // ---------------------------------------------------------------- saved rides
@@ -205,15 +207,27 @@ public final class RideLibrary {
         return summary
     }
 
-    /// Every ride, newest start first (ties by id), the recording included.
-    public func list() throws -> [RideStore.Summary] {
+    /// The folder's rides, and the ids of journals that couldn't be read (each costs only itself).
+    public struct Listing: Sendable {
+        public let rides: [RideStore.Summary]
+        public let unreadable: [String]
+    }
+    /// Every readable ride, newest start first (ties by id), the recording included, and the unreadable journals. Throws
+    /// only when the folder itself can't be listed.
+    public func listing() throws -> Listing {
         var result: [RideStore.Summary] = []
+        var unreadable: [String] = []
         let found = try journals()
-        for (id, _) in found { if let s = try get(id) { result.append(s) } }
+        for (id, _) in found {
+            do { if let s = try get(id) { result.append(s) } } catch { unreadable.append(id) }
+        }
         let existing = Set(found.map { $0.0 })
         cache = cache.filter { existing.contains($0.key) }
-        return result.sorted { a, b in a.startWallMs != b.startWallMs ? a.startWallMs > b.startWallMs : a.id < b.id }
+        return Listing(rides: result.sorted { a, b in a.startWallMs != b.startWallMs ? a.startWallMs > b.startWallMs : a.id < b.id },
+                       unreadable: unreadable)
     }
+    /// Every readable ride (listing().rides).
+    public func list() throws -> [RideStore.Summary] { try listing().rides }
 
     /// The saved rides' totals for today, three days, the week and the month (RideTotals; the recording left out).
     public func totals(now: Int64, zone: TimeZone, firstDayOfWeek: Int) throws -> [RideTotals.Period] {
@@ -251,7 +265,7 @@ public final class RideLibrary {
     /// Undo for a discarded ride: its journal and the given phone files go back where they were, byte for byte. False
     /// when it isn't held any more (purged, or already back) or its place is taken.
     public func restoreHeld(_ id: String, phoneFiles: [URL] = []) -> Bool {
-        guard let hold, active?.id != id, let url = try? file(checked: id) else { return false }
+        guard active?.id != id, let url = try? file(checked: id) else { return false }
         guard hold.restore(id, journal: url, others: phoneFiles) else { return false }
         cache[id] = nil
         return true
@@ -260,10 +274,19 @@ public final class RideLibrary {
     /// The journal file of a ride (it may not exist).
     public func journal(_ id: String) throws -> URL { try file(checked: id) }
 
-    /// A ride's chart points: every committed sample (RideStore.fullTrend), or the recording's preview.
+    /// A ride's chart points: every committed sample (RideStore.fullTrend), or the recording's preview (trend).
     public func points(_ id: String) throws -> [RideStore.Point]? {
-        if let active, active.id == id { return active.points }
+        if let active, active.id == id { return RideLibrary.trendPoints(active, RideStore.maxTrendPoints) }
         return try read(try file(checked: id), id: id, keepAllPoints: true)?.points
+    }
+    /// RideStore.trendPoints: the kept points plus the latest one when the decimation left it out, spread over at most
+    /// maxPoints (and 600).
+    static func trendPoints(_ a: RideStore.Accumulator, _ maxPoints: Int) -> [RideStore.Point] {
+        guard maxPoints > 0 else { return [] }
+        var source = a.points
+        if let last = a.lastPoint, source.last != last { source.append(last) }
+        let count = Swift.min(Swift.min(maxPoints, RideStore.maxTrendPoints), source.count)
+        return (0..<count).map { i in source[count <= 1 ? source.count - 1 : Int(Int64(i) * Int64(source.count - 1) / Int64(count - 1))] }
     }
 
     // ---------------------------------------------------------------- files

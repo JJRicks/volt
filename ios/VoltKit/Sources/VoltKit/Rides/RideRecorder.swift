@@ -32,7 +32,8 @@ public final class RideRecorder {
     public private(set) var undoOffer: String?
     public private(set) var undoOfferedAt: Int64 = -1
 
-    public init(library: RideLibrary, chargeRule: RideChargeRule = RideChargeRule(), autoStart: AutoStartPolicy = AutoStartPolicy()) {
+    /// `autoStart` defaults to the process's one policy (AutoStartPolicy.shared), so a recorder made again keeps a hold.
+    public init(library: RideLibrary, chargeRule: RideChargeRule = RideChargeRule(), autoStart: AutoStartPolicy = .shared) {
         self.library = library
         self.chargeRule = chargeRule
         self.autoStart = autoStart
@@ -65,18 +66,21 @@ public final class RideRecorder {
         return id
     }
 
-    /// The tick's recording step. While the link takes readings (up, the scooter on and pushing) every reading becomes one
-    /// committed sample; otherwise the first tick writes one GAP (a switch-off with its mark, else a Bluetooth loss) and
-    /// every tick a HEARTBEAT. Returns whether the service would ask the scooter for a refresh now (every second tick
-    /// while connected).
+    /// The tick's recording step. While the link takes readings (up to the ride's own scooter, on and pushing) every
+    /// reading becomes one committed sample; otherwise the first tick writes one GAP (a switch-off with its mark, else a
+    /// Bluetooth loss; a link to another scooter is the ride's scooter gone) and every tick a HEARTBEAT. A ride takes
+    /// readings only from its own scooter (the link's profile is the ride's scooterId). Returns whether the service would
+    /// ask the scooter for a refresh now (every second tick while connected).
     @discardableResult
     public func record(wallMs: Int64, monoMs: Int64, link: RideAutoStopPolicy.Link, metrics: [Metric]) throws -> Bool {
-        guard isRecording else { return false }
-        if !link.recordsReadings {
+        guard let rideScooter = library.activeScooterId else { return false }
+        let ours = link.connected && link.profile == rideScooter
+        if !link.recordsReadings || !ours {
             if !gapMarked {
-                try library.markGap(wallMs: wallMs, monoMs: monoMs, reason: link.switchedOff ? RideRecorder.switchedOffGap : RideRecorder.disconnectedGap)
+                let switchedOff = ours && link.switchedOff
+                try library.markGap(wallMs: wallMs, monoMs: monoMs, reason: switchedOff ? RideRecorder.switchedOffGap : RideRecorder.disconnectedGap)
                 // The verdict's own drop never breaks the ride's coverage; a Bluetooth loss does.
-                if link.switchedOff { library.markGapSwitchedOff() }
+                if switchedOff { library.markGapSwitchedOff() }
                 gapMarked = true
             }
             try library.heartbeat(wallMs: wallMs, monoMs: monoMs)
@@ -89,15 +93,19 @@ public final class RideRecorder {
         return samples % 2 == 0
     }
 
-    /// Feeds the automatic ends (observeRideAutoStop) on every change and tick. `profile` is the selected scooter, `serial`
-    /// its saved serial (or the transport's); `enabled` is the ride_auto_stop setting; `intentionalDisconnects` the link's
-    /// count of the rider's own disconnects, which cancel a countdown. odometerKm/tripKm: fresh readings or NaN.
+    /// Feeds the automatic ends (observeRideAutoStop) on every change and tick. `profile` is the selected scooter and
+    /// `serial` its saved serial. The policy is built only for the ride's own scooter: the selected one's saved serial when
+    /// it is the ride's, else the link's transport serial when the link is bound to the ride's scooter; with neither, no
+    /// policy yet (it is built when that scooter comes back). `enabled` is the ride_auto_stop setting;
+    /// `intentionalDisconnects` the rider's own disconnects, which cancel a countdown. odometerKm/tripKm: fresh or NaN.
     public func observeAutoStop(monoMs: Int64, link: RideAutoStopPolicy.Link, profile: String, serial: String?, enabled: Bool = true,
                                 intentionalDisconnects: Int = 0, odometerKm: Double = .nan, tripKm: Double = .nan) {
         guard let id = library.activeId else { autoStop = nil; return }
         if autoStop == nil || !autoStop!.owns(id) {
-            guard let ride = library.activeSummary, let serial, !serial.isEmpty, !ride.scooterId.isEmpty,
-                  let policy = RideAutoStopPolicy(rideId: id, profile: ride.scooterId, serial: serial) else { autoStop = nil; return }
+            guard let scooter = library.activeScooterId, !scooter.isEmpty else { autoStop = nil; return }
+            var known = profile == scooter ? (serial ?? "") : ""
+            if known.isEmpty && link.connected && link.profile == scooter { known = link.serial ?? "" }
+            guard !known.isEmpty, let policy = RideAutoStopPolicy(rideId: id, profile: scooter, serial: known) else { autoStop = nil; return }
             autoStop = policy
             disconnectsAtStart = intentionalDisconnects
         }
@@ -133,16 +141,32 @@ public final class RideRecorder {
 
     /// A charge ends the ride (observeChargeEndsRide), checked on every change. `live` is the selected scooter's fresh
     /// charging reading (ChargeAutoRecordPolicy.liveCharging; nil when stale or not connected), `readingMono` its time,
-    /// `movingFast` a fresh speed above the ridden-off threshold. Android posts the stop and checks again; the caller does
-    /// that by calling again on its next turn, which this does in one go.
-    public func observeCharge(profile: String?, live: Bool?, readingMono: Int64, movingFast: Bool, nowMs: Int64, wallMs: Int64,
-                              phoneKm: (() -> Double?)? = nil) throws -> StopOutcome? {
+    /// `movingFast` a fresh speed above the ridden-off threshold. When the rule says the ride ends, this only posts the
+    /// stop (returns true; chargeEndPosted names the ride), as Android posts it to its handler: the caller runs
+    /// runPostedChargeEnd on its next turn with the readings current then, which checks again before saving.
+    @discardableResult
+    public func observeCharge(profile: String?, live: Bool?, readingMono: Int64, movingFast: Bool, nowMs: Int64) -> Bool {
         chargeRule.observe(profile: profile, live: live, nowMs: nowMs)
-        guard let id = library.activeId else { return nil }
+        guard let id = library.activeId else { return false }
         if !chargeRule.tracks(id) { chargeRule.rideRecovered(id, startMs: -1, stored: RideChargeRule.Exempt.of(library.activeChargeExemption)) }
         let ends = chargeRule.endsRide(id, live: live, readingMs: live == nil ? -1 : readingMono, movingFast: movingFast)
         keepChargeStanding(chargeRule.exempt(id))
-        guard ends else { return nil }
+        guard ends, chargeEndPosted == nil else { return false }
+        chargeEndPosted = id
+        return true
+    }
+    /// The ride whose charge end is posted and not yet run, or nil.
+    public private(set) var chargeEndPosted: String?
+
+    /// The posted charge end (ScooterService 3108-3119): only for the same ride still recording, and only when the rule
+    /// still says so with the readings current now (`live` nil when the link is gone or the reading stale). One try per
+    /// ride: it is marked tried before the stop.
+    public func runPostedChargeEnd(live: Bool?, readingMono: Int64, movingFast: Bool, nowMs: Int64, wallMs: Int64,
+                                   phoneKm: (() -> Double?)? = nil) throws -> StopOutcome? {
+        guard let id = chargeEndPosted else { return nil }
+        chargeEndPosted = nil
+        guard id == library.activeId,
+              chargeRule.endsRide(id, live: live, readingMs: live == nil ? -1 : readingMono, movingFast: movingFast) else { return nil }
         chargeRule.stopTried(id)
         return try stop(reason: RideStore.stopCharging, wallMs: wallMs, monoMs: nowMs, phoneKm: phoneKm)
     }
@@ -157,7 +181,7 @@ public final class RideRecorder {
         let summary = try library.stop(wallMs: wallMs, monoMs: monoMs, reason: reason, discardShort: discardsShort, phoneKm: phoneKm)
         let discarded = library.lastStopDiscarded
         if discarded { undoOffer = id; undoOfferedAt = monoMs }
-        library.hold?.purge(nowWallMs: wallMs)
+        library.hold.purge(nowWallMs: wallMs)
         return StopOutcome(rideId: id, reason: reason, summary: summary, discarded: discarded)
     }
 
