@@ -52,7 +52,7 @@ for name in ReplayDigest.sortedNames(folder) {
             let result = try ReplayDigest.charge(file: file, work: work)
             return ReplayDigest.line(name: name, size: size, readable: result.readable, fields: result.fields)
         } catch {
-            return ReplayDigest.line(name: name, size: size, readable: false, fields: [("error", String(describing: type(of: error)))])
+            return ReplayDigest.line(name: name, size: size, readable: false, fields: [("error", "exception")])
         }
     }
     let ms = Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6

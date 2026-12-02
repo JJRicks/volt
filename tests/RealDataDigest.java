@@ -53,7 +53,7 @@ public final class RealDataDigest {
                 Map<String, String> digest = new LinkedHashMap<String, String>();
                 boolean readable;
                 try { readable = args[0].equals("charges") ? charge(file, work, digest) : ride(file, digest); }
-                catch (Throwable t) { readable = false; digest.clear(); digest.put("error", t.getClass().getSimpleName()); }
+                catch (Throwable t) { readable = false; digest.clear(); digest.put("error", "exception"); }
                 StringBuilder line = new StringBuilder("{");
                 string(line, "name").append(':'); string(line, name).append(',');
                 string(line, "size").append(':'); string(line, String.valueOf(file.length())).append(',');

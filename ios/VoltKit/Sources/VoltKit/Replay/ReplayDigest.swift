@@ -83,10 +83,18 @@ public enum ReplayDigest {
             put("historyCount", String(history.count))
             if let h = history.first {
                 let tail = h.points.isEmpty ? "" : D(h.points[h.points.count - 1].batteryPercent) + "/" + D(h.points[0].power)
-                put("history", [h.id, h.charger.rawValue, h.stop?.rawValue ?? "null", String(h.startedWall), String(h.startedMono), String(h.points.count),
-                                h.observedCompleteWall.map { String($0) } ?? "null", String(h.pausedMs), String(h.pauses), String(h.chargerPausedMs),
-                                String(h.chargerPauses), h.labelSource?.rawValue ?? "null", String(h.automatic), D(h.firstPercent), D(h.lastPercent),
-                                String(h.lastSampleMono), String(h.light), tail].joined(separator: "|"))
+                // Built a part at a time: one long array literal is too slow for the CI runner's type checker.
+                var parts: [String] = [h.id, h.charger.rawValue]
+                parts.append(h.stop?.rawValue ?? "null")
+                parts.append(String(h.startedWall)); parts.append(String(h.startedMono)); parts.append(String(h.points.count))
+                let observed: String = h.observedCompleteWall.map { String($0) } ?? "null"
+                parts.append(observed)
+                parts.append(String(h.pausedMs)); parts.append(String(h.pauses)); parts.append(String(h.chargerPausedMs))
+                parts.append(String(h.chargerPauses))
+                parts.append(h.labelSource?.rawValue ?? "null")
+                parts.append(String(h.automatic)); parts.append(D(h.firstPercent)); parts.append(D(h.lastPercent))
+                parts.append(String(h.lastSampleMono)); parts.append(String(h.light)); parts.append(tail)
+                put("history", parts.joined(separator: "|"))
             }
         }
         let snapshot = try store.snapshot()
