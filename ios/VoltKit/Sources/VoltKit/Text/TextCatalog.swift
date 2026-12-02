@@ -75,6 +75,16 @@ public enum TextCatalog {
         }
     }
 
+    /// A formatted key's text in the shown language as a Java format template ("%1$s · net"), for ports of Java code
+    /// that fill templates themselves (Fmt.compose: RideFormatted.compose). %N$@ is %N$s again, %N$lld is %N$d.
+    public static func template(_ key: String, language: String = TextCatalog.language) -> String {
+        guard let entry = store.entries[key], case .text(let text)? = entry[language] ?? entry["en"] else {
+            assertionFailure("No text catalog string \(key)")
+            return key
+        }
+        return text.replacingOccurrences(of: "$@", with: "$s").replacingOccurrences(of: "$lld", with: "$d")
+    }
+
     /// The languages in the catalog (English and the ten generated ones), switched on or not.
     public static var catalogLanguages: [String] { store.languages }
 

@@ -5,43 +5,53 @@
 // rounded back or re-derived from a shown number. The two settings are Android's preferences, under the same names and
 // values ("units": "mi", "km" or "dual"; "temperature_unit": "c" or "f"), so a later backup restore maps one to one.
 //
-// English only for now: every word and template comes from `UnitWords`, so the other languages can be added in one
-// place. Numbers round half up, as Java's String.format does (JavaFormat.fixed).
+// Every word and template comes from `UnitWords`, which reads the text catalog (English only for now). Numbers round half up, as Java's String.format does (JavaFormat.fixed).
 
 import Foundation
 
-/// The English catalogue entries the units rules show (res/values strings of the same names).
+/// The catalogue entries the units rules show, from the text catalog (Text/TextCatalog.swift) under the Android names.
 public enum UnitWords {
+    private static func t(_ key: String) -> String { TextCatalog.string(key) }
     /// units_km, units_mi, units_kmh, units_mph, units_celsius, units_fahrenheit.
-    public static let km = "km", mi = "mi", kmh = "km/h", mph = "mph", celsius = "°C", fahrenheit = "°F"
+    public static var km: String { t("units_km") }
+    public static var mi: String { t("units_mi") }
+    public static var kmh: String { t("units_kmh") }
+    public static var mph: String { t("units_mph") }
+    public static var celsius: String { t("units_celsius") }
+    public static var fahrenheit: String { t("units_fahrenheit") }
     /// fmt_quantity "%1$s %2$s", fmt_range "%1$s–%2$s %3$s", fmt_dual "%1$s / %2$s".
-    static func quantity(_ number: String, _ unit: String) -> String { number + " " + unit }
-    static func range(_ low: String, _ high: String, _ unit: String) -> String { low + "–" + high + " " + unit }
-    static func dual(_ imperial: String, _ metric: String) -> String { imperial + " / " + metric }
+    static func quantity(_ number: String, _ unit: String) -> String { TextCatalog.string("fmt_quantity", number, unit) }
+    static func range(_ low: String, _ high: String, _ unit: String) -> String { TextCatalog.string("fmt_range", low, high, unit) }
+    static func dual(_ imperial: String, _ metric: String) -> String { TextCatalog.string("fmt_dual", imperial, metric) }
     /// stats_value_dual: Live Stats' dual value, "12.00 km  /  7.46 mi".
-    static func statsDual(_ value: String, _ converted: String) -> String { value + "  /  " + converted }
+    static func statsDual(_ value: String, _ converted: String) -> String { TextCatalog.string("stats_value_dual", value, converted) }
     /// main_speed_unit_dual: the Maximum speed card's unit line with both units, "mph · 25 km/h".
-    static func speedUnitDual(_ kmh: String) -> String { "mph · " + kmh + " km/h" }
+    static func speedUnitDual(_ kmh: String) -> String { TextCatalog.string("main_speed_unit_dual", kmh) }
     /// main_speed_spoken_km, main_speed_spoken_mi: VoiceOver's Maximum speed.
-    static func spokenKm(_ kmh: String) -> String { kmh + " kilometers per hour" }
-    static func spokenMi(_ mph: String, _ kmh: String) -> String { mph + " miles per hour, " + kmh + " kilometers per hour" }
+    static func spokenKm(_ kmh: String) -> String { TextCatalog.string("main_speed_spoken_km", kmh) }
+    static func spokenMi(_ mph: String, _ kmh: String) -> String { TextCatalog.string("main_speed_spoken_mi", mph, kmh) }
     /// main_speed_set: a Maximum speed button, spoken.
-    public static func speedSet(_ spoken: String) -> String { "Set maximum speed to " + spoken }
+    public static func speedSet(_ spoken: String) -> String { TextCatalog.string("main_speed_set", spoken) }
     /// main_value_standing_start: a kick-start speed of 0.
-    public static let standingStart = "Standing start"
+    public static var standingStart: String { t("main_value_standing_start") }
     /// dashboard_about, dashboard_range_left: the battery card's "about 22 mi left".
-    public static func about(_ figure: String) -> String { "about " + figure }
-    public static func rangeLeft(_ distance: String) -> String { distance + " left" }
+    public static func about(_ figure: String) -> String { TextCatalog.string("dashboard_about", figure) }
+    public static func rangeLeft(_ distance: String) -> String { TextCatalog.string("dashboard_range_left", distance) }
     /// The em dash of a reading that isn't available.
     static let dash = "—"
 
     // The Units settings (MoreScreen.units, strings_more.xml).
     /// more_units_title.
-    public static let title = "Units"
+    public static var title: String { t("more_units_title") }
     /// more_units_distance, more_units_miles, more_units_km, more_units_both.
-    public static let distance = "Distance & speed", miles = "Miles / mph", kilometres = "km / km/h", both = "Both"
+    public static var distance: String { t("more_units_distance") }
+    public static var miles: String { t("more_units_miles") }
+    public static var kilometres: String { t("more_units_km") }
+    public static var both: String { t("more_units_both") }
     /// more_units_temperature, more_units_celsius, more_units_fahrenheit.
-    public static let temperature = "Temperature", celsiusOption = "Celsius · °C", fahrenheitOption = "Fahrenheit · °F"
+    public static var temperature: String { t("more_units_temperature") }
+    public static var celsiusOption: String { t("more_units_celsius") }
+    public static var fahrenheitOption: String { t("more_units_fahrenheit") }
 }
 
 /// Android's two unit preferences, by their exact names, values and defaults.
