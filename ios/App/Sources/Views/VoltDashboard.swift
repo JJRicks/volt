@@ -48,9 +48,11 @@ struct VoltDashboard: View {
             .padding(.bottom, 24)
             #if DEBUG
             .onAppear {
-                // Renders of the lock bar at the largest text sizes: bring it on screen.
-                if RenderSetup.current?.screen.hasPrefix("lock-") == true, typeSize.isAccessibilitySize {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { proxy.scrollTo(VoltDashboard.lockBarID, anchor: .center) }
+                // Renders of the lock bar: bring it on screen once the readings (and the charging view above it) are in.
+                if RenderSetup.current?.screen.hasPrefix("lock-") == true {
+                    for delay in [1.5, 3.0] {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { proxy.scrollTo(VoltDashboard.lockBarID, anchor: .center) }
+                    }
                 }
             }
             #endif
