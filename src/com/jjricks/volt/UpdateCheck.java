@@ -103,7 +103,7 @@ final class UpdateCheck {
             int[] latest = version((String) tag), mine = version(installed);
             if (latest == null || mine == null) return Result.unreadable();
             String notes = body instanceof String ? plain((String) body) : "";
-            if (notes.length() > MAX_NOTES) notes = notes.substring(0, MAX_NOTES).trim() + "…";
+            if (notes.length() > MAX_NOTES) notes = ReleaseNotes.ellipsis(notes.substring(0, MAX_NOTES).trim());
             String markdown = body instanceof String ? ReleaseNotes.clip((String) body, MAX_NOTES) : "";
             String name = ((String) tag).startsWith("v") ? ((String) tag).substring(1) : (String) tag;
             Result result = new Result(compare(latest, mine) > 0 ? Outcome.AVAILABLE : Outcome.CURRENT, name, (String) url,

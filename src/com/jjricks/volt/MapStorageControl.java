@@ -8,6 +8,7 @@ import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import java.io.File;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -133,9 +134,10 @@ final class MapStorageControl extends LinearLayout {
         int count = ++counts;
         used.setText(T.mapsStorageCounting());
         WORK.execute(() -> {
-            // The old cache moves in first (MapTiles.store), so Clear removes it too.
+            // The old cache moves in first (MapTiles.store), so Clear removes it too, with any tiles that couldn't move.
             MapStore store = MapTiles.store(app);
             store.clear();
+            MapStore.clearLegacy(new File(app.getCacheDir(), MapStore.LEGACY_DIRECTORY));
             long bytes = store.size();
             post(() -> shown(count, bytes));
         });

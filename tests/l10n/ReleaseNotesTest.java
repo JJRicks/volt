@@ -515,6 +515,15 @@ public final class ReleaseNotesTest {
         check(nearBreak.equals(words(2500) + "…"), "a line break near the limit: " + nearBreak.length());
         check(ReleaseNotes.clip(words(2390) + "\n" + words(1000), 3000).length() > 2900, "a line break before the last fifth is passed by");
         check(ReleaseNotes.clip("a", 1).equals("a") && ReleaseNotes.clip("ab", 1).equals("a…"), "the smallest limit");
+        // F7 (Dec 1): a cut after a whole sentence adds no ellipsis ("better." not "better.…"); anywhere else it does.
+        String sentences = ReleaseNotes.clip(words(2500) + " better.\n" + words(1000), 3000);
+        check(sentences.equals(words(2500) + " better."), "a line break after a full stop: " + sentences.substring(sentences.length() - 12));
+        check(ReleaseNotes.clip("It works better. And more words follow here", 19).equals("It works better."), "a word break after a full stop");
+        for (String stop : new String[]{"Fixed!", "Fixed?", "Fixed\u3002", "Fixed\uFF01", "Fixed\uFF1F", "Fixed…", "**Fixed.**", "_Fixed._", "(Fixed.)", "\"Fixed.\"", "\u201CFixed.\u201D", "`v2.0.7.`"})
+            check(ReleaseNotes.clip(stop + "\nmore notes that do not fit", stop.length() + 3).equals(stop), "no ellipsis after " + stop);
+        for (String open : new String[]{"Fixed", "Fixed:", "Fixed,", "Fixed;", "**Fixed**", "Fixed)", "v2.0", "Step 1"})
+            check(ReleaseNotes.clip(open + "\nmore notes that do not fit", open.length() + 3).equals(open + "…"), "an ellipsis after " + open);
+        check(ReleaseNotes.ellipsis("").equals("…") && ReleaseNotes.ellipsis("**").equals("**…") && ReleaseNotes.ellipsis(".").equals("."), "edges of the stop check");
     }
 
     /** Random Markdown-like text: never throws, ranges stay in their block, and every letter and digit survives in order. */
