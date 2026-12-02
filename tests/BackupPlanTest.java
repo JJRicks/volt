@@ -27,6 +27,7 @@ public final class BackupPlanTest {
             sharedDestination(root, complete);
             freshInstall(root, source);
             chargeLimit(root);
+            refusedChargeId(root);
             noScooterLayout(root, source);
             modelEvidence(root);
             homeStyle(root, source);
@@ -504,6 +505,40 @@ public final class BackupPlanTest {
         check(local.size() == ChargeSessionStore.MAX_RECORDINGS - 5 && after.size() == ChargeSessionStore.MAX_RECORDINGS && after.containsAll(local), "the next start prunes nothing, so this phone's charges all stay");
         BackupArchive.Plan full = phone.plan(phone.stage(source.export(set(BackupRegistry.CHARGES))), set(BackupRegistry.CHARGES), false, C);
         check(full.additions.isEmpty() && full.lines.contains("Charges: 0 new · 5 already here · 0 kept here") && full.lines.contains(limit), "a full store adds nothing: " + full.lines);
+    }
+
+    /**
+     * A saved scooter whose ID the charge store refuses (#452 review, round 2: BackupProfiles takes any non-empty ID up to
+     * 128 characters, ChargeSessionStore only [A-Za-z0-9_-]; Volt makes UUIDs, so only a hand-edited backup brings one).
+     * Restoring onto it leaves that scooter's charges out and restores everything else, where the charge step used to
+     * refuse the whole restore. A valid destination in the same restore still gets its charges.
+     */
+    private static void refusedChargeId(File root) throws Exception {
+        String odd = "hand edited.id";
+        check(!ChargeSessionStore.validProfile(odd) && !ChargeSessionStore.validProfile("") && !ChargeSessionStore.validProfile(null)
+                && !ChargeSessionStore.validProfile(String.join("", Collections.nCopies(129, "x"))) && ChargeSessionStore.validProfile(C) && ChargeSessionStore.validProfile("a_B-9"),
+                "validProfile is the store's own rule");
+        BackupTestStore phone = BackupArchiveTest.phone(new File(root, "refused-id"));
+        // A hand-edited backup restored earlier put the odd ID on this phone (BackupProfiles takes it).
+        phone.put("profiles", "items", "[" + BackupTestStore.profileItem(C, "Phone UT5", "0123456789AB", "SERIAL-A") + ","
+                + BackupTestStore.profileItem(odd, "Hand edited", "", "SERIAL-X") + "]");
+        check(BackupArchive.profiles(phone.preferences()).size() == 2, "the odd ID is a saved scooter here");
+        BackupTestStore source = new BackupTestStore(new File(root, "refused-id-source"));
+        source.put("profiles", "items", "[" + BackupTestStore.profileItem(A, "First", "", "A-ONLY") + "," + BackupTestStore.profileItem(B, "Second", "", "B-ONLY") + "]");
+        String toOdd = source.charge(A, 1760000000000L, false), toC = source.charge(B, 1760100000000L, false);
+        source.ride(A, 1760200000000L, false, "A's ride");
+        Set<String> categories = set(BackupRegistry.CHARGES, BackupRegistry.RIDES);
+        BackupArchive.Prepared prepared = phone.stage(source.export(categories));
+        Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(A, odd); chosen.put(B, C);
+        BackupArchive.Plan plan = BackupArchive.plan(phone, prepared, categories, false, chosen);
+        check(!plan.additions.contains("charge-recordings/" + toOdd + ".csv") && plan.additions.contains("charge-recordings/" + toC + ".csv"),
+                "the odd scooter's charge is left out; the other scooter's is restored: " + plan.additions);
+        check(plan.lines.contains("Charges: 1 new · 0 already here · 0 kept here") && plan.lines.contains("Rides: 1 new · 0 already here · 0 kept here"), "the other categories as usual: " + plan.lines);
+        BackupTransaction.apply(phone, plan);
+        int ridesForOdd = 0; for (RideStore.Summary ride : new RideStore(new File(phone.files(), "rides")).list()) if (ride.scooterId.equals(odd)) ridesForOdd++;
+        check(ridesForOdd == 1, "its ride is restored");
+        ChargeSessionStore store = new ChargeSessionStore(new File(phone.files(), "charge-recordings"));
+        check(store.history(odd, 0).isEmpty() && store.history(C, 0).size() == 2, "its charge history reads as empty (never a throw), and C has its own and the restored one");
     }
 
     private static void noScooterLayout(File root, BackupTestStore source) throws Exception {

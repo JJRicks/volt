@@ -47,6 +47,9 @@ public final class OdometerCarryTest {
         shortReportsOnThirtyTwoBit();
         adoptComparesTotals();
         restoredTotalDated();
+        roundThreeShortReportShown();
+        roundThreeShortReportOnWholeKm();
+        roundThreeResetAtSwitch();
         System.out.println("OdometerCarryTest: " + checks + " checks passed");
     }
 
@@ -581,7 +584,8 @@ public final class OdometerCarryTest {
         check(!near(restored.displayKm(1000), 1000), "(displayKm alone would show 2,000)");
         String service = read("src/com/jjricks/volt/ScooterService.java");
         String with = between(service, "private Map<String, TelemetryHistory.Reading> withShownOdometer(", "private LearnedRangeEstimate.Result currentRangeCache");
-        check(with.contains("record.shownKm(odometer.number, odometer.capturedWallMs, odometer.live)") && !with.contains("record.displayKm("),
+        check(with.contains("record.shownKm(odometer.number, odometer.capturedWallMs, odometer.live, ble.telemetry.odometerBits(), ble.telemetry.odometerExtended())")
+                        && !with.contains("record.displayKm("),
                 "Home's odometer goes through shownKm with the reading's age and liveness");
     }
 
@@ -848,6 +852,120 @@ public final class OdometerCarryTest {
         check(with.contains("long seen = record.shownWallMs(odometer.capturedWallMs, odometer.live);") && with.contains("odometer.unit, shown, seen, odometer.live)")
                         && with.contains("if (shown == odometer.number && seen == odometer.capturedWallMs) return readings;"),
                 "Home's odometer reading carries that time");
+    }
+
+    // #489 review, round 3, finding 1 (decision table, case 1): a short report's 16 bits on a 32-bit record are left out
+    // of the record, and the number Home and riding mode show holds the record's last full value, not 16 bits plus the
+    // carried distance. Whole km on a tenths record likewise. Any other live reading shows as before.
+    private static void roundThreeShortReportShown() {
+        Telemetry model = new Telemetry();
+        OdometerCarry c = new OdometerCarry();
+        // A 32-bit record with 500 km carried over, now reading 1,234.5 km: 1,734.5 shown.
+        feed(model, c, 0x92, ride(0, 5000), 10); feed(model, c, 0x92, ride(0, 0), 20); feed(model, c, 0x92, ride(0, 0), 30);
+        check(feed(model, c, 0x92, ride(0, 12345), 40) == OdometerCarry.Step.FORWARD && near(c.carriedKm(), 500) && near(c.totalKm(), 1734.5), "set up: 1,234.5 km and 500 carried");
+        check(feed(model, c, 0x92, rideShort(0), 50) == OdometerCarry.Step.IGNORED && c.leavesOut(0, model.odometerBits(), model.odometerExtended()), "a short report's 16-bit 0 is left out");
+        double raw = model.number("odometer_km");
+        check(near(raw, 0) && near(c.displayKm(raw, model.odometerBits(), model.odometerExtended()), 1734.5),
+                "riding mode's number holds 1,734.5 km, not 500: " + c.displayKm(raw, model.odometerBits(), model.odometerExtended()));
+        check(near(c.shownKm(raw, WALL + 50, true, model.odometerBits(), model.odometerExtended()), 1734.5), "and Home's");
+        check(near(c.displayKm(raw), 500), "(displayKm of the raw reading alone would show 500)");
+        // A short report with a nonzero 16-bit value: held all the same.
+        feed(model, c, 0x92, rideShort(4321), 55);
+        check(near(c.shownKm(model.number("odometer_km"), WALL + 55, true, model.odometerBits(), model.odometerExtended()), 1734.5), "a short report's other value is held too");
+        // The next full report: counted and shown as before.
+        check(feed(model, c, 0x92, ride(0, 12350), 60) == OdometerCarry.Step.FORWARD
+                && near(c.shownKm(model.number("odometer_km"), WALL + 60, true, model.odometerBits(), model.odometerExtended()), 1735), "the next full report shows 1,735.0 km");
+        // A full report's 16-bit 0 (the 32-bit bytes at zero) is a drop: held at the last value while it waits, as before.
+        check(feed(model, c, 0x92, ride(0, 0), 70) == OdometerCarry.Step.PENDING && !c.leavesOut(0, model.odometerBits(), model.odometerExtended())
+                && near(c.displayKm(0, model.odometerBits(), model.odometerExtended()), 1735), "a full report's zero: a pending drop, the total held");
+        // A cached (not live) reading: the age rule only, whatever the report.
+        check(near(c.shownKm(1200, WALL - MIN, false, 16, false), 1735) && near(c.shownKm(1235, WALL + 80, false, 16, false), 1735), "cached readings follow the age rule");
+        // Whole km on a tenths record (side-by-side reports): held at the tenths total, not the whole km plus the offset.
+        OdometerCarry tenths = new OdometerCarry();
+        tenths.observe(300, 16, 1, WALL); tenths.observe(0, 16, 2, WALL + 1); tenths.observe(0, 16, 3, WALL + 2); tenths.observe(12.3, 16, 4, WALL + 3);
+        check(near(tenths.totalKm(), 312.3) && tenths.leavesOut(12, 8, false) && near(tenths.displayKm(12, 8, false), 312.3), "whole km on a tenths record show the tenths total");
+        check(near(tenths.displayKm(12.4, 16, false), 312.4) && near(tenths.displayKm(12.4, 16, true), 312.4), "a 16-bit record's own short or full reports show as before");
+        check(!new OdometerCarry().leavesOut(0, 16, false) && near(new OdometerCarry().displayKm(7.5, 16, false), 7.5), "no record yet: the raw reading");
+        check(!c.leavesOut(Double.NaN, 16, false) && !c.leavesOut(-1, 16, false) && !c.leavesOut(5, 0, false), "invalid readings are not judged");
+        // The service shows both numbers through the record's field rule.
+        String service = read("src/com/jjricks/volt/ScooterService.java");
+        check(between(service, "public double shownOdometerKm(double rawKm) {", "/** The rider opened")
+                .contains("record.displayKm(rawKm, ble.telemetry.odometerBits(), ble.telemetry.odometerExtended())"), "riding mode's odometer goes through the field rule");
+    }
+
+    // #489 review, round 3, finding 2 (decision table, case 2): a whole-km record meets short reports before its first full
+    // report. A short report's 16 bits that aren't the same counter are left out (never a drop, never a carry-over); one
+    // on the same counter still switches the record to tenths; a full report's (or an alternating scooter's whole-km)
+    // drop carries over as before.
+    private static void roundThreeShortReportOnWholeKm() {
+        Telemetry model = new Telemetry();
+        OdometerCarry c = new OdometerCarry();
+        // The review's case: whole km 210 (true 1,234.5), two short reports with a 16-bit 0, then a full report of 1,234.5.
+        check(feed(model, c, 0x91, rideWhole(210), 10) == OdometerCarry.Step.FIRST && c.bits == 8, "the first reading: whole km 210");
+        check(feed(model, c, 0x92, rideShort(0), 20) == OdometerCarry.Step.IGNORED && !c.dropPending(), "a short report's 16-bit 0: left out, no drop");
+        check(feed(model, c, 0x92, rideShort(0), 30) == OdometerCarry.Step.IGNORED && c.carries.isEmpty() && near(c.displayKm(0, 16, false), 210), "again: nothing carried, 210 shown");
+        check(feed(model, c, 0x92, ride(0, 12345), 40) == OdometerCarry.Step.SWITCHED && c.carries.isEmpty() && near(c.totalKm(), 1234.5) && !c.unacknowledged(),
+                "the full report: 1,234.5 km, nothing carried, no cue (was 1,444.5 with 210 carried)");
+        // A short report on the same counter (a 16-bit-only scooter) switches the record to tenths as before.
+        OdometerCarry same = new OdometerCarry();
+        same.observe(210, 8, 1, WALL);
+        check(same.observe(210.4, 16, false, 2, WALL + 1) == OdometerCarry.Step.SWITCHED && same.bits == 16 && near(same.totalKm(), 210.4), "a short report on the same counter switches to tenths");
+        check(same.observe(210.6, 16, false, 3, WALL + 2) == OdometerCarry.Step.FORWARD, "and its short reports count on");
+        // A full report's 16-bit 0 (32-bit bytes present, at zero) is still a drop that two of them confirm.
+        OdometerCarry full = new OdometerCarry();
+        full.observe(200, 8, 1, WALL);
+        check(full.observe(0, 16, true, 2, WALL + 1) == OdometerCarry.Step.PENDING && full.observe(0, 16, true, 3, WALL + 2) == OdometerCarry.Step.CARRIED
+                && near(full.carriedKm(), 200), "a full report's zero: carried over as before");
+        // A short-report drop never confirms a full report's: a short 0 between two full zeros changes nothing.
+        OdometerCarry mixed = new OdometerCarry();
+        mixed.observe(200, 8, 1, WALL);
+        check(mixed.observe(0, 16, true, 2, WALL + 1) == OdometerCarry.Step.PENDING && mixed.observe(0, 16, false, 3, WALL + 2) == OdometerCarry.Step.IGNORED
+                && mixed.dropPending() && mixed.observe(0, 16, true, 4, WALL + 3) == OdometerCarry.Step.CARRIED && near(mixed.carriedKm(), 200), "a short 0 neither confirms nor breaks a full report's drop");
+        // An alternating whole-km and short-report scooter reset: the whole-km zeros carry it over, then the short reports switch.
+        OdometerCarry alternating = new OdometerCarry();
+        alternating.observe(200, 8, 1, WALL);
+        check(alternating.observe(0.2, 16, false, 2, WALL + 1) == OdometerCarry.Step.IGNORED && alternating.observe(0, 8, 3, WALL + 2) == OdometerCarry.Step.PENDING
+                && alternating.observe(0, 8, 4, WALL + 3) == OdometerCarry.Step.CARRIED && near(alternating.carriedKm(), 200), "whole-km zeros carry the reset over");
+        check(alternating.observe(0.3, 16, false, 5, WALL + 4) == OdometerCarry.Step.SWITCHED && near(alternating.totalKm(), 200.3) && alternating.carries.size() == 1,
+                "then the short reports are the same counter: 200.3 km, one carry-over");
+    }
+
+    // #489 review, round 3, finding 5 (decision table, case 3): a reset caught at the whole-km to tenths switch, when the
+    // one-byte value is 255, 0 or 1, is a carry-over with its cue, not laps. A counter with laps of its own (wrapped before
+    // Volt read it, or a reset taken for a wrap) still switches without a word.
+    private static void roundThreeResetAtSwitch() {
+        // The review's case: whole km 255, reset, first tenths 0.1.
+        OdometerCarry c = new OdometerCarry();
+        c.observe(255, 8, 1, WALL);
+        check(c.observe(0.1, 16, 2, WALL + 1) == OdometerCarry.Step.PENDING && near(c.displayKm(0.1), 255), "a tenths 0.1 under a one-byte 255: a drop that waits");
+        // Carried: the whole-km total less the first tenths reading (fromWholeKm), so 254.9 km, and 255.1 shown at 0.2.
+        check(c.observe(0.2, 16, 3, WALL + 2) == OdometerCarry.Step.CARRIED && near(c.carriedKm(), 254.9) && near(c.wrappedKm, 0) && c.unacknowledged()
+                && near(c.displayKm(0.2), 255.1), "confirmed: 254.9 km carried over with the cue, nothing in laps: " + c.carriedKm());
+        check(c.undo() && near(c.displayKm(0.2), 0.2), "and it can be removed");
+        // Whole km 254, 253 or 200 and tenths 0.4 after a reset: drops too.
+        for (double whole : new double[] {254, 253, 200}) {
+            OdometerCarry d = new OdometerCarry();
+            d.observe(whole, 8, 1, WALL);
+            check(d.observe(0.4, 16, 2, WALL + 1) == OdometerCarry.Step.PENDING && d.observe(0.4, 16, 3, WALL + 2) == OdometerCarry.Step.CARRIED
+                    && near(d.carriedKm(), MaintenanceDistance.round(whole - 0.4)), "whole km " + whole + " then tenths 0.4: carried over");
+        }
+        // Whole km 0 or 1 with tenths near 0: the same counter within the 1 km whole km round off (nothing to carry).
+        for (double whole : new double[] {0, 1}) {
+            OdometerCarry z = new OdometerCarry();
+            z.observe(whole, 8, 1, WALL);
+            check(z.observe(0.4, 16, 2, WALL + 1) == OdometerCarry.Step.SWITCHED && z.carries.isEmpty(), "whole km " + whole + " then tenths 0.4: the same counter");
+        }
+        // A counter that wrapped before Volt read it: one byte 255, tenths 511.3 (255 + 256): the same counter.
+        OdometerCarry wrapped = new OdometerCarry();
+        wrapped.observe(255, 8, 1, WALL);
+        check(wrapped.observe(511.3, 16, 2, WALL + 1) == OdometerCarry.Step.SWITCHED && wrapped.carries.isEmpty() && near(wrapped.totalKm(), 511.3), "wrapped before Volt read it: switched");
+        // One byte 0 after a counted lap (total 256) and tenths 0.3: a reset taken for a wrap; the total holds as laps (as before).
+        OdometerCarry lap = new OdometerCarry();
+        lap.observe(250, 8, 1, WALL); lap.observe(0, 8, 2, WALL + 1); lap.observe(0, 8, 3, WALL + 2);
+        check(near(lap.totalKm(), 256) && lap.observe(0.3, 16, 4, WALL + 3) == OdometerCarry.Step.SWITCHED && near(lap.displayKm(0.3), 256), "a reset taken for a wrap: the total holds");
+        check(!OdometerCarry.sameCounter(0.1, 255, 255) && !OdometerCarry.sameCounter(0.9, 254, 254) && OdometerCarry.sameCounter(254.1, 255, 255)
+                && OdometerCarry.sameCounter(0.4, 1, 1) && OdometerCarry.sameCounter(511.3, 255, 255) && OdometerCarry.sameCounter(266.5, 10, 10),
+                "sameCounter: never below the one byte less 1 km; modulo 256 above it");
     }
 
     private static int count(String text, String part) { int n = 0; for (int i = text.indexOf(part); i >= 0; i = text.indexOf(part, i + 1)) n++; return n; }
