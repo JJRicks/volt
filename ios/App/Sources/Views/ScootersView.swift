@@ -99,6 +99,7 @@ struct ScooterCard: View {
     let forget: () -> Void
     @ScaledMetric(relativeTo: .title3) private var pictureWidth: CGFloat = VoltMetrics.scooterPictureWidth
     @ScaledMetric(relativeTo: .title3) private var pictureHeight: CGFloat = VoltMetrics.scooterPictureHeight
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         // MoreScreen.ScooterCard (:986-1022): 16 dp inside (14 at the foot), the picture and name, the Current pill and
@@ -108,12 +109,15 @@ struct ScooterCard: View {
                 Button(action: open) {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .center, spacing: VoltMetrics.scooterPictureGap) {
-                            // Android shows the model's photo (28 dp fallback glyph); the iPhone app has no photos yet.
-                            Image(systemName: "scooter")
-                                .voltSymbol(28, relativeTo: .title3)
-                                .foregroundStyle(VoltPalette.muted)
-                                .frame(width: pictureWidth, height: pictureHeight)
-                                .accessibilityHidden(true)
+                            // Android shows the model's photo (28 dp fallback glyph); the iPhone app has no photos yet. At the
+                            // accessibility sizes the name takes the picture's room, so it never breaks inside a word.
+                            if !typeSize.isAccessibilitySize {
+                                Image(systemName: "scooter")
+                                    .voltSymbol(28, relativeTo: .title3)
+                                    .foregroundStyle(VoltPalette.muted)
+                                    .frame(width: pictureWidth, height: pictureHeight)
+                                    .accessibilityHidden(true)
+                            }
                             Text(row.title)
                                 .font(VoltType.scooterName.font)
                                 .foregroundStyle(VoltPalette.text)
