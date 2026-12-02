@@ -126,6 +126,12 @@ final class ChargeScheduleHub: ObservableObject {
     }
     func acknowledgeMissed() { controller.acknowledgeMissed(); missed = nil; tick() }
 
+    #if DEBUG
+    /// Renders only: the measuring row's look (the simulation never measures: Android's measuring needs a real charge).
+    func renderMeasuring(_ minutes: Int) { measuring = true; measureMinutes = minutes; renderOnly = true }
+    private var renderOnly = false
+    #endif
+
     private func answered(_ result: String?) {
         if let result { message = ChargeScheduleText.shown(result) }
         tick()
@@ -155,10 +161,16 @@ final class ChargeScheduleHub: ObservableObject {
         measure.update()
         let next = controller.view()
         view = next
-        if measuring != measure.measuring() { measuring = measure.measuring() }
-        if arming != measure.arming() { arming = measure.arming() }
-        let minutes = measure.measuring() ? measure.minutesLeft() : 0
-        if measureMinutes != minutes { measureMinutes = minutes }
+        var follows = true
+        #if DEBUG
+        follows = !renderOnly
+        #endif
+        if follows {
+            if measuring != measure.measuring() { measuring = measure.measuring() }
+            if arming != measure.arming() { arming = measure.arming() }
+            let minutes = measure.measuring() ? measure.minutesLeft() : 0
+            if measureMinutes != minutes { measureMinutes = minutes }
+        }
         if missed == nil, let m = next.missed, !m.shown, visible {
             missed = m
             controller.missedShown()

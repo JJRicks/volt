@@ -19,7 +19,6 @@ extension L {
     static var on: String { TextCatalog.string("common_on") }
     static var off: String { TextCatalog.string("common_off") }
     static var ok: String { TextCatalog.string("common_ok") }
-    static var done: String { TextCatalog.string("common_done") }
     static func labelValue(_ label: String, _ value: String) -> String { TextCatalog.string("main_label_value", label, value) }
     static func labelValueDetail(_ label: String, _ value: String, _ detail: String) -> String {
         TextCatalog.string("main_label_value_detail", label, value, detail)
@@ -72,7 +71,7 @@ extension L {
     }
     static var measureClosed: String { TextCatalog.string("service_measure_closed") }
     /// The context's estimate reason is an English id (ChargeScheduleText shows it in the current language).
-    static var chargerDetectionEnglish: String { "Wait for charger detection or select a charger" }
+    static var chargerDetectionEnglish: String { TextCatalog.render("service_charger_detection", language: "en") }
 
     // MARK: A missed start (ScooterService.missedStartTitle, missedStartText in the app)
     static var turnOffSchedule: String { TextCatalog.string("main_schedule_turn_off_schedule") }

@@ -43,7 +43,14 @@ private struct BatteryContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
             if connection?.isSimulated == true { SimulationBanner(exit: exitSimulation) }
-            if let connection { BatterySummaryCard(connection: connection) }
+            if let connection {
+                if connection.phase != .ready {
+                    Text(ControlsText.controlsNotConnected)
+                        .font(VoltType.body.font)
+                        .foregroundStyle(VoltPalette.muted)
+                }
+                BatterySummaryCard(connection: connection)
+            }
             if let message = hub.message { MessageCard(text: message) }
             VoltSectionLabel(text: L.batterySectionCharging)
             if let connection {
@@ -55,7 +62,16 @@ private struct BatteryContent: View {
                 groupCard { scheduleRows }
             }
         }
-        .onAppear { hub.tick() }
+        .onAppear {
+            hub.tick()
+            // An answer that came while the page was away shows now, for the same while.
+            if let shown = hub.message {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if hub.message == shown { hub.message = nil } }
+            }
+            #if DEBUG
+            if BatteryRenders.opensDoneBySheet { DispatchQueue.main.asyncAfter(deadline: .now() + 5) { doneBySheet = true } }
+            #endif
+        }
         .onChange(of: hub.message) { _, shown in
             guard let shown else { return }
             // Android's long toast: about four seconds, then gone (a newer answer replaces it).
@@ -152,7 +168,7 @@ private struct BatteryContent: View {
         case .start:
             let zone = hub.zone()
             guard let chosen = try? ChargeScheduleController.nextOccurrence(hub.nowWall(), hour * 60 + (pick.wholeHours ? 0 : minute), zone) else {
-                hub.message = ChargeScheduleText.shown("Choose a valid time"); return
+                hub.message = TextCatalog.string("charging_schedule_choose_valid_time"); return
             }
             hub.setManualStart(chosen)
         case .doneBy:
