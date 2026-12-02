@@ -41,9 +41,11 @@ struct VoltSectionLabel: View {
 private struct ReadingsList: View {
     @ObservedObject var connection: ScooterConnection
     let exitSimulation: () -> Void
+    @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
+    @AppStorage(UnitPreferences.temperatureKey) private var temperature = UnitPreferences.temperatureDefault
 
     var body: some View {
-        let state = DashboardState(connection)
+        let state = DashboardState(connection, units: units, temperature: temperature)
         let groups = connection.readings.groups
         if state.isSimulated { SimulationBanner(exit: exitSimulation) }
         HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -65,19 +67,19 @@ private struct ReadingsList: View {
                     ForEach(Array(group.metrics.enumerated()), id: \.element.key) { index, metric in
                         if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1).padding(.leading, 18) }
                         row(metric, live: connection.readings.liveKeys.contains(metric.key),
-                            signed: connection.readings.currentSigned)
+                            signed: connection.readings.currentSigned, units: units, temperature: temperature)
                     }
                 }
             }
         }
     }
 
-    private func row(_ metric: Metric, live: Bool, signed: Bool) -> some View {
+    private func row(_ metric: Metric, live: Bool, signed: Bool, units: String, temperature: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(ReadingsList.label(metric, signed: signed))
                 .font(Saira.font(.regular, 15, relativeTo: .subheadline))
                 .foregroundStyle(VoltPalette.muted)
-            Text(ReadingsList.value(metric, signed: signed))
+            Text(ReadingsList.value(metric, signed: signed, units: units, temperature: temperature))
                 .font(Saira.font(.semibold, 18, relativeTo: .body))
                 .foregroundStyle(live ? VoltPalette.text : VoltPalette.muted)
                 .monospacedDigit()
@@ -96,6 +98,13 @@ private struct ReadingsList: View {
         guard !signed, m.key == "current_a" || m.key == "power_w" else { return m.label }
         let base = m.key == "current_a" ? L.current : L.power
         return base + " (" + L.directionUnknown + ")"
+    }
+
+    /// The value as Android's Live Stats shows it: speeds, distances and temperatures in the unit settings
+    /// (ReadingText.liveStats); a direction-less current or power as its magnitude.
+    static func value(_ m: Metric, signed: Bool, units: String, temperature: String) -> String {
+        ReadingText.liveStats(key: m.key, value: value(m, signed: signed), number: m.numericValue, units: units, temperature: temperature)
+            ?? L.noReading
     }
 
     static func value(_ m: Metric, signed: Bool) -> String {

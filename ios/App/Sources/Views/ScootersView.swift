@@ -74,6 +74,8 @@ struct ScootersView: View {
             }
             .buttonStyle(.plain)
             .padding(.top, 8)
+
+            UnitsRow()
         }
         .navigationTitle("")
         #if DEBUG

@@ -11,6 +11,8 @@
 //   -voltRender controls-lastknown@<page>                      Controls after a status that lacks Low Battery Mode's
 //                                                               field (from ~2 s; the next status read shows it)
 //   -voltRender controls-lastknown-speed@<page>                the same from Maximum speed's field on (its card grey)
+//   -voltRender units                                         the Units settings page
+//   -units mi | km | dual, -temperature_unit c | f            the unit settings (UserDefaults' argument domain)
 //   -dashboardLook volt | ios                                 the dashboard's look (also the DEBUG switch's setting)
 
 #if DEBUG
@@ -72,6 +74,8 @@ struct RenderSetup {
         case "more":
             model.startSimulation()
             router.path = [.simulation, .moreReadings]
+        case "units":
+            router.path = [.units]
         case "stale", "more-stale", "lock-disconnected":
             // The simulation's link ends after a few seconds: last-known values, "Disconnected · last seen".
             let c = model.startSimulation()

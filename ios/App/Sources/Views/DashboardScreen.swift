@@ -82,7 +82,8 @@ struct DashboardState {
     /// The charging time tile's chosen reading (ChargeTimeReadings.LIMIT or FULL).
     let chargeTimePreferred: Int
 
-    init(_ c: ScooterConnection) {
+    /// - Parameters: units, temperature: Android's "units" and "temperature_unit" settings (display only).
+    init(_ c: ScooterConnection, units: String = UnitPreferences.units(), temperature: String = UnitPreferences.temperature()) {
         title = c.title
         live = c.phase == .ready
         switch c.phase {
@@ -97,7 +98,7 @@ struct DashboardState {
         lastSeen = c.lastSeen
         ownerCheck = L.ownerCheck(c.ownerCheckVariant)
         isSimulated = c.isSimulated
-        r = c.readings
+        r = c.readings.shown(units: units, temperature: temperature)
         controls = c.controls
         switch c.phase {
         case .idle, .closed, .stopped: canConnect = true
@@ -117,7 +118,7 @@ struct DashboardState {
     var lockSymbol: String { r.lock == .unlocked ? "lock.open.fill" : r.lock == .locked ? "lock.fill" : "lock.slash" }
     /// Android's rule: "Charging" only for a live charging_state of 1; no live state, no claim (a dash).
     var chargingText: String { r.charging == true ? L.charging : r.charging == false ? L.notCharging : L.noReading }
-    var rangeLine: String? { r.range.number.map(L.percentLeft) }
+    var rangeLine: String? { r.rangeLeftText }
     /// Android's connection line when the link isn't live: "Disconnected · last seen 2:49 AM" (or Reconnecting…).
     var statusLine: String {
         guard !live, let lastSeen else { return status }
@@ -141,9 +142,11 @@ struct DashboardContent: View {
     let look: DashboardLook
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var router: Router
+    @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
+    @AppStorage(UnitPreferences.temperatureKey) private var temperature = UnitPreferences.temperatureDefault
 
     var body: some View {
-        let state = DashboardState(connection)
+        let state = DashboardState(connection, units: units, temperature: temperature)
         Group {
         switch look {
         case .volt: VoltDashboard(state: state, retry: retry, exitSimulation: { model.disconnect(); router.path = [] },
@@ -165,6 +168,8 @@ struct DashboardContent: View {
 struct ValueText {
     let number: String
     let unit: String
+    /// With both units, the metric reading as its own line, split for drawing ("25.0", "km/h"); nil otherwise.
+    var secondary: ShownValue? = nil
     /// Live by the reading's own rule; a last-known value is drawn muted, as Android greys it.
     let live: Bool
     /// False for the dash: no value has arrived, so there's nothing "last known" to read.
@@ -174,8 +179,12 @@ struct ValueText {
         unit = v.number == nil ? "" : v.unit
         live = v.live
         hasValue = v.number != nil
+        secondary = v.number == nil ? nil : v.secondary.map { ShownValue.gauge($0) }
     }
-    var joined: String { unit.isEmpty ? number : number + " " + unit }
+    var joined: String {
+        let first = unit.isEmpty ? number : number + " " + unit
+        return secondary.map { first + " / " + $0.text } ?? first
+    }
     init(text: String, live: Bool) { number = text; unit = ""; self.live = live; hasValue = text != L.noReading }
     /// VoiceOver's value for a muted reading: it's read as last known, never as current. The dash adds nothing.
     var accessibilityValue: String? { live || !hasValue ? nil : L.lastKnown }

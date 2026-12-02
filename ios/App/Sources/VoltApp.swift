@@ -40,6 +40,7 @@ enum Route: Hashable {
     case addKey(UUID)
     case moreReadings
     case controls
+    case units
 }
 
 final class Router: ObservableObject {
@@ -65,6 +66,7 @@ struct RootView: View {
                     case .addKey(let id): OwnerKeyView(sightingID: id)
                     case .moreReadings: MoreReadingsView()
                     case .controls: ControlsView()
+                    case .units: UnitsSettingsView()
                     }
                 }
         }
