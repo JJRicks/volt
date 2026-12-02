@@ -11,6 +11,11 @@ struct VoltDashboard: View {
     /// Lock (true) or unlock (false), through ScooterConnection.lock.
     var lock: (Bool) -> Void = { _ in }
     var switchChargeTime: () -> Void = {}
+    /// The lock card's Cancel while connecting (Android's busy connection action).
+    var cancel: (() -> Void)? = nil
+    /// Home's header (CleanHomeScreen): the name switches scooter (My scooters), the gear opens Settings.
+    var openScooters: (() -> Void)? = nil
+    var openSettings: (() -> Void)? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
 
     static let lockBarID = "lock-bar"
@@ -22,12 +27,13 @@ struct VoltDashboard: View {
             VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
                 if state.isSimulated { SimulationBanner(exit: exitSimulation) }
                 header
-                if state.busy || state.stoppedReason != nil { statusTile }
+                if state.busy || state.stoppedReason != nil || state.bluetooth != nil { statusTile }
                 if let charging = state.charging {
                     ChargingHero(display: charging, preferred: state.chargeTimePreferred, switchTime: switchChargeTime)
                 }
                 batteryTile
-                LockBarView(bar: state.controls.lock, connect: state.canConnect ? retry : nil, toggle: lock)
+                LockBarView(bar: state.controls.lock, connect: state.canConnect ? retry : nil, connectTitle: state.connectTitle, toggle: lock,
+                            cancel: state.busy && !state.isSimulated ? cancel : nil)
                     .id(VoltDashboard.lockBarID)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: VoltMetrics.cardGap, alignment: .top), count: columns),
                           alignment: .leading, spacing: VoltMetrics.cardGap) {
@@ -80,13 +86,40 @@ struct VoltDashboard: View {
             }
             .font(VoltType.homeStatus.font)
             .foregroundStyle(VoltPalette.muted)
-            Text(state.title)
-                .font(VoltType.homeName.font)
-                .foregroundStyle(VoltPalette.text)
-                .accessibilityAddTraits(.isHeader)
+            HStack(alignment: .center, spacing: 8) {
+                if let openScooters {
+                    Button(action: openScooters) { name.frame(maxWidth: .infinity, minHeight: VoltMetrics.buttonMinHeight, alignment: .leading).contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L.switchScooterDescription(state.title))
+                } else {
+                    name.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                // Android's search button sits before the gear; the iPhone has no Search page yet (nav-STATE.md).
+                if let openSettings {
+                    Button(action: openSettings) {
+                        // A fixed-size icon in its 48 pt target, as Android's header buttons (they don't grow with text).
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 20, weight: .regular))
+                            .foregroundStyle(VoltPalette.text)
+                            .frame(width: 44, height: 44)
+                            .background(Circle().fill(VoltPalette.surface))
+                            .frame(width: 48, height: 48)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L.settings)
+                }
+            }
         }
         .padding(.top, 4)
         .padding(.bottom, 4)
+    }
+
+    private var name: some View {
+        Text(state.title)
+            .font(VoltType.homeName.font)
+            .foregroundStyle(VoltPalette.text)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private var statusTile: some View {
@@ -94,9 +127,9 @@ struct VoltDashboard: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
                     if state.busy { ProgressView() }
-                    Text(state.stoppedReason ?? state.status)
+                    Text(state.stoppedReason ?? state.bluetoothReason ?? state.status)
                         .font(VoltType.cardHeading.font)
-                        .foregroundStyle(state.stoppedReason == nil ? VoltPalette.text : VoltPalette.accentText)
+                        .foregroundStyle(state.stoppedReason == nil && state.bluetooth == nil ? VoltPalette.text : VoltPalette.accentText)
                 }
                 if state.stoppedReason != nil {
                     Button(action: retry) {

@@ -13,7 +13,11 @@ struct LockBarView: View {
     let bar: ControlPanel.LockBar
     /// Connect, shown with an unknown or last-known state when the connection is idle or stopped; nil hides it.
     let connect: (() -> Void)?
+    /// The Connect button's words (Allow Bluetooth while the permission is missing, as Android's Allow Nearby devices).
+    var connectTitle: String = L.connect
     let toggle: (_ lock: Bool) -> Void
+    /// Android's Cancel in the same place while connecting (MainActivity.updateConnectionAction: busy); nil hides it.
+    var cancel: (() -> Void)? = nil
     /// Android's knob: the bar's 58 dp less 5 dp each side (MainActivity.java:2410).
     @ScaledMetric(relativeTo: .title3) private var scaledKnob: CGFloat = VoltMetrics.lockBarHeight - 2 * VoltMetrics.lockKnobInset
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -185,11 +189,13 @@ struct LockBarView: View {
                     offlineIcon
                     offlineWord
                     Spacer(minLength: 0)
-                    connectButton
+                    connectButton(stacked: false)
                 }
+                // Too narrow for one row (large text, a long label such as Allow Bluetooth): the button goes under the
+                // words at the card's full width and its label wraps between words, never wider than the screen.
                 VStack(alignment: .leading, spacing: 10) {
                     offlineWord
-                    connectButton
+                    connectButton(stacked: true)
                 }
             }
         }
@@ -212,20 +218,50 @@ struct LockBarView: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    @ViewBuilder private var connectButton: some View {
-        if let connect {
+    /// Connect (or Allow Bluetooth), or Cancel while connecting. Beside the words it keeps its one-line size; stacked
+    /// under them it takes the card's width and wraps between words.
+    @ViewBuilder private func connectButton(stacked: Bool) -> some View {
+        if let cancel, connect == nil {
+            // Android's busy style: raised with an outline, in the text colour.
+            Button(action: cancel) {
+                buttonLabel(L.cancel, stacked: stacked)
+                    .background(ButtonShape(stacked: stacked).fill(VoltPalette.raised))
+                    .overlay(ButtonShape(stacked: stacked).strokeBorder(VoltPalette.outline, lineWidth: 1))
+                    .foregroundStyle(VoltPalette.text)
+            }
+            .buttonStyle(.plain)
+            .fixedSize(horizontal: !stacked, vertical: true)
+            .accessibilityLabel(L.cancelConnection)
+        } else if let connect {
             Button(action: connect) {
-                Text(L.connect)
-                    .font(VoltType.button.font)
-                    .padding(.horizontal, VoltMetrics.buttonPaddingHorizontal).padding(.vertical, VoltMetrics.buttonPaddingVertical)
-                    .frame(minHeight: VoltMetrics.minTap)
-                    .background(Capsule().fill(VoltPalette.accent))
+                buttonLabel(connectTitle, stacked: stacked)
+                    .background(ButtonShape(stacked: stacked).fill(VoltPalette.accent))
                     .foregroundStyle(.white)
             }
             .buttonStyle(.plain)
-            .fixedSize()
+            .fixedSize(horizontal: !stacked, vertical: true)
         }
     }
+
+    private func buttonLabel(_ title: String, stacked: Bool) -> some View {
+        Text(title)
+            .font(VoltType.button.font)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, VoltMetrics.buttonPaddingHorizontal).padding(.vertical, VoltMetrics.buttonPaddingVertical)
+            .frame(maxWidth: stacked ? .infinity : nil, minHeight: VoltMetrics.minTap)
+    }
+}
+
+/// The lock card's button outline: a capsule on one line; Ui.button's rounded rectangle when stacked, where it may wrap.
+private struct ButtonShape: InsettableShape {
+    let stacked: Bool
+    var inset: CGFloat = 0
+    func path(in rect: CGRect) -> Path {
+        let r = rect.insetBy(dx: inset, dy: inset)
+        let radius = stacked ? VoltMetrics.buttonRadius : r.height / 2
+        return RoundedRectangle(cornerRadius: max(0, radius), style: .continuous).path(in: r)
+    }
+    func inset(by amount: CGFloat) -> ButtonShape { ButtonShape(stacked: stacked, inset: inset + amount) }
 }
 
 /// The bar's VoiceOver actions, only while a tap may ask for something: the default (double-tap) and Lock / Unlock.
