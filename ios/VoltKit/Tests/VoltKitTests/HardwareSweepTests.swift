@@ -36,6 +36,9 @@ final class HardwareSweepTests: XCTestCase {
         var watch: ((Rig) -> Void)?
         private(set) var sessions = 0
         let trail = MemoryHardwareSweepTrail()
+        static let me = HardwareSweep.ScooterRef(id: "scooter-A", name: "Commuter")
+        /// This rig's scooter's trail entry, if any.
+        var entry: HardwareSweep.TrailEntry? { trail.entries.first { $0.scooterID == Rig.me.id } }
         private(set) var runner: HardwareSweepRunner?
 
         init(battery: Battery = .absent, configure: @escaping (SimulatedScooter) -> Void = { _ in }) {
@@ -103,7 +106,8 @@ final class HardwareSweepTests: XCTestCase {
         }
 
         func run(_ options: HardwareSweep.Options, limitMs: Int64 = 900_000) -> HardwareSweepRunner {
-            let runner = HardwareSweepRunner(host: self, options: options, trail: trail, appBuild: "test", utc: { "2026-12-02T17:00:00Z" })
+            let runner = HardwareSweepRunner(host: self, options: options, trail: trail, scooter: Rig.me, appBuild: "test",
+                                             utc: { "2026-12-02T17:00:00Z" })
             self.runner = runner
             runner.start()
             var spent: Int64 = 0
@@ -170,7 +174,7 @@ final class HardwareSweepTests: XCTestCase {
         XCTAssertEqual(rig.changes.map(\.request.feature), report.steps.flatMap { [$0.control, $0.control] })
         XCTAssertEqual(rig.changes.map(\.request.value), report.steps.flatMap { [$0.to, $0.from] })
         XCTAssertEqual(rig.sessions, 1)
-        XCTAssertNil(rig.trail.entry)
+        XCTAssertNil(rig.entry)
         XCTAssertEqual(report.serialLast4, "4567")
         let json = String(decoding: try! JSONEncoder().encode(report), as: UTF8.self)
         XCTAssertFalse(json.contains("N2538000US1234567"))
@@ -211,7 +215,7 @@ final class HardwareSweepTests: XCTestCase {
         XCTAssertEqual(rig.trail.events, report.steps.flatMap { ["save \($0.control)", "clear"] })
         // Each save came before its change was sent: none of that step's changes had reached the scooter.
         XCTAssertEqual(changesAtSave, report.steps.indices.map { $0 * 2 })
-        XCTAssertNil(rig.trail.entry)
+        XCTAssertNil(rig.entry)
     }
 
     func testAFailedRestoreLeavesTheTrail() {
@@ -220,16 +224,17 @@ final class HardwareSweepTests: XCTestCase {
         let report = rig.run(.init(mode: .run)).report
         let step = report.steps[0]
         XCTAssertFalse(step.restored)
-        XCTAssertEqual(rig.trail.entry?.control, step.control)
-        XCTAssertEqual(rig.trail.entry?.original, step.from)
+        XCTAssertEqual(rig.entry?.control, step.control)
+        XCTAssertEqual(rig.entry?.original, step.from)
     }
 
     func testAnUnfinishedStepIsShownFirstAndARunRefusesUntilAcknowledged() throws {
-        let entry = HardwareSweep.TrailEntry(control: "cruise_control", original: 0, originalLabel: "Off", target: 1, targetLabel: "On",
+        let entry = HardwareSweep.TrailEntry(scooterID: Rig.me.id, scooterName: Rig.me.name, serialLast4: "4567", control: "cruise_control",
+                                             original: 0, originalLabel: "Off", target: 1, targetLabel: "On",
                                              startedUTC: "2026-12-02T16:00:00Z")
         // Run without the argument: refused, nothing written, shown first.
         let rig = Rig()
-        rig.trail.entry = entry
+        rig.trail.entries = [entry]
         let refused = rig.run(.init(mode: .run)).report
         XCTAssertTrue(rig.changes.isEmpty)
         XCTAssertEqual(refused.unfinished, entry)
@@ -237,41 +242,68 @@ final class HardwareSweepTests: XCTestCase {
         XCTAssertTrue(refused.trouble.contains("cruise_control") && refused.trouble.contains(HardwareSweep.Options.acknowledgeArgument),
                       refused.trouble)
         XCTAssertTrue(refused.verdict.hasPrefix("REFUSED"), refused.verdict)
-        XCTAssertTrue(HardwareSweep.text(refused).hasPrefix("!! An earlier sweep left cruise_control unfinished"))
-        XCTAssertEqual(rig.trail.entry, entry, "the trail stays until acknowledged")
+        XCTAssertTrue(HardwareSweep.text(refused).hasPrefix("!! Sweep stopped: An earlier sweep left cruise_control unfinished on Commuter (serial ending 4567)"),
+                      HardwareSweep.text(refused))
+        XCTAssertEqual(rig.entry, entry, "the trail stays until acknowledged")
 
         // List shows it first too, and still sends nothing.
         let lister = Rig()
-        lister.trail.entry = entry
+        lister.trail.entries = [entry]
         let listed = lister.run(.init(mode: .list)).report
         XCTAssertTrue(lister.changes.isEmpty)
-        XCTAssertTrue(HardwareSweep.text(listed).hasPrefix("!! An earlier sweep left cruise_control unfinished"))
+        XCTAssertTrue(HardwareSweep.text(listed).hasPrefix("!! An earlier sweep left cruise_control unfinished on Commuter"), HardwareSweep.text(listed))
         XCTAssertFalse(listed.plan.steps.isEmpty)
-        XCTAssertEqual(lister.trail.entry, entry)
+        XCTAssertEqual(lister.entry, entry)
 
         // Acknowledged: it runs, and the earlier entry is cleared.
         let runner = Rig()
-        runner.trail.entry = entry
+        runner.trail.entries = [entry]
         let ran = runner.run(.init(mode: .run, acknowledgeUnfinished: true)).report
         XCTAssertTrue(ran.unfinishedAcknowledged)
         XCTAssertFalse(runner.changes.isEmpty)
-        XCTAssertNil(runner.trail.entry)
+        XCTAssertNil(runner.entry)
         XCTAssertEqual(ran.settingsAfter, ran.settingsBefore)
     }
 
-    func testTheFileTrailRoundTrips() throws {
+    func testTheFileTrailRoundTripsPerScooter() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("sweep-trail-\(UUID().uuidString).json")
         let trail = FileHardwareSweepTrail(url: url)
-        XCTAssertNil(trail.load())
-        let entry = HardwareSweep.TrailEntry(control: "headlight", original: 1, originalLabel: "On", target: 0, targetLabel: "Off",
-                                             startedUTC: "x")
-        try trail.save(entry)
-        XCTAssertEqual(trail.load(), entry)
-        try trail.clear()
-        XCTAssertNil(trail.load())
+        let a = HardwareSweep.ScooterRef(id: "A", name: "Commuter"), b = HardwareSweep.ScooterRef(id: "B", name: "Spare")
+        XCTAssertEqual(trail.load(), [])
+        let ea = HardwareSweep.TrailEntry(scooterID: "A", scooterName: "Commuter", serialLast4: "0001", control: "headlight", original: 1,
+                                          originalLabel: "On", target: 0, targetLabel: "Off", startedUTC: "x")
+        let eb = HardwareSweep.TrailEntry(scooterID: "B", scooterName: "Spare", control: "turn_sound", original: 0, originalLabel: "Off",
+                                          target: 1, targetLabel: "On", startedUTC: "y")
+        try trail.save(ea)
+        try trail.save(eb)
+        XCTAssertEqual(trail.load(), [ea, eb])
+        try trail.clear(a)
+        XCTAssertEqual(trail.load(), [eb], "clearing one scooter keeps the other's")
+        try trail.clear(b)
+        XCTAssertEqual(trail.load(), [])
         try Data("garbage".utf8).write(to: url)
-        XCTAssertNotNil(trail.load(), "an unreadable trail is still an unfinished step")
-        try trail.clear()
+        XCTAssertEqual(trail.load().first?.belongs(to: a), true, "an unreadable trail is an unfinished step on any scooter")
+        XCTAssertEqual(trail.load().first?.belongs(to: b), true)
+        try trail.clear(a)
+        XCTAssertEqual(trail.load(), [])
+    }
+
+    func testAnotherScootersTrailIsShownButBlocksNothing() {
+        let other = HardwareSweep.TrailEntry(scooterID: "scooter-B", scooterName: "Spare", serialLast4: "9999", control: "headlight",
+                                             original: 1, originalLabel: "On", target: 0, targetLabel: "Off", startedUTC: "2026-12-02T16:00:00Z")
+        let rig = Rig()
+        rig.trail.entries = [other]
+        let report = rig.run(.init(mode: .run)).report
+        XCTAssertTrue(report.verdict.hasPrefix("PASS"), report.verdict)
+        XCTAssertNil(report.unfinished)
+        XCTAssertEqual(report.otherUnfinished, [other])
+        XCTAssertTrue(HardwareSweep.text(report).contains("Another scooter's unfinished step on Spare (serial ending 9999)"))
+        XCTAssertEqual(rig.trail.entries, [other], "only this scooter's trail is written and cleared")
+        // Acknowledging on this scooter doesn't clear the other's either.
+        let again = Rig()
+        again.trail.entries = [other]
+        _ = again.run(.init(mode: .run, acknowledgeUnfinished: true))
+        XCTAssertEqual(again.trail.entries, [other])
     }
 
     // MARK: trouble
@@ -294,7 +326,7 @@ final class HardwareSweepTests: XCTestCase {
         XCTAssertGreaterThan(rig.sessions, 1, "the restore came after a reconnect")
         XCTAssertEqual(rig.changes.map(\.request.value), [step.to, step.from])
         XCTAssertTrue(report.verdict.hasPrefix("STOPPED"), report.verdict)
-        XCTAssertNil(rig.trail.entry)
+        XCTAssertNil(rig.entry)
     }
 
     func testAFailedRestoreStopsTheSweepAndIsReportedFirst() {
@@ -311,7 +343,8 @@ final class HardwareSweepTests: XCTestCase {
         XCTAssertTrue(report.trouble.contains(step.control) && report.trouble.contains(step.fromLabel) && report.trouble.contains(step.toLabel),
                       report.trouble)
         XCTAssertTrue(report.verdict.hasPrefix("FAIL"), report.verdict)
-        XCTAssertTrue(HardwareSweep.text(report).hasPrefix("!! " + report.trouble))
+        XCTAssertTrue(HardwareSweep.text(report).hasPrefix("!! " + report.trouble.split(separator: "\n")[0]))
+        XCTAssertTrue(report.trouble.hasPrefix("Cruise control (\(step.control)) may be left changed: it was \(step.fromLabel)"), report.trouble)
         XCTAssertTrue(report.differences.contains { $0.control == step.control && $0.swept })
         XCTAssertEqual(rig.changes.map(\.request.feature), Array(repeating: step.control, count: 1 + HardwareSweep.restoreAttempts))
         XCTAssertEqual(rig.changes.dropFirst().map(\.request.value), Array(repeating: step.from, count: HardwareSweep.restoreAttempts))
@@ -400,7 +433,7 @@ final class HardwareSweepTests: XCTestCase {
         XCTAssertTrue(report.trouble.lowercased().contains("moved"), report.trouble)
         XCTAssertEqual(report.settingsAfter, report.settingsBefore)
         XCTAssertEqual(rig.changes.count, 2)
-        XCTAssertNil(rig.trail.entry)
+        XCTAssertNil(rig.entry)
     }
 
     func testARestoreAttemptsAreSpacedWhileStillMoving() {
@@ -504,11 +537,91 @@ final class HardwareSweepTests: XCTestCase {
         let lock = try! XCTUnwrap(report.steps.first { $0.control == "lock" }, HardwareSweep.text(report))
         XCTAssertFalse(lock.restored)
         XCTAssertTrue(report.stopped)
-        XCTAssertTrue(report.trouble.hasPrefix("Lock: it was Locked before the sweep"), report.trouble)
-        XCTAssertTrue(report.trouble.contains("now reads Unlocked"), report.trouble)
-        XCTAssertTrue(HardwareSweep.text(report).hasPrefix("!! Lock: it was Locked"))
-        XCTAssertEqual(rig.trail.entry?.control, "lock", "the trail stays for the next run")
+        XCTAssertTrue(report.trouble.hasPrefix("Electronic lock (lock) may be left changed: it was Locked before the sweep, and it now reads Unlocked"),
+                      report.trouble)
+        XCTAssertTrue(report.trouble.contains("doesn't re-send the lock"), report.trouble)
+        XCTAssertTrue(HardwareSweep.text(report).hasPrefix("!! Electronic lock (lock) may be left changed"))
+        XCTAssertEqual(rig.entry?.control, "lock", "the trail stays for the next run")
         XCTAssertTrue(report.verdict.hasPrefix("FAIL"), report.verdict)
+    }
+
+    // MARK: round 2: the first lines always name what's left changed
+
+    private func firstLine(_ r: HardwareSweep.Report) -> String { String(r.trouble.split(separator: "\n").first ?? "") }
+
+    func testAnAcknowledgedTrailThenAFailedRestoreNamesTheControlFirst() {
+        let earlier = HardwareSweep.TrailEntry(scooterID: Rig.me.id, scooterName: Rig.me.name, control: "turn_sound", original: 0,
+                                               originalLabel: "Off", target: 1, targetLabel: "On", startedUTC: "2026-12-02T16:00:00Z")
+        let rig = Rig()
+        rig.trail.entries = [earlier]
+        rig.watch = { r in if !r.changes.isEmpty { r.scooter.appliesChanges = false } }
+        let report = rig.run(.init(mode: .run, acknowledgeUnfinished: true)).report
+        let lines = report.trouble.split(separator: "\n").map(String.init)
+        XCTAssertEqual(lines.first, "Cruise control (cruise_control) may be left changed: it was Off before the sweep, and it now reads On. "
+                       + "Set it back by hand.", report.trouble)
+        XCTAssertTrue(lines.last?.hasPrefix("An earlier sweep left turn_sound unfinished") == true, report.trouble)
+        XCTAssertEqual(report.leftChanged.map(\.control), ["cruise_control"])
+        XCTAssertEqual(report.leftChanged.first?.now, 1)
+        XCTAssertTrue(report.verdict.hasPrefix("FAIL"), report.verdict)
+        XCTAssertTrue(HardwareSweep.text(report).hasPrefix("!! Cruise control (cruise_control) may be left changed"))
+    }
+
+    func testMotionThenAFailedRestoreNamesTheControlFirst() {
+        var started = false
+        let rig = Rig()
+        rig.watch = { r in
+            if !r.changes.isEmpty { r.scooter.appliesChanges = false }
+            if !started && !r.changes.isEmpty { started = true; r.startMoving() }
+        }
+        rig.clock.after(14_000) { rig.moving = false }
+        let report = rig.run(.init(mode: .run)).report
+        XCTAssertFalse(report.steps[0].restored, HardwareSweep.text(report))
+        XCTAssertTrue(firstLine(report).hasPrefix("Cruise control (cruise_control) may be left changed: it was Off before the sweep"),
+                      report.trouble)
+        XCTAssertTrue(report.trouble.contains("\nSweep stopped: "), report.trouble)
+        XCTAssertTrue(report.verdict.hasPrefix("FAIL"), report.verdict)
+    }
+
+    func testAStopReasonAndACompareChangeNameTheControlFirst() {
+        // Motion mid-step: restored, then the sweep stops; then the scooter's first control reads changed again.
+        var started = false, tampered = false
+        let rig = Rig()
+        rig.watch = { r in
+            if !started && !r.changes.isEmpty { started = true; r.startMoving() }
+            if !tampered, let runner = r.runner, runner.report.steps.count == 1, runner.report.steps[0].restored {
+                tampered = true
+                r.scooter.replies[.vehicle]![4] = 1 // cruise control (payload offset 3) reads On
+            }
+        }
+        rig.clock.after(14_000) { rig.moving = false }
+        let report = rig.run(.init(mode: .run)).report
+        XCTAssertTrue(report.steps[0].restored)
+        XCTAssertTrue(report.stopped)
+        XCTAssertTrue(report.differences.contains { $0.control == "cruise_control" && $0.swept }, HardwareSweep.text(report))
+        XCTAssertEqual(firstLine(report), "Cruise control (cruise_control) may be left changed: it was Off before the sweep, and it now reads On. "
+                       + "Set it back by hand.")
+        XCTAssertTrue(report.trouble.contains("\nSweep stopped: The scooter moved"), report.trouble)
+        XCTAssertTrue(report.verdict.hasPrefix("FAIL"), report.verdict)
+    }
+
+    func testAFieldNotReReadAfterTheLastStepIsListedNotEqual() {
+        var shortened = false
+        let rig = Rig()
+        rig.watch = { r in
+            if !shortened, let runner = r.runner, !runner.report.plan.steps.isEmpty, runner.report.steps.count == runner.report.plan.steps.count {
+                shortened = true
+                // Later status reads stop short of the charging start and charge limit fields.
+                r.scooter.replies[.vehicle] = Array(r.scooter.replies[.vehicle]![0..<26])
+            }
+        }
+        let report = rig.run(.init(mode: .run)).report
+        XCTAssertTrue(report.notReread.contains(HardwareSweep.chargeStartReading), "\(report.notReread)")
+        XCTAssertNil(report.settingsAfter[HardwareSweep.chargeStartReading])
+        XCTAssertTrue(report.verdict.hasPrefix("CHECK"), report.verdict)
+        XCTAssertTrue(report.verdict.contains("\(report.notReread.count) setting(s) not re-read"), report.verdict)
+        let text = HardwareSweep.text(report)
+        XCTAssertFalse(text.contains("every setting equals its original"), text)
+        XCTAssertTrue(text.contains("Not re-read after the last step (not compared): "), text)
     }
 }
 #endif

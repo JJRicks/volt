@@ -9,9 +9,11 @@
 //   -VoltSweepSimulation           against the app's simulated scooter instead (no Bluetooth)
 //   -VoltSweepAcknowledgeUnfinished  run even though an earlier sweep left a step unfinished (after checking it)
 //
-// Before each change the control and its original value are written to Documents/hardware-sweep-unfinished.json, and
-// removed once its restore is confirmed. If the app dies in between, the next launch (list or run) shows that step first,
-// and run refuses until it is acknowledged with -VoltSweepAcknowledgeUnfinished.
+// Before each change the scooter (its id, shown name and serial's last 4), the control and its original value are
+// written to Documents/hardware-sweep-unfinished.json (one entry per scooter), and removed once its restore is confirmed.
+// If the app dies in between, the next launch (list or run) shows that step first, and a run on that scooter refuses
+// until it is acknowledged with -VoltSweepAcknowledgeUnfinished, which clears only that scooter's entry. Another
+// scooter's entry is shown and blocks nothing.
 //
 // It connects to the saved scooter the normal way (AppModel.connect: the same matcher, the same Keychain key), waits
 // until the session is ready, runs, and writes Documents/hardware-sweep-<UTC time>.json and .txt (no owner key, no
@@ -89,7 +91,9 @@ final class HardwareSweepController: ObservableObject, HardwareSweepHost {
     func start(arguments: [String] = ProcessInfo.processInfo.arguments) {
         guard !started else { return }
         started = true
+        let scooter: HardwareSweep.ScooterRef
         if arguments.contains("-VoltSweepSimulation") {
+            scooter = HardwareSweep.ScooterRef(id: "simulation", name: "Simulated scooter")
             connection = model.startSimulation()
             line("Using the simulated scooter")
         } else {
@@ -100,6 +104,7 @@ final class HardwareSweepController: ObservableObject, HardwareSweepHost {
                 line(trouble)
                 return
             case .success(let pick):
+                scooter = HardwareSweep.ScooterRef(id: pick.id.uuidString, name: model.displayName(pick))
                 connection = model.connect(pick.id)
                 line("Connecting to \(model.displayName(pick))")
             }
@@ -115,7 +120,7 @@ final class HardwareSweepController: ObservableObject, HardwareSweepHost {
         let simulated = arguments.contains("-VoltSweepSimulation")
         let trail = FileHardwareSweepTrail(url: documents.appendingPathComponent(simulated ? "hardware-sweep-unfinished-simulation.json"
                                                                                            : "hardware-sweep-unfinished.json"))
-        let runner = HardwareSweepRunner(host: self, options: options, trail: trail, appBuild: build)
+        let runner = HardwareSweepRunner(host: self, options: options, trail: trail, scooter: scooter, appBuild: build)
         runner.onProgress = { [weak self] text in self?.line(text) }
         runner.onFinished = { [weak self] report in self?.finished(report) }
         self.runner = runner
