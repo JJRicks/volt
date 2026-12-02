@@ -1238,13 +1238,15 @@ public final class RevealMotionValidation extends ValidationInstrumentation {
      */
     private void alertArrivesAndGoesOnce(Site site) {
         requireRest(site, false, "before it fired");
-        Frames in = record(site, site.show);
+        // Marked on the main thread with the change (recordOnMain): a frame drawn just before it fired is never taken
+        // for the first one after, and none drawn after it is missed (an instrumentation-thread mark let a busy host read
+        // a frame drawn before the change as the first after: "not drawn in the first frame", "still drawn ... closed").
+        Frames in = recordOnMain(site, site.show);
         requireRest(site, true, "after it fired");
         int first = -1;
-        for (int i = 0; i < in.samples.size(); i++) if (in.samples.get(i)[0] >= in.changedAt && in.samples.get(i)[1] == 1) { first = i; break; }
+        for (int i = in.changedIndex; i < in.stopIndex; i++) if (in.samples.get(i)[1] == 1) { first = i; break; }
         require(first >= 0, site.name + " was never drawn");
-        int next = -1;
-        for (int i = 0; i < in.samples.size(); i++) if (in.samples.get(i)[0] >= in.changedAt) { next = i; break; }
+        int next = in.changedIndex < in.stopIndex ? in.changedIndex : -1;
         require(first == next, site.name + " was not drawn in the first frame after it fired (frame " + (first - next) + " after)");
         float place = in.samples.get(first)[3];
         for (int i = first; i < in.samples.size(); i++) require(Math.abs(in.samples.get(i)[3] - place) <= 1, site.name + " moved while it faded in (" + place + " to " + in.samples.get(i)[3] + " px)");
@@ -1257,11 +1259,10 @@ public final class RevealMotionValidation extends ValidationInstrumentation {
             if (opaque < 0 && alpha >= .999f) opaque = (long) (in.samples.get(i)[0] - in.samples.get(first)[0]);
         }
         require(opaque >= 0 && opaque <= ALERT_MS + 120, site.name + " took " + opaque + " ms to be opaque (alpha track " + alphaTrack(in) + ")");
-        Frames out = record(site, site.hide);
+        Frames out = recordOnMain(site, site.hide);
         requireRest(site, false, "after it was closed");
-        for (float[] f : out.samples) require(f[0] < out.changedAt || f[1] == 0 || f[2] >= .999f, site.name + " faded as it went (it should go at once; alpha track " + alphaTrack(out) + ")");
-        int gone = -1;
-        for (int i = 0; i < out.samples.size(); i++) if (out.samples.get(i)[0] >= out.changedAt) { gone = i; break; }
+        for (int i = out.changedIndex; i < out.samples.size(); i++) { float[] f = out.samples.get(i); require(f[1] == 0 || f[2] >= .999f, site.name + " faded as it went (it should go at once; alpha track " + alphaTrack(out) + ")"); }
+        int gone = out.changedIndex < out.stopIndex ? out.changedIndex : -1;
         require(gone >= 0 && out.samples.get(gone)[1] == 0, site.name + " was still drawn in the first frame after it was closed");
         checks.add(site.name + ": drawn in its place in the first frame after it fired, opaque in " + opaque + " ms over " + in.alphaFrames()
                 + " part-faded frames without moving; gone in the first frame after it was closed");
@@ -2315,6 +2316,14 @@ public final class RevealMotionValidation extends ValidationInstrumentation {
         }
         /** Just before the change is asked. */
         void mark() { changedAt = SystemClock.uptimeMillis() - started; }
+        /**
+         * The first sample drawn after a change made by {@link #recordOnMain}, or -1. Samples are taken on the main thread as
+         * frames draw, so this is exact where a time is not: a frame can still draw between an instrumentation-thread mark
+         * and the change reaching the main thread, and in the same millisecond as a mark on it.
+         */
+        int changedIndex = -1;
+        /** Main thread, in the same message as the change: no frame can draw between this and the change. */
+        void markOnMain() { mark(); changedIndex = samples.size(); }
         private void sample() {
             View subject = site.subject.get();
             float[] frame = new float[3 + count];
@@ -2411,6 +2420,21 @@ public final class RevealMotionValidation extends ValidationInstrumentation {
         frames(2);
         frames.mark();
         change.run();
+        SystemClock.sleep(SETTLE_MS + 300);
+        frames.stop();
+        noteHitch(frames.starvedMs());
+        return frames;
+    }
+
+    /**
+     * As {@link #record}, with the mark and the change in one main-thread message ({@code change} may itself post to main:
+     * {@link #main} runs it in place there), so {@link Frames#changedIndex} is the first frame drawn after the change.
+     */
+    private Frames recordOnMain(Site site, Runnable change) {
+        Frames frames = new Frames(site);
+        frames.start();
+        frames(2);
+        main(() -> { frames.markOnMain(); change.run(); });
         SystemClock.sleep(SETTLE_MS + 300);
         frames.stop();
         noteHitch(frames.starvedMs());
