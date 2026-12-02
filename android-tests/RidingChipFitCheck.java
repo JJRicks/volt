@@ -98,12 +98,32 @@ final class RidingChipFitCheck {
             shot(part);
             if ("focus".equals(part)) {
                 main(this::focus);
+                // The window's own layout again (the sweep measured the rows at other widths), with 12,345.6 V on show.
+                main(() -> ((View) chip("voltage").getParent()).requestLayout());
+                settle();
+                boolean[] kept = new boolean[1];
+                main(() -> kept[0] = chip("voltage").getVisibility() == View.VISIBLE);
+                shot(part + "-kept");
                 // #667 review, F03: the value drops back to an ordinary one (as a ±20 ft fix follows a ±1000 ft one). The chip
-                // keeps the value it kept, but where it stepped aside it must show again wherever the value now fits.
+                // keeps the value it kept, but where it stepped aside it must show again wherever the value now fits: in
+                // the window, by itself (no layout asked for here: the new value fits it again, Chip.overRow), and in the
+                // sweep at every width.
                 main(() -> hold(field(activity.service().ble, "simulation"), "voltage_v", "52.1 V", 52.1));
                 await(() -> { Object[] t = new Object[1]; main(() -> { activity.service().ble.tickSimulation(); activity.redraw(); t[0] = text(chip("voltage")); }); return String.valueOf(t[0]).startsWith("52.1"); },
                         "the voltage chip shows the held 52.1 V");
-                settle();
+                settle(); SystemClock.sleep(600); settle();
+                int[] back = new int[2];
+                main(() -> {
+                    View voltage = chip("voltage");
+                    back[0] = voltage.getVisibility() == View.VISIBLE ? 1 : 0;
+                    back[1] = ((View) voltage.getParent()).getWidth();
+                    if (back[0] == 1) requireWhole(voltage, "Focus in the window with 52.1 V");
+                });
+                shot(part + "-back");
+                require(back[0] == 1, "Focus in the window (" + back[1] + " px of row): the widened voltage chip " + (kept[0] ? "showed" : "stepped aside")
+                        + " with 12,345.6 V and is hidden with 52.1 V");
+                note("Focus in the window (" + back[1] + " px of row): the widened voltage chip " + (kept[0] ? "showed with 12,345.6 V and still shows"
+                        : "stepped aside with 12,345.6 V and came back by itself") + " with 52.1 V (pictures " + part + "-kept, " + part + "-back)");
                 main(this::focusBack);
             } else main(this::trace);
             main(() -> ((View) chip("voltage").getParent()).requestLayout());
