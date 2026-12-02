@@ -52,6 +52,26 @@
     <string name="maintenance_manual_added">Hinzugefügt</string>
     <!-- src:482974707753e3476207b7426e32b4f266abe3b3 -->
     <string name="maintenance_manual_unknown">Unbekanntes Modell. Volt kann Intervalle aus der Anleitung auflisten, sobald bekannt ist, welches Modell dies ist.</string>
+    <!-- src:7dbfd20e12c40987e891c53473507eb7bd7d4d6c -->
+    <string name="maintenance_spec_pressure">%1$s–%2$s psi (≈ %3$s–%4$s bar)</string>
+    <!-- src:c88f67ba426da9bbaa021b7456e478ead4de9a8b -->
+    <string name="maintenance_spec_torque">%1$s ± %2$s N·m</string>
+    <!-- src:a5761a5f80b8ab0083cb9dabc1954652d96add59 -->
+    <string name="maintenance_how_inflate">Pumpe den Reifen auf, bis der Druck in diesem Bereich liegt.</string>
+    <!-- src:eda14b0220ab39752640de2b1ef3caeb5b61adad -->
+    <string name="maintenance_how_tread">Prüfe, ob der Reifen rissig, verformt oder abgenutzt ist.</string>
+    <!-- src:b7ebab7c89327480232a06939094b36db1db203c -->
+    <string name="maintenance_how_stem_screw">Ziehe die Schraube fest, die die Lenkereinheit mit dem Vorbau verbindet.</string>
+    <!-- src:6f791ff924b600e51f846a2a007b3d63a007ef38 -->
+    <string name="maintenance_how_brake_nut">Wenn der Scooter ausgeschaltet ist und nicht lädt, drehe die Mutter an der Gewindestange gegen den Uhrzeigersinn, falls die Bremse zu straff ist, und im Uhrzeigersinn, falls sie zu locker ist.</string>
+    <!-- src:5d29a6f4c19eaf773f82252c75f3a213c6b15e07 -->
+    <string name="maintenance_how_brake_disc">Wenn der Scooter ausgeschaltet ist und nicht lädt, löse die Schraube, ziehe das Ende des Bremszugs straff, ziehe dann den Kipphebel der Scheibenbremse nach außen, falls die Bremse zu straff ist, oder drücke ihn nach vorne, falls sie zu locker ist, und ziehe die Schraube wieder fest.</string>
+    <!-- src:8fff80912c443c724dadd4ea770469dbd2d15e8a -->
+    <string name="maintenance_how_brake_both">Stelle zuerst sicher, dass der Scooter ausgeschaltet ist und nicht lädt. Scheibenbremse: Löse die Schraube, ziehe das Ende des Bremszugs straff, ziehe dann den Kipphebel nach außen, falls sie zu straff ist, oder drücke ihn nach vorne, falls sie zu locker ist, und ziehe die Schraube wieder fest. Mechanische Bremse: Drehe die Mutter an der Gewindestange gegen den Uhrzeigersinn, falls sie zu straff ist, und im Uhrzeigersinn, falls sie zu locker ist.</string>
+    <!-- src:20b6cd95e83153461f51fba31628b477f8880270 -->
+    <string name="maintenance_how_steering">Drehe den Lenker um 60° nach links und rechts: Der Lenkwinkel sollte korrekt sein und die Lenkung frei von Widerstand und Klemmen.</string>
+    <!-- src:8bea987e01f424de37114861881ddfc9dbad09e3 -->
+    <string name="maintenance_how_battery">Lade den Scooter vollständig auf, bevor du ihn längere Zeit ungenutzt lässt, und schalte ihn alle 60 Tage ein, um ihn zu laden.</string>
     <!-- src:2deed1ef9f0ed4e22b4caa9f0fa01a841518d557 -->
     <string name="maintenance_history">Verlauf</string>
     <!-- src:a11b919e8001bc0f8d2c1bd600cc5b407c213078 -->

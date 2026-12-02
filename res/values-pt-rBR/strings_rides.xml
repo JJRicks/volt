@@ -662,4 +662,40 @@
     <string name="rides_legend_title_power">Potência</string>
     <!-- src:48d6198cb83aca404e8811732aec1c6262781f84 -->
     <string name="rides_legend_missing">sem dados</string>
+    <!-- src:5fc9cdb26c9eb9eb80deaf29a90caf8b85452c64 -->
+    <string name="rides_totals_title">Totais</string>
+    <!-- src:d50a6e8a642cbf60877ed4850c400084b2eb7331 -->
+    <string name="rides_totals_today">Hoje</string>
+    <!-- src:7ee50794095f0871934ed1a4978830819fcdc3ab -->
+    <string name="rides_totals_three_days">3 dias</string>
+    <!-- src:d159a7b89782469e2afd6522942a8805c0d20a1d -->
+    <string name="rides_totals_week">Esta semana</string>
+    <!-- src:c73b5b89bcf9ccc21dd08335d2f819c2a47f69a5 -->
+    <string name="rides_totals_week_short">Semana</string>
+    <!-- src:2779a42f3d05bec805acf42d8c67dd2b385b1079 -->
+    <string name="rides_totals_month">Este mês</string>
+    <!-- src:e49290dc40a66d46bcb21b01a1e27206927022b1 -->
+    <string name="rides_totals_month_short">Mês</string>
+    <!-- src:478462d261178706c40ba2b0ca244c16ab78038d -->
+    <plurals name="rides_totals_rides">
+        <item quantity="one">%1$d viagem</item>
+        <item quantity="many">%1$d viagens</item>
+        <item quantity="other">%1$d viagens</item>
+    </plurals>
+    <!-- src:67bd926cb6c9d0ec7c4153685f41d07a36cee715 -->
+    <string name="rides_totals_detail">%1$s · %2$s</string>
+    <!-- src:e37872a8069bdb63866367151086229c83c496a5 -->
+    <string name="rides_totals_none">Sem viagens</string>
+    <!-- src:34c23f61581847e6628054df6eaedc835ee6f017 -->
+    <string name="rides_totals_description">%1$s: %2$s, %3$s, %4$s</string>
+    <!-- src:b704b0760380fd1e27561649f8d5ec9ad2cbd70f -->
+    <string name="rides_totals_description_none">%1$s: sem viagens</string>
+    <!-- src:bf65e9c7aed7c6d91eb0d468152e57a38b3d74bc -->
+    <string name="rides_totals_distance_none">—</string>
+    <!-- src:c19948a14a0e989b0ca349d0fe8f7ad0c2a71486 -->
+    <string name="rides_totals_distance_partial">≥%1$s</string>
+    <!-- src:b37aa422b846d9a3a283966c312aca19a361dba7 -->
+    <string name="rides_totals_description_unmeasured">%1$s: distância não medida, %2$s, %3$s</string>
+    <!-- src:30587e64f60a3e0d885ae08a20caac85bdccd92f -->
+    <string name="rides_totals_description_partial">%1$s: pelo menos %2$s, %3$s, %4$s</string>
 </resources>

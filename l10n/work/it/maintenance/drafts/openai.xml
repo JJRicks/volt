@@ -31,6 +31,16 @@
     <string name="maintenance_manual_add" volt:src="95d6e5a052d3fe877eab432a0687687067e5a545">Aggiungi</string>
     <string name="maintenance_manual_added" volt:src="8cd3db4cf159ed1f6fbf53d2face254189c232ef">Aggiunto</string>
     <string name="maintenance_manual_unknown" volt:src="482974707753e3476207b7426e32b4f266abe3b3">Modello sconosciuto. Volt può elencare gli intervalli del manuale quando conosce il modello.</string>
+    <string name="maintenance_spec_pressure" volt:src="7dbfd20e12c40987e891c53473507eb7bd7d4d6c">%1$s–%2$s psi (≈ %3$s–%4$s bar)</string>
+    <string name="maintenance_spec_torque" volt:src="c88f67ba426da9bbaa021b7456e478ead4de9a8b">%1$s ± %2$s N·m</string>
+    <string name="maintenance_how_inflate" volt:src="a5761a5f80b8ab0083cb9dabc1954652d96add59">Gonfia lo pneumatico fino a portare la pressione in questo intervallo.</string>
+    <string name="maintenance_how_tread" volt:src="eda14b0220ab39752640de2b1ef3caeb5b61adad">Controlla se lo pneumatico presenta crepe, deformazioni o segni di usura.</string>
+    <string name="maintenance_how_stem_screw" volt:src="b7ebab7c89327480232a06939094b36db1db203c">Serra la vite che collega il gruppo manubrio al piantone.</string>
+    <string name="maintenance_how_brake_nut" volt:src="6f791ff924b600e51f846a2a007b3d63a007ef38">Con il monopattino spento e non in carica, gira il dado sull\'asta filettata in senso antiorario se il freno è troppo stretto, in senso orario se è troppo allentato.</string>
+    <string name="maintenance_how_brake_disc" volt:src="5d29a6f4c19eaf773f82252c75f3a213c6b15e07">Con il monopattino spento e non in carica, allenta la vite, tira l\'estremità del cavo del freno per tenderlo, poi tira il braccetto del freno a disco verso l\'esterno se il freno è troppo stretto o spingilo in avanti se è troppo allentato, quindi serra di nuovo la vite.</string>
+    <string name="maintenance_how_brake_both" volt:src="8fff80912c443c724dadd4ea770469dbd2d15e8a">Prima assicurati che il monopattino sia spento e non in carica. Freno a disco: allenta la vite, tira l\'estremità del cavo del freno per tenderlo, poi tira il braccetto verso l\'esterno se il freno è troppo stretto o spingilo in avanti se è troppo allentato, quindi serra di nuovo la vite. Freno meccanico: gira il dado sull\'asta filettata in senso antiorario se il freno è troppo stretto, in senso orario se è troppo allentato.</string>
+    <string name="maintenance_how_steering" volt:src="20b6cd95e83153461f51fba31628b477f8880270">Ruota il manubrio di 60° a sinistra e a destra: l\'angolo di sterzata dovrebbe essere corretto e lo sterzo dovrebbe muoversi senza resistenza né impuntamenti.</string>
+    <string name="maintenance_how_battery" volt:src="8bea987e01f424de37114861881ddfc9dbad09e3">Ricarica completamente il monopattino prima di lasciarlo inutilizzato per lungo tempo e accendilo per ricaricarlo ogni 60 giorni.</string>
     <string name="maintenance_history" volt:src="2deed1ef9f0ed4e22b4caa9f0fa01a841518d557">Cronologia</string>
     <plurals name="maintenance_history_done" volt:src="a11b919e8001bc0f8d2c1bd600cc5b407c213078">
         <item quantity="one">%1$d controllo effettuato</item>

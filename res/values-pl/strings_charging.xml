@@ -160,4 +160,12 @@
     <string name="charging_schedule_connection_changed">Połączenie się zmieniło; przed ponowną próbą należy sprawdzić harmonogram hulajnogi</string>
     <!-- src:7bc9b4b59362f543f1dda93235a136bf1848b91b -->
     <string name="charging_schedule_stopped_before_finish">Aplikacja Volt zatrzymała się przed zakończeniem; należy sprawdzić, czy zaplanowane ładowanie jest wyłączone</string>
+    <!-- src:cf06927fcaab79d104a249b47de6d185815454c2 -->
+    <string name="charging_keep_on_row">Zostaw hulajnogę włączoną podczas ładowania</string>
+    <!-- src:60430110660bf622667ba9cce0318ab71b228e45 -->
+    <string name="charging_keep_on_row_detail">Ustawia czas blokady na 24 h podczas ładowania zablokowanej hulajnogi, a potem przywraca Twoje ustawienie</string>
+    <!-- src:357e31a5e6fcbc47f917582e551b4ac1d985aee0 -->
+    <string name="charging_keep_on_line">Czas blokady %1$s na ładowanie · potem %2$s</string>
+    <!-- src:6936c522a876c255a4ff54a1b012ccf140248fdc -->
+    <string name="charging_keep_on_line_short">Blokada %1$s · potem %2$s</string>
 </resources>

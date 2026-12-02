@@ -156,4 +156,12 @@
     <string name="charging_schedule_connection_changed">Bağlantı değişti; yeniden denemeden önce scooter’ın zamanlamasını kontrol edin</string>
     <!-- src:7bc9b4b59362f543f1dda93235a136bf1848b91b -->
     <string name="charging_schedule_stopped_before_finish">Volt işlemi bitirmeden durdu; zamanlanmış şarjın kapalı olduğunu kontrol edin</string>
+    <!-- src:cf06927fcaab79d104a249b47de6d185815454c2 -->
+    <string name="charging_keep_on_row">Şarj sırasında scooter’ı açık tut</string>
+    <!-- src:60430110660bf622667ba9cce0318ab71b228e45 -->
+    <string name="charging_keep_on_row_detail">Kilitli şarj olurken kilit süresini 24 sa. olarak ayarlar, ardından sizin değerinize geri alır</string>
+    <!-- src:357e31a5e6fcbc47f917582e551b4ac1d985aee0 -->
+    <string name="charging_keep_on_line">Kilit süresi şarj boyunca %1$s · sonra yine %2$s</string>
+    <!-- src:6936c522a876c255a4ff54a1b012ccf140248fdc -->
+    <string name="charging_keep_on_line_short">Kilit süresi %1$s · sonra %2$s</string>
 </resources>

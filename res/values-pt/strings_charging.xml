@@ -158,4 +158,12 @@
     <string name="charging_schedule_connection_changed">A ligação mudou; verifica a programação da trotinete antes de tentares novamente</string>
     <!-- src:7bc9b4b59362f543f1dda93235a136bf1848b91b -->
     <string name="charging_schedule_stopped_before_finish">A Volt parou antes de terminar; verifica se o carregamento programado está desativado</string>
+    <!-- src:cf06927fcaab79d104a249b47de6d185815454c2 -->
+    <string name="charging_keep_on_row">Manter a trotinete ligada durante o carregamento</string>
+    <!-- src:60430110660bf622667ba9cce0318ab71b228e45 -->
+    <string name="charging_keep_on_row_detail">A duração do bloqueio passa para 24 h enquanto a trotinete carrega bloqueada e depois volta à tua</string>
+    <!-- src:357e31a5e6fcbc47f917582e551b4ac1d985aee0 -->
+    <string name="charging_keep_on_line">Duração do bloqueio %1$s a carregar · depois %2$s</string>
+    <!-- src:6936c522a876c255a4ff54a1b012ccf140248fdc -->
+    <string name="charging_keep_on_line_short">Bloqueio %1$s · depois %2$s</string>
 </resources>

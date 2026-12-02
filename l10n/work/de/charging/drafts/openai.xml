@@ -81,4 +81,8 @@
     <string name="charging_schedule_enable_not_confirmed" volt:src="634e2ebcee0b6520bffd2454e166fd1de348658d">Der Ladestart hat sich geändert, aber es wurde nicht bestätigt, dass der Ladezeitplan eingeschaltet ist.</string>
     <string name="charging_schedule_connection_changed" volt:src="25fe61147b8404efb684ce3a9bfda49efc2c7207">Die Verbindung hat sich geändert; prüfe den Ladezeitplan des Scooters, bevor du es erneut versuchst.</string>
     <string name="charging_schedule_stopped_before_finish" volt:src="7bc9b4b59362f543f1dda93235a136bf1848b91b">Volt wurde vor Abschluss beendet; prüfe, ob das geplante Laden ausgeschaltet ist.</string>
+    <string name="charging_keep_on_row" volt:src="cf06927fcaab79d104a249b47de6d185815454c2">Scooter beim Laden eingeschaltet lassen</string>
+    <string name="charging_keep_on_row_detail" volt:src="60430110660bf622667ba9cce0318ab71b228e45">Während der Scooter gesperrt lädt, wird die Sperrdauer auf 24 h eingestellt und danach dein Wert wiederhergestellt.</string>
+    <string name="charging_keep_on_line" volt:src="357e31a5e6fcbc47f917582e551b4ac1d985aee0">Sperrdauer beim Laden: %1$s · danach wieder %2$s</string>
+    <string name="charging_keep_on_line_short" volt:src="6936c522a876c255a4ff54a1b012ccf140248fdc">Sperrdauer %1$s · danach %2$s</string>
 </resources>

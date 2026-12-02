@@ -54,6 +54,26 @@
     <string name="maintenance_manual_added">Adicionado</string>
     <!-- src:482974707753e3476207b7426e32b4f266abe3b3 -->
     <string name="maintenance_manual_unknown">Modelo desconhecido. O Volt pode listar os intervalos de um manual quando souber qual é este modelo.</string>
+    <!-- src:7dbfd20e12c40987e891c53473507eb7bd7d4d6c -->
+    <string name="maintenance_spec_pressure">%1$s–%2$s psi (≈ %3$s–%4$s bar)</string>
+    <!-- src:c88f67ba426da9bbaa021b7456e478ead4de9a8b -->
+    <string name="maintenance_spec_torque">%1$s ± %2$s N·m</string>
+    <!-- src:a5761a5f80b8ab0083cb9dabc1954652d96add59 -->
+    <string name="maintenance_how_inflate">Encha o pneu até que a pressão fique nesta faixa.</string>
+    <!-- src:eda14b0220ab39752640de2b1ef3caeb5b61adad -->
+    <string name="maintenance_how_tread">Verifique se o pneu está rachado, deformado ou desgastado.</string>
+    <!-- src:b7ebab7c89327480232a06939094b36db1db203c -->
+    <string name="maintenance_how_stem_screw">Aperte o parafuso que prende o conjunto do guidão à coluna de direção.</string>
+    <!-- src:6f791ff924b600e51f846a2a007b3d63a007ef38 -->
+    <string name="maintenance_how_brake_nut">Com o patinete desligado e sem carregar, gire a porca da haste roscada no sentido anti-horário se o freio estiver apertado demais e no sentido horário se estiver frouxo demais.</string>
+    <!-- src:5d29a6f4c19eaf773f82252c75f3a213c6b15e07 -->
+    <string name="maintenance_how_brake_disc">Com o patinete desligado e sem carregar, solte o parafuso, puxe a ponta do cabo do freio até esticá-lo, depois puxe o braço oscilante do freio a disco para fora se o freio estiver apertado demais ou empurre-o para a frente se estiver frouxo demais, e aperte o parafuso novamente.</string>
+    <!-- src:8fff80912c443c724dadd4ea770469dbd2d15e8a -->
+    <string name="maintenance_how_brake_both">Primeiro, verifique se o patinete está desligado e sem carregar. Freio a disco: solte o parafuso, puxe a ponta do cabo do freio até esticá-lo, depois puxe o braço oscilante para fora se estiver apertado demais ou empurre-o para a frente se estiver frouxo demais, e aperte o parafuso novamente. Freio mecânico: gire a porca da haste roscada no sentido anti-horário se estiver apertado demais e no sentido horário se estiver frouxo demais.</string>
+    <!-- src:20b6cd95e83153461f51fba31628b477f8880270 -->
+    <string name="maintenance_how_steering">Gire o guidão 60° para a esquerda e para a direita: o ângulo de giro deve estar correto e a direção livre de resistência e sem emperrar.</string>
+    <!-- src:8bea987e01f424de37114861881ddfc9dbad09e3 -->
+    <string name="maintenance_how_battery">Carregue totalmente o patinete antes de deixá-lo sem uso por muito tempo e ligue-o para carregar a cada 60 dias.</string>
     <!-- src:2deed1ef9f0ed4e22b4caa9f0fa01a841518d557 -->
     <string name="maintenance_history">Histórico</string>
     <!-- src:a11b919e8001bc0f8d2c1bd600cc5b407c213078 -->

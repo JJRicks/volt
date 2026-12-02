@@ -50,6 +50,14 @@
     <string name="maps_custom_error_url" volt:src="a68d38fa9a1fa27c5684e1d3918a580df10e27fb">Należy użyć adresu HTTPS z {z}, {x} i {y}.</string>
     <string name="maps_custom_error_attribution" volt:src="9418b57452287143963cdb3f847081940d9d560a">Należy dodać informację o autorstwie wymaganą przez dostawcę.</string>
     <string name="maps_custom_error_link" volt:src="561a6f76123adc88efc2b11c1d84eb08edd487e4">Należy użyć linku HTTPS do licencji lub informacji o prawach autorskich.</string>
+    <string name="maps_storage_used" volt:src="94ea4ecbf8dcd4bdd387b67f1b764fe30181643e">Zapisane mapy: %1$s</string>
+    <string name="maps_storage_counting" volt:src="61d209f591574f81ff96563bed6068b1481ea992">Zapisane mapy: obliczanie…</string>
+    <string name="maps_storage_note" volt:src="4e0cfeab1ac9ad2405f54fee08c7746d7c7e93eb">Kafelki map, które wyświetlasz, pozostają na tym telefonie, dzięki czemu są widoczne na mapach także offline. Po osiągnięciu poniższego limitu najpierw usuwane są kafelki wyświetlone najdawniej.</string>
+    <string name="maps_storage_limit" volt:src="df2c1f4660d69a1dd2998c2aad81844cd3b26440">Limit miejsca na mapy</string>
+    <string name="maps_storage_clear" volt:src="9116e6716c6094aaeb79467a11734d413ee06b27">Wyczyść</string>
+    <string name="maps_storage_clear_title" volt:src="dae98d51aa262be8054c0214bcb4e7698f40e5e0">Usunąć zapisane kafelki map?</string>
+    <string name="maps_storage_clear_body" volt:src="ab31574483b6de7e9c42959cf97f7cd6d7897006">Oglądane miejsca pojawią się ponownie na mapach dopiero, gdy aplikacja Volt je pobierze, co wymaga połączenia. Twoje przejazdy i ślady pozostaną.</string>
+    <string name="maps_unit_gigabyte" volt:src="92b22b008e94050a48ba30f085fa59ed0dd63eda">GB</string>
     <string name="maps_tiles_blocked" volt:src="d57f3f6b0125c264465bf0f9c9db3a470e02c366">Dostawca mapy zablokował dostęp</string>
     <string name="maps_tiles_rate_limited" volt:src="247a775a587a7c163f22dd0f99261d5ad06bd42e">Limit zapytań dostawcy mapy · spróbuj ponownie później</string>
     <string name="maps_tiles_http" volt:src="526d5906312da3d49194cf15bf319168d516afb8">Kafelki mapy niedostępne (HTTP %1$d)</string>

@@ -253,7 +253,7 @@
     <!-- src:bb03aa47eac52a99920d9629cfc1f1ca9e58916f -->
     <string name="hub_recording_save_failed">Armazenamento cheio: libere espaço e toque em “Tentar salvar novamente”</string>
     <!-- src:d909598b3c0ff81655f69f000ac3e92672b1b853 -->
-    <string name="hub_recording_save_failed_short">Viagem não salva</string>
+    <string name="hub_recording_save_failed_short">Não salva: sem espaço</string>
     <!-- src:58debfba4284260fc9b51c484a3ab565b5e7aab0 -->
     <string name="hub_moment_recording">Mostrar a viagem durante a gravação</string>
     <!-- src:3f1ed8549e5a3d749ad7ba328fe656ea920b727f -->
@@ -320,4 +320,14 @@
     <string name="hub_done_by_enable">Ativar</string>
     <!-- src:10ddb96ce8684534811909cebbb00490ce6a86ad -->
     <string name="hub_done_by_finish">Terminar o carregamento até</string>
+    <!-- src:5ace7cd4c285186e0c35bc0fa997da665724a245 -->
+    <string name="hub_estimate_tip_keep_on">Manter o patinete ligado</string>
+    <!-- src:524fccd423a0852c52d71aa3ae7ee2c02fceb981 -->
+    <string name="hub_estimate_tip_keep_on_short">Manter ligado</string>
+    <!-- src:ad7a124a26bb63844319c5afbf5db40222f6760c -->
+    <string name="hub_keep_on_tip_title">Manter o patinete ligado?</string>
+    <!-- src:b851a567de60911fd0863ef76c45d23cb3f5a949 -->
+    <string name="hub_keep_on_tip_text">Um patinete bloqueado se desliga sozinho quando a duração do bloqueio termina, neste caso após %1$s, antes de este carregamento terminar. O Volt pode definir 24 h durante o carregamento e depois voltar para %1$s.</string>
+    <!-- src:59c2a42a235a5f6abafad61c972935fdefba9143 -->
+    <string name="hub_keep_on_tip_turn_on">Ativar</string>
 </resources>
