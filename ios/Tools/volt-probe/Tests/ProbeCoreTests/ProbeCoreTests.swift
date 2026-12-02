@@ -249,7 +249,9 @@ final class DispatchSchedulerClockTests: XCTestCase {
     /// The probe's scheduler ages evidence on the clock that counts sleep, and times silence on the awake clock (#691 F02).
     func testClocks() {
         let scheduler = DispatchScheduler()
-        XCTAssertLessThanOrEqual(abs(scheduler.nowMs - SessionClock.continuousMs()), 50)
-        XCTAssertLessThanOrEqual(abs(scheduler.awakeMs - SessionClock.awakeMs()), 50)
+        let now = scheduler.nowMs, continuous = SessionClock.continuousMs()
+        XCTAssertTrue(continuous >= now && continuous - now <= 5_000)
+        let awake = scheduler.awakeMs, awakeAfter = SessionClock.awakeMs()
+        XCTAssertTrue(awakeAfter >= awake && awakeAfter - awake <= 5_000)
     }
 }

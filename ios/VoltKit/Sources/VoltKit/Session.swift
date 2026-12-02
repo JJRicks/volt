@@ -39,10 +39,20 @@ public extension SessionScheduler {
 
 /// The platform clocks for a real session.
 public enum SessionClock {
+    private static let timebase: (numer: UInt64, denom: UInt64) = {
+        var info = mach_timebase_info_data_t()
+        mach_timebase_info(&info)
+        return (UInt64(info.numer), UInt64(info.denom))
+    }()
     /// Milliseconds that keep counting while the device sleeps (mach_continuous_time).
-    public static func continuousMs() -> Int64 { Int64(clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1_000_000) }
-    /// Milliseconds that stop while the device sleeps (mach_absolute_time).
-    public static func awakeMs() -> Int64 { Int64(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1_000_000) }
+    public static func continuousMs() -> Int64 { ticksToMs(mach_continuous_time()) }
+    /// Milliseconds that stop while the device sleeps (mach_absolute_time). Same timebase, so never ahead of continuousMs.
+    public static func awakeMs() -> Int64 { ticksToMs(mach_absolute_time()) }
+    static func ticksToMs(_ ticks: UInt64) -> Int64 {
+        let (high, low) = ticks.multipliedFullWidth(by: timebase.numer)
+        let nanos = timebase.denom.dividingFullWidth((high: high, low: low)).quotient
+        return Int64(nanos / 1_000_000)
+    }
 }
 
 public enum SessionFailure: Equatable, Sendable {

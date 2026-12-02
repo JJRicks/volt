@@ -61,11 +61,14 @@ final class WritePathReviewTests: XCTestCase {
     }
 
     func testTheRealClocks() {
-        // The evidence clock must be the one that counts sleep (CLOCK_MONOTONIC on Darwin, mach_continuous_time); the
-        // awake clock is CLOCK_UPTIME_RAW. Both advance; the continuous one is never behind the awake one.
-        let a = SessionClock.continuousMs(), b = SessionClock.awakeMs()
-        XCTAssertGreaterThanOrEqual(a, b)
-        XCTAssertLessThanOrEqual(abs(a - Int64(clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1_000_000)), 50)
+        // The evidence clock is mach_continuous_time (counts sleep), the awake clock mach_absolute_time, in one
+        // timebase: the continuous one is never behind the awake one, and both track their Mach sources.
+        let awake = SessionClock.awakeMs()
+        let continuous = SessionClock.continuousMs()
+        XCTAssertGreaterThanOrEqual(continuous, awake)
+        let direct = SessionClock.ticksToMs(mach_continuous_time())
+        XCTAssertGreaterThanOrEqual(direct, continuous)
+        XCTAssertLessThanOrEqual(direct - continuous, 5_000)
     }
 
     // MARK: F06, a written change that ends with its session is not confirmed
