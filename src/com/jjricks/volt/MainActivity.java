@@ -3012,6 +3012,7 @@ public final class MainActivity extends Activity implements ScreenHost {
         private final ScheduleTestRow scheduleTest;
         private final ChargeAlertRow chargeAlert,lowAlert;
         private final ChargeLiveRow chargeLive;
+        private final KeepOnRow keepOnRow;
         private final TopSpeedCard topSpeed;
         /** Each row's id (a feature key, a ScooterMenuLayout hand-built id or ControlsPages.CHARGE_LIVE) and the "Done by" row glued under its parent. */
         private final java.util.HashMap<String,View> rowViews=new java.util.HashMap<>();
@@ -3127,6 +3128,13 @@ public final class MainActivity extends Activity implements ScreenHost {
             addRow("Battery",chargeAlert.row.card);extras.put(chargeAlert.row.card,new String[]{"Battery","charge alert battery alerts level reached full charged notify notification alarm sound"});
             shownExtras.put(chargeAlert.row.card,new String[]{rowSearchWords(HubSearchTables.ROW_CHARGE_ALERT),T.mainAlertCharge()});
             addRow("Battery",lowAlert.row.card);extras.put(lowAlert.row.card,new String[]{"Battery","low battery alert battery alerts notify notification alarm sound"});
+            // Keep the scooter on while charging: models with a confirmed lock duration (KeepOnCharging); search finds it by its name.
+            keepOnRow=new KeepOnRow();
+            String keepOnGroup=groupOf(ScooterCommands.find("charge_limit"));
+            addRow(keepOnGroup,keepOnRow.row.card);extras.put(keepOnRow.row.card,new String[]{keepOnGroup,M.chargingKeepOnRow().english()});
+            shownExtras.put(keepOnRow.row.card,new String[]{T.chargingKeepOnRow()});
+            // On Battery & charging it sits under the battery alerts, above Live charging (glued below Low battery alert).
+            gluedBelow.put(lowAlert.row.card,keepOnRow.row.card);gluedTo.put(keepOnRow.row.card,lowAlert.row.card);
             // Live charging: every model, shown under the Battery section; search finds it by its shown name.
             chargeLive=new ChargeLiveRow();
             String batteryGroup=groupOf(ScooterCommands.find("charge_limit"));
@@ -3331,6 +3339,7 @@ public final class MainActivity extends Activity implements ScreenHost {
                 String[] metadata=e.getValue();
                 boolean match=e.getKey()==clockLine.card&&!offered(KEY_CLOCK_SYNC)||e.getKey()==scheduleTest.row.card&&!scheduleTestOffered()?false:searching?normalize(metadata[1]).contains(needle)||StatsLabels.matchesShown(query,shownWords(e.getKey(),query)):spec.includes(idOf(e.getKey()));
                 if("charge-done-by".equals(e.getKey().getTag())&&!chargeDoneOffered()||"charge-alert".equals(e.getKey().getTag())&&!chargeAlertsOffered())match=false;
+                if(e.getKey()==keepOnRow.row.card&&!keepOnOffered())match=false;
                 String linked=searchLinks.get(e.getKey());if(linked!=null&&!ControlsPages.linkShown(linked,id->rowShown(id,lab)))match=false;
                 e.getKey().setVisibility(match?View.VISIBLE:View.GONE);if(match){count++;visible.add(metadata[0]);}
             }
@@ -3459,12 +3468,14 @@ public final class MainActivity extends Activity implements ScreenHost {
             for(ControlRow row:rows)row.refresh();emphasizeLimit();
             if(doneBy!=null)doneBy.refresh();refreshHistory();
             scheduleTest.refresh();topSpeed.refresh();chargeAlert.refresh();lowAlert.refresh();chargeLive.refresh();
+            keepOnRow.refresh();
             BleController ble=scooterService==null?null:scooterService.ble;boolean ready=ble!=null&&ble.ready();
             boolean connecting=ble!=null&&!ready&&(ble.connected()||ble.state()==BleController.State.CONNECTING||ble.state()==BleController.State.AUTHENTICATING
                     ||ble.state()==BleController.State.SCANNING||ble.state()==BleController.State.WAITING);
             // Rows follow the model's decisions; re-filter when the set of mapped controls changes.
             StringBuilder offered=new StringBuilder();for(ControlRow row:rows)offered.append(rowOffered(row.feature.key)?'1':'0');offered.append(offered("clock_sync")?'1':'0').append(topSpeedCard()?'1':'0').append(scheduleTestOffered()?'1':'0').append(chargeAlertsOffered()?'1':'0');
             java.util.List<String> lab=modelLab();for(String key:labEntries.keySet())offered.append(labOffered(key,lab)?'1':'0');
+            offered.append(keepOnOffered());
             for(String target:searchLinks.values())offered.append(ControlsPages.linkShown(target,id->rowShown(id,lab))?'1':'0');
             for(String target:links.values())offered.append(ControlsPages.linkShown(target,id->rowShown(id,lab))?'1':'0');
             boolean refilter=!offered.toString().equals(offeredKeys);
@@ -4002,6 +4013,31 @@ public final class MainActivity extends Activity implements ScreenHost {
         }
     }
     private boolean chargeAlertsOffered(){return scooterService!=null&&scooterService.chargeAlertsOffered();}
+    /** Keep the scooter on while charging shows for the selected scooter's model (ScooterService.keepOnOffered). */
+    private boolean keepOnOffered(){return scooterService!=null&&scooterService.keepOnOffered();}
+    /**
+     * Keep the scooter on while charging (KeepOnCharging): the switch on the row itself, under the row's one-line summary.
+     * Saved at once; turned off during a charge it puts the rider's lock duration back (ScooterService.setKeepOnEnabled).
+     */
+    private final class KeepOnRow {
+        final SettingLine row;
+        final Switch toggle;
+        KeepOnRow(){
+            row=new SettingLine("lock",M.chargingKeepOnRow(),M.chargingKeepOnRowDetail());
+            row.line.setTag(KEEP_ON_ROW);
+            toggle=new Haptics.FeedbackSwitch(MainActivity.this);toggle.setShowText(false);toggle.setMinHeight(design.dp(48));toggle.setMinimumWidth(design.dp(54));
+            design.styleSwitch(toggle);toggle.setTag(KEEP_ON_SWITCH);toggle.setContentDescription(row.name.getText());
+            toggle.setOnClickListener(v->{if(scooterService!=null)scooterService.setKeepOnEnabled(toggle.isChecked());redraw();});
+            LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(-2,-2);tp.leftMargin=design.dp(10);row.line.addView(toggle,tp);
+            row.line.setClickable(true);row.line.setFocusable(true);row.line.setBackground(rowRipple());row.line.setOnClickListener(v->toggle.performClick());
+        }
+        void refresh(){
+            boolean on=scooterService!=null&&scooterService.keepOnEnabled();
+            if(toggle.isChecked()!=on)toggle.setChecked(on);
+        }
+    }
+    /** View tags of the keep-on row and its switch (validations find them by these). */
+    static final String KEEP_ON_ROW="keep_on_charging_row",KEEP_ON_SWITCH="keep_on_charging_switch";
     /** Why an alert can't reach the owner now, or null; shared by the rows and the sheet. */
     private String chargeAlertBlocked(ChargeAlertPolicy.Settings a){
         if(!a.charge&&!a.low)return null;

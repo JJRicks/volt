@@ -179,6 +179,8 @@ for name in MaintenanceDistance MaintenancePolicy MaintenanceStore; do sources+=
 sources+=("$APP_DIR/src/com/jjricks/volt/MaintenanceDefaults.java" "$TEST_DIR/MaintenanceBackupTest.java")
 # Settings › Home style's overview readings: catalogue, defaults, each slot, fallback, diagnostics and the backup round trip.
 sources+=("$APP_DIR/src/com/jjricks/volt/HomeReadings.java" "$TEST_DIR/HomeReadingsTest.java")
+# Keep the scooter on while charging (2.0.7): raise, restore, the rider's change, the write gate, the suggestion, backup.
+sources+=("$APP_DIR/src/com/jjricks/volt/KeepOnCharging.java" "$TEST_DIR/KeepOnChargingTest.java")
 # The Ride page's riding totals (2.0.7): today, 3 days, this week and this month over the saved rides.
 sources+=("$APP_DIR/src/com/jjricks/volt/RideTotals.java" "$APP_DIR/src/com/jjricks/volt/RideTotalsLadder.java" "$TEST_DIR/RideTotalsTest.java")
 # Localization (l10n/README.md): the generated text catalog (T, M, EnglishText, AppLanguages), the Msg
@@ -315,6 +317,7 @@ done
 for name in MaintenanceDistanceTest MaintenancePolicyTest MaintenanceStoreTest; do java -cp "$TEST_BUILD_DIR/classes" "com.jjricks.volt.$name"; done
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.MaintenanceBackupTest)
 (cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.HomeReadingsTest)
+(cd "$APP_DIR" && "${backup_java[@]}" -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.KeepOnChargingTest)
 
 # From the repo root: ModelRegistryTest checks the bundled model photos.
 for name in "${COMPAT_TESTS[@]}" OemControls ExperimentalControls; do (cd "$APP_DIR" && java -cp "$TEST_BUILD_DIR/classes" "com.jjricks.volt.${name}Test"); done

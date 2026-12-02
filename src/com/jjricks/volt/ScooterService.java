@@ -247,6 +247,8 @@ public final class ScooterService extends Service {
         maintenance = new MaintenanceKeeper(maintenanceStorage());
         odometerRecords = new OdometerCarry.Keeper(maintenanceStorage());
         profiles=new ScooterProfiles(this);ble=new BleController(this,profiles);ble.setListener(this::changed);
+        // The rider's own lock duration change wins over keep-on (KeepOnCharging.riderChanged).
+        ble.onUserChange(key->{if(KeepOnCharging.FEATURE.equals(key)){String scope=keepOnScope();if(!scope.isEmpty())keepOn().riderChanged(scope,System.currentTimeMillis());}});
         startEvidence();
         maintenanceNotices = new MaintenanceNotices(this, profiles);
         maintenance.listen(this::maintenanceChanged);
@@ -525,6 +527,8 @@ public final class ScooterService extends Service {
         // Range following remembers what it tried per profile. The simulator's attempts have their own key (followRangeMode)
         // and are forgotten here; the real scooter's are kept, so neither side's attempt carries into the other.
         rangeFollowPolicy.forgetSimulation();
+        // The simulator's keep-on note never outlives its session (a write in flight ends with it).
+        keepOn().forget(KeepOnCharging.SIMULATION);
         ble.setSimulation(enabled);
         cancelBackgroundDeadline();
         applyWorkPolicy(false);
@@ -1559,6 +1563,137 @@ public final class ScooterService extends Service {
         long start=settings.getLong(START_SENT_NOTICE,0);if(start==0||chargeScheduleController.startStillPlanned(settings.getString(START_SENT_SCOPE,""),start))return;
         noteStartSentNotice(0);cancelChargeDoneNotice();
     }
+    // ---- Keep the scooter on while charging (KeepOnCharging) ---------------------------------------
+
+    private KeepOnCharging keepOn;
+    private boolean keepOnStepping;
+    /** The one-time suggestion is on screen in this run, for this scope's charge (KeepOnCharging.tipMayShow). */
+    private boolean keepOnTipShowing;
+    private String keepOnTipScope="";
+    /** The notes live in app_settings (KeepOnCharging.RESTORE_PREFIX and the profile id), never backed up. */
+    private KeepOnCharging keepOn(){
+        if(keepOn==null)keepOn=new KeepOnCharging(new KeepOnCharging.Store(){
+            @Override public KeepOnCharging.Note read(String profile){return settings==null?null:KeepOnCharging.Note.decode(settings.getStringSet(KeepOnCharging.RESTORE_PREFIX+profile,null));}
+            @Override public void write(String profile,KeepOnCharging.Note note){
+                if(settings==null)return;
+                // Committed: a pending restore must outlive a process end right after its write.
+                if(note==null)settings.edit().remove(KeepOnCharging.RESTORE_PREFIX+profile).commit();
+                else settings.edit().putStringSet(KeepOnCharging.RESTORE_PREFIX+profile,note.encode()).commit();
+            }
+        });
+        return keepOn;
+    }
+    /** The simulator's notes have their own scope, so a simulated raise never becomes a real scooter's pending restore. */
+    private String keepOnScope(){
+        if(ble==null||profiles==null)return "";
+        if(simulating())return KeepOnCharging.SIMULATION;
+        ScooterProfiles.Profile bound=ble.profile();return bound==null?"":bound.id;
+    }
+    public boolean keepOnEnabled(){return settings!=null&&settings.getBoolean(KeepOnCharging.KEY,false);}
+    /** The switch. Turned off mid-charge, the next step restores at once (KeepOnCharging). */
+    public void setKeepOnEnabled(boolean enabled){
+        if(destroyed||settings==null)return;
+        settings.edit().putBoolean(KeepOnCharging.KEY,enabled).apply();
+        changed();
+    }
+    /** The connected scooter's lock duration control, as the write would be judged: confirmed for acting. */
+    private boolean keepOnConfirmed(){
+        return ble!=null&&KeepOnCharging.confirmed(ble.decision(KeepOnCharging.FEATURE),ModelRegistry.unconfirmed(ble.descriptor(),KeepOnCharging.FEATURE));
+    }
+    /** Charging settings shows the switch: the selected scooter's model (live while connected to it, saved offline) has the control. */
+    public boolean keepOnOffered(){
+        ScooterProfiles.Profile p=profiles==null?null:profiles.active();
+        if(destroyed||p==null||ble==null)return false;
+        DeviceDescriptor d=alertDescriptor(p);
+        return KeepOnCharging.offered(CapabilityResolver.decide(KeepOnCharging.FEATURE,d,StatusFields.NONE,null),ModelRegistry.unconfirmed(d,KeepOnCharging.FEATURE));
+    }
+    /** A fresh charging reading: TRUE charging, FALSE not, null while unknown or stale. */
+    private Boolean keepOnCharging(){
+        Double state=ble==null?null:ble.liveNumber("charging_state");
+        return state==null?null:state==1d?Boolean.TRUE:state==0d?Boolean.FALSE:null;
+    }
+    /** The lock duration from a fresh status, or null. */
+    private Integer keepOnValue(){
+        if(ble==null)return null;
+        if(!simulating()&&ble.statusAge()>CapabilityResolver.STATUS_MAX_AGE_MS)return null;
+        return ble.featureValue(KeepOnCharging.FEATURE);
+    }
+    /** Every BLE change and service tick: raises, restores and settles notes for the connected scooter only. */
+    private void observeKeepOn(){
+        if(keepOnStepping||destroyed||dataMaintenance||settings==null||profiles==null||ble==null)return;
+        keepOnStepping=true;
+        try{
+            KeepOnCharging.Facts f=new KeepOnCharging.Facts();
+            f.profile=keepOnScope();
+            f.connected=!f.profile.isEmpty()&&ble.ready();
+            f.connection=ble.connectionGeneration();
+            f.enabled=keepOnEnabled();
+            if(f.connected){
+                f.confirmed=keepOnConfirmed();
+                f.writable=ble.pending()==null&&ble.decision(KeepOnCharging.FEATURE,KeepOnCharging.RAISED).available();
+                f.charging=keepOnCharging();f.locked=ble.locked();f.value=keepOnValue();
+            }
+            KeepOnCharging.Step step=keepOn().step(f,SystemClock.elapsedRealtime(),System.currentTimeMillis());
+            keepOnLog(step.event);
+            if(step.action==KeepOnCharging.Action.RAISE)
+                ble.setKeepOn(step.target,confirmed->{keepOnLog(keepOn().raised(confirmed));changed();});
+            else if(step.action==KeepOnCharging.Action.RESTORE){
+                int connection=f.connection;
+                ble.setKeepOn(step.target,confirmed->{keepOnLog(keepOn().restored(confirmed,connection,SystemClock.elapsedRealtime(),System.currentTimeMillis()));changed();});
+            }
+        }finally{keepOnStepping=false;}
+    }
+    /** The event log's line for what keep-on did (Service › Diagnostics: connection events). */
+    private void keepOnLog(KeepOnCharging.Event event){
+        if(ble==null||event==null)return;
+        switch(event){
+            case RAISED: ble.recordDiagnostic(ConnectionEventLog.Reason.KEEP_ON_RAISED,-1);break;
+            case RESTORED: ble.recordDiagnostic(ConnectionEventLog.Reason.KEEP_ON_RESTORED,-1);break;
+            case KEPT_RIDER: ble.recordDiagnostic(ConnectionEventLog.Reason.KEEP_ON_KEPT_RIDER,-1);break;
+            case RESTORE_FAILED: ble.recordDiagnostic(ConnectionEventLog.Reason.KEEP_ON_RESTORE_FAILED,-1);break;
+            case GAVE_UP: ble.recordDiagnostic(ConnectionEventLog.Reason.KEEP_ON_GAVE_UP,-1);break;
+            default: break;
+        }
+    }
+    /**
+     * The charging card's line: the hours Volt puts back after the charge, while the selected scooter's raise is the
+     * pending restore (a confirmed raise only); null otherwise.
+     */
+    public Integer keepOnBackToHours(){
+        if(destroyed||settings==null||ble==null)return null;
+        String scope=simulating()?KeepOnCharging.SIMULATION:activeProfileId();
+        Integer rider=scope.isEmpty()?null:keepOn().riderValue(scope);
+        return rider==null?null:KeepOnCharging.hours(rider);
+    }
+    /**
+     * Whether Home may show the one-time suggestion now (ChargeEstimateTip.Tip.KEEP_ON): the connected scooter charges
+     * locked, its lock duration ends before the charge would (minutesLeft: the charging view's time to full or to the
+     * limit), the switch is off and the control confirmed; and it never showed, or it is showing in this run for this charge.
+     */
+    public boolean keepOnSuggested(Double minutesLeft){
+        if(destroyed||settings==null||ble==null||!ble.ready())return false;
+        String scope=keepOnScope();boolean enabled=keepOnEnabled();Boolean charging=keepOnCharging();
+        boolean showing=keepOnTipShowing&&scope.equals(keepOnTipScope)&&!enabled&&!Boolean.FALSE.equals(charging);
+        if(!KeepOnCharging.tipMayShow(settings.getString(KeepOnCharging.TIP_KEY,null),showing)){keepOnTipShowing=false;return false;}
+        if(showing)return true;
+        return KeepOnCharging.suggest(false,enabled,keepOnConfirmed(),charging,ble.locked(),keepOnValue(),minutesLeft);
+    }
+    /** Home put the suggestion on screen: it has shown, once ever; it stays for this charge until it is answered. */
+    public void keepOnTipOnScreen(){
+        if(destroyed||settings==null||keepOnTipShowing)return;
+        keepOnTipShowing=true;keepOnTipScope=keepOnScope();
+        if(settings.getString(KeepOnCharging.TIP_KEY,null)==null)settings.edit().putString(KeepOnCharging.TIP_KEY,KeepOnCharging.TIP_SHOWN).commit();
+    }
+    /** The suggestion answered (its sheet's Turn on, or Not now): never again. Turn on flips the switch, which acts on this charge. */
+    public void keepOnTipAnswered(boolean turnOn){
+        if(destroyed||settings==null)return;
+        settings.edit().putString(KeepOnCharging.TIP_KEY,KeepOnCharging.TIP_ANSWERED).commit();
+        keepOnTipShowing=false;
+        if(turnOn)setKeepOnEnabled(true);else changed();
+    }
+    /** The rider's lock duration in the suggestion's words: the connected scooter's hours, or 0 while unknown. */
+    public int keepOnLockHours(){Integer value=keepOnValue();return value==null?0:KeepOnCharging.hours(value);}
+
     // ---- Battery alerts (ChargeAlertPolicy) -------------------------------------------------------
 
     /** Loads the selected scooter's alert settings and session; another scooter never inherits them. */
@@ -2478,6 +2613,7 @@ public final class ScooterService extends Service {
         if(maintenance!=null)maintenance.forget(id);
         if(odometerRecords!=null)odometerRecords.forget(id,forgotten==null?null:forgotten.serial);
         forgetEvidence(id);
+        keepOn().forget(id);
         // A held release ends with the profile: nothing is left to reconnect to.
         ble.endReleaseHold(id);
         if(current)ble.scooterSwitched();
@@ -3307,7 +3443,7 @@ public final class ScooterService extends Service {
             };
 
     private void addTrend(ArrayDeque<Ui.Point> values,String key,long now){for(Telemetry.Metric m:ble.telemetry.metrics())if(m.key.equals(key)&&m.numericValue!=null&&m.updatedMs>=0&&now>=m.updatedMs&&now-m.updatedMs<2500){if(values.isEmpty()||values.peekLast().millis<m.updatedMs)values.add(new Ui.Point(m.updatedMs,m.numericValue));break;}while(!values.isEmpty()&&now-values.peek().millis>120000)values.remove();while(values.size()>240)values.remove();}
-    private void changed(){if(destroyed)return;if(simulating())ble.setSimulationFastCharger(chargeCharger()==ChargeSessionStore.Charger.HIGH_SPEED);observeLink();if(chargeScheduleController!=null){chargeScheduleController.observe();noticeMissedStart();retireStartSentNotice();}observeEvidence();updateChargerDetection();updateChargeAlerts();updateChargeLive();if(!canRetainStockReference())chargeReferenceGate.reset();updateChargeCapture(SystemClock.elapsedRealtime(),System.currentTimeMillis());observeChargeEndsRide(SystemClock.elapsedRealtime());observeAutoCharge(SystemClock.elapsedRealtime());observeRideAutoStop(SystemClock.elapsedRealtime());observeAutoStart(SystemClock.elapsedRealtime());if(workPolicyAfterAutoStart){workPolicyAfterAutoStart=false;applyWorkPolicy(false);}observeTelemetry();observeMaintenance();followRangeMode();for(Runnable r:new ArrayList<>(listeners))r.run();}
+    private void changed(){if(destroyed)return;if(simulating())ble.setSimulationFastCharger(chargeCharger()==ChargeSessionStore.Charger.HIGH_SPEED);observeLink();if(chargeScheduleController!=null){chargeScheduleController.observe();noticeMissedStart();retireStartSentNotice();}observeEvidence();updateChargerDetection();updateChargeAlerts();observeKeepOn();updateChargeLive();if(!canRetainStockReference())chargeReferenceGate.reset();updateChargeCapture(SystemClock.elapsedRealtime(),System.currentTimeMillis());observeChargeEndsRide(SystemClock.elapsedRealtime());observeAutoCharge(SystemClock.elapsedRealtime());observeRideAutoStop(SystemClock.elapsedRealtime());observeAutoStart(SystemClock.elapsedRealtime());if(workPolicyAfterAutoStart){workPolicyAfterAutoStart=false;applyWorkPolicy(false);}observeTelemetry();observeMaintenance();followRangeMode();for(Runnable r:new ArrayList<>(listeners))r.run();}
     public boolean followsRidingMode() {
         return settings.getBoolean("range_follow_mode_" + activeProfileId(), true);
     }

@@ -103,6 +103,11 @@ final class BackupRegistry {
         add(app, "charge_live_enabled", Boolean.class, PREFERENCES);
         add(app, "charge_live_lock_detail", String.class, PREFERENCES);
         add(app, "charge_live_chip", String.class, PREFERENCES);
+        // Keep the scooter on while charging (KeepOnCharging): the switch travels; each scooter's pending restore and the
+        // one-time suggestion's answer belong to this phone (a restored copy could write a lock duration onto the wrong charge).
+        add(app, KeepOnCharging.KEY, Boolean.class, PREFERENCES);
+        RULES.add(new Rule(app, KeepOnCharging.RESTORE_PREFIX, true, Set.class, null, PENDING, true, false, false));
+        exclude(app, KeepOnCharging.TIP_KEY, String.class, DEVICE);
         // A Stop on the live charging card belongs to one charge on this phone: never restored elsewhere.
         exclude(app, "ride_auto_ends", Long.class, DEVICE);
         exclude(app, "ride_auto_ends_counted", String.class, DEVICE);

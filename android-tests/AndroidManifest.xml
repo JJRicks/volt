@@ -54,6 +54,7 @@
   <instrumentation android:name="com.jjricks.volt.tests.ChargeEstimatingFirstValidation" android:targetPackage="com.jjricks.volt" android:label="Estimating time left first: the plug-in hold on every charging time (simulator)" />
   <instrumentation android:name="com.jjricks.volt.ChargeBarValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated charging view draggable charge bar validation (simulator)" />
   <instrumentation android:name="com.jjricks.volt.EstimateTipValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated Home estimate tip validation (simulator)" />
+  <instrumentation android:name="com.jjricks.volt.KeepOnChargingValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated keep the scooter on while charging validation (simulator)" />
   <instrumentation android:name="com.jjricks.volt.ChargePictureValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated charging pictures on Widgets and Clean Home validation (simulator)" />
   <instrumentation android:name="com.jjricks.volt.FoldPlaceValidation" android:targetPackage="com.jjricks.volt" android:label="Folding and unfolding keep the owner's place (simulator)" />
   <instrumentation android:name="com.jjricks.volt.RideTotalsValidation" android:targetPackage="com.jjricks.volt" android:label="Ride page riding totals: periods, ladder, live ride and midnight (simulator)" />

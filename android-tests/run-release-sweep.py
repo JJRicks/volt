@@ -429,6 +429,10 @@ STEPS += [
     inst('estimate-tip-charger-clean', PKG + '.EstimateTipValidation', '-e', 'mode', 'charger', '-e', 'home', 'clean', '-e', 'theme', 'light', '-e', 'size_label', '412', size='412x915'),
     inst('estimate-tip-charger-widgets-412', PKG + '.EstimateTipValidation', '-e', 'mode', 'charger', '-e', 'home', 'widgets', '-e', 'theme', 'light', '-e', 'size_label', '412', size='412x915'),
     inst('estimate-tip-charger-clean-344', PKG + '.EstimateTipValidation', '-e', 'mode', 'charger', '-e', 'recording', 'true', '-e', 'home', 'clean', '-e', 'theme', 'dark', '-e', 'size_label', '344', size=PHONE[0]),
+    # Keep the scooter on while charging (2.0.7): raise, restore, the rider wins, the switch, the suggestion; and renders.
+    inst('keep-on-charging-widgets', PKG + '.KeepOnChargingValidation', '-e', 'home', 'widgets', '-e', 'theme', 'dark', '-e', 'size_label', '412', size='412x915'),
+    inst('keep-on-charging-clean-fold', PKG + '.KeepOnChargingValidation', '-e', 'home', 'clean', '-e', 'theme', 'light', '-e', 'size_label', 'fold', size='790x820'),
+    inst('keep-on-charging-look-344', PKG + '.KeepOnChargingValidation', '-e', 'mode', 'look', '-e', 'home', 'widgets', '-e', 'theme', 'light', '-e', 'size_label', '344', size=PHONE[0]),
     inst('charge-bar-clean-725', PKG + '.ChargeBarValidation', '-e', 'home', 'clean', '-e', 'theme', 'light', size=WIDE[0]),
     inst('charge-bar-layout-clean-344', PKG + '.ChargeBarValidation', '-e', 'home', 'clean', '-e', 'mode', 'layout', '-e', 'size_label', '344', size=PHONE[0]),
     inst('charge-bar-layout-clean-725', PKG + '.ChargeBarValidation', '-e', 'home', 'clean', '-e', 'mode', 'layout', '-e', 'size_label', '725', size=WIDE[0]),

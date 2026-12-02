@@ -216,4 +216,22 @@
         volt:safety="charge">Connection changed; check the scooter schedule before trying again</string>
     <string name="charging_schedule_stopped_before_finish" volt:screen="Charge schedule" volt:purpose="reason"
         volt:safety="charge" volt:dnt="Volt">Volt stopped before it finished; check that Scheduled charging is off</string>
+
+    <!-- Keep the scooter on while charging (KeepOnCharging, opt-in, off by default). A locked scooter switches itself off
+         when its lock duration (6, 12 or 24 hours) runs out; with this on, Volt sets 24 hours while it charges locked and
+         puts the rider's own value back when the charge ends. -->
+
+    <!-- Battery & charging, the charging card: the switch row's name. -->
+    <string name="charging_keep_on_row" volt:screen="Battery &amp; charging" volt:purpose="switch row name"
+        volt:safety="lock,charge">Keep the scooter on while charging</string>
+    <!-- The same row's one-line summary under its name. "Lock duration" is the scooter's setting of that name (Security). -->
+    <string name="charging_keep_on_row_detail" volt:screen="Battery &amp; charging" volt:purpose="row summary"
+        volt:safety="lock,charge">Sets lock duration to 24 h while it charges locked, then puts yours back</string>
+    <!-- Home's charging view: one quiet line while Volt has raised the lock duration for this charge. %1$s is the lock
+         duration Volt set ("24 h"); %2$s is the rider's own, which Volt puts back when the charge ends ("6 h"). -->
+    <string name="charging_keep_on_line" volt:screen="Home charging view" volt:purpose="status line" volt:ladder="full"
+        volt:max="300dp@13sp" volt:overflow="short" volt:safety="lock,charge">Lock duration %1$s while charging · back to %2$s after</string>
+    <!-- The same line's shorter form, where the full one doesn't fit on one line: the lock duration now, then after. -->
+    <string name="charging_keep_on_line_short" volt:screen="Home charging view" volt:purpose="status line" volt:ladder="short"
+        volt:max="200dp@13sp" volt:safety="lock,charge">Lock %1$s · then %2$s</string>
 </resources>

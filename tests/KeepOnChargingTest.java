@@ -1,0 +1,529 @@
+package com.jjricks.volt;
+
+import java.io.File;
+import java.nio.file.Files;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * "Keep the scooter on while charging" (KeepOnCharging): every case in the 2.0.7 brief's table, the edges around it,
+ * which models count as confirmed, what the write gate lets through, the one-time suggestion, and a real backup round trip
+ * (the switch travels, a pending restore and the suggestion's answer don't).
+ */
+public final class KeepOnChargingTest {
+    private static int checks;
+    private static final String A = BackupTestStore.A, B = BackupTestStore.B;
+    private static final long SEC = 1000L, MIN = 60_000L;
+    private static void check(boolean value, String message) { checks++; if (!value) throw new AssertionError(message); }
+
+    /** The notes in memory, as the service keeps them in app_settings (through the encoded string set). */
+    private static final class NoteStore implements KeepOnCharging.Store {
+        final Map<String, Set<String>> saved = new HashMap<>();
+        @Override public KeepOnCharging.Note read(String profile) { return KeepOnCharging.Note.decode(saved.get(profile)); }
+        @Override public void write(String profile, KeepOnCharging.Note note) { if (note == null) saved.remove(profile); else saved.put(profile, note.encode()); }
+    }
+
+    /** One scooter on the clock: what the service would see, stepped forward. */
+    private static final class Rig {
+        final NoteStore store;
+        KeepOnCharging policy;
+        long mono = 5_000_000L, wall = 1_800_000_000_000L;
+        String profile = A;
+        boolean connected = true, enabled = true, confirmed = true, writable = true;
+        int connection = 1;
+        Boolean charging = true, locked = true;
+        Integer value = 1;
+        Rig() { this(new NoteStore()); }
+        Rig(NoteStore store) { this.store = store; policy = new KeepOnCharging(store); }
+        KeepOnCharging.Step step(long after) {
+            mono += after; wall += after;
+            KeepOnCharging.Facts f = new KeepOnCharging.Facts();
+            f.profile = profile; f.connected = connected; f.connection = connection; f.enabled = enabled; f.confirmed = confirmed;
+            f.writable = writable; f.charging = charging; f.locked = locked; f.value = value;
+            return policy.step(f, mono, wall);
+        }
+        /** A step that must write nothing. */
+        KeepOnCharging.Step quiet(long after, String why) {
+            KeepOnCharging.Step s = step(after);
+            check(s.action == KeepOnCharging.Action.NONE, why + ": wrote " + s.action);
+            return s;
+        }
+        /** Raised and confirmed: the scooter now reads 24 h. */
+        void raise() {
+            KeepOnCharging.Step s = step(SEC);
+            check(s.action == KeepOnCharging.Action.RAISE && s.target == KeepOnCharging.RAISED, "A locked charge under 24 h is raised to 24 h: " + s.action);
+            check(policy.riderValue(profile) == null, "Nothing shows before the scooter confirms");
+            check(policy.raised(true) == KeepOnCharging.Event.RAISED, "A confirmed raise is logged");
+            value = KeepOnCharging.RAISED;
+        }
+        /** Charging reads off long enough to end the charge: the step that answers. */
+        KeepOnCharging.Step unplug() {
+            charging = false;
+            quiet(SEC, "The first off reading doesn't end the charge");
+            quiet(KeepOnCharging.END_MS - 2 * SEC, "A short pause doesn't end the charge");
+            return step(2 * SEC);
+        }
+        KeepOnCharging.Note note() { return policy.note(profile); }
+    }
+
+    public static void main(String[] args) throws Exception {
+        happyPath();
+        completeCharge();
+        linkLostThenUnplugged();
+        linkLostRiderChangedInNavee();
+        riderChangesInVolt();
+        alreadyAt24();
+        notConfirmed();
+        unlockedAtPlugIn();
+        writeFailsOrUnconfirmed();
+        switchOffMidCharge();
+        processDeath();
+        twoScooters();
+        reconnectWhileCharging();
+        restoreFails();
+        oneRaisePerCharge();
+        staleAndUnreadable();
+        confirmedModels();
+        gateOnlyLockDuration();
+        suggestion();
+        backup();
+        System.out.println("KeepOnChargingTest: " + checks + " checks passed");
+    }
+
+    /** Happy path: raised at a locked charge, restored to the rider's value when it's unplugged. */
+    private static void happyPath() {
+        Rig r = new Rig();
+        r.raise();
+        check(Integer.valueOf(1).equals(r.policy.riderValue(A)), "The card line names the rider's 6 h while active");
+        for (int i = 0; i < 5; i++) r.quiet(30 * SEC, "Nothing more while it charges");
+        KeepOnCharging.Step s = r.unplug();
+        check(s.action == KeepOnCharging.Action.RESTORE && s.target == 1, "Unplugged with 24 h still set: the rider's 6 h is written back");
+        check(r.policy.restored(true, r.connection, r.mono, r.wall) == KeepOnCharging.Event.RESTORED, "A confirmed restore is logged");
+        check(r.note() == null && r.policy.riderValue(A) == null, "Restored: the note is gone and the line with it");
+        r.value = 1;
+        for (int i = 0; i < 3; i++) r.quiet(MIN, "Nothing after the restore");
+    }
+
+    /** A complete charge, still plugged in: the scooter reads not charging at the top, and the restore follows. */
+    private static void completeCharge() {
+        Rig r = new Rig();
+        r.value = 2;
+        r.raise();
+        KeepOnCharging.Step s = r.unplug();
+        check(s.action == KeepOnCharging.Action.RESTORE && s.target == 2, "A complete charge restores the rider's 12 h");
+        r.policy.restored(true, r.connection, r.mono, r.wall);
+        check(r.note() == null, "And forgets");
+    }
+
+    /** The link drops mid-charge, the charger comes off meanwhile; at the next connection 24 h is still set: restored. */
+    private static void linkLostThenUnplugged() {
+        Rig r = new Rig();
+        r.raise();
+        r.connected = false; r.charging = null; r.value = null;
+        for (int i = 0; i < 4; i++) r.quiet(10 * MIN, "Nothing while the link is down");
+        check(Integer.valueOf(1).equals(r.policy.riderValue(A)), "The pending restore waits");
+        r.connected = true; r.connection = 2; r.value = KeepOnCharging.RAISED;
+        KeepOnCharging.Step s = r.unplug();
+        check(s.action == KeepOnCharging.Action.RESTORE && s.target == 1, "At the next connection, not charging, 24 h still set: restored");
+        r.policy.restored(true, r.connection, r.mono, r.wall);
+        check(r.note() == null, "And forgotten");
+    }
+
+    /** The link drops, the rider sets 12 h in NAVEE's app: Volt leaves it and forgets. */
+    private static void linkLostRiderChangedInNavee() {
+        Rig r = new Rig();
+        r.raise();
+        r.connected = false; r.charging = null; r.value = null;
+        r.quiet(30 * MIN, "Link down");
+        r.connected = true; r.connection = 2; r.value = 2;
+        KeepOnCharging.Step s = r.unplug();
+        check(s.action == KeepOnCharging.Action.NONE && s.event == KeepOnCharging.Event.KEPT_RIDER, "The rider's 12 h is left alone, and logged: " + s.event);
+        check(r.note() == null && r.policy.riderValue(A) == null, "And the restore is forgotten");
+        r.charging = true;
+        r.quiet(KeepOnCharging.REARM_MS - MIN, "A charge that starts again at once is the same charge");
+    }
+
+    /** The rider changes lock duration in Volt mid-charge: their choice wins, no restore, no second raise. */
+    private static void riderChangesInVolt() {
+        Rig r = new Rig();
+        r.raise();
+        r.policy.riderChanged(A, r.wall);
+        r.value = 2;
+        check(r.policy.riderValue(A) == null, "The card line goes");
+        for (int i = 0; i < 4; i++) r.quiet(MIN, "No raise again for this charge");
+        KeepOnCharging.Step s = r.unplug();
+        check(s.action == KeepOnCharging.Action.NONE, "No restore after the rider's change");
+        check(r.note() == null, "The charge's note goes when it ends");
+        // The rider picking 24 h itself (the value it already has) also wins: it stays 24 h after the charge.
+        Rig same = new Rig();
+        same.raise();
+        same.policy.riderChanged(A, same.wall);
+        check(same.unplug().action == KeepOnCharging.Action.NONE, "The rider's own 24 h stays");
+        // A change before any raise (the switch was off, then turned on): nothing is raised over it this charge.
+        Rig before = new Rig();
+        before.enabled = false;
+        before.quiet(SEC, "Off: nothing");
+        before.policy.riderChanged(A, before.wall);
+        before.enabled = true;
+        before.quiet(SEC, "Turned on after the rider's own change this charge: nothing");
+    }
+
+    /** The rider's value is already 24 h: nothing happens and no line shows. */
+    private static void alreadyAt24() {
+        Rig r = new Rig();
+        r.value = KeepOnCharging.RAISED;
+        for (int i = 0; i < 3; i++) r.quiet(MIN, "24 h already: nothing");
+        check(r.note() == null && r.policy.riderValue(A) == null, "No note, no card line");
+        r.unplug();
+        check(r.note() == null, "Nothing at the end either");
+    }
+
+    /** A model whose lock duration is unconfirmed or absent: nothing happens. */
+    private static void notConfirmed() {
+        Rig r = new Rig();
+        r.confirmed = false;
+        for (int i = 0; i < 3; i++) r.quiet(MIN, "Not confirmed: nothing");
+        r.value = null;
+        r.confirmed = true;
+        r.quiet(MIN, "No lock duration read: nothing");
+        check(r.note() == null, "Nothing saved");
+    }
+
+    /** Unlocked at plug-in: nothing. Unlocked after the raise: nothing changes until the charge ends. */
+    private static void unlockedAtPlugIn() {
+        Rig r = new Rig();
+        r.locked = false;
+        for (int i = 0; i < 3; i++) r.quiet(MIN, "Unlocked: nothing");
+        r.locked = null;
+        r.quiet(MIN, "Lock unknown: nothing");
+        check(r.note() == null, "Nothing saved");
+        Rig mid = new Rig();
+        mid.raise();
+        mid.locked = false;
+        for (int i = 0; i < 3; i++) mid.quiet(MIN, "Unlocked mid-charge: nothing changes");
+        check(Integer.valueOf(1).equals(mid.policy.riderValue(A)), "Still pending");
+        check(mid.unplug().action == KeepOnCharging.Action.RESTORE, "Restored at the end as usual");
+    }
+
+    /** A write that's refused, fails, or isn't confirmed saves nothing and shows nothing; a later 24 h reading is its confirmation. */
+    private static void writeFailsOrUnconfirmed() {
+        Rig refused = new Rig();
+        refused.writable = false;
+        for (int i = 0; i < 3; i++) refused.quiet(MIN, "Not writable now: nothing sent");
+        check(refused.note() == null, "Nothing saved while it can't be written");
+        refused.writable = true;
+        check(refused.step(SEC).action == KeepOnCharging.Action.RAISE, "Once writable, the raise goes");
+
+        Rig failed = new Rig();
+        check(failed.step(SEC).action == KeepOnCharging.Action.RAISE, "Raise sent");
+        check(failed.policy.raised(false) == KeepOnCharging.Event.NONE, "Not confirmed: no raise logged");
+        check(failed.policy.riderValue(A) == null, "No card line");
+        failed.quiet(SEC, "The old value read back");
+        check(failed.note() != null && failed.note().phase == KeepOnCharging.Phase.DONE, "Done for this charge, nothing pending");
+        failed.quiet(MIN, "No second try this charge");
+        check(failed.unplug().action == KeepOnCharging.Action.NONE, "Nothing restored");
+        check(failed.note() == null, "Nothing left");
+
+        // The scooter took it, but the confirmation was lost with the link: 24 h at the next connection is its confirmation.
+        Rig late = new Rig();
+        check(late.step(SEC).action == KeepOnCharging.Action.RAISE, "Raise sent");
+        late.connected = false; late.value = null;
+        late.policy.dropped();
+        check(late.note() != null && late.note().phase == KeepOnCharging.Phase.SENT && late.policy.riderValue(A) == null, "Unconfirmed: kept unseen, no line");
+        late.connected = true; late.connection = 2; late.value = KeepOnCharging.RAISED;
+        check(late.step(SEC).event == KeepOnCharging.Event.RAISED, "24 h read back later confirms it");
+        check(Integer.valueOf(1).equals(late.policy.riderValue(A)), "Now it is the pending restore");
+        check(late.unplug().target == 1, "And the rider's value goes back at the end");
+    }
+
+    /** The switch turned off mid-charge: restored at once, and not raised again if it's turned back on. */
+    private static void switchOffMidCharge() {
+        Rig r = new Rig();
+        r.raise();
+        r.enabled = false;
+        KeepOnCharging.Step s = r.step(SEC);
+        check(s.action == KeepOnCharging.Action.RESTORE && s.target == 1, "Switched off while charging: restored now");
+        r.policy.restored(true, r.connection, r.mono, r.wall);
+        r.value = 1;
+        check(r.policy.riderValue(A) == null, "The line goes");
+        r.enabled = true;
+        for (int i = 0; i < 3; i++) r.quiet(MIN, "Back on in the same charge: no second raise");
+        r.unplug();
+        check(r.note() == null, "The charge's note goes at its end");
+        // Off while disconnected: the restore happens at the next connection, charging or not.
+        Rig away = new Rig();
+        away.raise();
+        away.connected = false; away.enabled = false;
+        away.quiet(MIN, "Disconnected");
+        away.connected = true; away.connection = 2;
+        check(away.step(SEC).action == KeepOnCharging.Action.RESTORE, "Switched off while away: restored at the next connection, still charging");
+        // The rider changed it meanwhile: left alone.
+        Rig changed = new Rig();
+        changed.raise();
+        changed.value = 2; changed.enabled = false;
+        KeepOnCharging.Step kept = changed.step(SEC);
+        check(kept.action == KeepOnCharging.Action.NONE && kept.event == KeepOnCharging.Event.KEPT_RIDER, "Switched off with another value read: left alone");
+    }
+
+    /** The app killed mid-charge and started again: the pending restore survives and still happens. */
+    private static void processDeath() {
+        Rig r = new Rig();
+        r.raise();
+        r.policy = new KeepOnCharging(r.store);
+        check(Integer.valueOf(1).equals(r.policy.riderValue(A)), "The pending restore survives a restart");
+        r.quiet(MIN, "Still charging after the restart: nothing, and no second raise");
+        KeepOnCharging.Step s = r.unplug();
+        check(s.action == KeepOnCharging.Action.RESTORE && s.target == 1, "Restored after the restart");
+        // Killed while the raise was in flight: settled by the first value read.
+        Rig flight = new Rig();
+        check(flight.step(SEC).action == KeepOnCharging.Action.RAISE, "Raise sent");
+        flight.policy = new KeepOnCharging(flight.store);
+        flight.value = KeepOnCharging.RAISED;
+        check(flight.step(SEC).event == KeepOnCharging.Event.RAISED && Integer.valueOf(1).equals(flight.policy.riderValue(A)), "Killed mid-write, 24 h read: pending");
+    }
+
+    /** Two scooters: their pending restores never mix. */
+    private static void twoScooters() {
+        NoteStore store = new NoteStore();
+        Rig a = new Rig(store);
+        a.raise();
+        a.profile = B; a.value = 2;
+        a.raise();
+        check(Integer.valueOf(1).equals(a.policy.riderValue(A)) && Integer.valueOf(2).equals(a.policy.riderValue(B)), "Each scooter keeps its own value");
+        a.profile = A; a.value = KeepOnCharging.RAISED;
+        KeepOnCharging.Step s = a.unplug();
+        check(s.action == KeepOnCharging.Action.RESTORE && s.target == 1, "A gets its 6 h back");
+        a.policy.restored(true, a.connection, a.mono, a.wall);
+        check(a.policy.riderValue(A) == null && Integer.valueOf(2).equals(a.policy.riderValue(B)), "B's restore is untouched");
+        a.profile = B; a.charging = true; a.connection = 3;
+        a.quiet(SEC, "B still charging: waits");
+        check(a.unplug().target == 2, "B gets its 12 h back");
+        a.policy.forget(B);
+        check(a.policy.note(B) == null, "A forgotten scooter's note goes");
+    }
+
+    /** Reconnecting while it still charges: the restore waits. */
+    private static void reconnectWhileCharging() {
+        Rig r = new Rig();
+        r.raise();
+        r.connected = false; r.charging = null;
+        r.quiet(20 * MIN, "Link down");
+        r.connected = true; r.connection = 2; r.charging = true;
+        for (int i = 0; i < 5; i++) r.quiet(MIN, "Reconnected while charging: waits");
+        check(Integer.valueOf(1).equals(r.policy.riderValue(A)), "Still pending");
+        r.charging = null;
+        r.quiet(5 * MIN, "No fresh charging reading: waits");
+        r.charging = true;
+        check(r.unplug().action == KeepOnCharging.Action.RESTORE, "Then the end restores");
+    }
+
+    /** The restore write fails: tried once more at the next connection, then forgotten, each logged. */
+    private static void restoreFails() {
+        Rig r = new Rig();
+        r.raise();
+        check(r.unplug().action == KeepOnCharging.Action.RESTORE, "Restore sent");
+        check(r.policy.restored(false, r.connection, r.mono, r.wall) == KeepOnCharging.Event.RESTORE_FAILED, "A failed restore is logged");
+        check(r.note() != null && r.note().failures == 1 && Integer.valueOf(1).equals(r.policy.riderValue(A)), "Kept, one failure");
+        for (int i = 0; i < 3; i++) r.quiet(MIN, "Not again on the same connection");
+        r.connection = 2;
+        KeepOnCharging.Step again = r.step(SEC);
+        check(again.action == KeepOnCharging.Action.RESTORE && again.target == 1, "Retried at the next connection");
+        check(r.policy.restored(false, r.connection, r.mono, r.wall) == KeepOnCharging.Event.GAVE_UP, "The second failure gives up, logged");
+        check(r.note() == null, "Forgotten");
+        r.connection = 3;
+        r.quiet(MIN, "Never a third try");
+        // Restarted after one failure: the next connection still gets its one retry, and a success clears it.
+        Rig s = new Rig();
+        s.raise();
+        s.unplug();
+        s.policy.restored(false, s.connection, s.mono, s.wall);
+        s.policy = new KeepOnCharging(s.store);
+        s.connection = 2;
+        s.quiet(SEC, "After a restart the charge's end is seen again first");
+        check(s.step(KeepOnCharging.END_MS).action == KeepOnCharging.Action.RESTORE, "After a restart, retried");
+        check(s.policy.restored(true, s.connection, s.mono, s.wall) == KeepOnCharging.Event.RESTORED && s.note() == null, "Restored the second time");
+        // A restore that can't be written now (the scooter moving off) waits for the moment it can.
+        Rig moving = new Rig();
+        moving.raise();
+        moving.writable = false;
+        moving.unplug();
+        moving.quiet(MIN, "Not writable: waits");
+        moving.writable = true;
+        check(moving.step(SEC).action == KeepOnCharging.Action.RESTORE, "Restored once it can be written");
+    }
+
+    /** One raise per charge: a charger that cuts out at the top, a charge that restarts, one write at a time. */
+    private static void oneRaisePerCharge() {
+        Rig r = new Rig();
+        r.raise();
+        r.charging = false;
+        r.quiet(5 * SEC, "A charger pausing for a few seconds");
+        r.charging = true;
+        r.quiet(5 * SEC, "keeps the charge: no restore, no raise");
+        check(r.unplug().action == KeepOnCharging.Action.RESTORE, "Ended properly: restored");
+        r.policy.restored(true, r.connection, r.mono, r.wall);
+        r.value = 1; r.charging = true;
+        r.quiet(MIN, "Charging again a minute later is the same charge");
+        r.quiet(KeepOnCharging.REARM_MS, "still the same charge");
+        r.charging = false;
+        r.unplug();
+        r.quiet(KeepOnCharging.REARM_MS, "Unplugged for the wait");
+        r.charging = true;
+        check(r.step(SEC).action == KeepOnCharging.Action.RAISE, "A charge after the wait is a new one: raised");
+        r.quiet(SEC, "Nothing while the write is in flight");
+        r.policy.raised(true);
+        // Unplugged for a long time with the link up: a new charge is raised at once.
+        Rig idle = new Rig();
+        idle.charging = false; idle.locked = true;
+        for (int i = 0; i < 40; i++) idle.quiet(30 * SEC, "Unplugged, idle");
+        idle.charging = true;
+        check(idle.step(SEC).action == KeepOnCharging.Action.RAISE, "A charge after a long idle connection is raised");
+        // Locked later in the same charge counts.
+        Rig later = new Rig();
+        later.locked = false;
+        later.quiet(MIN, "Unlocked: nothing");
+        later.locked = true;
+        check(later.step(SEC).action == KeepOnCharging.Action.RAISE, "Locked during the charge: raised");
+        // Switched on during the charge (the suggestion's Turn on): it acts on this charge.
+        Rig turnOn = new Rig();
+        turnOn.enabled = false;
+        turnOn.quiet(MIN, "Off: nothing");
+        turnOn.enabled = true;
+        check(turnOn.step(SEC).action == KeepOnCharging.Action.RAISE, "Turned on mid-charge: raised for this charge");
+    }
+
+    /** A done note whose charge end was never seen expires; an unreadable or impossible note is no note. */
+    private static void staleAndUnreadable() {
+        Rig r = new Rig();
+        check(r.step(SEC).action == KeepOnCharging.Action.RAISE, "Raise");
+        r.policy.raised(false);
+        r.quiet(SEC, "Settled: done");
+        r.connected = false;
+        r.quiet(KeepOnCharging.STALE_MS + MIN, "Away for a long time");
+        r.connected = true; r.connection = 2; r.policy = new KeepOnCharging(r.store);
+        check(r.step(SEC).action == KeepOnCharging.Action.RAISE, "A done note from a charge long over doesn't block a new one");
+
+        KeepOnCharging.Note note = new KeepOnCharging.Note(KeepOnCharging.Phase.RAISED, 2, 3, 1234L, 1, 5678L);
+        KeepOnCharging.Note back = KeepOnCharging.Note.decode(note.encode());
+        check(back != null && back.phase == note.phase && back.rider == 2 && back.set == 3 && back.wall == 1234L && back.failures == 1 && back.seen == 5678L, "A note round-trips");
+        check(KeepOnCharging.Note.decode(null) == null && KeepOnCharging.Note.decode(new LinkedHashSet<>()) == null, "No note");
+        check(KeepOnCharging.Note.decode(new LinkedHashSet<>(Arrays.asList("phaseRAISED", "riderx", "set3", "wall1"))) == null, "Unreadable: no note");
+        check(KeepOnCharging.Note.decode(new LinkedHashSet<>(Arrays.asList("phaseSIDEWAYS", "rider1", "set3", "wall1"))) == null, "Unknown phase: no note");
+        check(KeepOnCharging.Note.decode(new LinkedHashSet<>(Arrays.asList("phaseRAISED", "rider7", "set3", "wall1"))) == null, "A rider value the control lacks: no note");
+        check(KeepOnCharging.Note.decode(new LinkedHashSet<>(Arrays.asList("phaseRAISED", "rider1", "set2", "wall1"))) == null, "Volt only ever sets 24 h");
+        check(KeepOnCharging.Note.decode(new LinkedHashSet<>(Arrays.asList("phaseRAISED", "rider3", "set3", "wall1"))) == null, "Nothing to restore when the rider's is 24 h");
+        NoteStore store = new NoteStore();
+        store.saved.put(A, new LinkedHashSet<>(Arrays.asList("garbage")));
+        Rig g = new Rig(store);
+        check(g.policy.riderValue(A) == null, "An unreadable note shows nothing");
+    }
+
+    /** Which models count: the UT5 MAX and mapped models, never an unmapped, excluded, Lab or kept-old-value one. */
+    private static void confirmedModels() {
+        StatusFields s = CapabilityResolverTest.status(CapabilityResolverTest.full(), 100000);
+        CapabilityResolver.Runtime rt = CapabilityResolverTest.parked();
+        DeviceDescriptor ut5 = ModelRegistryTest.serial("Q2538ZZ9US7777777");
+        CapabilityResolver.Decision d = CapabilityResolver.decide(KeepOnCharging.FEATURE, ut5, s, rt);
+        check(KeepOnCharging.confirmed(d, false), "UT5 MAX: verified lock duration: " + d);
+        check(!KeepOnCharging.confirmed(d, true), "Kept its old value (ModelRegistry.unconfirmed): not confirmed");
+        check(!KeepOnCharging.confirmed(null, false), "No decision: not confirmed");
+        // Runtime reasons don't change the answer: offline, the saved model still says whether it has the control.
+        check(KeepOnCharging.confirmed(CapabilityResolver.decide(KeepOnCharging.FEATURE, ut5, s, null), false), "Offline UT5 MAX: still confirmed (not connected is a runtime reason)");
+        // The tester's GT3 Max (24182), identified by its advertised Model ID: the official app maps its lock time.
+        DeviceDescriptor gt3 = ModelRegistryTest.advertised("24182");
+        CapabilityResolver.Decision unread = CapabilityResolver.decide(KeepOnCharging.FEATURE, gt3, s, rt);
+        check(!KeepOnCharging.confirmed(unread, false) && KeepOnCharging.offered(unread, false),
+                "GT3 Max before its firmware is read: the switch shows, nothing acts: " + unread);
+        DeviceDescriptor read = gt3.withFirmware(DeviceDescriptor.Firmware.fromTelemetry("2.0.4.6", "0.0.1.7", null, null, null, 5), true);
+        CapabilityResolver.Decision g = CapabilityResolver.decide(KeepOnCharging.FEATURE, read, s, rt);
+        check(KeepOnCharging.confirmed(g, false), "GT3 Max (meter 2.0.4.6): mapped from the official app: " + g + " " + g.evidence);
+        // A model the official app gives no lock time (NO_LOCK_TIME 2436x), one not identified, one not mapped.
+        for (DeviceDescriptor none : new DeviceDescriptor[] {ModelRegistryTest.advertised("24362"), ModelRegistryTest.serial("Q2443ZZ9US7777777"),
+                ModelRegistryTest.advertised("39991")}) {
+            CapabilityResolver.Decision n = CapabilityResolver.decide(KeepOnCharging.FEATURE, none, s, rt);
+            check(!KeepOnCharging.confirmed(n, false) && !KeepOnCharging.offered(n, false), "Not confirmed: " + n);
+        }
+        // Another feature's decision never counts.
+        check(!KeepOnCharging.confirmed(CapabilityResolver.decide("charge_limit", ut5, s, rt), false), "Only the lock duration");
+    }
+
+    /** The write gate: the automatic origin writes only the lock duration, only on a confirmed model, only a value it has. */
+    private static void gateOnlyLockDuration() {
+        StatusFields s = CapabilityResolverTest.status(CapabilityResolverTest.full(), 100000);
+        CapabilityResolver.Runtime rt = CapabilityResolverTest.parked();
+        DeviceDescriptor ut5 = ModelRegistryTest.serial("Q2538ZZ9US7777777");
+        check(MutationGate.check(request(KeepOnCharging.FEATURE, 3), ut5, s, rt).available(), "24 h is admitted on the UT5 MAX");
+        check(MutationGate.check(request(KeepOnCharging.FEATURE, 1), ut5, s, rt).available(), "The rider's 6 h is admitted back");
+        check(!MutationGate.check(request(KeepOnCharging.FEATURE, 4), ut5, s, rt).available(), "A value the control lacks is refused");
+        for (String other : new String[] {"maximum_speed", "speed_limit", "charge_limit", "cruise_control", "energy_recovery"})
+            check(MutationGate.check(request(other, 1), ut5, s, rt).reason == CapabilityResolver.Reason.MODEL_EXCLUDED, "Never another setting: " + other);
+        check(MutationGate.check(new MutationGate.Request(MutationGate.Kind.CLOCK, "clock_sync", 0, MutationGate.Origin.AUTOMATIC_KEEP_ON), ut5, s, rt)
+                .reason == CapabilityResolver.Reason.MODEL_EXCLUDED, "Never the clock");
+        check(!MutationGate.check(request(KeepOnCharging.FEATURE, 3), ModelRegistryTest.advertised("24362"), s, rt).available(), "Never on a model without the control");
+        check(!MutationGate.check(request(KeepOnCharging.FEATURE, 3), ModelRegistryTest.serial("Q2443ZZ9US7777777"), s, rt).available(), "Never on an unidentified model");
+        CapabilityResolver.Runtime discovery = CapabilityResolverTest.parked(); discovery.discovery = true;
+        check(MutationGate.check(request(KeepOnCharging.FEATURE, 3), ut5, s, discovery).reason == CapabilityResolver.Reason.DISCOVERY_ACTIVE, "Not during a compatibility check");
+        CapabilityResolver.Runtime moving = CapabilityResolverTest.parked(); moving.stationary = false;
+        check(!MutationGate.check(request(KeepOnCharging.FEATURE, 3), ut5, s, moving).available(), "Not while moving (the rider's own rule)");
+    }
+
+    private static MutationGate.Request request(String key, int value) {
+        return new MutationGate.Request(MutationGate.Kind.SET, key, value, MutationGate.Origin.AUTOMATIC_KEEP_ON);
+    }
+
+    /** The one-time suggestion: a locked charge whose lock duration ends first, the switch off, shown once ever. */
+    private static void suggestion() {
+        check(KeepOnCharging.suggest(false, false, true, true, true, 1, 7 * 60.0), "6 h lock, 7 h to full: suggested");
+        check(KeepOnCharging.suggest(false, false, true, true, true, 2, 12 * 60.0 + 1), "12 h lock, just over 12 h left: suggested");
+        check(!KeepOnCharging.suggest(false, false, true, true, true, 1, 5 * 60.0), "Ends before the lock duration: not suggested");
+        check(!KeepOnCharging.suggest(false, false, true, true, true, 1, 6 * 60.0), "Ends exactly then: not suggested");
+        check(!KeepOnCharging.suggest(false, false, true, true, true, 3, 30 * 60.0), "Already 24 h: not suggested");
+        check(!KeepOnCharging.suggest(true, false, true, true, true, 1, 7 * 60.0), "Shown before: never again");
+        check(!KeepOnCharging.suggest(false, true, true, true, true, 1, 7 * 60.0), "The switch is on: not suggested");
+        check(!KeepOnCharging.suggest(false, false, false, true, true, 1, 7 * 60.0), "Not confirmed: not suggested");
+        check(!KeepOnCharging.suggest(false, false, true, false, true, 1, 7 * 60.0), "Not charging: not suggested");
+        check(!KeepOnCharging.suggest(false, false, true, true, false, 1, 7 * 60.0), "Unlocked: not suggested");
+        check(!KeepOnCharging.suggest(false, false, true, true, null, 1, 7 * 60.0), "Lock unknown: not suggested");
+        check(!KeepOnCharging.suggest(false, false, true, true, true, 1, null), "No estimate yet: not suggested");
+        check(!KeepOnCharging.suggest(false, false, true, true, true, 1, Double.NaN), "No estimate: not suggested");
+        check(!KeepOnCharging.suggest(false, false, true, true, true, null, 7 * 60.0), "Lock duration unknown: not suggested");
+        // Once ever: it may stay up while this run shows it for this charge, and never once answered or after a restart.
+        check(KeepOnCharging.tipMayShow(null, false), "Never shown: may show");
+        check(KeepOnCharging.tipMayShow(KeepOnCharging.TIP_SHOWN, true), "Showing now: stays for this charge");
+        check(!KeepOnCharging.tipMayShow(KeepOnCharging.TIP_SHOWN, false), "Shown once already (another charge, another run): never again");
+        check(!KeepOnCharging.tipMayShow(KeepOnCharging.TIP_ANSWERED, true) && !KeepOnCharging.tipMayShow(KeepOnCharging.TIP_ANSWERED, false), "Dismissed or turned on: never again");
+        check(!KeepOnCharging.tipMayShow("damaged", false), "Anything else stored: treated as answered");
+    }
+
+    /** A real backup round trip: the switch is restored; a pending restore and the suggestion's answer stay on their phone. */
+    private static void backup() throws Exception {
+        BackupRegistry.Rule rule = BackupRegistry.rule("app_settings", KeepOnCharging.KEY);
+        check(rule != null && BackupRegistry.PREFERENCES.equals(rule.category) && rule.type == Boolean.class && !rule.perProfile, "The switch is an App preference");
+        BackupRegistry.Rule pending = BackupRegistry.rule("app_settings", KeepOnCharging.RESTORE_PREFIX + A);
+        check(pending != null && pending.excluded() && pending.perProfile && pending.type == Set.class, "A pending restore is never backed up");
+        BackupRegistry.Rule tip = BackupRegistry.rule("app_settings", KeepOnCharging.TIP_KEY);
+        check(tip != null && tip.excluded() && tip.type == String.class, "The suggestion's answer is this phone's");
+        File root = Files.createTempDirectory("volt-keep-on-").toFile();
+        try {
+            BackupTestStore source = BackupTestStore.rich(new File(root, "source"));
+            source.put("app_settings", KeepOnCharging.KEY, Boolean.TRUE);
+            source.put("app_settings", KeepOnCharging.RESTORE_PREFIX + A, new KeepOnCharging.Note(KeepOnCharging.Phase.RAISED, 1, 3, 1L, 0, 1L).encode());
+            source.put("app_settings", KeepOnCharging.TIP_KEY, KeepOnCharging.TIP_ANSWERED);
+            byte[] complete = source.export(BackupTestStore.all());
+            BackupTestStore fresh = new BackupTestStore(new File(root, "fresh"));
+            fresh.restore(complete, BackupTestStore.all(), true, null);
+            Map<String, Object> app = fresh.preferences().get("app_settings");
+            check(Boolean.TRUE.equals(app.get(KeepOnCharging.KEY)), "The switch is restored: " + app.get(KeepOnCharging.KEY));
+            check(!app.containsKey(KeepOnCharging.RESTORE_PREFIX + A), "The pending restore is not restored");
+            check(!app.containsKey(KeepOnCharging.TIP_KEY), "The suggestion's answer is not restored");
+            BackupTestStore appOnly = BackupArchiveTest.phone(new File(root, "app-only"));
+            appOnly.restore(complete, new LinkedHashSet<>(java.util.Collections.singletonList(BackupRegistry.PREFERENCES)), false, null);
+            check(Boolean.TRUE.equals(appOnly.preferences().get("app_settings").get(KeepOnCharging.KEY)), "App preferences alone carries the switch");
+        } finally {
+            BackupTestStore.delete(root);
+        }
+    }
+}
