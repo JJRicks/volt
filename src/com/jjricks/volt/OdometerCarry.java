@@ -87,6 +87,13 @@ final class OdometerCarry {
     double wrappedKm;
     /** The carry-overs, oldest first. */
     final List<Carry> carries = new ArrayList<>();
+    /**
+     * The raw value of the latest reading the record left out ({@link #leavesOut}), or NaN once a reading is accepted after
+     * it. Home's number for a reading of that value is the record's own last one, live or cached (#670 review: after a
+     * disconnect Home shows the cached short report, which is newer than the record's reading). Written with the record
+     * when it is next written (a write at the connection's end, Keeper.flush), never a reason for a write by itself.
+     */
+    double leftOutKm = Double.NaN;
 
     // An unconfirmed drop: in memory only, never written, so a restart forgets it (the safe outcome).
     private double dropKm = Double.NaN;
@@ -97,7 +104,7 @@ final class OdometerCarry {
 
     OdometerCarry copy() {
         OdometerCarry c = new OdometerCarry();
-        c.lastRawKm = lastRawKm; c.bits = bits; c.lastWall = lastWall; c.wrappedKm = wrappedKm;
+        c.lastRawKm = lastRawKm; c.bits = bits; c.lastWall = lastWall; c.wrappedKm = wrappedKm; c.leftOutKm = leftOutKm;
         for (Carry x : carries) c.carries.add(new Carry(x.wall, x.fromKm, x.toKm, x.seen));
         c.dropKm = dropKm; c.dropFrame = dropFrame; c.dropKind = dropKind; c.dropBits = dropBits;
         return c;
@@ -132,7 +139,7 @@ final class OdometerCarry {
      * ignores (#489 review, round 3); any other as {@link #displayKm(double)}.
      */
     double displayKm(double rawKm, int readingBits, boolean extended) {
-        return displayKm(leavesOut(rawKm, readingBits, extended) ? lastRawKm : rawKm);
+        return displayKm(leavesOut(rawKm, readingBits, extended) || leftOut(rawKm) ? lastRawKm : rawKm);
     }
 
     /**
@@ -150,12 +157,15 @@ final class OdometerCarry {
      * shows the record's own last reading instead, so a carry-over is never added to a number from before it.
      */
     double shownKm(double rawKm, long capturedWallMs, boolean live) {
-        if (showsOwnReading(capturedWallMs, live)) return displayKm(lastRawKm);
+        if (showsOwnReading(capturedWallMs, live) || leftOut(rawKm)) return displayKm(lastRawKm);
         return displayKm(rawKm);
     }
 
     /** When the {@link #shownKm} was read: the record's own last reading when it stands in for an older cached one. */
     long shownWallMs(long capturedWallMs, boolean live) { return showsOwnReading(capturedWallMs, live) ? lastWall : capturedWallMs; }
+
+    /** Whether rawKm is the reading the record last left out ({@link #leftOutKm}), within 0.05 km. */
+    boolean leftOut(double rawKm) { return hasBaseline() && !Double.isNaN(leftOutKm) && Math.abs(rawKm - leftOutKm) < 0.05; }
 
     private boolean showsOwnReading(long capturedWallMs, boolean live) { return !live && hasBaseline() && capturedWallMs < lastWall; }
 
@@ -194,7 +204,7 @@ final class OdometerCarry {
         if (Double.isNaN(rawKm) || Double.isInfinite(rawKm) || rawKm < 0 || !known(readingBits)) return Step.IGNORED;
         if (hasBaseline()) {
             if (!known(bits)) bits = readingBits;  // an old or damaged record without its field: judged on this one
-            if (leavesOut(rawKm, readingBits, extended)) return Step.IGNORED;
+            if (leavesOut(rawKm, readingBits, extended)) { leftOutKm = rawKm; return Step.IGNORED; }
             if (bits == MaintenanceDistance.BITS_8 && tenths(readingBits)) return fromWholeKm(rawKm, readingBits, frame, wall);
             // 16 and 32 bits are the same tenths odometer: judged on the record's own field, never a fresh start.
             if (readingBits == MaintenanceDistance.BITS_32 && bits == MaintenanceDistance.BITS_16) widen();
@@ -306,7 +316,7 @@ final class OdometerCarry {
     private static boolean tenths(int bits) { return bits == MaintenanceDistance.BITS_16 || bits == MaintenanceDistance.BITS_32; }
 
     private void baseline(double rawKm, int readingBits, long wall) {
-        lastRawKm = rawKm; bits = readingBits; lastWall = Math.max(lastWall, wall); clearDrop();
+        lastRawKm = rawKm; bits = readingBits; lastWall = Math.max(lastWall, wall); clearDrop(); leftOutKm = Double.NaN;
     }
 
     private void clearDrop() { dropKm = Double.NaN; dropFrame = 0; dropKind = null; dropBits = MaintenanceDistance.BITS_UNKNOWN; }
@@ -360,6 +370,7 @@ final class OdometerCarry {
         o.put("bits", (long) c.bits);
         o.put("last_wall", c.lastWall);
         o.put("wrapped_km", c.wrappedKm);
+        if (c.hasBaseline() && !Double.isNaN(c.leftOutKm)) o.put("left_out_km", c.leftOutKm);
         List<Object> list = new ArrayList<>();
         for (Carry x : c.carries) {
             Map<String, Object> m = new LinkedHashMap<>();
@@ -391,6 +402,8 @@ final class OdometerCarry {
             c.lastWall = Math.max(0, (long) number(o.get("last_wall"), 0));
             double wrapped = number(o.get("wrapped_km"), 0);
             c.wrappedKm = wrapped >= 0 && !Double.isInfinite(wrapped) ? wrapped : 0;
+            double leftOut = number(o.get("left_out_km"), Double.NaN);
+            c.leftOutKm = leftOut >= 0 && !Double.isInfinite(leftOut) ? leftOut : Double.NaN;
             Object list = o.get("carries");
             if (list instanceof List) for (Object item : (List<?>) list) {
                 if (!(item instanceof Map) || c.carries.size() >= MAX_CARRIES) continue;

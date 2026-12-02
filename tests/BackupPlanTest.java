@@ -534,6 +534,8 @@ public final class BackupPlanTest {
         check(!plan.additions.contains("charge-recordings/" + toOdd + ".csv") && plan.additions.contains("charge-recordings/" + toC + ".csv"),
                 "the odd scooter's charge is left out; the other scooter's is restored: " + plan.additions);
         check(plan.lines.contains("Charges: 1 new · 0 already here · 0 kept here") && plan.lines.contains("Rides: 1 new · 0 already here · 0 kept here"), "the other categories as usual: " + plan.lines);
+        // #670 review, F01: the left-out charge is listed with the ones not restored, never silently dropped.
+        check(plan.lines.contains("1 charge skipped · scooter not restored"), "the preview lists the charge it leaves out: " + plan.lines);
         BackupTransaction.apply(phone, plan);
         int ridesForOdd = 0; for (RideStore.Summary ride : new RideStore(new File(phone.files(), "rides")).list()) if (ride.scooterId.equals(odd)) ridesForOdd++;
         check(ridesForOdd == 1, "its ride is restored");
