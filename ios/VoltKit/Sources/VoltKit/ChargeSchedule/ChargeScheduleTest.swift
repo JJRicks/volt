@@ -44,7 +44,9 @@ public final class ChargeScheduleTest {
     /// One observation from the current connection; charging is nil without a fresh reading. mono is elapsed realtime (0
     /// when unknown); wall time drifting from it means the phone's clock changed.
     @discardableResult
-    func observe(_ now: Int64, _ mono: Int64 = 0, _ charging: Int?, _ soc: Double?, _ target: Double?) -> Outcome {
+    func observe(_ now: Int64, _ charging: Int?, _ soc: Double?, _ target: Double?) -> Outcome { observe(now, 0, charging, soc, target) }
+    @discardableResult
+    func observe(_ now: Int64, _ mono: Int64, _ charging: Int?, _ soc: Double?, _ target: Double?) -> Outcome {
         if verdict != .none || onMs == 0 { return verdict }
         // A phone clock changed mid-test would be blamed on the scooter's clock: end without a timing verdict.
         if now < beganWallMs || now < lastNow { return cut(.phoneClockChanged) }
