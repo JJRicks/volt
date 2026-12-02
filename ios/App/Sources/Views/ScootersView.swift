@@ -76,6 +76,12 @@ struct ScootersView: View {
             .padding(.top, 8)
         }
         .navigationTitle("")
+        #if DEBUG
+        .onReceive(router.$renderForget) { id in
+            guard let id, let row = model.rows().first(where: { $0.id == id }) else { return }
+            forgetting = row
+        }
+        #endif
         .sheet(item: $forgetting) { row in
             ForgetSheet(row: row, key: model.keyToSaveBeforeForgetting(row.id)) { confirmed in
                 model.forget(row.id, ownerConfirmedSaved: confirmed)

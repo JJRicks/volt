@@ -43,6 +43,10 @@ enum Route: Hashable {
 
 final class Router: ObservableObject {
     @Published var path: [Route] = []
+    #if DEBUG
+    /// Renders only: open Forget's sheet for this scooter.
+    @Published var renderForget: UUID?
+    #endif
 }
 
 struct RootView: View {
