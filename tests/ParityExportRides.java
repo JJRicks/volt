@@ -47,6 +47,8 @@ final class ParityExportRides {
             text(out);
             List<Ride> rides = rideFixtures();
             ridesSection(out, rides);
+            keepRule(out);
+            charts(out, rides);
             List<LearnedRangeEstimate.Result> learned = learnedSection(out, rides);
             liveRange(out, learned);
             autoStop(out);
@@ -595,6 +597,138 @@ final class ParityExportRides {
         formatted(out, "net", s.netConsumptionWh == null ? null : RideText.quantity(s.netConsumptionWh, "Wh", 2));
         out.key("partialDirection").bool(s.confirmedDirectionCoverageMs > 0 && !s.directionConfirmed);
         out.close('}');
+    }
+
+    // ---------------------------------------------------------------- RideChartData: the scooter's series
+
+    /** Chart series from a few rides' previews (RideStore.trend) and full points, without a phone track or inferred regen. */
+    private static void charts(ParityExport.Json out, List<Ride> rides) throws Exception {
+        out.key("charts").open('[');
+        Random random = new Random(29);
+        for (int index = 0; index < rides.size(); index++) {
+            Ride ride = rides.get(index);
+            boolean wanted = ride.name.startsWith("stepped complete") || ride.name.startsWith("restarted") || ride.name.startsWith("stale")
+                    || ride.name.startsWith("ended AUTO_PARKED") || ride.name.startsWith("energy regen") || ride.name.startsWith("fixture A 8.0 2.0 reset");
+            if (!wanted || ride.summary.active) continue;
+            for (boolean full : new boolean[] {false, true}) {
+                List<RideStore.Point> points = full ? ride.store.fullTrend(ride.id) : ride.store.trend(ride.id, 600);
+                for (boolean miles : new boolean[] {false, true}) {
+                    if (full && miles) continue;
+                    out.open('{').key("ride").num(index).key("full").bool(full).key("miles").bool(miles).key("points").num(points.size());
+                    out.key("series").open('[');
+                    List<RideChartData.Series> series = new ArrayList<RideChartData.Series>(RideChartData.build(points, null, miles));
+                    RideChartData.Series distance = RideChartData.distance(points, null, miles, false, ride.summary, 0, 0);
+                    series.add(distance);
+                    for (RideChartData.Series line : series) {
+                        out.open('{').key("key").str(line.key).key("label").str(line.label).key("unit").str(line.unit).key("min").dbl(line.min).key("max").dbl(line.max)
+                                .key("endTime").num(line.endTime).key("typicalIntervalMs").num(line.typicalIntervalMs).key("available").bool(line.available())
+                                .key("clipsAbove").bool(line.clipsAbove()).key("values").open('[');
+                        for (RideChartData.Value v : line.values) {
+                            out.open('[').num(v.time);
+                            if (v.value == null) out.nul(); else out.dbl(v.value);
+                            out.num(v.segment).close(']');
+                        }
+                        out.close(']');
+                        long end = Math.max(1, line.endTime);
+                        out.key("draw").open('[');
+                        for (int k = 0; k < 3; k++) {
+                            double from = k == 0 ? 0 : random.nextDouble() * end, to = k == 0 ? end : from + random.nextDouble() * end / 2 + 1;
+                            int columns = new int[] {1, 37, 400, 5000}[random.nextInt(4)];
+                            out.open('{').key("from").dbl(from).key("to").dbl(to).key("columns").num(columns).key("expect").open('[');
+                            for (int i : line.drawIndices(from, to, columns)) out.num(i);
+                            out.close(']').close('}');
+                        }
+                        out.close(']').key("samples").open('[');
+                        for (int k = 0; k < 6; k++) {
+                            double time = k == 0 ? Double.NaN : k == 1 ? end + 50000 : Math.floor(random.nextDouble() * end) + (k % 2 == 0 ? 0.5 : 0);
+                            RideChartData.Value v = line.sampleAt(time);
+                            out.open('{').key("time").dbl(time).key("expect");
+                            if (v == null) out.nul(); else out.num(line.values.indexOf(v));
+                            out.close('}');
+                        }
+                        out.close(']');
+                        if (line.key.equals("speed_kmh")) {
+                            out.key("lowSpeedSpans").open('[');
+                            for (double t : RideChartData.lowSpeedSpans(line)) out.dbl(t);
+                            out.close(']');
+                        }
+                        out.close('}');
+                    }
+                    out.close(']').close('}');
+                }
+            }
+        }
+        out.close(']');
+        out.key("chartScale").open('[');
+        String[][] metrics = {{"power_w", "W"}, {"voltage_v", "V"}, {"battery_percent", "%"}, {"speed_kmh", "km/h"}, {"distance", "km"}, {"temperature_c", "°C"},
+                {"clock", "Time"}, {"charge_count", ""}, {"current_a", "A"}};
+        double[][] spans = {{0, 0}, {-5, 120}, {3, 3}, {48.1, 54.6}, {-1200, 3400}, {0.004, 0.006}, {Double.NaN, 5}, {120, -20}, {1e300, 1.7e308}, {-12, -3}};
+        for (String[] metric : metrics)
+            for (double[] span : spans)
+                for (boolean absolute : new boolean[] {false, true}) {
+                    ChartScale.Range r = ChartScale.range(metric[0], metric[1], absolute, span[0], span[1]);
+                    out.open('{').key("metric").str(metric[0]).key("unit").str(metric[1]).key("absolute").bool(absolute).key("low").dbl(span[0]).key("high").dbl(span[1])
+                            .key("expect").open('[').dbl(r.min).dbl(r.max).close(']').close('}');
+                }
+        out.close(']');
+    }
+
+    // ---------------------------------------------------------------- the keep rule: short rides
+
+    /**
+     * Short rides stopped with discardShort (RideStore.kept, covered, measuredKm): the verdict is read through stop's
+     * discarding hook, which keeps the journal (returning false) so its rows can still be read.
+     */
+    private static void keepRule(ParityExport.Json out) throws Exception {
+        out.key("keepRule").open('[');
+        String[] reasons = {"", RideStore.STOP_AUTO_PARKED, RideStore.quietStopReason(8, false), RideStore.switchedOffStopReason(""),
+                RideStore.STOP_AUTO_NO_MOTION, RideStore.STOP_CHARGING};
+        Object[] phones = {"none", "null", 0.005, 0.02, RideStore.PHONE_TRACK_UNKNOWN};
+        Random random = new Random(31);
+        for (int c = 0; c < 60; c++) {
+            int seconds = new int[] {8, 15, 19, 21, 25, 40}[random.nextInt(6)];
+            double speed = new double[] {0, 0.4, 1.2, 3, 12}[random.nextInt(5)];
+            long cadence = random.nextInt(4) == 0 ? 2500 : 1000;
+            boolean gap = random.nextInt(6) == 0, late = random.nextInt(6) == 0, still = random.nextInt(3) == 0, odometer = random.nextInt(4) != 0;
+            long tail = new long[] {0, 1000, 4000, 30000}[random.nextInt(4)];
+            String reason = reasons[random.nextInt(reasons.length)];
+            final Object phone = phones[random.nextInt(phones.length)];
+            Ride ride = new Ride("short " + c);
+            long start = NOW - 600000L;
+            ride.direction(RideStore.CurrentDirection.POSITIVE_IS_DRAW);
+            ride.start("A", start, 1000);
+            long mono = 1000 + (random.nextInt(3) == 0 ? 3500 : 400);
+            double odo = 120.0;
+            for (long t = 0; t <= seconds * 1000L; t += cadence) {
+                if (gap && t == 5000) ride.store.markGap(start + mono - 1000, mono, "Bluetooth lost");
+                if (late && t == 6000) mono += 2500;
+                boolean moving = !(still && t > seconds * 500L);
+                double v = moving ? speed : 0;
+                odo += v * cadence / 3600000.0;
+                Map<String, RideStore.Sample> values = values();
+                values.put("speed_kmh", at(v, mono));
+                values.put("driving_status", at(v > 0 ? 1 : 0, mono));
+                if (odometer) values.put("odometer_km", at(Math.floor(odo * 10) / 10, mono));
+                values.put("battery_percent", at(55, mono));
+                ride.sample(start + mono - 1000, mono, values);
+                mono += cadence;
+            }
+            mono += tail;
+            final boolean[] asked = {false}, judged = {false};
+            java.util.function.Supplier<Double> supplier = phone.equals("none") ? null : () -> {
+                asked[0] = true;
+                return phone.equals("null") ? null : (Double) phone;
+            };
+            ride.store.stop(start + mono - 1000, mono, reason, true, supplier, id -> { judged[0] = true; return false; });
+            out.open('{').key("name").str(ride.name + ": " + seconds + " s at " + speed + " km/h, every " + cadence + " ms"
+                    + (gap ? ", a gap" : "") + (late ? ", a late reading" : "") + (still ? ", standing at the end" : "") + ", stopped "
+                    + (reason.isEmpty() ? "by the rider" : reason) + " " + tail + " ms after");
+            rows(out, ride.journal());
+            out.key("phone");
+            if (phone.equals("none")) out.str("none"); else if (phone.equals("null")) out.nul(); else out.dbl((Double) phone);
+            out.key("expect").open('{').key("tooShort").bool(judged[0]).key("phoneAsked").bool(asked[0]).close('}').close('}');
+        }
+        out.close(']');
     }
 
     // ---------------------------------------------------------------- learned range

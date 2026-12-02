@@ -13,6 +13,14 @@ enum RideJava {
         return Int64(x - floor >= 0.5 ? floor + 1 : floor)
     }
 
+    /// Java's (int) cast of a double: NaN is 0, out-of-range values saturate.
+    static func intCast(_ x: Double) -> Int {
+        if x.isNaN { return 0 }
+        if x >= 2147483647 { return Int(Int32.max) }
+        if x <= -2147483648 { return Int(Int32.min) }
+        return Int(x.rounded(.towardZero))
+    }
+
     /// Java's Math.min(double, double): NaN wins, and -0.0 is smaller than 0.0.
     static func min(_ a: Double, _ b: Double) -> Double {
         if a.isNaN || b.isNaN { return .nan }

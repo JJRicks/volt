@@ -187,6 +187,9 @@ public enum RideStore {
 
         func linkGap() -> Bool { gapReconnected || gapOpen && !openGapSwitchedOff }
         func gapBegins() { if firstSpeed >= 0 && !gapOpen { gapOpen = true; openGapSwitchedOff = false } }
+        /// The open gap is the switch-off the off verdict judges (RideStore.markGapSwitchedOff): it never breaks coverage
+        /// while nothing follows it. Live recordings only; the journal doesn't keep it.
+        public func markGapSwitchedOff() { if gapOpen { openGapSwitchedOff = true } }
         func breakAnchor() { previousPower = nil; previousSpeed = nil }
         func recover() { recovered = true; gaps += 1; breakAnchor(); gapBegins() }
         @discardableResult func advance(_ wall: Int64, _ mono: Int64) -> Int64 {
@@ -346,6 +349,53 @@ public enum RideStore {
     static func subtract(_ a: Double?, _ b: Double?) -> Double? {
         guard let a, let b else { return nil }
         return a - b
+    }
+
+    // ---------------------------------------------------------------- the keep rule (short rides)
+
+    /// The phone's answer when its track couldn't be read in full: no evidence for a discard.
+    public static let phoneTrackUnknown = Double.infinity
+
+    /// The keep rule (RideStore.kept): a finished ride is discarded only on positive evidence that it is under 20 s or
+    /// 0.01 mi. `phoneKm` is the phone track's distance (nil for none), asked only when it decides.
+    public static func kept(_ s: Summary, covered: Bool, odometerReadings: Int, heldKm: Double, phoneKm: (() -> Double?)?) -> Bool {
+        if covered {
+            if s.shownElapsedMs < minKeepMs { return false }
+            return measuredKm(s, odometerReadings: odometerReadings, heldKm: heldKm) + 1e-9 >= minKeepKm || phoneAtLeastMinimum(phoneKm)
+        }
+        return s.elapsedMs >= minKeepMs || phoneAtLeastMinimum(phoneKm)
+    }
+    private static func phoneAtLeastMinimum(_ phoneKm: (() -> Double?)?) -> Bool {
+        guard let km = phoneKm?() else { return false }
+        return km + 1e-9 >= minKeepKm
+    }
+    /// A covered ride's distance: the larger of the odometer's (two or more readings) and the speed's plus the held ends.
+    static func measuredKm(_ s: Summary, odometerReadings: Int, heldKm: Double) -> Double {
+        let odometer = odometerReadings >= 2 && s.distanceKm != nil ? s.distanceKm! : 0
+        let speed = (s.speedIntegratedDistanceKm ?? 0) + heldKm
+        return RideJava.max(odometer, speed)
+    }
+    /// How a ride ended, for coverage.
+    enum EndKind { case quiet, atStop, afterWait }
+    static func endKind(_ s: Summary) -> EndKind {
+        if s.stopReason == stopAutoParked || s.stopReason == stopAutoQuiet && !s.stopSwitchedOff { return .quiet }
+        return s.noMotionStop || s.stopSwitchedOff ? .afterWait : .atStop
+    }
+    /// Whether the speed integrator covered the whole window, start to end, with no interval it skipped.
+    static func covered(_ end: EndKind, stopElapsed: Int64, firstSpeed: Int64, windowEnd: Int64, skipped: Bool) -> Bool {
+        if end == .quiet || firstSpeed < 0 || firstSpeed > maxSensorAgeMs || windowEnd < firstSpeed || skipped { return false }
+        return end == .afterWait || stopElapsed - windowEnd <= maxSensorAgeMs
+    }
+    /// RideStore.stop with discardShort, for a stopped ride: whether it is too short to keep.
+    public static func tooShort(_ a: Accumulator, phoneKm: (() -> Double?)?) -> Bool {
+        let result = Summary(a), end = endKind(result)
+        let atMotion = end == .afterWait && a.motionElapsed >= 0
+        let skipped = a.linkGap() || (end != .afterWait ? a.speedSkipped : atMotion && a.skippedAtMotion)
+        let covered = covered(end, stopElapsed: a.elapsed, firstSpeed: a.firstSpeed, windowEnd: atMotion ? a.speedAtMotion : a.lastSpeedMeasured,
+                              skipped: skipped)
+        let heldKm = a.firstSpeed < 0 ? 0
+            : (a.firstSpeedKmh * Double(a.firstSpeed) + (end == .atStop ? a.lastSpeedKmh * Double(Swift.max(0, a.elapsed - a.lastSpeed)) : 0)) / 3_600_000.0
+        return !kept(result, covered: covered, odometerReadings: a.odoReadings, heldKm: heldKm, phoneKm: phoneKm)
     }
 
     // ---------------------------------------------------------------- the summary

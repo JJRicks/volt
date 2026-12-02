@@ -246,6 +246,81 @@ final class RidesParityTests: XCTestCase {
         }
     }
 
+    func testKeepRuleMatchesJava() throws {
+        var discarded = 0
+        for c in try R.json()["keepRule"] as! [[String: Any]] {
+            let name = c["name"] as! String
+            let a = RideStore.replay(R.rows(c), id: "short")!
+            XCTAssertTrue(a.stopped, name)
+            var asked = false
+            let phone: (() -> Double?)?
+            if c["phone"] as? String == "none" { phone = nil }
+            else { let km = R.double(c["phone"]); phone = { asked = true; return km } }
+            let tooShort = RideStore.tooShort(a, phoneKm: phone)
+            let e = c["expect"] as! [String: Any]
+            XCTAssertEqual(tooShort, e["tooShort"] as? Bool, name)
+            XCTAssertEqual(asked, e["phoneAsked"] as? Bool, name)
+            if tooShort { discarded += 1 }
+        }
+        XCTAssertGreaterThan(discarded, 5)
+    }
+
+    /// The scooter's chart series. Exact, except ChartScale (log10 and pow) within 1e-9 relative.
+    func testRideChartDataMatchesJava() throws {
+        let json = try R.json()
+        let rides = json["rides"] as! [[String: Any]]
+        var lines = 0
+        for c in json["charts"] as! [[String: Any]] {
+            let index = Int(R.int(c["ride"])!), full = c["full"] as! Bool, miles = c["miles"] as! Bool
+            let a = RideStore.replay(R.rows(rides[index]), id: "ride-\(index)", keepAllPoints: full)!
+            let points = full ? a.points : RideChartData.trendPoints(a)
+            XCTAssertEqual(Int64(points.count), R.int(c["points"]), "ride \(index) points")
+            var series = RideChartData.build(points, miles: miles)
+            let distance = RideChartData.odometerDistance(points, miles: miles, ride: RideStore.Summary(a))
+            let expected = c["series"] as! [[String: Any]]
+            if let distance { series.append(distance) } else { XCTAssertEqual(expected.last?["label"] as? String, "gps_distance"); }
+            for (line, e) in zip(series, expected) {
+                let at = "ride \(index) full \(full) miles \(miles) \(line.key)"
+                XCTAssertEqual(line.key, e["key"] as? String, at)
+                XCTAssertEqual(line.unit, e["unit"] as? String, at)
+                let custom = line.key == RideChartData.distanceKey
+                XCTAssertTrue(custom ? R.close(line.min, R.double(e["min"])) : R.same(line.min, R.double(e["min"])), "\(at) min")
+                XCTAssertTrue(custom ? R.close(line.max, R.double(e["max"])) : R.same(line.max, R.double(e["max"])), "\(at) max")
+                XCTAssertEqual(line.endTime, R.int(e["endTime"]), at)
+                XCTAssertEqual(line.typicalIntervalMs, R.int(e["typicalIntervalMs"]), at)
+                XCTAssertEqual(line.available, e["available"] as? Bool, at)
+                XCTAssertEqual(line.clipsAbove, e["clipsAbove"] as? Bool, at)
+                let values = e["values"] as! [[Any]]
+                XCTAssertEqual(line.values.count, values.count, at)
+                for (v, ev) in zip(line.values, values) {
+                    XCTAssertEqual(v.time, R.int(ev[0]), at)
+                    XCTAssertTrue(R.same(v.value, R.double(ev[1])), "\(at) value at \(v.time)")
+                    XCTAssertEqual(Int64(v.segment), R.int(ev[2]), at)
+                }
+                for d in e["draw"] as! [[String: Any]] {
+                    XCTAssertEqual(line.drawIndices(R.double(d["from"])!, R.double(d["to"])!, columns: Int(R.int(d["columns"])!)), d["expect"] as! [Int], at)
+                }
+                for sample in e["samples"] as! [[String: Any]] {
+                    let found = line.sampleAt(R.double(sample["time"])!)
+                    let index = found.flatMap { f in line.values.firstIndex(of: f) }
+                    XCTAssertEqual(index.map(Int64.init), R.int(sample["expect"]), "\(at) sample at \(R.double(sample["time"])!)")
+                }
+                if let spans = e["lowSpeedSpans"] as? [Any] {
+                    XCTAssertEqual(RideChartData.lowSpeedSpans(line), spans.map { R.double($0)! }, at)
+                }
+                lines += 1
+            }
+            XCTAssertEqual(series.count, expected.count - (distance == nil ? 1 : 0))
+        }
+        XCTAssertGreaterThan(lines, 100)
+        for c in json["chartScale"] as! [[String: Any]] {
+            let r = ChartScale.range(metric: c["metric"] as? String, unit: c["unit"] as? String, absolute: c["absolute"] as! Bool,
+                                     low: R.double(c["low"])!, high: R.double(c["high"])!)
+            let e = c["expect"] as! [Any]
+            XCTAssertTrue(R.close(r.min, R.double(e[0])) && R.close(r.max, R.double(e[1])), "\(c) gave \(r)")
+        }
+    }
+
     func testStopDetailsRoundTrip() {
         XCTAssertEqual(RideStore.stopDetails(reason: RideStore.quietStopReason(disconnectCode: 8, phoneBluetoothOff: true), lastReadingMono: 1234),
                        "AUTO_QUIET_DISCONNECT;last=1234;code=8;phone_bt=off")
