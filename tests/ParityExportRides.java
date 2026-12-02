@@ -1174,8 +1174,9 @@ final class ParityExportRides {
                 for (RideTotals.Period p : periods) {
                     out.open('{').key("rides").num(p.rides).key("km").dbl(p.km).key("elapsedMs").num(p.elapsedMs).key("measured").num(p.measured)
                             .key("distance").str(RideTotals.distance(p).name());
+                    out.key("shown").open('{');
                     for (String units : new String[] {"mi", "km", "dual"}) formatted(out, units, RideText.distance(p.km, units, 1));
-                    out.close('}');
+                    out.close('}').close('}');
                 }
                 out.close(']').close('}').close('}');
             }
