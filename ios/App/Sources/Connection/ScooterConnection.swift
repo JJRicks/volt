@@ -307,7 +307,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let linkUp = phase == .ready
         let now = scheduler.nowMs
         let frame = ChargeFrames.frame(telemetry, nowMs: now, linkUp: linkUp)
-        if observe || (chargeLinked && !linkUp) { estimator.observe(frame); onChargeFrame?(frame) }
+        // As updateChargerDetection: readings are observed only while the session is open; the drop itself once.
+        if (observe && linkUp) || (chargeLinked && !linkUp) { estimator.observe(frame); onChargeFrame?(frame) }
         chargeLinked = linkUp
         // As Android: the plug-in hold ("Estimating time left") never applies while simulating.
         let estimate = estimator.estimate(frame)
