@@ -92,6 +92,8 @@ public final class KeepOnChargingTest {
         riderChangeUnplugged();
         stopDeferral();
         cutWrites();
+        linkKeptForRestore();
+        visibilityRoutedOnce();
         linkLostThenUnplugged();
         linkLostRiderChangedInNavee();
         riderChangesInVolt();
@@ -329,6 +331,107 @@ public final class KeepOnChargingTest {
         check(!KeepOnCharging.defersStop(true, true, false, false), "Bluetooth's permission gone: at once");
         check(!KeepOnCharging.defersStop(true, true, true, true), "A backup or restore: at once");
         check(!KeepOnCharging.defersStop(false, true, true, false), "No hold: at once");
+    }
+
+    /**
+     * BleController as the service drives it: its work is allowed while Volt is in sight, something records or holds, or
+     * its background deadline is ahead (BleController.workAllowed); a visibility with none of those closes the link.
+     */
+    private static final class FakeBle {
+        boolean visible, recording, linkUp = true;
+        long deadline;
+        final java.util.List<String> calls = new java.util.ArrayList<>();
+        boolean allowed(long now) { return visible || recording || deadline > now; }
+        /** BleController.visibility: takes the state, and suspends (closes the link) when work isn't allowed now. */
+        void visibility(boolean v, boolean r, long d, long now, KeepOnCharging policy) {
+            visible = v; recording = r; deadline = d;
+            calls.add("visibility deadline=" + d);
+            if (!allowed(now) && linkUp) { linkUp = false; calls.add("suspend"); policy.dropped(); }
+        }
+    }
+
+    /** ScooterService.bleVisibility: the one way the service hands BleController a visibility. */
+    private static void handOver(FakeBle ble, Rig r, boolean recording, long deadline) {
+        boolean holds = KeepOnCharging.defersStop(r.holds(), ble.linkUp, true, false);
+        ble.visibility(false, recording, KeepOnCharging.bleDeadline(holds, holds ? r.policy.holdEnd(r.profile) : 0, deadline), r.mono, r.policy);
+    }
+
+    /**
+     * The link stays allowed under the restore after a complete charge, whatever stops around it (round 3 of the review):
+     * a charge recording completing on that same reading hands BleController its visibility before the service's own
+     * stop check (applyWorkPolicy), and that visibility must not close the link.
+     */
+    private static void linkKeptForRestore() {
+        // (a) The recording completes on the reading the restore goes out on: no hold of its own, no deadline, out of sight.
+        Rig r = new Rig();
+        r.raise();
+        FakeBle ble = new FakeBle();
+        ble.recording = true;
+        check(r.finish().action == KeepOnCharging.Action.RESTORE, "The restore goes out");
+        handOver(ble, r, false, 0);
+        check(ble.linkUp && ble.deadline >= r.policy.holdEnd(A) && r.policy.writing(), "The recording's end hands BLE the hold's end, not 0: " + ble.calls);
+        check(!stops(r, ble.linkUp), "The service's own stop then waits");
+        r.mono += 3 * SEC;
+        check(r.policy.restored(true, r.connection, r.mono, r.wall) == KeepOnCharging.Event.RESTORED, "The restore confirms on the open link");
+        check(stops(r, ble.linkUp), "Then the stop");
+        handOver(ble, r, false, 0);
+        check(!ble.linkUp, "And BLE closes as usual: " + ble.calls);
+        // Without the hold the same visibility closes the link at once, as before.
+        Rig plain = new Rig();
+        plain.value = KeepOnCharging.RAISED;
+        plain.finish();
+        FakeBle other = new FakeBle();
+        handOver(other, plain, false, 0);
+        check(!other.linkUp, "Nothing due: closed at once");
+        // (b) The deadline handed over: the hold's end while it holds, else unchanged.
+        check(KeepOnCharging.bleDeadline(true, 50_000L, 10_000L) == 50_000L, "A deadline already past, the hold on: the hold's end");
+        check(KeepOnCharging.bleDeadline(true, 50_000L, 90_000L) == 90_000L, "A later deadline stays");
+        check(KeepOnCharging.bleDeadline(false, 50_000L, 10_000L) == 10_000L && KeepOnCharging.bleDeadline(false, 50_000L, 0) == 0, "No hold: unchanged");
+        check(new Rig().policy.holdEnd(A) == 0, "No complete charge: no hold's end");
+        // (c) A device sleep longer than a second inside the hold: the deadline is the hold's end, so still allowed.
+        Rig sleep = new Rig();
+        sleep.raise();
+        sleep.finish();
+        long completed = sleep.mono;
+        FakeBle asleep = new FakeBle();
+        handOver(asleep, sleep, false, 0);
+        check(asleep.deadline == completed + KeepOnCharging.SLEEP_HOLD_MS, "The deadline is the hold's real end: " + asleep.deadline);
+        check(asleep.allowed(completed + 20 * SEC), "After 20 s asleep, with nothing renewed: still allowed");
+        check(!asleep.allowed(completed + KeepOnCharging.SLEEP_HOLD_MS), "At the hold's end: no longer");
+        // (d) The rider's Disconnect during the hold closes the link first: nothing extends, the stop is at once.
+        Rig rider = new Rig();
+        rider.raise();
+        rider.finish();
+        FakeBle disconnect = new FakeBle();
+        disconnect.linkUp = false;
+        rider.policy.dropped();
+        handOver(disconnect, rider, false, 0);
+        check(disconnect.deadline == 0 && stops(rider, false), "Disconnect: no deadline handed, the stop at once");
+    }
+
+    /**
+     * ScooterService hands BleController a visibility through bleVisibility, and the work policy goes through it before its
+     * stop check. The one other call is the service's start (FindNearbyTest pins its text), where keep-on's memory is new
+     * and nothing can hold yet.
+     */
+    private static void visibilityRoutedOnce() {
+        String service;
+        try { service = new String(Files.readAllBytes(new File("src/com/jjricks/volt/ScooterService.java").toPath()), java.nio.charset.StandardCharsets.UTF_8); }
+        catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+        String start = "ble.homeShown(homeShown);ble.visibility(";
+        int startAt = service.indexOf(start);
+        check(startAt >= 0 && service.indexOf(start, startAt + 1) < 0, "The service's start hands its first visibility once");
+        int helper = service.indexOf("private void bleVisibility(boolean recording,long deadline){");
+        int other = -1, count = 0;
+        for (int at = service.indexOf("ble.visibility("); at >= 0; at = service.indexOf("ble.visibility(", at + 1)) {
+            count++;
+            if (at != startAt + start.length() - "ble.visibility(".length()) other = at;
+        }
+        check(count == 2, "ScooterService calls ble.visibility( twice: its start and bleVisibility (" + count + ")");
+        check(helper >= 0 && other > helper && other - helper < 200, "and every other visibility is bleVisibility's, with the hold's deadline");
+        check(service.contains("KeepOnCharging.bleDeadline(holds,holds?keepOnHoldEnd():0,deadline)"), "bleVisibility hands over KeepOnCharging.bleDeadline");
+        check(service.contains("bleVisibility(isRecording()||isChargeRecording()||holding(),backgroundDeadlineMs);\n        if(!workAllowed()){stopIdleWork();return;}"),
+                "applyWorkPolicy hands its visibility through bleVisibility before its stop check");
     }
 
     /** Whether a stop of Volt's own goes now (the service's rule), with the link up or closed. */

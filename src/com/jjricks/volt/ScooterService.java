@@ -1626,15 +1626,37 @@ public final class ScooterService extends Service {
         return (int)Math.round(limit);
     }
     /**
-     * A stop Volt makes on its own waits for keep-on's restore after a complete charge (KeepOnCharging.defersStop): the
-     * background deadline moves a second at a time, so the link may still write, and backgroundStop tries again; at most
-     * KeepOnCharging.SLEEP_HOLD_MS after the charge completed. The rider's Disconnect (the link closes first), Bluetooth's
-     * permission gone and a backup or restore stop at once.
+     * Keep-on holds the link now: the restore after a complete charge is due or in flight on a link that's up, with
+     * Bluetooth allowed and no backup or restore running (KeepOnCharging.defersStop). The rider's Disconnect (the link
+     * closes first), Bluetooth or its permission gone, a backup or restore, a scooter switched or forgotten make it false.
+     */
+    private boolean keepOnHolds(){
+        return ble!=null&&KeepOnCharging.defersStop(keepOnHoldsSleep(),ble.connected(),ble.permissions(),dataMaintenance||DataMaintenance.active());
+    }
+    /** The hold's end on the elapsed-realtime clock (KeepOnCharging.holdEnd), 0 for none. */
+    private long keepOnHoldEnd(){String scope=keepOnScope();return scope.isEmpty()?0:keepOn().holdEnd(scope);}
+    /**
+     * Every visibility the service hands BleController goes through here: while keep-on holds the link its deadline
+     * reaches at least the hold's end (KeepOnCharging.bleDeadline), so BleController.workAllowed() is never false under
+     * the restore, whatever order a stop's steps run in and however long the device sleeps.
+     */
+    private void bleVisibility(boolean recording,long deadline){
+        boolean holds=keepOnHolds();
+        ble.visibility(visible,recording,KeepOnCharging.bleDeadline(holds,holds?keepOnHoldEnd():0,deadline));
+    }
+    /** The hold's end a stop of Volt's own waits for (keepOnDefersStop); backgroundStop ends the wait early once settled. */
+    private long keepOnDeferredUntil;
+    /**
+     * A stop Volt makes on its own waits for keep-on's restore after a complete charge (keepOnHolds): the background
+     * deadline reaches the hold's end (at most KeepOnCharging.SLEEP_HOLD_MS after the charge completed), and
+     * backgroundStop stops as soon as the restore is settled. The rider's and the system's stops make the hold false
+     * first, so they stop at once.
      */
     private boolean keepOnDefersStop(){
-        if(ble==null||!KeepOnCharging.defersStop(keepOnHoldsSleep(),ble.connected(),ble.permissions(),dataMaintenance||DataMaintenance.active()))return false;
-        backgroundDeadlineMs=SystemClock.elapsedRealtime()+1000;
-        ble.visibility(visible,isRecording()||isChargeRecording()||holding(),backgroundDeadlineMs);
+        if(!keepOnHolds())return false;
+        keepOnDeferredUntil=keepOnHoldEnd();
+        backgroundDeadlineMs=Math.max(backgroundDeadlineMs,keepOnDeferredUntil);
+        bleVisibility(isRecording()||isChargeRecording()||holding(),backgroundDeadlineMs);
         handler.removeCallbacks(backgroundStop);handler.postDelayed(backgroundStop,1000);
         return true;
     }
@@ -2815,6 +2837,14 @@ public final class ScooterService extends Service {
                         return;
                     }
                     if (backgroundDeadlineMs == 0) return;
+                    // Keep-on's wait (keepOnDefersStop) ends at the hold's end, or as soon as the restore is settled.
+                    if (keepOnDeferredUntil != 0 && backgroundDeadlineMs == keepOnDeferredUntil && SystemClock.elapsedRealtime() < keepOnDeferredUntil) {
+                        if (keepOnHolds()) {
+                            handler.postDelayed(this, 1000);
+                            return;
+                        }
+                        backgroundDeadlineMs = SystemClock.elapsedRealtime();
+                    }
                     long remaining = backgroundDeadlineMs - SystemClock.elapsedRealtime();
                     if (remaining > 0) {
                         handler.postDelayed(this, remaining);
@@ -2840,7 +2870,7 @@ public final class ScooterService extends Service {
                 backgroundDeadlineMs = SystemClock.elapsedRealtime() + 10000; handler.removeCallbacks(backgroundStop); handler.postDelayed(backgroundStop, 10000);
             }
             ble.watchBattery(0);
-            ble.visibility(visible, false, 0);
+            bleVisibility(false, 0);
             handler.removeCallbacks(tick);
             workActive = visible;
             if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
@@ -2853,7 +2883,7 @@ public final class ScooterService extends Service {
         if (reasons().keepsServiceUp(visible, backgroundConnection())) cancelBackgroundDeadline();
         // A charge alert's or live charging's hold keeps the link and battery reads without the recording flag BLE gives rides and charge recordings.
         ble.watchBattery(batteryWatchUntil());
-        ble.visibility(visible,isRecording()||isChargeRecording()||holding(),backgroundDeadlineMs);
+        bleVisibility(isRecording()||isChargeRecording()||holding(),backgroundDeadlineMs);
         if(!workAllowed()){stopIdleWork();return;}
         workActive=true;startForegroundNotice(false);updateRecordingWakeLock();if(isRecording()&&phoneRecorder==null)startPhoneRecording();handler.removeCallbacks(tick);handler.post(tick);
         if (isRecording() && !ble.connected()) ble.connectLast();
@@ -2867,7 +2897,7 @@ public final class ScooterService extends Service {
     private void stopIdleWork(){
         // Every stop Volt makes on its own goes through here, so keep-on's restore after a complete charge goes first.
         if(keepOnDefersStop())return;
-        workActive=false;cancelBackgroundDeadline();handler.removeCallbacks(tick);ble.watchBattery(0);ble.visibility(visible,isRecording()||isChargeRecording()||holding(),0);ble.suspend();
+        workActive=false;cancelBackgroundDeadline();handler.removeCallbacks(tick);ble.watchBattery(0);bleVisibility(isRecording()||isChargeRecording()||holding(),0);ble.suspend();
         if(wakeLock!=null&&wakeLock.isHeld()&&!isRecording()&&!isChargeRecording()&&!phoneSaving())wakeLock.release();
         notices.cancel(71);stopForeground(STOP_FOREGROUND_REMOVE);foregroundStarted=false;stopSelf();
     }

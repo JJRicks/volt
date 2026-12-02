@@ -277,6 +277,22 @@ final class KeepOnCharging {
     }
 
     /**
+     * The background deadline the service hands BleController (its visibility): while the hold is on (holds, as
+     * {@link #defersStop} decides it), at least the hold's end ({@link #holdEnd}, the elapsed-realtime clock, so a device
+     * sleep can't end it early), so BleController never finds its work disallowed and closes the link under the
+     * restore; otherwise the deadline as it is.
+     */
+    static long bleDeadline(boolean holds, long holdEnd, long deadline) {
+        return holds ? Math.max(deadline, holdEnd) : deadline;
+    }
+
+    /** When this scooter's sleep hold ends (mono): {@link #SLEEP_HOLD_MS} after its charge read complete; 0 for none. */
+    long holdEnd(String profile) {
+        Long at = profile == null ? null : finishedAt.get(profile);
+        return at == null ? 0 : at + SLEEP_HOLD_MS;
+    }
+
+    /**
      * Whether the service should put off going to sleep now: this scooter's charge read complete less than
      * {@link #SLEEP_HOLD_MS} ago, and its restore is in flight or still due on this connection (not yet confirmed, failed,
      * or found changed by the rider). Never for the wait below the target: an unplug restores at the next connection.
