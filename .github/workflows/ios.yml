@@ -79,6 +79,7 @@ on:
       - 'l10n/lang/**'
       - 'tools/l10n/gen_catalog.py'
       - 'tools/l10n/gen_ios_catalog.py'
+      - 'tools/l10n/ios_english_check.py'
       - 'tests/ParityExportText.java'
       # The app bundles the Android app's Saira font files.
       - 'res/font/**'
@@ -109,6 +110,8 @@ jobs:
         run: swift --version
       - name: The text catalog matches Android's strings (tools/l10n/gen_ios_catalog.py)
         run: python3 -I ../tools/l10n/gen_ios_catalog.py --check
+      - name: No new English outside the text catalog (tools/l10n/ios_english_check.py)
+        run: python3 -I ../tools/l10n/ios_english_check.py
       - name: Build (VoltKit, VoltBLE, volt-probe)
         run: swift build
       - name: Test (unit tests and the parity cases in ios/Parity)

@@ -87,7 +87,7 @@ def flagged(path):
         code = strip_comment(raw)
         for m in LITERAL.finditer(code):
             text = m.group(1)
-            if NOT_SHOWN.search(code[:m.start()]):
+            if NOT_SHOWN.search(code[:m.start()]) or re.match(r"\s*:\s*TextCatalog\.", code[m.end():]):
                 continue
             plain = re.sub(r"\\\([^)]*\)", " ", text)
             if not WORD.search(plain) or IDENTIFIER.match(plain):
@@ -116,9 +116,9 @@ def read_baseline():
         return counts
     with open(path, encoding="utf-8") as f:
         for line in f:
-            if line.startswith("#") or not line.strip():
-                continue
             cells = line.rstrip("\n").split("\t")
+            if line.startswith("#") or not line.strip() or cells[0] == "file":
+                continue
             counts[cells[0]] = int(cells[1])
     return counts
 
@@ -133,7 +133,7 @@ def write_baseline(result, old):
         with open(path, encoding="utf-8") as f:
             for line in f:
                 cells = line.rstrip("\n").split("\t")
-                if len(cells) >= 3 and not line.startswith("#"):
+                if len(cells) >= 3 and not line.startswith("#") and cells[0] != "file":
                     reasons[cells[0]] = cells[2]
     for name in sorted(result):
         if result[name]:
