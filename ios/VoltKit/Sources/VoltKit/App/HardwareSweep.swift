@@ -3,12 +3,20 @@
 // Session.lock only: it never builds a frame and never bypasses CapabilityResolver or MutationGate), changes each to one
 // other allowed value, waits for the scooter's readback, puts it back, waits for that readback, and reports.
 //
-// Safety, in order: only controls on `include` are ever written (each with why it is safe to flip for a few seconds on
-// a parked scooter); speed, limits, lock duration, scheduled charging, the clock, anything Experimental or sensitive
-// are never written; lock runs only when asked for and only while parked, not charging and with a fresh lock state;
-// every change is restored, a restore that isn't confirmed is retried twice and then stops the whole sweep; a link
-// drop, motion, a refusal that applies to every control or anything unexpected stops it too (after trying to restore
-// the step in hand); a refused change is never retried. List mode only reads. Release builds don't contain this code.
+// Safety, in order:
+// - only controls on `include` are ever written (each with why it is safe to flip for a few seconds on a parked
+//   scooter); speed, limits, lock duration, scheduled charging, the clock, anything Experimental or sensitive never are;
+// - a fresh parked (stationary) motion report is required before every step, on the session the sweep started on;
+// - before each change, the control and its original value go to a trail on disk, cleared only once the restore is
+//   confirmed; the next launch shows an unfinished step first and a run refuses until it is acknowledged;
+// - lock runs only when asked for, and only with fresh reports that the scooter is parked, not charging, and of its
+//   lock state; after a link drop the lock is never re-sent on the new connection: the sweep stops and reports it;
+// - every other change is restored: the gate decides when (a restore waits, bounded, for the scooter to be parked
+//   again; an unlock is a recovery and needs no parked report), attempts are spaced, two retries, then the whole sweep
+//   stops with that control reported first;
+// - a link drop, motion, a refusal that applies to every control or anything unexpected stops the sweep (after the
+//   step in hand is restored); a refused change is never retried;
+// - the before/after comparison never claims a check it didn't make. List mode only reads.
 
 #if DEBUG
 import Foundation
@@ -22,26 +30,26 @@ public enum HardwareSweep {
     /// ..., hill start assist, parking assist, hill descent control, and the line light and star light with each one's
     /// pattern, color and boost color" (lines 2012-2017). The same 23-control settings step passed again on that scooter
     /// at lines 1688-1697 (1.13.1, November 13) and 629-643 (2.0.5, November 24). A control is written only when the
-    /// resolver also offers it for this model now.
+    /// resolver also offers it for this model now. Names and behaviour as ControlsText and FEATURES.txt give them.
     public static let include: [(key: String, why: String)] = [
-        ("cruise_control", "Ride aid only while riding; parked it does nothing. Gated on a parked motion report."),
-        ("energy_recovery", "Regen strength while braking; parked it does nothing. Never raises speed. Neighbour level only."),
-        ("traction_control", "Acts only on a spinning wheel; parked it does nothing. Gated on a parked motion report."),
-        ("hill_start_assist", "Holds the scooter on a slope at a start; parked it does nothing."),
-        ("parking_assist", "A parked-hold aid; flipping it for seconds on a level, parked scooter changes nothing visible."),
-        ("hill_descent_control", "Limits speed downhill while riding; parked it does nothing. Restored within seconds."),
-        ("headlight", "The tail light (legacy key): a light on or off for a few seconds."),
-        ("auto_sensor", "Automatic light sensor: lights only."),
-        ("turn_sound", "The indicator's tick sound: sound only."),
-        ("range_algorithm", "Which range estimate the scooter's display shows: display only."),
-        ("line_light", "Ambient line light on or off: lights only."),
-        ("line_pattern", "Ambient line light pattern: lights only."),
-        ("line_color", "Ambient line light colour: lights only."),
-        ("line_boost_color", "Ambient line light boost colour: lights only."),
-        ("star_light", "Star light on or off: lights only."),
-        ("star_pattern", "Star light pattern: lights only."),
-        ("star_color", "Star light colour: lights only."),
-        ("star_boost_color", "Star light boost colour: lights only."),
+        ("cruise_control", "Cruise control: a riding aid that acts only at speed; parked it does nothing. Parked-only in the gate."),
+        ("energy_recovery", "Energy recovery: regen strength when braking or coasting; parked it does nothing and it never raises speed. One level only."),
+        ("traction_control", "Traction control: acts only on a slipping wheel while riding; parked it does nothing. Parked-only in the gate."),
+        ("hill_start_assist", "Walk Assist: follows your push in Walk mode (brake stops it); with nobody pushing a parked scooter it does nothing."),
+        ("parking_assist", "Power Assist: Boost with full throttle uphill in Sport mode; parked, with no throttle, it does nothing."),
+        ("hill_descent_control", "Hill descent control: limits speed while descending without braking; parked it does nothing."),
+        ("headlight", "Tail light (legacy key, opcode 0x54): the tail light setting; Volt's readback confirms the setting, not the lamp."),
+        ("auto_sensor", "Automatic lights: ambient sensing for the headlight and tail light; lights only."),
+        ("turn_sound", "Turn signal sound: the indicator's sound; sound only."),
+        ("range_algorithm", "Range estimate: which estimate the scooter shows; changes the estimate only."),
+        ("line_light", "Line lights on or off: lights only."),
+        ("line_pattern", "Line lights pattern: lights only."),
+        ("line_color", "Line lights color: lights only."),
+        ("line_boost_color", "Line lights Boost color: lights only."),
+        ("star_light", "Star lights on or off: lights only."),
+        ("star_pattern", "Star lights pattern: lights only."),
+        ("star_color", "Star lights color: lights only."),
+        ("star_boost_color", "Star lights Boost color: lights only."),
     ]
     public static var includeKeys: [String] { include.map(\.key) }
 
@@ -68,9 +76,14 @@ public enum HardwareSweep {
         "lock": "Lock and unlock run only with -VoltSweepLock.",
     ]
 
-    /// How long the sweep waits for a fresh status, a parked motion report or a reconnect before it gives up.
+    /// How long the sweep waits for a fresh status or a reconnect before it gives up.
     public static let waitForReadyMs: Int64 = 30_000
+    /// How long it waits for a fresh parked report, or for the gate to offer a control, before a step.
     public static let waitForAvailableMs: Int64 = 12_000
+    /// How long one restore attempt waits for the gate to admit it (for the scooter to be parked again).
+    public static let restoreWaitMs: Int64 = 30_000
+    /// The pause between restore attempts.
+    public static let restoreGapMs: Int64 = 2_000
     /// Longer than Session.changeTimeoutMs, so the session's own timeout always ends a change first.
     public static let changeWaitMs: Int64 = 12_000
     public static let pollMs: Int64 = 100
@@ -78,6 +91,10 @@ public enum HardwareSweep {
     public static let restoreAttempts = 3
     /// A pause between steps, so the next read is after the last change.
     public static let settleMs: Int64 = 600
+    /// How fresh the charging reports must be for the lock step (ReadingFreshness for charging_state).
+    public static let chargingFreshMs: Int64 = 15_000
+    /// The charging start time's reading, compared before and after (the sweep never writes it).
+    public static let chargeStartReading = "scheduled_charge_time_raw"
 
     /// Gate refusals that apply to every control: the sweep stops on these rather than skipping one control.
     static let globalReasons: Set<CapabilityResolver.Reason> = [
@@ -85,22 +102,29 @@ public enum HardwareSweep {
         .modelNotIdentified, .fullPidNeeded, .modelNotMapped, .productUnsupported, .transportUnsupported, .discoveryActive,
         .testActive, .recording, .busy,
     ]
-    /// Refusals that can clear by themselves within seconds: wait, then stop if they don't.
-    static let transientReasons: Set<CapabilityResolver.Reason> = [.statusStale, .noMotionReport, .busy]
+    /// Refusals that can clear by themselves: before a step the sweep waits, then stops; a restore waits longer.
+    static let transientReasons: Set<CapabilityResolver.Reason> = [.statusStale, .noMotionReport, .busy, .moving, .warningActive]
 
     public enum Mode: String, Codable, Sendable { case list, run }
 
-    /// What the launch arguments ask for: `-VoltHardwareSweep list|run`, plus `-VoltSweepLock` for the lock step.
+    /// What the launch arguments ask for: `-VoltHardwareSweep list|run`, `-VoltSweepLock` for the lock step, and
+    /// `-VoltSweepAcknowledgeUnfinished` to run after an earlier sweep left an unfinished step.
     public struct Options: Equatable, Sendable {
         public var mode: Mode
         public var lock: Bool
-        public init(mode: Mode, lock: Bool = false) { self.mode = mode; self.lock = lock }
+        public var acknowledgeUnfinished: Bool
+        public init(mode: Mode, lock: Bool = false, acknowledgeUnfinished: Bool = false) {
+            self.mode = mode; self.lock = lock; self.acknowledgeUnfinished = acknowledgeUnfinished
+        }
+
+        public static let acknowledgeArgument = "-VoltSweepAcknowledgeUnfinished"
 
         /// nil when the arguments don't ask for a sweep (or name an unknown mode).
         public static func parse(_ arguments: [String]) -> Options? {
             guard let at = arguments.firstIndex(of: "-VoltHardwareSweep"), at + 1 < arguments.count,
                   let mode = Mode(rawValue: arguments[at + 1]) else { return nil }
-            return Options(mode: mode, lock: arguments.contains("-VoltSweepLock"))
+            return Options(mode: mode, lock: arguments.contains("-VoltSweepLock"),
+                           acknowledgeUnfinished: arguments.contains(acknowledgeArgument))
         }
     }
 
@@ -122,6 +146,20 @@ public enum HardwareSweep {
     public struct Plan: Codable, Equatable, Sendable {
         public var steps: [PlannedStep]
         public var skipped: [Skipped]
+    }
+
+    /// The trail of a step in hand: written before its change is sent, cleared once its restore is confirmed.
+    public struct TrailEntry: Codable, Equatable, Sendable {
+        public let control: String
+        public let original: Int
+        public let originalLabel: String
+        public let target: Int
+        public let targetLabel: String
+        public let startedUTC: String
+        public init(control: String, original: Int, originalLabel: String, target: Int, targetLabel: String, startedUTC: String) {
+            self.control = control; self.original = original; self.originalLabel = originalLabel; self.target = target
+            self.targetLabel = targetLabel; self.startedUTC = startedUTC
+        }
     }
 
     public struct StepRecord: Codable, Equatable, Sendable {
@@ -158,10 +196,17 @@ public enum HardwareSweep {
         public var verdict = ""
         /// The first thing to read: a control left changed, or why the sweep stopped. Empty when nothing went wrong.
         public var trouble = ""
+        /// An unfinished step an earlier sweep left on disk, what it reads now (if known), and whether this run was
+        /// told to go ahead anyway.
+        public var unfinished: TrailEntry?
+        public var unfinishedNow: Int?
+        public var unfinishedAcknowledged = false
         public var plan = Plan(steps: [], skipped: [])
         public var steps: [StepRecord] = []
         public var settingsBefore: [String: Int] = [:]
         public var settingsAfter: [String: Int] = [:]
+        /// No after-snapshot could be taken: nothing was compared.
+        public var afterMissing = false
         public var readingsBefore: [String: String] = [:]
         public var readingsAfter: [String: String] = [:]
         public var differences: [Difference] = []
@@ -176,12 +221,13 @@ public enum HardwareSweep {
         return !(k.contains("serial") || k.contains("mac") || k.contains("address") || k.contains("pin") || k.contains("key"))
     }
 
-    /// Every setting the resolver can read now: control → value.
+    /// Every setting the resolver can read now (control → value), and the charging start time's reading.
     public static func settings(_ s: Session) -> [String: Int] {
         var out: [String: Int] = [:]
         for d in s.decisions() where d.feature != "pin" {
             if let v = d.feature == "lock" ? s.lastReported("lock", d) : d.current { out[d.feature] = v }
         }
+        if let start = s.telemetry.number(chargeStartReading) { out[chargeStartReading] = Int(start) }
         return out
     }
 
@@ -189,6 +235,12 @@ public enum HardwareSweep {
         var out: [String: String] = [:]
         for m in s.telemetry.metrics where reportable(m.key) { if let v = m.value { out[m.key] = v } }
         return out
+    }
+
+    /// A control's value by its newest report (the lock by the newer of its status read and push).
+    static func current(_ s: Session, _ key: String) -> Int? {
+        guard let d = s.decisions().first(where: { $0.feature == key }) else { return nil }
+        return key == "lock" ? s.lastReported("lock", d) : d.current
     }
 
     /// One other allowed value: a toggle's opposite, a choice's next value in the catalogue's order (its previous one at
@@ -201,22 +253,34 @@ public enum HardwareSweep {
         return candidate
     }
 
-    /// Whether the scooter is charging by its fresh readings (ScooterPowerState.charging).
-    public static func charging(_ s: Session, nowMs: Int64) -> Bool {
-        func age(_ key: String) -> Int64 { s.telemetry.metric(key).map { $0.updatedMs < 0 ? -1 : nowMs - $0.updatedMs } ?? -1 }
-        return ScooterPowerState.charging(s.telemetry.number("charging_state"), age("charging_state"), s.telemetry.number("current_a"),
-                                          age("current_a"))
+    private static func age(_ s: Session, _ key: String, _ nowMs: Int64) -> Int64 {
+        s.telemetry.metric(key).map { $0.updatedMs < 0 ? -1 : nowMs - $0.updatedMs } ?? -1
     }
 
-    /// Why the lock step can't run now, or nil when it can (rule 4: asked for, parked, not charging, fresh lock state).
+    private static func fresh(_ s: Session, _ key: String, _ nowMs: Int64) -> Bool {
+        let a = age(s, key, nowMs)
+        return a >= 0 && a <= chargingFreshMs && s.telemetry.number(key) != nil
+    }
+
+    /// Whether fresh reports show the scooter charging (ScooterPowerState.charging).
+    public static func charging(_ s: Session, nowMs: Int64) -> Bool {
+        ScooterPowerState.charging(s.telemetry.number("charging_state"), age(s, "charging_state", nowMs), s.telemetry.number("current_a"),
+                                   age(s, "current_a", nowMs))
+    }
+
+    /// Why the lock step can't run now, or nil when it can. It fails closed: it needs the launch argument and fresh
+    /// reports that the scooter isn't charging (a fresh charging state of 0, and no fresh charging current), that it is
+    /// parked (a fresh motion report with no motion), and of its lock state.
     public static func lockRefusal(_ s: Session, options: Options, nowMs: Int64) -> String? {
         guard options.lock else { return "Lock runs only with -VoltSweepLock." }
         guard s.state == .ready else { return "Not connected." }
         if charging(s, nowMs: nowMs) { return "The scooter is charging." }
+        guard fresh(s, "charging_state", nowMs), s.telemetry.number("charging_state") == 0 else {
+            return "No fresh report that the scooter isn't charging."
+        }
         if s.moving { return "The scooter is moving." }
         guard s.stationary else { return "No fresh parked motion report." }
-        guard s.status.fresh(nowMs, CapabilityResolver.statusMaxAgeMs), let d = s.decisions().first(where: { $0.feature == "lock" }),
-              s.lastReported("lock", d) != nil else { return "No fresh lock state." }
+        guard s.status.fresh(nowMs, CapabilityResolver.statusMaxAgeMs), current(s, "lock") != nil else { return "No fresh lock state." }
         return nil
     }
 
@@ -234,12 +298,12 @@ public enum HardwareSweep {
             steps.append(PlannedStep(control: key, label: label(key), from: from, to: to, fromLabel: d.label(from), toLabel: d.label(to),
                                      why: reason))
         }
-        if let lock = byKey["lock"] {
+        if byKey["lock"] != nil {
             if let refusal = lockRefusal(s, options: options, nowMs: nowMs) {
                 skipped.append(Skipped(control: "lock", reason: refusal))
-            } else if let from = s.lastReported("lock", lock) {
+            } else if let from = current(s, "lock") {
                 steps.append(PlannedStep(control: "lock", label: label("lock"), from: from, to: from == 1 ? 0 : 1,
-                                         fromLabel: from == 1 ? "Locked" : "Unlocked", toLabel: from == 1 ? "Unlocked" : "Locked",
+                                         fromLabel: lockLabel(from), toLabel: lockLabel(from == 1 ? 0 : 1),
                                          why: "Opt-in (-VoltSweepLock): parked, not charging, fresh lock state."))
             }
         }
@@ -248,6 +312,8 @@ public enum HardwareSweep {
         }
         return Plan(steps: steps, skipped: skipped)
     }
+
+    static func lockLabel(_ v: Int) -> String { v == 1 ? "Locked" : "Unlocked" }
 
     /// Why this include-list control can't be swept, or nil: defensive checks first (never Experimental or sensitive),
     /// then the gate's own reason.
@@ -266,6 +332,13 @@ public enum HardwareSweep {
     public static func text(_ r: Report) -> String {
         var lines: [String] = []
         if !r.trouble.isEmpty { lines += ["!! " + r.trouble, ""] }
+        if let u = r.unfinished {
+            lines.append("Unfinished step from an earlier sweep (started \(u.startedUTC) UTC): \(u.control) was \(u.originalLabel) "
+                         + "(\(u.original)) and was being set to \(u.targetLabel) (\(u.target)); it now reads "
+                         + (r.unfinishedNow.map(String.init) ?? "unknown") + "."
+                         + (r.unfinishedAcknowledged ? " Acknowledged with \(Options.acknowledgeArgument)." : ""))
+            lines.append("")
+        }
         lines.append("Volt for iPhone hardware sweep (\(r.mode.rawValue))")
         lines.append("Verdict: \(r.verdict)")
         lines.append("App build: \(r.appBuild)   Model: \(r.model)   Serial ends: \(r.serialLast4)")
@@ -286,7 +359,13 @@ public enum HardwareSweep {
         for s in r.plan.skipped { lines.append("  \(s.control): \(s.reason)") }
         lines.append("")
         if r.mode == .run {
-            if r.differences.isEmpty { lines.append("Before and after: every setting equals its original.") }
+            if r.afterMissing {
+                lines.append("Before and after: the after-snapshot is MISSING, so nothing was compared. Check the swept controls by hand.")
+            } else if r.settingsBefore.isEmpty {
+                lines.append("Before and after: no snapshot was taken (nothing was changed).")
+            } else if r.differences.isEmpty {
+                lines.append("Before and after: every setting equals its original.")
+            }
             for d in r.differences {
                 lines.append("  " + (d.swept ? "SWEPT, NOT RESTORED: " : "Changed (not swept): ")
                              + "\(d.control) before \(d.before.map(String.init) ?? "unknown"), after \(d.after.map(String.init) ?? "unknown")")
@@ -294,6 +373,42 @@ public enum HardwareSweep {
         }
         return lines.joined(separator: "\n") + "\n"
     }
+}
+
+/// Where the step in hand is kept until its restore is confirmed, so a killed app leaves a trail.
+public protocol HardwareSweepTrail: AnyObject {
+    func load() -> HardwareSweep.TrailEntry?
+    func save(_ entry: HardwareSweep.TrailEntry) throws
+    func clear() throws
+}
+
+/// The trail as one small JSON file (the app's Documents/hardware-sweep-unfinished.json).
+public final class FileHardwareSweepTrail: HardwareSweepTrail {
+    public let url: URL
+    public init(url: URL) { self.url = url }
+    public func load() -> HardwareSweep.TrailEntry? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        // A file that can't be read is still an unfinished step: show it as unknown rather than ignore it.
+        return (try? JSONDecoder().decode(HardwareSweep.TrailEntry.self, from: data))
+            ?? HardwareSweep.TrailEntry(control: "unknown (unreadable trail file)", original: -1, originalLabel: "unknown", target: -1,
+                                        targetLabel: "unknown", startedUTC: "unknown")
+    }
+    public func save(_ entry: HardwareSweep.TrailEntry) throws { try JSONEncoder().encode(entry).write(to: url, options: .atomic) }
+    public func clear() throws {
+        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+    }
+}
+
+/// The trail in memory (tests).
+public final class MemoryHardwareSweepTrail: HardwareSweepTrail {
+    public var entry: HardwareSweep.TrailEntry?
+    /// Every save and clear, in order ("save cruise_control", "clear").
+    public private(set) var events: [String] = []
+    public var onSave: ((HardwareSweep.TrailEntry) -> Void)?
+    public init(entry: HardwareSweep.TrailEntry? = nil) { self.entry = entry }
+    public func load() -> HardwareSweep.TrailEntry? { entry }
+    public func save(_ entry: HardwareSweep.TrailEntry) throws { onSave?(entry); events.append("save \(entry.control)"); self.entry = entry }
+    public func clear() throws { events.append("clear"); entry = nil }
 }
 
 /// What the sweep runs against: the connection's current session (a new one after a reconnect) and its clock.
@@ -314,14 +429,20 @@ public final class HardwareSweepRunner {
 
     private let host: HardwareSweepHost
     private let options: HardwareSweep.Options
+    private let trail: HardwareSweepTrail
     private var queue: [HardwareSweep.PlannedStep] = []
     private var sweptKeys: Set<String> = []
     private let utc: () -> String
+    /// The session the sweep started on: a different one between steps stops it.
+    private weak var startSession: Session?
+    /// Motion seen while the step in hand ran (its change or its restore): the sweep stops after that step.
+    private var motionThisStep = false
 
-    public init(host: HardwareSweepHost, options: HardwareSweep.Options, appBuild: String,
+    public init(host: HardwareSweepHost, options: HardwareSweep.Options, trail: HardwareSweepTrail, appBuild: String,
                 utc: @escaping () -> String = HardwareSweepRunner.utcNow) {
         self.host = host
         self.options = options
+        self.trail = trail
         self.utc = utc
         report.appBuild = appBuild
         report.mode = options.mode
@@ -336,11 +457,34 @@ public final class HardwareSweepRunner {
 
     public func start() {
         report.startedUTC = utc()
+        let unfinished = trail.load()
+        if let unfinished {
+            report.unfinished = unfinished
+            report.unfinishedAcknowledged = options.mode == .run && options.acknowledgeUnfinished
+            progress("Unfinished step from an earlier sweep: \(unfinished.control) was \(unfinished.originalLabel)")
+        }
         progress("Waiting for the scooter's readings")
         waitReady(HardwareSweep.waitForReadyMs) { [weak self] s in
             guard let self else { return }
+            if let unfinished, let s { self.report.unfinishedNow = HardwareSweep.current(s, unfinished.control) }
+            if let unfinished {
+                let now = self.report.unfinishedNow.map(String.init) ?? "unknown"
+                let words = "An earlier sweep left \(unfinished.control) unfinished: it was \(unfinished.originalLabel) "
+                    + "(\(unfinished.original)) and was being set to \(unfinished.targetLabel) (\(unfinished.target)); it now reads \(now)."
+                if self.options.mode == .run && !self.options.acknowledgeUnfinished {
+                    self.report.trouble = words + " Check it, then run again with \(HardwareSweep.Options.acknowledgeArgument). Nothing was changed."
+                    return self.stop(nil)
+                }
+                self.report.trouble = words
+                if self.options.mode == .run {
+                    do { try self.trail.clear() } catch {
+                        self.report.trouble += " The trail couldn't be cleared."
+                        return self.stop("Couldn't clear the earlier sweep's trail; nothing was changed.")
+                    }
+                }
+            }
             guard let s else { return self.stop("The scooter wasn't connected with fresh readings in time; nothing was changed.") }
-            // A parked motion report, if the scooter sends them, before the plan (parked controls need one).
+            // A parked motion report before the plan: every step needs one.
             self.waitFor(HardwareSweep.waitForAvailableMs, { s.stationary || s.moving }) { _ in
                 guard let s = self.ready() else { return self.stop("The connection ended before the plan; nothing was changed.") }
                 self.begin(s)
@@ -349,6 +493,7 @@ public final class HardwareSweepRunner {
     }
 
     private func begin(_ s: Session) {
+        startSession = s
         report.model = ModelNames.modelName(s.identity)
         report.serialLast4 = String((s.serial ?? "").suffix(4))
         report.settingsBefore = HardwareSweep.settings(s)
@@ -358,6 +503,7 @@ public final class HardwareSweepRunner {
         for k in report.plan.skipped { progress("Skip: \(k.control): \(k.reason)") }
         if options.mode == .list { return finish() }
         if s.moving { return stop("The scooter is moving; nothing was changed.") }
+        if !s.stationary { return stop("No fresh parked motion report from the scooter; nothing was changed.") }
         queue = report.plan.steps
         next()
     }
@@ -373,131 +519,191 @@ public final class HardwareSweepRunner {
 
     private func step(_ planned: HardwareSweep.PlannedStep) {
         let key = planned.control
+        motionThisStep = false
         progress("\(key): checking")
-        waitAvailable(key) { [weak self] s, refusal in
+        guard let start = startSession, host.sweepSession === start, start.state == .ready else {
+            return stop("The connection changed before \(key); the sweep doesn't continue on a new one.")
+        }
+        // A fresh parked report on the sweep's own session, before every step.
+        waitFor(HardwareSweep.waitForAvailableMs, { [weak self] in
+            guard let self, self.host.sweepSession === start, start.state == .ready else { return true }
+            return start.moving || start.stationary
+        }) { [weak self] _ in
             guard let self else { return }
-            if let refusal {
-                switch refusal {
-                case .stop(let why): return self.stop("Stopped before \(key): \(why)")
-                case .skip(let why):
-                    self.report.plan.skipped.append(HardwareSweep.Skipped(control: key, reason: why))
-                    self.progress("\(key): skipped: \(why)")
-                    return self.next()
-                }
+            guard self.host.sweepSession === start, start.state == .ready else {
+                return self.stop("The connection changed before \(key); the sweep doesn't continue on a new one.")
             }
-            guard let s, let d = s.decisions().first(where: { $0.feature == key }),
-                  let original = key == "lock" ? s.lastReported("lock", d) : d.current else {
-                self.report.plan.skipped.append(HardwareSweep.Skipped(control: key, reason: "No fresh reading."))
+            if start.moving { return self.stop("The scooter is moving (before \(key)).") }
+            guard start.stationary else { return self.stop("No fresh parked motion report before \(key).") }
+            self.waitAvailable(key, on: start) { refusal in self.change(planned, on: start, refusal) }
+        }
+    }
+
+    private func change(_ planned: HardwareSweep.PlannedStep, on s: Session, _ refusal: Refusal?) {
+        let key = planned.control
+        switch refusal {
+        case .stop(let why)?: return stop("Stopped before \(key): \(why)")
+        case .skip(let why)?:
+            report.plan.skipped.append(HardwareSweep.Skipped(control: key, reason: why))
+            progress("\(key): skipped: \(why)")
+            return next()
+        case nil: break
+        }
+        guard let d = s.decisions().first(where: { $0.feature == key }), let original = HardwareSweep.current(s, key) else {
+            report.plan.skipped.append(HardwareSweep.Skipped(control: key, reason: "No fresh reading."))
+            return next()
+        }
+        guard let target = key == "lock" ? 1 - original : HardwareSweep.neighbour(d, of: original) else {
+            report.plan.skipped.append(HardwareSweep.Skipped(control: key, reason: "No other allowed value."))
+            return next()
+        }
+        var record = HardwareSweep.StepRecord(control: key, from: original, to: target, fromLabel: label(d, key, original),
+                                              toLabel: label(d, key, target))
+        // The trail first: if the app dies after this change, the next launch knows what to put back.
+        do {
+            try trail.save(HardwareSweep.TrailEntry(control: key, original: original, originalLabel: record.fromLabel, target: target,
+                                                    targetLabel: record.toLabel, startedUTC: utc()))
+        } catch {
+            return stop("Couldn't write the sweep's trail before \(key); nothing more was changed.")
+        }
+        sweptKeys.insert(key)
+        let started = host.sweepNowMs
+        progress("\(key): \(record.fromLabel) -> \(record.toLabel)")
+        send(key, target, on: s) { [weak self] result in
+            guard let self else { return }
+            record.changeMs = self.host.sweepNowMs - started
+            var stopWhy: String?
+            switch result {
+            case .confirmed: record.changeConfirmed = true
+            case .alreadySet:
+                record.changeNote = "The scooter already read the new value: unexpected."
+                stopWhy = "\(key) already read \(record.toLabel) before it was changed: unexpected."
+            case .refused(let reason, let words):
+                record.changeNote = "Refused: \(words.isEmpty ? reason.rawValue : words)"
+                if HardwareSweep.globalReasons.contains(reason) { stopWhy = "The gate refused \(key): \(record.changeNote)" }
+            case .notConfirmed(let last):
+                record.changeNote = "Not confirmed (last reported \(last.map(String.init) ?? "nothing"))."
+                record.lastReported = last
+                stopWhy = "\(key)'s change wasn't confirmed by the scooter."
+            case .linkDropped(let why):
+                record.changeNote = "The link dropped: \(why)."
+                stopWhy = "The link dropped during \(key)."
+            }
+            if case .refused = result {
+                // Nothing was sent, so nothing to restore. Never retried: a refusal for this control only skips it,
+                // one that applies to everything stops the sweep.
+                record.restored = true
+                record.restoreNote = "Nothing was sent."
+                self.report.steps.append(record)
+                if (try? self.trail.clear()) == nil { return self.stop("Couldn't clear the sweep's trail after \(key).") }
+                if let stopWhy { return self.stop(stopWhy) }
+                self.progress("\(key): refused, skipped")
                 return self.next()
             }
-            let target = key == "lock" ? 1 - original : HardwareSweep.neighbour(d, of: original)
-            guard let target else {
-                self.report.plan.skipped.append(HardwareSweep.Skipped(control: key, reason: "No other allowed value."))
-                return self.next()
+            if key == "lock" && (self.host.sweepSession !== s || s.state != .ready) {
+                // Volt never changes the lock by itself on a new connection, and nobody knows what happened meanwhile.
+                return self.lockDropped(record)
             }
-            var record = HardwareSweep.StepRecord(control: key, from: original, to: target, fromLabel: self.label(d, key, original),
-                                                  toLabel: self.label(d, key, target))
-            self.sweptKeys.insert(key)
-            let started = self.host.sweepNowMs
-            self.progress("\(key): \(record.fromLabel) -> \(record.toLabel)")
-            self.send(key, target, on: s) { result in
-                record.changeMs = self.host.sweepNowMs - started
-                var stopWhy: String?
-                switch result {
-                case .confirmed: record.changeConfirmed = true
-                case .alreadySet:
-                    record.changeNote = "The scooter already read the new value: unexpected."
-                    stopWhy = "\(key) already read \(record.toLabel) before it was changed: unexpected."
-                case .refused(let reason, let words):
-                    record.changeNote = "Refused: \(words.isEmpty ? reason.rawValue : words)"
-                    if HardwareSweep.globalReasons.contains(reason) { stopWhy = "The gate refused \(key): \(record.changeNote)" }
-                case .notConfirmed(let last):
-                    record.changeNote = "Not confirmed (last reported \(last.map(String.init) ?? "nothing"))."
-                    record.lastReported = last
-                    stopWhy = "\(key)'s change wasn't confirmed by the scooter."
-                case .linkDropped(let why):
-                    record.changeNote = "The link dropped: \(why)."
-                    stopWhy = "The link dropped during \(key)."
-                case .moved:
-                    record.changeNote = "The scooter started moving."
-                    stopWhy = "The scooter started moving during \(key)."
+            self.progress("\(key): \(record.changeConfirmed ? "confirmed" : "not confirmed"); restoring \(record.fromLabel)")
+            let restoreStart = self.host.sweepNowMs
+            self.restore(key, original, attempt: 1, record: record, lockSession: key == "lock" ? s : nil) { restored in
+                var record = restored
+                record.restoreMs = self.host.sweepNowMs - restoreStart
+                self.report.steps.append(record)
+                if !record.restored {
+                    if key == "lock" && record.restoreNote == Self.lockNotResent { return self.lockDropped(record, appended: true) }
+                    let last = record.lastReported.map { self.label(d, key, $0) } ?? "unknown"
+                    return self.stop("\(HardwareSweep.label(key)) (\(key)) may be left changed: it was \(record.fromLabel) "
+                                     + "before the sweep, and the scooter last reported \(last). Set it back by hand.")
                 }
-                if case .refused = result {
-                    // Nothing was sent, so nothing to restore. Never retried: a refusal for this control only skips it,
-                    // one that applies to everything stops the sweep.
-                    record.restored = true
-                    record.restoreNote = "Nothing was sent."
-                    self.report.steps.append(record)
-                    if let stopWhy { return self.stop(stopWhy) }
-                    self.progress("\(key): refused, skipped")
-                    return self.next()
-                }
-                self.progress("\(key): \(record.changeConfirmed ? "confirmed" : "not confirmed"); restoring \(record.fromLabel)")
-                let restoreStart = self.host.sweepNowMs
-                self.restore(key, original, attempt: 1, record: record) { restored in
-                    var record = restored
-                    record.restoreMs = self.host.sweepNowMs - restoreStart
-                    self.report.steps.append(record)
-                    if !record.restored {
-                        let last = record.lastReported.map { self.label(d, key, $0) } ?? "unknown"
-                        return self.stop("\(HardwareSweep.label(key)) (\(key)) may be left changed: it was \(record.fromLabel) "
-                                         + "before the sweep, and the scooter last reported \(last). Set it back by hand.")
-                    }
-                    self.progress("\(key): restored")
-                    if let stopWhy { return self.stop(stopWhy) }
-                    self.next()
-                }
+                if (try? self.trail.clear()) == nil { return self.stop("Couldn't clear the sweep's trail after restoring \(key).") }
+                self.progress("\(key): restored")
+                if let stopWhy { return self.stop(stopWhy) }
+                if self.motionThisStep { return self.stop("The scooter moved during \(key); it was restored, and the sweep stops.") }
+                self.next()
             }
         }
     }
 
-    private func label(_ d: CapabilityResolver.Decision, _ key: String, _ v: Int) -> String {
-        key == "lock" ? (v == 1 ? "Locked" : "Unlocked") : d.label(v)
+    static let lockNotResent = "The connection changed: the lock is never re-sent on a new connection."
+
+    /// The lock step lost its connection: no restore. Reads the lock on the next connection (if one comes) and stops
+    /// with what it was and what it is now first in the report. The trail stays, so the next run asks first.
+    private func lockDropped(_ record: HardwareSweep.StepRecord, appended: Bool = false) {
+        var record = record
+        record.restored = false
+        if record.restoreNote.isEmpty { record.restoreNote = Self.lockNotResent }
+        waitReady(HardwareSweep.waitForReadyMs) { [weak self] s in
+            guard let self else { return }
+            let now = s.flatMap { HardwareSweep.current($0, "lock") }
+            record.lastReported = now
+            if appended, let at = self.report.steps.lastIndex(where: { $0.control == "lock" }) { self.report.steps[at] = record }
+            else { self.report.steps.append(record) }
+            self.report.trouble = "Lock: it was \(record.fromLabel) before the sweep, the connection dropped during the lock step, "
+                + "and it now reads " + (now.map(HardwareSweep.lockLabel) ?? "unknown") + ". The sweep doesn't re-send the lock on a new "
+                + "connection: check the scooter and set it by hand."
+            self.stop(nil)
+        }
     }
 
-    /// Restores one control, retrying a restore that isn't confirmed (never one the gate refused).
-    private func restore(_ key: String, _ original: Int, attempt: Int, record: HardwareSweep.StepRecord,
+    private func label(_ d: CapabilityResolver.Decision, _ key: String, _ v: Int) -> String {
+        key == "lock" ? HardwareSweep.lockLabel(v) : d.label(v)
+    }
+
+    /// Restores one control. The gate decides when: each attempt waits (bounded) until the gate admits the restore,
+    /// as when the scooter is parked again; attempts are spaced; a restore the gate refuses for a reason that won't
+    /// clear is never retried. The lock is restored only on the session it was changed on.
+    private func restore(_ key: String, _ original: Int, attempt: Int, record: HardwareSweep.StepRecord, lockSession: Session?,
                          _ done: @escaping (HardwareSweep.StepRecord) -> Void) {
         var record = record
         record.restoreAttempts = attempt
         let retry = { [weak self] (note: String) in
             guard let self else { return }
             record.restoreNote = note
-            if attempt < HardwareSweep.restoreAttempts {
-                self.progress("\(key): restore attempt \(attempt) failed (\(note)); retrying")
-                self.restore(key, original, attempt: attempt + 1, record: record, done)
-            } else {
-                done(record)
+            guard attempt < HardwareSweep.restoreAttempts else { return done(record) }
+            self.progress("\(key): restore attempt \(attempt) failed (\(note)); trying again")
+            self.host.sweepAfter(HardwareSweep.restoreGapMs) {
+                self.restore(key, original, attempt: attempt + 1, record: record, lockSession: lockSession, done)
             }
         }
         waitReady(HardwareSweep.waitForReadyMs) { [weak self] s in
             guard let self else { return }
-            guard let s else { return retry("No connection with fresh readings.") }
-            if let d = s.decisions().first(where: { $0.feature == key }) {
-                let now = key == "lock" ? s.lastReported("lock", d) : d.current
-                record.lastReported = now
-                if now == original { record.restored = true; record.restoreNote = attempt > 1 ? "Read back as the original." : ""; return done(record) }
+            if let lockSession, s !== lockSession || lockSession.state != .ready {
+                record.restoreNote = Self.lockNotResent
+                return done(record)
             }
-            // Unlocking (a restore to unlocked) needs no motion report; everything else waits for the gate.
-            self.waitAvailable(key, restoring: original) { s, refusal in
-                if case .stop(let why)? = refusal { return retry(why) }
-                if case .skip(let why)? = refusal { record.restoreNote = "Refused: \(why)"; return done(record) }
-                guard let s else { return retry("No connection.") }
-                self.send(key, original, on: s) { result in
-                    switch result {
-                    case .confirmed, .alreadySet:
-                        record.restored = true
-                        record.lastReported = original
-                        done(record)
-                    case .refused(let reason, let words):
-                        // Never retried: a refused restore stops the sweep with the control reported.
-                        record.restoreNote = "Refused: \(words.isEmpty ? reason.rawValue : words)"
-                        done(record)
-                    case .notConfirmed(let last):
-                        record.lastReported = last ?? record.lastReported
-                        retry("Not confirmed.")
-                    case .linkDropped(let why): retry("The link dropped: \(why).")
-                    case .moved: retry("The scooter was moving.")
+            guard let s else { return retry("No connection with fresh readings.") }
+            let now = HardwareSweep.current(s, key)
+            record.lastReported = now ?? record.lastReported
+            if now == original {
+                record.restored = true
+                record.restoreNote = attempt > 1 ? "Read back as the original." : ""
+                return done(record)
+            }
+            self.waitAdmitted(key, original, on: s) { verdict in
+                switch verdict {
+                case .refused(let words):
+                    // Never retried: a refused restore stops the sweep with the control reported.
+                    record.restoreNote = "Refused: \(words)"
+                    done(record)
+                case .timedOut(let words): retry("The gate didn't admit it in time: \(words)")
+                case .lost: retry("The connection ended.")
+                case .admitted:
+                    self.send(key, original, on: s) { result in
+                        switch result {
+                        case .confirmed, .alreadySet:
+                            record.restored = true
+                            record.lastReported = original
+                            done(record)
+                        case .refused(let reason, let words):
+                            if HardwareSweep.transientReasons.contains(reason) { return retry("Not admitted: \(words)") }
+                            record.restoreNote = "Refused: \(words.isEmpty ? reason.rawValue : words)"
+                            done(record)
+                        case .notConfirmed(let last):
+                            record.lastReported = last ?? record.lastReported
+                            retry("Not confirmed.")
+                        case .linkDropped(let why): retry("The link dropped: \(why).")
+                        }
                     }
                 }
             }
@@ -507,7 +713,7 @@ public final class HardwareSweepRunner {
     // MARK: one change
 
     enum SendResult: Equatable {
-        case confirmed, alreadySet, refused(CapabilityResolver.Reason, String), notConfirmed(Int?), linkDropped(String), moved
+        case confirmed, alreadySet, refused(CapabilityResolver.Reason, String), notConfirmed(Int?), linkDropped(String)
     }
 
     /// One change through the gate (Session.change / Session.lock), then waits for the session to finish it: confirmed
@@ -521,17 +727,14 @@ public final class HardwareSweepRunner {
         case .sent: break
         }
         let deadline = host.sweepNowMs + HardwareSweep.changeWaitMs
-        var sawMotion = false
         func poll() {
-            if s.moving { sawMotion = true }
+            if s.moving { motionThisStep = true }
             if s.state.isTerminal || host.sweepSession !== s {
                 if case .failed(.changeNotConfirmed) = s.state { return done(.notConfirmed(nil)) }
                 return done(.linkDropped(Self.describe(s.state)))
             }
             if s.pendingChange == nil {
-                let d = s.decisions().first { $0.feature == key }
-                let now = d.flatMap { key == "lock" ? s.lastReported("lock", $0) : $0.current }
-                if sawMotion { return done(.moved) }
+                let now = HardwareSweep.current(s, key)
                 return done(now == value ? .confirmed : .notConfirmed(now))
             }
             if host.sweepNowMs >= deadline { return done(.notConfirmed(nil)) }
@@ -551,8 +754,9 @@ public final class HardwareSweepRunner {
     // MARK: waiting
 
     enum Refusal { case stop(String), skip(String) }
+    enum Admission { case admitted, refused(String), timedOut(String), lost }
 
-    /// A ready session with a fresh status, or nil after the limit (a reconnect counts).
+    /// A ready session with a fresh status, or nil.
     private func ready() -> Session? {
         guard let s = host.sweepSession, s.state == .ready, s.status.fresh(host.sweepNowMs, CapabilityResolver.statusMaxAgeMs) else { return nil }
         return s
@@ -572,32 +776,52 @@ public final class HardwareSweepRunner {
         check()
     }
 
-    /// Waits until the gate offers this control (or this value, for a restore), stopping on motion or a refusal that
+    /// Before a change: waits until the gate offers this control on this session, stopping on motion or a refusal that
     /// applies to everything and skipping on one that applies to this control only.
-    private func waitAvailable(_ key: String, restoring: Int? = nil, _ done: @escaping (Session?, Refusal?) -> Void) {
+    private func waitAvailable(_ key: String, on s: Session, _ done: @escaping (Refusal?) -> Void) {
         let deadline = host.sweepNowMs + HardwareSweep.waitForAvailableMs
-        func verdict() -> (Session?, Refusal?)? {
-            guard let s = ready() else { return nil }
-            if s.moving { return (s, .stop("The scooter is moving.")) }
-            if key == "lock", restoring == nil, let why = HardwareSweep.lockRefusal(s, options: options, nowMs: host.sweepNowMs) {
-                return (s, .skip(why))
+        func verdict() -> Refusal?? {
+            guard host.sweepSession === s, s.state == .ready, s.status.fresh(host.sweepNowMs, CapabilityResolver.statusMaxAgeMs) else {
+                return .some(.stop("The connection changed or its readings went stale."))
             }
-            guard let d = s.decisions().first(where: { $0.feature == key }) else { return (s, .skip("Not offered for this model.")) }
-            if let restoring, s.pendingChange == nil, d.support == .knownEncoding, d.reason == .none || (key == "lock" && restoring == 0) {
-                return (s, nil)
-            }
-            if d.available && s.pendingChange == nil { return (s, nil) }
-            if HardwareSweep.transientReasons.contains(d.reason) || s.pendingChange != nil { return nil }
-            if HardwareSweep.globalReasons.contains(d.reason) { return (s, .stop(d.reasonText.isEmpty ? d.reason.rawValue : d.reasonText)) }
-            return (s, .skip(HardwareSweep.refusal(d) ?? "Not available now."))
+            if s.moving { return .some(.stop("The scooter is moving.")) }
+            if key == "lock", let why = HardwareSweep.lockRefusal(s, options: options, nowMs: host.sweepNowMs) { return .some(.skip(why)) }
+            guard let d = s.decisions().first(where: { $0.feature == key }) else { return .some(.skip("Not offered for this model.")) }
+            if d.available && s.pendingChange == nil { return .some(nil) }
+            if [.statusStale, .noMotionReport, .busy].contains(d.reason) || s.pendingChange != nil { return nil }
+            if HardwareSweep.globalReasons.contains(d.reason) { return .some(.stop(d.reasonText.isEmpty ? d.reason.rawValue : d.reasonText)) }
+            return .some(.skip(HardwareSweep.refusal(d) ?? "Not available now."))
         }
         func check() {
-            if let v = verdict() { return done(v.0, v.1) }
+            if let v = verdict() { return done(v) }
             if host.sweepNowMs >= deadline {
-                let s = ready()
-                let why = s.map { s in s.decisions().first { $0.feature == key }.map { $0.reasonText } ?? "" } ?? "Not connected with fresh readings."
-                return done(s, .stop(why.isEmpty ? "The gate didn't offer \(key) in time." : why))
+                let why = s.decisions().first { $0.feature == key }?.reasonText ?? ""
+                return done(.stop(why.isEmpty ? "The gate didn't offer \(key) in time." : why))
             }
+            host.sweepAfter(HardwareSweep.pollMs, check)
+        }
+        check()
+    }
+
+    /// Before a restore: asks the gate (ControlWriter.admit, what Session.change decides on) without sending, until it
+    /// admits the original value. A recovery unlock is admitted while moving, as the gate allows. Refusals that clear
+    /// by themselves (motion, no parked report, stale status, a warning) are waited out, bounded.
+    private func waitAdmitted(_ key: String, _ value: Int, on s: Session, _ done: @escaping (Admission) -> Void) {
+        let deadline = host.sweepNowMs + HardwareSweep.restoreWaitMs
+        var lastWords = ""
+        func check() {
+            guard host.sweepSession === s, s.state == .ready else { return done(.lost) }
+            if s.moving { motionThisStep = true }
+            if s.pendingChange == nil {
+                switch ControlWriter.admit(key, value, descriptor: s.descriptor, status: s.status, runtime: s.runtime) {
+                case .admitted: return done(.admitted)
+                case .invalid(let words): return done(.refused(words))
+                case .refused(let reason, let words):
+                    lastWords = words.isEmpty ? reason.rawValue : words
+                    if !HardwareSweep.transientReasons.contains(reason) { return done(.refused(lastWords)) }
+                }
+            }
+            if host.sweepNowMs >= deadline { return done(.timedOut(lastWords)) }
             host.sweepAfter(HardwareSweep.pollMs, check)
         }
         check()
@@ -613,8 +837,12 @@ public final class HardwareSweepRunner {
                 self.report.settingsAfter = HardwareSweep.settings(s)
                 self.report.readingsAfter = HardwareSweep.readings(s)
                 self.compare()
-            } else if self.report.trouble.isEmpty {
-                self.report.trouble = "No fresh readings after the sweep: the after-snapshot is missing. Check the swept controls by hand."
+            } else {
+                self.report.afterMissing = true
+                if self.report.trouble.isEmpty {
+                    self.report.trouble = "No fresh readings after the sweep: the after-snapshot is missing and nothing was compared. "
+                        + "Check the swept controls by hand."
+                }
             }
             self.finish()
         }
@@ -624,7 +852,6 @@ public final class HardwareSweepRunner {
         let keys = Set(report.settingsBefore.keys).union(report.settingsAfter.keys).sorted()
         var differences: [HardwareSweep.Difference] = []
         for k in keys where report.settingsBefore[k] != report.settingsAfter[k] {
-            // The lock step's own control is compared too: it must be back where it started.
             differences.append(HardwareSweep.Difference(control: k, before: report.settingsBefore[k], after: report.settingsAfter[k],
                                                         swept: sweptKeys.contains(k)))
         }
@@ -635,11 +862,13 @@ public final class HardwareSweepRunner {
         }
     }
 
-    private func stop(_ why: String) {
+    /// Stops the sweep: the after-snapshot if anything may have changed, then the report. `why` nil keeps the trouble
+    /// already written.
+    private func stop(_ why: String?) {
         guard !finished else { return }
         report.stopped = true
-        if report.trouble.isEmpty { report.trouble = "Sweep stopped: " + why }
-        progress("Stopped: \(why)")
+        if let why, report.trouble.isEmpty { report.trouble = "Sweep stopped: " + why }
+        progress("Stopped: \(why ?? report.trouble)")
         queue.removeAll()
         if options.mode == .run && !report.settingsBefore.isEmpty { afterSnapshot() } else { finish() }
     }
@@ -655,14 +884,20 @@ public final class HardwareSweepRunner {
 
     private func verdict() -> String {
         if report.mode == .list {
-            return report.settingsBefore.isEmpty ? "LIST FAILED: no readings."
+            let base = report.settingsBefore.isEmpty ? "LIST FAILED: no readings."
                 : "LIST: \(report.plan.steps.count) would change, \(report.plan.skipped.count) skipped; nothing was sent."
+            return report.unfinished == nil ? base : base + " An earlier sweep left a step unfinished: read the first line."
+        }
+        if report.settingsBefore.isEmpty {
+            return report.unfinished != nil && !report.unfinishedAcknowledged
+                ? "REFUSED: an earlier sweep left a step unfinished. Read the first line." : "STOPPED: nothing was changed. \(report.trouble)"
         }
         let notRestored = Set(report.steps.filter { !$0.restored }.map(\.control))
         let left = notRestored.union(report.differences.filter(\.swept).map(\.control)).count
+        if left > 0 { return "FAIL: \(left) control(s) may be left changed. Read the first line." }
+        if report.afterMissing { return "FAIL: the after-snapshot is missing, so nothing was compared. Read the first line." }
         let unconfirmed = report.steps.filter { !$0.changeConfirmed && $0.restoreNote != "Nothing was sent." }.count
         let other = report.differences.filter { !$0.swept }.count
-        if left > 0 { return "FAIL: \(left) control(s) may be left changed. Read the first line." }
         if report.stopped { return "STOPPED: \(report.steps.count) step(s) run, all restored. \(report.trouble)" }
         if unconfirmed > 0 || other > 0 {
             return "CHECK: \(report.steps.count) changed and restored; \(unconfirmed) not confirmed, \(other) other setting(s) changed."
