@@ -29,6 +29,7 @@ struct VoltApp: App {
             RootView()
                 .environmentObject(model)
                 .environmentObject(model.bluetooth)
+                .hardwareSweepHook(model)
         }
     }
 }
