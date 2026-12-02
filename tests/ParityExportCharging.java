@@ -132,6 +132,8 @@ final class ParityExportCharging {
         List<ChargeSessionStore.Curve> curves = new ArrayList<ChargeSessionStore.Curve>();
         curves(out, tables, repo, curves);
         traces(out, tables, repo, curves);
+        alerts(out);
+        measure(out);
         out.key("labels").open('[');
         for (String label : tables.labels) out.str(label);
         out.close(']');
@@ -896,5 +898,223 @@ final class ParityExportCharging {
         }
         out.close(']');
         out.close('}');
+    }
+
+    // ---------------------------------------------------------------- charge alerts
+
+    /**
+     * ChargeAlertPolicy: its pure helpers and wording, then scripted and seeded charges as operations (settings changes,
+     * skip, resume, idle, steps with link states, stale and missing readings, clock jumps), each followed by what the
+     * policy then says: the event, watching and its deadline, the last percent, takeDirty, and the state and settings text.
+     */
+    private static void alerts(ParityExport.Json out) {
+        out.key("alerts").open('{');
+        out.key("units").open('[');
+        for (String text : new String[] {null, "", "charge=1;at=83;low=1;below=3;notify=1;alarm=0", "charge=1;at=200;notify=0;alarm=1",
+                "garbage", "at=x;below=12", " charge = 1 ; at = 65 ;low=0", "charge=1;at=+70;alarm=1;notify=1"})
+            unit(out, "settings.decode", a(text), ChargeAlertPolicy.Settings.decode(text).encode());
+        for (String text : new String[] {null, "", "session=1;start=40;best=60;fired=80;seen=1800000000000;low=1", "session=1;start=70;best=60;seen=5",
+                "session=1;start=10;best=20;fired=0;seen=x", "session=1;start=-5;best=140;fired=300;seen=-7;low=0", "session=0;low=1"})
+            unit(out, "state.decode", a(text), ChargeAlertPolicy.State.decode(text).encode());
+        for (int at : new int[] {-10, 0, 49, 52, 53, 57, 58, 77, 78, 99, 100, 140}) for (int below : new int[] {0, 7, 8, 22, 23, 60})
+            unit(out, "settings.new", a(at, below), new ChargeAlertPolicy.Settings(true, at, true, below, true, false).encode());
+        ChargeAlertPolicy.Settings[] samples = {null, ChargeAlertPolicy.Settings.OFF, new ChargeAlertPolicy.Settings(true, 70, false, 20, true, false),
+            new ChargeAlertPolicy.Settings(true, 100, true, 15, false, true), new ChargeAlertPolicy.Settings(false, 80, true, 25, true, false)};
+        for (int i = 0; i < samples.length; i++) {
+            for (boolean offered : new boolean[] {false, true}) {
+                for (Double pct : new Double[] {null, Double.NaN, -1d, 50d, 69.4, 69.5, 70d, 85d, 101d})
+                    unit(out, "countdownLevel", a(i, offered, pct), ChargeAlertPolicy.countdownLevel(offered, samples[i], pct));
+                unit(out, "shortcutLevel", a(i, offered), ChargeAlertPolicy.shortcutLevel(offered, samples[i]));
+                unit(out, "shortcutLow", a(i, offered), ChargeAlertPolicy.shortcutLow(offered, samples[i]));
+            }
+            if (samples[i] != null) for (boolean canNotify : new boolean[] {false, true})
+                unit(out, "delivers", a(i, canNotify), samples[i].delivers(canNotify));
+        }
+        for (int level : new int[] {50, 85, 100}) {
+            unit(out, "levelText", a(level), ChargeAlertPolicy.levelText(level));
+            unit(out, "watchTitle", a(level), ChargeAlertPolicy.watchTitle(level));
+            for (Integer pct : new Integer[] {null, 0, 42, 120}) for (boolean fresh : new boolean[] {false, true}) {
+                unit(out, "watchText", a(pct, fresh, level), ChargeAlertPolicy.watchText(pct, fresh, level));
+                unit(out, "watchProgress", a(pct, level), ChargeAlertPolicy.watchProgress(pct, level));
+            }
+            for (ChargeAlertPolicy.Event event : ChargeAlertPolicy.Event.values()) {
+                unit(out, "alertTitle", a(event.name(), level), ChargeAlertPolicy.alertTitle(event, level));
+                unit(out, "alertText", a(event.name(), "UT5 Max", level), ChargeAlertPolicy.alertText(event, "UT5 Max", level));
+            }
+        }
+        out.close(']');
+        out.key("runs").open('[');
+        // Scripted: a charge to 80% alerting once, a stop at 99% for Full, a low alert and its re-arm, a level chosen past
+        // the battery, a lost link pausing the watch, the 12-hour cap, a reconnect within the session, a restart from text.
+        List<List<Object[]>> runs = new ArrayList<List<Object[]>>();
+        List<Object[]> r = new ArrayList<Object[]>();
+        r.add(op("settings", 1, 80, 0, 20, 1, 0));
+        for (int pct = 60; pct <= 84; pct++) r.add(step(60_000, "CONNECTED", 1d, (double) pct, 0, true, true));
+        r.add(op("skip")); r.add(step(60_000, "CONNECTED", 1d, 85d, 0, true, true)); r.add(op("resume"));
+        for (int k = 0; k < 5; k++) r.add(step(60_000, "CONNECTED", 0d, 85d, 0, true, true));
+        runs.add(r);
+        r = new ArrayList<Object[]>();
+        r.add(op("settings", 1, 100, 1, 25, 0, 1));
+        for (int pct = 90; pct <= 99; pct++) r.add(step(120_000, "CONNECTED", 1d, (double) pct, 5_000, true, false));
+        r.add(step(30_000, "CONNECTED", 0d, 99d, 0, true, false));
+        r.add(step(30_000, "RECONNECTING", 0d, 99d, 0, true, false));
+        r.add(step(200_000, "CONNECTED", 0d, 98d, 50_000, true, false));
+        for (int pct = 40; pct >= 10; pct -= 5) r.add(step(600_000, "CONNECTED", 0d, (double) pct, 0, true, false));
+        for (int pct = 20; pct <= 35; pct += 3) r.add(step(600_000, "CONNECTED", 1d, (double) pct, 0, true, false));
+        runs.add(r);
+        r = new ArrayList<Object[]>();
+        r.add(op("settings", 1, 70, 0, 20, 1, 0));
+        r.add(step(1000, "CONNECTED", 1d, 50d, 0, true, true));
+        r.add(step(10_000, "RECONNECTING", 1d, 51d, 0, true, true));
+        r.add(step(100_000, "RECONNECTING", null, null, 0, true, true));
+        r.add(step(100_000, "LOST", null, null, 0, true, true));
+        r.add(op("resume"));
+        r.add(step(10_000, "CONNECTED", 1d, 72d, 0, true, true));
+        r.add(op("settings", 1, 75, 0, 20, 1, 0));
+        r.add(step(10_000, "CONNECTED", 1d, 72d, 0, true, true));
+        r.add(op("settings", 1, 60, 0, 20, 1, 0));
+        r.add(step(10_000, "CONNECTED", 1d, 76d, 0, true, true));
+        r.add(op("idle"));
+        r.add(step(13 * 3_600_000L, "CONNECTED", 1d, 70d, 0, true, true));
+        r.add(op("settings", 1, 90, 0, 20, 1, 0));
+        for (int k = 0; k < 14; k++) r.add(step(3_600_000L, "CONNECTED", 1d, 72d, 0, true, true));
+        r.add(op("restore"));
+        r.add(step(-120_000, "CONNECTED", 1d, 73d, 0, true, true));
+        r.add(step(60_000, "CONNECTED", 1d, 76d, 0, false, true));
+        r.add(step(60_000, "CONNECTED", 1d, 91d, 0, true, false));
+        runs.add(r);
+        Random random = new Random(80261202);
+        String[] links = {"CONNECTED", "CONNECTED", "CONNECTED", "RECONNECTING", "LOST"};
+        for (int n = 0; n < 8; n++) {
+            r = new ArrayList<Object[]>();
+            double pct = 20 + random.nextInt(60);
+            boolean charging = true;
+            for (int k = 0; k < 120; k++) {
+                int pick = random.nextInt(40);
+                if (pick == 0) r.add(op("settings", random.nextInt(4) == 0 ? 0 : 1, 45 + random.nextInt(60), random.nextInt(2), random.nextInt(55),
+                        random.nextInt(3) == 0 ? 0 : 1, random.nextInt(4) == 0 ? 1 : 0));
+                else if (pick == 1) r.add(op("skip"));
+                else if (pick == 2) r.add(op("resume"));
+                else if (pick == 3) r.add(op("idle"));
+                else if (pick == 4) r.add(op("restore"));
+                else {
+                    if (random.nextInt(25) == 0) charging = !charging;
+                    pct = Math.max(0, Math.min(100, pct + (charging ? random.nextDouble() * 1.5 : -random.nextDouble())));
+                    if (random.nextInt(30) == 0) pct = Math.max(0, pct - 5);
+                    long after = random.nextInt(20) == 0 ? -30_000 : random.nextInt(15) == 0 ? 4 * 3_600_000L : 15_000 + random.nextInt(100_000);
+                    r.add(step(after, links[random.nextInt(links.length)], random.nextInt(25) == 0 ? null : charging ? 1d : 0d,
+                            random.nextInt(25) == 0 ? null : Math.round(pct * 10) / 10.0, random.nextInt(10) == 0 ? 60_000 : random.nextInt(5_000),
+                            random.nextInt(10) != 0, random.nextInt(8) != 0));
+                }
+            }
+            if (n == 0) r.add(0, op("settings", 1, 80, 1, 20, 1, 0));
+            runs.add(r);
+        }
+        for (List<Object[]> run : runs) alertRun(out, run);
+        out.close(']');
+        out.close('}');
+    }
+
+    private static Object[] op(String kind, Object... args) {
+        Object[] all = new Object[args.length + 1];
+        all[0] = kind;
+        System.arraycopy(args, 0, all, 1, args.length);
+        return all;
+    }
+
+    /** A step after this many ms (both clocks move), link, charging, percent, the readings' age, offered and canNotify. */
+    private static Object[] step(long after, String link, Double charging, Double percent, long age, boolean offered, boolean canNotify) {
+        return op("step", after, link, charging, percent, age, offered, canNotify);
+    }
+
+    private static void alertRun(ParityExport.Json out, List<Object[]> run) {
+        long mono = 5_000_000L, wall = 1_800_000_000_000L;
+        ChargeAlertPolicy policy = new ChargeAlertPolicy(null, null);
+        out.open('[');
+        for (Object[] o : run) {
+            String kind = (String) o[0];
+            String event = "";
+            if (kind.equals("settings")) policy.settings(new ChargeAlertPolicy.Settings((Integer) o[1] == 1, (Integer) o[2], (Integer) o[3] == 1,
+                    (Integer) o[4], (Integer) o[5] == 1, (Integer) o[6] == 1));
+            else if (kind.equals("skip")) policy.skip();
+            else if (kind.equals("resume")) policy.resume();
+            else if (kind.equals("idle")) policy.idle();
+            else if (kind.equals("restore")) policy = new ChargeAlertPolicy(ChargeAlertPolicy.Settings.decode(policy.settings().encode()),
+                    ChargeAlertPolicy.State.decode(policy.state().encode()));
+            else {
+                long after = (Long) o[1], age = (Long) o[5];
+                mono += after; wall += after;
+                event = policy.step(mono, wall, (Boolean) o[6], (Boolean) o[7], ChargeAlertPolicy.Link.valueOf((String) o[2]),
+                        (Double) o[3], mono - age, (Double) o[4], mono - age).name();
+            }
+            out.open('[');
+            value(out, o);
+            out.str(event).bool(policy.watching()).num(policy.watchDeadline());
+            if (policy.percent() == null) out.nul(); else out.num(policy.percent());
+            out.bool(policy.percentFresh()).bool(policy.takeDirty()).str(policy.state().encode()).str(policy.settings().encode());
+            out.close(']');
+        }
+        out.close(']');
+    }
+
+    // ---------------------------------------------------------------- Charge done by's measuring window, the time tile's choice
+
+    private static void measure(ParityExport.Json out) {
+        out.key("measure").open('[');
+        Random random = new Random(1212);
+        String[] profiles = {"fixture", "fixture", "fixture", "other", null};
+        for (int n = 0; n < 12; n++) {
+            ChargeMeasureWindow window = new ChargeMeasureWindow();
+            long mono = 1_000_000, wall = 1_800_000_000_000L;
+            out.open('[');
+            for (int k = 0; k < 40; k++) {
+                int pick = random.nextInt(12);
+                Object[] o;
+                String result;
+                if (pick == 0 || k == 0) {
+                    long cautious = wall + (random.nextInt(4) == 0 ? 60_000 : 5 * 60_000 + random.nextInt(20) * 60_000);
+                    int minute = random.nextInt(8) == 0 ? 1440 : random.nextInt(1440);
+                    String profile = random.nextInt(8) == 0 ? "" : "fixture";
+                    o = a("start", profile, minute, mono, wall, cautious);
+                    try { window.start(profile, minute, mono, wall, cautious); result = "ok"; } catch (IllegalArgumentException refused) { result = "refused"; }
+                } else if (pick == 1) {
+                    long cautious = wall + random.nextInt(15) * 60_000;
+                    int minute = random.nextInt(1440);
+                    o = a("retarget", minute, mono, wall, cautious);
+                    window.retarget(minute, mono, wall, cautious); result = "";
+                } else if (pick == 2) { o = a("arm"); window.arm(); result = ""; }
+                else if (pick == 3 && random.nextInt(3) == 0) { o = a("finish"); window.finish(); result = ""; }
+                else {
+                    long step = random.nextInt(15) == 0 ? -5_000 : random.nextInt(90_000);
+                    mono += step; wall += step;
+                    String selected = profiles[random.nextInt(profiles.length)];
+                    boolean linked = random.nextInt(6) != 0, ready = linked && random.nextInt(5) != 0;
+                    Integer charging = random.nextInt(8) == 0 ? null : random.nextInt(6) == 0 ? 0 : 1;
+                    boolean ageKnown = random.nextInt(4) == 0;
+                    o = a("evaluate", mono, selected, linked, ready, charging, ageKnown);
+                    ChargeMeasureWindow.Decision d = window.evaluate(mono, selected, linked, ready, charging, ageKnown);
+                    result = d.step.name() + "|" + d.measured + "|" + (d.reason == null ? "" : d.reason);
+                }
+                out.open('[');
+                value(out, o);
+                out.str(result).bool(window.active()).bool(window.arming()).str(window.profile()).num(window.minute()).num(window.remainingMs(mono));
+                out.close(']');
+            }
+            out.close(']');
+        }
+        out.close(']');
+        out.key("timeReadings").open('[');
+        for (Double target : new Double[] {null, Double.NaN, 0d, 80d, 99.5, 100d}) for (boolean offered : new boolean[] {false, true})
+            for (boolean countdown : new boolean[] {false, true}) {
+                int source = ChargeTimeReadings.limitSource(target, offered, countdown);
+                unit(out, "limitSource", a(target, offered, countdown), a(source, ChargeTimeReadings.limitSource(target, countdown),
+                        ChargeTimeReadings.two(source), ChargeTimeReadings.oneReadingTarget(target, source), ChargeTimeReadings.namedTarget(target, offered)));
+            }
+        for (String stored : new String[] {null, "", "full", "limit", "FULL", "x"}) for (boolean two : new boolean[] {false, true}) {
+            int preferred = ChargeTimeReadings.preferred(stored), shown = ChargeTimeReadings.shown(two, preferred);
+            unit(out, "choice", a(stored, two), a(preferred, shown, ChargeTimeReadings.other(shown), ChargeTimeReadings.encode(shown)));
+        }
+        for (String profile : new String[] {null, "", "unconfigured", "abc-123"}) unit(out, "key", a(profile), ChargeTimeReadings.key(profile));
+        out.close(']');
     }
 }

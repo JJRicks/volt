@@ -372,3 +372,139 @@ final class ChargingParityTests: XCTestCase {
               + "\(numbers.close) within 1e-9 (libm)")
     }
 }
+
+/// ChargeAlertPolicy: its helpers and wording, then whole runs of operations, compared after each one.
+final class ChargeAlertParityTests: XCTestCase {
+    typealias Policy = ChargeAlertPolicy
+
+    static let samples: [Policy.Settings?] = [nil, Policy.Settings.OFF, Policy.Settings(true, 70, false, 20, true, false),
+                                              Policy.Settings(true, 100, true, 15, false, true), Policy.Settings(false, 80, true, 25, true, false)]
+
+    func testHelpersMatchJava() throws {
+        let alerts = try ChargingParity.load()["alerts"] as! [String: Any]
+        let units = alerts["units"] as! [[String: Any]]
+        for unit in units {
+            let fn = unit["fn"] as! String, args = unit["args"] as! [Any], expect = unit["expect"]
+            let context = "\(fn) \(args)"
+            switch fn {
+            case "settings.decode": XCTAssertEqual(Policy.Settings.decode(args[0] as? String).encode(), expect as? String, context)
+            case "state.decode": XCTAssertEqual(Policy.State.decode(args[0] as? String).encode(), expect as? String, context)
+            case "settings.new": XCTAssertEqual(Policy.Settings(true, args[0] as! Int, true, args[1] as! Int, true, false).encode(), expect as? String, context)
+            case "countdownLevel":
+                XCTAssertEqual(Policy.countdownLevel(args[1] as! Bool, Self.samples[args[0] as! Int], ChargingParity.num(args[2])), expect as? Int, context)
+            case "shortcutLevel": XCTAssertEqual(Policy.shortcutLevel(args[1] as! Bool, Self.samples[args[0] as! Int]), expect as? Int, context)
+            case "shortcutLow": XCTAssertEqual(Policy.shortcutLow(args[1] as! Bool, Self.samples[args[0] as! Int]), expect as? Int, context)
+            case "delivers": XCTAssertEqual(Self.samples[args[0] as! Int]!.delivers(args[1] as! Bool), expect as? Bool, context)
+            case "levelText": XCTAssertEqual(Policy.levelText(args[0] as! Int), expect as? String, context)
+            case "watchTitle": XCTAssertEqual(Policy.watchTitle(args[0] as! Int), expect as? String, context)
+            case "watchText": XCTAssertEqual(Policy.watchText(args[0] as? Int, args[1] as! Bool, args[2] as! Int), expect as? String, context)
+            case "watchProgress": XCTAssertEqual(Policy.watchProgress(args[0] as? Int, args[1] as! Int), expect as? Int, context)
+            case "alertTitle": XCTAssertEqual(Policy.alertTitle(Policy.Event(rawValue: args[0] as! String)!, args[1] as! Int), expect as? String, context)
+            case "alertText":
+                XCTAssertEqual(Policy.alertText(Policy.Event(rawValue: args[0] as! String)!, args[1] as! String, args[2] as! Int), expect as? String, context)
+            default: XCTFail("unknown alert unit \(fn)")
+            }
+        }
+        XCTAssertGreaterThan(units.count, 250)
+    }
+
+    func testRunsMatchJava() throws {
+        let alerts = try ChargingParity.load()["alerts"] as! [String: Any]
+        var checked = 0
+        for (n, run) in (alerts["runs"] as! [[[Any]]]).enumerated() {
+            var mono: Int64 = 5_000_000, wall: Int64 = 1_800_000_000_000
+            var policy = Policy(nil, nil)
+            for (k, row) in run.enumerated() {
+                let o = row[0] as! [Any]
+                var event = ""
+                switch o[0] as! String {
+                case "settings":
+                    policy.settings(Policy.Settings(o[1] as! Int == 1, o[2] as! Int, o[3] as! Int == 1, o[4] as! Int, o[5] as! Int == 1, o[6] as! Int == 1))
+                case "skip": policy.skip()
+                case "resume": policy.resume()
+                case "idle": policy.idle()
+                case "restore": policy = Policy(Policy.Settings.decode(policy.settings.encode()), Policy.State.decode(policy.state.encode()))
+                default:
+                    let after = Int64(o[1] as! Int), age = Int64(o[5] as! Int)
+                    mono += after; wall += after
+                    event = policy.step(mono, wall, o[6] as! Bool, o[7] as! Bool, Policy.Link(rawValue: o[2] as! String)!,
+                                        ChargingParity.num(o[3]), mono - age, ChargingParity.num(o[4]), mono - age).rawValue
+                }
+                let context = "alert run \(n), operation \(k) \(o)"
+                XCTAssertEqual(event, row[1] as! String, "\(context): event")
+                XCTAssertEqual(policy.watching(), row[2] as! Bool, "\(context): watching")
+                XCTAssertEqual(policy.watchDeadline(), Int64(row[3] as! Int), "\(context): deadline")
+                XCTAssertEqual(policy.percent(), row[4] as? Int, "\(context): percent")
+                XCTAssertEqual(policy.percentFresh(), row[5] as! Bool, "\(context): fresh")
+                XCTAssertEqual(policy.takeDirty(), row[6] as! Bool, "\(context): dirty")
+                XCTAssertEqual(policy.state.encode(), row[7] as! String, "\(context): state")
+                XCTAssertEqual(policy.settings.encode(), row[8] as! String, "\(context): settings")
+                checked += 1
+            }
+        }
+        XCTAssertGreaterThan(checked, 1000)
+    }
+}
+
+/// Charge done by's measuring window and the charging tile's reading choice.
+final class ChargeMeasureParityTests: XCTestCase {
+    func testMeasureWindowRunsMatchJava() throws {
+        let json = try ChargingParity.load()
+        var checked = 0
+        for (n, run) in (json["measure"] as! [[[Any]]]).enumerated() {
+            let window = ChargeMeasureWindow()
+            var mono: Int64 = 1_000_000
+            for (k, row) in run.enumerated() {
+                let o = row[0] as! [Any]
+                var result = ""
+                let i64 = { (i: Int) -> Int64 in Int64(o[i] as! Int) }
+                switch o[0] as! String {
+                case "start": result = window.start(o[1] as? String, o[2] as! Int, i64(3), i64(4), i64(5)) ? "ok" : "refused"
+                case "retarget": window.retarget(o[1] as! Int, i64(2), i64(3), i64(4))
+                case "arm": window.arm()
+                case "finish": window.finish()
+                default:
+                    let d = window.evaluate(i64(1), o[2] as? String, o[3] as! Bool, o[4] as! Bool, o[5] as? Int, o[6] as! Bool)
+                    result = "\(d.step.rawValue)|\(d.measured)|\(d.reason ?? "")"
+                }
+                if (o[0] as! String) == "evaluate" { mono = i64(1) }
+                let context = "measure run \(n), operation \(k) \(o)"
+                XCTAssertEqual(result, row[1] as! String, context)
+                XCTAssertEqual(window.active(), row[2] as! Bool, context)
+                XCTAssertEqual(window.arming(), row[3] as! Bool, context)
+                XCTAssertEqual(window.profile, row[4] as! String, context)
+                XCTAssertEqual(window.minute, row[5] as! Int, context)
+                XCTAssertEqual(window.remainingMs(mono), Int64(row[6] as! Int), context)
+                checked += 1
+            }
+        }
+        XCTAssertGreaterThan(checked, 400)
+    }
+
+    func testTimeReadingChoiceMatchesJava() throws {
+        let json = try ChargingParity.load()
+        for unit in json["timeReadings"] as! [[String: Any]] {
+            let fn = unit["fn"] as! String, args = unit["args"] as! [Any], expect = unit["expect"]
+            let context = "\(fn) \(args)"
+            switch fn {
+            case "limitSource":
+                let target = ChargingParity.num(args[0]), offered = args[1] as! Bool, countdown = args[2] as! Bool
+                let e = expect as! [Any]
+                let source = ChargeTimeReadings.limitSource(target, offered, countdown)
+                XCTAssertEqual(source, e[0] as! Int, context)
+                XCTAssertEqual(ChargeTimeReadings.limitSource(target, countdown), e[1] as! Int, context)
+                XCTAssertEqual(ChargeTimeReadings.two(source), e[2] as! Bool, context)
+                let one = ChargeTimeReadings.oneReadingTarget(target, source), named = ChargeTimeReadings.namedTarget(target, offered)
+                XCTAssertTrue(ChargingEstimate.same(one, ChargingParity.num(e[3])), context)
+                XCTAssertTrue(ChargingEstimate.same(named, ChargingParity.num(e[4])), context)
+            case "choice":
+                let e = expect as! [Any]
+                let preferred = ChargeTimeReadings.preferred(args[0] as? String), shown = ChargeTimeReadings.shown(args[1] as! Bool, preferred)
+                XCTAssertEqual([preferred, shown, ChargeTimeReadings.other(shown)], [e[0] as! Int, e[1] as! Int, e[2] as! Int], context)
+                XCTAssertEqual(ChargeTimeReadings.encode(shown), e[3] as! String, context)
+            case "key": XCTAssertEqual(ChargeTimeReadings.key(args[0] as? String), expect as? String, context)
+            default: XCTFail("unknown \(fn)")
+            }
+        }
+    }
+}

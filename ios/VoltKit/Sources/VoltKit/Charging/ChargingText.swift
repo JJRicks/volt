@@ -58,4 +58,35 @@ public enum ChargingText {
         case .lowCurrent: return ChargingEstimate.LOW_CURRENT
         }
     }
+
+    // Charge alerts (ChargeAlertPolicy): res/values/strings_charging.xml's charging_alert_*. Numbers as Fmt.integer.
+
+    /// charging_alert_level_full, or fmt_percent.
+    public static func alertLevel(_ level: Int) -> String { level >= 100 ? "Full" : "\(level)%" }
+    /// charging_alert_watch_full, or charging_alert_watch_title.
+    public static func alertWatchTitle(_ target: Int) -> String { target >= 100 ? "Charging to full" : "Charging to \(target)%" }
+    /// The watch notification's line: Java builds it in English in ChargeAlertPolicy.watchText.
+    public static func alertWatchText(_ percent: Int?, _ fresh: Bool, _ target: Int) -> String {
+        let goal = target >= 100 ? "alert when full" : "alert at \(target)%"
+        guard let percent else { return goal.prefix(1).uppercased() + goal.dropFirst() }
+        return (fresh ? "\(percent)% now \u{00B7} " : "Last seen \(percent)% \u{00B7} ") + goal
+    }
+    /// charging_alert_title_full, _low, _charged, _paused.
+    public static func alertTitle(_ event: ChargeAlertPolicy.Event, _ level: Int) -> String {
+        switch event {
+        case .full: return "Fully charged"
+        case .low: return "Battery low"
+        case .charge: return "Charged to \(level)%"
+        default: return "Charge alert paused"
+        }
+    }
+    /// charging_alert_text_paused, charging_alert_text_time_limit (plural), charging_alert_text_level.
+    public static func alertText(_ event: ChargeAlertPolicy.Event, _ scooter: String, _ percent: Int, hours: Int) -> String {
+        switch event {
+        case .paused: return "Volt lost the connection to \(scooter). Open Volt to keep watching this charge."
+        case .timeLimit:
+            return "Volt stopped watching after \(hours) hour\(hours == 1 ? "" : "s"). Open Volt to keep watching this charge."
+        default: return "\(scooter) is at \(percent)%."
+        }
+    }
 }
