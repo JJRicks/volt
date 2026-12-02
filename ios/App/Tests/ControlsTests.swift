@@ -56,7 +56,7 @@ final class ControlsTests: XCTestCase {
         XCTAssertEqual(c.controls.lock.note, ControlsText.lockNotConfirmed, "said while the link is down")
         clock.advance(6_000)
         XCTAssertEqual(c.phase, .ready, "reconnected, as Android restarts after an unconfirmed change")
-        XCTAssertNil(c.controls.lock.note, "a reconnect clears the note (Android's chips)")
+        XCTAssertNil(c.controls.lock.note, "gone on a status RESULT_CHIP_MS after it, from the new session")
         XCTAssertEqual(c.controls.lock.state, .locked, "a fresh simulated scooter, still locked")
     }
 

@@ -20,8 +20,11 @@ struct LockBarView: View {
     @State private var taps = 0
     @State private var ticks = 0
     /// The knob while a finger drags it (0 unlocked … 1 locked); nil at rest.
-    @State private var dragPosition: Float?
-    @State private var dragSide = false
+    /// This gesture's drag (LockDrag): reset at its end and on a cancel, with Android's 180 ms settle back to the side
+    /// shown, so nothing carries over to the next gesture.
+    @GestureState(resetTransaction: Transaction(animation: .timingCurve(0.2, 0, 0, 1, duration: 0.18)))
+    private var drag = LockDrag()
+    private var dragPosition: Float? { drag.position }
     @State private var settlingUntil: Date?
     /// The knob grows with the text, up to a size that leaves the word room on one line.
     private var knob: CGFloat { min(scaledKnob, 68) }
@@ -66,18 +69,18 @@ struct LockBarView: View {
             .contentShape(Capsule())
             .gesture(slide(geometry: geometry, width: width))
             .onTapGesture { tapped() }
+            // A haptic tick as a slide crosses the middle, as Android's.
+            .onChange(of: drag.position.map { $0 > 0.5 }) { old, new in if old != nil, new != nil, old != new { ticks += 1 } }
         }
         .frame(height: knob + 12)
+        // VoiceOver: a button whose label is the state and whose hint is the action (Lock / Unlock), as TalkBack's
+        // double-tap does performClick; the custom actions stay. While a change waits: the state and Updating only.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(bar.accessibilityLabel)
         .accessibilityValue(bar.pending ? ControlsText.updatingAccessibility : "")
+        .accessibilityHint(bar.accessibilityHint ?? "")
         .accessibilityAddTraits(bar.target != nil ? .isButton : [])
-        .accessibilityAction { tapped() }
-        .accessibilityActions {
-            if let target = bar.target {
-                Button(target ? ControlsText.lockActionLock : ControlsText.lockActionUnlock) { request(target) }
-            }
-        }
+        .modifier(LockActions(target: bar.target, tap: tapped, request: request))
     }
 
     /// Where the knob rests: the confirmed side, or the side a waiting change asked for.
@@ -117,23 +120,22 @@ struct LockBarView: View {
         .opacity(dragPosition == nil ? 1 : 0.5)
     }
 
+    /// Android's LockControl.onTouchEvent: past the touch slop and more sideways than up or down, the gesture is a slide
+    /// and the knob follows the finger; on release a slide asks for the side it ends on (LockBarGesture.dragEnd, judged
+    /// from this gesture alone); a cancel or an interrupted drag settles back (the GestureState reset). Anything that
+    /// isn't a slide asks for nothing here (a tap goes to tapped()).
     private func slide(geometry: LockSliderGeometry, width: Float) -> some Gesture {
-        DragGesture(minimumDistance: 10)
-            .onChanged { drag in
-                guard bar.target != nil, !settling else { return }
-                // Sideways only, as Android's touch slop and direction check.
-                if dragPosition == nil && abs(drag.translation.width) <= abs(drag.translation.height) { return }
-                let next = geometry.positionFor(Float(drag.location.x))
-                let side = LockSliderGeometry.releaseLocks(x: Float(drag.location.x), width: width)
-                if dragPosition != nil, side != dragSide { ticks += 1 }
-                dragSide = side
-                dragPosition = next
+        DragGesture(minimumDistance: CGFloat(LockDrag.touchSlop))
+            .updating($drag) { value, state, _ in
+                guard !settling else { return }
+                state.move(dx: Float(value.translation.width), dy: Float(value.translation.height), x: Float(value.location.x),
+                           geometry: geometry, bar: bar)
             }
-            .onEnded { drag in
-                guard dragPosition != nil else { return }
-                let target = LockBarGesture.release(bar, x: Float(drag.location.x), width: width)
-                // Snap to the side the readback (or the waiting change) says: Android's settle, 180 ms.
-                settle { dragPosition = nil; if let target { request(target) } }
+            .onEnded { value in
+                guard !settling else { return }
+                let target = LockBarGesture.dragEnd(bar, dx: Float(value.translation.width), dy: Float(value.translation.height),
+                                                    x: Float(value.location.x), width: width)
+                if let target { settle { request(target) } }
             }
     }
 
@@ -219,6 +221,23 @@ struct LockBarView: View {
             }
             .buttonStyle(.plain)
             .fixedSize()
+        }
+    }
+}
+
+/// The bar's VoiceOver actions, only while a tap may ask for something: the default (double-tap) and Lock / Unlock.
+private struct LockActions: ViewModifier {
+    let target: Bool?
+    let tap: () -> Void
+    let request: (Bool) -> Void
+
+    func body(content: Content) -> some View {
+        if let target {
+            content
+                .accessibilityAction { tap() }
+                .accessibilityAction(named: target ? ControlsText.lockActionLock : ControlsText.lockActionUnlock) { request(target) }
+        } else {
+            content
         }
     }
 }

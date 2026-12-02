@@ -49,4 +49,32 @@ public enum LockBarGesture {
         guard let target = bar.target else { return nil }
         return LockSliderGeometry.releaseLocks(x: x, width: width) == target ? target : nil
     }
+    /// A drag gesture's end, judged from that gesture alone (nothing carries over from an earlier or cancelled one):
+    /// a slide only if it went past the touch slop and more sideways than up or down (else it was a scroll, and asks
+    /// for nothing), then release's rule.
+    public static func dragEnd(_ bar: ControlPanel.LockBar, dx: Float, dy: Float, x: Float, width: Float) -> Bool? {
+        var drag = LockDrag()
+        drag.move(dx: dx, dy: dy, x: x, geometry: LockSliderGeometry(width: width, height: 0), bar: bar)
+        return drag.dragging ? release(bar, x: x, width: width) : nil
+    }
+}
+
+/// One lock-bar gesture's drag, as LockControl.onTouchEvent's ACTION_MOVE: past the touch slop and more horizontal than
+/// vertical, it becomes a slide and the knob follows the finger. A new value for every gesture (the view keeps it in
+/// SwiftUI's GestureState, which an end or a cancel resets: Android's ACTION_CANCEL → settle), so the sideways rule is
+/// judged afresh each time.
+public struct LockDrag: Equatable, Sendable {
+    /// Android's ViewConfiguration touch slop (8 dp).
+    public static let touchSlop: Float = 8
+    /// The knob's position while this gesture is a slide; nil until it is one (and for a scroll).
+    public private(set) var position: Float?
+    public init() {}
+    public var dragging: Bool { position != nil }
+
+    public mutating func move(dx: Float, dy: Float, x: Float, geometry: LockSliderGeometry, bar: ControlPanel.LockBar) {
+        if position == nil {
+            guard bar.target != nil, abs(dx) > LockDrag.touchSlop, abs(dx) > abs(dy) else { return }
+        }
+        position = geometry.positionFor(x)
+    }
 }

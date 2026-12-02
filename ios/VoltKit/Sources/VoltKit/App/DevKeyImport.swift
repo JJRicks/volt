@@ -1,9 +1,10 @@
 // DEBUG builds only: a one-time owner-key import for a developer's test on a real iPhone, with no Add a scooter step.
 // At launch the app looks for Documents/dev-import/key.txt (one line: the 12-hex-character key) and mac.txt (the
 // scooter's advertised address), saves the key to the Keychain for the saved scooter at that address (adding one if
-// there is none), then deletes both files, and logs only "dev key imported". A refused import moves its files aside to
-// dev-import/refused/ (kept so the developer can see what went wrong, never imported again by themselves) and logs
-// only the reason, never the key. Like Add, it never
+// there is none), then deletes both files, and logs only "dev key imported". A refused import never deletes a key file:
+// it moves its files aside to dev-import/refused/<time>-<n>-key.txt (a new name each time, never over an earlier one),
+// and writes a marker (dev-import/refused.marker: the refused key.txt's size and modification time, never its text), so
+// the same file is never retried even when it can't be moved; a new key.txt is. It logs only the reason, never the key. Like Add, it never
 // overwrites a working key: for a scooter that already has a different one, the import waits as a pending key until it
 // passes the owner check, and a different key already waiting is never replaced or dropped (it can't be shown here),
 // even when the import is the saved key itself. Release builds don't contain this code at all.
@@ -34,10 +35,18 @@ public enum DevKeyImport {
         let folder = documents.appendingPathComponent(folderName, isDirectory: true)
         let keyFile = folder.appendingPathComponent("key.txt"), macFile = folder.appendingPathComponent("mac.txt")
         guard fileManager.fileExists(atPath: keyFile.path) else { return .nothing }
+        let marker = folder.appendingPathComponent(refusedMarkerName)
+        let stamp = fileStamp(keyFile, fileManager)
+        // Refused before (and left in place because it couldn't be moved): not tried again until key.txt changes.
+        if let stamp, let refused = try? String(contentsOf: marker, encoding: .utf8), refused == stamp {
+            log("dev key import refused before; replace key.txt to try again")
+            return .refused("refused before; replace key.txt to try again")
+        }
         let outcome = importFiles(keyFile: keyFile, macFile: macFile, scooters: scooters, keys: keys)
         switch outcome {
         case .imported, .pending:
             log("dev key imported")
+            try? fileManager.removeItem(at: marker)
             try? fileManager.removeItem(at: keyFile)
             try? fileManager.removeItem(at: macFile)
             if let left = try? fileManager.contentsOfDirectory(atPath: folder.path), left.isEmpty {
@@ -45,16 +54,40 @@ public enum DevKeyImport {
             }
         case .refused(let reason):
             log("dev key import refused: " + reason)
+            if let stamp { try? stamp.write(to: marker, atomically: true, encoding: .utf8) }
             let aside = folder.appendingPathComponent(refusedFolderName, isDirectory: true)
             try? fileManager.createDirectory(at: aside, withIntermediateDirectories: true)
+            let prefix = uniquePrefix(in: aside, fileManager)
             for file in [keyFile, macFile] where fileManager.fileExists(atPath: file.path) {
-                let target = aside.appendingPathComponent(file.lastPathComponent)
-                try? fileManager.removeItem(at: target)
-                if (try? fileManager.moveItem(at: file, to: target)) == nil { try? fileManager.removeItem(at: file) }
+                // A failed move leaves the file where it is (the marker stops a retry); nothing is ever deleted here.
+                try? fileManager.moveItem(at: file, to: aside.appendingPathComponent(prefix + file.lastPathComponent))
             }
         case .nothing: break
         }
         return outcome
+    }
+
+    public static let refusedMarkerName = "refused.marker"
+
+    /// A file's size and modification time, to know the refused key.txt again without keeping its text.
+    static func fileStamp(_ url: URL, _ fileManager: FileManager) -> String? {
+        guard let attributes = try? fileManager.attributesOfItem(atPath: url.path) else { return nil }
+        let size = (attributes[.size] as? NSNumber)?.int64Value ?? -1
+        let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        return "\(size) \(modified)"
+    }
+
+    /// "<UTC time>-<n>-": a name prefix no earlier refused file in this folder has.
+    static func uniquePrefix(in folder: URL, _ fileManager: FileManager) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let time = formatter.string(from: Date())
+        var n = 1
+        while fileManager.fileExists(atPath: folder.appendingPathComponent("\(time)-\(n)-key.txt").path)
+                || fileManager.fileExists(atPath: folder.appendingPathComponent("\(time)-\(n)-mac.txt").path) { n += 1 }
+        return "\(time)-\(n)-"
     }
 
     private static func importFiles(keyFile: URL, macFile: URL, scooters: SavedScooterStore, keys: OwnerKeyStore) -> Outcome {

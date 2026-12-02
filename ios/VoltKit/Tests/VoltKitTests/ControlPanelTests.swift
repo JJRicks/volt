@@ -176,9 +176,11 @@ final class ControlPanelTests: XCTestCase {
         rig.panel.attach(next)
         XCTAssertEqual(rig.panel.shownResult("cruise_control"), .notConfirmed, "readable while reconnecting")
         next.linkReady()
-        for _ in 0..<3 { scene.step(); rig.clock.advance(1_000) }
+        for _ in 0..<2 { scene.step(); rig.clock.advance(1_000) }
         XCTAssertEqual(next.state, .ready)
-        XCTAssertNil(rig.panel.shownResult("cruise_control"), "a reconnect clears it")
+        XCTAssertEqual(rig.panel.shownResult("cruise_control"), .notConfirmed, "a quick reconnect doesn't clear it early")
+        for _ in 0..<3 { scene.step(); rig.clock.advance(1_000) }
+        XCTAssertNil(rig.panel.shownResult("cruise_control"), "gone on the new session's status RESULT_CHIP_MS after it")
     }
 
     func testARowKeepsItsDescriptionBesideItsNote() {
@@ -336,6 +338,59 @@ final class ControlPanelTests: XCTestCase {
         rig.run(1)
         XCTAssertEqual(rig.lock.state, .locked)
         XCTAssertEqual(rig.lock.confirmations, 2)
+    }
+
+    /// The bar shows the newest lock report (0x90 newer than 0x70); Session must judge the request from the same one.
+    func testALockRequestAfterANewerUnlockedPushIsSent() {
+        let rig = open()
+        XCTAssertEqual(rig.session.status.u8(2), 1, "the status read says locked")
+        var home = [UInt8](repeating: 0, count: 19)
+        home[8] = 1 // 0x90: unlocked
+        rig.scene.scooter.push(0x90, home)
+        rig.clock.advance(50)
+        XCTAssertEqual(rig.lock.state, .unlocked)
+        XCTAssertEqual(rig.session.status.u8(2), 1, "no newer status read yet")
+        guard case .sent(let frame) = rig.panel.lock(true) else { return XCTFail("called already set from the older report") }
+        XCTAssertEqual(frame.bytes, Wire.lock(true))
+    }
+
+    /// Each gesture is judged on its own: a slide that was interrupted (the bar went offline and came back) leaves
+    /// nothing behind, and a mostly vertical drag (a dashboard scroll) never locks or unlocks.
+    func testAnInterruptedSlideLeavesNothingAndAScrollNeverRequests() {
+        let rig = open()
+        let width: Float = 361
+        let geometry = LockSliderGeometry(width: width, height: 64)
+        var first = LockDrag()
+        first.move(dx: 40, dy: 2, x: 220, geometry: geometry, bar: rig.lock)
+        XCTAssertTrue(first.dragging)
+        // Offline mid-drag, then live again: the gesture was cancelled (its GestureState reset).
+        rig.session.linkLost()
+        XCTAssertNil(LockBarGesture.dragEnd(rig.panel.snapshot().lock, dx: 300, dy: 0, x: width, width: width), "nothing while offline")
+        let rig2 = open()
+        var next = LockDrag()
+        next.move(dx: 6, dy: 140, x: 330, geometry: geometry, bar: rig2.lock)
+        XCTAssertFalse(next.dragging, "a scroll isn't a slide")
+        XCTAssertNil(LockBarGesture.dragEnd(rig2.lock, dx: 6, dy: 140, x: 20, width: width))
+        XCTAssertNil(LockBarGesture.dragEnd(rig2.lock, dx: -70, dy: 90, x: 20, width: width), "more vertical than sideways")
+        XCTAssertNil(LockBarGesture.dragEnd(rig2.lock, dx: -7, dy: 0, x: 20, width: width), "within the touch slop")
+        XCTAssertEqual(LockBarGesture.dragEnd(rig2.lock, dx: -60, dy: 10, x: 20, width: width), false, "a slide to the unlocked side")
+        XCTAssertTrue(rig2.scene.scooter.changes.isEmpty)
+    }
+
+    func testVoiceOverSaysTheStateAndTheActionNeverAnInstruction() {
+        let rig = open()
+        XCTAssertEqual(rig.lock.accessibilityLabel, "Electronic lock, locked")
+        XCTAssertEqual(rig.lock.accessibilityHint, ControlsText.lockActionUnlock)
+        rig.scene.scooter.acknowledgesChanges = false
+        _ = rig.panel.lock(false)
+        let pending = rig.lock
+        XCTAssertTrue(pending.pending)
+        XCTAssertEqual(pending.accessibilityLabel, "Electronic lock, locked", "the last confirmed state while it waits")
+        XCTAssertNil(pending.accessibilityHint, "no action and no instruction while pending")
+        for text in [pending.accessibilityLabel, ControlsText.lockSwitchLocked, ControlsText.lockSwitchUnlocked] {
+            XCTAssertFalse(text.contains("lide"), text)
+            XCTAssertFalse(text.contains("ap"), text)
+        }
     }
 
     func testDisconnectedAndUnknownStates() {

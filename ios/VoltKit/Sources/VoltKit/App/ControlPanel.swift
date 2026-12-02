@@ -50,7 +50,8 @@ public final class ControlPanel {
         }
         /// What a tap does (Lock or Unlock), or nil.
         public var actionWord: String? { target.map { $0 ? ControlsText.lockActionLock : ControlsText.lockActionUnlock } }
-        /// VoiceOver's label: always the last confirmed state (while a change waits too; its value says Updating).
+        /// VoiceOver's label: the last confirmed state, never an instruction (while a change waits too: its value says
+        /// Updating and it offers nothing).
         public var accessibilityLabel: String {
             guard live || pending else { return ControlsText.lockSwitchUnavailable }
             switch state {
@@ -59,6 +60,8 @@ public final class ControlPanel {
             case .unknown: return ControlsText.lockSwitchUnavailable
             }
         }
+        /// VoiceOver's hint: what a double-tap does (Lock or Unlock), or nil when it does nothing.
+        public var accessibilityHint: String? { actionWord }
     }
 
     public struct Option: Equatable, Sendable, Identifiable {
@@ -130,16 +133,16 @@ public final class ControlPanel {
     public static let resultChipMs: Int64 = 4000
 
     public private(set) var session: Session?
-    /// Each control's latest result, when it came (the session clock) and from which session.
-    private var results: [String: (result: Result, atMs: Int64, session: ObjectIdentifier?)] = [:]
+    /// Each control's latest result and when it came (the connection's session clock, shared by its sessions).
+    private var results: [String: (result: Result, atMs: Int64)] = [:]
     private var lastLock: LockBar.State = .unknown
     private var confirmations = 0
 
     public init() {}
 
     /// The connection's current session (a new one after each reconnect). A note from an earlier session stays while
-    /// the link is down (so "not confirmed" can be read) and goes once the new session reports (shownResult); the last
-    /// lock state stays, shown as last known.
+    /// the link is down (so "not confirmed" can be read), and the new session's statuses drop it by the same rule
+    /// (shownResult), never sooner; the last lock state stays, shown as last known.
     public func attach(_ session: Session?) { self.session = session }
 
     // MARK: changes
@@ -186,7 +189,7 @@ public final class ControlPanel {
             feature = f
             result = reason.map { .refused(CapabilityResolver.text($0)) } ?? .cancelled
         }
-        results[feature] = (result, from.runtime.nowMs, ObjectIdentifier(from))
+        results[feature] = (result, from.runtime.nowMs)
         if feature == "lock", case .confirmed = result { confirmations += 1 }
     }
 
@@ -195,7 +198,7 @@ public final class ControlPanel {
         switch request {
         case .sent, .alreadySet: results[feature] = nil
         case .refused(_, let words), .invalid(let words):
-            results[feature] = (.refused(words), session?.runtime.nowMs ?? 0, session.map(ObjectIdentifier.init))
+            results[feature] = (.refused(words), session?.runtime.nowMs ?? 0)
         }
         return request
     }
@@ -211,9 +214,9 @@ public final class ControlPanel {
     /// until a status observed more than resultChipMs after it (while the session is open).
     func shownResult(_ key: String) -> Result? {
         guard let entry = results[key], entry.result != .confirmed else { return nil }
+        // Android's resultChip: gone once a status is observed more than RESULT_CHIP_MS after the result, whichever
+        // session observed it (a quick reconnect doesn't clear it early); kept while the link is down.
         guard let s = session, s.state == .ready, s.status.accepted else { return entry.result }
-        // A reconnect clears it: the new session has reported.
-        if entry.session != ObjectIdentifier(s) { return nil }
         if s.status.observedMs > entry.atMs + ControlPanel.resultChipMs { return nil }
         return entry.result
     }
