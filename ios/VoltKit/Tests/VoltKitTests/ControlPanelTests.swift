@@ -304,6 +304,40 @@ final class ControlPanelTests: XCTestCase {
         XCTAssertEqual(scooter.changes.count, 1, "the unlock only")
     }
 
+    /// Android's lock bar: a tap anywhere or a slide; both ask through the same request (the gate, then readback).
+    func testATapAndASlideRequestTheSameChangeThroughTheGate() {
+        let rig = open()
+        let width: Float = 361
+        // A tap asks for the other side: unlocked by readback.
+        XCTAssertEqual(LockBarGesture.tap(rig.lock), false)
+        guard let unlock = LockBarGesture.tap(rig.lock), case .sent(let frame) = rig.panel.lock(unlock) else { return XCTFail("tap refused") }
+        XCTAssertEqual(frame.bytes, Wire.lock(false))
+        XCTAssertNil(LockBarGesture.tap(rig.lock), "one tap at a time: nothing more while it waits")
+        XCTAssertNil(LockBarGesture.release(rig.lock, x: width, width: width))
+        rig.run(1)
+        XCTAssertEqual(rig.lock.state, .unlocked)
+        // A slide released on the same side asks for nothing (it snaps back); past the middle toward Locked asks to lock.
+        XCTAssertNil(LockBarGesture.release(rig.lock, x: 100, width: width))
+        XCTAssertNil(LockBarGesture.release(rig.lock, x: width / 2, width: width), "the middle itself isn't past it")
+        XCTAssertEqual(LockBarGesture.release(rig.lock, x: width / 2 + 1, width: width), true)
+        XCTAssertEqual(LockBarGesture.tap(rig.lock), true, "a tap asks for the same side")
+        // While moving, a tap and a slide get the same refusal from the gate, and nothing is sent.
+        rig.scene.speedRaw = 130
+        rig.run(1)
+        let viaTap = rig.panel.lock(LockBarGesture.tap(rig.lock)!)
+        let viaSlide = rig.panel.lock(LockBarGesture.release(rig.lock, x: width, width: width)!)
+        XCTAssertEqual(viaTap, .refused(.moving, ControlsText.reasonMoving))
+        XCTAssertEqual(viaSlide, viaTap)
+        XCTAssertEqual(rig.scene.scooter.changes.count, 1, "the unlock only")
+        // Parked again: the tap locks, confirmed by readback.
+        rig.scene.speedRaw = 0
+        rig.run(1)
+        guard case .sent = rig.panel.lock(LockBarGesture.tap(rig.lock)!) else { return XCTFail("tap refused once parked") }
+        rig.run(1)
+        XCTAssertEqual(rig.lock.state, .locked)
+        XCTAssertEqual(rig.lock.confirmations, 2)
+    }
+
     func testDisconnectedAndUnknownStates() {
         let panel = ControlPanel()
         let empty = panel.snapshot()

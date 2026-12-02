@@ -1,9 +1,10 @@
 // The dashboard's lock bar, as Android's Home: a rounded bar with the state word and a round knob (locked: the knob at
-// the end; unlocked: at the start) that the owner slides across to lock or unlock, and, while there's no live lock
-// state, Android's "Lock state unknown" row with Connect. A tap never changes the lock (a stray tap must not unlock a
-// parked scooter); VoiceOver offers the change as a custom action. Every request goes to ScooterConnection.lock, so the
-// gate decides (its refusal shows in Android's words under the bar) and the readback confirms. While a change waits,
-// the knob spins on the side asked for and nothing else can be asked.
+// the end; unlocked: at the start), "a full-width bar you tap anywhere on, or slide, to lock and unlock" (Android's
+// makeDashboardLock), and, while there's no live lock state, Android's "Lock state unknown" row with Connect. A tap and a
+// slide make the same request (LockBarGesture → ScooterConnection.lock), so the gate decides (its refusal shows in
+// Android's words under the bar) and the readback confirms; the knob glides to the side asked for (180 ms, Android's
+// settle) and spins there while the change waits, and nothing else can be asked meanwhile. VoiceOver: a double-tap,
+// or the Lock / Unlock custom action.
 
 import SwiftUI
 import VoltKit
@@ -18,11 +19,10 @@ struct LockBarView: View {
     @Environment(\.colorScheme) private var scheme
     @State private var taps = 0
     @State private var ticks = 0
-    @State private var hints = 0
     /// The knob while a finger drags it (0 unlocked … 1 locked); nil at rest.
     @State private var dragPosition: Float?
     @State private var dragSide = false
-    @State private var nudge: Float = 0
+    @State private var settlingUntil: Date?
     /// The knob grows with the text, up to a size that leaves the word room on one line.
     private var knob: CGFloat { min(scaledKnob, 68) }
 
@@ -41,19 +41,19 @@ struct LockBarView: View {
         // iOS's haptics: a tap as the request goes, success on the readback, a warning for a refusal or a doubt.
         .sensoryFeedback(.impact(weight: .medium), trigger: taps)
         .sensoryFeedback(.selection, trigger: ticks)
-        .sensoryFeedback(.impact(weight: .light), trigger: hints)
         .sensoryFeedback(.success, trigger: bar.confirmations)
         .sensoryFeedback(.warning, trigger: bar.note) { _, note in note != nil }
     }
 
-    /// Android's Home lock: a deliberate slide. The knob follows the finger once it moves sideways; letting go past the
-    /// bar's middle on the other side asks for the change (LockSliderGeometry.releaseLocks), anywhere else it snaps
-    /// back (180 ms, Android's curve). A tap only nudges the knob. VoiceOver: the change is a custom action.
+    /// Android's Home lock: tap anywhere, or slide. The knob follows the finger once it moves sideways; letting go past
+    /// the bar's middle on the other side asks for the change (LockSliderGeometry.releaseLocks), anywhere else it snaps
+    /// back (180 ms, Android's curve). A touch that starts while the knob is still settling does nothing, as Android
+    /// ignores touches while the switch is changing.
     private var liveBar: some View {
         GeometryReader { proxy in
             let width = Float(proxy.size.width)
             let geometry = LockSliderGeometry(width: width, height: Float(proxy.size.height), maximumDiameter: Float(knob + 12), inset: 6)
-            let position = dragPosition ?? restingPosition + nudge
+            let position = dragPosition ?? restingPosition
             ZStack(alignment: .leading) {
                 Capsule().fill(trackFill)
                 Capsule().strokeBorder(bar.state == .unlocked && !bar.pending ? VoltPalette.accent.opacity(0.45) : VoltPalette.outline,
@@ -71,6 +71,8 @@ struct LockBarView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(bar.accessibilityLabel)
         .accessibilityValue(bar.pending ? ControlsText.updatingAccessibility : "")
+        .accessibilityAddTraits(bar.target != nil ? .isButton : [])
+        .accessibilityAction { tapped() }
         .accessibilityActions {
             if let target = bar.target {
                 Button(target ? ControlsText.lockActionLock : ControlsText.lockActionUnlock) { request(target) }
@@ -118,7 +120,7 @@ struct LockBarView: View {
     private func slide(geometry: LockSliderGeometry, width: Float) -> some Gesture {
         DragGesture(minimumDistance: 10)
             .onChanged { drag in
-                guard bar.target != nil else { return }
+                guard bar.target != nil, !settling else { return }
                 // Sideways only, as Android's touch slop and direction check.
                 if dragPosition == nil && abs(drag.translation.width) <= abs(drag.translation.height) { return }
                 let next = geometry.positionFor(Float(drag.location.x))
@@ -129,20 +131,24 @@ struct LockBarView: View {
             }
             .onEnded { drag in
                 guard dragPosition != nil else { return }
-                let locks = LockSliderGeometry.releaseLocks(x: Float(drag.location.x), width: width)
-                if let target = bar.target, locks == target { request(target) }
+                let target = LockBarGesture.release(bar, x: Float(drag.location.x), width: width)
                 // Snap to the side the readback (or the waiting change) says: Android's settle, 180 ms.
-                withAnimation(.timingCurve(0.2, 0, 0, 1, duration: 0.18)) { dragPosition = nil }
+                settle { dragPosition = nil; if let target { request(target) } }
             }
     }
 
-    /// A tap shows the way: the knob leans toward the other side and comes back. It never changes the lock.
+    /// A tap anywhere asks for the other side (Android's performClick → apply(!shown)); the knob glides there.
     private func tapped() {
-        guard let target = bar.target else { return }
-        hints += 1
-        withAnimation(.easeOut(duration: 0.12)) { nudge = target ? 0.12 : -0.12 }
-        withAnimation(.timingCurve(0.2, 0, 0, 1, duration: 0.18).delay(0.12)) { nudge = 0 }
+        guard !settling, let target = LockBarGesture.tap(bar) else { return }
+        settle { request(target) }
     }
+
+    /// Android's settle: the knob moves to the side shown over 180 ms; touches that start meanwhile are ignored.
+    private func settle(_ change: () -> Void) {
+        settlingUntil = Date().addingTimeInterval(0.18)
+        withAnimation(.timingCurve(0.2, 0, 0, 1, duration: 0.18)) { change() }
+    }
+    private var settling: Bool { settlingUntil.map { Date() < $0 } ?? false }
 
     private func request(_ target: Bool) {
         taps += 1

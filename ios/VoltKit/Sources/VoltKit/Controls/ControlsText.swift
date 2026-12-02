@@ -113,10 +113,10 @@ public enum ControlsText {
     /// main_lock_last_known_word_locked / _unlocked
     public static let lockLastKnownLocked = "Last known: locked"
     public static let lockLastKnownUnlocked = "Last known: unlocked"
-    /// main_lock_switch_locked / _unlocked / _unavailable (VoiceOver). iOS offers the change as a custom action
-    /// (lockActionLock / lockActionUnlock), not a double-tap, so a stray activation never changes the lock.
-    public static let lockSwitchLocked = "Electronic lock, locked. Slide to unlock"
-    public static let lockSwitchUnlocked = "Electronic lock, unlocked. Slide to lock"
+    /// main_lock_switch_locked / _unlocked / _unavailable (VoiceOver), Android's words: a double-tap or a slide
+    /// changes the lock, and the Lock / Unlock custom actions do too.
+    public static let lockSwitchLocked = "Electronic lock, locked. Double-tap or slide to unlock"
+    public static let lockSwitchUnlocked = "Electronic lock, unlocked. Double-tap or slide to lock"
     public static let lockSwitchUnavailable = "Electronic lock state unavailable"
     /// ble_lock_connection_lost: the change ended before it was sent.
     public static let lockConnectionLost = "Connection lost before the lock changed"

@@ -36,3 +36,17 @@ public struct LockSliderGeometry: Equatable, Sendable {
     /// LockControl's release: the locked side when the finger lifts past the bar's middle (left to right layouts).
     public static func releaseLocks(x: Float, width: Float) -> Bool { x > width / 2 }
 }
+
+/// What the lock bar asks for, by gesture, as Android's LockControl: a tap anywhere asks for the other side
+/// (performClick → apply(!shown)); a slide asks for the side the finger is released on, and only when that's the other
+/// side (else the knob snaps back). Both then go through the same request (ControlPanel.lock: the gate and readback),
+/// and neither asks for anything while a change waits, as LockTapQueue's one tap at a time.
+public enum LockBarGesture {
+    /// A tap: the other side, or nil when nothing may be asked now.
+    public static func tap(_ bar: ControlPanel.LockBar) -> Bool? { bar.target }
+    /// A slide released at x on a bar this wide: the other side when released past the middle toward it, else nil.
+    public static func release(_ bar: ControlPanel.LockBar, x: Float, width: Float) -> Bool? {
+        guard let target = bar.target else { return nil }
+        return LockSliderGeometry.releaseLocks(x: x, width: width) == target ? target : nil
+    }
+}
