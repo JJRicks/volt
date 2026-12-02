@@ -82,6 +82,17 @@ on:
       - 'tools/ios/**'
       - 'tests/RealDataDigest.java'
       - 'tests/RealDataFixtures.java'
+      # The backup container (tests/ParityExportBackup.java and the replay kit's backup kind): Android's backup code.
+      - 'tests/ParityExportBackup.java'
+      - 'tests/BackupTestStore.java'
+      - 'src/com/jjricks/volt/AppDataArchive.java'
+      - 'src/com/jjricks/volt/BackupArchive.java'
+      - 'src/com/jjricks/volt/BackupJson.java'
+      - 'src/com/jjricks/volt/BackupProfiles.java'
+      - 'src/com/jjricks/volt/BackupRegistry.java'
+      - 'src/com/jjricks/volt/BackupException.java'
+      - 'src/com/jjricks/volt/RideArchive.java'
+      - 'res/values/strings_backup_engine.xml'
       - 'src/com/jjricks/volt/ChargeAutoRecordPolicy.java'
       # The text catalog (ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings.json) and its cases come from Android's strings.
       - 'res/values*/strings*.xml'

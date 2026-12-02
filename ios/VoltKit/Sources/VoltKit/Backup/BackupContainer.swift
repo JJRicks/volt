@@ -39,11 +39,16 @@ final class ByteSource {
         var ended = false
         self.init { buffer in
             if ended { return 0 }
-            let data: Data
-            do { data = try handle.read(upToCount: buffer.count) ?? Data() } catch { throw BackupError("backup_engine_backup_could_not_opened") }
-            data.copyBytes(to: buffer.bindMemory(to: UInt8.self), count: data.count)
-            if data.isEmpty { ended = true; try? handle.close() }
-            return data.count
+            // Each block in its own autorelease pool: FileHandle's reads are autoreleased, and a whole file's blocks
+            // would otherwise stay alive until the caller's pool drains.
+            let count: Int = try autoreleasepool {
+                let data: Data
+                do { data = try handle.read(upToCount: buffer.count) ?? Data() } catch { throw BackupError("backup_engine_backup_could_not_opened") }
+                data.copyBytes(to: buffer.bindMemory(to: UInt8.self), count: data.count)
+                return data.count
+            }
+            if count == 0 { ended = true; try? handle.close() }
+            return count
         }
     }
 
@@ -113,7 +118,7 @@ final class FileSink: ByteSink {
     }
     func write(_ bytes: UnsafeRawBufferPointer) throws {
         guard bytes.count > 0 else { return }
-        do { try handle.write(contentsOf: Data(bytes)) } catch { throw BackupError("backup_engine_there_not_enough_available") }
+        do { try autoreleasepool { try handle.write(contentsOf: Data(bytes)) } } catch { throw BackupError("backup_engine_there_not_enough_available") }
         written += Int64(bytes.count)
     }
     func close(sync: Bool = true) throws {
@@ -159,7 +164,12 @@ public enum BackupContainer {
         let header = try input.readFully(HEADER)
         guard Array(header[0..<MAGIC.count]) == MAGIC else { throw BackupError("backup_engine_choose_volt_encrypted_app") }
         var key = try self.key(password, header)
-        defer { for i in key.indices { key[i] = 0 } }
+        defer { key.wipe() }
+        return try records(input, output, header: header, key: key)
+    }
+
+    /// The records after the header, under a derived key (tests reuse one key across many damaged copies).
+    static func records(_ input: ByteSource, _ output: ByteSink, header: [UInt8], key: [UInt8]) throws -> Int64 {
         var total: Int64 = 0
         var index: Int32 = 0
         while true {
@@ -176,7 +186,7 @@ public enum BackupContainer {
             }
             total = try addBounded(total, Int64(plain.count), MAX_BYTES + 32 * 1024 * 1024)
             try output.write(plain)
-            for i in plain.indices { plain[i] = 0 }
+            plain.wipe()
         }
     }
 
@@ -228,7 +238,7 @@ final class RecordWriter: ByteSink {
         try out.write(BackupContainer.bigEndian(count))
         try out.write(sealed)
         index &+= 1
-        for i in buffer.indices { buffer[i] = 0 }
+        buffer.wipe()
         buffer.removeAll(keepingCapacity: true)
     }
     func finish() throws {
@@ -238,5 +248,5 @@ final class RecordWriter: ByteSink {
         finished = true
         clear()
     }
-    func clear() { for i in key.indices { key[i] = 0 }; for i in buffer.indices { buffer[i] = 0 } }
+    func clear() { key.wipe(); buffer.wipe() }
 }

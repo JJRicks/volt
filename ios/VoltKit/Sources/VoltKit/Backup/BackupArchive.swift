@@ -219,7 +219,7 @@ public enum BackupArchive {
             if seen.count > BackupContainer.MAX_ENTRIES + 2 { throw BackupError("backup_engine_backup_contains_too_many") }
             if name == "preferences.bin" {
                 var bytes = try BackupFiles.readBounded(zip, BackupPreferences.MAX_PREFERENCES)
-                defer { for i in bytes.indices { bytes[i] = 0 } }
+                defer { bytes.wipe() }
                 total = try BackupContainer.addBounded(total, Int64(bytes.count), BackupContainer.MAX_BYTES)
                 prefs = try BackupPreferences.decode(bytes)
             } else {
@@ -284,7 +284,7 @@ public enum BackupArchive {
                 if let category { guard name == "prefs/" + category + ".bin", declared.contains(category) else { throw BackupError("backup_engine_backup_contains_unsupported_entry") } }
                 else if !complete { throw BackupError("backup_engine_backup_contains_unsupported_entry") }
                 var bytes = try BackupFiles.readBounded(zip, BackupPreferences.MAX_PREFERENCES)
-                defer { for i in bytes.indices { bytes[i] = 0 } }
+                defer { bytes.wipe() }
                 length = Int64(bytes.count)
                 for (namespace, values) in try BackupPreferences.decode(bytes, subset: true).entries {
                     var merged = prefs[namespace] ?? OrderedMap<BackupValue>()

@@ -141,3 +141,8 @@ struct StrictUTF8 {
         return true
     }
 }
+
+extension Array where Element == UInt8 {
+    /// Overwrites the bytes with zeros (decrypted data and keys are wiped once used).
+    mutating func wipe() { withUnsafeMutableBytes { _ = $0.initializeMemory(as: UInt8.self, repeating: 0) } }
+}
