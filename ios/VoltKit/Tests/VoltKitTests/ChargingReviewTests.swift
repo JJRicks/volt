@@ -101,7 +101,7 @@ final class ChargingReviewTests: XCTestCase {
         XCTAssertNotNil(restored())
         XCTAssertNil(restored(minutes: [Double](repeating: 1, count: 99)))
         XCTAssertNil(restored(counts: [Int](repeating: -1, count: 100)))
-        let finish = ChargeSessionStore.FinishingCurve(points: [.init(mono: 0, soc: 90, power: 50, voltage: 54)])!
+        let finish = ChargingFollowUpTests.finish()!
         XCTAssertNil(restored(finishing: [finish], sources: []))
         XCTAssertNotNil(restored(finishing: [finish], sources: [1]))
         XCTAssertNil(ChargeSessionStore.FinishingCurve(points: []))

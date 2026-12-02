@@ -1,0 +1,239 @@
+// Look A's charging view, as Android's Home shows it while the scooter charges (DashboardScreen's ChargingHero, Widgets
+// look): the charging pill (Charging, the limit, or slowed with its cause), the battery percent, the bar with the
+// limit's marker, then Charging power and the charging time. With a limit the time tile holds two readings (to the
+// limit and to 100%): a tap switches them, and the choice is kept for the scooter. What it says comes from VoltKit's
+// ChargingDisplay; this only draws it. Shown only while the estimate says charging.
+
+import SwiftUI
+import VoltKit
+
+struct ChargingHero: View {
+    let display: ChargingDisplay
+    let preferred: Int
+    let switchTime: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(spacing: 14) {
+            pill
+            percent
+            ChargeTrack(level: display.level, limit: display.limit)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 4)
+            tiles.id("charging-tiles")
+        }
+        .id("charging")
+        .frame(maxWidth: .infinity)
+        .padding(.top, 4)
+    }
+
+    // MARK: pill
+
+    private var pill: some View {
+        // The narrow ladder: the longest words that fit on one line (ChargingPillStatus.pick); VoiceOver reads the full.
+        ViewThatFits(in: .horizontal) {
+            ForEach(Array(display.pillRungs.enumerated()), id: \.offset) { _, words in pillLine(words).fixedSize() }
+            pillLine(display.pillRungs.last ?? "").fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(display.pillRungs.first ?? "")
+    }
+
+    private func pillLine(_ words: String) -> some View {
+        Label {
+            Text(words).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+        } icon: {
+            Image(systemName: PillStyle.symbol(display.pill))
+        }
+        .font(Saira.font(.semibold, 17, relativeTo: .subheadline))
+        .foregroundStyle(PillStyle.ink(display.pill, dark: scheme == .dark))
+        .padding(.horizontal, 14).padding(.vertical, 6)
+        .background(Capsule().fill(PillStyle.tint(display.pill, dark: scheme == .dark)))
+    }
+
+    // MARK: percent
+
+    private var percent: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 2) {
+            Text(display.level.map { String(Int64(($0 + 0.5).rounded(.down))) } ?? L.noReading)
+                .font(Saira.font(.bold, 84, relativeTo: .largeTitle))
+                .monospacedDigit()
+                .padding(.vertical, -8)
+            if display.level != nil { Text("%").font(Saira.font(.semibold, 34, relativeTo: .title)) }
+        }
+        .foregroundStyle(VoltPalette.text)
+        .lineLimit(1)
+        .minimumScaleFactor(0.6)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(ChargingText.heroCharge(display.level.map { String(Int64(($0 + 0.5).rounded(.down))) },
+                                                    limit: display.limit.map { String(Int64(($0 + 0.5).rounded(.down))) }))
+    }
+
+    // MARK: tiles
+
+    @ViewBuilder private var tiles: some View {
+        if typeSize.isAccessibilitySize {
+            VStack(spacing: 12) { powerTile; timeTile }
+        } else {
+            HStack(alignment: .top, spacing: 12) { powerTile; timeTile }
+        }
+    }
+
+    private var powerTile: some View {
+        HeroTile {
+            Caption(full: ChargingText.chargingPower, compact: ChargingText.chargingPowerCompact)
+            Text(display.watts ?? L.noReading)
+                .font(Saira.font(.bold, 30, relativeTo: .title))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .foregroundStyle(display.watts == nil ? VoltPalette.muted : VoltPalette.ok)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(ChargingText.chargingPower)
+        .accessibilityValue(display.watts ?? L.noReading)
+    }
+
+    private var shown: Int { display.shownIndex(preferred: preferred) }
+
+    private var timeTile: some View {
+        let reading = display.readings[min(shown, display.readings.count - 1)]
+        return HeroTile {
+            HStack(alignment: .top, spacing: 6) {
+                Caption(full: reading.labels[0], short: reading.labels[1], compact: reading.labels[2])
+                Spacer(minLength: 0)
+                if display.two { Dots(count: 2, current: shown).padding(.top, 8) }
+            }
+            HStack(alignment: .center, spacing: 8) {
+                // A time takes its narrow rung only where the full one doesn't fit; a state steps down the same way.
+                ViewThatFits(in: .horizontal) {
+                    ForEach(Array(reading.valueRungs.enumerated()), id: \.offset) { _, text in value(text, muted: reading.muted).fixedSize() }
+                    value(reading.valueRungs.last ?? reading.value, muted: reading.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let tag = reading.tag {
+                    Text(tag)
+                        .font(Saira.font(.semibold, 14, relativeTo: .footnote))
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Capsule().fill(PillStyle.tint(.slowed, dark: scheme == .dark)))
+                        .foregroundStyle(PillStyle.ink(.slowed, dark: scheme == .dark))
+                }
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { if display.two { withAnimation(.easeInOut(duration: 0.2)) { switchTime() } } }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(ChargingText.heroTime(reading.labels[0], reading.value, tag: reading.tag, status: reading.status))
+        .accessibilityHint(display.two ? ChargingText.timeOther(display.readings[1 - min(shown, 1)].labels[0]) : "")
+        .accessibilityAddTraits(display.two ? .isButton : [])
+        .accessibilityAction(named: ChargingText.timeSwitch) { if display.two { switchTime() } }
+    }
+
+    private func value(_ text: String, muted: Bool) -> some View {
+        Text(text)
+            .font(Saira.font(.bold, muted ? 22 : 30, relativeTo: .title))
+            .monospacedDigit()
+            .foregroundStyle(muted ? VoltPalette.muted : VoltPalette.text)
+    }
+}
+
+/// The two charging tiles' card (Android's InfoCell on the raised colour).
+private struct HeroTile<Content: View>: View {
+    @ViewBuilder let content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) { content }
+            .padding(.horizontal, 16).padding(.vertical, 14)
+            .frame(maxWidth: .infinity, minHeight: 0, alignment: .topLeading)
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(VoltPalette.surface))
+    }
+}
+
+/// A tile's name, stepping down its ladder (full, short, compact) where the longer one doesn't fit on one line.
+private struct Caption: View {
+    let full: String
+    var short: String? = nil
+    let compact: String
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            line(full)
+            if let short, short != full { line(short) }
+            line(compact)
+            Text(compact).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(Saira.font(.regular, 16, relativeTo: .subheadline))
+        .foregroundStyle(VoltPalette.muted)
+    }
+    private func line(_ s: String) -> some View { Text(s).lineLimit(1).fixedSize() }
+}
+
+/// The time tile's two dots: which reading is shown.
+private struct Dots: View {
+    let count: Int
+    let current: Int
+    var body: some View {
+        HStack(spacing: 5) {
+            ForEach(0..<count, id: \.self) { i in
+                Circle().fill(i == current ? VoltPalette.text : VoltPalette.muted.opacity(0.5)).frame(width: 7, height: 7)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The charging bar: the level in the accent, a marker at the scooter's limit (Android's ChargeTrack).
+struct ChargeTrack: View {
+    let level: Double?
+    let limit: Double?
+    var body: some View {
+        GeometryReader { g in
+            let w = g.size.width
+            ZStack(alignment: .leading) {
+                Capsule().fill(VoltPalette.track).frame(height: 5)
+                Capsule().fill(VoltPalette.accent).frame(width: max(0, min(1, (level ?? 0) / 100)) * w, height: 5)
+                if let limit {
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(VoltPalette.text)
+                        .frame(width: 4, height: 18)
+                        .offset(x: max(0, min(1, limit / 100)) * w - 2)
+                }
+            }
+            .frame(height: 18)
+        }
+        .frame(height: 18)
+        .accessibilityHidden(true)
+    }
+}
+
+/// ChargingPillStatus's colours: the accent tint while charging (and to the limit), red-orange hot, blue cold, amber
+/// slowed for no named reason, each ink 4.5:1 or more on its tint.
+enum PillStyle {
+    static func symbol(_ kind: ChargingPillKind) -> String {
+        switch kind {
+        case .charging, .limit: return "bolt"
+        case .hot: return "thermometer.high"
+        case .cold: return "snowflake"
+        case .slowed: return "gauge.with.dots.needle.0percent"
+        }
+    }
+
+    static func ink(_ kind: ChargingPillKind, dark: Bool) -> Color {
+        switch kind {
+        case .charging, .limit: return VoltPalette.accentText
+        case .hot: return Color(UIColor(hex: dark ? 0xFF9473 : 0xAE3A12))
+        case .cold: return Color(UIColor(hex: dark ? 0x8FC2FF : 0x245C9C))
+        case .slowed: return Color(UIColor(hex: dark ? 0xE8A23A : 0x8A5208))
+        }
+    }
+
+    /// The tint: the base at Android's alpha (dark 34, light 24 of 255).
+    static func tint(_ kind: ChargingPillKind, dark: Bool) -> Color {
+        let alpha = (dark ? 34.0 : 24.0) / 255
+        switch kind {
+        case .charging, .limit: return VoltPalette.accent.opacity(alpha)
+        case .hot: return Color(UIColor(hex: dark ? 0xF0603A : 0xD2461C)).opacity(alpha)
+        case .cold: return Color(UIColor(hex: dark ? 0x8FC2FF : 0x2F6DB5)).opacity(alpha)
+        case .slowed: return Color(UIColor(hex: dark ? 0xE8A23A : 0xA8650F)).opacity(alpha)
+        }
+    }
+}

@@ -10,18 +10,22 @@ struct VoltDashboard: View {
     let exitSimulation: () -> Void
     /// Lock (true) or unlock (false), through ScooterConnection.lock.
     var lock: (Bool) -> Void = { _ in }
+    var switchChargeTime: () -> Void = {}
     @Environment(\.dynamicTypeSize) private var typeSize
 
     static let lockBarID = "lock-bar"
     private var columns: Int { typeSize.isAccessibilitySize ? 1 : typeSize >= .xxLarge ? 2 : 3 }
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
-            ScrollViewReader { proxy in
             VStack(alignment: .leading, spacing: 12) {
                 if state.isSimulated { SimulationBanner(exit: exitSimulation) }
                 header
                 if state.busy || state.stoppedReason != nil { statusTile }
+                if let charging = state.charging {
+                    ChargingHero(display: charging, preferred: state.chargeTimePreferred, switchTime: switchChargeTime)
+                }
                 batteryTile
                 LockBarView(bar: state.controls.lock, connect: state.canConnect ? retry : nil, toggle: lock)
                     .id(VoltDashboard.lockBarID)
@@ -50,7 +54,14 @@ struct VoltDashboard: View {
                 }
             }
             #endif
-            }
+        }
+        #if DEBUG
+        // Renders only (-voltScroll charging | charging-tiles): scroll the charging view into sight at large text.
+        .onChange(of: state.charging != nil, initial: true) { _, charging in
+            guard charging, let anchor = UserDefaults.standard.string(forKey: "voltScroll"), !anchor.isEmpty else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { proxy.scrollTo(anchor, anchor: .top) }
+        }
+        #endif
         }
         .background(VoltPalette.background.ignoresSafeArea())
         .navigationTitle("")

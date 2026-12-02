@@ -413,7 +413,7 @@ final class DashboardReadingsTests: XCTestCase {
         XCTAssertEqual(session.state, .ready)
         let r = DashboardReadings(telemetry: session.telemetry, nowMs: clock.nowMs, linkUp: true)
         XCTAssertEqual(r.batteryPercent, 74)
-        XCTAssertEqual(r.voltage.number, "52.0")
+        XCTAssertEqual(r.voltage.number, "51.8", "the charge curve's bulk voltage at 74%")
         XCTAssertEqual(r.voltage.unit, "V")
         XCTAssertEqual(r.current.raw.map { $0 < 0 }, true, "charging current is negative")
         XCTAssertNotNil(r.power.number)

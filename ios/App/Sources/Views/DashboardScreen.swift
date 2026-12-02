@@ -77,6 +77,10 @@ struct DashboardState {
     let controls: ControlPanel.Snapshot
     /// Not connecting or connected: the lock bar offers Connect.
     let canConnect: Bool
+    /// The charging view while the scooter charges (Android's charging hero), else nil.
+    let charging: ChargingDisplay?
+    /// The charging time tile's chosen reading (ChargeTimeReadings.LIMIT or FULL).
+    let chargeTimePreferred: Int
 
     init(_ c: ScooterConnection) {
         title = c.title
@@ -99,6 +103,8 @@ struct DashboardState {
         case .idle, .closed, .stopped: canConnect = true
         default: canConnect = false
         }
+        charging = c.charging
+        chargeTimePreferred = c.chargeTimePreferred
     }
 
     var lockText: String {
@@ -141,7 +147,7 @@ struct DashboardContent: View {
         Group {
         switch look {
         case .volt: VoltDashboard(state: state, retry: retry, exitSimulation: { model.disconnect(); router.path = [] },
-                                  lock: { connection.lock($0) })
+                                  lock: { connection.lock($0) }, switchChargeTime: { connection.switchChargeTime() })
         case .ios: IOSDashboard(state: state, retry: retry)
         }
         }

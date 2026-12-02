@@ -140,6 +140,7 @@ final class ParityExportCharging {
         traces(out, tables, repo, curves);
         alerts(out);
         measure(out);
+        finishFrom(out);
         out.key("labels").open('[');
         for (String label : tables.labels) out.str(label);
         out.close(']');
@@ -460,7 +461,8 @@ final class ParityExportCharging {
                 for (int k = 0; k < samples; k++) {
                     double watts = volts * amps * Math.exp(-Math.max(0, bin - 95 + k / (double) samples) / 2.2);
                     points.add(new double[] {mono, bin, Math.round(watts * 100) / 100.0, volts + 0.02 * (bin - 88) + 0.001 * k});
-                    mono += 30_000;
+                    // Within MAX_GAP_MS (25 s), as FinishingCurve.from requires: the Swift port validates a restored finish.
+                    mono += 20_000;
                 }
             }
             points.add(new double[] {mono, 100, Math.round(volts * amps * 0.25 * 100) / 100.0, volts + 0.26});
@@ -1150,6 +1152,113 @@ final class ParityExportCharging {
         }
         for (String profile : new String[] {null, "", "unconfigured", "abc-123"}) unit(out, "key", a(profile), ChargeTimeReadings.key(profile));
         out.close(']');
+    }
+
+    // ---------------------------------------------------------------- FinishingCurve.from (review of #692 r2)
+
+    /**
+     * FinishingCurve.from over finish recordings ({mono, soc, watts, volts} per reading, wall = mono, no gaps marked, no
+     * temperature), a COMPLETE stop: the index its finish starts at, or null. A valid finish first, then each of from's
+     * rules broken once, then seeded random damage. The Swift port uses the same rules to validate a restored finish.
+     */
+    private static void finishFrom(ParityExport.Json out) throws Exception {
+        Class<?> pointClass = Class.forName("com.jjricks.volt.ChargeSessionStore$Point");
+        Class<?> sessionClass = Class.forName("com.jjricks.volt.ChargeSessionStore$Session");
+        Class<?> finishingClass = Class.forName("com.jjricks.volt.ChargeSessionStore$FinishingCurve");
+        Constructor<?> pointNew = pointClass.getDeclaredConstructor(long.class, long.class, double.class, double.class, double.class, double.class,
+                Double.class, boolean.class, ChargeSessionStore.Estimate.class);
+        pointNew.setAccessible(true);
+        Constructor<?> sessionNew = sessionClass.getDeclaredConstructor();
+        sessionNew.setAccessible(true);
+        java.lang.reflect.Method from = finishingClass.getDeclaredMethod("from", sessionClass);
+        from.setAccessible(true);
+        List<double[][]> cases = new ArrayList<double[][]>();
+        double[][] base = finishPoints(1_000_000, 20_000, 88);
+        cases.add(base);
+        cases.add(finishPoints(5_000_000_000L, 24_000, 89));
+        cases.add(finishPoints(4_000_000_000_000_000L, 20_000, 88)); // large times, still exact as doubles (below 2^53)
+        cases.add(finishPoints(-1_000_000, 20_000, 88));
+        cases.add(finishPoints(1_000_000, 5_000, 88)); // too short a span
+        cases.add(finishPoints(1_000_000, 20_000, 92)); // under ten levels
+        cases.add(Arrays.copyOf(base, 60)); // too few readings, not at 100
+        int[] at = {5, 20, 40, base.length - 1};
+        for (int i : at) {
+            cases.add(edit(base, i, 0, base[i - 1][0])); // a reading time that doesn't move on
+            cases.add(edit(base, i, 0, base[i - 1][0] - 1)); // one that goes back
+            cases.add(edit(base, i, 0, base[i - 1][0] + 25_000)); // the longest gap allowed
+            cases.add(edit(base, i, 0, base[i - 1][0] + 25_001)); // just over it
+            cases.add(edit(base, i, 1, base[i - 1][1] - 1)); // the level drops
+            cases.add(edit(base, i, 1, base[i - 1][1] + 2)); // jumps two
+            cases.add(edit(base, i, 1, base[i][1] + 0.5)); // not whole
+            cases.add(edit(base, i, 1, Double.NaN));
+            cases.add(edit(base, i, 2, 0.5)); // power under 1 W
+            cases.add(edit(base, i, 2, Double.NaN));
+        }
+        Random random = new Random(69202);
+        for (int n = 0; n < 40; n++) {
+            double[][] c = finishPoints(random.nextInt(1_000_000_000), 15_000 + random.nextInt(10_000), 85 + random.nextInt(8));
+            for (int k = 0, edits = random.nextInt(3); k < edits; k++) {
+                int i = 1 + random.nextInt(c.length - 1);
+                switch (random.nextInt(4)) {
+                    case 0: c = edit(c, i, 0, c[i][0] + 20_000 - random.nextInt(60_000)); break;
+                    case 1: c = edit(c, i, 1, c[i][1] + random.nextInt(3) - 1); break;
+                    case 2: c = edit(c, i, 2, random.nextDouble() * 2); break;
+                    default: c = Arrays.copyOfRange(c, 0, c.length - random.nextInt(20)); break;
+                }
+            }
+            cases.add(c);
+        }
+        out.key("finishFrom").open('[');
+        for (double[][] c : cases) {
+            Object session = sessionNew.newInstance();
+            Field stop = sessionClass.getDeclaredField("stop");
+            stop.setAccessible(true);
+            stop.set(session, ChargeSessionStore.Stop.COMPLETE);
+            @SuppressWarnings("unchecked") List<Object> points = (List<Object>) field(session, "points");
+            for (double[] p : c) {
+                long mono = (long) p[0];
+                points.add(pointNew.newInstance(mono, mono, p[1], p[3], p[2] / p[3], p[2], null, false, null));
+            }
+            Object finish = from.invoke(null, session);
+            Integer start = null;
+            if (finish != null) {
+                @SuppressWarnings("unchecked") List<Object> kept = (List<Object>) field(finish, "points");
+                start = c.length - kept.size();
+            }
+            out.open('{').key("points").open('[');
+            for (int i = 0; i < c.length; i++) {
+                long mono = (long) c[i][0];
+                out.open('[').str(Long.toString(mono)).str(Double.toString(c[i][1])).str(Double.toString(c[i][2])).str(Double.toString(c[i][3])).close(']');
+            }
+            out.close(']').key("start");
+            if (start == null) out.nul(); else out.num(start);
+            out.close('}');
+        }
+        out.close(']');
+    }
+
+    /** A finish from level `from` to 100: four readings a level below 96%, nine above, `step` ms apart (times below 2^53, exact as doubles). */
+    private static double[][] finishPoints(long start, long step, int from) {
+        List<double[]> points = new ArrayList<double[]>();
+        long mono = start;
+        for (int bin = from - 1; bin < 100; bin++) {
+            int samples = bin < 96 ? 4 : 9;
+            for (int k = 0; k < samples; k++) {
+                double watts = 110 * Math.exp(-Math.max(0, bin - 95 + k / (double) samples) / 2.2);
+                points.add(new double[] {mono, bin, Math.round(watts * 100) / 100.0, 54 + 0.02 * (bin - 88) + 0.001 * k});
+                mono += step;
+            }
+        }
+        points.add(new double[] {mono, 100, 27.5, 54.3});
+        return points.toArray(new double[0][]);
+    }
+
+    /** A copy with one value changed. */
+    private static double[][] edit(double[][] points, int i, int column, double value) {
+        double[][] copy = new double[points.length][];
+        for (int k = 0; k < points.length; k++) copy[k] = points[k].clone();
+        copy[i][column] = value;
+        return copy;
     }
 
     // ---------------------------------------------------------------- the check across JDKs

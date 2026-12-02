@@ -150,11 +150,11 @@ final class AppModel: ObservableObject {
     }
 
     @discardableResult
-    func startSimulation() -> ScooterConnection {
+    func startSimulation(charge: SimulationScene.Charge = SimulationScene.Charge()) -> ScooterConnection {
         if let connection, connection.isSimulated, connection.phase != .closed { return connection }
         disconnect()
         let scheduler = makeScheduler()
-        let c = ScooterConnection(scooterID: nil, title: L.simulatedScooter, transport: SimulatedTransport(scheduler: scheduler),
+        let c = ScooterConnection(scooterID: nil, title: L.simulatedScooter, transport: SimulatedTransport(scheduler: scheduler, charge: charge),
                                   scheduler: scheduler, saved: { nil },
                                   keyFor: { OwnerIdentity(hex: SimulationScene.ownerKey) })
         use(c)

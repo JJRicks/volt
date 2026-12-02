@@ -13,10 +13,12 @@ final class SimulatedTransport: ConnectionTransport {
     private let scheduler: SessionScheduler
     private var running = false
     private var generation = 0
+    private let charge: SimulationScene.Charge
 
-    init(scheduler: SessionScheduler) {
+    init(scheduler: SessionScheduler, charge: SimulationScene.Charge = SimulationScene.Charge()) {
         self.scheduler = scheduler
-        scene = SimulationScene(scheduler: scheduler)
+        self.charge = charge
+        scene = SimulationScene(scheduler: scheduler, charge: charge)
     }
 
     var link: ScooterLink { scene.scooter }
@@ -27,7 +29,7 @@ final class SimulatedTransport: ConnectionTransport {
     func open() {
         generation += 1
         running = true
-        if scene.scooter.closed { scene = SimulationScene(scheduler: scheduler) }
+        if scene.scooter.closed { scene = SimulationScene(scheduler: scheduler, charge: charge) }
         let g = generation
         events?.transportConnecting()
         scheduler.after(300) { [weak self] in

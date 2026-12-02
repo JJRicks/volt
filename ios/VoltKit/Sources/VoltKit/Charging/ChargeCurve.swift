@@ -33,18 +33,64 @@ extension ChargeSessionStore {
         public let points: [FinishPoint]
         private let reach: [Double]
 
-        /// Nil for damaged data: no points, or a battery level that isn't a finite 0-100 (the first one included, which
-        /// every query reads).
+        /// ChargeSessionStore.MAX_GAP_MS: the longest step between two readings a finish keeps.
+        public static let MAX_GAP_MS: Int64 = 25_000
+
+        /// A restored finish (a backup, saved state): nil for damaged data. The points must be a finish
+        /// FinishingCurve.from could have kept: every step passes its rules (continues), at least 61 readings over ten
+        /// or more levels and ten minutes, ending at 100%, with finite power and voltage. Reading times only move on, by
+        /// at most MAX_GAP_MS, so no time arithmetic here or in the queries can overflow.
         public init?(points: [FinishPoint]) {
-            guard let first = points.first, first.soc.isFinite, first.soc >= 0, first.soc <= 100,
-                  points.allSatisfy({ $0.soc.isFinite && $0.soc >= 0 && $0.soc <= 100 }) else { return nil }
+            guard points.count >= Self.MIN_POINTS, let first = points.first, let last = points.last, last.soc == 100,
+                  first.soc.isFinite, 100 - first.soc >= 10,
+                  points.allSatisfy({ $0.power.isFinite && $0.voltage.isFinite }) else { return nil }
+            for i in 1..<points.count where !Self.continues(points[i - 1], points[i]) { return nil }
+            guard last.mono - first.mono >= Self.MIN_SPAN_MS else { return nil }
+            self.init(checked: points)
+        }
+
+        /// Java's constructor, for points already checked.
+        private init(checked points: [FinishPoint]) {
             self.points = points
+            let first = points[0]
             var reach = [Double](repeating: .nan, count: 101)
             var level = chInt(first.soc.rounded(.up))
             for point in points {
                 while level <= 100 && point.soc >= Double(level) { reach[level] = Double(point.mono - first.mono) / 60000; level += 1 }
             }
             self.reach = reach
+        }
+
+        static let MIN_POINTS = 61
+        static let MIN_SPAN_MS: Int64 = 600_000
+
+        /// One step of a finish as FinishingCurve.from keeps it: the time moves on by at most MAX_GAP_MS; the level is
+        /// whole, never falls and rises by at most one, from below 100%; power at least 1 W, until 100%. (The recording's
+        /// gap marks, wall clock and temperatures, which from also checks, are not part of a FinishPoint.) A step whose
+        /// time difference overflows is a break here, where Java's long arithmetic would wrap.
+        static func continues(_ before: FinishPoint, _ point: FinishPoint) -> Bool {
+            let (step, overflow) = point.mono.subtractingReportingOverflow(before.mono)
+            return !(overflow || point.mono <= before.mono || step > MAX_GAP_MS
+                     || point.soc < before.soc || point.soc - before.soc > 1
+                     || point.soc != point.soc.rounded(.down) || before.soc != before.soc.rounded(.down)
+                     || before.soc >= 100 || before.power < 1
+                     || (point.soc < 100 && point.power < 1))
+        }
+
+        /// Port of FinishingCurve.from(session) for a COMPLETE recording's readings (normalTemperatures false): the
+        /// finish after the last break, starting at the first observed rise, or nil when what is left is too short.
+        public static func from(points: [FinishPoint]) -> FinishingCurve? {
+            if points.count < MIN_POINTS || points[points.count - 1].soc != 100 { return nil }
+            var start = -1
+            for i in 1..<points.count {
+                let before = points[i - 1], point = points[i]
+                if !continues(before, point) { start = -1; continue }
+                if start < 0 && point.soc > before.soc { start = i }
+            }
+            if start < 0 || points.count - start < MIN_POINTS || 100 - points[start].soc < 10 { return nil }
+            let (span, overflow) = points[points.count - 1].mono.subtractingReportingOverflow(points[start].mono)
+            if overflow || span < MIN_SPAN_MS { return nil }
+            return FinishingCurve(checked: Array(points[start...]))
         }
 
         /// The recording's own minutes from its start to its first reading at target or above; nil below its start.
@@ -78,7 +124,7 @@ extension ChargeSessionStore {
                     for point in stage { lowVolts = chMin(lowVolts, point.voltage); highVolts = chMax(highVolts, point.voltage) }
                     if liveVolts < lowVolts - Self.FLAT_VOLT_TOLERANCE || liveVolts > highVolts + Self.FLAT_VOLT_TOLERANCE { return nil }
                 }
-                at = Double(stage[0].mono + next.mono) / 2
+                at = Double(stage[0].mono &+ next.mono) / 2 // Java's long sum, which wraps rather than traps
             } else if let liveVolts {
                 let finish = points[points.count - 1].mono
                 let samples = stage.map { [$0.power, $0.voltage, Double(finish - $0.mono) / 60000] }

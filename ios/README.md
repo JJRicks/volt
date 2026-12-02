@@ -44,7 +44,8 @@ changes.
 | `Controls/` | `ModelRegistry` (every rule and per-model fact), `DeviceDescriptor`, `FeatureVariant`, `KickStartTry`, `ScooterCommands`, `WireCommands`, `StatusFields`, `CapabilityResolver`, `MutationGate`, `ScooterPowerState`, `KeepOnCharging` (decisions, no timers), `NaveeModels` (as `ScooterModels`), `SimulatorModels`, `SettingsRows`, `SettingsChange` |
 | `App/ModelNames.swift` | `ModelRegistry.modelName` (with its KNOWN names) and `driveModeLabelProduct` |
 | `App/OwnerKeyText.swift` | `KeyRoute.ofIdentityInput`'s typed-key shape |
-| `Charging/` | Ported: charging. `ChargingEstimate` (every layer, `withUsableCapacity`, `withFinishAllowance`), the UT5 MAX references and pack model, `FastChargeTaper`, `ChargeSlowdown`, `FinishAllowance`, `UsableCapacity`, `ChargeReferenceGate`, `ChargeProgressTracker`, `ChargeCurrentAverage`, `ChargeEstimateHold`, `ChargerDetection`, `LearnedChargerMatch`, the learned curve's queries (`ChargeSessionStore.Curve`, `ChargeTaperMatcher`), `ChargeAlertPolicy`, `ChargeMeasureWindow`, `ChargeTimeReadings`' reading choice; `ChargeEstimator` runs them in `ScooterService`'s order. Not charge recording or its storage. |
+| `Charging/` | Ported: charging. `ChargingEstimate` (every layer, `withUsableCapacity`, `withFinishAllowance`), the UT5 MAX references and pack model, `FastChargeTaper`, `ChargeSlowdown`, `FinishAllowance`, `UsableCapacity`, `ChargeReferenceGate`, `ChargeProgressTracker`, `ChargeCurrentAverage`, `ChargeEstimateHold`, `ChargerDetection`, `LearnedChargerMatch`, the learned curve's queries (`ChargeSessionStore.Curve`, `ChargeTaperMatcher`), `ChargeAlertPolicy`, `ChargeMeasureWindow`, `ChargeTimeReadings`' reading choice, `FinishingCurve.from`; `ChargeEstimator` runs them in `ScooterService`'s order. Not charge recording or its storage. |
+| `App/ChargingDisplay.swift` | The charging view's words and choices: `DashboardScreen`'s charging hero (`chargeTimeLabels`, `showChargeTime`, `duration`, the time tile's two readings), `ChargingPillStatus` (kind, rungs, degrees), and `ScooterService.chargeFrame`'s frame from the readings (`ChargeFrames`) |
 | `Rides/` (range and rides) | `PowerSign`, `LiveRangeEstimator`, `RangeReadout`, `LearnedRangeEstimate`, `RangeSource`, `RangeFollowPolicy`, `RangeFigure` (numbers), `RideText`, `RideStore`'s summary maths and keep rule (from journal rows; not the file), `RideAutoStopPolicy`, `RideChargeRule`, `RideAutoEnds`, `RideTotals`, `RideTotalsLadder`, `RideAverages`, `ChartScale`, `RideChartData` (the scooter's series) |
 
 ### Not ported yet
@@ -82,9 +83,14 @@ and refuses every such frame.
   a sleep never admits Lock. `awakeMs` stops in sleep (Android's uptimeMillis): it times the scooter's silence.
 - **The poll follows the scooter's replies** as well as a timer, because iOS suspends timers in the background and wakes
   the app only when the scooter sends something.
-- **Charging takes the model as products.** `ChargeEstimator.Setup` takes `ModelRegistry.chargeReferenceProduct` and
-  `chargeFinishProduct` as numbers (2538, 24182 or none) until the rest of `ModelRegistry` is ported, and whether a model
-  is offered charge alerts is `ChargeAlertPolicy.step`'s input for the same reason.
+- **Charging without past charges.** The iPhone keeps no charge recordings yet, so the estimate runs without learned
+  curves or learned usable capacity (Android learns both from saved charges): references, current rate and the finish
+  allowance only. `UsableCapacity.Learned` carries its scooter's profile, and `ChargeEstimator` ignores one from another
+  scooter, as it does curves. The charger is Automatic (detection); Android's charger setting lives in its charging
+  settings, not on the dashboard, and isn't ported. In Simulation the charger is the scene's standard one, as Android's
+  simulation does, and the plug-in hold never applies there. A restored finish (`FinishingCurve(points:)`) must pass
+  `FinishingCurve.from`'s rules, and a saved charge-alert time outside the wall clock's range ends the saved session:
+  iOS-only checks (Java keeps the values and its longs wrap).
 - **The advertised model ID comes from the manufacturer data**, which iOS hands over already parsed. Android's fallback
   to raw scan-record bytes has no counterpart.
 
@@ -106,13 +112,16 @@ xcodebuild -project Volt.xcodeproj -scheme Volt -destination 'platform=iOS Simul
 - **Screens:** My scooters (model, name, connection state); Add a scooter (a foreground scan, then the owner key,
   typed and masked with a reveal toggle; the QR route's place is marked); the dashboard (connection and owner-check
   state, battery, voltage, current, power, speed, the scooter's range estimate, the lock bar, odometer,
-  charging, drive mode, "Controls" and "More readings" by Telemetry's groups); Controls (the rows the resolver offers
-  this model, in Android's page order: `ControlsPages`); Simulation ("Try it without a scooter").
-- **Writes only through the gate.** The lock bar and the Controls page change the scooter only through
-  `ScooterConnection.lock` / `change`, i.e. `Session.lock` / `Session.change` (CapabilityResolver, MutationGate,
-  readback). `ControlPanel` (VoltKit) builds what they show: each row offers exactly the values its decision allows,
-  so no value outside the official range is ever presented; never the PIN, proximity unlock, releasing the scooter,
-  firmware or charge-start times. A change with no readback in time reconnects, as on Android.
+  charging (while charging, Android's charging view: the pill, the percent, the bar with the limit's marker, Charging
+  power and the time to full or to the limit, two readings switched by a tap), drive mode, "Controls" and "More
+  readings" by Telemetry's groups); Controls (the rows the resolver offers this model, in Android's page order:
+  `ControlsPages`); Simulation ("Try it without a scooter").
+- **Writes only through the gate.** The lock bar (a slide, as Android's Home lock) and the Controls page change the
+  scooter only through `ScooterConnection.lock` / `change`, i.e. `Session.lock` / `Session.change` (CapabilityResolver,
+  MutationGate, readback). `ControlPanel` (VoltKit) builds what they show: each row offers exactly the values its
+  decision allows, so no value outside the official range is ever presented; never the PIN, proximity unlock,
+  releasing the scooter, firmware, charge-start times or Scheduled charging (until Android's ChargeScheduleController
+  flow is ported). A change with no readback in time reconnects, as on Android.
 - **Whose key goes where:** before connecting, a scooter is a saved one by its CoreBluetooth identifier or by the
   address in its advertisement, and only when no other saved scooter fits as well; after the owner check its serial
   must match. A key is never offered to anything else, except the one scooter picked in Add. Keys live only in the
@@ -140,7 +149,7 @@ to `Parity/*.json`. Numbers are stored as the hex of their IEEE 754 bits, so the
 | `controls-ui-v1.json` | `ControlsPages` (every page's rows, cards, links and Lab entries, `pageOf`) and the rows each of 53 models offers by MainActivity's rules (`tests/ParityExportControlsUi.java`) |
 | `app-v1.json` | Model names and drive-mode name tables for serial and model ID combinations, typed owner keys, the simulator's serial region (`tests/ParityExportApp.java`) |
 | `rides-v1.json` | `tests/ParityExportRides.java`: PowerSign sequences; the live range over LiveRangeScenarios' rides and hand-made edges (compared within 1e-9 relative: it uses `exp`); the learned range over LearnedRangeEstimateTest's fixtures; 59 rides' summaries, evidence and shown text from their journal rows; 60 short rides through the keep rule; six rides' chart series (preview and full); the automatic ends; the riding totals across midnight, week, month and DST edges; the ladder and the averages |
-| `charging-v1.json` | From `tests/ParityExportCharging.java`: the charging layers' functions over grids (with `StockPackParity`'s cases), learned curves (synthetic evidence, and the committed owner charges through the production store) with their queries, 43 charges (33,483 readings) run frame by frame through the observers and the estimate (the committed owner charges, `StockVoltageReplayTrace`'s, synthetic ones), charge alert and measuring-window runs. Its numbers are Java's `Double.toString`, which round-trips exactly. |
+| `charging-v1.json` | From `tests/ParityExportCharging.java`: the charging layers' functions over grids (with `StockPackParity`'s cases), learned curves (synthetic evidence, and the committed owner charges through the production store) with their queries, 43 charges (33,483 readings) run frame by frame through the observers and the estimate (the committed owner charges, `StockVoltageReplayTrace`'s, synthetic ones), charge alert and measuring-window runs, and `FinishingCurve.from` over 87 finish recordings (valid, each rule broken, seeded damage). Its numbers are Java's `Double.toString`, which round-trips exactly. |
 
 A charging value that passes through `log`, `exp` or `pow` may differ from the JDK's in the last bit, so those are
 compared within 1e-9 relative (the tests say which, and count them); every other number matches bit for bit.
