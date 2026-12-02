@@ -255,6 +255,30 @@ final class ControlPanelTests: XCTestCase {
         XCTAssertFalse(charge.lastKnown)
     }
 
+    /// #695 r3: the units labels (Row.shown, Snapshot.shown) change only the labels: a last known value and the
+    /// confirmation counter (and every other field) come through for mi, km and dual.
+    func testShownUnitsKeepsLastKnownAndConfirmations() {
+        var row = ControlPanel.Row(key: "maximum_speed", label: "Maximum speed", about: "", kind: .topSpeed, unit: "km/h",
+                                   options: [.init(value: 25, label: "25 km/h"), .init(value: 50, label: "50 km/h")],
+                                   current: 50, currentText: "50 km/h", enabled: false, pendingValue: nil, note: "n")
+        row.lastKnown = true
+        row.confirmations = 3
+        let snapshot = ControlPanel.Snapshot(lock: ControlPanel.Snapshot.empty.lock,
+                                             sections: [.init(page: "controls", title: "Controls", rows: [row])], live: true)
+        for units in ["mi", "km", "dual"] {
+            for shown in [row.shown(units: units), snapshot.shown(units: units).sections[0].rows[0]] {
+                XCTAssertTrue(shown.lastKnown, units)
+                XCTAssertEqual(shown.confirmations, 3, units)
+                XCTAssertEqual(shown.current, 50, units)
+                XCTAssertFalse(shown.enabled, units)
+                XCTAssertEqual(shown.note, "n", units)
+                XCTAssertEqual(shown.kind, .topSpeed, units)
+                XCTAssertEqual(shown.options.map(\.value), [25, 50], "values stay km/h (\(units))")
+            }
+        }
+        XCTAssertNotEqual(row.shown(units: "mi").currentText, "50 km/h", "the label follows the units")
+    }
+
     func testTheLockBarTakesTheNewestReportFromEither0x70Or0x90() {
         let rig = open()
         XCTAssertEqual(rig.lock.state, .locked)

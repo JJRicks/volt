@@ -88,10 +88,10 @@ public final class ControlPanel {
         public let kind: Kind
         public let unit: String
         /// Every value the row offers: exactly those its decision allows, in order.
-        public let options: [Option]
+        public internal(set) var options: [Option]
         /// The scooter's value by readback, else its last known value (lastKnown), or nil.
         public let current: Int?
-        public let currentText: String?
+        public internal(set) var currentText: String?
         /// A tap may ask for a change now (the gate decides again when it's sent).
         public let enabled: Bool
         /// The value being written, while it waits for its readback.
