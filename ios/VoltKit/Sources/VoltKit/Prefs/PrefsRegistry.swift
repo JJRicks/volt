@@ -45,7 +45,7 @@ public enum PrefsRegistry {
         public static let rideChartKey = Pref<String>("app_settings", "ride_chart_key", .preferences, fallback: .string("power_w"), reads: ["\"power_w\""],
             about: "Reading the ride graph shows first.")
         public static let lastRideLabel = Pref<String>("app_settings", "last_ride_label", .preferences, reads: [],
-            about: "Name last used for a ride recording.")
+            about: "Registered for backups; Volt's Java has no read or write site for it today.")
         public static let hapticsEnabled = Pref<Bool>("app_settings", "haptics_enabled", .preferences, fallback: .boolean(true), reads: ["true"],
             about: "Haptic feedback switch.")
         public static let autoConnect = Pref<Bool>("app_settings", "auto_connect", .preferences, fallback: .boolean(true), reads: ["true"],
@@ -79,7 +79,7 @@ public enum PrefsRegistry {
         public static let textScale = Pref<Float>("app_settings", "text_scale", .preferences, fallback: .float(1), allowed: .floatRange(0.5...3), reads: ["1"],
             about: "Volt's own text size (0.5 to 3).")
         public static let mapStyle = Pref<String>("app_settings", "map_style", .preferences, allowed: .oneOf(["dark", "light"]), reads: ["null"],
-            about: "Dark map on or off.")
+            about: "The online maps' dark or light style; absent follows the app theme.")
         public static let mapUsgsByDefault = Pref<Bool>("app_settings", "map_usgs_by_default", .preferences, fallback: .boolean(false), reads: ["false"],
             about: "USGS was saved by the old default, not chosen.")
         public static let mapStorageLimitMb = Pref<Int>("app_settings", "map_storage_limit_mb", .preferences, fallback: .int(250), allowed: .ints([100, 250, 1000]), reads: ["250"],
@@ -135,7 +135,7 @@ public enum PrefsRegistry {
         public static let chargeLiveEnabled = Pref<Bool>("app_settings", "charge_live_enabled", .preferences, fallback: .boolean(true), reads: ["true"],
             about: "Live charging on or off.")
         public static let chargeLiveLockDetail = Pref<String>("app_settings", "charge_live_lock_detail", .preferences, fallback: .string("details"), allowed: .oneOf(["details", "level", "hidden"]), reads: ["null"],
-            about: "Live charging on the lock screen: Details or Level.")
+            about: "Live charging on the lock screen: details, level or hidden.")
         public static let chargeLiveChip = Pref<String>("app_settings", "charge_live_chip", .preferences, fallback: .string("level"), allowed: .oneOf(["level", "finish"]), reads: ["null"],
             about: "Live Update chip choice (Android 16).")
         public static let keepOnCharging = Pref<Bool>("app_settings", "keep_on_charging", .preferences, fallback: .boolean(false), reads: ["false"],
