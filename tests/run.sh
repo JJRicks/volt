@@ -161,6 +161,7 @@ sources+=("$TEST_DIR/ParityExport.java" "$TEST_DIR/ParityExportCharging.java")
 sources+=("$TEST_DIR/ParityExportApp.java")
 # Its range and rides cases (tests/ParityExportRides.java; LiveRangeScenarios, RideText and RangeFigure come from the lists above and below).
 sources+=("$TEST_DIR/ParityExportRides.java" "$APP_DIR/src/com/jjricks/volt/RangeSource.java" "$APP_DIR/src/com/jjricks/volt/RideChargeRule.java")
+sources+=("$TEST_DIR/ParityExportControls.java")
 # Model compatibility suites (separate block to limit merge conflicts with sibling branches).
 COMPAT_TESTS=(DeviceDescriptor AdvertisedIdentity StatusFields WireCommands ModelRegistry ScooterPowerState CapabilityResolver MutationGate ReadPolicy DiscoveryCoordinator CompatibilityReport TestJournal GuidedTest ReportInvite ConnectionReport UpdateCheck VersionName DriveModeSurvey NaveeModels IssueReport ModelTiles CommandLog DiagnosticsBundle CrashRecord ProximityFollowUp)
 for name in "${COMPAT_TESTS[@]}"; do sources+=("$APP_DIR/src/com/jjricks/volt/$name.java" "$TEST_DIR/${name}Test.java"); done
