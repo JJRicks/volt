@@ -39,6 +39,8 @@ for case in cases:
     if not (280 <= width <= 1600 and 280 <= height <= 1800 and .8 <= float(font) <= 2 and theme in ("dark", "light")):
         parser.error("Unreasonable viewport/font/theme fixture")
     parsed.append((width, height, font, theme))
+# The font scale goes back to what this run found (as run-backups.py does), not to a fixed default.
+found_font = adb("shell", "settings", "get", "system", "font_scale").strip()
 try:
     # A synthetic ready-state GATT tests Record without connecting to any radio.
     adb("shell", "settings", "put", "global", "hidden_api_policy", "1")
@@ -76,4 +78,5 @@ finally:
         adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", original_ime, optional=True)
     adb("shell", "wm", "size", "reset", optional=True)
     adb("shell", "wm", "density", "reset", optional=True)
-    adb("shell", "settings", "put", "system", "font_scale", "1.0", optional=True)
+    if found_font in ("", "null"): adb("shell", "settings", "delete", "system", "font_scale", optional=True)
+    else: adb("shell", "settings", "put", "system", "font_scale", found_font, optional=True)

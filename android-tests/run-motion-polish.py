@@ -39,6 +39,8 @@ for package in ('com.jjricks.volt.tests', 'com.jjricks.volt'):
 run('install', str(Path(args.app).resolve()))
 run('install', str(Path(args.runner).resolve()))
 run('shell', 'cmd', 'bluetooth_manager', 'disable')
+# The animator scale goes back to what this run found (as run-release-sweep.py does), not to a fixed default.
+found_animator = run('shell', 'settings', 'get', 'global', 'animator_duration_scale').strip()
 results = []
 try:
     for case in cases:
@@ -70,7 +72,8 @@ try:
 finally:
     run('shell', 'wm', 'size', 'reset', check=False)
     run('shell', 'wm', 'density', 'reset', check=False)
-    run('shell', 'settings', 'put', 'global', 'animator_duration_scale', '1', check=False)
+    # Found unset, it stays an explicit 1: deleting it keeps Android's in-memory scale (run-release-sweep.py).
+    run('shell', 'settings', 'put', 'global', 'animator_duration_scale', found_animator if found_animator not in ('', 'null') else '1', check=False)
     (out / 'results.json').write_text(json.dumps(results, indent=2) + '\n')
 if not results or not all(r['passed'] for r in results):
     raise SystemExit(1)

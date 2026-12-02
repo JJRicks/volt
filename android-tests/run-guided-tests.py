@@ -45,6 +45,9 @@ for package in ('com.jjricks.volt.tests', PACKAGE):
 run('install', '--no-incremental', str(args.app.resolve()))
 run('install', '--no-incremental', str(args.runner.resolve()))
 run('shell', 'cmd', 'bluetooth_manager', 'disable')
+# The font scale goes back to what this run found (as run-backups.py does), not to a fixed default; read with the
+# other settings, before any of them changes.
+found_font = run('shell', 'settings', 'get', 'system', 'font_scale').strip()
 previous_policy = run('shell', 'settings', 'get', 'global', 'hidden_api_policy').strip()
 previous_demo = run('shell', 'settings', 'get', 'global', 'sysui_demo_allowed').strip()
 run('shell', 'settings', 'put', 'global', 'hidden_api_policy', '1')
@@ -117,7 +120,8 @@ try:
 finally:
     run('shell', 'am', 'broadcast', '-a', 'com.android.systemui.demo', '-e', 'command', 'exit', check=False)
     run('shell', 'wm', 'size', 'reset', check=False); run('shell', 'wm', 'density', 'reset', check=False)
-    run('shell', 'settings', 'put', 'system', 'font_scale', '1.0', check=False)
+    if found_font in ('', 'null'): run('shell', 'settings', 'delete', 'system', 'font_scale', check=False)
+    else: run('shell', 'settings', 'put', 'system', 'font_scale', found_font, check=False)
     if previous_policy in ('', 'null'):
         run('shell', 'settings', 'delete', 'global', 'hidden_api_policy', check=False)
     else:

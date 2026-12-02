@@ -609,8 +609,9 @@ def registered():
 
 
 def uncovered():
+    """Every validation with no step: those with a manifest element and the ValidationParts (PARTS), which have none."""
     covered = {c for step in STEPS for c in step['covers']}
-    return [name for name in registered() if name not in covered and name not in EXCLUDED]
+    return [name for name in sorted(set(registered()) | set(PARTS)) if name not in covered and name not in EXCLUDED]
 
 
 def closing_lines(rows):
@@ -970,12 +971,20 @@ STORE = 'com.android.vending'
 store_enabled = f'package:{STORE}' in adb('shell', 'pm', 'list', 'packages', '-e', STORE).split()
 heads_up = adb('shell', 'settings', 'get', 'global', 'heads_up_notifications_enabled').strip()
 animator = adb('shell', 'settings', 'get', 'global', 'animator_duration_scale').strip()
+# Put back as found at the end, as each runner does (a step that changes it puts back what it found too).
+font = adb('shell', 'settings', 'get', 'system', 'font_scale').strip()
 if animator not in ('', 'null', '1', '1.0'):
     print(f'animator_duration_scale was {animator} on {args.serial}: every step runs at 1, and {animator} is put back at the end', flush=True)
 
 
 def animations_on():
     adb('shell', 'settings', 'put', 'global', 'animator_duration_scale', '1', check=False)
+
+
+def font_default():
+    """Every step starts at font scale 1. Runners put back the scale they found, so a runner stopped at its timeout
+    (its finally never ran) would otherwise hand its last case's scale to every later step."""
+    adb('shell', 'settings', 'put', 'system', 'font_scale', '1.0', check=False)
 
 
 results = []
@@ -990,7 +999,7 @@ try:
         if args.only and step['name'] not in args.only: continue
         started = time.monotonic()
         mark = adb('shell', "date '+%m-%d %H:%M:%S.000'").strip()
-        try: await_settled(); clear_error_dialogs(); animations_on(); passed, output = run_step(step)
+        try: await_settled(); clear_error_dialogs(); animations_on(); font_default(); passed, output = run_step(step)
         except Exception as error: passed, output = False, f'{type(error).__name__}: {error}'
         if not passed:
             try: output += ''.join(f'\nANR during step: {anr}' for anr in anrs_since(mark))
@@ -1018,7 +1027,8 @@ try:
 finally:
     for package in (PKG + '.tests', PKG): adb('uninstall', package, check=False)
     adb('shell', 'wm', 'size', 'reset', check=False); adb('shell', 'wm', 'density', 'reset', check=False)
-    adb('shell', 'settings', 'put', 'system', 'font_scale', '1.0', check=False)
+    if font in ('', 'null'): adb('shell', 'settings', 'delete', 'system', 'font_scale', check=False)
+    else: adb('shell', 'settings', 'put', 'system', 'font_scale', font, check=False)
     # A setting found unset stays at an explicit 1: deleting it keeps Android's in-memory scale, and
     # Android applies a put asynchronously, so a delete straight after putting 1 could still keep a 0.
     if animator in ('', 'null', '1', '1.0'): animations_on()
