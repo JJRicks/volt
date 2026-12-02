@@ -324,7 +324,9 @@ final class KeepOnCharging {
     /** When the hold began: the charge read complete, else a recording completed at the target still charging; the later. */
     private Long holdFrom(String profile) {
         Long done = profile == null ? null : finishedAt.get(profile), wait = profile == null ? null : awaitOff.get(profile);
-        return done == null ? wait : wait == null ? done : Math.max(done, wait);
+        if (done == null) return wait;
+        if (wait == null) return done;
+        return Math.max(done, wait);
     }
 
     /**
