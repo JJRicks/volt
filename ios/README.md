@@ -83,7 +83,9 @@ to `Parity/*.json`. Numbers are stored as the hex of their IEEE 754 bits, so the
 | `charging-v1.json` | From `tests/ParityExportCharging.java`: the charging layers' functions over grids (with `StockPackParity`'s cases), learned curves (synthetic evidence, and the committed owner charges through the production store) with their queries, 43 charges (33,483 readings) run frame by frame through the observers and the estimate (the committed owner charges, `StockVoltageReplayTrace`'s, synthetic ones), charge alert and measuring-window runs. Its numbers are Java's `Double.toString`, which round-trips exactly. |
 
 A charging value that passes through `log`, `exp` or `pow` may differ from the JDK's in the last bit, so those are
-compared within 1e-9 relative (the tests say which, and count them); every other number matches bit for bit.
+compared within 1e-9 relative (the tests say which, and count them); every other number matches bit for bit. For the
+same reason `tests/run.sh` checks `charging-v1.json` token by token, numbers within 1e-9 relative, when another JDK's
+bytes differ from the committed file's.
 
 `tests/run.sh` checks that the files still match the Java and fails if they don't. After a deliberate change to the
 Java behind them, run `bash tests/parity-export.sh`, port the change to VoltKit, and commit both together.

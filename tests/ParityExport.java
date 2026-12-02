@@ -52,7 +52,8 @@ public final class ParityExport {
             if (args[0].equals("--write")) {
                 Files.createDirectories(folder);
                 Files.write(path, wanted);
-            } else if (!Files.exists(path) || !Arrays.equals(Files.readAllBytes(path), wanted)) {
+            } else if (!Files.exists(path) || !Arrays.equals(Files.readAllBytes(path), wanted)
+                    && !ParityExportCharging.matches(file.getKey(), Files.readAllBytes(path), wanted)) {
                 stale.add(file.getKey());
             }
         }

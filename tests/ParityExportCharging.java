@@ -1117,4 +1117,57 @@ final class ParityExportCharging {
         for (String profile : new String[] {null, "", "unconfigured", "abc-123"}) unit(out, "key", a(profile), ChargeTimeReadings.key(profile));
         out.close(']');
     }
+
+    // ---------------------------------------------------------------- the check across JDKs
+
+    /**
+     * Whether the committed charging file still matches this JDK's output where the bytes differ: token by token, every
+     * string that is a number within 1e-9 relative of the committed one, everything else the same. Values that pass
+     * through Math.log, exp or pow differ in the last bit between JDKs and platforms (the committed file is written on
+     * one, CI runs another), as they may on Swift's side, which compares them the same way. Prints the first differences.
+     */
+    static boolean matches(String name, byte[] committed, byte[] wanted) {
+        if (!name.startsWith("charging-")) return false;
+        List<String> a = tokens(new String(committed, java.nio.charset.StandardCharsets.UTF_8));
+        List<String> b = tokens(new String(wanted, java.nio.charset.StandardCharsets.UTF_8));
+        int shown = 0, close = 0;
+        boolean same = a.size() == b.size();
+        if (!same) System.err.println(name + ": " + a.size() + " tokens committed, " + b.size() + " now");
+        for (int i = 0; i < Math.min(a.size(), b.size()); i++) {
+            String x = a.get(i), y = b.get(i);
+            if (x.equals(y)) continue;
+            Double dx = number(x), dy = number(y);
+            if (dx != null && dy != null && Math.abs(dx - dy) <= 1e-9 * Math.max(Math.abs(dx), Math.abs(dy))) { close++; continue; }
+            same = false;
+            if (shown++ < 10) System.err.println(name + ": token " + i + " committed " + x + ", now " + y);
+            if (!a.equals(b) && a.size() != b.size()) break;
+        }
+        if (same) System.out.println(name + ": " + close + " numbers differ from this JDK's in the last bits only (within 1e-9)");
+        return same;
+    }
+
+    private static Double number(String token) {
+        if (token.length() < 3 || token.charAt(0) != '"') return null;
+        try { return Double.valueOf(token.substring(1, token.length() - 1)); } catch (NumberFormatException not) { return null; }
+    }
+
+    /** JSON tokens: quoted strings whole (a frame line's numbers apart, at its commas), and every other run of characters. */
+    private static List<String> tokens(String json) {
+        List<String> out = new ArrayList<String>();
+        int i = 0, n = json.length();
+        while (i < n) {
+            char c = json.charAt(i);
+            if (c == '"') {
+                int j = i + 1;
+                while (json.charAt(j) != '"') j += json.charAt(j) == '\\' ? 2 : 1;
+                String body = json.substring(i + 1, j);
+                if (body.indexOf(',') >= 0 && body.matches("[-0-9.,E]*")) for (String part : body.split(",", -1)) out.add('"' + part + '"');
+                else out.add(json.substring(i, j + 1));
+                i = j + 1;
+            } else if (Character.isWhitespace(c)) i++;
+            else if ("[]{}:,".indexOf(c) >= 0) { out.add(String.valueOf(c)); i++; }
+            else { int j = i; while (j < n && "[]{}:,\"".indexOf(json.charAt(j)) < 0 && !Character.isWhitespace(json.charAt(j))) j++; out.add(json.substring(i, j)); i = j; }
+        }
+        return out;
+    }
 }
