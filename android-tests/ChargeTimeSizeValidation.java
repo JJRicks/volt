@@ -45,7 +45,7 @@ import com.jjricks.volt.*;
  * power's size, and never in English. Sizes are recorded in the checks; argument diagnose records without failing.
  * Sends no scooter command.
  */
-public final class ChargeTimeSizeValidation extends ValidationInstrumentation {
+public final class ChargeTimeSizeValidation extends ValidationPart {
     private static final int LIMIT = 0, FULL = 1;
     private MainActivity activity;
     private ScooterService service;
@@ -247,7 +247,7 @@ public final class ChargeTimeSizeValidation extends ValidationInstrumentation {
     private void screenshot(String name) throws Exception {
         File file = new File(dir(), name + ".png"); Bitmap bitmap = getUiAutomation().takeScreenshot(); require(bitmap != null, "Screenshot unavailable");
         try (FileOutputStream out = new FileOutputStream(file)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); } finally { bitmap.recycle(); }
-        screenshots.add(file.getAbsolutePath()); TextCensus.write(this, file);
+        screenshots.add(file.getAbsolutePath()); TextCensus.write(runner(), file);
     }
     private SharedPreferences settings() { return prefs("app_settings"); }
     private SharedPreferences prefs(String name) { return getTargetContext().getSharedPreferences(name, Context.MODE_PRIVATE); }

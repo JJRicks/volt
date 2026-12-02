@@ -33,7 +33,7 @@ import java.util.regex.Pattern;
  * scooter, whose trip is already past 6 km and 23 minutes. Back and reopen starts over; rotation and a
  * recreated activity keep counting. Disposable emulator only: it refuses a device or an app with data.
  */
-public final class RidingFromZeroValidation extends ValidationInstrumentation {
+public final class RidingFromZeroValidation extends ValidationPart {
     private MainActivity activity;
     private final Bundle result = new Bundle();
     private final ArrayList<String> notes = new ArrayList<>();
@@ -223,7 +223,7 @@ public final class RidingFromZeroValidation extends ValidationInstrumentation {
         require(bitmap != null, "Screenshot failed");
         File image = new File(evidence, name + ".png");
         try (FileOutputStream out = new FileOutputStream(image)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); }
-        TextCensus.write(this, image);
+        TextCensus.write(runner(), image);
     }
 
     private void note(String text) { notes.add(text); }
