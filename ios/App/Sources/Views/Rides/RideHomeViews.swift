@@ -39,14 +39,26 @@ private struct MomentContent: View {
         let battery = RideFormat.change(ride.batteryDropPercent) ?? L.noReading
         let started = L.rideStarted(RideFormat.timeOfDay(ride.startWallMs, use24: RideFormat.uses24Hour()))
         return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Circle().strokeBorder(VoltPalette.accent, lineWidth: problem == nil ? 0 : 2)
-                    .background(Circle().fill(problem == nil ? VoltPalette.accent : .clear))
-                    .frame(width: 12, height: 12)
-                Text(L.rideRecordingState).font(VoltType.cardHeading.font).foregroundStyle(VoltPalette.accentText)
-                Spacer(minLength: 8)
-                Text(problem ?? started).font(VoltType.caption.font)
-                    .foregroundStyle(problem == nil ? VoltPalette.muted : RideColors.orange).lineLimit(1)
+            // RecordingFit.headLadder: whole, then "Started" dropped (a problem keeps its words beside the dot), never cut.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    dot(problem)
+                    label
+                    Spacer(minLength: 8)
+                    side(problem ?? started, problem: problem != nil)
+                }
+                HStack(spacing: 8) {
+                    dot(problem)
+                    if let problem { side(problem, problem: true) } else { label }
+                    Spacer(minLength: 0)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) { dot(problem); label }
+                    if let problem {
+                        Text(problem).font(VoltType.caption.font).foregroundStyle(RideColors.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
             Text(RideFormat.clock(elapsed))
                 .font(VoltType.heroPercent.font).monospacedDigit().foregroundStyle(VoltPalette.text)
@@ -64,6 +76,20 @@ private struct MomentContent: View {
         .accessibilityLabel(L.rideMomentSpoken(elapsed, problem: problem,
                                                readings: [(L.rideMomentTrip, trip == L.noReading ? "" : trip),
                                                           (L.rideMomentBattery, battery == L.noReading ? "" : battery)]))
+    }
+
+    private func dot(_ problem: String?) -> some View {
+        Circle().strokeBorder(VoltPalette.accent, lineWidth: problem == nil ? 0 : 2)
+            .background(Circle().fill(problem == nil ? VoltPalette.accent : .clear))
+            .frame(width: 12, height: 12)
+    }
+    private var label: some View {
+        Text(L.rideRecordingState).font(VoltType.cardHeading.font).foregroundStyle(VoltPalette.accentText)
+            .lineLimit(1).fixedSize()
+    }
+    private func side(_ text: String, problem: Bool) -> some View {
+        Text(text).font(VoltType.caption.font)
+            .foregroundStyle(problem ? RideColors.orange : VoltPalette.muted).lineLimit(1)
     }
 
     /// HubText.recordingProblem: the scooter off, reconnecting, or not connected; nil while the link is up.

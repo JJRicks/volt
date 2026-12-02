@@ -100,6 +100,19 @@ extension L {
         return TextCatalog.string("hub_just_back_time_hours", String(minutes / 60), (rest < 10 ? "0" : "") + String(rest))
     }
 
+    /// HubText.justBackRideTimeSpoken: "45 seconds", "20 minutes", "1 hour", "1 hour 2 minutes".
+    static func rideTimeSpoken(_ ms: Int64) -> String {
+        let seconds = Int(max(0, ms) / 1000)
+        if seconds < 60 { return TextCatalog.plural("hub_just_back_time_spoken_seconds", seconds, seconds) }
+        let minutes = seconds / 60
+        if minutes < 60 { return TextCatalog.plural("hub_just_back_time_spoken_minutes", minutes, minutes) }
+        let hours = minutes / 60, rest = minutes % 60
+        let spokenHours = TextCatalog.plural("hub_just_back_time_spoken_hours", hours, hours)
+        if rest == 0 { return spokenHours }
+        let spokenRest = TextCatalog.plural("hub_just_back_time_spoken_minutes", rest, rest)
+        return TextCatalog.string("hub_just_back_time_spoken_hours_minutes", spokenHours, spokenRest)
+    }
+
     // MARK: the ride switches (MoreScreen, Connection & recording)
     static var rideAutoStop: String { TextCatalog.string("more_prefs_auto_stop") }
     static var rideAutoStopSub: String { TextCatalog.string("more_prefs_auto_stop_sub") }

@@ -176,6 +176,7 @@ enum RideColors {
 /// The live recording card (RidesScreen's activeCard): the dot and "Recording · name", the time, distance, power now,
 /// energy and the battery's change, the gap and recovered chips, the coverage, the error line, Reconnect and End.
 struct LiveRideCard: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let ride: RideStore.Summary
     let latest: RideStore.Point?
     let error: String?
@@ -196,18 +197,24 @@ struct LiveRideCard: View {
         let distance = ride.distanceKm.map { RideText.distance($0, units: units) }
         let fresh = latest?.powerW != nil && abs(nowWall - (latest?.wallMs ?? 0)) <= 5000
         let percent = L.percentText(String(Int((ride.electricalCoverage * 100).rounded())))
+        let title = error == nil ? L.rideLiveTitle(name) : L.rideLiveTitleAttention(name)
+        let clock = Text(RideFormat.clock(elapsed))
+            .font(VoltType.chargeTileValue.font).foregroundStyle(VoltPalette.text).monospacedDigit()
+            .accessibilityLabel(L.rideElapsedSpoken(RideFormat.duration(elapsed)))
         return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 8) {
-                Circle().fill(VoltPalette.accent).frame(width: 12, height: 12).accessibilityHidden(true)
-                Text(error == nil ? L.rideLiveTitle(name) : L.rideLiveTitleAttention(name))
-                    .font(VoltType.cardHeading.font).foregroundStyle(VoltPalette.accentText).lineLimit(1)
-                if disconnected { VoltPill(text: L.rideLiveDisconnected).foregroundStyle(RideColors.orange) }
-                Spacer(minLength: 8)
-                Text(RideFormat.clock(elapsed))
-                    .font(VoltType.chargeTileValue.font).foregroundStyle(VoltPalette.text).monospacedDigit()
-                    .accessibilityLabel(L.rideElapsedSpoken(RideFormat.duration(elapsed)))
+            if typeSize.isAccessibilitySize {
+                // The largest text: the title gets the card's width (never cut mid-word), the time under it.
+                LiveTitle(title: title, disconnected: disconnected, wraps: true)
+                clock
+            } else {
+                HStack(alignment: .center, spacing: 8) {
+                    LiveTitle(title: title, disconnected: disconnected, wraps: false)
+                    Spacer(minLength: 8)
+                    clock
+                }
             }
-            HStack(alignment: .top, spacing: 8) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: typeSize.isAccessibilitySize ? 2 : 4),
+                      alignment: .leading, spacing: 10) {
                 stat(distance.map { RideFormat.numberAndRest($0.text).0 } ?? L.noReading,
                      distance.map { RideFormat.numberAndRest($0.text).1 } ?? RideFormat.distanceUnit(units))
                 stat(fresh ? String(format: "%.0f", latest!.powerW!) : L.noReading, L.rideLivePowerNow)
@@ -243,8 +250,8 @@ struct LiveRideCard: View {
 
     private func stat(_ value: String, _ caption: String, color: Color = VoltPalette.text) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(value).font(VoltType.tileValue.font).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.8)
-            Text(caption).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).lineLimit(2)
+            Text(value).font(VoltType.tileValue.font).foregroundStyle(color).lineLimit(1)
+            Text(caption).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
@@ -256,6 +263,28 @@ struct LiveRideCard: View {
             .padding(.horizontal, VoltMetrics.pillPaddingHorizontal).padding(.vertical, VoltMetrics.pillPaddingVertical)
             .foregroundStyle(RideColors.orange)
             .background(Capsule().fill(RideColors.orange.opacity(0.14)))
+    }
+}
+
+/// The live card's dot, "Recording · name" and the lost-link chip.
+private struct LiveTitle: View {
+    let title: String
+    let disconnected: Bool
+    let wraps: Bool
+
+    var body: some View {
+        HStack(alignment: wraps ? .firstTextBaseline : .center, spacing: 8) {
+            Circle().fill(VoltPalette.accent).frame(width: 12, height: 12).accessibilityHidden(true)
+            Text(title).font(VoltType.cardHeading.font).foregroundStyle(VoltPalette.accentText)
+                .lineLimit(wraps ? 3 : 1)
+                .fixedSize(horizontal: false, vertical: wraps)
+            if disconnected {
+                Text(L.rideLiveDisconnected).font(VoltType.pill.font)
+                    .padding(.horizontal, VoltMetrics.pillPaddingHorizontal).padding(.vertical, VoltMetrics.pillPaddingVertical)
+                    .foregroundStyle(RideColors.orange)
+                    .background(Capsule().fill(RideColors.orange.opacity(0.14)))
+            }
+        }
     }
 }
 
@@ -284,7 +313,7 @@ struct RideTotalsTiles: View {
         return VStack(alignment: .leading, spacing: 4) {
             Text(label).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).lineLimit(1)
             Text(value(p)).font(VoltType.tileValue.font).foregroundStyle(VoltPalette.text).lineLimit(1).minimumScaleFactor(0.7)
-            Text(detail(p)).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).lineLimit(2)
+            detailView(p)
         }
         .padding(.horizontal, 10).padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -302,6 +331,22 @@ struct RideTotalsTiles: View {
         }
     }
 
+    /// "2 rides · 36m" on one line, else the count and the time on two (RideTotalsLadder's TWO_LINES), never split.
+    @ViewBuilder private func detailView(_ p: RideTotals.Period?) -> some View {
+        if let p, p.rides > 0 {
+            ViewThatFits(in: .horizontal) {
+                Text(detail(p)).lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L.rideTotalsRides(p.rides)).lineLimit(1)
+                    Text(L.rideTime(p.elapsedMs)).lineLimit(1)
+                }
+            }
+            .font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+        } else {
+            Text(detail(p)).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     private func detail(_ p: RideTotals.Period?) -> String {
         guard let p else { return " " }
         if p.rides == 0 { return L.rideTotalsNone }
@@ -310,7 +355,7 @@ struct RideTotalsTiles: View {
 
     private func spoken(_ p: RideTotals.Period?, _ label: String) -> String {
         guard let p, p.rides > 0 else { return L.rideTotalsSpokenNone(label) }
-        let count = L.rideTotalsRides(p.rides), time = L.rideTime(p.elapsedMs)
+        let count = L.rideTotalsRides(p.rides), time = L.rideTimeSpoken(p.elapsedMs)
         let d = RideText.distance(p.km, units: units, decimals: 1).text
         switch RideTotals.distance(p) {
         case .UNMEASURED, .NO_RIDES: return L.rideTotalsSpokenUnmeasured(label, count, time)
