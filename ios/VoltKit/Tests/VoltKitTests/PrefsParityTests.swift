@@ -219,7 +219,7 @@ final class PrefsParityTests: XCTestCase {
         XCTAssertEqual(prefs.get(PrefsRegistry.App.units), "mi")
     }
 
-    /// The three settings the app already stored before this store keep their names, values and defaults.
+    /// The settings the app already stored before this store keep their names, values and defaults.
     func testTheAppsExistingSettingsAreTheRegistrys() {
         XCTAssertEqual(UnitPreferences.unitsKey, "units")
         XCTAssertEqual(UnitPreferences.unitsDefault, "mi")
@@ -233,6 +233,8 @@ final class PrefsParityTests: XCTestCase {
                        [ChargeTimeReadings.FULL_CHOICE, ChargeTimeReadings.LIMIT_CHOICE].sorted())
         XCTAssertEqual(PrefsRegistry.App.chargeTimeReading.rule.category, .scooterPreferences)
         XCTAssertTrue(PrefsRegistry.App.chargeTimeReading.rule.perProfile)
+        XCTAssertEqual(PrefsRegistry.App.autoConnect.name, "auto_connect")
+        XCTAssertEqual(PrefsRegistry.App.autoConnect.defaultValue, true)
     }
 
     /// Units read through Prefs as they did straight from UserDefaults: Android's default for a missing or unknown value.
