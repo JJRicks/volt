@@ -46,6 +46,7 @@ public final class ParityExport {
         files.put("controls-v" + VERSION + ".json", ParityExportControls.controls());
         files.put("charging-v" + VERSION + ".json", ParityExportCharging.build(folder.toAbsolutePath().getParent().getParent()));
         files.put("rides-v" + VERSION + ".json", ParityExportRides.rides());
+        files.put("controls-ui-v" + VERSION + ".json", ParityExportControlsUi.build());
         int cases = 0;
         List<String> stale = new ArrayList<String>();
         for (Map.Entry<String, String> file : files.entrySet()) {

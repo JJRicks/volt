@@ -13,7 +13,17 @@ public final class SimulationScene {
     /// Battery tenths of a percent, so charging creeps up.
     private var batteryTenths = 742
     private let odometerTenths = 7071
-    public var locked = true
+    /// The lock as the simulated scooter holds it (its status reply), so a confirmed lock or unlock stays.
+    public var locked: Bool {
+        get { (scooter.replies[.vehicle].map { $0.count > 3 ? $0[3] : 1 } ?? 1) != 0 }
+        set {
+            guard var status = scooter.replies[.vehicle], status.count > 3 else { return }
+            status[3] = newValue ? 1 : 0
+            scooter.replies[.vehicle] = status
+        }
+    }
+    /// Riding speed in the ride report (0: parked), for tests of the gate's motion rule.
+    public var speedRaw = 0
 
     public init(scheduler: SessionScheduler) {
         scooter = SimulatedScooter(owner: SimulationScene.ownerKey, style: .aes, serial: SimulationScene.serial, scheduler: scheduler)
@@ -54,6 +64,8 @@ public final class SimulationScene {
     func rideReport() -> [UInt8] {
         var d = [UInt8](repeating: 0, count: 19)
         d[1] = UInt8(batteryPercent)
+        d[2] = speedRaw > 0 ? 1 : 0 // driving status
+        d[3] = UInt8(speedRaw & 255); d[4] = UInt8((speedRaw >> 8) & 255)
         d[5] = UInt8(rangeKm)
         d[6] = 0x4c; d[7] = 0x00 // trip 7.6 km
         d[8] = 23 // trip minutes
@@ -68,9 +80,8 @@ public final class SimulationScene {
 
     private func refreshReplies() {
         var replies = SimulatedScooter.standardReplies(serial: SimulationScene.serial)
-        var status = replies[.vehicle]!
-        status[3] = locked ? 1 : 0
-        replies[.vehicle] = status
+        // The settings the scooter holds (writes the session sent and the simulator applied) stay; it starts locked.
+        if let kept = scooter.replies[.vehicle] { replies[.vehicle] = kept }
         var battery = [UInt8](repeating: 0, count: 37)
         battery[2] = UInt8(batteryPercent)
         put32(&battery, 3, UInt32(millivolts))
