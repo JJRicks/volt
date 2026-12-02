@@ -77,9 +77,15 @@ private struct ReadingsList: View {
 
     private func row(_ metric: Metric, live: Bool, signed: Bool, units: String, temperature: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(ReadingsList.label(metric, signed: signed))
-                .font(VoltType.readingLabel.font)
-                .foregroundStyle(VoltPalette.muted)
+            // The full name where it fits on one line, else the short one (Android's ladder): the raw battery values
+            // keep "unit unknown", which only their full names say. VoiceOver reads the full name.
+            ViewThatFits(in: .horizontal) {
+                Text(ReadingsList.label(metric, signed: signed, full: true)).lineLimit(1)
+                Text(ReadingsList.label(metric, signed: signed))
+            }
+            .font(VoltType.readingLabel.font)
+            .foregroundStyle(VoltPalette.muted)
+            .accessibilityLabel(ReadingsList.label(metric, signed: signed, full: true))
             Text(ReadingsList.value(metric, signed: signed, units: units, temperature: temperature))
                 .font(VoltType.body.weight(.semibold).font)
                 .foregroundStyle(live ? VoltPalette.text : VoltPalette.muted)
@@ -95,8 +101,10 @@ private struct ReadingsList: View {
 
     /// A scooter whose current carries no direction (PowerSign): current and power are magnitudes, so the "(signed)"
     /// label would be wrong; say the direction is unknown, as Android's live displays do.
-    static func label(_ m: Metric, signed: Bool) -> String {
-        guard !signed, m.key == "current_a" || m.key == "power_w" else { return m.label }
+    static func label(_ m: Metric, signed: Bool, full: Bool = false) -> String {
+        guard !signed, m.key == "current_a" || m.key == "power_w" else {
+            return full ? ScooterReadingLabels.full(m.key, fallback: m.label) : ScooterReadingLabels.label(m.key, fallback: m.label)
+        }
         let base = m.key == "current_a" ? L.current : L.power
         return base + " (" + L.directionUnknown + ")"
     }

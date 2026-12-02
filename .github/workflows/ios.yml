@@ -83,6 +83,14 @@ on:
       - 'tests/RealDataDigest.java'
       - 'tests/RealDataFixtures.java'
       - 'src/com/jjricks/volt/ChargeAutoRecordPolicy.java'
+      # The text catalog (ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings.json) and its cases come from Android's strings.
+      - 'res/values*/strings*.xml'
+      - 'l10n/lang/**'
+      - 'tools/l10n/gen_catalog.py'
+      - 'tools/l10n/gen_ios_catalog.py'
+      - 'tools/l10n/ios_english_check.py'
+      - 'tests/ParityExportText.java'
+      - 'tests/parity-exports.tsv'
       # The app bundles the Android app's Saira font files.
       - 'res/font/**'
   pull_request:
@@ -110,6 +118,10 @@ jobs:
           persist-credentials: false
       - name: Toolchain
         run: swift --version
+      - name: The text catalog matches Android's strings (tools/l10n/gen_ios_catalog.py)
+        run: python3 -I ../tools/l10n/gen_ios_catalog.py --check
+      - name: No new English outside the text catalog (tools/l10n/ios_english_check.py)
+        run: python3 -I ../tools/l10n/ios_english_check.py
       - name: Build (VoltKit, VoltBLE, volt-probe)
         run: swift build
       - name: Test (unit tests and the parity cases in ios/Parity)

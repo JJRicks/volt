@@ -69,17 +69,17 @@ final class HardwareSweepController: ObservableObject, HardwareSweepHost {
     /// Which saved scooter the sweep uses: by the name the scooter list shows (its typed name, else its model name),
     /// exactly one match; with no name, the only saved scooter. Otherwise the reason, with the choices.
     static func pick(_ arguments: [String], saved: [SavedScooter], shown: (SavedScooter) -> String) -> Result<SavedScooter, PickRefusal> {
-        let choices = "Saved scooters: " + saved.map { "\"\(shown($0))\"" }.joined(separator: ", ") + "."
+        let choices = TextCatalog.string("ios_sweep_saved_choices", saved.map { "\"\(shown($0))\"" }.joined(separator: ", "))
         if let at = arguments.firstIndex(of: "-VoltSweepScooter"), at + 1 < arguments.count {
             let wanted = arguments[at + 1]
             let matches = saved.filter { shown($0) == wanted }
             if matches.count == 1 { return .success(matches[0]) }
-            return .failure(PickRefusal(words: (matches.isEmpty ? "No saved scooter is shown as \"\(wanted)\". "
-                                                : "More than one saved scooter is shown as \"\(wanted)\". ") + choices))
+            return .failure(PickRefusal(words: (matches.isEmpty ? TextCatalog.string("ios_sweep_pick_none", wanted)
+                                                : TextCatalog.string("ios_sweep_pick_several_named", wanted)) + " " + choices))
         }
         if saved.count == 1 { return .success(saved[0]) }
-        return .failure(PickRefusal(words: saved.isEmpty ? "No saved scooter. Add one first."
-                                    : "Several saved scooters: name one with -VoltSweepScooter <name>. " + choices))
+        return .failure(PickRefusal(words: saved.isEmpty ? TextCatalog.string("ios_sweep_pick_empty")
+                                    : TextCatalog.string("ios_sweep_pick_several") + " " + choices))
     }
 
     struct PickRefusal: Error, Equatable { let words: String }
@@ -93,27 +93,27 @@ final class HardwareSweepController: ObservableObject, HardwareSweepHost {
         started = true
         let scooter: HardwareSweep.ScooterRef
         if arguments.contains("-VoltSweepSimulation") {
-            scooter = HardwareSweep.ScooterRef(id: "simulation", name: "Simulated scooter")
+            scooter = HardwareSweep.ScooterRef(id: "simulation", name: TextCatalog.string("ios_sweep_simulated_scooter"))
             connection = model.startSimulation()
-            line("Using the simulated scooter")
+            line(TextCatalog.string("ios_sweep_using_simulation"))
         } else {
             switch Self.pick(arguments, saved: model.store.scooters, shown: { self.model.displayName($0) }) {
             case .failure(let refusal):
                 trouble = refusal.words
-                verdict = "Nothing was run."
+                verdict = TextCatalog.string("ios_sweep_nothing_run")
                 line(trouble)
                 return
             case .success(let pick):
                 scooter = HardwareSweep.ScooterRef(id: pick.id.uuidString, name: model.displayName(pick))
                 connection = model.connect(pick.id)
-                line("Connecting to \(model.displayName(pick))")
+                line(TextCatalog.string("ios_sweep_connecting", model.displayName(pick)))
             }
         }
         let info = Bundle.main.infoDictionary
         let build = "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?")) DEBUG"
         guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
-            trouble = "No Documents folder for the sweep's trail."
-            verdict = "Nothing was run."
+            trouble = TextCatalog.string("ios_sweep_no_documents")
+            verdict = TextCatalog.string("ios_sweep_nothing_run")
             return
         }
         // The simulated scooter keeps its own trail, so a simulation run never shows or clears a real scooter's.
@@ -146,9 +146,9 @@ final class HardwareSweepController: ObservableObject, HardwareSweepHost {
             try encoder.encode(report).write(to: documents.appendingPathComponent(base + ".json"), options: .atomic)
             try Data(HardwareSweep.text(report).utf8).write(to: documents.appendingPathComponent(base + ".txt"), options: .atomic)
             files = [base + ".json", base + ".txt"]
-            line("Report: Documents/\(base).json and .txt")
+            line(TextCatalog.string("ios_sweep_report_files", base))
         } catch {
-            line("Couldn't write the report: \(error.localizedDescription)")
+            line(TextCatalog.string("ios_sweep_report_failed", error.localizedDescription))
         }
     }
 }
@@ -171,12 +171,12 @@ struct HardwareSweepView: View {
                         Section { Text(controller.trouble).foregroundStyle(.red).font(VoltType.cardHeading.font) }
                     }
                     if !controller.verdict.isEmpty {
-                        Section("Verdict") {
+                        Section(TextCatalog.string("ios_sweep_verdict")) {
                             Text(controller.verdict).font(VoltType.cardHeading.font)
                             ForEach(controller.files, id: \.self) { Text("Documents/" + $0).font(VoltType.caption.font) }
                         }
                     }
-                    Section(options.mode == .list ? "Plan (reads only)" : "Progress") {
+                    Section(options.mode == .list ? TextCatalog.string("ios_sweep_plan") : TextCatalog.string("ios_sweep_progress")) {
                         ForEach(Array(controller.lines.enumerated()), id: \.offset) { item in
                             Text(item.element).font(VoltType.rowValue.font).id(item.offset)
                         }
@@ -186,7 +186,7 @@ struct HardwareSweepView: View {
                     if count > 0 { proxy.scrollTo(count - 1, anchor: .bottom) }
                 }
             }
-            .navigationTitle(options.mode == .list ? "Hardware sweep: list" : "Hardware sweep")
+            .navigationTitle(options.mode == .list ? TextCatalog.string("ios_sweep_title_list") : TextCatalog.string("ios_sweep_title"))
             .navigationBarTitleDisplayMode(.inline)
         }
         .onAppear { controller.start() }

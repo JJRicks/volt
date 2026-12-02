@@ -1,0 +1,17 @@
+# The iPhone parity kit's files (ios/README.md, "Parity kit"): one line per file, sorted by name, so two pull requests
+# that add an exporter add different lines. Columns: the file's name without "-v<VERSION>.json", then the class (in
+# tests/, package com.jjricks.volt) and its static method, which takes no argument or the repository root (a Path) and
+# returns the file's JSON. tests/run.sh compiles each class listed; ParityExport.main writes or checks each file.
+app	ParityExportApp.app
+charge-recorder	ParityExportChargeRecorder.build
+charging	ParityExportCharging.build
+controls	ParityExportControls.controls
+controls-ui	ParityExportControlsUi.build
+frames	ParityExport.frames
+models	ParityExport.models
+prefs	ParityExportPrefs.build
+readings	ParityExport.readings
+rides	ParityExportRides.rides
+rides-recorder	ParityExportRideRecorder.build
+text	ParityExportText.build
+units	ParityExportUnits.units
