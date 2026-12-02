@@ -78,6 +78,12 @@ final class ParityExportApp {
             }
         }
         out.close(']');
+        // The iPhone simulator's made-up serial (SimulatedScooter.defaultSerial): a UT5 MAX in the official app's USA bucket.
+        String simulated = "N2538000US0000001";
+        DeviceDescriptor sim = DeviceDescriptor.of(simulated, "25382", 1, null, false, DeviceDescriptor.Transport.STANDARD, 0);
+        out.key("simulator").open('{').key("serial").str(simulated).key("expect").open('{').key("region").str(sim.region)
+                .key("sku").str(sim.sku()).key("ut5Max").bool(ModelRegistry.ut5Max(sim))
+                .key("officialSpeedRegion").bool(ModelRegistry.officialSpeedRegion(sim)).close('}').close('}');
         out.close('}');
         return out.toString();
     }

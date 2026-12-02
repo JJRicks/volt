@@ -24,7 +24,7 @@ struct RenderSetup {
         let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend())
         if screen == "scooters" {
             model.store.put(SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01",
-                                         advertisedPid: "25382", serial: "N25380000US000001"))
+                                         advertisedPid: "25382", serial: "N2538000US0000001"))
             model.store.put(SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "23452"))
         }
         return model

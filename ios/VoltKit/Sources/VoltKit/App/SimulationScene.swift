@@ -5,7 +5,7 @@
 public final class SimulationScene {
     /// ProtocolTest's identity (ParityExport.TEST_IDENTITY): the simulated scooter is bound to it.
     public static let ownerKey = "860012345678"
-    public static let serial = "N25380000US000001"
+    public static let serial = SimulatedScooter.defaultSerial
     public static let advertisedPid = "25382"
 
     public let scooter: SimulatedScooter

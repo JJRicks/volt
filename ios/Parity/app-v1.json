@@ -1297,5 +1297,9 @@
     {"state":"406fe00000000000","stateAgeMs":7001,"current":"c0242e147ae147ae","currentAgeMs":-1,"expect":false},
     {"state":"406fe00000000000","stateAgeMs":7001,"current":"c0242e147ae147ae","currentAgeMs":0,"expect":true},
     {"state":"406fe00000000000","stateAgeMs":7001,"current":"c0242e147ae147ae","currentAgeMs":7001,"expect":false}
-  ]
+  ],
+  "simulator":{
+    "serial":"N2538000US0000001",
+    "expect":{"region":"US","sku":"USA","ut5Max":true,"officialSpeedRegion":true}
+  }
 }

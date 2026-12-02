@@ -25,6 +25,22 @@ final class AppParityTests: XCTestCase {
         }
     }
 
+    func testSimulatedScooterIsAUsUt5Max() throws {
+        let json = try Parity.load("app-v1.json")
+        let sim = json["simulator"] as! [String: Any], expect = sim["expect"] as! [String: Any]
+        let serial = SimulatedScooter.defaultSerial
+        XCTAssertEqual(serial, sim["serial"] as? String, "the Java checked this serial")
+        XCTAssertEqual(SimulationScene.serial, serial)
+        XCTAssertTrue(DeviceIdentity.validSerial(serial))
+        // DeviceDescriptor.of: the region is the serial's characters 8-9; US, CN and RU are the official app's USA bucket.
+        XCTAssertEqual(String(Array(serial)[8..<10]), expect["region"] as? String)
+        XCTAssertEqual(expect["region"] as? String, "US")
+        XCTAssertEqual(expect["sku"] as? String, "USA")
+        XCTAssertEqual(expect["officialSpeedRegion"] as? Bool, true)
+        XCTAssertEqual(expect["ut5Max"] as? Bool, true)
+        XCTAssertEqual(ModelRegistry.resolve(DeviceIdentity(serial: serial, advertisedPid: SimulationScene.advertisedPid)).layer, .ut5Max)
+    }
+
     func testChargingRuleMatchesJava() throws {
         let json = try Parity.load("app-v1.json")
         let cases = json["charging"] as! [[String: Any]]

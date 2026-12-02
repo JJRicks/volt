@@ -6,7 +6,7 @@ import VoltKit
 
 /// ProtocolTest's identity (tests/ProtocolTest.java); no other key material appears in these tests.
 private let testKey = "860012345678"
-private let testSerial = "N25380000US000001"
+private let testSerial = "N2538000US0000001"
 
 /// A stand-in for the Bluetooth transport: a SimulatedScooter answers, and the test says what the scooter in range
 /// looks like (identifier and address) before the key goes out.
