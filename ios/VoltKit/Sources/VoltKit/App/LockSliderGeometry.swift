@@ -53,9 +53,21 @@ public enum LockBarGesture {
     /// a slide only if it went past the touch slop and more sideways than up or down (else it was a scroll, and asks
     /// for nothing), then release's rule.
     public static func dragEnd(_ bar: ControlPanel.LockBar, dx: Float, dy: Float, x: Float, width: Float) -> Bool? {
+        dragEnd(bar, slid: false, dx: dx, dy: dy, x: x, width: width)
+    }
+    /// The same, for a gesture already known to have become a slide at some point (slid): Android's ACTION_UP applies
+    /// any gesture whose dragging flag was set (apply(previewX > width/2)), so a slide that curves up or down before
+    /// the finger lifts still asks for the side it ends on, rather than snapping back.
+    public static func dragEnd(_ bar: ControlPanel.LockBar, slid: Bool, dx: Float, dy: Float, x: Float, width: Float) -> Bool? {
+        if slid || becomesSlide(bar, dx: dx, dy: dy) { return release(bar, x: x, width: width) }
+        return nil
+    }
+    /// Whether this point of a gesture makes it a slide (LockControl's ACTION_MOVE: past the touch slop and more
+    /// sideways than up or down, while a tap may ask for something). Once true, it stays a slide until it ends.
+    public static func becomesSlide(_ bar: ControlPanel.LockBar, dx: Float, dy: Float) -> Bool {
         var drag = LockDrag()
-        drag.move(dx: dx, dy: dy, x: x, geometry: LockSliderGeometry(width: width, height: 0), bar: bar)
-        return drag.dragging ? release(bar, x: x, width: width) : nil
+        drag.move(dx: dx, dy: dy, x: 0, geometry: LockSliderGeometry(width: 1, height: 0), bar: bar)
+        return drag.dragging
     }
 }
 

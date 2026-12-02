@@ -407,6 +407,30 @@ final class ControlPanelTests: XCTestCase {
         XCTAssertTrue(rig2.scene.scooter.changes.isEmpty)
     }
 
+    /// #693 r3: a slide that curves up or down before the finger lifts still asks for the side it ends on (Android's
+    /// ACTION_UP applies any gesture whose dragging flag was set); one that never became a slide still asks nothing.
+    func testACurvedSlideKeepsItsDecisionFromTheStart() {
+        let rig = open()
+        let width: Float = 361
+        let bar = rig.lock
+        XCTAssertEqual(bar.target, false, "locked: a slide unlocks")
+        // It went sideways first (a slide), then curved: more vertical than sideways by release.
+        XCTAssertTrue(LockBarGesture.becomesSlide(bar, dx: -40, dy: 5))
+        XCTAssertNil(LockBarGesture.dragEnd(bar, dx: -60, dy: 90, x: 20, width: width), "judged at release alone, it snaps back")
+        XCTAssertEqual(LockBarGesture.dragEnd(bar, slid: true, dx: -60, dy: 90, x: 20, width: width), false,
+                       "a slide from its start: released on the unlocked side, it unlocks")
+        XCTAssertNil(LockBarGesture.dragEnd(bar, slid: true, dx: -10, dy: 90, x: 300, width: width),
+                     "released back on the locked side: nothing to ask")
+        // A gesture that was vertical from the start never became a slide.
+        XCTAssertFalse(LockBarGesture.becomesSlide(bar, dx: -6, dy: 40))
+        XCTAssertNil(LockBarGesture.dragEnd(bar, slid: false, dx: -60, dy: 90, x: 20, width: width))
+        // Nothing while a tap can ask nothing (offline), slid or not.
+        let offline = ControlPanel.Snapshot.empty.lock
+        XCTAssertFalse(LockBarGesture.becomesSlide(offline, dx: -60, dy: 0))
+        XCTAssertNil(LockBarGesture.dragEnd(offline, slid: true, dx: -60, dy: 0, x: 20, width: width))
+        XCTAssertTrue(rig.scene.scooter.changes.isEmpty)
+    }
+
     func testVoiceOverSaysTheStateAndTheActionNeverAnInstruction() {
         let rig = open()
         XCTAssertEqual(rig.lock.accessibilityLabel, "Electronic lock, locked")

@@ -26,6 +26,9 @@ struct LockBarView: View {
     private var drag = LockDrag()
     private var dragPosition: Float? { drag.position }
     @State private var settlingUntil: Date?
+    /// Where the gesture that became a slide started (Android's sticky dragging flag): its release is judged as a slide
+    /// even if it curves up or down at the end. Matched by start point, so a cancelled gesture never carries over.
+    @State private var slideStart: CGPoint?
     /// The knob grows with the text, up to a size that leaves the word room on one line.
     private var knob: CGFloat { min(scaledKnob, 68) }
 
@@ -122,7 +125,8 @@ struct LockBarView: View {
 
     /// Android's LockControl.onTouchEvent: past the touch slop and more sideways than up or down, the gesture is a slide
     /// and the knob follows the finger; on release a slide asks for the side it ends on (LockBarGesture.dragEnd, judged
-    /// from this gesture alone); a cancel or an interrupted drag settles back (the GestureState reset). Anything that
+    /// from this gesture alone, a slide from the moment it became one); a cancel or an interrupted drag settles back (the
+    /// GestureState reset). Anything that
     /// isn't a slide asks for nothing here (a tap goes to tapped()).
     private func slide(geometry: LockSliderGeometry, width: Float) -> some Gesture {
         DragGesture(minimumDistance: CGFloat(LockDrag.touchSlop))
@@ -131,9 +135,16 @@ struct LockBarView: View {
                 state.move(dx: Float(value.translation.width), dy: Float(value.translation.height), x: Float(value.location.x),
                            geometry: geometry, bar: bar)
             }
+            .onChanged { value in
+                guard !settling, slideStart != value.startLocation,
+                      LockBarGesture.becomesSlide(bar, dx: Float(value.translation.width), dy: Float(value.translation.height)) else { return }
+                slideStart = value.startLocation
+            }
             .onEnded { value in
+                let slid = slideStart == value.startLocation
+                slideStart = nil
                 guard !settling else { return }
-                let target = LockBarGesture.dragEnd(bar, dx: Float(value.translation.width), dy: Float(value.translation.height),
+                let target = LockBarGesture.dragEnd(bar, slid: slid, dx: Float(value.translation.width), dy: Float(value.translation.height),
                                                     x: Float(value.location.x), width: width)
                 if let target { settle { request(target) } }
             }
