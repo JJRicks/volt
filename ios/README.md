@@ -99,7 +99,8 @@ swift build -c release --product volt-probe
   PIN read, no release.
 - **Only the scooter you name gets the key.** The owner check binds a reset scooter to whatever key it is offered, so
   the key goes only to the scooter named by `--mac` (recommended: the address its advertisement carries, either byte
-  order), `--peripheral` or `--name`, or to the strongest one after you confirm it.
+  order), `--peripheral` or `--name` (refused when several scooters share the name), or to the strongest one after
+  you confirm it.
 - `--serial` stops the session unless the scooter's serial matches. `--help` lists every option.
 
 **First hardware run (Dec 2 2026, a UT5 MAX on its charger):** the owner check passed with no challenge

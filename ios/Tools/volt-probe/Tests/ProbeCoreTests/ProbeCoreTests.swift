@@ -140,7 +140,9 @@ final class PickerTests: XCTestCase {
 
     func testNamedScooterNeedsNoQuestion() {
         XCTAssertEqual(ScooterPicker.pick(seen, name: "my navee ut5 max"), .named(index: 1))
-        XCTAssertEqual(ScooterPicker.pick(seen, name: "NAVEE"), .named(index: 2))
+        // Two scooters advertise "NAVEE" (any case): refused, never the stronger one silently.
+        XCTAssertEqual(ScooterPicker.pick(seen, name: "NAVEE"), .ambiguous(count: 2))
+        XCTAssertEqual(ScooterPicker.pick(Array(seen.prefix(2)), name: "NAVEE"), .named(index: 0))
         XCTAssertEqual(ScooterPicker.pick(seen, name: "Other"), ScooterPick.none)
     }
 

@@ -3,7 +3,8 @@
 // frame written to it. It never needs a radio.
 
 public final class SimulatedScooter: ScooterLink {
-    public enum ChallengeStyle { case aes, xor, none }
+    /// aes: the extended form (method byte 1); aesLegacy: status + 16-byte challenge only.
+    public enum ChallengeStyle { case aes, aesLegacy, xor, none }
 
     /// Every frame the session wrote, in order.
     public private(set) var written: [OutboundFrame] = []
@@ -45,7 +46,7 @@ public final class SimulatedScooter: ScooterLink {
             if style == .none || challengePassed { reply(0x30, [0]); return }
             let block: [UInt8] = (0..<16).map { UInt8(($0 * 37 + 11) & 255) }
             challenge = block
-            reply(0x30, style == .xor ? [0, 0] + block : [0, 1] + block)
+            reply(0x30, style == .xor ? [0, 0] + block : style == .aesLegacy ? [0] + block : [0, 1] + block)
         case .challengeReply:
             guard let challenge else { reply(0x31, [2]); return }
             let key = OwnerCheckKeys.key(Session.keyIndex)
