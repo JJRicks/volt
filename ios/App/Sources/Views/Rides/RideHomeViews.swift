@@ -33,10 +33,7 @@ private struct MomentContent: View {
 
     private func moment(_ ride: RideStore.Summary, nowWall: Int64) -> some View {
         let f = model.rideFacts()
-        let problem: String? = f.link.switchedOff ? L.rideScooterOff
-            : f.link.connected ? nil
-            : model.connection.map { AppModel.linkUp($0.phase) || $0.phase == .reconnecting || $0.phase == .connecting || $0.phase == .searching } == true
-                ? L.rideReconnecting : L.rideNotConnected
+        let problem: String? = linkProblem(f)
         let elapsed = max(ride.elapsedMs, nowWall - ride.startWallMs)
         let trip = ride.distanceKm.map { RideText.distance($0, units: units).text } ?? L.noReading
         let battery = RideFormat.change(ride.batteryDropPercent) ?? L.noReading
@@ -67,6 +64,17 @@ private struct MomentContent: View {
         .accessibilityLabel(L.rideMomentSpoken(elapsed, problem: problem,
                                                readings: [(L.rideMomentTrip, trip == L.noReading ? "" : trip),
                                                           (L.rideMomentBattery, battery == L.noReading ? "" : battery)]))
+    }
+
+    /// HubText.recordingProblem: the scooter off, reconnecting, or not connected; nil while the link is up.
+    private func linkProblem(_ f: RideController.Facts) -> String? {
+        if f.link.switchedOff { return L.rideScooterOff }
+        if f.link.connected { return nil }
+        guard let phase = model.connection?.phase else { return L.rideNotConnected }
+        switch phase {
+        case .searching, .connecting, .reconnecting, .checkingOwner, .opening: return L.rideReconnecting
+        default: return L.rideNotConnected
+        }
     }
 
     private func cell(_ name: String, _ value: String, live: Bool) -> some View {

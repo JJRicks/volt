@@ -19,37 +19,57 @@ struct RidePageView: View {
 
 struct RidePageContent: View {
     @ObservedObject var rides: RideController
-    /// Watched so the tile and Connect to record follow the link.
     var connection: ScooterConnection?
     @EnvironmentObject private var model: AppModel
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
 
     var body: some View {
-        RidePageBody(rides: rides, connection: connection, units: units, model: model)
+        if let connection {
+            WatchedConnection(connection: connection) { page }
+        } else {
+            page
+        }
     }
+}
+
+extension RidePageContent {
+    /// The link's facts as values, so the page body redraws when they change.
+    private var page: some View {
+        let f = model.rideFacts()
+        return RidePageBody(rides: rides, units: units, model: model, ready: f.ready, simulating: f.simulating, linkUp: f.link.connected)
+    }
+}
+
+/// Redraws its content on every change of the connection, so the tile and Connect to record follow the link.
+struct WatchedConnection<Content: View>: View {
+    @ObservedObject var connection: ScooterConnection
+    @ViewBuilder let content: () -> Content
+    var body: some View { content() }
 }
 
 private struct RidePageBody: View {
     @ObservedObject var rides: RideController
-    var connection: ScooterConnection?
     let units: String
     let model: AppModel
+    let ready: Bool
+    let simulating: Bool
+    let linkUp: Bool
 
     var body: some View {
-        let facts = model.rideFacts()
         VoltPage(title: L.ridePage) {
             if let active = rides.active {
                 LiveRideCard(ride: active, latest: rides.latestPoint, error: rides.recordingError, units: units,
-                             disconnected: !facts.link.connected, end: { rides.stop() },
+                             disconnected: !linkUp, end: { rides.stop() },
                              reconnect: { if let id = model.activeScooter?.id { model.connect(id) } })
             }
-            RecordTile(look: RideRecordLook.of(recording: rides.recording, simulating: facts.simulating),
-                       storage: rides.storageReady, ready: facts.ready, tap: tapRecord)
-            if !facts.ready && !rides.recording {
+            RecordTile(look: RideRecordLook.of(recording: rides.recording, simulating: simulating),
+                       storage: rides.storageReady, ready: ready, tap: tapRecord)
+            if !ready && !rides.recording {
                 Button(L.rideConnectToRecord) { if let id = model.activeScooter?.id { model.connect(id) } }
                     .buttonStyle(VoltSecondaryButtonStyle())
             }
-            RideTotalsTiles(totals: rides.history == .loaded ? rides.totals() : nil, units: units)
+            // RideTotalsView: gone until the rides are read, and while there are no saved rides.
+            if rides.history == .loaded && !rides.rides.isEmpty { RideTotalsTiles(totals: rides.totals(), units: units) }
             RecentRidesSection(rides: rides, units: units)
         }
         .navigationTitle("")
@@ -89,7 +109,7 @@ struct RecordTile: View {
     var body: some View {
         let dim = look.dim(storage: storage, ready: ready)
         let ink: Color = dim ? VoltPalette.stale : look == .simulating ? VoltPalette.muted : VoltPalette.text
-        Button(action: tap) {
+        Button(action: { if look.taps(storage: storage, ready: ready) { tap() } }) {
             VStack(alignment: .leading, spacing: 8) {
                 Image(systemName: look == .recording ? "record.circle.fill" : "record.circle")
                     .voltSymbol(22)
@@ -107,7 +127,8 @@ struct RecordTile: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!look.taps(storage: storage, ready: ready))
+        // Recording is a state, not unavailable: only a start that can't happen yet is drawn dim (RideRecordTile.dim).
+        .allowsHitTesting(look.taps(storage: storage, ready: ready))
         .accessibilityLabel(spoken)
         .accessibilityIdentifier("ride-record")
     }
