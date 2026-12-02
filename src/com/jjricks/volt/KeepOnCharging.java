@@ -259,6 +259,21 @@ final class KeepOnCharging {
         return stored == null || TIP_SHOWN.equals(stored) && showingNow;
     }
 
+    /**
+     * Whether the suggestion shown for one charge (its scope, on its connection) still belongs to the charge now: the
+     * same scope on the same connection, and that charge not over (chargeEnded). Otherwise the service forgets it was
+     * showing, so a later charge goes through {@link #suggest} again.
+     */
+    static boolean tipStillShowing(String tipScope, int tipConnection, String scope, int connection, boolean chargeEnded) {
+        return tipScope != null && !tipScope.isEmpty() && tipScope.equals(scope) && tipConnection == connection && !chargeEnded;
+    }
+
+    /** Whether this scooter's charge is over by the end rule ({@link #step}): charging off at the target, or off for {@link #END_MS}. */
+    boolean chargeEnded(String profile, long mono) {
+        Long since = profile == null ? null : offSince.get(profile);
+        return since != null && (finishedAt.containsKey(profile) || mono - since >= END_MS);
+    }
+
     /** The rider's value while this scooter's raise is the pending restore (the charging card's line), else null. */
     Integer riderValue(String profile) {
         Note note = read(profile);

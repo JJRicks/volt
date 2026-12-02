@@ -96,6 +96,7 @@ public final class KeepOnChargingTest {
         visibilityRoutedOnce();
         alertHoldEndsOnFinish();
         recordingCompletesStillCharging();
+        tipEndsWithItsCharge();
         linkLostThenUnplugged();
         linkLostRiderChangedInNavee();
         riderChangesInVolt();
@@ -519,6 +520,27 @@ public final class KeepOnChargingTest {
         // A forgotten scooter's wait goes with it.
         rider.policy.forget(A);
         check(!rider.holds() && rider.policy.holdEnd(A) == 0, "Forgotten: no wait");
+    }
+
+    /** The suggestion shown for one charge doesn't outlive it: a later charge goes through suggest() again. */
+    private static void tipEndsWithItsCharge() {
+        Rig r = new Rig();
+        r.enabled = false;
+        r.quiet(SEC, "Charging, the switch off");
+        check(KeepOnCharging.tipStillShowing(A, 1, A, 1, r.policy.chargeEnded(A, r.mono)), "Shown on this charge: it stays");
+        r.charging = false;
+        r.quiet(SEC, "Unplugged");
+        check(KeepOnCharging.tipStillShowing(A, 1, A, 1, r.policy.chargeEnded(A, r.mono)), "A charger pause keeps it");
+        r.quiet(KeepOnCharging.END_MS, "Off for the end rule");
+        check(!KeepOnCharging.tipStillShowing(A, 1, A, 1, r.policy.chargeEnded(A, r.mono)), "The charge is over: forgotten");
+        Rig done = new Rig();
+        done.enabled = false;
+        done.finish();
+        check(!KeepOnCharging.tipStillShowing(A, 1, A, 1, done.policy.chargeEnded(A, done.mono)), "Complete at the target: forgotten at once");
+        check(!KeepOnCharging.tipStillShowing(A, 1, A, 2, false), "A new connection: forgotten");
+        check(!KeepOnCharging.tipStillShowing(A, 1, B, 1, false) && !KeepOnCharging.tipStillShowing("", 1, "", 1, false), "Another scope, or none: forgotten");
+        check(KeepOnCharging.suggest(false, false, true, true, true, 1, 7 * 60.0) && !KeepOnCharging.suggest(false, false, true, true, false, 1, 7 * 60.0),
+                "Then a later charge is judged by suggest() again (unlocked: no)");
     }
 
     /** Whether a stop of Volt's own goes now (the service's rule), with the link up or closed. */
