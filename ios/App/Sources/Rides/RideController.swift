@@ -239,16 +239,18 @@ final class RideController: ObservableObject {
     }
 
     private func observe(_ f: Facts, now: Int64) {
+        // Off the main thread: a link change never waits for a ride being read.
         if recording {
-            let posted = queue.sync { () -> Bool in
-                guard let recorder else { return false }
-                recorder.observeAutoStop(monoMs: now, link: f.link, profile: f.profile ?? "", serial: f.serial, enabled: autoStopOn,
+            let enabled = autoStopOn
+            queue.async { [self] in
+                guard let recorder else { return }
+                recorder.observeAutoStop(monoMs: now, link: f.link, profile: f.profile ?? "", serial: f.serial, enabled: enabled && queueError == nil,
                                          intentionalDisconnects: Int(f.riderDisconnects), odometerKm: f.odometerKm, tripKm: f.tripKm)
-                return !f.simulating && recorder.observeCharge(profile: f.profile, live: f.liveCharging, readingMono: f.chargingMono,
-                                                                movingFast: f.movingFast, nowMs: now)
+                let posted = !f.simulating && recorder.observeCharge(profile: f.profile, live: f.liveCharging, readingMono: f.chargingMono,
+                                                                      movingFast: f.movingFast, nowMs: now)
+                // Android posts the charge end to its handler: it runs on the next turn, with the readings current then.
+                if posted { DispatchQueue.main.async { [weak self] in self?.runChargeEnd() } }
             }
-            // Android posts the charge end to its handler: it runs on the next turn, with the readings current then.
-            if posted { DispatchQueue.main.async { [weak self] in self?.runChargeEnd() } }
         } else if !f.simulating {
             observeAutoStart(f, now: now)
         }
@@ -272,8 +274,11 @@ final class RideController: ObservableObject {
                                               simulating: f.simulating)
         let label = defaultName(f)
         let zone = timeZone().identifier
-        let started = queue.sync { recorder?.observeAutoStart(look, monoMs: now, wallMs: wallClock(), label: { label }, timeZone: zone) }
-        if started != nil { afterStart() }
+        let wall = wallClock()
+        queue.async { [self] in
+            guard recorder?.observeAutoStart(look, monoMs: now, wallMs: wall, label: { label }, timeZone: zone) != nil else { return }
+            DispatchQueue.main.async { [self] in afterStart() }
+        }
     }
 
     /// beginRide + noteRideStart: the ride for the selected scooter, named now.
@@ -296,6 +301,7 @@ final class RideController: ObservableObject {
     }
 
     private func afterStart() {
+        rideEpoch += 1
         recordingError = nil
         undoOffer = nil
         refreshActive()
@@ -343,27 +349,40 @@ final class RideController: ObservableObject {
         let now = clock.nowMs, wall = wallClock()
         lastTickMs = now
         let enabled = autoStopOn
-        var wrote: String?
-        let outcome = queue.sync { () -> RideRecorder.StopOutcome? in
-            guard let recorder else { return nil }
+        let epoch = rideEpoch
+        // Off the main thread; the card follows when the step is done.
+        queue.async { [self] in
+            guard let recorder else { return }
+            var wrote: String?
             if queueError == nil {
                 do { try recorder.record(wallMs: wall, monoMs: now, link: f.link, metrics: f.metrics) }
                 catch { queueError = L.ridePausedStorage; wrote = queueError }
             }
             recorder.observeAutoStop(monoMs: now, link: f.link, profile: f.profile ?? "", serial: f.serial, enabled: enabled && queueError == nil,
                                      intentionalDisconnects: Int(f.riderDisconnects), odometerKm: f.odometerKm, tripKm: f.tripKm)
-            return try? recorder.autoStopDue(nowMs: now, wallMs: wall, link: f.link)
+            let outcome = try? recorder.autoStopDue(nowMs: now, wallMs: wall, link: f.link)
+            let state = activeState()
+            DispatchQueue.main.async { [self] in
+                if let wrote, epoch == rideEpoch { recordingError = wrote; say(wrote, long: true) }
+                if let outcome { stopped(outcome); return }
+                // A stop or start since this step was queued owns the card now.
+                guard epoch == rideEpoch else { return }
+                active = state.0
+                latestPoint = state.1
+            }
         }
-        if let wrote { recordingError = wrote; say(wrote, long: true) }
-        if let outcome { stopped(outcome); return }
-        refreshActive()
     }
 
+    /// Queue-only: the recording's summary and its latest preview point.
+    private func activeState() -> (RideStore.Summary?, RideStore.Point?) {
+        guard let library, let summary = library.activeSummary else { return (nil, nil) }
+        return (summary, (try? library.trend(summary.id))?.last)
+    }
+    /// Counts starts and stops, so a step queued before one never redraws the card after it.
+    private var rideEpoch = 0
+
     private func refreshActive() {
-        let state = queue.sync { () -> (RideStore.Summary?, RideStore.Point?) in
-            guard let library, let summary = library.activeSummary else { return (nil, nil) }
-            return (summary, (try? library.trend(summary.id))?.last)
-        }
+        let state = queue.sync { activeState() }
         active = state.0
         latestPoint = state.1
     }
@@ -371,6 +390,7 @@ final class RideController: ObservableObject {
     /// After any stop: the live card goes, a short ride offers Undo, and the list reloads.
     private func stopped(_ outcome: RideRecorder.StopOutcome?) {
         tickTimer?.invalidate(); tickTimer = nil
+        rideEpoch += 1
         lastTickMs = -1
         recordingError = nil
         active = nil; latestPoint = nil

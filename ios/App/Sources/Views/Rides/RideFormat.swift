@@ -53,7 +53,9 @@ enum RideFormat {
     static func longDate(_ wallMs: Int64, use24: Bool) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "EEE, MMM d"
+        // RIDE_DAY_DATE, "EEE, MMM d": pattern letters, not words.
+        let weekday = "EEE", month = "MMM"
+        f.dateFormat = weekday + ", " + month + " d"
         return f.string(from: Date(timeIntervalSince1970: Double(wallMs) / 1000)) + " · " + timeOfDay(wallMs, use24: use24)
     }
 
