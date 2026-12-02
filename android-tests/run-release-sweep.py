@@ -119,9 +119,23 @@ def runner(name, script, covers, *extra):
     return dict(name=name, kind='runner', script=script, covers=covers, extra=list(extra))
 
 
+# Validations that extend ValidationPart: no <instrumentation> element of their own (Android 16 refuses more than 100 in the
+# runner's manifest); PartsValidation runs each, named with -e part. tests/validation-manifest-test.py checks this list
+# against the sources.
+PARTS = ('ChargeTimeSizeValidation', 'ChargeTimeSteadyValidation', 'ChargingWordingValidation', 'MaintenanceSpecsValidation',
+         'ModelHomeValidation', 'ModelPhotosValidation', 'OwnerModelValidation', 'ReportShortcutsValidation',
+         'RidingBatteryGaugeValidation', 'RidingChipRowValidation', 'RidingFromZeroValidation', 'RidingRangeStartValidation',
+         'ScooterOffValidation', 'UnlockGuideValidation', 'WidgetsEditValidation')
+
+
 def inst(name, cls, *extra, grant=ALL, size=None, hidden_api=False, pseudo=False, report_only=False):
-    """pseudo: install --pseudo-app instead of --app. pseudo or report_only: report the result without failing the sweep."""
-    return dict(name=name, kind='inst', cls=cls, covers=[cls.rsplit('.', 1)[1]], extra=list(extra), grant=grant, size=size, hidden_api=hidden_api,
+    """pseudo: install --pseudo-app instead of --app. pseudo or report_only: report the result without failing the sweep.
+    A class in PARTS runs as PartsValidation -e part <class>, its other arguments unchanged."""
+    package, short = cls.rsplit('.', 1)
+    covers = [short]
+    if short in PARTS and package + '.' == T:
+        cls, extra, covers = T + 'PartsValidation', ('-e', 'part', short) + extra, [short, 'PartsValidation']
+    return dict(name=name, kind='inst', cls=cls, covers=covers, extra=list(extra), grant=grant, size=size, hidden_api=hidden_api,
                 pseudo=pseudo, report_only=pseudo or report_only)
 
 

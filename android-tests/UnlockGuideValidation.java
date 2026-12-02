@@ -36,7 +36,7 @@ import com.jjricks.volt.*;
  * no matching pictures: the same steps, and no drawing. A screenshot of each case is taken for review. Sends no scooter
  * command.
  */
-public final class UnlockGuideValidation extends ValidationInstrumentation {
+public final class UnlockGuideValidation extends ValidationPart {
     private MainActivity activity;
     private Bundle args;
     private String label = "";
@@ -104,10 +104,10 @@ public final class UnlockGuideValidation extends ValidationInstrumentation {
         activity = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         await(() -> activity.service() != null && root().getWidth() > 0, "App did not launch");
         SystemClock.sleep(1200); settle();
-        HubTestPages.reach(this, activity, "security"); settle();
+        HubTestPages.reach(runner(), activity, "security"); settle();
         View[] row = {null};
         main(() -> row[0] = guideRow());
-        HubTestPages.tapView(this, activity, row[0], "the Unlock without phone row");
+        HubTestPages.tapView(runner(), activity, row[0], "the Unlock without phone row");
         AlertDialog[] dialog = {null};
         await(() -> (dialog[0] = openDialog()) != null, "The Unlock without phone row opened no dialog");
         SystemClock.sleep(600); settle();
@@ -225,7 +225,7 @@ public final class UnlockGuideValidation extends ValidationInstrumentation {
     private void screenshot(String name) throws Exception {
         File file = new File(dir(), name + ".png"); Bitmap bitmap = getUiAutomation().takeScreenshot(); require(bitmap != null, "Screenshot unavailable");
         try (FileOutputStream out = new FileOutputStream(file)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); } finally { bitmap.recycle(); }
-        screenshots.add(file.getAbsolutePath()); TextCensus.write(this, file);
+        screenshots.add(file.getAbsolutePath()); TextCensus.write(runner(), file);
     }
     private SharedPreferences settings() { return prefs("app_settings"); }
     private SharedPreferences prefs(String name) { return getTargetContext().getSharedPreferences(name, Context.MODE_PRIVATE); }

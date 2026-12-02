@@ -258,6 +258,9 @@ final class BackupRegistry {
         {"no_backup/rides-index", null, DEVICE},
         // Short rides held a day for Undo (RideHold): this installation's only, never exported or restored.
         {"no_backup/rides-held", null, DEVICE},
+        // The map tiles Volt has shown (MapStore, MapTiles.store): this phone's rolling store, never in a backup. Its limit
+        // (MapStore.LIMIT_KEY) travels with App preferences.
+        {"no_backup/map_tiles", null, DEVICE},
         {"cache/", null, "Disposable cache"}, {"shared_prefs/", null, "Preferences are classified key by key"},
     };
     /** Category of a storage root, null for an excluded root, or IllegalArgumentException if unclassified. */

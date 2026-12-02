@@ -32,7 +32,7 @@ import com.jjricks.volt.ScooterProfiles;
  * has finished, asks which scooter this is and drafts the finished report to the alias. Both go
  * through the email sheet's Open email.
  */
-public final class ReportShortcutsValidation extends ValidationInstrumentation {
+public final class ReportShortcutsValidation extends ValidationPart {
     private static final String MODEL = "39991", ADDRESS = "volt-reports@jjricks.com";
     private static final String FIXTURE_NAME = "Synthetic shortcut fixture", FIXTURE_IDENTITY = "A1B2C3D4E5F6",
             FIXTURE_SERIAL = "X2538-SYNTHETIC", FIXTURE_MAC = "C0:FF:EE:12:34:56";
@@ -51,10 +51,10 @@ public final class ReportShortcutsValidation extends ValidationInstrumentation {
                     .putString("theme", arguments.getString("theme", "dark")).commit(), "Fixture settings failed");
             seed();
             // Intercept, never start, the email app and the share sheet.
-            addMonitor(new ActivityMonitor() {
-                @Override public ActivityResult onStartActivity(Intent intent) {
+            addMonitor(new Instrumentation.ActivityMonitor() {
+                @Override public Instrumentation.ActivityResult onStartActivity(Intent intent) {
                     if (!Intent.ACTION_SENDTO.equals(intent.getAction()) && !Intent.ACTION_SEND.equals(intent.getAction()) && !Intent.ACTION_CHOOSER.equals(intent.getAction())) return null;
-                    started.set(intent); return new ActivityResult(0, null);
+                    started.set(intent); return new Instrumentation.ActivityResult(0, null);
                 }
             });
             activity = (MainActivity) startActivitySync(new Intent(getTargetContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -195,7 +195,7 @@ public final class ReportShortcutsValidation extends ValidationInstrumentation {
         File file = new File(dir, arguments.getString("theme", "dark") + "-" + label + ".png");
         android.graphics.Bitmap bitmap = getUiAutomation().takeScreenshot(); require(bitmap != null, "Screenshot unavailable");
         try (FileOutputStream out = new FileOutputStream(file)) { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out); } finally { bitmap.recycle(); }
-        screenshots.add(file.getAbsolutePath()); TextCensus.write(this, file);
+        screenshots.add(file.getAbsolutePath()); TextCensus.write(runner(), file);
     }
     private View root() { return (View) field(activity, "root"); }
     private Object more() { Object screen = field(activity, "screen"); require(screen != null && screen.getClass().getSimpleName().equals("MoreScreen"), "More screen is not active"); return screen; }
