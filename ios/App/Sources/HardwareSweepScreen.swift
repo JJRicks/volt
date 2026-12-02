@@ -57,45 +57,52 @@ final class HardwareSweepController: ObservableObject, HardwareSweepHost {
         self.options = options
     }
 
-    // HardwareSweepHost: the connection's session (a new one after a reconnect), on the session's clock and queue.
-    var sweepSession: Session? { connection?.session }
+    // HardwareSweepHost: the connection's session (a new one after a reconnect), on the session's clock and queue. Only
+    // while that connection is still the app's: one the app replaced or closed has no session for the sweep.
+    var sweepSession: Session? {
+        guard let connection, model.connection === connection else { return nil }
+        return connection.session
+    }
+
+    /// Which saved scooter the sweep uses: by the name the scooter list shows (its typed name, else its model name),
+    /// exactly one match; with no name, the only saved scooter. Otherwise the reason, with the choices.
+    static func pick(_ arguments: [String], saved: [SavedScooter], shown: (SavedScooter) -> String) -> Result<SavedScooter, PickRefusal> {
+        let choices = "Saved scooters: " + saved.map { "\"\(shown($0))\"" }.joined(separator: ", ") + "."
+        if let at = arguments.firstIndex(of: "-VoltSweepScooter"), at + 1 < arguments.count {
+            let wanted = arguments[at + 1]
+            let matches = saved.filter { shown($0) == wanted }
+            if matches.count == 1 { return .success(matches[0]) }
+            return .failure(PickRefusal(words: (matches.isEmpty ? "No saved scooter is shown as \"\(wanted)\". "
+                                                : "More than one saved scooter is shown as \"\(wanted)\". ") + choices))
+        }
+        if saved.count == 1 { return .success(saved[0]) }
+        return .failure(PickRefusal(words: saved.isEmpty ? "No saved scooter. Add one first."
+                                    : "Several saved scooters: name one with -VoltSweepScooter <name>. " + choices))
+    }
+
+    struct PickRefusal: Error, Equatable { let words: String }
     var sweepNowMs: Int64 { SessionClock.continuousMs() }
     func sweepAfter(_ delayMs: Int64, _ work: @escaping () -> Void) {
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Int(max(0, delayMs))), execute: work)
     }
 
-    func start() {
+    func start(arguments: [String] = ProcessInfo.processInfo.arguments) {
         guard !started else { return }
         started = true
-        let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-VoltSweepSimulation") {
             connection = model.startSimulation()
             line("Using the simulated scooter")
         } else {
-            let saved = model.store.scooters
-            let shown = saved.map { model.displayName($0) }
-            let choices = "Saved scooters: " + shown.map { "\"\($0)\"" }.joined(separator: ", ") + "."
-            var pick: SavedScooter?
-            if let at = arguments.firstIndex(of: "-VoltSweepScooter"), at + 1 < arguments.count {
-                // By what the scooter list shows; exactly one must match.
-                let wanted = arguments[at + 1]
-                let matches = saved.filter { model.displayName($0) == wanted }
-                if matches.count == 1 { pick = matches[0] } else {
-                    trouble = (matches.isEmpty ? "No saved scooter is shown as \"\(wanted)\". " : "More than one saved scooter is shown as \"\(wanted)\". ")
-                        + choices
-                }
-            } else if saved.count == 1 {
-                pick = saved[0]
-            } else {
-                trouble = saved.isEmpty ? "No saved scooter. Add one first." : "Several saved scooters: name one with -VoltSweepScooter <name>. " + choices
-            }
-            guard let pick else {
+            switch Self.pick(arguments, saved: model.store.scooters, shown: { self.model.displayName($0) }) {
+            case .failure(let refusal):
+                trouble = refusal.words
                 verdict = "Nothing was run."
                 line(trouble)
                 return
+            case .success(let pick):
+                connection = model.connect(pick.id)
+                line("Connecting to \(model.displayName(pick))")
             }
-            connection = model.connect(pick.id)
-            line("Connecting to \(model.displayName(pick))")
         }
         let info = Bundle.main.infoDictionary
         let build = "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?")) DEBUG"
