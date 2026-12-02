@@ -8,11 +8,11 @@
       <intent-filter><action android:name="android.intent.action.SEND" /><category android:name="android.intent.category.DEFAULT" /><data android:mimeType="*/*" /></intent-filter>
     </activity>
   </application>
-  <instrumentation android:name="com.jjricks.volt.tests.RidingChipRowValidation" android:targetPackage="com.jjricks.volt" android:label="Riding chip row validation" />
+  <!-- PartsValidation runs the validations that extend ValidationPart (-e part <class name>): Android 16 refuses more than 100 instrumentation elements here (tests/validation-manifest-test.py). -->
+  <instrumentation android:name="com.jjricks.volt.tests.PartsValidation" android:targetPackage="com.jjricks.volt" android:label="Validation parts (-e part)" />
   <instrumentation android:name="com.jjricks.volt.tests.RidingChipChoicesValidation" android:targetPackage="com.jjricks.volt" android:label="Riding chip choices validation" />
   <instrumentation android:name="com.jjricks.volt.tests.GpsAccuracyValidation" android:targetPackage="com.jjricks.volt" android:label="GPS accuracy reading and graph line validation" />
   <instrumentation android:name="com.jjricks.volt.tests.RideChartsValidation" android:targetPackage="com.jjricks.volt" android:label="Ride and charge graph validation" />
-  <instrumentation android:name="com.jjricks.volt.tests.RidingBatteryGaugeValidation" android:targetPackage="com.jjricks.volt" android:label="Riding battery gauge validation" />
   <instrumentation android:name="com.jjricks.volt.tests.RidingStoppedMotionValidation" android:targetPackage="com.jjricks.volt" android:label="Riding stopped buttons motion validation" />
   <instrumentation android:name="com.jjricks.volt.tests.ControlPendingValidation" android:targetPackage="com.jjricks.volt" android:label="Control pending spinner validation" />
   <instrumentation android:name="com.jjricks.volt.tests.RidingDisconnectedValidation" android:targetPackage="com.jjricks.volt" android:label="Riding disconnected controls validation" />
@@ -34,7 +34,6 @@
   <instrumentation android:name="com.jjricks.volt.tests.RidesAnalysisValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated unified ride analysis validation" />
   <instrumentation android:name="com.jjricks.volt.tests.RidesTimingValidation" android:targetPackage="com.jjricks.volt" android:label="Disposable emulator launch and Rides open timing" />
   <instrumentation android:name="com.jjricks.volt.tests.BatteryWidgetValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated battery widget presentation validation" />
-  <instrumentation android:name="com.jjricks.volt.tests.WidgetsEditValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated Widgets Home edit-mode titles and Reading tiles re-fit validation (simulator)" />
   <instrumentation android:name="com.jjricks.volt.tests.CapacityWidgetValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated capacity widget loading validation" />
   <instrumentation android:name="com.jjricks.volt.tests.MotionPolishValidation" android:targetPackage="com.jjricks.volt" android:label="Disposable emulator Battery cell, charging glow and lock trail rendering validation" />
   <instrumentation android:name="com.jjricks.volt.tests.ChargeCaptureValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated charge capture validation" />
@@ -48,17 +47,11 @@
   <instrumentation android:name="com.jjricks.volt.tests.ChargeAlertValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated battery alert rows, sheet and delivery validation" />
   <instrumentation android:name="com.jjricks.volt.tests.ChargeTimeTileValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated charging view time tile validation" />
   <instrumentation android:name="com.jjricks.volt.tests.RevealMotionValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated motion of things that come and go on a live page (Find it nearby card)" />
-  <instrumentation android:name="com.jjricks.volt.tests.UnlockGuideValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated Unlock without phone guide and handlebar drawing validation" />
-  <instrumentation android:name="com.jjricks.volt.tests.ChargingWordingValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated Battery and charging range line and Email to Volt hand-over validation (simulator)" />
   <instrumentation android:name="com.jjricks.volt.tests.ChargeInviteValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated Battery and charging charge recordings row, invite banner and sheet validation" />
   <instrumentation android:name="com.jjricks.volt.tests.LearnedCurveValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated Charge history and recordings learned charge curve cards validation" />
   <instrumentation android:name="com.jjricks.volt.tests.OverviewReadingsValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated Home style overview readings validation (simulator)" />
-  <instrumentation android:name="com.jjricks.volt.tests.ChargeTimeSizeValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated charging view time size beside power validation (simulator)" />
-  <instrumentation android:name="com.jjricks.volt.tests.ScooterOffValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated scooter switched off but answering: Home and refusals (simulator hook)" />
   <instrumentation android:name="com.jjricks.volt.tests.ChargingPillValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated charging pill states validation (simulator)" />
   <instrumentation android:name="com.jjricks.volt.tests.ChargeEstimatingFirstValidation" android:targetPackage="com.jjricks.volt" android:label="Estimating time left first: the plug-in hold on every charging time (simulator)" />
-  <instrumentation android:name="com.jjricks.volt.tests.ChargeTimeSteadyValidation" android:targetPackage="com.jjricks.volt" android:label="The held time's words hold still through a page change (simulator)" />
-  <instrumentation android:name="com.jjricks.volt.tests.ModelPhotosValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated model photo set and Home photo validation (simulator)" />
   <instrumentation android:name="com.jjricks.volt.ChargeBarValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated charging view draggable charge bar validation (simulator)" />
   <instrumentation android:name="com.jjricks.volt.EstimateTipValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated Home estimate tip validation (simulator)" />
   <instrumentation android:name="com.jjricks.volt.ChargePictureValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated charging pictures on Widgets and Clean Home validation (simulator)" />
@@ -83,9 +76,6 @@
   <instrumentation android:name="com.jjricks.volt.tests.RideAutoExportValidation" android:targetPackage="com.jjricks.volt" android:label="Automatic ride copies to a chosen folder, end to end on a disposable emulator" />
   <instrumentation android:name="com.jjricks.volt.tests.ReportInviteValidation" android:targetPackage="com.jjricks.volt" android:label="Compatibility report invite on the simulator" />
   <instrumentation android:name="com.jjricks.volt.tests.UpdateCheckValidation" android:targetPackage="com.jjricks.volt" android:label="Check for updates with GitHub stubbed" />
-  <instrumentation android:name="com.jjricks.volt.tests.OwnerModelValidation" android:targetPackage="com.jjricks.volt" android:label="The owner's model answer names and pictures a scooter" />
-  <instrumentation android:name="com.jjricks.volt.tests.ModelHomeValidation" android:targetPackage="com.jjricks.volt" android:label="Home follows a known model's tiles and drive modes" />
-  <instrumentation android:name="com.jjricks.volt.tests.ReportShortcutsValidation" android:targetPackage="com.jjricks.volt" android:label="Report an issue and the checker's Share report" />
   <instrumentation android:name="com.jjricks.volt.tests.ReportDiagnosticsValidation" android:targetPackage="com.jjricks.volt" android:label="Report emails' diagnostics file, preview and consent" />
   <instrumentation android:name="com.jjricks.volt.tests.HubValidation" android:targetPackage="com.jjricks.volt" android:label="Disposable emulator Hub walk: Homes, subject pages, page stack, dock, Settings and search on the simulator" />
   <instrumentation android:name="com.jjricks.volt.tests.DockSheetValidation" android:targetPackage="com.jjricks.volt" android:label="Widgets Home dock: the All sheet follows the finger, springs open or back, and swipes away" />
@@ -93,7 +83,6 @@
   <instrumentation android:name="com.jjricks.volt.tests.CompatibilityGatingValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated simulated model compatibility gating validation" />
   <instrumentation android:name="com.jjricks.volt.tests.CompatControlsValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated simulated OEM control families validation" />
   <instrumentation android:name="com.jjricks.volt.tests.MaintenanceOfflineValidation" android:targetPackage="com.jjricks.volt" android:label="Maintenance reminders added with no connection" />
-  <instrumentation android:name="com.jjricks.volt.tests.MaintenanceSpecsValidation" android:targetPackage="com.jjricks.volt" android:label="Maintenance manual rows show the printed numbers and instruction lines" />
   <instrumentation android:name="com.jjricks.volt.tests.SimulatorScenesValidation" android:targetPackage="com.jjricks.volt" android:label="Developer simulator: three models in Parked, Riding and Charging, then the real state back" />
   <instrumentation android:name="com.jjricks.volt.tests.ChargeTransitionValidation" android:targetPackage="com.jjricks.volt" android:label="Home's parked/charging change frame by frame: no pop, reversal, held pulse, instant with animations off or on recreation" />
   <instrumentation android:name="com.jjricks.volt.tests.Ut5SimulationScreens" android:targetPackage="com.jjricks.volt" android:label="Isolated UT5 MAX simulator screen capture" />
@@ -101,8 +90,6 @@
   <instrumentation android:name="com.jjricks.volt.tests.FirstConnectionValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated first-connection failure validation" />
   <instrumentation android:name="com.jjricks.volt.tests.NewOwnerKeyValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated new owner key setup validation" />
   <instrumentation android:name="com.jjricks.volt.tests.MyScootersValidation" android:targetPackage="com.jjricks.volt" android:label="Isolated multi-scooter management validation" />
-  <instrumentation android:name="com.jjricks.volt.tests.RidingFromZeroValidation" android:targetPackage="com.jjricks.volt" android:label="Riding mode ride time and distance start from zero at each open" />
-  <instrumentation android:name="com.jjricks.volt.tests.RidingRangeStartValidation" android:targetPackage="com.jjricks.volt" android:label="Riding mode range at this pace shows a dash until the pace is known" />
   <instrumentation android:name="com.jjricks.volt.tests.RegenDisplayValidation" android:targetPackage="com.jjricks.volt" android:label="Inferred regen in Rides and ride mode on an unsigned scooter" />
   <instrumentation android:name="com.jjricks.volt.tests.RidingConfigMenuValidation" android:targetPackage="com.jjricks.volt" android:label="Riding mode tune menu holds the moved settings, auto-saves and closes at 4 mph"/>
   <instrumentation android:name="com.jjricks.volt.tests.RidingAutoCloseValidation" android:targetPackage="com.jjricks.volt" android:label="Riding mode closes with an automatic ride end; Max and Average count from opening" />

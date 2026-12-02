@@ -1093,6 +1093,15 @@ public final class ModelRegistry {
     public static String photo(DeviceDescriptor d){if(ut5Max(d))return "ut5max";Known t=known(d);return t!=null?t.photo:ownerPhoto(ownerModel(d));}
     public static int chargeReferenceProduct(DeviceDescriptor d){return ut5Max(d)?2538:-1;}
     /**
+     * The model ChargingEstimate.withFinishAllowance reads a charge's finish for (FinishAllowance): the UT5 MAX (2538, whose
+     * references own its finish), the GT3 Max (24182, seeded from a tester's full standard-charger charge), else 0, a
+     * model with no seed of its own, which gets the generic finish.
+     */
+    public static int chargeFinishProduct(DeviceDescriptor d){
+        if(ut5Max(d))return 2538;
+        return known(d)!=null&&"24182".equals(d.rulePid())?FinishAllowance.GT3_MAX:0;
+    }
+    /**
      * Models whose drive-mode codes Volt names: the UT5 MAX (2538), the GT5 Max (25462) and the XT5 Pro (24162, same
      * codes) from owner reports, and the N65i (22131), assumed by the maintainer to match the GT5 Max until an owner
      * reports otherwise, the GT3 Max (24182), whose owner answered Drive 2, Sport 3, Walk 11, and, with a table of its

@@ -28,7 +28,7 @@ import com.jjricks.volt.ScooterService;
  * it sits whole inside its cell, and checks a cell without the battery holds no gauge at all. The default layout's geometry is
  * written out so a build without this change can be compared with it ({@code -e only default}). Simulator only.
  */
-public final class RidingBatteryGaugeValidation extends ValidationInstrumentation {
+public final class RidingBatteryGaugeValidation extends ValidationPart {
     private static final String[] FOCUS_SLOTS = {"big", "highlight", "tile_1", "tile_2", "tile_3", "tile_4"};
     private static final int[][] WINDOWS = {{344, 882}, {850, 1100}, {882, 344}, {1100, 850}};
     private MainActivity activity;
@@ -218,7 +218,7 @@ public final class RidingBatteryGaugeValidation extends ValidationInstrumentatio
         File image = new File(evidence, name + ".png");
         try (FileOutputStream out = new FileOutputStream(image)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); }
         finally { bitmap.recycle(); }
-        TextCensus.write(this, image);
+        TextCensus.write(runner(), image);
     }
     private String shell(String command) throws Exception {
         StringBuilder out = new StringBuilder();

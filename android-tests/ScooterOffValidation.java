@@ -40,7 +40,7 @@ import com.jjricks.volt.*;
  * </ul>
  * Pictures of every state go to the app's external files (scooter-off-validation). Sends no scooter command.
  */
-public final class ScooterOffValidation extends ValidationInstrumentation {
+public final class ScooterOffValidation extends ValidationPart {
     private static final String STOP_FIRST = "Bring the scooter to a stop first";
     /** ScooterOffWords' words (by reflection: the class is the app's own), null before they are in the catalog. */
     private String offFull, offShort, offState, offDetail;
@@ -238,7 +238,7 @@ public final class ScooterOffValidation extends ValidationInstrumentation {
     private void screenshot(String name) throws Exception {
         File file = new File(dir(), name + ".png"); Bitmap bitmap = getUiAutomation().takeScreenshot(); require(bitmap != null, "Screenshot unavailable");
         try (FileOutputStream out = new FileOutputStream(file)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); } finally { bitmap.recycle(); }
-        screenshots.add(file.getAbsolutePath()); TextCensus.write(this, file);
+        screenshots.add(file.getAbsolutePath()); TextCensus.write(runner(), file);
     }
     private SharedPreferences settings() { return prefs("app_settings"); }
     private SharedPreferences prefs(String name) { return getTargetContext().getSharedPreferences(name, Context.MODE_PRIVATE); }
