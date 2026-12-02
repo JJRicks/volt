@@ -1,0 +1,117 @@
+// One scooter's charging estimate, fed one battery frame at a time: the order Android's ScooterService runs the charge
+// observers (updateChargerDetection) and composes the estimate (computedChargingEstimate, shownChargingEstimate),
+// without its storage, settings, recordings or notifications. The app supplies the charger setting, the model's
+// products and any learned curves and usable capacity; tests/ParityExportCharging.java drives the same sequence in Java
+// for the golden traces.
+import Foundation
+
+public final class ChargeEstimator {
+    /// One battery frame as the scooter reported it. Each reading is nil when missing or stale (the caller owns
+    /// freshness, as Android's TelemetryHistory does). volts, amps and soc are paired when they share frameMs.
+    public struct Frame: Sendable {
+        public var nowMs: Int64
+        /// The charging state (1 charging, 0 not), its own reading.
+        public var chargingState: Double?
+        public var soc, volts, amps: Double?
+        /// The paired battery frame's time (voltage and current share it); 0 when they are not paired.
+        public var frameMs: Int64
+        public var temperatureC: Double?
+        public var ratedAh: Double?
+        /// The scooter's own charge limit (percent), nil when unknown or the model has none.
+        public var limit: Double?
+        /// The link is up (Android's ble.linked()); a lost link is noted by detection and progress.
+        public var linked: Bool
+
+        public init(nowMs: Int64, chargingState: Double?, soc: Double?, volts: Double?, amps: Double?, frameMs: Int64,
+                    temperatureC: Double? = nil, ratedAh: Double?, limit: Double?, linked: Bool = true) {
+            self.nowMs = nowMs; self.chargingState = chargingState; self.soc = soc; self.volts = volts; self.amps = amps
+            self.frameMs = frameMs; self.temperatureC = temperatureC; self.ratedAh = ratedAh; self.limit = limit; self.linked = linked
+        }
+    }
+
+    /// What the app knows about this scooter and its owner's choices.
+    public struct Setup {
+        public var profile: String
+        /// The transport's serial, part of the reference gate's scope.
+        public var serial: String
+        /// ModelRegistry.chargeReferenceProduct (2538 for the UT5 MAX, else -1).
+        public var referenceProduct: Int
+        /// ModelRegistry.chargeFinishProduct (2538, FinishAllowance.GT3_MAX, else 0).
+        public var finishProduct: Int
+        /// The charger setting: nil is Automatic (detection, then the learned match).
+        public var chosenCharger: ChargeSessionStore.Charger?
+        public var stockCurve, fastCurve: ChargeSessionStore.Curve?
+        public var usable: UsableCapacity.Learned?
+
+        public init(profile: String, serial: String, referenceProduct: Int, finishProduct: Int, chosenCharger: ChargeSessionStore.Charger? = nil,
+                    stockCurve: ChargeSessionStore.Curve? = nil, fastCurve: ChargeSessionStore.Curve? = nil, usable: UsableCapacity.Learned? = nil) {
+            self.profile = profile; self.serial = serial; self.referenceProduct = referenceProduct; self.finishProduct = finishProduct
+            self.chosenCharger = chosenCharger; self.stockCurve = stockCurve; self.fastCurve = fastCurve; self.usable = usable
+        }
+    }
+
+    public var setup: Setup
+    let detection = ChargerDetection(), learned = LearnedChargerMatch(), progress = ChargeProgressTracker()
+    let current = ChargeCurrentAverage(), taper = FastChargeTaper(), slowdown = ChargeSlowdown(), hold = ChargeEstimateHold()
+    let gate = ChargeReferenceGate()
+
+    public init(setup: Setup) { self.setup = setup }
+
+    /// The charger in effect (Android's effectiveChargeCharger without a recording): the setting, else detection.
+    public func charger(_ nowMs: Int64) -> ChargeSessionStore.Charger? {
+        if let chosen = setup.chosenCharger { return chosen }
+        return detection.selected(setup.profile, nowMs) ?? learned.selected(setup.profile, nowMs)
+    }
+
+    /// One frame through every charge observer (updateChargerDetection's order). A stale charging state changes nothing.
+    public func observe(_ f: Frame) {
+        let profile = setup.profile, now = f.nowMs
+        if !f.linked { detection.disconnected(); learned.disconnected(); progress.linkLost(); return }
+        guard let state = f.chargingState, state.isFinite else { return }
+        let charging = state == 1
+        let paired = f.soc != nil && f.volts != nil && f.amps != nil && f.frameMs > 0
+        let soc = paired ? f.soc : nil, volts = paired ? f.volts : nil, amps = paired ? f.amps : nil, mono: Int64 = paired ? f.frameMs : 0
+        detection.observe(profile, setup.referenceProduct, charging, soc, volts, amps, mono, now)
+        learned.observe(profile, charging, soc, volts, amps, mono, now, setup.stockCurve, setup.fastCurve)
+        progress.observe(profile, charging, soc, amps, mono, now)
+        current.observe(profile, charging, amps, mono)
+        taper.observe(profile, charging, volts, amps, now)
+        slowdown.observe(profile, setup.referenceProduct, f.ratedAh, charger(now), charging, soc, volts, amps, f.temperatureC, f.limit, mono)
+        hold.observe(profile, setup.referenceProduct, charging, charger(now), setup.chosenCharger != nil, volts, amps, mono, now)
+    }
+
+    /// The estimator's own result for this frame (what a recording saves) and the one every screen shows (held at plug-in).
+    public func estimate(_ f: Frame, target: Double? = nil, useTarget: Bool = false) -> (computed: ChargingEstimate.Result?, shown: ChargingEstimate.Result?) {
+        let computed = computedEstimate(f, useTarget ? target : f.limit)
+        return (computed, hold.holding(setup.profile, f.nowMs) ? ChargingEstimate.estimating(computed) : computed)
+    }
+
+    func computedEstimate(_ f: Frame, _ limit: Double?) -> ChargingEstimate.Result? {
+        typealias V = ChargingEstimate.Value
+        let now = f.nowMs
+        let stamp = f.frameMs
+        let soc = V(f.soc, f.soc != nil, stamp), rated = V(f.ratedAh, f.ratedAh != nil, stamp)
+        let state = V(f.chargingState, f.chargingState != nil, stamp)
+        let volts = V(f.volts, f.volts != nil, stamp), rawAmps = V(f.amps, f.amps != nil, stamp)
+        let amps = current.steady(setup.profile, rawAmps, now)
+        let baseline = ChargingEstimate.calculate(state, volts, amps, soc, rated, V(limit, limit != nil, stamp))
+        let charger = self.charger(now)
+        let curve = charger == nil ? nil : charger == .stock ? setup.stockCurve : setup.fastCurve
+        let shown: ChargingEstimate.Result?
+        if !canRetainReference(f) {
+            gate.reset()
+            shown = ChargingEstimate.forScooter(baseline, soc, rated, setup.referenceProduct, charger, curve)
+        } else {
+            shown = ChargingEstimate.forScooter(baseline, soc, rated, setup.referenceProduct, charger, curve, gate,
+                                                setup.profile + ":" + setup.serial, rawAmps.observedMs, now, progress.progress(setup.profile, now),
+                                                taper.tracking(setup.profile) ? taper : nil, slowdown.state(setup.profile, now))
+        }
+        let usable = ChargingEstimate.withUsableCapacity(shown, baseline, soc, rated, setup.usable)
+        return ChargingEstimate.withFinishAllowance(usable, baseline, soc, rated, setup.finishProduct, charger, progress.progress(setup.profile, now))
+    }
+
+    /// Android's canRetainStockReference: linked, the five readings fresh, charging, voltage and current one frame.
+    func canRetainReference(_ f: Frame) -> Bool {
+        f.linked && f.chargingState == 1 && f.soc != nil && f.volts != nil && f.amps != nil && f.ratedAh != nil && f.frameMs > 0
+    }
+}
