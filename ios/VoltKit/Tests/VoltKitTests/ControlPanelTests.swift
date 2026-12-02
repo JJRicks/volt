@@ -126,6 +126,7 @@ final class ControlPanelTests: XCTestCase {
         XCTAssertEqual(cruise.options.map(\.value), [0, 1])
         XCTAssertEqual(cruise.current, 0)
         XCTAssertTrue(cruise.enabled)
+        XCTAssertEqual(cruise.confirmations, 0)
         guard case .sent = rig.panel.change("cruise_control", to: 1) else { return XCTFail("cruise refused") }
         XCTAssertEqual(rig.row("cruise_control")?.pendingValue, 1)
         XCTAssertEqual(rig.row("cruise_control")?.note, ControlsText.confirming)
@@ -135,12 +136,17 @@ final class ControlPanelTests: XCTestCase {
         XCTAssertEqual(done.current, 1)
         XCTAssertFalse(done.pending)
         XCTAssertNil(done.note, "success says nothing (Android's resultChip)")
+        XCTAssertEqual(done.confirmations, 1, "the confirmation counter its success haptic follows")
+        XCTAssertEqual(rig.row("energy_recovery")?.confirmations, 0, "each row its own")
+        XCTAssertEqual(rig.lock.confirmations, 0, "the lock bar's own counter")
         // A choice: energy recovery's levels, with Android's labels.
         let ers = rig.row("energy_recovery")!
         XCTAssertEqual(ers.options.map(\.label), ["Off", "Low", "Medium", "High"])
         guard case .sent = rig.panel.change("energy_recovery", to: 60) else { return XCTFail("energy recovery refused") }
         rig.run(1)
         XCTAssertEqual(rig.row("energy_recovery")?.currentText, "Medium")
+        XCTAssertEqual(rig.row("energy_recovery")?.confirmations, 1)
+        XCTAssertEqual(rig.row("cruise_control")?.confirmations, 1)
     }
 
     func testASettingIsRefusedWhileMoving() {

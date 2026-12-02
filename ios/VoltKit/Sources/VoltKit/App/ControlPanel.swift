@@ -101,6 +101,8 @@ public final class ControlPanel {
         /// current is the last value a status reported, which the latest one lacks: drawn greyed, never writable
         /// (Android: actual = the live value, else displayFeatures(); a row is available only with a live value).
         public var lastKnown: Bool = false
+        /// This control's changes confirmed by readback so far (its success haptic follows it, as the lock bar's does).
+        public var confirmations: Int = 0
         public var id: String { key }
         public var pending: Bool { pendingValue != nil }
         /// The toggle's On value (1, or the second option), for a switch.
@@ -142,6 +144,8 @@ public final class ControlPanel {
     /// Each readable control's last reported value (Android's displayFeatures, kept here for the connection only).
     private var lastKnown: [String: Int] = [:]
     private var confirmations = 0
+    /// Each control's confirmed changes (the rows' haptics follow them).
+    private var rowConfirmations: [String: Int] = [:]
 
     public init() {}
 
@@ -196,7 +200,9 @@ public final class ControlPanel {
             result = reason.map { .refused(CapabilityResolver.text($0)) } ?? .cancelled
         }
         results[feature] = (result, from.runtime.nowMs)
-        if feature == "lock", case .confirmed = result { confirmations += 1 }
+        if case .confirmed = result {
+            if feature == "lock" { confirmations += 1 } else { rowConfirmations[feature, default: 0] += 1 }
+        }
     }
 
     private func record(_ feature: String, _ request: ChangeRequest?) -> ChangeRequest {
@@ -359,6 +365,7 @@ public final class ControlPanel {
                       current: current, currentText: current.map { decision.label($0) }, enabled: enabled, pendingValue: pending,
                       note: note(f.key, decision, pending: pending != nil, live: live, descriptor: s.descriptor))
         row.lastKnown = remembered != nil
+        row.confirmations = rowConfirmations[f.key] ?? 0
         return row
     }
 

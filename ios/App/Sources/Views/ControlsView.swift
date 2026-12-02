@@ -178,7 +178,8 @@ private struct ControlRowView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 10)
             .frame(minHeight: 60)
-            .sensoryFeedback(.success, trigger: row.note, condition: ControlRowView.confirmed)
+            // The confirmation counter, as the lock bar's: success says nothing in the note (Android's resultChip).
+            .sensoryFeedback(.success, trigger: row.confirmations)
             .sensoryFeedback(.warning, trigger: row.note, condition: ControlRowView.warns)
     }
 
@@ -200,9 +201,6 @@ private struct ControlRowView: View {
         }
     }
 
-    private static func confirmed(_ old: String?, _ new: String?) -> Bool {
-        new == ControlsText.resultConfirmed && old != new
-    }
     private static func warns(_ old: String?, _ new: String?) -> Bool {
         guard let new, new != old else { return false }
         let quiet: [String] = [ControlsText.confirming, ControlsText.resultConfirmed, ControlsText.rowUnconfirmed]
