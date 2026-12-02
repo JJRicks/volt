@@ -1,0 +1,253 @@
+// The rider's display units, ported from Android's DisplayUnits.java, DisplayTemperature.java, UnitCode.java and the
+// unit rules of DashboardScreen.format, StatsScreen.display (Live Stats) and MainActivity's Maximum speed card.
+//
+// Display only. Every value written to the scooter keeps its catalogue (metric) value: nothing here is sent, stored,
+// rounded back or re-derived from a shown number. The two settings are Android's preferences, under the same names and
+// values ("units": "mi", "km" or "dual"; "temperature_unit": "c" or "f"), so a later backup restore maps one to one.
+//
+// English only for now: every word and template comes from `UnitWords`, so the other languages can be added in one
+// place. Numbers round half up, as Java's String.format does (JavaFormat.fixed).
+
+import Foundation
+
+/// The English catalogue entries the units rules show (res/values strings of the same names).
+public enum UnitWords {
+    /// units_km, units_mi, units_kmh, units_mph, units_celsius, units_fahrenheit.
+    public static let km = "km", mi = "mi", kmh = "km/h", mph = "mph", celsius = "°C", fahrenheit = "°F"
+    /// fmt_quantity "%1$s %2$s", fmt_range "%1$s–%2$s %3$s", fmt_dual "%1$s / %2$s".
+    static func quantity(_ number: String, _ unit: String) -> String { number + " " + unit }
+    static func range(_ low: String, _ high: String, _ unit: String) -> String { low + "–" + high + " " + unit }
+    static func dual(_ imperial: String, _ metric: String) -> String { imperial + " / " + metric }
+    /// stats_value_dual: Live Stats' dual value, "12.00 km  /  7.46 mi".
+    static func statsDual(_ value: String, _ converted: String) -> String { value + "  /  " + converted }
+    /// main_speed_unit_dual: the Maximum speed card's unit line with both units, "mph · 25 km/h".
+    static func speedUnitDual(_ kmh: String) -> String { "mph · " + kmh + " km/h" }
+    /// main_speed_spoken_km, main_speed_spoken_mi: VoiceOver's Maximum speed.
+    static func spokenKm(_ kmh: String) -> String { kmh + " kilometers per hour" }
+    static func spokenMi(_ mph: String, _ kmh: String) -> String { mph + " miles per hour, " + kmh + " kilometers per hour" }
+    /// main_speed_set: a Maximum speed button, spoken.
+    public static func speedSet(_ spoken: String) -> String { "Set maximum speed to " + spoken }
+    /// main_value_standing_start: a kick-start speed of 0.
+    public static let standingStart = "Standing start"
+    /// dashboard_about, dashboard_range_left: the battery card's "about 22 mi left".
+    public static func about(_ figure: String) -> String { "about " + figure }
+    public static func rangeLeft(_ distance: String) -> String { distance + " left" }
+    /// The em dash of a reading that isn't available.
+    static let dash = "—"
+
+    // The Units settings (MoreScreen.units, strings_more.xml).
+    /// more_units_title.
+    public static let title = "Units"
+    /// more_units_distance, more_units_miles, more_units_km, more_units_both.
+    public static let distance = "Distance & speed", miles = "Miles / mph", kilometres = "km / km/h", both = "Both"
+    /// more_units_temperature, more_units_celsius, more_units_fahrenheit.
+    public static let temperature = "Temperature", celsiusOption = "Celsius · °C", fahrenheitOption = "Fahrenheit · °F"
+}
+
+/// Android's two unit preferences, by their exact names, values and defaults.
+public enum UnitPreferences {
+    /// Distance and speed: "mi" (Android's default), "km" or "dual" (both, miles first).
+    public static let unitsKey = "units"
+    public static let unitsDefault = "mi"
+    public static let unitsValues = ["mi", "km", "dual"]
+    /// Temperature: "c" (Android's default) or "f".
+    public static let temperatureKey = "temperature_unit"
+    public static let temperatureDefault = "c"
+    public static let temperatureValues = ["c", "f"]
+
+    /// The settings rows' options, as MoreScreen.units lists them: (label, stored value).
+    public static let unitsOptions: [(label: String, value: String)] =
+        [(UnitWords.miles, "mi"), (UnitWords.kilometres, "km"), (UnitWords.both, "dual")]
+    public static let temperatureOptions: [(label: String, value: String)] =
+        [(UnitWords.celsiusOption, "c"), (UnitWords.fahrenheitOption, "f")]
+
+    /// The stored distance setting, Android's default when there's none.
+    public static func units(_ defaults: UserDefaults = .standard) -> String {
+        defaults.string(forKey: unitsKey) ?? unitsDefault
+    }
+
+    /// The stored temperature setting, Android's default when there's none.
+    public static func temperature(_ defaults: UserDefaults = .standard) -> String {
+        defaults.string(forKey: temperatureKey) ?? temperatureDefault
+    }
+
+    /// MoreScreen.unitsSummary's units part: "mi", "km" or "mi + km", then "°C" or "°F".
+    public static func summary(units: String, temperature: String) -> String {
+        (units == "km" ? "km" : units == "dual" ? "mi + km" : "mi") + " · " + (temperature == "f" ? "°F" : "°C")
+    }
+}
+
+/// A shown value and where its unit sits, for the big tiles: the number drawn large and the unit small. A value whose
+/// text has a slash (km/h, both units) keeps one size, as Android's ReadingUnits.smallPart: then `unit` is "".
+public struct ShownValue: Equatable, Sendable {
+    public let number: String
+    public let unit: String
+    public var text: String { unit.isEmpty ? number : UnitWords.quantity(number, unit) }
+
+    /// Splits "number unit" text at its last space, as ReadingUnits.smallPart: no slash, a unit of at most five
+    /// characters starting with a letter, % or °, and a digit before the space; otherwise the whole text is one size.
+    public static func split(_ text: String) -> ShownValue {
+        guard !text.contains("/"), let space = text.lastIndex(of: " "), space > text.startIndex else { return ShownValue(number: text, unit: "") }
+        let unit = String(text[text.index(after: space)...]), number = String(text[..<space])
+        guard let first = unit.first, !unit.isEmpty, unit.utf16.count <= 5, first.isLetter || first == "%" || first == "°",
+              number.last?.isNumber == true else { return ShownValue(number: text, unit: "") }
+        return ShownValue(number: number, unit: unit)
+    }
+}
+
+/// DisplayUnits.java: speeds and distances in the rider's units. `units` is the preference: "mi", "km" or "dual".
+public enum DisplayUnits {
+    /// DisplayUnits.KM_PER_MILE.
+    public static let kmPerMile = 1.609344
+
+    static func fixed(_ value: Double, _ decimals: Int) -> String {
+        if value.isNaN { return "NaN" }
+        if value.isInfinite { return value < 0 ? "-Infinity" : "Infinity" }
+        return JavaFormat.fixed(value, Swift.max(0, Swift.min(6, decimals)))
+    }
+
+    static func choose(_ metric: String, _ imperial: String, _ units: String) -> String {
+        if units == "km" { return metric }
+        return units == "dual" ? UnitWords.dual(imperial, metric) : imperial
+    }
+
+    /// A speed at one decimal: "15.5 mph", "25.0 km/h" or "15.5 mph / 25.0 km/h".
+    public static func speed(_ kmh: Double, units: String) -> String {
+        choose(UnitWords.quantity(fixed(kmh, 1), UnitWords.kmh), UnitWords.quantity(fixed(kmh / kmPerMile, 1), UnitWords.mph), units)
+    }
+
+    /// A speed range: "8–20 km/h" or "5.0–12.4 mph".
+    public static func speedRange(_ minimumKmh: Int, _ maximumKmh: Int, units: String) -> String {
+        choose(UnitWords.range(String(minimumKmh), String(maximumKmh), UnitWords.kmh),
+               UnitWords.range(fixed(Double(minimumKmh) / kmPerMile, 1), fixed(Double(maximumKmh) / kmPerMile, 1), UnitWords.mph), units)
+    }
+
+    /// featureValue: a speed setting's value in the rider's units ("25 km/h", "15.5 mph"); any other value, and a speed
+    /// cap's 0 (Off), is the catalogue's label. Display only: the value sent stays `value`, in km/h.
+    public static func featureValue(_ feature: ScooterCommands.Feature, _ value: Int, units: String) -> String {
+        if feature.unit != UnitWords.kmh || (value == 0 && feature.zeroIsOff) { return feature.valueLabel(value) }
+        return choose(UnitWords.quantity(String(value), UnitWords.kmh), UnitWords.quantity(fixed(Double(value) / kmPerMile, 1), UnitWords.mph), units)
+    }
+
+    /// featureValueText: the same in the shown language (English for now, so the same text).
+    public static func featureValueText(_ feature: ScooterCommands.Feature, _ value: Int, units: String) -> String {
+        featureValue(feature, value, units: units)
+    }
+
+    /// sliderEnds: a slider's two range ends, {low, high}. A speed's low end is its number alone; Off stays Off.
+    public static func sliderEnds(_ feature: ScooterCommands.Feature, units: String) -> [String] {
+        let high = featureValueText(feature, feature.max, units: units)
+        if feature.unit != UnitWords.kmh || (feature.min == 0 && feature.zeroIsOff) {
+            return [featureValueText(feature, feature.min, units: units), high]
+        }
+        let metric = String(feature.min), imperial = fixed(Double(feature.min) / kmPerMile, 1)
+        return [choose(metric, units == "dual" ? UnitWords.quantity(imperial, UnitWords.mph) : imperial, units), high]
+    }
+
+    private static let metricPattern = try! NSRegularExpression(pattern: "([0-9]+(?:\\.[0-9]+)?) (km/h|km)\\b")
+
+    /// metricText: every "N km" and "N km/h" in a reading's text in the rider's units ("12.50 km" → "7.77 mi"), two
+    /// decimals; with both, "7.77 mi / 12.50 km". In km the text is returned as it is (English).
+    public static func metricText(_ text: String?, units: String) -> String? {
+        guard let text, units != "km" else { return text }
+        let ns = text as NSString
+        var out = "", last = 0
+        for match in metricPattern.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            out += ns.substring(with: NSRange(location: last, length: match.range.location - last))
+            let digits = ns.substring(with: match.range(at: 1)), unit = ns.substring(with: match.range(at: 2))
+            let amount = Double(digits)! / kmPerMile
+            let converted = UnitWords.quantity(fixed(amount, 2), unit == UnitWords.kmh ? UnitWords.mph : UnitWords.mi)
+            out += choose(ns.substring(with: match.range), converted, units)
+            last = match.range.location + match.range.length
+        }
+        return out + ns.substring(from: last)
+    }
+
+    // MARK: the Maximum speed card (MainActivity's speed card)
+
+    /// The card's number: whole km/h in km, else whole mph (half up, Math.round).
+    public static func topSpeedNumber(_ kmh: Int, units: String) -> String {
+        units == "km" ? String(kmh) : String(Int64((Double(kmh) / kmPerMile).rounded(.toNearestOrAwayFromZero)))
+    }
+
+    /// The card's unit line: "km/h", "mph", or with both units "mph · 25 km/h" (plain "mph" with no reading).
+    public static func topSpeedUnit(_ kmh: Int?, units: String) -> String {
+        if units == "km" { return UnitWords.kmh }
+        if units == "dual", let kmh { return UnitWords.speedUnitDual(String(kmh)) }
+        return UnitWords.mph
+    }
+
+    /// The card's speed for VoiceOver: "25 kilometers per hour", or "16 miles per hour, 25 kilometers per hour".
+    public static func topSpeedSpoken(_ kmh: Int, units: String) -> String {
+        units == "km" ? UnitWords.spokenKm(String(kmh)) : UnitWords.spokenMi(topSpeedNumber(kmh, units: units), String(kmh))
+    }
+}
+
+/// DisplayTemperature.java: temperatures in the rider's unit. Telemetry, stored readings and commands stay in Celsius.
+public enum DisplayTemperature {
+    /// Temperature quantities only (temperature_c and *_temperature_c), never exposure durations or status fields.
+    public static func isTemperature(_ key: String?) -> Bool {
+        key == "temperature_c" || (key?.hasSuffix("_temperature_c") ?? false)
+    }
+
+    /// The unit symbol: "°F" for "f", else "°C".
+    public static func symbol(_ preference: String) -> String { preference == "f" ? UnitWords.fahrenheit : UnitWords.celsius }
+
+    public static func fromCelsius(_ celsius: Double, _ preference: String) -> Double {
+        preference == "f" ? celsius * 1.8 + 32 : celsius
+    }
+
+    public static func toCelsius(_ displayed: Double, _ preference: String) -> Double {
+        preference == "f" ? (displayed - 32) / 1.8 : displayed
+    }
+
+    /// A reading's number, never a visually negative zero.
+    static func number(_ value: Double, _ decimals: Int) -> String {
+        let precision = Swift.max(0, Swift.min(6, decimals))
+        // Math.pow(10, -precision) for 0...6: exact powers, written out so no libm difference can arise.
+        let half = 0.5 * [1.0, 0.1, 0.01, 0.001, 0.0001, 0.00001, 0.000001][precision]
+        return JavaFormat.fixed(abs(value) < half ? 0 : value, precision)
+    }
+
+    /// A value and its unit ("24 °C", "75 °F"), or an em dash when no finite reading is available.
+    public static func format(_ celsius: Double?, _ preference: String, decimals: Int) -> String {
+        guard let celsius else { return UnitWords.dash }
+        let shown = fromCelsius(celsius, preference)
+        guard shown.isFinite else { return UnitWords.dash }
+        return UnitWords.quantity(number(shown, decimals), symbol(preference))
+    }
+
+    /// A range sharing one unit ("20–24 °C"); a missing endpoint leaves it unavailable.
+    public static func range(_ low: Double?, _ high: Double?, _ preference: String, decimals: Int) -> String {
+        guard let low, let high else { return UnitWords.dash }
+        let a = fromCelsius(low, preference), b = fromCelsius(high, preference)
+        guard a.isFinite, b.isFinite else { return UnitWords.dash }
+        return UnitWords.range(number(a, decimals), number(b, decimals), symbol(preference))
+    }
+}
+
+/// How each screen shows a reading in the rider's units, as Android's screens do.
+public enum ReadingText {
+    /// DashboardScreen.format for a reading with a number: temperatures in whole degrees, speeds at one decimal, a
+    /// *_km distance at two ("100.00 mi"); anything else is its text (metricText). nil: not a unit reading.
+    public static func dashboard(key: String, number: Double, units: String, temperature: String) -> String? {
+        if DisplayTemperature.isTemperature(key) { return DisplayTemperature.format(number, temperature, decimals: 0) }
+        if key.hasSuffix("_kmh") { return DisplayUnits.speed(number, units: units) }
+        if key.hasSuffix("_km") { return DisplayUnits.metricText(UnitWords.quantity(DisplayUnits.fixed(number, 2), UnitWords.km), units: units) }
+        return nil
+    }
+
+    /// StatsScreen.display's unit rules (Live Stats, the iPhone's More readings): temperatures in the unit setting;
+    /// a speed or distance reading in mi as its miles at two decimals, with both units as "value  /  miles"; the stored
+    /// trips' text through metricText. `value` is the reading's text, `number` its metric number.
+    public static func liveStats(key: String, value: String?, number: Double?, units: String, temperature: String) -> String? {
+        guard let value else { return nil }
+        if DisplayTemperature.isTemperature(key), let number { return DisplayTemperature.format(number, temperature, decimals: 0) }
+        if key == "stored_trips" { return DisplayUnits.metricText(value, units: units) }
+        guard let number, units != "km" else { return value }
+        let speed = key.hasSuffix("_kmh"), distance = key.hasSuffix("_km")
+        if !speed && !distance { return value }
+        let converted = UnitWords.quantity(DisplayUnits.fixed(number / DisplayUnits.kmPerMile, 2), speed ? UnitWords.mph : UnitWords.mi)
+        return units == "dual" ? UnitWords.statsDual(value, converted) : converted
+    }
+}

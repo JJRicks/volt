@@ -116,9 +116,13 @@ enum L {
     static func signal(_ rssi: Int) -> String { "\(rssi) dBm" }
     static func signalAccessibility(_ rssi: Int) -> String { "Signal \(rssi) dBm" }
 
+    // MARK: Units (VoltKit's UnitWords: Android's More › Units wording)
+    static let unitsTitle = UnitWords.title
+    static let unitsDistance = UnitWords.distance
+    static let unitsTemperature = UnitWords.temperature
+
     // MARK: Dashboard
     static let battery = "Battery"
-    static func percentLeft(_ km: String) -> String { "about \(km) km left" }
     static let voltage = "Battery voltage"
     static let voltageShort = "Voltage"
     static let current = "Battery current"

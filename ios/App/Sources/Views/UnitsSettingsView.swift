@@ -1,0 +1,97 @@
+// Units, as Android's More › Units (MoreScreen.units): "Distance & speed" (Miles / mph, km / km/h, Both) and
+// "Temperature" (Celsius · °C, Fahrenheit · °F), each a segmented choice. Stored in UserDefaults under Android's own
+// preference names and values ("units": mi, km, dual; "temperature_unit": c, f) with Android's defaults (mi, c), so a
+// backup restore maps one to one. Display only: no value sent to the scooter changes with them.
+// At the largest text sizes the segments become a list of choices, so no option is cut off.
+
+import SwiftUI
+import VoltKit
+
+struct UnitsSettingsView: View {
+    @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
+    @AppStorage(UnitPreferences.temperatureKey) private var temperature = UnitPreferences.temperatureDefault
+
+    var body: some View {
+        VoltPage(title: L.unitsTitle) {
+            UnitsField(title: L.unitsDistance, options: UnitPreferences.unitsOptions, selection: $units)
+            UnitsField(title: L.unitsTemperature, options: UnitPreferences.temperatureOptions, selection: $temperature)
+        }
+        .navigationTitle("")
+    }
+}
+
+/// One setting: its label over a segmented choice (Android's segmentedField).
+private struct UnitsField: View {
+    let title: String
+    let options: [(label: String, value: String)]
+    @Binding var selection: String
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VoltSectionLabel(text: title)
+            if typeSize.isAccessibilitySize {
+                VoltCard(padding: 0) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(options.enumerated()), id: \.element.value) { index, option in
+                            if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1).padding(.leading, 18) }
+                            Button { selection = option.value } label: {
+                                HStack {
+                                    Text(option.label)
+                                        .font(Saira.font(.semibold, 18, relativeTo: .body))
+                                        .foregroundStyle(VoltPalette.text)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Spacer(minLength: 8)
+                                    if option.value == selection {
+                                        Image(systemName: "checkmark").foregroundStyle(VoltPalette.accentText).accessibilityHidden(true)
+                                    }
+                                }
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 14)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(option.value == selection ? .isSelected : [])
+                        }
+                    }
+                }
+            } else {
+                Picker(title, selection: $selection) {
+                    ForEach(options, id: \.value) { Text($0.label).tag($0.value) }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityLabel(title)
+            }
+        }
+    }
+}
+
+/// My scooters' Units row (Android's More › Units row): its name and the current choice, "mi · °C".
+struct UnitsRow: View {
+    @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
+    @AppStorage(UnitPreferences.temperatureKey) private var temperature = UnitPreferences.temperatureDefault
+
+    var body: some View {
+        NavigationLink(value: Route.units) {
+            VoltCard(padding: 14, outlined: true) {
+                HStack(spacing: 14) {
+                    VoltIconSquare(symbol: "ruler")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L.unitsTitle)
+                            .font(Saira.font(.bold, 20, relativeTo: .title3))
+                            .foregroundStyle(VoltPalette.text)
+                        Text(UnitPreferences.summary(units: units, temperature: temperature))
+                            .font(Saira.font(.regular, 15, relativeTo: .subheadline))
+                            .foregroundStyle(VoltPalette.muted)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(VoltPalette.muted)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}

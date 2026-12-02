@@ -31,11 +31,13 @@ private struct ControlsList: View {
     @ObservedObject var connection: ScooterConnection
     let exitSimulation: () -> Void
     @State private var asking: Ask?
+    /// Android's "units" setting: speed labels only (every option keeps its catalogue km/h value, which is what's sent).
+    @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
 
     struct Ask: Identifiable { let key: String; let value: Int; let caution: String; var id: String { "\(key)=\(value)" } }
 
     var body: some View {
-        let snapshot = connection.controls
+        let snapshot = connection.controls.shown(units: units)
         ScrollViewReader { proxy in
         VStack(alignment: .leading, spacing: 16) {
         if connection.isSimulated { SimulationBanner(exit: exitSimulation) }
@@ -55,7 +57,7 @@ private struct ControlsList: View {
         }
         ForEach(snapshot.sections) { section in
             if section.page != ControlsPages.controls { VoltSectionLabel(text: section.title).id(section.page) }
-            ForEach(section.rows.filter { $0.kind == .topSpeed }) { row in TopSpeedCard(row: row, live: snapshot.live, pick: pick) }
+            ForEach(section.rows.filter { $0.kind == .topSpeed }) { row in TopSpeedCard(row: row, live: snapshot.live, units: units, pick: pick) }
             let rows = section.rows.filter { $0.kind != .topSpeed }
             if !rows.isEmpty {
                 VoltCard(padding: 8) {
@@ -98,6 +100,8 @@ private struct ControlsList: View {
 private struct TopSpeedCard: View {
     let row: ControlPanel.Row
     let live: Bool
+    /// The units setting: Android's card shows whole mph (or km/h) and its unit line; the buttons send km/h.
+    let units: String
     let pick: (String, Int) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
@@ -108,10 +112,10 @@ private struct TopSpeedCard: View {
                 .font(Saira.font(.medium, 17, relativeTo: .headline))
                 .foregroundStyle(.white.opacity(0.9))
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(row.current.map(String.init) ?? L.noReading)
+                Text(row.current.map { DisplayUnits.topSpeedNumber($0, units: units) } ?? L.noReading)
                     .font(Saira.font(.bold, 56, relativeTo: .largeTitle))
                     .monospacedDigit()
-                if row.current != nil { Text(row.unit).font(Saira.font(.medium, 20, relativeTo: .title3)) }
+                if row.current != nil { Text(DisplayUnits.topSpeedUnit(row.current, units: units)).font(Saira.font(.medium, 20, relativeTo: .title3)) }
             }
             .foregroundStyle(.white)
             .accessibilityElement(children: .combine)
@@ -149,7 +153,7 @@ private struct TopSpeedCard: View {
             VStack(spacing: 4) {
                 if waiting { ProgressView().tint(.white).frame(height: 18) }
                 else { Image(systemName: "cellularbars").font(.body).foregroundStyle(on ? VoltPalette.accent : .white) }
-                Text(String(option.value))
+                Text(DisplayUnits.topSpeedNumber(option.value, units: units))
                     .font(Saira.font(.bold, 22, relativeTo: .title3))
                     .monospacedDigit()
                     .foregroundStyle(on ? ink : .white)
@@ -162,7 +166,7 @@ private struct TopSpeedCard: View {
         .buttonStyle(.plain)
         .disabled(!row.enabled && !on)
         .opacity(row.enabled || on ? 1 : 0.6)
-        .accessibilityLabel(option.label)
+        .accessibilityLabel(UnitWords.speedSet(DisplayUnits.topSpeedSpoken(option.value, units: units)))
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 }

@@ -361,7 +361,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let estimate = estimator.estimate(frame)
         let shown = isSimulated ? estimate.computed : estimate.shown
         let next = ChargingDisplay.make(shown, level: frame.soc, noChargeLimit: noChargeLimit, alertsOffered: chargeAlertsOffered,
-                                        slowdown: estimator.slowdownState(now))
+                                        slowdown: estimator.slowdownState(now),
+                                        fahrenheit: UnitPreferences.temperature() == "f")
         if next != charging { charging = next }
     }
 
