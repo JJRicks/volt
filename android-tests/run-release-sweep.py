@@ -594,8 +594,9 @@ def registered():
 
 
 def uncovered():
+    """Every validation with no step: those with a manifest element and the ValidationParts (PARTS), which have none."""
     covered = {c for step in STEPS for c in step['covers']}
-    return [name for name in registered() if name not in covered and name not in EXCLUDED]
+    return [name for name in sorted(set(registered()) | set(PARTS)) if name not in covered and name not in EXCLUDED]
 
 
 def closing_lines(rows):

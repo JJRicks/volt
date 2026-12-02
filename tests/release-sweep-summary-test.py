@@ -143,6 +143,30 @@ class Summary(unittest.TestCase):
 
 
 
+class Coverage(unittest.TestCase):
+    """The every-validation-has-a-step guard counts the ValidationParts too: they have no manifest element (#669 r1)."""
+
+    def listed(self, edit=None):
+        with tempfile.TemporaryDirectory() as folder:
+            copy = pathlib.Path(folder) / SWEEP.name
+            text = SWEEP.read_text()
+            if edit: text = edit(text)
+            copy.write_text(text)
+            (pathlib.Path(folder) / 'AndroidManifest.xml').write_bytes((SWEEP.parent / 'AndroidManifest.xml').read_bytes())
+            return subprocess.run([sys.executable, str(copy), '--list'], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+
+    def test_every_validation_has_a_step(self):
+        self.assertEqual(self.listed().returncode, 0)
+
+    def test_a_part_without_a_step_is_refused(self):
+        def ghost(text):
+            self.assertEqual(text.count('PARTS = ('), 1)
+            return text.replace('PARTS = (', "PARTS = ('GhostPartValidation', ", 1)
+        done = self.listed(ghost)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('Not covered by the release sweep: GhostPartValidation.', done.stdout)
+
+
 APP, RUNNER, OTHER = 'a' * 64, 'b' * 64, 'c' * 64
 PSEUDO_APK, OTHER_PSEUDO_APK = 'd' * 64, 'e' * 64
 
