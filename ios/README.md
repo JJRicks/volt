@@ -17,8 +17,68 @@ swift build      # VoltKit, VoltBLE and volt-probe
 swift test       # unit tests, plus the parity cases in Parity/
 ```
 
-CI runs both on a macOS runner (`.github/workflows/ios.yml`) whenever `ios/` or the Java behind the parity cases
-changes.
+CI (`.github/workflows/ios.yml`) runs whenever `ios/` or the Java behind the parity cases changes. VoltKit's tests
+run on Linux; the app and the Apple-only code need a Mac (next section).
+
+### Linux
+
+VoltKit is plain Swift, so its build and tests also run on Linux, where GitHub has runners to spare. Apple platforms
+compile exactly the code they did before: every Linux piece below sits behind `#if os(Linux)`, `#if canImport(...)` or
+`#if !canImport(...)`, and exists only so the tests can run there.
+
+What runs where in CI:
+
+| Job | Runner | What it does |
+| --- | --- | --- |
+| `plan` | ubuntu | Seconds. Marks a second run for a commit that already has one going as a duplicate (its jobs skip), and decides whether a pull request needs the Mac. |
+| `swift` | ubuntu, `swift:6.1.2-noble` container (the Swift version of the macOS runner's Xcode), pinned by digest | The text catalog checks (Python), then `swift build --build-tests` and `swift test`: VoltKit, ProbeCore, volt-digest, VoltBLE (empty off Apple platforms), every VoltKitTests and ProbeCoreTests case, parity cases included; then the replay kit (`tools/ios/replay-check.sh`, Java and Swift). Python 3 and OpenJDK 17 come from Ubuntu's packages. Builds and tests run as a plain user, because the storage tests that make a file read-only to fail a write don't fail as root. |
+| `app` | macos-15 | The app for the iOS Simulator (Debug and Release) and its unit tests, then `swift build` and `swift test` on macOS: the whole package, volt-probe and VoltBLE included, with every test, so the Apple code paths that Linux replaces are still tested on each pull request that reaches the Mac. |
+
+The `app` job skips a pull request whose every changed path (renames' old paths too) is Java (`src/`, `tests/`),
+`docs/`, parity data (`ios/Parity/`, which the Linux job replays) or Markdown outside `ios/App/`. Anything else runs it,
+and so do pushes to main and hand-started runs. Each job's concurrency group is per branch, so a newer commit cancels
+an older commit's waiting or running job, and nothing else does: a hand-started run for a commit that already has a
+run going skips its jobs instead of cancelling that run.
+
+Linux-only stand-ins (test-only; never compiled for the iPhone or the Mac):
+
+- **zlib module** (`Package.swift`, `VoltKit/Sources/LinuxZlib`): Darwin's SDK has `import zlib` built in; Linux gets
+  the system zlib (`zlib1g-dev`, in the Swift image) as the same module.
+- **volt-probe** (`Package.swift`): the executable is left out on Linux (its linker flags embed a macOS Info.plist, and
+  it is CoreBluetooth only). ProbeCore and its tests build and run.
+- **AES-128 and SHA-256** (`VoltKit/Sources/VoltKit/LinuxTestCrypto.swift`): plain Swift where CommonCrypto doesn't
+  exist, for the owner check's AES-ECB (`Crypto.swift`) and the ride Bloom filter's SHA-256 (`RideChargeRule.swift`),
+  plus a small `SHA256` with CryptoKit's shape for `ReplayDigest` and the tests that import CryptoKit.
+  Not constant-time; `LinuxTestCryptoTests` holds them to FIPS 197, SP 800-38A and FIPS 180-4 answers, and the parity
+  cases to Java's outputs. The charge recorder tests' SHA-256 (CryptoKit on Apple platforms) uses the same function.
+- **Session clocks** (`Session.swift`): `CLOCK_BOOTTIME` and `CLOCK_MONOTONIC` instead of `mach_continuous_time` and
+  `mach_absolute_time`.
+- **Preference number types** (`Prefs/Prefs.swift`): Core Foundation's Boolean and floating-point checks become checks
+  of `NSNumber.objCType` (swift-corelibs-foundation keeps a Bool as `c`, a Float or Double as `f` or `d`).
+- **Replacing a file** (`LinuxTestFiles.swift`, used by `ChargeLibrary`, `ChargeRecorder` and `RideJournal`): swift-corelibs-foundation
+  6.1's `FileManager.replaceItemAt` deletes the original and throws on Linux, so a same-directory `rename(2)` stands in.
+- **autoreleasepool** (`LinuxTestFiles.swift`, used by `RideJournal`; volt-digest has its own copy): Linux has no
+  Objective-C runtime, so the pool just runs its body.
+- **volt-digest's memory figures** (standard error only): no Mach task info on Linux, so the footprint reads -1, and
+  `ru_maxrss` is in kilobytes there.
+- **Keychain**: `KeychainSecretBackend` is already Apple only; VoltKit's tests use `InMemorySecretBackend`, and the app's
+  Keychain test runs in the `app` job.
+
+Skipped on Linux (all three run in the `app` job): `WritePathReviewTests.testTheRealClocks` (it checks the Mach clocks
+themselves), `RideRecorderTests.testRepairingALargeJournalStreams` (it measures the Mach memory footprint) and
+`TextCatalogParityTests.testPluralRulesMatchApplesCLDR` (it checks Apple's stringsdict plural engine, which crashes in
+swift-corelibs-foundation 6.1 on x86_64 Linux). One
+assertion is Apple only: `RideRecorderTests.testTheHoldFolderIsOutOfBackupsAndPurgedAtOpen` checks the Undo folder's
+`isExcludedFromBackup` on Apple platforms only (Linux has no device backups); the rest of that test runs everywhere. Linux only: `LinuxTestCryptoTests.testSHA256MatchesFIPS180` (Apple platforms don't compile the stand-in).
+
+To run the Linux tests on a Mac with Docker, from the repository root:
+
+```sh
+docker run --rm -v "$PWD":/src -w /src/ios swift:6.1.2-noble \
+  bash -c 'useradd -m tester && su tester -c "swift test --scratch-path /tmp/build"'
+```
+
+The build goes to `/tmp/build` inside the container, so it never touches the Mac's `ios/.build`.
 
 ## What's here
 

@@ -21,18 +21,31 @@ func fail(_ message: String, _ code: Int32) -> Never {
 /// The process's peak resident memory so far, in bytes (macOS reports ru_maxrss in bytes).
 func peakBytes() -> Int64 {
     var usage = rusage()
+    #if canImport(Darwin)
     getrusage(RUSAGE_SELF, &usage)
+    #else
+    getrusage(__rusage_who_t(RUSAGE_SELF.rawValue), &usage)   // Linux CI (reports kilobytes; standard error only)
+    #endif
     return Int64(usage.ru_maxrss)
 }
 
+#if !canImport(ObjectiveC)
+/// Linux CI: no Objective-C runtime, so no autorelease pools; the body just runs.
+func autoreleasepool<Result>(invoking body: () throws -> Result) rethrows -> Result { try body() }
+#endif
+
 /// The process's current physical footprint, in bytes.
 func footprintBytes() -> Int64 {
+    #if !canImport(Darwin)
+    return -1   // Linux CI: no Mach task info (standard error's diagnostics only)
+    #else
     var info = task_vm_info_data_t()
     var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
     let result = withUnsafeMutablePointer(to: &info) {
         $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
     }
     return result == KERN_SUCCESS ? Int64(info.phys_footprint) : -1
+    #endif
 }
 
 let args = CommandLine.arguments
