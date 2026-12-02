@@ -2,8 +2,8 @@
 // the first Rides open in a new process reads a few hundred bytes per ride instead of replaying every journal.
 //
 // It is a cache, never a record: everything here is rebuilt from the journals. The folder is the caller's (Android keeps
-// it in no_backup/rides-index, outside every backup; the iPhone app passes Library/Caches/rides-index, which no iCloud
-// or computer backup collects). An entry is trusted only when its ride id, journal length, journal modified time
+// it in no_backup/rides-index, outside every backup and never purged; the iPhone app passes Library/Application
+// Support/rides-index with isExcludedFromBackup set, so no iCloud or computer backup collects it). An entry is trusted only when its ride id, journal length, journal modified time
 // (milliseconds, as java.io.File.lastModified: RideFileTime), FORMAT, ANALYSIS_VERSION and preview size all match and
 // both checksums pass; anything else is a miss, and the caller replays the journal and writes the entry again.
 //

@@ -42,8 +42,9 @@ public final class RideLibrary {
     /// Held rides past their Undo day go at open (`nowWallMs`, the wall clock), as Android purges at service start.
     ///
     /// `summaryDirectory` is where finished rides' summaries are saved (RideStore's indexDirectory; nil for none): the app
-    /// passes Library/Caches/rides-index, outside every backup, as Android keeps no_backup/rides-index. Entries for rides
-    /// with no journal, and leftover temporary files, are pruned there at open, off the caller's thread.
+    /// passes Library/Application Support/rides-index marked isExcludedFromBackup, as Android keeps no_backup/rides-index
+    /// out of every backup. Entries for rides with no journal, and leftover temporary files, are pruned there at open, off
+    /// the caller's thread.
     public init(directory: URL, heldDirectory: URL? = nil, summaryDirectory: URL? = nil,
                 nowWallMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
                 makeId: @escaping () -> String = { UUID().uuidString.lowercased() }) throws {
@@ -224,10 +225,9 @@ public final class RideLibrary {
 
     // ---------------------------------------------------------------- saved rides
 
-    /// A ride's summary: the recording from memory, a saved one from its journal (cached while its size and modified time
-    /// stay); nil when there is no such journal or it has no START.
-    /// A finished journal's summary comes from memory, else its saved entry (RideSummaryStore) when the journal ends
-    /// finished and its length and modified time still match, else a replay, which is then cached and saved.
+    /// A ride's summary: the recording from memory; a finished journal's from memory, else its saved entry
+    /// (RideSummaryStore) when the journal ends finished and its length and modified time still match, else a replay,
+    /// which is then cached and saved; nil when there is no such journal or it has no START.
     public func get(_ id: String) throws -> RideStore.Summary? {
         if let active, active.id == id { return RideStore.Summary(active) }
         let url = try file(checked: id)
