@@ -149,14 +149,14 @@ swept one outside META-INF. Its hash is recorded below, after publishing.
     (regen-display passed only with the rebuilt runner). Report-only: 83
     ran, 0 did not finish, 9 skipped. merge-tally printed the verdict
     change as: failed (main), failed (finale), passed (the rerun).
-  - Every translated gps-accuracy-riding step finished, at both sizes.
-    They report only and are not counted as passes.
-  - rides-timing passed, alone on the Mac. Best of two cold starts per
-    case, slowest case: first frame 110 ms and service start command
-    95 ms (budgets 1.5 s). In any run, Rides showed its first row within
-    39 ms, and the longest main-thread message on Rides was at most 36 ms
-    cold and 39 ms warm (budget 1 s). The longest main-thread message at
-    launch was 105 ms in any single run.
+- Every translated gps-accuracy-riding step finished, at both sizes.
+  They report only and are not counted as passes.
+- rides-timing passed, alone on the Mac. Best of two cold starts per
+  case, slowest case: first frame 110 ms and service start command
+  95 ms (budgets 1.5 s). In any run, Rides showed its first row within
+  39 ms, and the longest main-thread message on Rides was at most 36 ms
+  cold and 39 ms warm (budget 1 s). The longest main-thread message at
+  launch was 105 ms in any single run.
 - No parked hardware sweep was run for this release, on the owner's go,
   so this release is checked on emulators and by tests only, and nothing
   in it was tried on a real scooter. Not yet tried on real
