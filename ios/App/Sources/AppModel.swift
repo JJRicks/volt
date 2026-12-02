@@ -134,6 +134,7 @@ final class AppModel: ObservableObject {
         guard ForgetGate.mayForget(hasKey: hasAnyKey, ownerConfirmedSaved: ownerConfirmedSaved) else { return false }
         if connection?.scooterID == id { dropConnection() }
         try? keys.remove(for: id)
+        LastKnownStore(defaults: settings).remove(id)
         store.remove(id)
         return true
     }
@@ -178,6 +179,10 @@ final class AppModel: ObservableObject {
             keys.promotePending(for: id)
             store.record(id, peripheralID: candidate?.peripheralID, address: candidate?.hardwareAddress, advertisedPid: pid, serial: serial)
         }
+        // Home's last-known readings (Android's TelemetryHistory "latest"): kept per scooter, shown after a restart.
+        let lastKnown = LastKnownStore(defaults: settings)
+        if let kept = lastKnown.load(id) { c.restore(kept) }
+        c.onLastKnown = { lastKnown.save($0, for: id) }
         c.onStopped = { failure in
             // A new key is dropped only when the scooter refused it; any other stop (another scooter, unsupported
             // firmware...) keeps it for the next attempt and shows the real failure. The saved key was never touched.
@@ -291,13 +296,17 @@ final class AppModel: ObservableObject {
     /// The work that keeps the connection out of sight (Android's ScooterService.reasons()). None of it runs on the
     /// iPhone yet: each line becomes its feature's state when that feature arrives.
     var workReasons: WorkReasons {
-        WorkReasons(recording: false,        // isRecording(): ride recording
+        if let workReasonsSource { return workReasonsSource() }
+        return WorkReasons(recording: false,        // isRecording(): ride recording
                     chargeRecording: false,  // isChargeRecording(): charge recording
                     holding: false,          // holding(): keep-on's hold
                     chargeAlertHold: false,  // chargeAlertHold(): a watched charge alert
                     chargeLiveHold: false,   // chargeLiveHold(): Live charging
                     phoneSaving: false)      // phoneSaving(): a phone ride being saved
     }
+
+    /// Tests: stands in for the reasons above.
+    var workReasonsSource: (() -> WorkReasons)?
 
     /// Volt came to the front (true) or left it (false): the iPhone's scene is active, as Android's onResume to
     /// onPause. Leaving with no reason and the Background connection off ends the connection after ten seconds

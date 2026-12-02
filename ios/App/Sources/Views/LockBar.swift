@@ -229,16 +229,36 @@ struct LockBarView: View {
             .fixedSize()
             .accessibilityLabel(L.cancelConnection)
         } else if let connect {
-            Button(action: connect) {
-                Text(connectTitle)
-                    .font(Saira.font(.semibold, 18, relativeTo: .body))
-                    .padding(.horizontal, 18).padding(.vertical, 10)
-                    .background(Capsule().fill(VoltPalette.accent))
-                    .foregroundStyle(.white)
+            // The label ladder at the largest text sizes: the full words on one line, then the same words a line each
+            // (never a break inside a word), then the short form; VoiceOver always reads the full words.
+            ViewThatFits(in: .horizontal) {
+                connectLabel(Text(connectTitle), action: connect)
+                connectLabel(VStack(spacing: 0) { ForEach(Array(connectWords.enumerated()), id: \.offset) { Text($0.element) } },
+                             action: connect)
+                connectLabel(Text(L.shortConnectTitle(connectTitle)), action: connect)
             }
-            .buttonStyle(.plain)
-            .fixedSize()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(connectTitle)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { connect() }
         }
+    }
+}
+
+extension LockBarView {
+    fileprivate var connectWords: [String] { connectTitle.split(separator: " ").map(String.init) }
+
+    fileprivate func connectLabel<Label: View>(_ label: Label, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            label
+                .font(Saira.font(.semibold, 18, relativeTo: .body))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 18).padding(.vertical, 10)
+                .background(Capsule().fill(VoltPalette.accent))
+                .foregroundStyle(.white)
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
     }
 }
 

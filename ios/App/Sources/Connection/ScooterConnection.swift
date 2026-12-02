@@ -123,6 +123,12 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// Whether the estimator last saw the link up, so a drop is observed once (the observers' disconnected/linkLost).
     private var chargeLinked = false
     private let defaults: UserDefaults
+    /// Called with the readings to keep for Home after the link ends and across restarts (LastKnownReadings): at most
+    /// every five seconds while open, and at once when the link ends (ScooterService.persistHistory). Saved scooters only.
+    var onLastKnown: ((LastKnownReadings) -> Void)?
+    /// The telemetry is a session's (not restored from an earlier one): only that is kept again.
+    private var telemetryFromSession = false
+    private var lastKnownWrittenMs: Int64?
     /// Tests: each frame the estimator observes, in order.
     var onChargeFrame: ((ChargeEstimator.Frame) -> Void)?
 
@@ -163,6 +169,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// Android's last-known values do, until a new session opens.
     func close() {
         guard phase != .closed else { return }
+        keepLastKnown(force: true)
         userClosed = true
         session?.close()
         session = nil
@@ -238,6 +245,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
 
     func transportLost() {
+        keepLastKnown(force: true)
         session?.linkLost()
         session = nil
         guard !userClosed, !isStopped else { return }
@@ -248,6 +256,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     func transportUnavailable(_ why: BluetoothAvailability) {
         guard !userClosed, !isStopped else { return }
+        keepLastKnown(force: true)
         session?.linkLost()
         session = nil
         phase = .waitingForBluetooth(why)
@@ -399,6 +408,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private func adopt(_ s: Session) {
         guard telemetry !== s.telemetry else { return }
         telemetry = s.telemetry
+        telemetryFromSession = true
         powerSign = PowerSign()
     }
 
@@ -419,6 +429,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         if let state = s.telemetry.metric("current_sign_state"), let n = state.numericValue, n.isFinite { powerSign.signState(n) }
         if let current = s.telemetry.number("current_a"), current.isFinite { powerSign.current(current) }
         lastSeen = Date()
+        keepLastKnown(force: false)
         // The lock bar and the Controls page follow every report too.
         publishControls()
         guard let telemetry else { return }
@@ -446,6 +457,25 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
 
     private var isStopped: Bool { if case .stopped = phase { return true } else { return false } }
+
+    // MARK: last-known readings
+
+    /// Shows readings kept from an earlier session (Home after an app restart), dimmed until a session opens.
+    func restore(_ kept: LastKnownReadings) {
+        guard telemetry == nil, !transport.isSimulated else { return }
+        telemetry = kept.telemetry()
+        telemetryFromSession = false
+        lastSeen = kept.capturedDate
+        refresh()
+    }
+
+    private func keepLastKnown(force: Bool) {
+        guard let onLastKnown, !transport.isSimulated, telemetryFromSession, let telemetry, let lastSeen else { return }
+        let now = scheduler.nowMs
+        if !force, let written = lastKnownWrittenMs, now - written < LastKnownReadings.writeIntervalMs { return }
+        lastKnownWrittenMs = now
+        onLastKnown(LastKnownReadings(telemetry: telemetry, capturedWallMs: Int64((lastSeen.timeIntervalSince1970 * 1000).rounded())))
+    }
 
     private func stop(_ why: String, failure: SessionFailure? = nil) {
         let s = session

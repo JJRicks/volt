@@ -202,6 +202,13 @@ public final class Telemetry {
         }
     }
 
+    /// A last-known value kept from an earlier session (LastKnownReadings), for display only: it carries no read time
+    /// (updatedMs 0), so no freshness rule ever counts it as live, and any real reading replaces it.
+    public func restoreLastKnown(_ key: String, value: String, numeric: Double?, sourceCmd: Int) {
+        guard let previous = readings[key], previous.value == nil else { return }
+        put(key, value, numeric.flatMap { $0.isFinite ? $0 : nil }, sourceCmd, 0)
+    }
+
     /// Start a fresh connection without applying sign-state flags from a previous scooter or session.
     public func clear() {
         for key in order {
