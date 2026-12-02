@@ -135,6 +135,8 @@ struct SimulationBanner: View {
                 .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(VoltPalette.accent))
         }
         .buttonStyle(.plain)
+        // A banner, not reading text: it stops growing at the first accessibility size.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .accessibilityLabel(L.simulationBannerAccessibility)
     }
 }

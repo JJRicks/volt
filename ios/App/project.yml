@@ -1,4 +1,4 @@
-# Volt for iPhone, the app (ios/App/README.md). Generate the Xcode project with `xcodegen generate` in this folder;
+# Volt for iPhone, the app (ios/README.md, "The app"). Generate the Xcode project with `xcodegen generate` in this folder;
 # the generated Volt.xcodeproj is not committed.
 name: Volt
 options:

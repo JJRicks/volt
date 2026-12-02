@@ -111,10 +111,15 @@ struct DashboardContent: View {
 
     var body: some View {
         let state = DashboardState(connection)
+        Group {
         switch look {
         case .volt: VoltDashboard(state: state, retry: retry, exitSimulation: { model.disconnect(); router.path = [] })
         case .ios: IOSDashboard(state: state, retry: retry)
         }
+        }
+        // iOS's haptics: a tap when the scooter opens, a warning when the connection stops for the owner.
+        .sensoryFeedback(.success, trigger: state.live) { _, live in live }
+        .sensoryFeedback(.warning, trigger: state.stoppedReason) { _, why in why != nil }
     }
 
     private func retry() {

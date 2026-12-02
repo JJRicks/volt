@@ -1,7 +1,8 @@
 # Volt for iPhone
 
-**Status: phase 0. This is not an app yet.** It's the scooter core in Swift, a Mac tool for hardware checks, and the
-tests that keep the Swift and the Android Java giving the same answers. Nothing here is in any store. The first
+**Status: phase 1 ("Connect") under way.** The scooter core in Swift, a first iPhone app shell (`App/`: saved
+scooters, Add a scooter, a read-only dashboard, Simulation), a Mac tool for hardware checks, and the tests that keep
+the Swift and the Android Java giving the same answers. Nothing here is in any store. The first
 public version waits for feature parity with the Android app.
 
 Works with NAVEE scooters. Volt is an independent community project, not affiliated with, endorsed by or sponsored by
@@ -26,6 +27,8 @@ changes.
 | `VoltKit/Sources/VoltKit` | Pure Swift, no Bluetooth. Frames, parsing and the stream decoder; the owner check and its AES; readings; model IDs and layers; the read policy; the session state machine; a simulated scooter. |
 | `VoltKit/Sources/VoltBLE` | The CoreBluetooth transport behind the session (iPhone and Mac). |
 | `Tools/volt-probe` | A read-only Mac command-line session for hardware checks (below). |
+| `VoltKit/Sources/VoltKit/App` | The app's logic, kept out of the UI: saved scooters and the key-offer rules, owner keys in the Keychain, typed keys, model names, the charging rule, the dashboard readings, the simulation scene, the DEBUG-only dev key import. |
+| `App` | The iPhone app (SwiftUI, XcodeGen), below. |
 | `Parity` | Golden cases written from Volt's Java, which the Swift tests replay. |
 
 ### Ported from Volt's Java
@@ -38,12 +41,15 @@ changes.
 | `Models.swift` | `AdvertisedIdentity`, `DeviceDescriptor` (identity fields), `ModelRegistry.resolve` |
 | `ReadPolicy.swift` | `ReadPolicy` |
 | `Session.swift` | `BleController`'s owner check, read bundle and status poll |
+| `App/ModelNames.swift` | `ModelRegistry.modelName` (with its KNOWN names) and `driveModeLabelProduct` |
+| `App/OwnerKeyText.swift` | `KeyRoute.ofIdentityInput`'s typed-key shape |
+| `App/ChargingRule.swift` | `ScooterPowerState.charging` |
 
 ### Not ported yet
 
 Everything else: setting writes, lock and unlock (the frame is built for parity, but no session can send it),
 `ScooterCommands`, `CapabilityResolver`, the rest of `ModelRegistry`, the PIN, ride and charge recording, every
-estimate, backups, the text catalog, and every screen.
+estimate, backups, the text catalog, and every screen beyond the app shell's (below).
 
 **Controls are gated per model from the start.** Phase 0 names one control, lock, and only for a standard-transport
 scooter (`ControlGate`). A model Volt hasn't identified gets readings and lock only, never another model's controls.
@@ -65,6 +71,38 @@ fallback to the UT5 MAX's list.
 - **The advertised model ID comes from the manufacturer data**, which iOS hands over already parsed. Android's fallback
   to raw scan-record bytes has no counterpart.
 
+## The app (`App/`)
+
+iOS 17 or later, iPhone only, portrait, SwiftUI. It uses VoltKit and VoltBLE from this package. The look follows the
+Android app (its palette, Saira, its cards, buttons and wording); navigation, Dynamic Type, safe areas and system
+prompts are iOS's own.
+
+```sh
+brew install xcodegen              # once
+cd App && xcodegen generate        # writes Volt.xcodeproj (not committed)
+xcodebuild -project Volt.xcodeproj -scheme Volt -destination 'platform=iOS Simulator,name=iPhone 16e' test
+```
+
+- **Bundle ID and signing:** `App/Config/Volt.xcconfig` sets the development bundle ID `com.jjricks.volt.personaldev`
+  (`VOLT_BUNDLE_ID`; the store ID is chosen later). The signing team comes from `VOLT_DEV_TEAM`, empty unless
+  `App/Config/Local.xcconfig` (not committed), the xcodebuild command line or the environment sets it.
+- **Screens:** My scooters (model, name, connection state); Add a scooter (a foreground scan, then the owner key,
+  typed and masked with a reveal toggle; the QR route's place is marked); the dashboard (connection and owner-check
+  state, battery, voltage, current, power, speed, the scooter's range estimate, lock state read-only, odometer,
+  charging, drive mode, and "More readings" by Telemetry's groups); Simulation ("Try it without a scooter").
+- **No write controls yet.** Lock and unlock arrive with the gated write path.
+- **Whose key goes where:** before connecting, a scooter is a saved one by its CoreBluetooth identifier or by the
+  address in its advertisement, and only when no other saved scooter fits as well; after the owner check its serial
+  must match. A key is never offered to anything else, except the one scooter picked in Add. Keys live only in the
+  Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`).
+- **Background:** each Bluetooth event runs the session's overdue work (`DispatchSessionScheduler.runDue`), so every
+  reply can bring the next request while iOS holds the app's timers; a dropped link is reopened with a pending
+  connect, which never times out. Proved only on hardware (phase 1's exit test).
+- **DEBUG builds only:** a one-time key import for a developer's real-iPhone test (`Documents/dev-import/key.txt`
+  and `mac.txt`, deleted after reading), a dashboard look switch (A, Volt; B, native iOS, for comparison), and
+  `-voltRender <screen>` launch arguments that open a screen with made-up data for simulator renders. None of it is in
+  a Release build.
+
 ## Parity kit
 
 `tests/ParityExport.java` runs Volt's Java over the repository's own fixtures and vectors (ProtocolTest's frames,
@@ -76,6 +114,7 @@ to `Parity/*.json`. Numbers are stored as the hex of their IEEE 754 bits, so the
 | `frames-v1.json` | Outbound frames (reads, lock, owner check), frames Java refuses, owner-check challenge replies (AES and XOR, all five keys), inbound parsing, the stream decoder chunk by chunk |
 | `readings-v1.json` | The readings catalogue, the readings that change after every reply in 13 scenarios (477 replies, 360 of them seeded random), driving-mode names, number formatting |
 | `models-v1.json` | The advertised model ID, and the model layer for serial and model ID combinations |
+| `app-v1.json` | Model names and drive-mode name tables for serial and model ID combinations, typed owner keys, the charging rule (`tests/ParityExportApp.java`) |
 
 `tests/run.sh` checks that the files still match the Java and fails if they don't. After a deliberate change to the
 Java behind them, run `bash tests/parity-export.sh`, port the change to VoltKit, and commit both together.
