@@ -580,16 +580,16 @@ final class AppModelTests: XCTestCase {
 
 final class DashboardWordsTests: XCTestCase {
     func testLastSeenHasADateWhenItIsntToday() {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "America/Boise")!
-        let now = Date(timeIntervalSince1970: 1_796_198_400) // a fixed instant
+        let zone = TimeZone(identifier: "America/Boise")!
+        let us = Locale(identifier: "en_US")
+        let now = Date(timeIntervalSince1970: 1_796_198_400) // 2026-12-02 01:00 in Boise
         let earlier = now.addingTimeInterval(-60)
-        let yesterday = calendar.date(byAdding: .day, value: -1, to: now)!
-        XCTAssertEqual(DashboardState.lastSeenText(earlier, now: now, calendar: calendar),
-                       earlier.formatted(date: .omitted, time: .shortened))
-        let old = DashboardState.lastSeenText(yesterday, now: now, calendar: calendar)
-        XCTAssertNotEqual(old, yesterday.formatted(date: .omitted, time: .shortened), "yesterday shows its date")
-        XCTAssertTrue(old.contains(yesterday.formatted(.dateTime.day())))
+        let yesterday = now.addingTimeInterval(-86_400)
+        func clean(_ s: String) -> String { s.replacingOccurrences(of: "\u{202F}", with: " ") }
+        // Android's DisplayTime.recent, in the 12- or 24-hour clock Settings gives.
+        XCTAssertEqual(clean(DashboardState.lastSeenText(earlier, now: now, zone: zone, use24Hour: false, locale: us)), "12:59 AM")
+        XCTAssertEqual(DashboardState.lastSeenText(earlier, now: now, zone: zone, use24Hour: true, locale: us), "00:59")
+        XCTAssertEqual(DashboardState.lastSeenText(yesterday, now: now, zone: zone, use24Hour: true, locale: us), "01 DEC · 01:00")
     }
 
     func testStaleValuesReadAsLastKnown() {

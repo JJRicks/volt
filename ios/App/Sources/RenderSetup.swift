@@ -22,7 +22,10 @@
 //                                                               stand-in transport): its connection ended by the
 //                                                               background stop (last readings, "Paused in background"),
 //                                                               and connected again with a refused attempt's held note
-//   -units mi | km | dual, -temperature_unit c | f            the unit settings (UserDefaults' argument domain)
+//   -voltRender settings-about                                Settings › About & permissions
+//   -voltSettingsSheet appearance | textSize | language       with -voltRender settings: that sheet open over Settings
+//   -units mi | km | dual, -temperature_unit c | f            the unit settings (UserDefaults' argument domain); likewise
+//   -theme, -text_scale, -time_format, -app_language          Settings' choices (renders pass -theme system)
 //   -dashboardLook volt | ios                                 the dashboard's look (also the DEBUG switch's setting)
 
 #if DEBUG
@@ -94,6 +97,8 @@ struct RenderSetup {
             router.path = [.settings, .scooters]
         case "settings":
             router.path = [.settings]
+        case "settings-about":
+            router.path = [.settings, .about]
         case "settings-sim":
             model.startSimulation()
             router.path = [.settings]

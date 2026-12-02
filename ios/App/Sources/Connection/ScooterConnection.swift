@@ -496,7 +496,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         telemetry = t
         keptTelemetry = t
         telemetryFromSession = false
-        lastSeen = kept.capturedDate
+        // A damaged capture time (out of range) is no last-seen time at all.
+        lastSeen = DisplayTime.shows(kept.capturedWallMs) ? kept.capturedDate : nil
         let mine = saved()
         driveModeProduct = ModelNames.driveModeLabelProduct(DeviceIdentity(serial: mine?.serial, advertisedPid: mine?.advertisedPid))
         powerSign = PowerSign()

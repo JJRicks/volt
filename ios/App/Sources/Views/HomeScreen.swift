@@ -44,39 +44,7 @@ struct EmptyHome: View {
     }
 }
 
-/// Settings (HubPages.SETTINGS), in Android's order with only the rows the iPhone has: Units; Scooters & data's My
-/// scooters; About's Developer options.
-struct SettingsView: View {
-    @EnvironmentObject private var model: AppModel
-    @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
-    @AppStorage(UnitPreferences.temperatureKey) private var temperature = UnitPreferences.temperatureDefault
-
-    var body: some View {
-        VoltPage(title: L.settings) {
-            SettingsGroup {
-                SettingsLinkRow(title: L.unitsTitle, value: UnitPreferences.summary(units: units, temperature: temperature), route: .units)
-            }
-            SettingsLabel(text: L.settingsSectionScooters)
-            SettingsGroup {
-                SettingsLinkRow(title: L.scooters, subtitle: scootersSubtitle, route: .scooters)
-            }
-            SettingsLabel(text: L.settingsSectionAbout)
-            SettingsGroup {
-                SettingsLinkRow(title: L.developerOptions, value: simulating ? L.simulating : nil, valueColor: VoltPalette.lab,
-                                route: .developer)
-            }
-        }
-        .navigationTitle("")
-    }
-
-    private var simulating: Bool { model.connection?.isSimulated == true && model.connection?.phase != .closed }
-
-    /// Android's "UT5 MAX · connected": the active scooter and its state.
-    private var scootersSubtitle: String? {
-        guard let active = model.activeScooter, let row = model.rows().first(where: { $0.id == active.id }) else { return nil }
-        return row.title + " · " + row.status.lowercased()
-    }
-}
+// Settings (HubPages.SETTINGS) is Views/Settings/SettingsView.swift.
 
 /// Settings › Developer options (HubPages.SETTINGS_DEVELOPER): Android's "Simulate scooter as connected" switch.
 struct DeveloperOptionsView: View {
