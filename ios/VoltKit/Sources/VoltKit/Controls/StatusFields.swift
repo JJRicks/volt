@@ -3,7 +3,8 @@
 // status byte), so offset n is Frame.data[n + 1].
 
 public struct StatusFields: Sendable {
-    public static let none = StatusFields(frame: nil, observedMs: -1)
+    /// Java's StatusFields.NONE, named so it can't be mistaken for Optional.none.
+    public static let empty = StatusFields(frame: nil, observedMs: -1)
 
     public let frame: Frame?
     public let observedMs: Int64

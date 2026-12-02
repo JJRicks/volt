@@ -319,7 +319,7 @@ extension ModelRegistry {
     /// The model has no charge limit at all (the official app hides it: MODEL_EXCLUDED), so it charges to 100%.
     public static func noChargeLimit(_ d: DeviceDescriptor?) -> Bool {
         guard let d else { return false }
-        let r = rule("charge_limit", d, resolve(d), StatusFields.none)
+        let r = rule("charge_limit", d, resolve(d), StatusFields.empty)
         return r.support == .incompatible && r.reason == .modelExcluded
     }
 
@@ -526,9 +526,9 @@ extension ModelRegistry {
 
     /// Whether this model's kick-start try sits beside an offered settings row held to 3-5 km/h by region (version 19).
     public static func lowStartBesideOrdinary(_ d: DeviceDescriptor?) -> Bool {
-        let r = resolve(d), rule = rule("start_speed", d, r, StatusFields.none)
+        let r = resolve(d), rule = rule("start_speed", d, r, StatusFields.empty)
         guard rule.variant === start3_5 || rule.variant === Ut5.start3_5, offered(rule) else { return false }
-        return experimentalRule("start_speed", d, r, StatusFields.none).variant?.lab ?? false
+        return experimentalRule("start_speed", d, r, StatusFields.empty).variant?.lab ?? false
     }
     /// A key Experimental controls may try on some layer.
     static func experimentalKey(_ feature: String) -> Bool {
@@ -548,7 +548,7 @@ extension ModelRegistry {
     /// The Help verify controls for this device, in the test table's order.
     public static func verifiable(_ d: DeviceDescriptor?) -> [String] {
         let r = resolve(d)
-        return testable.filter { verifyRule($0, d, r, StatusFields.none).support == .knownEncoding }
+        return testable.filter { verifyRule($0, d, r, StatusFields.empty).support == .knownEncoding }
     }
     private static func tryable(_ v: FeatureVariant, _ evidence: CapabilityResolver.Evidence, _ note: String) -> Rule {
         var p = preconditions(v)
@@ -573,7 +573,7 @@ extension ModelRegistry {
             let other = DeviceDescriptor.of(serial: "", advertisedPid: pid, advertisedWallMs: 1, transport: .standard)
             let r = resolve(other)
             if r.layer != .oemGroup && r.layer != .ut5Max { continue }
-            let rule = rule(feature, other, r, StatusFields.none)
+            let rule = rule(feature, other, r, StatusFields.empty)
             let offered = rule.support == .knownEncoding && rule.variant != nil && !rule.variant!.lab
             if let family, family.contains(pid) { out[1] += 1; if offered { out[0] += 1 } }
             out[3] += 1; if offered { out[2] += 1 }
@@ -585,7 +585,7 @@ extension ModelRegistry {
     public static func experimental(_ d: DeviceDescriptor?) -> [String] {
         let r = resolve(d)
         let catalogue = ScooterCommands.catalog().map { $0.key }.filter {
-            experimentalRule($0, d, r, StatusFields.none).variant?.lab ?? false
+            experimentalRule($0, d, r, StatusFields.empty).variant?.lab ?? false
         }
         var counts: [String: [Int]] = [:]
         for key in catalogue { counts[key] = offeredElsewhere(key, d) }

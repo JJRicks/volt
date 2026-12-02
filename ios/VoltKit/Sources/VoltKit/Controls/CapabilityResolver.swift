@@ -73,7 +73,7 @@ public enum CapabilityResolver {
              _ switchedOff: Bool = false) {
             self.feature = feature; self.layer = layer; self.support = rule.support; self.reason = reason; self.variant = rule.variant
             self.preconditions = rule.preconditions; self.evidence = rule.evidence; self.oemNote = rule.oemNote
-            self.registryVersion = ModelRegistry.version; self.status = status ?? .none; self.choices = choices ?? []
+            self.registryVersion = ModelRegistry.version; self.status = status ?? .empty; self.choices = choices ?? []
             self.switchedOff = switchedOff
         }
 
@@ -114,7 +114,7 @@ public enum CapabilityResolver {
 
     /// The first failing condition sets the reason; the support level always comes from the registry.
     public static func decide(_ feature: String, _ d: DeviceDescriptor?, _ s: StatusFields?, _ rt: Runtime?) -> Decision {
-        let status = s ?? .none
+        let status = s ?? .empty
         let r = ModelRegistry.resolve(d)
         let rule = ModelRegistry.rule(feature, d, r, status)
         // 1-2. Registry and model conditions. Regional official UI policy refuses only Top speed (registry 17).
@@ -152,7 +152,7 @@ public enum CapabilityResolver {
 
     /// The value-specific final check. Unlock (lock 0) follows the recovery contract instead of decide().
     public static func admit(_ feature: String, _ value: Int, _ d: DeviceDescriptor?, _ s: StatusFields?, _ rt: Runtime?) -> Decision {
-        let status = s ?? .none
+        let status = s ?? .empty
         if feature == "lock" && value == 0, let rt, !rt.simulation {
             // Recovery: an owner can always unlock offline. Supported layer, ready, the lock field in a fresh status, no
             // pending change. No motion, warning or switched-off checks: nothing else may close this path.
@@ -178,7 +178,7 @@ public enum CapabilityResolver {
 
     /// Whether a guided test of this control may run (and write) now, by the guided-test rule.
     public static func decideTest(_ feature: String, _ d: DeviceDescriptor?, _ s: StatusFields?, _ rt: Runtime?) -> Decision {
-        let status = s ?? .none
+        let status = s ?? .empty
         let r = ModelRegistry.resolve(d)
         let rule = ModelRegistry.testRule(feature, d, r, status)
         if rule.support != .knownEncoding || rule.reason != .none { return Decision(feature, r.layer, rule, rule.reason, status, nil) }
@@ -213,7 +213,7 @@ public enum CapabilityResolver {
 
     /// Whether a control may be tried from Experimental controls now: only a Lab variant qualifies.
     public static func decideExperimental(_ feature: String, _ d: DeviceDescriptor?, _ s: StatusFields?, _ rt: Runtime?) -> Decision {
-        let status = s ?? .none
+        let status = s ?? .empty
         let r = ModelRegistry.resolve(d)
         let rule = ModelRegistry.experimentalRule(feature, d, r, status)
         if rule.support != .knownEncoding || rule.reason != .none { return Decision(feature, r.layer, rule, rule.reason, status, nil) }
@@ -224,7 +224,7 @@ public enum CapabilityResolver {
     }
     /// Whether a Help verify control may be tried now, under the experimental conditions.
     public static func decideVerify(_ feature: String, _ d: DeviceDescriptor?, _ s: StatusFields?, _ rt: Runtime?) -> Decision {
-        let status = s ?? .none
+        let status = s ?? .empty
         let r = ModelRegistry.resolve(d)
         let rule = ModelRegistry.verifyRule(feature, d, r, status)
         if rule.support != .knownEncoding || rule.reason != .none { return Decision(feature, r.layer, rule, rule.reason, status, nil) }
