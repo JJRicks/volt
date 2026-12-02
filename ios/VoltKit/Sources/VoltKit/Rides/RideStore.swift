@@ -1,6 +1,6 @@
 // The summary maths of RideStore.java: a ride's journal rows replayed into its figures (distance, time, averages,
-// energy drawn and returned, coverage, how it ended) and its points. The maths only: the journal file, its CSV, the
-// caches (RideSummaryStore) and the exports stay to be ported with storage. RideRow mirrors the journal's events, with a
+// energy drawn and returned, coverage, how it ended) and its points. The journal file and its CSV are RideJournal and
+// RideLibrary; the caches (RideSummaryStore) and the exports aren't ported. RideRow mirrors the journal's events, with a
 // committed BEGIN/SENSOR/COMMIT frame as one `sample` row.
 
 public enum RideStore {
@@ -207,15 +207,18 @@ public enum RideStore {
         /// gap row's `switchedOff`.
         public func markGapSwitchedOff() { if gapOpen { openGapSwitchedOff = true } }
         func breakAnchor() { previousPower = nil; previousSpeed = nil }
-        func recover() { recovered = true; gaps += 1; breakAnchor(); gapBegins() }
+        /// A recovery or a new gap is never the switch-off verdict's own drop: it clears that mark (#690 review r2), and a
+        /// switch-off gap sets it again right after (markGapSwitchedOff).
+        func recover() { recovered = true; gaps += 1; breakAnchor(); openGapSwitchedOff = false; gapBegins() }
         @discardableResult func advance(_ wall: Int64, _ mono: Int64) -> Int64 {
-            var dt = mono >= lastMono ? mono - lastMono : 0
-            if mono < lastMono { clockDiscontinuities += 1; gaps += 1; breakAnchor(); gapBegins() }
+            // Java's long arithmetic wraps; so does this (&-, &+), so a damaged journal's extreme clocks never trap.
+            var dt = mono >= lastMono ? mono &- lastMono : 0
+            if mono < lastMono { clockDiscontinuities &+= 1; gaps &+= 1; breakAnchor(); gapBegins() }
             // On a reboot use wall time only for the missing coverage, never for energy.
-            if mono < lastMono && wall > lastWall { dt = wall - lastWall }
-            elapsed += dt; lastWall = wall; lastMono = mono; return dt
+            if mono < lastMono && wall > lastWall { dt = wall &- lastWall }
+            elapsed &+= dt; lastWall = wall; lastMono = mono; return dt
         }
-        func gap(_ wall: Int64, _ mono: Int64) { advance(wall, mono); gaps += 1; breakAnchor(); gapBegins() }
+        func gap(_ wall: Int64, _ mono: Int64) { advance(wall, mono); gaps += 1; breakAnchor(); openGapSwitchedOff = false; gapBegins() }
         func heartbeat(_ wall: Int64, _ mono: Int64) { advance(wall, mono); breakAnchor() }
         func stop(_ wall: Int64, _ mono: Int64) { advance(wall, mono); stopped = true; breakAnchor() }
 
@@ -291,15 +294,15 @@ public enum RideStore {
             previousSignUnknown = signUnknown
             if shortInterval, let previousSpeed, let speed {
                 let distance = (previousSpeed + speed) / 2 * Double(dt) / 3600000.0
-                speedDistance += distance; speedMs += dt
-                if (previousSpeed + speed) / 2 > 0.5 { movingMs += dt; movingDistance += distance }
-                else { stationaryMs += dt }
+                speedDistance += distance; speedMs &+= dt
+                if (previousSpeed + speed) / 2 > 0.5 { movingMs &+= dt; movingDistance += distance }
+                else { stationaryMs &+= dt }
             }
             if let speed {
                 if firstSpeed < 0 { firstSpeed = elapsed; firstSpeedKmh = speed }
                 else if !(shortInterval && previousSpeed != nil) { speedSkipped = true }
                 lastSpeed = elapsed; lastSpeedKmh = speed
-                lastSpeedMeasured = Swift.max(firstSpeed, elapsed - (mono - m["speed_kmh"]!.updatedMonoMs))
+                lastSpeedMeasured = Swift.max(firstSpeed, elapsed &- (mono &- m["speed_kmh"]!.updatedMonoMs))
             }
             if dt > RideStore.maxIntegrationIntervalMs && samples > 0 { gaps += 1 }
             previousPower = power; previousSpeed = speed; samples += 1
@@ -400,7 +403,7 @@ public enum RideStore {
     /// Whether the speed integrator covered the whole window, start to end, with no interval it skipped.
     static func covered(_ end: EndKind, stopElapsed: Int64, firstSpeed: Int64, windowEnd: Int64, skipped: Bool) -> Bool {
         if end == .quiet || firstSpeed < 0 || firstSpeed > maxSensorAgeMs || windowEnd < firstSpeed || skipped { return false }
-        return end == .afterWait || stopElapsed - windowEnd <= maxSensorAgeMs
+        return end == .afterWait || stopElapsed &- windowEnd <= maxSensorAgeMs
     }
     /// RideStore.stop with discardShort, for a stopped ride: whether it is too short to keep.
     public static func tooShort(_ a: Accumulator, phoneKm: (() -> Double?)?) -> Bool {
@@ -410,7 +413,7 @@ public enum RideStore {
         let covered = covered(end, stopElapsed: a.elapsed, firstSpeed: a.firstSpeed, windowEnd: atMotion ? a.speedAtMotion : a.lastSpeedMeasured,
                               skipped: skipped)
         let heldKm = a.firstSpeed < 0 ? 0
-            : (a.firstSpeedKmh * Double(a.firstSpeed) + (end == .atStop ? a.lastSpeedKmh * Double(Swift.max(0, a.elapsed - a.lastSpeed)) : 0)) / 3_600_000.0
+            : (a.firstSpeedKmh * Double(a.firstSpeed) + (end == .atStop ? a.lastSpeedKmh * Double(Swift.max(0, a.elapsed &- a.lastSpeed)) : 0)) / 3_600_000.0
         return !kept(result, covered: covered, odometerReadings: a.odoReadings, heldKm: heldKm, phoneKm: phoneKm)
     }
 
@@ -449,7 +452,7 @@ public enum RideStore {
             currentDirection = a.direction.rawValue; startWallMs = a.startWall; startMonotonicMs = a.startMono
             endWallMs = a.lastWall; elapsedMs = a.elapsed
             electricalCoverageMs = a.electricalMs
-            skippedElectricalMs = Swift.max(0, a.elapsed - a.electricalMs)
+            skippedElectricalMs = Swift.max(0, a.elapsed &- a.electricalMs)
             speedCoverageMs = a.speedMs; movingMs = a.movingMs
             stationaryMs = a.stationaryMs; sampleCount = a.samples
             gapCount = a.gaps; clockDiscontinuities = a.clockDiscontinuities; directionChanges = a.directionChanges
