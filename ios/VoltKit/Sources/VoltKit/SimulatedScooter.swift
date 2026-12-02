@@ -1,0 +1,107 @@
+// A simulated scooter behind ScooterLink, for tests and (later) the app's Simulation: it runs the owner check as a
+// UT5 MAX does (challenge, reply, second owner check), answers read requests with fixed replies, and records every
+// frame written to it. It never needs a radio.
+
+public final class SimulatedScooter: ScooterLink {
+    public enum ChallengeStyle { case aes, xor, none }
+
+    /// Every frame the session wrote, in order.
+    public private(set) var written: [OutboundFrame] = []
+    public private(set) var closed = false
+    /// Replies by read opcode: the data with its status byte first. A missing opcode gets no reply.
+    public var replies: [ReadCommand: [UInt8]]
+    /// Write-without-response pacing: how long a write takes before the transport reports it done.
+    public var writeDelayMs: Int64 = 5
+    public var replyDelayMs: Int64 = 20
+    /// Fragment each reply into chunks of this many bytes (Bluetooth notifications can split frames).
+    public var chunkSize = 20
+    /// A scooter that ignores reads (to test the silence path).
+    public var silent = false
+    public weak var session: Session?
+
+    private let ownerBytes: [UInt8]
+    private let style: ChallengeStyle
+    private let scheduler: SessionScheduler
+    private var challenge: [UInt8]?
+    private var challengePassed = false
+
+    /// - Parameter owner: the owner key this scooter is bound to, as 12 hex characters.
+    public init(owner ownerHex: String, style: ChallengeStyle = .aes, serial: String = "N25380000US000001",
+                scheduler: SessionScheduler) {
+        ownerBytes = Hex.bytes(ownerHex) ?? []
+        self.style = style
+        self.scheduler = scheduler
+        replies = SimulatedScooter.standardReplies(serial: serial)
+    }
+
+    public func write(_ frame: OutboundFrame) {
+        guard !closed else { return }
+        written.append(frame)
+        scheduler.after(writeDelayMs) { [weak self] in self?.session?.linkWriteFinished(success: true) }
+        switch frame.kind {
+        case .ownerCheck:
+            let identity = Array(frame.bytes[7..<13])
+            guard identity == ownerBytes else { reply(0x30, [1]); return }
+            if style == .none || challengePassed { reply(0x30, [0]); return }
+            let block: [UInt8] = (0..<16).map { UInt8(($0 * 37 + 11) & 255) }
+            challenge = block
+            reply(0x30, style == .xor ? [0, 0] + block : [0, 1] + block)
+        case .challengeReply:
+            guard let challenge else { reply(0x31, [2]); return }
+            let key = OwnerCheckKeys.key(Session.keyIndex)
+            let expected = style == .xor ? (0..<16).map { challenge[$0] ^ key[$0] }
+                : (try? AES128.encryptECB(key: key, blocks: challenge)) ?? []
+            let answer = Array(frame.bytes[5..<(frame.bytes.count - 3)])
+            challengePassed = answer == expected
+            reply(0x31, [challengePassed ? 0 : 3])
+        case .read(let command):
+            guard !silent, let data = replies[command] else { return }
+            reply(Int(command.rawValue), data)
+        }
+    }
+
+    public func close() { closed = true }
+
+    /// Sends an unsolicited report (0x90, 0x91, 0x92) as the scooter does while it is on.
+    public func push(_ cmd: Int, _ dataWithStatus: [UInt8]) { reply(cmd, dataWithStatus) }
+
+    private func reply(_ cmd: Int, _ data: [UInt8]) {
+        let packet = Wire.encode(cmd: cmd, data: data, lengthPresent: true, flag: 0)
+        var at = 0
+        var delay = replyDelayMs
+        while at < packet.count {
+            let chunk = Array(packet[at..<min(packet.count, at + chunkSize)])
+            at += chunkSize
+            scheduler.after(delay) { [weak self] in
+                guard let self, !self.closed else { return }
+                self.session?.linkReceived(chunk)
+            }
+            delay += 1
+        }
+    }
+
+    /// Plausible UT5 MAX-shaped replies (status byte first), built like the parity kit's fixtures.
+    public static func standardReplies(serial: String) -> [ReadCommand: [UInt8]] {
+        var status = [UInt8](repeating: 0, count: 44)
+        status[2] = 3 // settings byte 1: the mode
+        status[3] = 1 // settings byte 2: locked
+        status[8] = 1 // metric
+        status[32] = 80 // charge limit
+        var battery = [UInt8](repeating: 0, count: 37)
+        battery[1] = 0; battery[2] = 67
+        let millivolts = 52345
+        for i in 0..<4 { battery[3 + i] = UInt8((millivolts >> (8 * i)) & 255) }
+        let milliamps: UInt32 = 0x8000_04d2
+        for i in 0..<4 { battery[7 + i] = UInt8((milliamps >> (8 * UInt32(i))) & 255) }
+        battery[11] = 97; battery[12] = 21
+        var firmware: [UInt8] = [0]
+        for part in ["2046", "1011", "0105", "0001"] { firmware += Array(part.utf8) }
+        return [
+            .vehicle: status,
+            .serial: [0] + Array(serial.utf8),
+            .battery: battery,
+            .batteryExtra: [0, 0, 1],
+            .firmware: firmware,
+        ]
+    }
+}

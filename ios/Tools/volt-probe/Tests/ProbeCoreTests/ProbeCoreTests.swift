@@ -1,0 +1,154 @@
+import Foundation
+import XCTest
+@testable import ProbeCore
+@testable import VoltKit
+
+/// The owner identity ProtocolTest uses (tests/ProtocolTest.java); no other key material appears in these tests.
+private let testOwner = "860012345678"
+
+private func parityFrames() throws -> [String: Any] {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Parity/frames-v1.json")
+    return try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+}
+
+private func naive(_ cmd: Int, _ payload: [UInt8]) -> [UInt8] {
+    Wire.encode(cmd: cmd, data: payload, lengthPresent: true, flag: 0)
+}
+
+final class AllowListTests: XCTestCase {
+    func testOnlyReadsOwnerCheckAndChallengeReplyPass() {
+        for cmd in 0...255 {
+            let read = Wire.encode(cmd: cmd, data: [], lengthPresent: false, flag: 0)
+            let isVoltRead = ReadCommand(rawValue: UInt8(cmd)) != nil
+            XCTAssertEqual(ReadOnlyAllowList.permits(read), isVoltRead, String(format: "read 0x%02X", cmd))
+            for payload: [UInt8] in [[0], [1], [0, 1], [1, 1, 0, 0, 0, 0], [UInt8](repeating: 0, count: 16)] {
+                let write = naive(cmd, payload)
+                let allowed = (cmd == 0x31 && payload.count == 16)
+                XCTAssertEqual(ReadOnlyAllowList.permits(write), allowed, String(format: "write 0x%02X %@", cmd, Hex.string(payload)))
+            }
+        }
+    }
+
+    func testEverythingThatChangesTheScooterIsRefused() throws {
+        XCTAssertFalse(ReadOnlyAllowList.permits(Wire.lock(true)))
+        XCTAssertFalse(ReadOnlyAllowList.permits(Wire.lock(false)))
+        XCTAssertFalse(ReadOnlyAllowList.permits(naive(0x50, [1]))) // release this scooter
+        XCTAssertFalse(ReadOnlyAllowList.permits(Wire.encode(cmd: 0x7a, data: [], lengthPresent: false, flag: 0))) // PIN read
+        XCTAssertFalse(ReadOnlyAllowList.permits(naive(0x63, [1, 1, 1, 2, 3, 4]))) // PIN set
+        for cmd in [0x52, 0x53, 0x55, 0x56, 0x58, 0x6b, 0x6e, 0x6f, 0x81, 0x82] { // settings, speed, mode, clock
+            XCTAssertFalse(ReadOnlyAllowList.permits(naive(cmd, [1, 0x94])))
+        }
+        // Every frame Volt's Java refuses (frames-v1.json "refused"), encoded as is.
+        for item in try parityFrames()["refused"] as! [[String: Any]] {
+            let bytes = naive(item["cmd"] as! Int, Hex.bytes(item["payload"] as! String)!)
+            if item["cmd"] as! Int == 0x31 { XCTAssertFalse(ReadOnlyAllowList.permits(bytes)); continue }
+            XCTAssertFalse(ReadOnlyAllowList.permits(bytes), Hex.string(bytes))
+        }
+        // An encrypted owner check, a bad key index or role, a damaged frame.
+        let identity = Hex.bytes(testOwner)!
+        XCTAssertFalse(ReadOnlyAllowList.permits(try Wire.auth(identity: identity, keyIndex: 1, role: 0, encrypted: true)))
+        XCTAssertFalse(ReadOnlyAllowList.permits(naive(0x30, [5, 0] + identity + [0])))
+        XCTAssertFalse(ReadOnlyAllowList.permits(naive(0x30, [1, 2] + identity + [0])))
+        XCTAssertFalse(ReadOnlyAllowList.permits(naive(0x30, [1, 0] + identity + [1])))
+        var damaged = Wire.read(.vehicle)
+        damaged[4] ^= 1
+        XCTAssertFalse(ReadOnlyAllowList.permits(damaged))
+        XCTAssertFalse(ReadOnlyAllowList.permits([]))
+    }
+
+    func testJavasOwnerCheckAndChallengeRepliesPass() throws {
+        let json = try parityFrames()
+        for item in json["outbound"] as! [[String: Any]] where item["kind"] as! String == "auth" {
+            let bytes = Hex.bytes(item["expect"] as! String)!
+            XCTAssertEqual(ReadOnlyAllowList.permits(bytes), !(item["encrypted"] as! Bool))
+        }
+        for item in json["challenge"] as! [[String: Any]] {
+            guard let expect = item["expect"] as? String else { continue }
+            XCTAssertTrue(ReadOnlyAllowList.permits(Hex.bytes(expect)!))
+        }
+    }
+
+    func testAProbeSessionWritesOnlyAllowedFrames() {
+        let clock = ManualScheduler()
+        let scooter = SimulatedScooter(owner: testOwner, scheduler: clock)
+        let guarded = AllowListedLink(scooter)
+        let session = Session(owner: KeyInput.parse(testOwner)!, advertisedPid: "2538", link: guarded, scheduler: clock)
+        guarded.session = session
+        scooter.session = session
+        session.linkReady()
+        clock.advance(12_000)
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertEqual(guarded.refused, 0)
+        XCTAssertGreaterThan(scooter.written.count, 10)
+        for frame in scooter.written { XCTAssertTrue(ReadOnlyAllowList.permits(frame.bytes), "\(frame)") }
+        let report = ReadingsReport.lines(session.telemetry)
+        XCTAssertTrue(report.contains("[Battery]"))
+        XCTAssertTrue(report.contains("  Battery charge (%): 67 %"))
+        XCTAssertFalse(report.joined().contains(testOwner))
+    }
+}
+
+final class KeyAndOptionTests: XCTestCase {
+    func testKeyInputIsVoltsStoredIdentity() {
+        XCTAssertNotNil(KeyInput.parse(testOwner))
+        XCTAssertNotNil(KeyInput.parse(testOwner + "\n"))
+        XCTAssertNotNil(KeyInput.parse("  " + testOwner.uppercased() + "\r\n"))
+        for bad in ["", "\n", "86001234567", "8600123456780", "86 00 12 34 56 78", "86:00:12:34:56:78", "86001234567z", "860012345678 extra"] {
+            XCTAssertNil(KeyInput.parse(bad), "refused input")
+        }
+        XCTAssertFalse(KeyInput.refusal.contains(testOwner))
+    }
+
+    func testOptions() throws {
+        XCTAssertEqual(try ProbeOptions.parse([]), ProbeOptions())
+        let options = try ProbeOptions.parse(["--name", "My UT5 Max", "--seconds", "60", "--serial", "N25380000US000001", "--role", "shared"])
+        XCTAssertEqual(options.name, "My UT5 Max")
+        XCTAssertEqual(options.seconds, 60)
+        XCTAssertEqual(options.serial, "N25380000US000001")
+        XCTAssertEqual(options.role, .sharedUser)
+        let id = UUID()
+        XCTAssertEqual(try ProbeOptions.parse(["--peripheral", id.uuidString]).peripheral, id)
+        XCTAssertThrowsError(try ProbeOptions.parse(["--seconds", "0"]))
+        XCTAssertThrowsError(try ProbeOptions.parse(["--seconds", "601"]))
+        XCTAssertThrowsError(try ProbeOptions.parse(["--name", "a", "--peripheral", id.uuidString]))
+        XCTAssertThrowsError(try ProbeOptions.parse(["--serial", "short"]))
+        XCTAssertThrowsError(try ProbeOptions.parse(["--name"]))
+    }
+
+    func testTheKeyIsNeverAnArgumentAndNeverEchoed() {
+        for args in [[testOwner], ["--key", testOwner], ["--name", testOwner], ["86:00:12:34:56:78"], ["--key=" + testOwner]] {
+            do {
+                _ = try ProbeOptions.parse(args)
+                XCTFail("accepted a key-like argument")
+            } catch {
+                XCTAssertFalse("\(error)".contains("8600"), "echoed: \(error)")
+            }
+        }
+        XCTAssertFalse(ProbeOptions.usage.contains("8600"))
+    }
+}
+
+final class PickerTests: XCTestCase {
+    let seen = [Sighting(name: "NAVEE", rssi: -60), Sighting(name: "My Navee UT5 Max", rssi: -50), Sighting(name: "navee", rssi: -40)]
+
+    func testNamedScooterNeedsNoQuestion() {
+        XCTAssertEqual(ScooterPicker.pick(seen, name: "my navee ut5 max"), .named(index: 1))
+        XCTAssertEqual(ScooterPicker.pick(seen, name: "NAVEE"), .named(index: 2))
+        XCTAssertEqual(ScooterPicker.pick(seen, name: "Other"), ScooterPick.none)
+    }
+
+    func testStrongestScooterOnlyAfterConfirmation() {
+        XCTAssertEqual(ScooterPicker.pick(seen, name: nil), .confirm(index: 2))
+        XCTAssertEqual(ScooterPicker.pick([], name: nil), ScooterPick.none)
+        XCTAssertTrue(ScooterPicker.confirmed("y\n"))
+        XCTAssertTrue(ScooterPicker.confirmed("YES"))
+        for answer in [nil, "", "n", "no", "yep", " "] { XCTAssertFalse(ScooterPicker.confirmed(answer)) }
+    }
+
+    func testStatesDescribeFailuresWithoutKeys() {
+        XCTAssertTrue(ReadingsReport.describe(.failed(.ownerRejected(1))).contains("refused this owner key"))
+        XCTAssertEqual(ReadingsReport.describe(.ready), "session open: reading")
+    }
+}

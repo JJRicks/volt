@@ -1,0 +1,79 @@
+// What a phase 0 session may write to the scooter's command characteristic (B002), as a type: the owner check, its
+// challenge reply and read requests. There is no initializer from raw bytes, and no kind for lock, settings, speed,
+// riding mode, PIN, release or anything else that changes the scooter, so no phase 0 code path can build one.
+
+import Foundation
+
+public struct OutboundFrame: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public enum Kind: Equatable, Sendable {
+        case ownerCheck
+        case challengeReply
+        case read(ReadCommand)
+    }
+
+    public let kind: Kind
+    public let bytes: [UInt8]
+
+    private init(kind: Kind, bytes: [UInt8]) { self.kind = kind; self.bytes = bytes }
+
+    public static func read(_ command: ReadCommand) -> OutboundFrame {
+        OutboundFrame(kind: .read(command), bytes: Wire.read(command))
+    }
+
+    /// The owner check with this identity. Volt always uses key index 1 (BleController.authenticate).
+    public static func ownerCheck(_ identity: OwnerIdentity, role: OwnerRole) -> OutboundFrame {
+        // Valid by construction: six bytes, key 1, role 0 or 1.
+        let bytes = try! identity.withBytes { try Wire.auth(identity: $0, keyIndex: Session.keyIndex, role: role.rawValue) }
+        return OutboundFrame(kind: .ownerCheck, bytes: bytes)
+    }
+
+    public static func challengeReply(to notification: Frame) throws -> OutboundFrame {
+        OutboundFrame(kind: .challengeReply, bytes: try Wire.challengeResponse(notification, keyIndex: Session.keyIndex))
+    }
+
+    public var description: String { logDescription }
+    public var debugDescription: String { logDescription }
+
+    /// Wire bytes with the identity hidden, for logs: an owner check never prints its key.
+    public var logDescription: String {
+        switch kind {
+        case .ownerCheck: return "owner check (0x30, key hidden)"
+        case .challengeReply: return "challenge reply (0x31)"
+        case .read(let command): return String(format: "read 0x%02X", Int(command.rawValue))
+        }
+    }
+}
+
+public enum OwnerRole: Int, Sendable {
+    case owner = 0
+    case sharedUser = 1
+}
+
+/// The six-byte owner key (the official app's account identity). Its bytes never appear in a description, log or
+/// error; `wipe()` overwrites them once the session no longer needs them.
+public final class OwnerIdentity: CustomStringConvertible, CustomDebugStringConvertible {
+    private var storage: [UInt8]
+
+    /// Exactly as Volt stores it in a profile's identity field: 12 hex characters (6 bytes). Surrounding whitespace
+    /// (a line's end) is ignored; anything else, separators included, is refused.
+    public init?(hex text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.utf8.count == 12, trimmed.unicodeScalars.allSatisfy({ $0.properties.isASCIIHexDigit }),
+              let bytes = Hex.bytes(trimmed), bytes.count == 6 else { return nil }
+        storage = bytes
+    }
+
+    public init?(bytes: [UInt8]) {
+        guard bytes.count == 6 else { return nil }
+        storage = bytes
+    }
+
+    func withBytes<T>(_ body: ([UInt8]) throws -> T) rethrows -> T { try body(storage) }
+
+    public func wipe() { for i in storage.indices { storage[i] = 0 } }
+
+    public var description: String { "OwnerIdentity(hidden)" }
+    public var debugDescription: String { description }
+
+    deinit { wipe() }
+}
