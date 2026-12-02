@@ -76,9 +76,10 @@ enum ChargeGzip {
     // MARK: - Raw deflate (zlib, as java.util.zip.Deflater(DEFAULT_COMPRESSION, true) and Inflater(true))
 
     /// Inflates one raw deflate stream: its bytes and how many input bytes it used; nil when corrupt, cut short or over limit.
-    static func inflate(_ input: [UInt8], limit: Int) -> (output: [UInt8], used: Int)? {
+    /// `windowBits` 15 reads a zlib-wrapped stream instead (java.util.zip.Inflater(), as RideSummaryStore uses).
+    static func inflate(_ input: [UInt8], limit: Int, windowBits: Int32 = -15) -> (output: [UInt8], used: Int)? {
         var stream = z_stream()
-        guard inflateInit2_(&stream, -15, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { return nil }
+        guard inflateInit2_(&stream, windowBits, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { return nil }
         defer { inflateEnd(&stream) }
         var output: [UInt8] = []
         var chunk = [UInt8](repeating: 0, count: 65536)
@@ -102,10 +103,11 @@ enum ChargeGzip {
         }
     }
 
-    /// Deflates the whole input in one raw stream.
-    static func deflate(_ input: [UInt8]) -> [UInt8]? {
+    /// Deflates the whole input in one raw stream. `windowBits` 15 writes a zlib-wrapped stream instead
+    /// (java.util.zip.Deflater(DEFAULT_COMPRESSION), as RideSummaryStore uses).
+    static func deflate(_ input: [UInt8], windowBits: Int32 = -15) -> [UInt8]? {
         var stream = z_stream()
-        guard deflateInit2_(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION,
+        guard deflateInit2_(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, windowBits, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION,
                             Int32(MemoryLayout<z_stream>.size)) == Z_OK else { return nil }
         defer { deflateEnd(&stream) }
         var output: [UInt8] = []

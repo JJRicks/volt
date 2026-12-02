@@ -11,7 +11,16 @@ extension ReplayDigest {
         guard name.hasSuffix(".csv") else { return (false, [("skipped", "not a ride journal name")]) }
         guard FileManager.default.isReadableFile(atPath: file.path) else { throw Unreadable() }
         guard let a = try RideJournal.replay(file: file, id: String(name.dropLast(4))) else { return (false, []) }
-        let s = RideStore.Summary(a)
+        return (true, rideFields(RideStore.Summary(a), stopped: a.stopped, keep: keepVerdict(a)))
+    }
+
+    /// The keep verdict as RideStore.stop with discardShort judges it (no phone track), or "unfinished".
+    static func keepVerdict(_ a: RideStore.Accumulator) -> String {
+        a.stopped ? (RideStore.tooShort(a, phoneKm: nil) ? "discard" : "keep") : "unfinished"
+    }
+
+    /// A summary's digest fields, in RealDataDigest.java's order.
+    static func rideFields(_ s: RideStore.Summary, stopped: Bool, keep: String) -> Fields {
         let D = ChargeJava.double
         func n(_ v: Double?) -> String { v.map(D) ?? "null" }
         var d: Fields = []
@@ -54,8 +63,8 @@ extension ReplayDigest {
         put("shownEndWallMs", String(s.shownEndWallMs)); put("shownElapsedMs", String(s.shownElapsedMs))
         put("readings", String(s.sampleCount))
         put("gaps", String(s.gapCount))
-        put("stopped", String(a.stopped))
-        put("keep", a.stopped ? (RideStore.tooShort(a, phoneKm: nil) ? "discard" : "keep") : "unfinished")
-        return (true, d)
+        put("stopped", String(stopped))
+        put("keep", keep)
+        return d
     }
 }

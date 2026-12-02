@@ -411,8 +411,14 @@ public enum RideJournal {
             try out.synchronize()
             try out.close()
         } catch { try? out.close(); try? manager.removeItem(at: temporary); throw error }
+        #if canImport(Darwin)
         do { _ = try manager.replaceItemAt(file, withItemAt: temporary) }
         catch { try? manager.removeItem(at: temporary); throw Failure.unreadable(file.lastPathComponent) }
+        #else
+        guard LinuxTestFiles.replace(file, with: temporary) else {   // Linux CI only
+            try? manager.removeItem(at: temporary); throw Failure.unreadable(file.lastPathComponent)
+        }
+        #endif
     }
 
     /// Whether a sample key is one the journal never keeps (RideStore.isSecret).

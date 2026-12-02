@@ -1,7 +1,9 @@
 // RideRecorder: ScooterService's ride paths driven by a simulated Session's readings and a manual clock. The journal it
 // writes is RideLibrary's (held to Java's bytes in RideRecorderParityTests); these check which rows each path writes.
 import Foundation
+#if canImport(Darwin)
 import Darwin
+#endif
 import XCTest
 @testable import VoltKit
 
@@ -379,7 +381,10 @@ final class RideRecorderTests: XCTestCase {
         let id = try recorder.start(scooterId: "scooter-1", label: "Short", wallMs: Self.wall0, monoMs: 1_000, byHand: true, liveCharging: false)
         XCTAssertTrue(try XCTUnwrap(recorder.stop(wallMs: Self.wall0 + 5_000, monoMs: 6_000)).discarded)
         let held = root.appendingPathComponent("held")
+        #if canImport(Darwin)
+        // Apple only (Linux has no device backups to leave out; the app job checks it on macOS).
         XCTAssertEqual(try held.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        #endif
         _ = try RideLibrary(directory: root.appendingPathComponent("rides"), heldDirectory: held, nowWallMs: Self.wall0 + 5_000 + RideHold.keepMs)
         XCTAssertNotNil(recorder.library.hold.heldAt(id))
         _ = try RideLibrary(directory: root.appendingPathComponent("rides"), heldDirectory: held, nowWallMs: Self.wall0 + 5_001 + RideHold.keepMs)
@@ -389,6 +394,9 @@ final class RideRecorderTests: XCTestCase {
     /// #702 r2 F01: repairing a large journal streams it: the same bytes as the whole-text repair, without holding the
     /// file's rows (peak memory grows by far less than the journal's size).
     func testRepairingALargeJournalStreams() throws {
+        #if !canImport(Darwin)
+        throw XCTSkip("Measures the Mach memory footprint: Linux CI skips it; the app job runs it on macOS.")
+        #else
         let root = try RecorderParity.temporaryFolder()
         folders.append(root)
         let url = root.appendingPathComponent("big.csv")
@@ -420,7 +428,9 @@ final class RideRecorderTests: XCTestCase {
         XCTAssertEqual(repaired.suffix(200).last, 0x0A)
         XCTAssertFalse(String(decoding: repaired.suffix(400), as: UTF8.self).contains("torn"))
         XCTAssertEqual(Int64(repaired.count), size - Int64(Data((RideJournal.row("BEGIN", 1, 1, frame: "x", value: "1") + "1,SENSOR,torn").utf8).count))
+        #endif
     }
+    #if canImport(Darwin)
     private static func vmInfo() -> task_vm_info_data_t {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
@@ -431,6 +441,7 @@ final class RideRecorderTests: XCTestCase {
     }
     private static func footprint() -> Int64 { Int64(vmInfo().phys_footprint) }
     private static func peakFootprint() -> Int64 { Int64(vmInfo().ledger_phys_footprint_peak) }
+    #endif
 
     /// The #690 review's follow-up: a recovery or a later gap clears the switch-off mark, so a Bluetooth loss after a
     /// switch-off breaks coverage as any loss does.
