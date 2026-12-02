@@ -119,6 +119,18 @@ final class UnitsParityTests: XCTestCase {
         XCTAssertEqual(Set(counts.keys).count, 17, "\(counts)")
     }
 
+    func testPreferencesUseAndroidsNamesAndDefaults() throws {
+        let suite = "units-test-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(UnitPreferences.units(defaults), "mi")
+        XCTAssertEqual(UnitPreferences.temperature(defaults), "c")
+        defaults.set("dual", forKey: "units")
+        defaults.set("f", forKey: "temperature_unit")
+        XCTAssertEqual(UnitPreferences.units(defaults), "dual")
+        XCTAssertEqual(UnitPreferences.temperature(defaults), "f")
+    }
+
     private func readings(range km: Double) -> DashboardReadings {
         var r = DashboardReadings.empty
         r.range = ReadingValue(number: JavaFormat.fixed(km, 0), unit: "km", raw: km, live: true)

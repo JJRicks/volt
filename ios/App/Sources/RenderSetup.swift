@@ -7,6 +7,8 @@
 //               lock-disconnected                             the Controls page (scrolled to a page's section), the lock bar
 //   -voltRender charging-early | charging-mid | charging-top    the dashboard while charging: 22% to 100%, 55% to an
 //                                                               80% limit, 96.5% to 100% in the tapering finish
+//   -voltRender units                                         the Units settings page
+//   -units mi | km | dual, -temperature_unit c | f            the unit settings (UserDefaults' argument domain)
 //   -dashboardLook volt | ios                                 the dashboard's look (also the DEBUG switch's setting)
 
 #if DEBUG
@@ -68,6 +70,8 @@ struct RenderSetup {
         case "more":
             model.startSimulation()
             router.path = [.simulation, .moreReadings]
+        case "units":
+            router.path = [.units]
         case "stale", "more-stale", "lock-disconnected":
             // The simulation's link ends after a few seconds: last-known values, "Disconnected · last seen".
             let c = model.startSimulation()
