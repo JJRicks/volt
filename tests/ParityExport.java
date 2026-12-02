@@ -42,6 +42,7 @@ public final class ParityExport {
         files.put("frames-v" + VERSION + ".json", frames());
         files.put("readings-v" + VERSION + ".json", readings());
         files.put("models-v" + VERSION + ".json", models());
+        files.put("rides-v" + VERSION + ".json", ParityExportRides.rides());
         int cases = 0;
         List<String> stale = new ArrayList<String>();
         for (Map.Entry<String, String> file : files.entrySet()) {
