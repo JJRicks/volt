@@ -11,7 +11,11 @@ import java.util.Map;
  * Synthetic folders for the replay kit (tools/ios/replay-compare.sh): charge recordings and ride journals written by
  * Volt's own stores from the parity exporters' fixture builders, plus damaged and unfinished copies. No real data.
  *
- * Usage: RealDataFixtures <charges-folder> <rides-folder>
+ * Usage: RealDataFixtures <charges-folder> <rides-folder> [<backups-folder>]
+ *
+ * The backups folder holds backup files Volt's Java writes (BackupTestStore's rich data, password BackupTestStore.PASSWORD):
+ * complete and partial category backups, the older full backup, a .voltrides file, a layout and an owner file, and
+ * refused copies (a wrong password, cut short, a flipped bit, trailing bytes, a damaged ride file, not Volt's).
  */
 public final class RealDataFixtures {
     private RealDataFixtures() {}
@@ -20,9 +24,10 @@ public final class RealDataFixtures {
     static final String PROFILE = ParityExportChargeRecorder.PROFILE;
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 2) { System.err.println("usage: RealDataFixtures <charges-folder> <rides-folder>"); System.exit(2); }
+        if (args.length != 2 && args.length != 3) { System.err.println("usage: RealDataFixtures <charges-folder> <rides-folder> [<backups-folder>]"); System.exit(2); }
         charges(new File(args[0]));
         rides(new File(args[1]));
+        if (args.length == 3) backups(new File(args[2]));
     }
 
     // ---------------------------------------------------------------------------------------------- charges
@@ -177,4 +182,51 @@ public final class RealDataFixtures {
         Files.write(new File(dir, "00000000-0000-4000-8000-0000000000ab.csv").toPath(), new byte[0]);
         Files.write(new File(dir, "notes.txt").toPath(), "an unrelated file\n".getBytes(StandardCharsets.UTF_8));
     }
+
+    // ---------------------------------------------------------------------------------------------- backups
+
+    static void backups(File folder) throws Exception {
+        folder.mkdirs();
+        File root = Files.createTempDirectory("volt-backup-fixtures").toFile();
+        try {
+            BackupTestStore store = BackupTestStore.rich(new File(root, "rich"));
+            byte[] complete = store.export(BackupTestStore.all());
+            write(folder, "complete.voltbackup", complete);
+            write(folder, "rides-and-settings.voltbackup", store.export(java.util.Arrays.asList(BackupRegistry.RIDES, BackupRegistry.PREFERENCES)));
+            write(folder, "scooters.voltbackup", store.export(java.util.Collections.singleton(BackupRegistry.SCOOTERS)));
+            write(folder, "history-charges.voltbackup", store.export(java.util.Arrays.asList(BackupRegistry.HISTORY, BackupRegistry.CHARGES)));
+            java.io.ByteArrayOutputStream v1 = new java.io.ByteArrayOutputStream();
+            AppDataArchive.write(store, v1, BackupTestStore.PASSWORD);
+            write(folder, "full-v1.voltbackup", v1.toByteArray());
+            java.io.ByteArrayOutputStream rides = new java.io.ByteArrayOutputStream();
+            Map<String, String> names = new LinkedHashMap<>();
+            names.put(BackupTestStore.A, "Fold UT5"); names.put(BackupTestStore.B, "Spare");
+            RideArchive.write(new RideArchive.Storage() {
+                public File files() { return store.files(); }
+                public File work() { return new File(root, "ride-work"); }
+            }, rides, names);
+            write(folder, "rides.voltrides", rides.toByteArray());
+            write(folder, "layout.json", ("\ufeff {\"format\":\"volt-dashboard-layouts\",\"version\":1,\"columns\":3,\"widgets\":[{\"id\":\"speed\"},{\"id\":\"battery\",\"w\":2.5}],"
+                    + "\"slots\":[[{\"id\":\"power\"}],null,[]]}").getBytes(StandardCharsets.UTF_8));
+            write(folder, "owner.json", ("{\"format\":\"navee-offline-owner-v1\",\"owner_identity\":\"0a1b2c3d4e5f\",\"role\":1,\"name\":\" Synthetic \","
+                    + "\"scooter_address\":\"02:00:00:00:00:0a\",\"scooter_serial\":\"SYNTH-1\",\"model_name\":\"UT5 MAX\",\"note\":\"made up\"}").getBytes(StandardCharsets.UTF_8));
+            // Refused copies: each must fail the same way on both sides.
+            BackupTestStore other = new BackupTestStore(new File(root, "other"));
+            other.put("app_settings", "theme", "light");
+            java.io.ByteArrayOutputStream wrong = new java.io.ByteArrayOutputStream();
+            BackupArchive.write(other, wrong, "another password entirely".toCharArray(), java.util.Collections.singleton(BackupRegistry.PREFERENCES));
+            write(folder, "wrong-password.voltbackup", wrong.toByteArray());
+            write(folder, "cut-short.voltbackup", java.util.Arrays.copyOf(complete, complete.length / 2));
+            write(folder, "cut-at-terminal.voltbackup", java.util.Arrays.copyOf(complete, complete.length - 3));
+            byte[] flipped = complete.clone(); flipped[200] ^= 0x10;
+            write(folder, "flipped-bit.voltbackup", flipped);
+            byte[] trailing = java.util.Arrays.copyOf(complete, complete.length + 1);
+            write(folder, "trailing-byte.voltbackup", trailing);
+            byte[] badRides = rides.toByteArray().clone(); badRides[badRides.length / 2] ^= 0x01;
+            write(folder, "damaged.voltrides", badRides);
+            write(folder, "notes.txt", "not a backup\n".getBytes(StandardCharsets.UTF_8));
+            write(folder, "layout-wrong.json", "{\"format\":\"something else\"}".getBytes(StandardCharsets.UTF_8));
+        } finally { BackupTestStore.delete(root); }
+    }
+    private static void write(File folder, String name, byte[] bytes) throws IOException { Files.write(new File(folder, name).toPath(), bytes); }
 }

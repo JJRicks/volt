@@ -5,6 +5,12 @@
 //
 // Usage: volt-digest charges <folder> <out.jsonl>
 //        volt-digest rides <folder> <out.jsonl>     (ride journals, read one record at a time)
+//        volt-digest backup <folder> <out.jsonl>    (backup files: .voltbackup, .voltrides, layout and owner files;
+//                                                    the password from VOLT_PW only, never an argument)
+//        volt-digest rewrite <in> <out>             (the kit's own check: stage a synthetic backup and write it again
+//                                                    with VoltKit's writer, so Java can read what the iPhone writes)
+//
+// The output must be a new file outside the input folder: it is checked before anything is created.
 import Foundation
 import VoltKit
 
@@ -31,20 +37,17 @@ func footprintBytes() -> Int64 {
 }
 
 let args = CommandLine.arguments
-guard args.count == 4, ["charges", "rides"].contains(args[1]) else { fail("usage: volt-digest charges|rides <folder> <out.jsonl>", 2) }
+if args.count == 4 && args[1] == "rewrite" { rewrite(URL(fileURLWithPath: args[2]), URL(fileURLWithPath: args[3])); exit(0) }
+guard args.count == 4, ["charges", "rides", "backup"].contains(args[1]) else { fail("usage: volt-digest charges|rides|backup <folder> <out.jsonl>", 2) }
 let kind = args[1], folder = URL(fileURLWithPath: args[2]), output = URL(fileURLWithPath: args[3])
 var isDirectory: ObjCBool = false
 guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else { fail("Not a folder: \(folder.path)", 2) }
+let work = URL(fileURLWithPath: output.path + ".swift-work")
+// Every path is checked before anything is created: the output must be new and outside the input folder (a hand-typed
+// call naming an input file must never empty it), and the work folder, removed recursively, must be new and apart from it.
+if let problem = DigestPaths.problem(folder: folder, output: output, work: work) { fail(problem, 2) }
 guard FileManager.default.createFile(atPath: output.path, contents: nil), let out = try? FileHandle(forWritingTo: output) else {
     fail("Cannot write \(output.path)", 2)
-}
-let work = URL(fileURLWithPath: output.path + ".swift-work")
-// The work folder is removed recursively, so it must be new and apart from the folder being replayed.
-do {
-    let w = work.standardizedFileURL.resolvingSymlinksInPath().path + "/", f = folder.standardizedFileURL.resolvingSymlinksInPath().path + "/"
-    if FileManager.default.fileExists(atPath: work.path) || w.hasPrefix(f) || f.hasPrefix(w) {
-        fail("The work folder exists or overlaps the input folder: \(work.path)", 2)
-    }
 }
 let mb = { (bytes: Int64) in String(format: "%.1f MB", Double(bytes) / 1_048_576) }
 var total = 0.0
@@ -55,7 +58,9 @@ for name in ReplayDigest.sortedNames(folder) {
     let started = DispatchTime.now().uptimeNanoseconds
     let line: String = autoreleasepool {
         do {
-            let result = kind == "rides" ? try ReplayDigest.ride(file: file) : try ReplayDigest.charge(file: file, work: work)
+            let result = kind == "rides" ? try ReplayDigest.ride(file: file)
+                : kind == "backup" ? try ReplayDigest.backup(file: file, work: work, password: ProcessInfo.processInfo.environment["VOLT_PW"])
+                : try ReplayDigest.charge(file: file, work: work)
             return ReplayDigest.line(name: name, size: size, readable: result.readable, fields: result.fields)
         } catch {
             // An exception is never a verdict: the compare reports it as an error, never as a match.
@@ -70,3 +75,14 @@ for name in ReplayDigest.sortedNames(folder) {
 try? out.close()
 try? FileManager.default.removeItem(at: work)
 FileHandle.standardError.write(Data("volt-digest: \(String(format: "%.0f", total)) ms in all, peak \(mb(peakBytes()))\n".utf8))
+
+/// `rewrite`: a synthetic backup staged, then written again by VoltKit (a category backup with the categories it holds,
+/// or a .voltrides file), so the kit's check can hand the iPhone's output to Volt's Java.
+func rewrite(_ input: URL, _ output: URL) {
+    guard !FileManager.default.fileExists(atPath: output.path) else { fail("The output exists: \(output.path)", 2) }
+    let root = URL(fileURLWithPath: output.path + ".swift-work")
+    guard !FileManager.default.fileExists(atPath: root.path) else { fail("The work folder exists: \(root.path)", 2) }
+    defer { try? FileManager.default.removeItem(at: root) }
+    do { try BackupRewrite.rewrite(input, to: output, work: root, password: ProcessInfo.processInfo.environment["VOLT_PW"]) }
+    catch { fail("rewrite failed: \(error)", 1) }
+}

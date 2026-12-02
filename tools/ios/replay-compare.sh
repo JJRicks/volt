@@ -3,6 +3,8 @@
 #
 #   tools/ios/replay-compare.sh charges <folder> <scratch>   charge recordings (charge-recordings/*.csv, .active, gzip)
 #   tools/ios/replay-compare.sh rides   <folder> <scratch>   ride journals (rides/*.csv)
+#   tools/ios/replay-compare.sh backup  <folder> <scratch>   backup files (.voltbackup, .voltrides, layout, owner); the
+#                                                            password comes from VOLT_PW only, never an argument
 #
 # Runs tests/RealDataDigest.java and ios volt-digest over every file in <folder>, one file at a time, and compares their
 # JSON lines (<scratch>/java.jsonl, <scratch>/swift.jsonl; the Swift side's per-file time and memory in
@@ -15,10 +17,10 @@
 # VOLT_REPLAY_COMPARE_ONLY=1 only compares the two .jsonl files already in <scratch> (the kit's own check uses it).
 set -euo pipefail
 umask 077
-usage() { echo "usage: tools/ios/replay-compare.sh charges|rides <folder> <scratch-folder>" >&2; exit 2; }
+usage() { echo "usage: tools/ios/replay-compare.sh charges|rides|backup <folder> <scratch-folder>" >&2; exit 2; }
 [[ $# -eq 3 ]] || usage
 kind="$1"; folder="$2"; scratch="$3"
-[[ "$kind" == charges || "$kind" == rides ]] || usage
+[[ "$kind" == charges || "$kind" == rides || "$kind" == backup ]] || usage
 [[ -d "$folder" ]] || { echo "Not a folder: $folder" >&2; exit 2; }
 REPO="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 mkdir -p -- "$scratch"
