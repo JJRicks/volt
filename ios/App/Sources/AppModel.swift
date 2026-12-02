@@ -220,8 +220,8 @@ final class AppModel: ObservableObject {
     /// Android's ScooterProfiles: the "active" profile id (select), and active(): that profile, else the first saved.
     static let activeKey = "active"
     /// Android's auto_connect (MoreScreen's My scooters › Connection & recording), on by default.
-    static let autoConnectKey = "auto_connect"
-    static let autoConnectDefault = true
+    static let autoConnectKey = PrefsRegistry.App.autoConnect.name
+    static let autoConnectDefault = PrefsRegistry.App.autoConnect.defaultValue!
     #if DEBUG
     /// Launched for the DEBUG hardware sweep: opening the app never connects by itself, so the sweep's own pick is the
     /// only connection.
@@ -240,9 +240,9 @@ final class AppModel: ObservableObject {
     }
 
     var autoConnect: Bool {
-        get { settings.object(forKey: AppModel.autoConnectKey) as? Bool ?? AppModel.autoConnectDefault }
+        get { Prefs(UserDefaultsPrefStorage(settings)).get(PrefsRegistry.App.autoConnect) ?? AppModel.autoConnectDefault }
         set {
-            settings.set(newValue, forKey: AppModel.autoConnectKey)
+            Prefs(UserDefaultsPrefStorage(settings)).set(PrefsRegistry.App.autoConnect, newValue)
             objectWillChange.send()
             // Android's preference listener applies it at once (ScooterService: applyWorkPolicy(true)): turning it on
             // connects to the active scooter without leaving the page.
