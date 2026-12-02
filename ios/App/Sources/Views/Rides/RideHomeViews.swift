@@ -33,13 +33,18 @@ private struct MomentContent: View {
 
     private func moment(_ ride: RideStore.Summary, nowWall: Int64) -> some View {
         let f = model.rideFacts()
-        let problem: String? = linkProblem(f)
+        // HubText.recordingPaused before a link problem: while saving is paused, that matters most.
+        let paused: String? = L.ridePaused(rides.pause, full: true)
+        let pausedShort: String? = L.ridePaused(rides.pause, full: false)
+        let problem: String? = paused ?? linkProblem(f)
+        let problemShort: String? = pausedShort ?? problem
         let elapsed = max(ride.elapsedMs, nowWall - ride.startWallMs)
         let trip = ride.distanceKm.map { RideText.distance($0, units: units).text } ?? L.noReading
-        let battery = RideFormat.change(ride.batteryDropPercent) ?? L.noReading
+        let battery = batteryNow(f)
         let started = L.rideStarted(RideFormat.timeOfDay(ride.startWallMs, use24: RideFormat.uses24Hour()))
         return VStack(alignment: .leading, spacing: 8) {
-            // RecordingFit.headLadder: whole, then "Started" dropped (a problem keeps its words beside the dot), never cut.
+            // RecordingFit.headLadder: whole; the short words; then "Recording" dropped (a problem or pause keeps its words
+            // beside the dot), never cut.
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
                     dot(problem)
@@ -47,15 +52,23 @@ private struct MomentContent: View {
                     Spacer(minLength: 8)
                     side(problem ?? started, problem: problem != nil)
                 }
+                if let problemShort {
+                    HStack(spacing: 8) {
+                        dot(problem)
+                        label
+                        Spacer(minLength: 8)
+                        side(problemShort, problem: true)
+                    }
+                }
                 HStack(spacing: 8) {
                     dot(problem)
-                    if let problem { side(problem, problem: true) } else { label }
+                    if let problemShort { side(problemShort, problem: true) } else { label }
                     Spacer(minLength: 0)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) { dot(problem); label }
-                    if let problem {
-                        Text(problem).font(VoltType.caption.font).foregroundStyle(RideColors.orange)
+                    if let problemShort {
+                        Text(problemShort).font(VoltType.caption.font).foregroundStyle(RideColors.orange)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -103,6 +116,14 @@ private struct MomentContent: View {
         }
     }
 
+    /// RecordingView's Battery: the scooter's battery level now (battery_percent, 0 to 100, rounded), not the ride's change.
+    private func batteryNow(_ f: RideController.Facts) -> String {
+        guard let metric = model.connection?.session?.telemetry.metric("battery_percent"), let value = metric.numericValue,
+              value.isFinite else { return L.noReading }
+        let level = Int(min(100, max(0, value)).rounded())
+        return L.percentText(String(level))
+    }
+
     private func cell(_ name: String, _ value: String, live: Bool) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(name).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
@@ -121,8 +142,6 @@ struct RideOverlay: View {
 
 private struct OverlayContent: View {
     @ObservedObject var rides: RideController
-    /// ShortRideUndoBar.SHOW_MS.
-    static let showMs: Int64 = 8_000
 
     var body: some View {
         VStack(spacing: 8) {
@@ -136,8 +155,10 @@ private struct OverlayContent: View {
                     .accessibilityIdentifier("ride-message")
                     .onAppear { UIAccessibility.post(notification: .announcement, argument: message.text) }
             }
-            if let offer = rides.undoOffer {
-                UndoBar(offer: offer, undo: { rides.undo(offer.rideId) }, expired: { rides.undoExpired(offer.rideId) })
+            // An offer made out of sight waits (ten minutes) for Volt to come back; its ~8 s start then.
+            if let offer = rides.undoOffer, offer.onScreen {
+                UndoBar(offer: offer, remainingMs: rides.undoBarRemainingMs(), undo: { rides.undo(offer.rideId) },
+                        expired: { rides.undoExpired(offer.rideId) })
             }
         }
         .frame(maxWidth: 560)
@@ -150,6 +171,7 @@ private struct OverlayContent: View {
 
 private struct UndoBar: View {
     let offer: RideController.UndoOffer
+    let remainingMs: Int64
     let undo: () -> Void
     let expired: () -> Void
 
@@ -172,7 +194,7 @@ private struct UndoBar: View {
         .accessibilityIdentifier("short_ride_undo")
         .task(id: offer) {
             UIAccessibility.post(notification: .announcement, argument: L.rideNotSavedShort)
-            try? await Task.sleep(nanoseconds: UInt64(OverlayContent.showMs) * 1_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(max(0, remainingMs)) * 1_000_000)
             if !Task.isCancelled { expired() }
         }
     }

@@ -41,6 +41,7 @@ extension AppModel {
             }
         } else {
             f.link = .down(AppModel.loss(c.phase))
+            f.ownPause = c.pausedInBackground
         }
         return f
     }
@@ -48,9 +49,16 @@ extension AppModel {
     /// ScooterService.scooterChangeUnavailable's recording rule: while a ride records, switching scooter, forgetting one
     /// or starting the simulation is refused with "Stop the current recording first".
     func refuseScooterChange() -> Bool {
-        guard rides.recording else { return false }
-        rides.notify(L.stopRecordingFirst)
+        guard let why = scooterChangeUnavailable() else { return false }
+        rides.notify(why)
         return true
+    }
+
+    /// MoreScreen.canChangeScooter's words: "starting" until the ride library has opened and recovered (a recovered ride
+    /// belongs to the scooter it was recording), then "stop the recording first" while a ride records; nil when allowed.
+    func scooterChangeUnavailable() -> String? {
+        if rides.opening_ { return L.serviceStarting }
+        return rides.recording ? L.stopRecordingFirst : nil
     }
 
     /// BleController.connected(): the transport's link is up (the owner check may still run).

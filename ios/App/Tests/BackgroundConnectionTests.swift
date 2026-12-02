@@ -83,9 +83,16 @@ final class BackgroundConnectionTests: XCTestCase {
 
     override func tearDown() { settings.removePersistentDomain(forName: suite) }
 
+    /// Lets the ride library finish opening (scooter changes wait for it, as Android's wait for its service).
+    private func ridesOpened() {
+        let end = Date().addingTimeInterval(5)
+        while model.rides.opening_ && Date() < end { model.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    }
+
     /// Opens Volt (the scene becomes active) and lets the scooter answer.
     private func openAndConnect() throws -> ScooterConnection {
         model.appVisible(true)
+        ridesOpened()
         clock.advance(3_000)
         let c = try XCTUnwrap(model.connection)
         XCTAssertEqual(c.phase, .ready)
@@ -230,6 +237,7 @@ final class BackgroundConnectionTests: XCTestCase {
 
     func testTheSimulationIsLeftAlone() {
         model.appVisible(true)
+        ridesOpened()
         let sim = model.startSimulation()
         clock.advance(3_000)
         model.appVisible(false)

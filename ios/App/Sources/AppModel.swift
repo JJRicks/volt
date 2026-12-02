@@ -53,6 +53,7 @@ final class AppModel: ObservableObject {
         store.onChange = { [weak self] in self?.saved = self?.store.scooters ?? [] }
         rides.facts = { [weak self] in self?.rideFacts() ?? RideController.Facts() }
         rides.onRecordingChanged = { [weak self] in self?.objectWillChange.send(); self?.applyWorkPolicy() }
+        rides.backgroundTime = { [weak self] in self?.holdBackgroundTime }
     }
 
     #if DEBUG
@@ -74,6 +75,8 @@ final class AppModel: ObservableObject {
         /// The scooter has a new key waiting for its owner check (the scooter may already hold it), and this Add would
         /// replace or drop it: the owner must see it and confirm they've saved it first (pendingKeyAtRisk).
         case pendingKeyNotSaved
+        /// Adding would change the active scooter while that isn't allowed (scooterChangeUnavailable's words).
+        case changeUnavailable(String)
     }
 
     /// The new key already waiting for this scooter's owner check that adding `keyText` would replace or drop, so Add
@@ -91,6 +94,8 @@ final class AppModel: ObservableObject {
     /// only once the owner confirms they've saved it (pendingKeyAtRisk); otherwise this throws pendingKeyNotSaved.
     @discardableResult
     func add(_ sighting: ScanSighting, keyText: String, name: String, pendingKeySaved: Bool = false) throws -> SavedScooter {
+        // MoreScreen.canChangeScooter first: nothing is saved and the active scooter stays while a ride records.
+        if let why = scooterChangeUnavailable() { throw AddError.changeUnavailable(why) }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let added = try addScooter(sighting, keyText: keyText, trimmedName: trimmedName, pendingKeySaved: pendingKeySaved)
         // Android's ScooterProfiles.create selects the new profile: it becomes the one Home shows.
@@ -155,7 +160,10 @@ final class AppModel: ObservableObject {
     @discardableResult
     func connect(_ id: UUID, addPick: UUID? = nil, fresh: Bool = false) -> ScooterConnection? {
         guard store.scooter(id) != nil else { return nil }
-        if connection?.scooterID != id, refuseScooterChange() { return nil }
+        // A change of scooter (not the one connected, or with none, not the selected one) waits for the ride library and
+        // never ends a recording.
+        let changing: Bool = connection.map { $0.scooterID != id } ?? (activeScooter?.id != id)
+        if changing, refuseScooterChange() { return nil }
         select(id)
         if let connection, connection.scooterID == id, !fresh {
             if connection.phase == .closed || connection.phase == .idle || isStopped(connection.phase) { connection.start() }
@@ -339,7 +347,7 @@ final class AppModel: ObservableObject {
     /// (BleController.suspend); coming back cancels that and connects with auto_connect on (applyWorkPolicy(true)).
     func appVisible(_ visible: Bool) {
         // Android opens its ride store and warms the ride list when its service starts: here when Volt first comes up.
-        if visible { rides.open() }
+        if visible { rides.open(); rides.cameOnScreen() }
         let shown = backgroundStop.setVisible(visible, nowMs: policyClock.nowMs, reasons: workReasons,
                                               backgroundConnection: policyBackgroundConnection)
         switch shown {

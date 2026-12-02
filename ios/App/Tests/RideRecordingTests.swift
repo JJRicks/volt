@@ -442,4 +442,129 @@ final class RideRecordingTests: XCTestCase {
         XCTAssertEqual(model.rides.rides.count, 5)
         XCTAssertLessThanOrEqual(reads, 10, "at most the running load and one more pass")
     }
+
+    // MARK: review fixes
+
+    /// F09: the phone's Bluetooth goes off mid-ride and iOS suspends Volt: no tick while the clock passes the went-quiet
+    /// deadline. Bluetooth comes back and a reading arrives: the ride ends as of its deadline, and that reading doesn't
+    /// lengthen it.
+    func testAnOverdueAutomaticEndEndsTheRideAtItsDeadline() throws {
+        let base: Int64 = 1_800_000_000_000
+        model.rides.wallClock = { [unowned self] in base + self.clock.nowMs }
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 60)
+        let lastFrame = clock.nowMs
+        transport.dropWithBluetoothOff()
+        for _ in 0..<2 { clock.advance(1_000); model.rides.tick() }
+        settle()
+        XCTAssertTrue(model.rides.recording)
+        // Suspended: twenty minutes with no tick (the countdown is five).
+        clock.advance(20 * 60_000)
+        transport.bluetoothOff = false
+        model.connection?.retryWaiting()
+        clock.advance(3_000)
+        settle()
+        ride(seconds: 2)
+        settle { !self.model.rides.recording }
+        XCTAssertFalse(model.rides.recording, "the overdue end runs first, on the wake")
+        let s = try XCTUnwrap(try savedRides().first)
+        XCTAssertTrue(s.stopReason?.hasPrefix("AUTO_QUIET") == true, "the went-quiet countdown's end")
+        XCTAssertLessThanOrEqual(s.endWallMs, base + lastFrame + RideAutoStopPolicy.quietLongMs + 2_000, "as of its deadline")
+        XCTAssertGreaterThanOrEqual(s.endWallMs, base + lastFrame + RideAutoStopPolicy.quietLongMs - 2_000)
+        XCTAssertLessThan(s.elapsedMs, 60_000 + RideAutoStopPolicy.quietLongMs + 5_000, "the late reading never lengthens it")
+    }
+
+    /// F13: a ride too short to keep, ended out of sight, keeps its Undo until Volt is back; the bar's time starts then.
+    func testAnUndoOfferMadeOutOfSightWaitsForVoltToComeBack() throws {
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 5, speedTenths: 0)
+        model.appVisible(false)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        settle()
+        let offer = try XCTUnwrap(model.rides.undoOffer)
+        XCTAssertFalse(offer.onScreen, "out of sight: no bar yet")
+        XCTAssertEqual(model.rides.undoBarRemainingMs(), 0)
+        clock.advance(5 * 60_000)
+        model.appVisible(true)
+        let shown = try XCTUnwrap(model.rides.undoOffer)
+        XCTAssertTrue(shown.onScreen)
+        XCTAssertEqual(model.rides.undoBarRemainingMs(), RideController.undoBarMs, "the bar's 8 s start on return")
+    }
+
+    func testAnUndoOfferOutOfSightForTenMinutesGoes() throws {
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 5, speedTenths: 0)
+        model.appVisible(false)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        settle()
+        XCTAssertNotNil(model.rides.undoOffer)
+        clock.advance(RideController.undoNoticeMs + 1)
+        model.appVisible(true)
+        XCTAssertNil(model.rides.undoOffer, "UNDO_NOTICE_MS")
+    }
+
+    /// F06: after a manual stop, riding off after Volt's own background pause releases the hold (ownPause).
+    func testRidingOffAfterTheBackgroundPauseReleasesTheManualStopHold() throws {
+        settings.set(true, forKey: "auto_record_rides")
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 120)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        settle()
+        XCTAssertFalse(model.rides.recording)
+        // Held: moving again on the same link doesn't start one.
+        for _ in 0..<6 {
+            transport.ride(speedTenths: 150, odometerTenths: odometer)
+            clock.advance(1_000); model.rides.linkChanged(); settle()
+        }
+        XCTAssertFalse(model.rides.recording, "the rider's stop holds auto-record")
+        model.appVisible(false)
+        clock.advance(10_000)
+        settle()
+        XCTAssertTrue(try XCTUnwrap(model.connection).pausedInBackground)
+        clock.advance(60_000)
+        model.rides.linkChanged()
+        model.appVisible(true)
+        clock.advance(3_000)
+        settle()
+        XCTAssertEqual(model.connection?.phase, .ready)
+        for _ in 0..<10 where !model.rides.recording {
+            transport.ride(speedTenths: 150, odometerTenths: odometer)
+            clock.advance(1_000); model.rides.linkChanged(); settle()
+        }
+        XCTAssertTrue(model.rides.recording, "riding off after Volt's own pause ends the hold")
+        XCTAssertEqual(model.rides.stop(), .stopped)
+    }
+
+    /// F02: Add while recording is refused first, with Android's words, and the active scooter stays.
+    func testAddingAScooterWhileRecordingIsRefusedFirst() throws {
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        let sighting = ScanSighting(id: UUID(), name: "NAVEE", rssi: -50, advertisedPid: "25382",
+                                    address: HardwareAddress(text: "02:00:00:00:00:09"))
+        XCTAssertThrowsError(try model.add(sighting, keyText: testKey, name: "Other")) { error in
+            XCTAssertEqual(error as? AppModel.AddError, .changeUnavailable("Stop the current recording first"))
+        }
+        XCTAssertEqual(model.store.scooters.count, 1, "nothing saved")
+        XCTAssertEqual(model.activeScooter?.id, scooter.id)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+    }
+
+    /// F01: scooter changes wait until the ride library has opened (and recovered any ride).
+    func testScooterChangesWaitForTheRideLibrary() throws {
+        model.rides.beforeEachRead = { Thread.sleep(forTimeInterval: 0.01) }
+        let other = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "25382")
+        model.store.put(other)
+        model.rides.open()
+        if model.rides.opening_ {
+            XCTAssertEqual(model.scooterChangeUnavailable(), L.serviceStarting)
+            XCTAssertFalse(model.forget(other.id, ownerConfirmedSaved: true))
+        }
+        settle { self.model.rides.storageReady }
+        XCTAssertNil(model.scooterChangeUnavailable())
+        XCTAssertEqual(L.serviceStarting, "Your local scooter service is starting.")
+    }
 }

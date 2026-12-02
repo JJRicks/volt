@@ -58,7 +58,7 @@ private struct RidePageBody: View {
     var body: some View {
         VoltPage(title: L.ridePage) {
             if let active = rides.active {
-                LiveRideCard(ride: active, latest: rides.latestPoint, error: rides.recordingError, units: units,
+                LiveRideCard(ride: active, latest: rides.latestPoint, error: L.ridePaused(rides.pause, full: true) ?? rides.recordingError, units: units,
                              disconnected: !linkUp, end: { rides.stop() },
                              reconnect: { if let id = model.activeScooter?.id { model.connect(id) } })
             }
@@ -296,33 +296,108 @@ struct RideTotalsTiles: View {
     let totals: [RideTotals.Period]?
     let units: String
     @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var width: CGFloat = 0
+    /// RideTotalsView's 8 dp gap and the tiles' 10 dp side padding.
+    private static let gap: CGFloat = 8, pad: CGFloat = 10
 
     var body: some View {
-        let columns = typeSize.isAccessibilitySize ? 1 : typeSize >= .xLarge ? 2 : 4
+        // RideTotalsView.onMeasure: the real text measured at each rung, the first that fits for the whole row of tiles.
+        let choice = chosen()
+        let rung: [Int] = choice.map(\.layout) ?? RideTotalsLadder.rungs[0]
+        let wrap: Bool = choice?.wrap ?? false
+        let columns = rung[RideTotalsLadder.columns]
+        let look = Look(short: rung[RideTotalsLadder.shortLabels] == 1, twoLines: rung[RideTotalsLadder.twoLines] == 1,
+                        stacked: rung[RideTotalsLadder.stacked] == 1, wrap: wrap)
+        let column: CGFloat? = width > 0 ? floor((width - CGFloat(columns - 1) * Self.gap) / CGFloat(columns)) : nil
         VStack(alignment: .leading, spacing: 0) {
             SettingsLabel(text: L.rideTotalsTitle)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: columns), spacing: 8) {
-                ForEach(0..<RideTotals.periods, id: \.self) { i in tile(i, short: columns == 4) }
+            VStack(alignment: .leading, spacing: Self.gap) {
+                ForEach(0..<(RideTotals.periods / columns), id: \.self) { row in
+                    // A row's tiles share its height.
+                    HStack(alignment: .top, spacing: Self.gap) {
+                        ForEach(0..<columns, id: \.self) { c in tile(row * columns + c, look, column: column) }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        }
+    }
+
+    private struct Look { let short: Bool, twoLines: Bool, stacked: Bool, wrap: Bool }
+
+    /// Nil before the width is known (the first pass): the widest rung.
+    private func chosen() -> RideTotalsLadder.Choice? {
+        guard width > 0 else { return nil }
+        let caption = VoltType.caption.uiFont(typeSize), big = VoltType.tileValue.uiFont(typeSize)
+        return RideTotalsLadder.choose(dual: units == "dual") { index in
+            let rung = RideTotalsLadder.rungs[index]
+            let columns = CGFloat(rung[RideTotalsLadder.columns])
+            let column = (width - (columns - 1) * Self.gap) / columns
+            let look = Look(short: rung[RideTotalsLadder.shortLabels] == 1, twoLines: rung[RideTotalsLadder.twoLines] == 1,
+                            stacked: rung[RideTotalsLadder.stacked] == 1, wrap: false)
+            return (0..<RideTotals.periods).allSatisfy { i in
+                content(i, look, caption: caption, big: big) + 2 * Self.pad <= column
             }
         }
     }
 
-    private func tile(_ i: Int, short: Bool) -> some View {
+    /// RideTotalsView.Tiles.fits: the widest line of one tile at a rung.
+    private func content(_ i: Int, _ look: Look, caption: UIFont, big: UIFont) -> CGFloat {
         let p = totals?[i]
-        let label = L.rideTotalsLabel(i, short: short)
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).lineLimit(1)
-            Text(value(p)).font(VoltType.tileValue.font).foregroundStyle(VoltPalette.text).lineLimit(1).minimumScaleFactor(0.7)
-            detailView(p)
+        var widest = Self.measure(L.rideTotalsLabel(i, short: look.short), caption)
+        if look.stacked {
+            widest = max(widest, Self.measure(value(p, units: "mi"), big), Self.measure(metric(p) ?? "", big))
+        } else {
+            widest = max(widest, Self.measure(value(p, units: units), big))
         }
-        .padding(.horizontal, 10).padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        widest = max(widest, Self.measure(detail(p, twoLines: look.twoLines), caption))
+        if look.twoLines, let p, p.rides > 0 { widest = max(widest, Self.measure(L.rideTime(p.elapsedMs), caption)) }
+        return widest
+    }
+
+    private static func measure(_ text: String, _ font: UIFont) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    }
+
+    private func tile(_ i: Int, _ look: Look, column: CGFloat?) -> some View {
+        let p = totals?[i]
+        let lines: Int? = look.wrap ? nil : 1
+        return VStack(alignment: .leading, spacing: 0) {
+            Text(L.rideTotalsLabel(i, short: look.short)).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                .lineLimit(lines)
+            Text(value(p, units: look.stacked ? "mi" : units)).font(VoltType.tileValue.font).foregroundStyle(VoltPalette.text)
+                .lineLimit(lines).padding(.top, 6)
+            if look.stacked, let km = metric(p) {
+                Text(km).font(VoltType.tileValue.font).foregroundStyle(VoltPalette.text).lineLimit(lines).padding(.top, 2)
+            }
+            Text(detail(p, twoLines: look.twoLines)).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                .lineLimit(lines).padding(.top, 5)
+            if look.twoLines, let p, p.rides > 0 {
+                Text(L.rideTime(p.elapsedMs)).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                    .lineLimit(lines).padding(.top, 2)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, Self.pad).padding(.top, 10).padding(.bottom, 11)
+        .frame(width: column, alignment: .topLeading)
+        .frame(maxWidth: column == nil ? .infinity : nil, maxHeight: .infinity, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(VoltPalette.surface))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken(p, L.rideTotalsLabel(i)))
     }
 
-    private func value(_ p: RideTotals.Period?) -> String {
+    /// The kilometres line of a stacked tile; nil for an unmeasured period (its one dash stands alone).
+    private func metric(_ p: RideTotals.Period?) -> String? {
+        guard let p else { return nil }
+        switch RideTotals.distance(p) {
+        case .NO_RIDES, .UNMEASURED: return nil
+        default: return value(p, units: "km")
+        }
+    }
+
+    private func value(_ p: RideTotals.Period?, units: String) -> String {
         guard let p else { return L.noReading }
         switch RideTotals.distance(p) {
         case .NO_RIDES, .UNMEASURED: return L.rideTotalsDistanceNone
@@ -331,26 +406,11 @@ struct RideTotalsTiles: View {
         }
     }
 
-    /// "2 rides · 36m" on one line, else the count and the time on two (RideTotalsLadder's TWO_LINES), never split.
-    @ViewBuilder private func detailView(_ p: RideTotals.Period?) -> some View {
-        if let p, p.rides > 0 {
-            ViewThatFits(in: .horizontal) {
-                Text(detail(p)).lineLimit(1)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L.rideTotalsRides(p.rides)).lineLimit(1)
-                    Text(L.rideTime(p.elapsedMs)).lineLimit(1)
-                }
-            }
-            .font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
-        } else {
-            Text(detail(p)).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func detail(_ p: RideTotals.Period?) -> String {
+    /// RideTotalsView.detailText: "2 rides · 36m", or the count alone with the time on its own line (TWO_LINES).
+    private func detail(_ p: RideTotals.Period?, twoLines: Bool) -> String {
         guard let p else { return " " }
         if p.rides == 0 { return L.rideTotalsNone }
-        return L.rideTotalsDetail(L.rideTotalsRides(p.rides), L.rideTime(p.elapsedMs))
+        return twoLines ? L.rideTotalsRides(p.rides) : L.rideTotalsDetail(L.rideTotalsRides(p.rides), L.rideTime(p.elapsedMs))
     }
 
     private func spoken(_ p: RideTotals.Period?, _ label: String) -> String {

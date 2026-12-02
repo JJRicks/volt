@@ -48,6 +48,18 @@ extension L {
     static var rideCouldNotStop: String { TextCatalog.string("rides_toast_could_not_stop") }
     static var rideSaveFailed: String { TextCatalog.string("hub_recording_save_failed") }
     static var ridePausedStorage: String { TextCatalog.string("hub_recording_paused_storage") }
+    static var serviceStarting: String { TextCatalog.string("more_service_starting") }
+    static var ridePausedStorageShort: String { TextCatalog.string("hub_recording_paused_storage_short") }
+    static var rideSaveFailedShort: String { TextCatalog.string("hub_recording_save_failed_short") }
+    /// HubText.recordingPaused: the head row's words while saving is paused, full or short; nil while it saves. Rendered
+    /// when read, so a language change while paused shows the new language.
+    static func ridePaused(_ pause: RideController.Pause, full: Bool) -> String? {
+        switch pause {
+        case .none: return nil
+        case .storageFull: return full ? ridePausedStorage : ridePausedStorageShort
+        case .saveFailed: return full ? rideSaveFailed : rideSaveFailedShort
+        }
+    }
     static var rideSavedAuto: String { TextCatalog.string("service_ride_saved_auto") }
     static var rideNotSavedShort: String { TextCatalog.string("service_ride_not_saved_short") }
     static var stopRecordingFirst: String { TextCatalog.string("service_stop_recording_first") }
