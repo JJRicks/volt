@@ -168,6 +168,10 @@ sources+=("$TEST_DIR/ParityExportControls.java")
 sources+=("$TEST_DIR/ParityExportControlsUi.java")
 # The iPhone display units' cases (DisplayUnits, DisplayTemperature and the screens' unit rules): ios/Parity/units-v1.json.
 sources+=("$TEST_DIR/ParityExportUnits.java")
+# The iPhone ride recorder's cases (RideStore's journal format, recording, recovery, RideHold): ios/Parity/rides-recorder-v1.json.
+sources+=("$TEST_DIR/ParityExportRideRecorder.java")
+# The iPhone settings store's registry (BackupRegistry's rules and the read sites' defaults): ios/Parity/prefs-v1.json.
+sources+=("$TEST_DIR/ParityExportPrefs.java")
 # Charge recording's cases (ChargeSessionStore's journals, reading, learning and the folder): ios/Parity/charge-recorder-v1.json.
 sources+=("$TEST_DIR/ParityExportChargeRecorder.java")
 # The replay kit's Java side and its synthetic folders (tools/ios/replay-compare.sh).
