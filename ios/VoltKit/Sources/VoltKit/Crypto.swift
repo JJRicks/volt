@@ -37,9 +37,10 @@ public enum AES128 {
         try require(status == CCCryptorStatus(kCCSuccess) && moved == blocks.count, "AES failed")
         return out
         #else
-        // Phase 0 builds and tests on Apple platforms only (CI runs on macOS). A portable AES for Linux CI can
-        // come later if the pool runs these tests.
-        throw ProtocolError("AES is not available on this platform")
+        // Linux CI only (LinuxTestCrypto.swift): the iPhone and Mac never compile this branch.
+        return stride(from: 0, to: blocks.count, by: 16).flatMap {
+            LinuxTestAES128.encryptBlock(key: key, block: Array(blocks[$0..<($0 + 16)]))
+        }
         #endif
     }
 }

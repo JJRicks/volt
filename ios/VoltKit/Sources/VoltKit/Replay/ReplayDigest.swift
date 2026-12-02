@@ -6,7 +6,9 @@
 // scooter profile id appears only as "h:" plus the first 12 hex digits of its SHA-256.
 import Foundation
 #if canImport(CryptoKit)
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
 #endif
 
 public enum ReplayDigest {
