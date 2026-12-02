@@ -92,9 +92,8 @@ struct DeveloperOptionsView: View {
             }
             if on {
                 Text(L.simulationActive)
-                    .font(Saira.font(.regular, 15, relativeTo: .footnote))
+                    .font(VoltType.caption.font)
                     .foregroundStyle(VoltPalette.muted)
-                    .padding(.horizontal, 4)
             }
         }
         .navigationTitle("")
@@ -107,11 +106,13 @@ struct SettingsLabel: View {
     let text: String
     var body: some View {
         Text(text.uppercased())
-            .font(Saira.font(.semibold, 14, relativeTo: .footnote))
-            .kerning(1.2)
+            // Ui.sectionLabel (Ui.java:289-292): 11 sp semibold capitals, 0.08 em apart, 4 dp in, 14 dp above, 6 below.
+            .font(VoltType.sectionLabel.font)
+            .kerning(VoltType.sectionTracking)
             .foregroundStyle(VoltPalette.muted)
-            .padding(.horizontal, 6)
-            .padding(.top, 8)
+            .padding(.horizontal, 4)
+            .padding(.top, 14 - VoltMetrics.cardGap)
+            .padding(.bottom, 6 - VoltMetrics.cardGap)
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -135,37 +136,38 @@ struct SettingsLinkRow: View {
 
     var body: some View {
         NavigationLink(value: route) {
-            HStack(spacing: 12) {
+            HStack(spacing: VoltMetrics.rowIconGap) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(Saira.font(.regular, 19, relativeTo: .body))
+                        .font(VoltType.body.font)
                         .foregroundStyle(VoltPalette.text)
                     if let subtitle {
                         Text(subtitle)
-                            .font(Saira.font(.regular, 15, relativeTo: .subheadline))
+                            .font(VoltType.caption.font)
                             .foregroundStyle(VoltPalette.muted)
                     }
                     if let value, typeSize.isAccessibilitySize {
                         Text(value)
-                            .font(Saira.font(.regular, 17, relativeTo: .body))
+                            .font(VoltType.rowValue.font)
                             .foregroundStyle(valueColor)
                     }
                 }
                 Spacer(minLength: 8)
                 if let value, !typeSize.isAccessibilitySize {
                     Text(value)
-                        .font(Saira.font(.regular, 17, relativeTo: .body))
+                        .font(VoltType.rowValue.font)
                         .foregroundStyle(valueColor)
                         .multilineTextAlignment(.trailing)
                 }
                 Image(systemName: "chevron.right")
-                    .font(.body.weight(.semibold))
+                    .voltSymbol(13, weight: .semibold)
                     .foregroundStyle(VoltPalette.muted)
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
-            .frame(minHeight: 56)
+            // Ui.settingRow (Ui.java:666-667) in Ui.groupCard's 12 dp sides: 10 dp above and below, 56 dp at least.
+            .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+            .padding(.vertical, VoltMetrics.rowPaddingVertical)
+            .frame(minHeight: VoltMetrics.rowMinHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -192,14 +194,14 @@ struct SettingsToggleRow: View {
             }
         }
         .tint(VoltPalette.accent)
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
-        .frame(minHeight: 56)
+        .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+        .padding(.vertical, VoltMetrics.rowPaddingVertical)
+        .frame(minHeight: VoltMetrics.rowMinHeight)
     }
 
     private var label: some View {
         Text(title)
-            .font(Saira.font(.regular, 19, relativeTo: .body))
+            .font(VoltType.body.font)
             .foregroundStyle(VoltPalette.text)
             .fixedSize(horizontal: false, vertical: true)
     }
