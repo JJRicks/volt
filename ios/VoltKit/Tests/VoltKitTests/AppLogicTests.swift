@@ -410,6 +410,43 @@ final class DevKeyImportTests: XCTestCase {
         XCTAssertEqual(DevKeyImport.run(documents: documents, scooters: scooters, keys: keys, fileManager: files) { _ in }, .imported(existing.id))
     }
 
+    /// #693 r3: a full disk, where neither the refused marker nor the move aside can be written: the refusal is kept in
+    /// memory for the run and logged, so the same key.txt isn't tried again; nothing is deleted.
+    func testARefusalNeitherMarkedNorMovedIsRememberedForTheRun() throws {
+        final class FullDisk: FileManager {
+            override func moveItem(at srcURL: URL, to dstURL: URL) throws { throw CocoaError(.fileWriteOutOfSpace) }
+            override func createFile(atPath path: String, contents data: Data?, attributes attr: [FileAttributeKey: Any]? = nil) -> Bool { false }
+        }
+        let scooters = SavedScooterStore(storage: InMemoryScooterListStorage())
+        let keys = OwnerKeyStore(backend: InMemorySecretBackend())
+        let existing = SavedScooter(name: "Mine", hardwareAddress: "66:55:44:33:22:11")
+        scooters.put(existing)
+        try keys.save("860012345678", for: existing.id)
+        try keys.savePending("ABCDEF012345", for: existing.id)
+        try write("key.txt", "111111111111")
+        try write("mac.txt", "11:22:33:44:55:66")
+        let files = FullDisk()
+        var logs: [String] = []
+        guard case .refused = DevKeyImport.run(documents: documents, scooters: scooters, keys: keys, fileManager: files, log: { logs.append($0) }) else {
+            return XCTFail("imported over a waiting key")
+        }
+        XCTAssertFalse(exists(DevKeyImport.refusedMarkerName), "no marker could be written")
+        XCTAssertTrue(exists("key.txt"), "never deleted")
+        XCTAssertTrue(logs.contains { $0.contains("couldn't mark or move") }, "logged")
+        XCTAssertFalse(logs.contains { $0.contains("111111111111") }, "never the key")
+        // The reason goes away, but the same file isn't tried again in this run.
+        keys.discardPending(for: existing.id)
+        guard case .refused = DevKeyImport.run(documents: documents, scooters: scooters, keys: keys, fileManager: files, log: { _ in }) else {
+            return XCTFail("a refused file was retried")
+        }
+        XCTAssertEqual(keys.keyText(for: existing.id), "860012345678")
+        XCTAssertNil(keys.pendingKeyText(for: existing.id))
+        // A new key.txt is tried.
+        try FileManager.default.removeItem(at: documents.appendingPathComponent("dev-import/key.txt"))
+        try write("key.txt", "860012345678")
+        XCTAssertEqual(DevKeyImport.run(documents: documents, scooters: scooters, keys: keys, fileManager: files) { _ in }, .imported(existing.id))
+    }
+
     func testNothingWithoutAKeyFile() throws {
         try write("mac.txt", "11:22:33:44:55:66")
         var logs: [String] = []
