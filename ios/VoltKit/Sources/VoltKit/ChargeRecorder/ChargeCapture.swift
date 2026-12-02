@@ -38,12 +38,20 @@ public final class ChargeCapture {
         return nil
     }
 
+    /// Why the last start refused (nil after a start that ran). Android's startChargeRecording shows it as the status.
+    public private(set) var refused: Blocked?
+
     /// Starts a recording (by hand when `automatic` is nil) and takes the first sample. Returns whether it is running.
+    /// It applies blocked itself first, as Android's startChargeRecording calls chargeCaptureBlocked() right before it
+    /// starts: a simulation, a ride, no link to this scooter, or an unusable frame starts nothing and writes nothing.
+    /// A first sample the recorder refuses leaves no journal behind either.
     @discardableResult
     public func start(profile: String, serial: String, charger: Store.Charger, automatic: ChargeAutoRecordPolicy.Label? = nil,
                       detected: Store.Charger? = nil, frame: Store.Frame, wall: Int64, mono: Int64, disconnectSequence: Int64,
-                      estimate: Store.Estimate?) throws -> Bool {
+                      estimate: Store.Estimate?, simulating: Bool, riding: Bool, linkedToActive: Bool) throws -> Bool {
         if recorder.isActive { return false }
+        refused = Self.blocked(simulating: simulating, riding: riding, linkedToActive: linkedToActive, frame: frame)
+        if refused != nil { return false }
         do {
             if let label = automatic {
                 try recorder.startAutomatic(profile: profile, charger: label.charger, source: label.source, setting: label.setting,
@@ -53,20 +61,31 @@ public final class ChargeCapture {
             }
             endingMono = 0
             recovery = ChargeRecoveryPolicy(profile: profile, serial: serial, startedMono: mono, disconnectSequence: disconnectSequence)
-            try recorder.sample(frame, estimate: estimate)
+            let id = recorder.activeId
+            if !(try recorder.sample(frame, estimate: estimate)) {
+                // Refused: no journal stays, running or (when the refusal was the recorder's own LIMIT stop) saved.
+                recorder.abandon(); recovery = nil; refused = .waitReadings
+                if let id { try? FileManager.default.removeItem(at: recorder.library.url(id + ".csv")) }
+                return false
+            }
             return recorder.isActive
         } catch {
-            _ = try? finish(.error)
+            recorder.abandon(); recovery = nil
             throw error
         }
     }
 
-    /// Ends the recording (finishChargeCapture). Nil when none was running.
+    /// Ends the recording (finishChargeCapture). Nil when none was running. A stop that fails still reports: the recording
+    /// is over either way, so it is `.stopped(.error, kept: false)` (Android's "could not be finalized").
     @discardableResult
-    public func finish(_ reason: Store.Stop) throws -> Event? {
+    public func finish(_ reason: Store.Stop) -> Event? {
         guard recorder.isActive else { return nil }
         endingMono = 0; recovery = nil
-        return .stopped(reason, kept: try recorder.stop(reason))
+        do { return .stopped(reason, kept: try recorder.stop(reason)) }
+        catch {
+            recorder.abandonIfStillActive()
+            return .stopped(.error, kept: false)
+        }
     }
 
     private func limitReached() -> [Event] {
@@ -104,12 +123,12 @@ public final class ChargeCapture {
                                                 intentionalDisconnects: link.intentionalDisconnects, permissions: link.permissions,
                                                 bluetoothOn: link.bluetoothOn, connected: link.connected, ready: link.ready,
                                                 recoverable: link.recoverable, transportSerial: link.transportSerial, frame: frame)
-                if let reason = result.stop { if let e = try finish(reason) { events.append(e) }; return events }
+                if let reason = result.stop { if let e = finish(reason) { events.append(e) }; return events }
                 if result.beganRecovery { recorder.markGap(); endingMono = 0; events += [.recoveryBegan, .notice] }
                 if result.resumed { events += [.recoveryResumed, .notice] }
                 if !result.record {
                     if recorder.isActive && !recovery!.recovering && (mono < recorder.lastFreshMono || mono &- recorder.lastFreshMono > 30000) {
-                        if let e = try finish(.readingsStopped) { events.append(e) }
+                        if let e = finish(.readingsStopped) { events.append(e) }
                     }
                     return events
                 }
@@ -139,9 +158,10 @@ public final class ChargeCapture {
                     else if mono < recorder.lastFreshMono || mono &- recorder.lastFreshMono > 30000 { stop = .readingsStopped }
                 }
             }
-            if let stop, let e = try finish(stop) { events.append(e) }
+            if let stop, let e = finish(stop) { events.append(e) }
         } catch {
-            if let e = try? finish(.error) { events.append(e) }
+            // A write that failed, a limit stop inside sample that could not finish included: the outcome is always reported.
+            events.append(finish(.error) ?? .stopped(.error, kept: false))
         }
         return events
     }

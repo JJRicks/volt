@@ -85,6 +85,20 @@ public final class ChargeRecorder {
         resetElectricalCandidate()
     }
 
+    /// Drops a running recording without saving it (a start whose first sample was refused): its journal is removed.
+    func abandon() {
+        guard let file = active else { return }
+        try? FileManager.default.removeItem(at: file)
+        reset()
+    }
+    /// After a stop that threw, nothing stays running.
+    func abandonIfStillActive() { if active != nil { reset() } }
+    private func reset() {
+        active = nil; profile = nil; charger = nil; source = nil
+        library.activeName = nil; library.activeProfile = nil
+        isPaused = false; isChargerPaused = false; resetElectricalCandidate()
+    }
+
     // MARK: - Labels
 
     /// A journal's header line rewritten (the charger on a relabel, the scooter on a restore); nil when it is no header.

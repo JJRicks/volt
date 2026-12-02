@@ -32,7 +32,7 @@ final class ChargeCaptureTests: XCTestCase {
         XCTAssertEqual(ChargeCapture.blocked(simulating: false, riding: false, linkedToActive: true, frame: frame(0, soc: 100)), .batteryFull)
         XCTAssertEqual(ChargeCapture.blocked(simulating: false, riding: false, linkedToActive: true, frame: frame(0, state: 0, soc: 50)), .waitReadings)
         XCTAssertTrue(try c.start(profile: "p1", serial: "S1", charger: .stock, frame: frame(0, soc: 98), wall: Self.WALL, mono: Self.MONO,
-                                  disconnectSequence: 0, estimate: nil))
+                                  disconnectSequence: 0, estimate: nil, simulating: false, riding: false, linkedToActive: true))
         XCTAssertEqual(tick(c, 10_000, frame(10_000, soc: 99)), [])
         // charging=off at 99%: one bounded poll for the last percent, then it ends.
         XCTAssertEqual(tick(c, 20_000, frame(20_000, state: 0, soc: 99, amps: 0)), [.refresh])
@@ -45,7 +45,7 @@ final class ChargeCaptureTests: XCTestCase {
     func testChargingEndedAt99AfterTheBoundedPoll() throws {
         let (c, dir) = try capture()
         defer { try? FileManager.default.removeItem(at: dir) }
-        try c.start(profile: "p1", serial: "S1", charger: .stock, frame: frame(0, soc: 98), wall: Self.WALL, mono: Self.MONO, disconnectSequence: 0, estimate: nil)
+        try c.start(profile: "p1", serial: "S1", charger: .stock, frame: frame(0, soc: 98), wall: Self.WALL, mono: Self.MONO, disconnectSequence: 0, estimate: nil, simulating: false, riding: false, linkedToActive: true)
         XCTAssertEqual(tick(c, 10_000, frame(10_000, state: 0, soc: 99, amps: 0)), [.refresh])
         XCTAssertEqual(tick(c, 14_000, frame(14_000, state: 0, soc: 99, amps: 0)), [])
         XCTAssertEqual(tick(c, 15_000, frame(15_000, state: 0, soc: 99, amps: 0)), [.stopped(.chargingEnded, kept: true)])
@@ -54,7 +54,7 @@ final class ChargeCaptureTests: XCTestCase {
     func testTheChargerStoppingShortWaitsThenEnds() throws {
         let (c, dir) = try capture()
         defer { try? FileManager.default.removeItem(at: dir) }
-        try c.start(profile: "p1", serial: "S1", charger: .stock, frame: frame(0, soc: 50), wall: Self.WALL, mono: Self.MONO, disconnectSequence: 0, estimate: nil)
+        try c.start(profile: "p1", serial: "S1", charger: .stock, frame: frame(0, soc: 50), wall: Self.WALL, mono: Self.MONO, disconnectSequence: 0, estimate: nil, simulating: false, riding: false, linkedToActive: true)
         XCTAssertEqual(tick(c, 10_000, frame(10_000, state: 0, soc: 50, amps: 0)), [.notice])
         XCTAssertTrue(c.recorder.chargerPaused)
         XCTAssertEqual(tick(c, 20_000, frame(20_000, state: 0, soc: 50, amps: 0)), [])
@@ -70,7 +70,7 @@ final class ChargeCaptureTests: XCTestCase {
     func testAScheduleHoldPausesAndTheGraceKeepsIt() throws {
         let (c, dir) = try capture()
         defer { try? FileManager.default.removeItem(at: dir) }
-        try c.start(profile: "p1", serial: "S1", charger: .stock, frame: frame(0, soc: 50), wall: Self.WALL, mono: Self.MONO, disconnectSequence: 0, estimate: nil)
+        try c.start(profile: "p1", serial: "S1", charger: .stock, frame: frame(0, soc: 50), wall: Self.WALL, mono: Self.MONO, disconnectSequence: 0, estimate: nil, simulating: false, riding: false, linkedToActive: true)
         XCTAssertEqual(tick(c, 10_000, frame(10_000, state: 0, soc: 50, amps: 0), scheduled: true), [.notice])
         XCTAssertTrue(c.recorder.paused && !c.recorder.chargerPaused)
         // The plan is confirmed off: the pause holds for its grace, then a charger-off reading is the charger's.
@@ -82,7 +82,7 @@ final class ChargeCaptureTests: XCTestCase {
     func testALossRecoversAndReadingsStoppingEnds() throws {
         let (c, dir) = try capture()
         defer { try? FileManager.default.removeItem(at: dir) }
-        try c.start(profile: "p1", serial: "S1", charger: .stock, frame: frame(0, soc: 50), wall: Self.WALL, mono: Self.MONO, disconnectSequence: 0, estimate: nil)
+        try c.start(profile: "p1", serial: "S1", charger: .stock, frame: frame(0, soc: 50), wall: Self.WALL, mono: Self.MONO, disconnectSequence: 0, estimate: nil, simulating: false, riding: false, linkedToActive: true)
         XCTAssertEqual(tick(c, 10_000, frame(10_000, soc: 50, age: 9000), link: link(connected: false)), [.recoveryBegan, .notice])
         XCTAssertEqual(tick(c, 60_000, frame(60_000, soc: 50, age: 50_000), link: link(connected: false)), [])
         XCTAssertEqual(tick(c, 70_000, frame(70_000, soc: 51)), [.recoveryResumed, .notice])
@@ -94,12 +94,12 @@ final class ChargeCaptureTests: XCTestCase {
     func testTheWrongScooterAndSimulationEndIt() throws {
         let (c, dir) = try capture()
         defer { try? FileManager.default.removeItem(at: dir) }
-        try c.start(profile: "p1", serial: "S1", charger: .stock, frame: frame(0, soc: 50), wall: Self.WALL, mono: Self.MONO, disconnectSequence: 0, estimate: nil)
+        try c.start(profile: "p1", serial: "S1", charger: .stock, frame: frame(0, soc: 50), wall: Self.WALL, mono: Self.MONO, disconnectSequence: 0, estimate: nil, simulating: false, riding: false, linkedToActive: true)
         var other = link()
         other.boundProfile = "p2"
         XCTAssertEqual(tick(c, 10_000, frame(10_000, soc: 50), link: other), [.stopped(.profileChanged, kept: true)])
         try c.start(profile: "p1", serial: "S1", charger: .stock, frame: frame(20_000, soc: 50), wall: Self.WALL + 20_000, mono: Self.MONO + 20_000,
-                    disconnectSequence: 0, estimate: nil)
+                    disconnectSequence: 0, estimate: nil, simulating: false, riding: false, linkedToActive: true)
         XCTAssertEqual(c.update(mono: Self.MONO + 30_000, wall: Self.WALL + 30_000, frame: frame(30_000, soc: 50), link: link(), simulating: true,
                                 scheduledPause: false, estimate: nil), [.stopped(.stopped, kept: true)])
     }
@@ -110,7 +110,7 @@ final class ChargeCaptureTests: XCTestCase {
         let label = ChargeAutoRecordPolicy.label(nil, nil, 0, 0)
         XCTAssertEqual(label.source, .guess)
         try c.start(profile: "p1", serial: "S1", charger: label.charger, automatic: label, frame: frame(0, soc: 50), wall: Self.WALL, mono: Self.MONO,
-                    disconnectSequence: 0, estimate: nil)
+                    disconnectSequence: 0, estimate: nil, simulating: false, riding: false, linkedToActive: true)
         XCTAssertTrue(c.recorder.automatic)
         XCTAssertEqual(tick(c, 10_000, frame(10_000, state: 2, soc: 51)), [.stopped(.chargingEnded, kept: false)])
         XCTAssertEqual(try c.recorder.library.recordings("p1").count, 0)
@@ -138,9 +138,9 @@ final class ChargeCaptureTests: XCTestCase {
     func testBackupCarriesThePlainJournalAndRestoresIt() throws {
         let (c, dir) = try capture()
         defer { try? FileManager.default.removeItem(at: dir) }
-        try c.start(profile: "p1", serial: "S1", charger: .stock, frame: frame(0, soc: 50), wall: Self.WALL, mono: Self.MONO, disconnectSequence: 0, estimate: nil)
+        try c.start(profile: "p1", serial: "S1", charger: .stock, frame: frame(0, soc: 50), wall: Self.WALL, mono: Self.MONO, disconnectSequence: 0, estimate: nil, simulating: false, riding: false, linkedToActive: true)
         _ = tick(c, 10_000, frame(10_000, soc: 51))
-        try c.finish(.stopped)
+        c.finish(.stopped)
         let library = c.recorder.library
         try library.maintain()
         let id = try XCTUnwrap(try library.recordings("p1").first?.id)
@@ -151,7 +151,7 @@ final class ChargeCaptureTests: XCTestCase {
         let moved = try XCTUnwrap(ChargeLibrary.reassignJournal(plain, profile: "p2"))
         XCTAssertEqual(ChargeLibrary.inspectJournal(moved)?.profile, "p2")
         XCTAssertNil(ChargeLibrary.reassignJournal(packed, profile: "p2"), "a backup holds plain journals")
-        try library.restore(id: "0000abcd-0000-4000-8000-000000000000", plain: moved, modified: Self.WALL)
+        try library.restore([(id: "0000abcd-0000-4000-8000-000000000000", plain: moved)])
         XCTAssertEqual(try library.recordings("p2").count, 1)
         try library.clear("p2")
         XCTAssertEqual(try library.recordings("p2").count, 0)

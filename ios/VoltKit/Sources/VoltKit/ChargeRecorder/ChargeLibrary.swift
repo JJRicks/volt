@@ -181,8 +181,32 @@ public final class ChargeLibrary {
 
     /// Whether a journal already has its end line.
     static func ended(_ file: URL) -> Bool {
-        guard let data = try? Data(contentsOf: file) else { return false }
-        return ChargeJava.lines(String(decoding: data, as: UTF8.self)).contains { $0.hasPrefix("end,") }
+        // Streamed, never loaded whole: a damaged journal can be any size (Java's readLine walk reads it the same way).
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return false }
+        defer { try? handle.close() }
+        var lineStart = true
+        var matched = 0
+        let marker = Array("end,".utf8)
+        while let chunk = try? handle.read(upToCount: 65536), !chunk.isEmpty {
+            for byte in chunk {
+                if byte == 0x0a || byte == 0x0d { lineStart = true; matched = 0; continue }
+                if lineStart || matched > 0 {
+                    if matched < marker.count && byte == marker[matched] {
+                        matched += 1
+                        if matched == marker.count { return true }
+                    } else { matched = 0 }
+                    lineStart = false
+                }
+            }
+        }
+        return false
+    }
+
+    /// The first bytes of a file (a gzip header and its comment fit in them), without reading the rest.
+    static func head(_ file: URL, _ count: Int) -> Data? {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        return (try? handle.read(upToCount: count)) ?? Data()
     }
 
     /// A saved journal, plain or compressed; nil when it is no readable recording.
@@ -214,10 +238,12 @@ public final class ChargeLibrary {
         let name = file.lastPathComponent
         let length = Self.length(file), modified = Self.modified(file)
         if let cached = known[name], cached.length == length, cached.modified == modified { return (cached.facts, false) }
-        guard Self.exists(file), let data = try? Data(contentsOf: file) else { return (nil, true) }
-        var facts = Store.Facts.parse(ChargeGzip.comment(data))
+        guard Self.exists(file), let header = Self.head(file, 10 + ChargeGzip.MAX_COMMENT + 1) else { return (nil, true) }
+        var facts = Store.Facts.parse(ChargeGzip.comment(header))
         let packed = facts != nil
-        if facts == nil, Int64(data.count) <= Store.MAX_FILE_BYTES + 1024, let plain = ChargeGzip.open(data), let session = Store.Session.parse(plain) {
+        // Only a file a journal could be is read in full (Java's read: anything larger is no recording).
+        if facts == nil, length <= Store.MAX_FILE_BYTES + 1024, let data = try? Data(contentsOf: file), let plain = ChargeGzip.open(data),
+           let session = Store.Session.parse(plain) {
             facts = Store.Facts.of(session)
         }
         known[name] = Known(length: length, modified: modified, facts: facts, packed: packed)
@@ -519,14 +545,89 @@ public final class ChargeLibrary {
         return rewritten
     }
 
-    /// Restores a backup's plain journal as a saved recording with the given id, dated by its modification time.
-    public func restore(id: String, plain: Data, modified: Int64) throws {
-        guard ChargeJava.validId(id), let journal = Self.inspectJournal(plain), journal.finished else {
-            throw ChargeLibraryError.recording("The backup contains an unreadable charge.")
+    /// What a restore did with one backed-up recording (BackupArchive.recordings).
+    public enum RestoreOutcome: String, Sendable {
+        /// Saved as a new recording.
+        case added
+        /// This phone already has it with the same plain text (compressed or not): nothing to do.
+        case identical
+        /// This phone has a recording with that id (saved or running) that differs, or one of the same scooter with the
+        /// same start clocks: this phone's copy is kept, the backup's is skipped.
+        case conflict
+        /// Not a readable plain journal, or not a recording id.
+        case unreadable
+        /// Over the recording limit: only the newest that fit are added.
+        case full
+    }
+
+    /// Restores a backup's plain journals (already moved to their destination scooter, reassignJournal), add-only, as
+    /// Android's BackupArchive.recordings plans charges: an id already here as `.csv` or `.active` is never overwritten
+    /// (identical when the saved journal's plain text is the same, else a conflict), nor a recording whose scooter and
+    /// start clocks match one here or an earlier one in the same restore; beyond the recording limit the newest by start
+    /// go first. Each added journal is dated by its start, as Android dates a restored journal. Returns each id's outcome.
+    @discardableResult
+    public func restore(_ incoming: [(id: String, plain: Data)]) throws -> [(id: String, outcome: RestoreOutcome)] {
+        var seen = Set<String>()
+        for item in incoming where !seen.insert(item.id.lowercased()).inserted { throw ChargeLibraryError.recording("The backup repeats a charge recording.") }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else {
+            throw ChargeLibraryError.unavailable("Saved recordings cannot be read.")
         }
-        let file = url(id + ".csv")
-        guard FileManager.default.createFile(atPath: file.path, contents: plain) else { throw ChargeLibraryError.recording("Could not restore charge") }
-        Self.setModified(file, modified)
+        var clocks = Set<String>()
+        var kept = 0
+        for name in names where Self.journal(name) {
+            kept += 1
+            let file = url(name)
+            guard Self.length(file) <= Store.MAX_FILE_BYTES + 1024, let data = try? Data(contentsOf: file), let journal = Self.inspectJournal(data) else { continue }
+            clocks.insert("\(journal.profile)|\(journal.startedWall)|\(journal.startedMono)")
+        }
+        var outcomes: [(id: String, outcome: RestoreOutcome)] = []
+        var candidates: [(index: Int, id: String, plain: Data, wall: Int64)] = []
+        for item in incoming {
+            let id = item.id.lowercased()
+            guard ChargeJava.validId(id), !ChargeGzip.compressed(item.plain), let journal = Self.inspectJournal(item.plain) else {
+                outcomes.append((item.id, .unreadable)); continue
+            }
+            var exists = false, equal = true
+            for suffix in [".csv", ".active"] {
+                let mine = url(id + suffix)
+                let values = try? mine.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
+                guard (try? FileManager.default.attributesOfItem(atPath: mine.path)) != nil else {
+                    if suffix == ".csv" { equal = false } // the backup has the .csv; this phone doesn't
+                    continue
+                }
+                exists = true
+                if values?.isSymbolicLink == true || values?.isRegularFile != true { throw ChargeLibraryError.recording("Unexpected recording file.") }
+                // Only a .csv can match (a backup carries no running journal); compare plain text, as Android's digest.
+                if suffix == ".active" { equal = false; continue }
+                if Self.length(mine) > Store.MAX_FILE_BYTES + 1024 { equal = false; continue }
+                guard let data = try? Data(contentsOf: mine), let plain = ChargeGzip.open(data) else { equal = false; continue }
+                if plain != item.plain { equal = false }
+            }
+            if exists { outcomes.append((item.id, equal ? .identical : .conflict)); continue }
+            let clock = "\(journal.profile)|\(journal.startedWall)|\(journal.startedMono)"
+            if clocks.contains(clock) { outcomes.append((item.id, .conflict)); continue }
+            clocks.insert(clock)
+            outcomes.append((item.id, .added))
+            candidates.append((outcomes.count - 1, id, item.plain, journal.startedWall))
+        }
+        let room = Swift.max(0, maxRecordings - kept)
+        if candidates.count > room {
+            let newest = candidates.sorted { $0.wall != $1.wall ? $0.wall > $1.wall : $0.id < $1.id }
+            let fit = Set(newest.prefix(room).map { $0.index })
+            for candidate in candidates where !fit.contains(candidate.index) { outcomes[candidate.index].outcome = .full }
+            candidates = candidates.filter { fit.contains($0.index) }
+        }
+        for candidate in candidates {
+            let file = url(candidate.id + ".csv")
+            // Never over an existing file, even one that appeared meanwhile: write to a temporary, then link it into place.
+            let temporary = url(candidate.id + ".csv.repair")
+            try? FileManager.default.removeItem(at: temporary)
+            guard FileManager.default.createFile(atPath: temporary.path, contents: candidate.plain) else { throw ChargeLibraryError.recording("Could not restore charge") }
+            if candidate.wall > 0 { Self.setModified(temporary, candidate.wall) }
+            do { try FileManager.default.moveItem(at: temporary, to: file) }
+            catch { try? FileManager.default.removeItem(at: temporary); outcomes[candidate.index].outcome = .conflict }
+        }
+        return outcomes
     }
 }
 
