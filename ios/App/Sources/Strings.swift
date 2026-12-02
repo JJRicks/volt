@@ -162,6 +162,35 @@ enum L {
     static let lookIOS = "iOS"
     static let noReadingsYet = "No readings yet."
 
+    // MARK: Home and navigation (Android's Hub: HubPages, CleanHomeScreen's header, Settings, My scooters)
+    /// home_settings_description, hub_page_settings.
+    static let settings = "Settings"
+    /// home_switch_scooter_description: the Home header's name, which opens My scooters.
+    static func switchScooterDescription(_ name: String) -> String { "\(name). Switch scooter" }
+    /// hub_settings_section_scooters, hub_settings_section_about.
+    static let settingsSectionScooters = "Scooters & data"
+    static let settingsSectionAbout = "About"
+    /// more_section_developer, more_dev_simulate, more_dev_simulating, more_dev_simulation_active.
+    static let developerOptions = "Developer options"
+    static let simulateScooter = "Simulate scooter as connected"
+    static let simulating = "Simulating"
+    static let simulationActive = "Simulation active · sample data"
+    /// more_prefs_connection, more_prefs_auto_connect (My scooters' Connection section).
+    static let connectionSection = "Connection & recording"
+    static let autoConnect = "Connect automatically"
+    /// main_action_cancel_description, main_action_connect_description (Home's lock card).
+    static let cancelConnection = "Cancel connection"
+    static let connectScooter = "Connect scooter"
+    /// onboarding_welcome_title, onboarding_welcome_get_started: Android's first-run Welcome.
+    static let welcomeTitle = "Your scooter, no cloud"
+    static let getStarted = "Get started"
+    /// Home while Bluetooth keeps it from connecting, in Android's words (ble_bluetooth_off, ble_nearby_needed with
+    /// iOS's name for the permission, main_action_allow_nearby likewise, main_scan_no_bluetooth).
+    static let homeBluetoothOff = "Bluetooth off"
+    static let homeBluetoothNeeded = "Bluetooth permission needed"
+    static let allowBluetooth = "Allow Bluetooth"
+    static let homeNoBluetooth = "This phone does not support Bluetooth."
+
     /// Telemetry's group names are English data; these are the words shown for them.
     static func group(_ name: String) -> String {
         switch name {
