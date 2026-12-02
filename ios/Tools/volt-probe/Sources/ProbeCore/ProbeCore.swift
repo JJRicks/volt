@@ -114,7 +114,7 @@ public struct ProbeOptions: Equatable {
                            address (as Volt on Android shows it; either byte order). Never printed.
       --peripheral UUID    connect to a scooter this Mac has seen before (printed at the end of a run)
       --name NAME          connect to the scooter advertising exactly this name (any case). Names change: a scooter
-                           may advertise its custom name, then plain "NAVEE"
+                           may advertise its custom name, then plain "NAVEE". Refused when several share it
       --serial SERIAL      stop unless the scooter's serial is this one
       --seconds N          read for N seconds once the session is open (1-600, default 30)
       --scan-seconds N     scan for N seconds (1-60, default 8)
@@ -196,6 +196,8 @@ public struct ProbeOptions: Equatable {
 /// so the key only goes to a scooter the owner named, or confirmed.
 public enum ScooterPick: Equatable {
     case none
+    /// More than one scooter carries the --name: refused (names aren't unique; plain "NAVEE" is common).
+    case ambiguous(count: Int)
     /// Named by --mac or --name: no question needed.
     case named(index: Int)
     /// The strongest sighting: only after the owner confirms it.
@@ -220,8 +222,9 @@ public enum ScooterPicker {
         }
         if let name {
             let matches = sightings.indices.filter { sightings[$0].name.caseInsensitiveCompare(name) == .orderedSame }
-            guard let best = matches.max(by: { sightings[$0].rssi < sightings[$1].rssi }) else { return .none }
-            return .named(index: best)
+            if matches.count > 1 { return .ambiguous(count: matches.count) }
+            guard let only = matches.first else { return .none }
+            return .named(index: only)
         }
         guard let best = sightings.indices.max(by: { sightings[$0].rssi < sightings[$1].rssi }) else { return .none }
         return .confirm(index: best)
@@ -266,7 +269,7 @@ public enum ReadingsReport {
             case .unsupportedFirmware: return "FAILED: the scooter sent an encrypted frame (unsupported)"
             case .writeFailed: return "FAILED: a write failed or was refused by the read-only allow-list"
             case .writeTimedOut: return "FAILED: a write timed out"
-            case .signalLost: return "FAILED: no reply from the scooter for 10 s"
+            case .signalLost: return "FAILED: no reply, or no status reply, from the scooter for 12 s"
             case .linkLost: return "FAILED: the Bluetooth link dropped"
             }
         }

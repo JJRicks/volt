@@ -38,6 +38,18 @@ public enum AdvertisedIdentity {
     }
 }
 
+public enum ScooterAdvertisement {
+    /// Whether a scan result is worth reporting as a scooter: a name containing "navee" (any case), the scooter's
+    /// service in the advertisement, or manufacturer data carrying a model ID the official app lists and an address
+    /// (so --mac still finds a scooter renamed without the word).
+    public static func isScooter(name: String, advertisesService: Bool, manufacturerData: [UInt8]?) -> Bool {
+        if advertisesService || name.lowercased().contains("navee") { return true }
+        guard let m = manufacturerData, AdvertisedIdentity.hardwareAddress(manufacturerData: m) != nil,
+              let pid = AdvertisedIdentity.parse(manufacturerData: m)?.pid else { return false }
+        return ModelRegistry.isListed(pid)
+    }
+}
+
 /// The identity fields ModelRegistry.resolve reads (DeviceDescriptor.of).
 public struct DeviceIdentity: Equatable, Sendable {
     public let advertisedPid: String
@@ -123,6 +135,9 @@ public enum ModelRegistry {
         }
         return Resolution(layer: .shared, matchedPrefix: "", conflict: false)
     }
+
+    /// ModelRegistry.oemListed: a model ID the official app 2.1.9 names.
+    public static func isListed(_ pid: String) -> Bool { !longestPrefix(pid, listed).isEmpty }
 
     static func longestPrefix(_ pid: String, _ prefixes: [String]) -> String {
         var best = ""

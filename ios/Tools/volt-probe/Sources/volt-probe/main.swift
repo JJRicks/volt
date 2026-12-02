@@ -67,6 +67,7 @@ final class Probe {
     var target: ScooterSighting?
     var connectedIdentifier: UUID?
     var reachedReady = false
+    var sessionFailed = false
     var finished = false
     var readingStarted = false
 
@@ -130,6 +131,9 @@ final class Probe {
             say(options.mac != nil ? "No scooter advertising that address was found (nothing sent)."
                 : options.name == nil ? "No scooter found. Is it on, near the Mac, and disconnected from the phone?"
                 : "No scooter named exactly \"\(options.name!)\" was found (names change; try --mac).")
+            finish(); return
+        case .ambiguous(let count):
+            say("\(count) scooters advertise that name: nothing sent. Use --mac (or --peripheral) to say which one.")
             finish(); return
         case .named(let index):
             target = sightings[index]
@@ -199,7 +203,7 @@ final class Probe {
         }
         if let connectedIdentifier { say("this scooter's identifier on this Mac (for --peripheral): \(connectedIdentifier.uuidString)") }
         // Let the disconnect go out before exiting.
-        scheduler.after(500) { exit(self.reachedReady ? 0 : 1) }
+        scheduler.after(500) { exit(self.reachedReady && !self.sessionFailed ? 0 : 1) }
     }
 }
 
@@ -208,7 +212,7 @@ extension Probe: SessionDelegate {
         say(ReadingsReport.describe(session.state))
         switch session.state {
         case .ready: reachedReady = true; startReading()
-        case .failed: finish()
+        case .failed: sessionFailed = true; finish()
         default: break
         }
     }

@@ -31,7 +31,7 @@ final class SessionTests: XCTestCase {
     func testAesOwnerCheckOpensAReadOnlySession() {
         let (session, scooter, recorder, _) = run()
         XCTAssertEqual(session.state, .ready)
-        XCTAssertEqual(session.ownerCheckVariant, "aes")
+        XCTAssertEqual(session.ownerCheckVariant, "aes_extended")
         XCTAssertEqual(session.serial, "N25380000US000001")
         XCTAssertEqual(Array(recorder.states.prefix(3)), [.checkingOwner, .opening, .ready])
         // Owner check, challenge reply, the second owner check, then reads only.
@@ -58,6 +58,36 @@ final class SessionTests: XCTestCase {
         XCTAssertTrue(Set(reads).isSuperset(of: ReadPolicy.legacyAfterAuth))
         XCTAssertGreaterThanOrEqual(reads.filter { $0 == .vehicle }.count, 5)
         XCTAssertFalse(reads.contains { $0.rawValue == 0x7a })
+    }
+
+    func testOwnerCheckVariantsUseCompatibilityReportsWords() {
+        let (legacy, _, _, _) = run(style: .aesLegacy)
+        XCTAssertEqual(legacy.state, .ready)
+        XCTAssertEqual(legacy.ownerCheckVariant, "aes")
+        XCTAssertEqual(Session.ownerCheckVariant(dataLength: 1, methodByte: 0), "challenge_free")
+        XCTAssertEqual(Session.ownerCheckVariant(dataLength: 17, methodByte: 0), "aes")
+        XCTAssertEqual(Session.ownerCheckVariant(dataLength: 18, methodByte: 0), "xor")
+        XCTAssertEqual(Session.ownerCheckVariant(dataLength: 18, methodByte: 2), "aes_extended")
+    }
+
+    func testTheBundleIsAskedForAgainOnceReady() {
+        // BleController.remember() → refresh(true): the bundle at the owner check, then again at ready. Slow replies,
+        // so the first bundle has gone out before the serial and status arrive (a read still queued isn't doubled).
+        let (session, scooter, _, _) = run(configure: { $0.replyDelayMs = 1_500 }, ms: 9_000)
+        XCTAssertEqual(session.state, .ready)
+        XCTAssertEqual(scooter.written.filter { $0.kind == .read(.faults) }.count, 2)
+        XCTAssertEqual(scooter.written.filter { $0.kind == .read(.history) }.count, 2)
+    }
+
+    func testPushesAloneDontKeepAStaleStatusAlive() {
+        let (session, scooter, _, clock) = run()
+        XCTAssertEqual(session.state, .ready)
+        scooter.replies[.vehicle] = nil // status reads go unanswered from here
+        for _ in 0..<16 {
+            scooter.push(0x90, [0, 0, 3, 67, 0, 0, 0, 30, 2])
+            clock.advance(1_000)
+        }
+        XCTAssertEqual(session.state, .failed(.signalLost))
     }
 
     func testXorAndChallengeFreeOwnerChecks() {
@@ -193,5 +223,28 @@ final class IdentityAndGateTests: XCTestCase {
         XCTAssertEqual(JavaFormat.fixed(-0.0, 1), "0.0")
         XCTAssertEqual(JavaFormat.fixed(9.995, 2), "10.00")
         XCTAssertEqual(JavaFormat.fixed(1e-7, 3), "0.000")
+    }
+}
+
+final class AdvertisementFilterTests: XCTestCase {
+    // Fixture manufacturer data: marker, model ID little-endian, six address bytes (the parity kit's shape).
+    let ut5Data: [UInt8] = [1, 0xea, 0x09, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66] // 2538, listed
+    let unlisted: [UInt8] = [1, 0x0f, 0x27, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66] // 9999, not listed
+
+    func testRenamedScooterWithAListedModelIdIsStillReported() {
+        XCTAssertTrue(ScooterAdvertisement.isScooter(name: "Garage", advertisesService: false, manufacturerData: ut5Data))
+        XCTAssertTrue(ScooterAdvertisement.isScooter(name: "", advertisesService: false, manufacturerData: ut5Data))
+    }
+
+    func testOtherDevicesStayOut() {
+        XCTAssertFalse(ScooterAdvertisement.isScooter(name: "Headphones", advertisesService: false, manufacturerData: unlisted))
+        XCTAssertFalse(ScooterAdvertisement.isScooter(name: "Garage", advertisesService: false, manufacturerData: Array(ut5Data.prefix(3))))
+        XCTAssertFalse(ScooterAdvertisement.isScooter(name: "Watch", advertisesService: false, manufacturerData: nil))
+    }
+
+    func testNameOrServiceStillCount() {
+        XCTAssertTrue(ScooterAdvertisement.isScooter(name: "NAVEE", advertisesService: false, manufacturerData: nil))
+        XCTAssertTrue(ScooterAdvertisement.isScooter(name: "My navee", advertisesService: false, manufacturerData: unlisted))
+        XCTAssertTrue(ScooterAdvertisement.isScooter(name: "", advertisesService: true, manufacturerData: nil))
     }
 }
