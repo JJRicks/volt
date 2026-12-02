@@ -64,8 +64,8 @@ public final class BluetoothScooterLink: NSObject, ScooterLink {
         central = CBCentralManager(delegate: self, queue: queue)
     }
 
-    /// Foreground scan with no service filter (the scooter doesn't advertise its service). Sightings are reported
-    /// for names containing "navee" (any case) or for anything that does advertise the service.
+    /// Foreground scan with no service filter (the scooter doesn't advertise its service). Sightings are reported as
+    /// ScooterAdvertisement.isScooter decides: a "navee" name, the service, or a listed model ID with an address.
     public func startScan() {
         central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
     }
@@ -131,8 +131,8 @@ extension BluetoothScooterLink: CBCentralManagerDelegate {
         let name = (ad[CBAdvertisementDataLocalNameKey] as? String) ?? p.name ?? ""
         let services = (ad[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID]) ?? []
         let advertises = services.contains(ScooterGATT.service)
-        guard advertises || name.lowercased().contains("navee") else { return }
         let manufacturer = (ad[CBAdvertisementDataManufacturerDataKey] as? Data).map { [UInt8]($0) }
+        guard ScooterAdvertisement.isScooter(name: name, advertisesService: advertises, manufacturerData: manufacturer) else { return }
         onSighting?(ScooterSighting(peripheral: p, name: name, rssi: rssi.intValue, advertisesService: advertises,
                                     advertised: manufacturer.flatMap { AdvertisedIdentity.parse(manufacturerData: $0) },
                                     hardwareAddress: manufacturer.flatMap { AdvertisedIdentity.hardwareAddress(manufacturerData: $0) }))
