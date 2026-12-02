@@ -6,6 +6,7 @@ app	ParityExportApp.app
 backup	ParityExportBackup.build
 backup-restore	ParityExportBackupPlan.build
 charge-recorder	ParityExportChargeRecorder.build
+charge-schedule	ParityExportChargeSchedule.build
 charging	ParityExportCharging.build
 connection	ParityExportConnection.connection
 controls	ParityExportControls.controls
