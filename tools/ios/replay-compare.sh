@@ -3,6 +3,10 @@
 #
 #   tools/ios/replay-compare.sh charges <folder> <scratch>   charge recordings (charge-recordings/*.csv, .active, gzip)
 #   tools/ios/replay-compare.sh rides   <folder> <scratch>   ride journals (rides/*.csv)
+#   tools/ios/replay-compare.sh rides --summaries <folder> <scratch>
+#       as rides, then two more Swift passes through RideLibrary's saved summaries (volt-digest with
+#       VOLT_DIGEST_SUMMARIES=<scratch>/summaries): the first fills the folder, the second reads from it. Both must match
+#       Java too. Prints each pass's counts (served from saved entries, replays, entries written) and times.
 #   tools/ios/replay-compare.sh backup  <folder> <scratch>   backup files (.voltbackup, .voltrides, layout, owner); the
 #                                                            password comes from VOLT_PW only, never an argument
 #
@@ -17,7 +21,9 @@
 # VOLT_REPLAY_COMPARE_ONLY=1 only compares the two .jsonl files already in <scratch> (the kit's own check uses it).
 set -euo pipefail
 umask 077
-usage() { echo "usage: tools/ios/replay-compare.sh charges|rides|backup <folder> <scratch-folder>" >&2; exit 2; }
+usage() { echo "usage: tools/ios/replay-compare.sh charges|rides|backup <folder> <scratch-folder>  (rides also takes --summaries first)" >&2; exit 2; }
+summaries=0
+if [[ $# -eq 4 && "${1:-}" == rides && "$2" == --summaries ]]; then summaries=1; set -- "$1" "$3" "$4"; fi
 [[ $# -eq 3 ]] || usage
 kind="$1"; folder="$2"; scratch="$3"
 [[ "$kind" == charges || "$kind" == rides || "$kind" == backup ]] || usage
@@ -30,10 +36,10 @@ case "$scratch/" in "$REPO"/*) echo "The scratch folder must be outside the repo
 case "$scratch/" in "$folder"/*) echo "The scratch folder must be outside the replayed folder." >&2; exit 2 ;; esac
 case "$folder/" in "$scratch"/*) echo "The replayed folder must be outside the scratch folder." >&2; exit 2 ;; esac
 # The digests' raw work copies: removed on any exit, Ctrl-C included (the tools' own clean-up doesn't run when killed).
-remove_work() { rm -rf -- "$scratch/java.jsonl.work" "$scratch/swift.jsonl.swift-work"; }
+remove_work() { rm -rf -- "$scratch/java.jsonl.work" "$scratch/swift.jsonl.swift-work" "$scratch/swift-fill.jsonl.swift-work" "$scratch/swift-saved.jsonl.swift-work"; }
 trap remove_work EXIT
 trap 'remove_work; trap - EXIT; exit 130' INT TERM HUP
-for work in "$scratch/java.jsonl.work" "$scratch/swift.jsonl.swift-work"; do
+for work in "$scratch/java.jsonl.work" "$scratch/swift.jsonl.swift-work" "$scratch/swift-fill.jsonl.swift-work" "$scratch/swift-saved.jsonl.swift-work"; do
     [[ ! -e "$work" ]] || { echo "A work folder is left from an earlier run: $work (remove it first)." >&2; trap - EXIT; exit 2; }
 done
 
@@ -57,9 +63,21 @@ swift_status=$?
 set -e
 [[ $swift_status -eq 0 ]] || { echo "volt-digest failed ($swift_status); see $scratch/swift-timing.txt" >&2; exit 2; }
 cat "$scratch/swift-timing.txt" >&2
+if [[ $summaries -eq 1 ]]; then
+    # The saved summaries live in the scratch folder only (never in the input folder, checked above), new for each run.
+    rm -rf -- "$scratch/summaries" "$scratch/swift-fill.jsonl" "$scratch/swift-saved.jsonl"
+    for pass in fill saved; do
+        set +e
+        VOLT_DIGEST_SUMMARIES="$scratch/summaries" "$DIGEST" rides "$folder" "$scratch/swift-$pass.jsonl" 2>"$scratch/swift-$pass-timing.txt"
+        swift_status=$?
+        set -e
+        [[ $swift_status -eq 0 ]] || { echo "volt-digest ($pass pass) failed ($swift_status); see $scratch/swift-$pass-timing.txt" >&2; exit 2; }
+    done
+fi
 fi
 
-python3 -I - "$scratch/java.jsonl" "$scratch/swift.jsonl" <<'PY'
+compare() {
+python3 -I - "$1" "$2" <<'PY'
 import json, sys
 
 def load(path):
@@ -114,3 +132,15 @@ for name, sides in errors:
     print(f"ERROR {name}: an exception while processing it ({sides})")
 sys.exit(1 if differ or errors else 0)
 PY
+}
+
+set +e
+compare "$scratch/java.jsonl" "$scratch/swift.jsonl"
+status=$?
+if [[ $summaries -eq 1 && "${VOLT_REPLAY_COMPARE_ONLY:-}" != 1 ]]; then
+    for pass in fill saved; do
+        echo "== saved summaries, $pass pass: $(grep '^volt-digest summaries:' "$scratch/swift-$pass-timing.txt" | sed 's/^volt-digest summaries: //'); $(grep '^volt-digest: ' "$scratch/swift-$pass-timing.txt" | sed 's/^volt-digest: //')"
+        compare "$scratch/java.jsonl" "$scratch/swift-$pass.jsonl" || status=1
+    done
+fi
+exit $status

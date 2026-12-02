@@ -6,7 +6,9 @@
 #   2. a tampered Swift line must be caught (exit 1), naming the file and field without printing a journal line;
 #   3. a file the process can't read is reported as an error (exit 1), never as a match; a work folder inside the input
 #      or left from an earlier run is refused (exit 2);
-#   4. rides: Java and Swift must agree on every ride journal (kept, discarded, unfinished, recovered, damaged).
+#   4. rides: Java and Swift must agree on every ride journal (kept, discarded, unfinished, recovered, damaged), also when
+#      Swift reads them through RideLibrary's saved summaries (--summaries): the first pass writes an entry for each
+#      finished ride, the second serves every one of them from its entry, and both still match Java.
 #   5. backups: Java and Swift must stage every Java-written backup file the same way (refusals included); then VoltKit
 #      writes each readable one again (volt-digest rewrite) and Java must read the iPhone's files the same way, with every
 #      file and setting entry byte-identical to the Java-written original;
@@ -100,7 +102,23 @@ set -e
 echo "refused, as expected"
 
 echo "== rides"
-VOLT_REPLAY_SKIP_BUILD=1 "$COMPARE" rides "$SCRATCH/rides" "$SCRATCH/out-rides"
+# Names, sizes and modified times only: the compare must leave the replayed folder exactly as it was.
+listing() { python3 -I -c 'import os,sys; d=sys.argv[1]; print(sorted((n, os.stat(os.path.join(d,n)).st_size, os.stat(os.path.join(d,n)).st_mtime_ns) for n in os.listdir(d)))' "$1"; }
+rides_before="$(listing "$SCRATCH/rides")"
+VOLT_REPLAY_SKIP_BUILD=1 "$COMPARE" rides --summaries "$SCRATCH/rides" "$SCRATCH/out-rides" | tee "$SCRATCH/rides-compare.txt"
+python3 -I - "$SCRATCH/rides-compare.txt" <<'PY'
+import re, sys
+passes = {}
+for line in open(sys.argv[1], encoding="utf-8"):
+    m = re.match(r"== saved summaries, (\w+) pass: served (\d+), replays (\d+), written (\d+)", line)
+    if m: passes[m.group(1)] = tuple(int(x) for x in m.groups()[1:])
+fill, saved = passes["fill"], passes["saved"]
+assert fill[0] == 0 and fill[2] > 0, f"the fill pass serves nothing and writes entries: {fill}"
+assert saved[0] == fill[2] and saved[2] == 0, f"the second pass serves every written entry and writes none: {saved}"
+assert saved[1] == fill[1] - fill[2], f"the second pass replays only what can't be saved: {fill} {saved}"
+print(f"saved summaries: {fill[2]} written, then {saved[0]} served without a replay")
+PY
+[[ "$(listing "$SCRATCH/rides")" == "$rides_before" ]] || { echo "The rides folder changed during the compare" >&2; exit 1; }
 python3 -I - "$SCRATCH/out-rides/java.jsonl" <<'PY'
 import json, sys
 rows = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8")]

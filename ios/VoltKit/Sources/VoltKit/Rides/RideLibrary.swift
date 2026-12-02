@@ -1,10 +1,11 @@
 // The ride store on disk: RideStore.java's instance side (the journal files, recovery of an unfinished journal, the
 // recording calls, rename, notes, list, get, delete, the short-ride rule's discard with Undo) under a folder the caller
 // gives. Each ride is <uuid>.csv in Android's exact format (RideJournal), so a journal moves between the two phones
-// unchanged. The maths is RideStore's (RideStore.swift). Not ported: RideSummaryStore's on-disk summary cache (a cache
-// only: this keeps summaries in memory, keyed by the journal's size and modified time), learned range from the folder,
-// exports, backups and the phone track's files (the caller passes those to stop/restoreHeld). Not thread-safe: call it
-// from one queue.
+// unchanged. The maths is RideStore's (RideStore.swift). Finished rides' summaries and chart previews are cached in
+// memory, keyed by the journal's length and modified time (RideStore's analysisCache, previews capped at PREVIEW_CAP),
+// and, given a `summaryDirectory`, saved on disk (RideSummaryStore) so a new process reads a few hundred bytes per ride
+// instead of replaying every journal. Not ported: exports, backups and the phone track's files (the caller passes those
+// to stop/restoreHeld). Not thread-safe: call it from one queue (the saved summaries' writes run on their own queue).
 import Foundation
 
 public final class RideLibrary {
@@ -13,7 +14,15 @@ public final class RideLibrary {
     private let makeId: () -> String
     private var active: RideStore.Accumulator?
     private var defaultDirection = RideStore.CurrentDirection.UNCONFIRMED
-    private var cache: [String: (size: Int64, modified: Date, summary: RideStore.Summary)] = [:]
+    /// Finished journals' analyses by id (RideStore.analysisCache): the summary always, the preview until trimmed.
+    private var cache: [String: CachedAnalysis] = [:]
+    private var useClock = 0, cachedPreviews = 0
+    /// RideStore.PREVIEW_CAP: past this many previews in memory, the least recently used drop theirs (summaries stay).
+    static let previewCap = 128
+    /// Saved summaries (RideSummaryStore), or nil: the memory cache alone.
+    let index: RideSummaryStore?
+    /// Tests: how many journal replays this library has done on its caller's queue.
+    private(set) var replays = 0
     /// Where a ride the short-ride rule discards goes for its Undo window (Android always holds one: RideHold).
     public let hold: RideHold
     /// When this library last stopped and saved a ride (the stop's wall time), or -1.
@@ -31,23 +40,32 @@ public final class RideLibrary {
     /// (outside the ride list and backups; by default "rides-held" beside the ride folder, as Android's no-backup
     /// "rides-held"). `makeId` names new rides (a lowercase UUID, as Java's).
     /// Held rides past their Undo day go at open (`nowWallMs`, the wall clock), as Android purges at service start.
-    public init(directory: URL, heldDirectory: URL? = nil, nowWallMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+    ///
+    /// `summaryDirectory` is where finished rides' summaries are saved (RideStore's indexDirectory; nil for none): the app
+    /// passes Library/Application Support/rides-index marked isExcludedFromBackup, as Android keeps no_backup/rides-index
+    /// out of every backup. Entries for rides with no journal, and leftover temporary files, are pruned there at open, off
+    /// the caller's thread.
+    public init(directory: URL, heldDirectory: URL? = nil, summaryDirectory: URL? = nil,
+                nowWallMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
                 makeId: @escaping () -> String = { UUID().uuidString.lowercased() }) throws {
         self.directory = directory
+        self.index = summaryDirectory.map { RideSummaryStore(directory: $0, previewPoints: RideStore.maxTrendPoints) }
         self.hold = RideHold(root: heldDirectory ?? directory.deletingLastPathComponent().appendingPathComponent("rides-held", isDirectory: true))
         self.makeId = makeId
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
         try? hold.prepare()
         hold.purge(nowWallMs: nowWallMs)
-        for (id, url) in try journals() {
+        let found = try journals()
+        for (id, url) in found {
             // A journal whose tail is STOP and then only whole RENAME rows is finished: its last 16 KB say so and how it
             // ended, and it isn't replayed now (RideStore's deferFinished, as Android's service opens it). get/list
             // replay it when asked.
             if let stop = RideJournal.finishedStop(url) { noteStop(id, stop[14]); continue }
-            guard let candidate = try? read(url, id: id) else { continue }
+            guard let before = RideFileTime.of(url), let candidate = try? read(url, id: id) else { continue }
             if candidate.stopped {
                 noteStop(id, candidate.stopReason)
-                cacheSummary(id, url, RideStore.Summary(candidate))
+                // Keep this read (and save it), unless the journal changed meanwhile.
+                if let after = RideFileTime.of(url), after == before { cacheFinished(id, before.length, before.modified, candidate) }
             } else if active == nil || candidate.startWall > active!.startWall { active = candidate }
         }
         if let active {
@@ -56,6 +74,7 @@ public final class RideLibrary {
             try write(url, RideJournal.row("RECOVER", active.lastWall, active.lastMono, details: "Recorder process restarted"), append: true)
             active.recover()
         }
+        index?.prune(Set(found.map { $0.0 }))
     }
 
     private func noteStop(_ id: String, _ details: String) {
@@ -143,9 +162,12 @@ public final class RideLibrary {
         if tooShort, let discarding, !discarding(result.id) { tooShort = false }
         let url = file(result.id)
         lastStopDiscarded = tooShort && hold.hold(result.id, wallMs: wallMs, files: [url])
-        if lastStopDiscarded { cache[result.id] = nil; return result }
+        if lastStopDiscarded { forget(result.id); index?.remove(result.id); return result }
         lastStopWallMs = wallMs
         lastStopAutomatic = result.endedByItself
+        // Save the finished ride now, so a restart before Rides opens still finds it: one replay of the journal on the
+        // saved summaries' own queue, so the entry is exactly what any later replay gives.
+        saveLater(result.id, url)
         return result
     }
 
@@ -190,7 +212,8 @@ public final class RideLibrary {
         try RideJournal.repair(file: url)
         try write(url, RideJournal.row("RENAME", ride.lastWall, ride.lastMono, details: clean), append: true)
         ride.label = clean
-        cache[id] = nil
+        // The journal grew, so its saved entry misses from now on and is saved again at the next replay.
+        forget(id)
     }
     /// String.trim(): every character up to a space.
     static let javaWhitespace = CharacterSet(charactersIn: Unicode.Scalar(0)...Unicode.Scalar(0x20))
@@ -202,17 +225,19 @@ public final class RideLibrary {
 
     // ---------------------------------------------------------------- saved rides
 
-    /// A ride's summary: the recording from memory, a saved one from its journal (cached while its size and modified time
-    /// stay); nil when there is no such journal or it has no START.
+    /// A ride's summary: the recording from memory; a finished journal's from memory, else its saved entry
+    /// (RideSummaryStore) when the journal ends finished and its length and modified time still match, else a replay,
+    /// which is then cached and saved; nil when there is no such journal or it has no START.
     public func get(_ id: String) throws -> RideStore.Summary? {
         if let active, active.id == id { return RideStore.Summary(active) }
         let url = try file(checked: id)
-        guard let (size, modified) = stat(url) else { cache[id] = nil; return nil }
-        if let hit = cache[id], hit.size == size, hit.modified == modified { return hit.summary }
+        guard let (length, modified) = RideFileTime.of(url) else { forget(id); return nil }
+        if let hit = cached(id, length, modified) { return hit.summary }
+        if let saved = savedEntry(id, url, length, modified) { return saved.summary }
         guard let parsed = try read(url, id: id) else { return nil }
-        let summary = RideStore.Summary(parsed)
-        cacheSummary(id, url, summary)
-        return summary
+        // Only an unchanged, finished journal is cached; one that changed during the replay just misses next time.
+        guard let after = RideFileTime.of(url), after == (length, modified), parsed.stopped else { return RideStore.Summary(parsed) }
+        return cacheFinished(id, length, modified, parsed).summary
     }
 
     /// The folder's rides, and the ids of journals that couldn't be read (each costs only itself).
@@ -229,8 +254,7 @@ public final class RideLibrary {
         for (id, _) in found {
             do { if let s = try get(id) { result.append(s) } } catch { unreadable.append(id) }
         }
-        let existing = Set(found.map { $0.0 })
-        cache = cache.filter { existing.contains($0.key) }
+        retainCached(Set(found.map { $0.0 }))
         return Listing(rides: result.sorted { a, b in a.startWallMs != b.startWallMs ? a.startWallMs > b.startWallMs : a.id < b.id },
                        unreadable: unreadable)
     }
@@ -266,7 +290,8 @@ public final class RideLibrary {
         let url = try file(checked: id)
         guard files.fileExists(atPath: url.path) else { return false }
         do { try files.removeItem(at: url) } catch { throw RideLibraryError.deleteFailed }
-        cache[id] = nil
+        forget(id)
+        index?.remove(id)
         return true
     }
 
@@ -275,12 +300,33 @@ public final class RideLibrary {
     public func restoreHeld(_ id: String, phoneFiles: [URL] = []) -> Bool {
         guard active?.id != id, let url = try? file(checked: id) else { return false }
         guard hold.restore(id, journal: url, others: phoneFiles) else { return false }
-        cache[id] = nil
+        // Saved again as a kept ride is (its entry went when it was discarded).
+        forget(id)
+        saveLater(id, url)
         return true
     }
 
     /// The journal file of a ride (it may not exist).
     public func journal(_ id: String) throws -> URL { try file(checked: id) }
+
+    /// A ride's chart preview (RideStore.trend): the recording's from memory; a finished ride's full-size (600-point)
+    /// preview from memory, else from its saved entry, else a replay that caches and saves it. A smaller `maxPoints`
+    /// is spread from a replay, as Android does. Empty when there is no such journal.
+    public func trend(_ id: String, maxPoints: Int = RideStore.maxTrendPoints) throws -> [RideStore.Point] {
+        if let active, active.id == id { return RideLibrary.trendPoints(active, maxPoints) }
+        let url = try file(checked: id)
+        guard let (length, modified) = RideFileTime.of(url) else { return [] }
+        let preview = maxPoints >= RideStore.maxTrendPoints
+        var entry = preview ? cached(id, length, modified) : nil
+        if preview && entry == nil { entry = savedEntry(id, url, length, modified) }
+        if let entry, let points = entry.preview ?? savedPreview(id, entry) { return points }
+        guard let parsed = try read(url, id: id) else { return [] }
+        if parsed.stopped, let after = RideFileTime.of(url), after == (length, modified) {
+            let replayed = cacheFinished(id, length, modified, parsed)
+            if preview, let points = replayed.preview { return points }
+        }
+        return RideLibrary.trendPoints(parsed, maxPoints)
+    }
 
     /// A ride's chart points: every committed sample (RideStore.fullTrend), or the recording's preview (trend).
     public func points(_ id: String) throws -> [RideStore.Point]? {
@@ -329,17 +375,97 @@ public final class RideLibrary {
     }
     private func read(_ url: URL, id: String, keepAllPoints: Bool = false) throws -> RideStore.Accumulator? {
         guard stat(url) != nil else { return nil }
+        replays += 1
         return try RideJournal.replay(file: url, id: id, keepAllPoints: keepAllPoints)
     }
-    private func stat(_ url: URL) -> (Int64, Date)? {
-        guard let attributes = try? files.attributesOfItem(atPath: url.path), attributes[.type] as? FileAttributeType == .typeRegular,
-              let size = attributes[.size] as? NSNumber, let modified = attributes[.modificationDate] as? Date else { return nil }
-        return (size.int64Value, modified)
+    private func stat(_ url: URL) -> (Int64, Int64)? { RideFileTime.of(url) }
+
+    // ---------------------------------------------------------------- the analysis cache and the saved summaries
+
+    /// One finished journal's analysis, for exactly one length and modified time (RideStore.CachedAnalysis).
+    private final class CachedAnalysis {
+        let length, modified: Int64
+        let summary: RideStore.Summary
+        /// Nil until read from disk, or once trimmed past previewCap; the summary stays.
+        var preview: [RideStore.Point]?
+        var used = 0
+        init(_ length: Int64, _ modified: Int64, _ summary: RideStore.Summary, _ preview: [RideStore.Point]?) {
+            self.length = length; self.modified = modified; self.summary = summary; self.preview = preview
+        }
     }
-    private func cacheSummary(_ id: String, _ url: URL, _ summary: RideStore.Summary) {
-        guard summary.stopReason != nil, let (size, modified) = stat(url) else { return }
-        cache[id] = (size, modified, summary)
+    private func cached(_ id: String, _ length: Int64, _ modified: Int64) -> CachedAnalysis? {
+        guard let entry = cache[id], entry.length == length, entry.modified == modified else { return nil }
+        useClock += 1; entry.used = useClock
+        return entry
     }
+    /// Stores a finished journal's analysis and trims the least recently used previews past previewCap.
+    private func putAnalysis(_ id: String, _ entry: CachedAnalysis) {
+        if let old = cache[id], old.preview != nil { cachedPreviews -= 1 }
+        useClock += 1; entry.used = useClock
+        cache[id] = entry
+        if entry.preview != nil { cachedPreviews += 1 }
+        guard cachedPreviews > RideLibrary.previewCap else { return }
+        for old in cache.values.filter({ $0.preview != nil && $0 !== entry }).sorted(by: { $0.used < $1.used }) {
+            if cachedPreviews <= RideLibrary.previewCap { break }
+            old.preview = nil; cachedPreviews -= 1
+        }
+    }
+    private func forget(_ id: String) {
+        if let old = cache.removeValue(forKey: id), old.preview != nil { cachedPreviews -= 1 }
+    }
+    private func retainCached(_ existing: Set<String>) {
+        cache = cache.filter { existing.contains($0.key) }
+        cachedPreviews = cache.values.filter { $0.preview != nil }.count
+    }
+    /// Caches a finished journal's analysis, read while its length and modified time stayed as given, and saves it unless
+    /// that exact entry is already saved.
+    @discardableResult
+    private func cacheFinished(_ id: String, _ length: Int64, _ modified: Int64, _ parsed: RideStore.Accumulator) -> CachedAnalysis {
+        let preview = RideLibrary.trendPoints(parsed, RideStore.maxTrendPoints)
+        let entry = CachedAnalysis(length, modified, RideStore.Summary(parsed), preview)
+        putAnalysis(id, entry)
+        index?.write(id, length, modified) { (try RideStore.encodeState(parsed), RideStore.encodePoints(preview)) }
+        return entry
+    }
+    /// A summary from the saved entry for this journal state, or nil: no index, a journal that doesn't end finished (an
+    /// unfinished journal is never served from disk), no matching entry, or a damaged one.
+    private func savedEntry(_ id: String, _ url: URL, _ length: Int64, _ modified: Int64) -> CachedAnalysis? {
+        guard let index, RideJournal.finishedStop(url) != nil, let state = index.readState(id, length, modified),
+              let saved = try? RideStore.decodeState(state, expectedId: id) else { return nil }
+        let entry = CachedAnalysis(length, modified, RideStore.Summary(saved), nil)
+        putAnalysis(id, entry)
+        index.markSaved(id, length, modified)
+        return entry
+    }
+    /// A cached summary's preview from its saved entry; nil (and the entry is saved again at the replay that follows)
+    /// when it is missing or unusable.
+    private func savedPreview(_ id: String, _ entry: CachedAnalysis) -> [RideStore.Point]? {
+        guard let index else { return nil }
+        guard let deflated = index.readPreview(id, entry.length, entry.modified), let plain = RideSummaryStore.inflate(deflated),
+              let points = try? RideStore.decodePoints(plain) else {
+            index.forgetSaved(id, entry.length, entry.modified)
+            return nil
+        }
+        if cache[id] === entry {
+            let full = CachedAnalysis(entry.length, entry.modified, entry.summary, points)
+            putAnalysis(id, full)
+        }
+        return points
+    }
+    /// Replays a finished journal on the saved summaries' queue and saves its entry (a stop, an Undo): nothing in this
+    /// library is touched there, so the caller's queue stays the only one using it.
+    private func saveLater(_ id: String, _ url: URL) {
+        guard let index else { return }
+        index.submit {
+            guard let (length, modified) = RideFileTime.of(url), !index.saved(id, length, modified),
+                  let parsed = try? RideJournal.replay(file: url, id: id), parsed.stopped,
+                  let after = RideFileTime.of(url), after == (length, modified) else { return }
+            let preview = RideLibrary.trendPoints(parsed, RideStore.maxTrendPoints)
+            index.writeHere(id, length, modified) { (try RideStore.encodeState(parsed), RideStore.encodePoints(preview)) }
+        }
+    }
+    /// Tests: waits for queued saves.
+    func flushIndex() { index?.flush() }
     private func write(_ url: URL, _ text: String, append: Bool) throws {
         let data = Data(text.utf8)
         if append {
