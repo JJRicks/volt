@@ -38,10 +38,14 @@ import java.util.*;
  *     on it ({@link #effectiveBits}), so that 0 is an ordinary drop and carries over; a 16-bit record that starts
  *     seeing the 32-bit field moves to it with its laps folded into the baseline ({@link #widen}), so the shown total
  *     stays the same. A 16-bit reading from a short v1 report that left the 32-bit bytes out says nothing about the
- *     32-bit field, so a 32-bit record leaves it out.</li>
+ *     32-bit field, so a 32-bit record leaves it out. A whole-km record leaves it out too unless it is the same counter
+ *     (it may switch the record to tenths, but never starts or confirms a drop): the 16 bits of a scooter that counts on
+ *     the 32-bit field may read 0 (#489 review, round 3).</li>
  * </ul>
  * Only the odometer Volt shows the rider (Home's odometer, riding mode's) is the raw reading plus
- * {@link #offsetKm}; rides, range, maintenance, exports and diagnostics keep the raw readings. Pure Java.
+ * {@link #offsetKm}, or, for a live reading the record leaves out, the record's own last reading
+ * ({@link #displayKm(double, int, boolean)}); rides, range, maintenance, exports and diagnostics keep the raw readings.
+ * Pure Java.
  */
 final class OdometerCarry {
     /** app_settings {@code PREFIX + profile ID}; travels with its profile in backups (Scooters & setup keys). */
@@ -122,6 +126,25 @@ final class OdometerCarry {
     }
 
     /**
+     * The odometer to show for a live reading from a report of this field ({@code extended} as in
+     * {@link #observe(double, int, boolean, long, long)}): one the record leaves out (a short report's 16 bits, whole km on
+     * a tenths record) shows the record's own last reading, so the shown number never follows a reading the record
+     * ignores (#489 review, round 3); any other as {@link #displayKm(double)}.
+     */
+    double displayKm(double rawKm, int readingBits, boolean extended) {
+        return displayKm(leavesOut(rawKm, readingBits, extended) ? lastRawKm : rawKm);
+    }
+
+    /**
+     * {@link #shownKm(double, long, boolean)} for a reading whose report is known: a live one the record leaves out shows
+     * the record's own last reading ({@link #displayKm(double, int, boolean)}).
+     */
+    double shownKm(double rawKm, long capturedWallMs, boolean live, int readingBits, boolean extended) {
+        if (live && leavesOut(rawKm, readingBits, extended)) return displayKm(lastRawKm);
+        return shownKm(rawKm, capturedWallMs, live);
+    }
+
+    /**
      * The odometer Home shows for a reading it holds. A live reading reads as {@link #displayKm}. A cached reading older
      * than this record's last reading (a record restored from another phone, say, that has carried a reset over since)
      * shows the record's own last reading instead, so a carry-over is never added to a number from before it.
@@ -171,10 +194,7 @@ final class OdometerCarry {
         if (Double.isNaN(rawKm) || Double.isInfinite(rawKm) || rawKm < 0 || !known(readingBits)) return Step.IGNORED;
         if (hasBaseline()) {
             if (!known(bits)) bits = readingBits;  // an old or damaged record without its field: judged on this one
-            // Whole km once the record has seen tenths (or waits on its first tenths drop): the tenths carry the reset.
-            if (readingBits == MaintenanceDistance.BITS_8 && (tenths(bits) || dropPending() && tenths(dropBits))) return Step.IGNORED;
-            // A short report's 16 bits are not the 32-bit field at zero: nothing to judge the 32-bit field on.
-            if (bits == MaintenanceDistance.BITS_32 && readingBits == MaintenanceDistance.BITS_16 && !extended) return Step.IGNORED;
+            if (leavesOut(rawKm, readingBits, extended)) return Step.IGNORED;
             if (bits == MaintenanceDistance.BITS_8 && tenths(readingBits)) return fromWholeKm(rawKm, readingBits, frame, wall);
             // 16 and 32 bits are the same tenths odometer: judged on the record's own field, never a fresh start.
             if (readingBits == MaintenanceDistance.BITS_32 && bits == MaintenanceDistance.BITS_16) widen();
@@ -213,6 +233,23 @@ final class OdometerCarry {
     }
 
     /**
+     * Whether the record leaves a valid reading of this field out ({@link Step#IGNORED}), whatever its value against the
+     * record's: whole km once the record has seen tenths (or waits on its first tenths drop), since the tenths carry the
+     * reset; a short report's 16 bits on a 32-bit record, which say nothing about the 32-bit field; and a short report's
+     * 16 bits on a whole-km record unless they are the same counter ({@link #sameCounter}), since the scooter may count
+     * on a 32-bit field and send 0 there (#489 review, round 3: two of them carried the whole-km total over, and the first
+     * full report counted on top of it). False without a baseline or for an invalid reading.
+     */
+    boolean leavesOut(double rawKm, int readingBits, boolean extended) {
+        if (!hasBaseline() || Double.isNaN(rawKm) || Double.isInfinite(rawKm) || rawKm < 0 || !known(readingBits)) return false;
+        int record = known(bits) ? bits : readingBits;
+        if (readingBits == MaintenanceDistance.BITS_8 && (tenths(record) || dropPending() && tenths(dropBits))) return true;
+        if (readingBits != MaintenanceDistance.BITS_16 || extended) return false;
+        if (record == MaintenanceDistance.BITS_32) return true;
+        return record == MaintenanceDistance.BITS_8 && !sameCounter(rawKm, lastRawKm, MaintenanceDistance.round(lastRawKm + wrappedKm));
+    }
+
+    /**
      * A whole-km record meets a tenths reading. The same counter ({@link #sameCounter}): the record moves to tenths
      * with its carry-overs, and {@link #wrappedKm} keeps what the whole-km total was above the tenths reading, so the
      * shown total never drops. Further below: a drop, confirmed by a second tenths reading from another frame, that
@@ -241,10 +278,14 @@ final class OdometerCarry {
      * Whether a tenths reading is the same counter as a whole-km record: at or above its total less the 1 km a
      * whole-km report rounds off (forward, or ridden since), or its whole km within 1 of the one-byte reading modulo
      * 256 (the laps Volt counted on a one-byte field need not be the scooter's: it may have wrapped before Volt first
-     * read it, or a reset may have been taken for a wrap).
+     * read it, or a reset may have been taken for a wrap). Either way the tenths are at or above the one-byte reading
+     * less that 1 km: a counter with laps of its own is never below its low byte, so a tenths reading further below is a
+     * reset, even one whose whole km agree modulo 256 (a one-byte 255 and a tenths 0.1 after a reset: #489 review,
+     * round 3, which kept it as laps with nothing to explain or remove).
      */
     static boolean sameCounter(double tenthsKm, double wholeRawKm, double wholeTotalKm) {
         if (tenthsKm >= wholeTotalKm - 1) return true;
+        if (tenthsKm < wholeRawKm - 1) return false;
         long apart = Math.floorMod((long) Math.floor(tenthsKm + 1e-6) - Math.round(wholeRawKm), 256L);
         return apart <= 1 || apart >= 255;
     }

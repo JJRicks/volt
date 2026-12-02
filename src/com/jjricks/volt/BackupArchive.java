@@ -805,11 +805,15 @@ final class BackupArchive {
             if (key != null) clocks.put(key, file.getName().substring(0, 36).toLowerCase(Locale.ROOT));
         }
         int identical = 0, conflicts = 0, notRestored = 0, unreadable = 0;
+        // Scooters whose ID the charge store refuses (only a hand-edited backup brings one: BackupProfiles takes any ID):
+        // their charges are left out, never the whole restore (reassignJournal would refuse it). #452 review, round 2.
+        Set<String> refused = new LinkedHashSet<>();
         List<Recording> candidates = new ArrayList<>();
         for (Recording recording : staged) {
             if (!recording.readable) { unreadable++; continue; }
             String target = mapping.get(recording.profile);
             if (target == null || target.equals(SKIP)) { notRestored++; continue; }
+            if (charges && !ChargeSessionStore.validProfile(target)) { refused.add(target); continue; }
             File journal = AppDataArchive.contained(data, "files/" + recording.path);
             if (!recording.profile.equals(target) || !current(journal, charges).equals(target)) {
                 if (charges) ChargeSessionStore.reassignJournal(journal, target); else RideStore.reassignJournal(journal, target);

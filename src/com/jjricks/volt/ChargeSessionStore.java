@@ -1686,6 +1686,12 @@ public final class ChargeSessionStore {
 
     private static final int GZIP_COMMENT_FLAG=0x10, MAX_COMMENT=1024;
     /** Whether a file starts as gzip does. A plain journal starts with its "charge-v" header. */
+    /**
+     * Whether the store takes this scooter ID: the shape its recordings, starts and exports require. Volt makes UUIDs;
+     * only a hand-edited backup can bring another (BackupProfiles takes any non-empty ID up to 128 characters), and a
+     * restore leaves such a scooter's charges out instead of refusing everything (BackupArchive.recordings).
+     */
+    static boolean validProfile(String profile){return profile!=null&&profile.matches("[A-Za-z0-9_-]{1,128}");}
     static boolean compressed(File file)throws IOException{
         try(InputStream in=new FileInputStream(file)){return in.read()==0x1f&&in.read()==0x8b;}
     }

@@ -3351,10 +3351,14 @@ public final class ScooterService extends Service {
         return odometerRecords.load(id);
     }
 
-    /** The odometer to show the rider for a raw reading: the raw value plus any carried-over distance. Raw while simulating. */
+    /**
+     * The odometer to show the rider for the current raw reading: the raw value plus any carried-over distance, or the
+     * record's own last reading while the last report is one the record leaves out (a short report's 16 bits). Raw while
+     * simulating.
+     */
     public double shownOdometerKm(double rawKm) {
         OdometerCarry record = odometerRecord();
-        return record == null ? rawKm : record.displayKm(rawKm);
+        return record == null ? rawKm : record.displayKm(rawKm, ble.telemetry.odometerBits(), ble.telemetry.odometerExtended());
     }
 
     /** The rider opened the carry-over explanation: Home's odometer stops asking for attention. */
@@ -3583,7 +3587,8 @@ public final class ScooterService extends Service {
         if (record == null) return readings;
         // A cached reading older than the record (a newer record restored meanwhile) shows the record's own reading.
         // It is then dated by the record's own last reading, so the last-seen text names when that total was read.
-        double shown = record.shownKm(odometer.number, odometer.capturedWallMs, odometer.live);
+        // A live reading from a report the record leaves out (a short report's 16 bits) shows the record's own last reading.
+        double shown = record.shownKm(odometer.number, odometer.capturedWallMs, odometer.live, ble.telemetry.odometerBits(), ble.telemetry.odometerExtended());
         long seen = record.shownWallMs(odometer.capturedWallMs, odometer.live);
         if (shown == odometer.number && seen == odometer.capturedWallMs) return readings;
         Map<String, TelemetryHistory.Reading> result = new LinkedHashMap<>(readings);
