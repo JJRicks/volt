@@ -55,8 +55,9 @@ NEW IN 2.0.7
   finish-v13...plug-v1.
 - Keep the scooter on while charging (Battery & charging, off by default;
   backed up): a locked charge with a lock duration under 24 h is raised to
-  24 h once, the rider's value restored at a complete charge, after 3 min
-  off below it, or at the next connection; never over a rider's change.
+  24 h once, the rider's value restored at a complete charge or after 3 min
+  off below it (after a dropped link, by the same rule once connected
+  again); never over a rider's change.
   Only the lock duration, only on a confirmed control, under its own
   mutation origin. Home line and a one-time suggestion.
 - Recording: held short rides moved out of the cache to no-backup storage
