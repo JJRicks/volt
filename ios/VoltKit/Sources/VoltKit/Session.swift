@@ -39,6 +39,7 @@ public extension SessionScheduler {
 
 /// The platform clocks for a real session.
 public enum SessionClock {
+    #if canImport(Darwin)
     private static let timebase: (numer: UInt64, denom: UInt64) = {
         var info = mach_timebase_info_data_t()
         mach_timebase_info(&info)
@@ -53,6 +54,17 @@ public enum SessionClock {
         let nanos = timebase.denom.dividingFullWidth((high: high, low: low)).quotient
         return Int64(nanos / 1_000_000)
     }
+    #else
+    // Linux CI only (the iPhone and Mac use the Mach clocks above): CLOCK_BOOTTIME counts suspend as
+    // mach_continuous_time does, CLOCK_MONOTONIC stops as mach_absolute_time does.
+    public static func continuousMs() -> Int64 { linuxMs(CLOCK_BOOTTIME) }
+    public static func awakeMs() -> Int64 { linuxMs(CLOCK_MONOTONIC) }
+    private static func linuxMs(_ clock: clockid_t) -> Int64 {
+        var now = timespec()
+        clock_gettime(clock, &now)
+        return Int64(now.tv_sec) * 1_000 + Int64(now.tv_nsec) / 1_000_000
+    }
+    #endif
 }
 
 public enum SessionFailure: Equatable, Sendable {

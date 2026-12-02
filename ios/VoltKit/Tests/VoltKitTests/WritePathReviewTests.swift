@@ -60,15 +60,19 @@ final class WritePathReviewTests: XCTestCase {
         guard case .sent = session.lock(true) else { return XCTFail("Lock refused on fresh evidence") }
     }
 
-    func testTheRealClocks() {
+    func testTheRealClocks() throws {
         // The evidence clock is mach_continuous_time (counts sleep), the awake clock mach_absolute_time, in one
         // timebase: the continuous one is never behind the awake one, and both track their Mach sources.
+        #if !canImport(Darwin)
+        throw XCTSkip("Mach clocks only: Linux CI has a test-only stand-in clock; the app job runs this on macOS.")
+        #else
         let awake = SessionClock.awakeMs()
         let continuous = SessionClock.continuousMs()
         XCTAssertGreaterThanOrEqual(continuous, awake)
         let direct = SessionClock.ticksToMs(mach_continuous_time())
         XCTAssertGreaterThanOrEqual(direct, continuous)
         XCTAssertLessThanOrEqual(direct - continuous, 5_000)
+        #endif
     }
 
     // MARK: F06, a written change that ends with its session is not confirmed

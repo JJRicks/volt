@@ -268,7 +268,7 @@ public final class UserDefaultsPrefStorage: PrefStorage {
         switch type {
         case .string: return (object as? String).map(PrefValue.string)
         case .boolean:
-            guard let n = object as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }
+            guard let n = object as? NSNumber, Self.isBoolean(n) else { return nil }
             return .boolean(n.boolValue)
         case .int:
             guard let n = Self.integer(object), let i = Int32(exactly: n) else { return nil }
@@ -278,7 +278,7 @@ public final class UserDefaultsPrefStorage: PrefStorage {
             return .long(n)
         case .float:
             // Only a number stored as a floating-point value: a whole number or a Bool is another type, read as missing.
-            guard let n = object as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), CFNumberIsFloatType(n) else { return nil }
+            guard let n = object as? NSNumber, !Self.isBoolean(n), Self.isFloat(n) else { return nil }
             return .float(n.floatValue)
         case .stringSet:
             guard let items = object as? [String] else { return nil }
@@ -286,8 +286,18 @@ public final class UserDefaultsPrefStorage: PrefStorage {
         }
     }
 
+    #if canImport(Darwin)
+    private static func isBoolean(_ n: NSNumber) -> Bool { CFGetTypeID(n) == CFBooleanGetTypeID() }
+    private static func isFloat(_ n: NSNumber) -> Bool { CFNumberIsFloatType(n) }
+    #else
+    // Linux CI only (the iPhone and Mac use Core Foundation's checks above): swift-corelibs-foundation keeps the Swift
+    // value's type and reports a Bool as "c", a Float or Double as "f" or "d". Prefs never stores an Int8.
+    private static func isBoolean(_ n: NSNumber) -> Bool { String(cString: n.objCType) == "c" }
+    private static func isFloat(_ n: NSNumber) -> Bool { ["f", "d"].contains(String(cString: n.objCType)) }
+    #endif
+
     private static func integer(_ object: Any) -> Int64? {
-        guard let n = object as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), !CFNumberIsFloatType(n) else { return nil }
+        guard let n = object as? NSNumber, !Self.isBoolean(n), !Self.isFloat(n) else { return nil }
         return n.int64Value
     }
 
