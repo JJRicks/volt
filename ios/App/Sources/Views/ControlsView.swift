@@ -223,27 +223,46 @@ private struct ControlRowView: View {
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(VoltPalette.lab.opacity(0.16)))
             }
-            if let note = row.note {
-                Text(note)
-                    .font(Saira.font(.regular, 14, relativeTo: .footnote))
-                    .foregroundStyle(row.kind == .experimental || note == ControlsText.confirming ? VoltPalette.muted : VoltPalette.accentText)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if !row.about.isEmpty {
+            // The description always shows (Lock duration's PIN warning among them); a note goes beside it, never instead.
+            if !row.about.isEmpty {
                 Text(row.about)
                     .font(Saira.font(.regular, 14, relativeTo: .footnote))
                     .foregroundStyle(VoltPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let note = row.note {
+                Text(note)
+                    .font(Saira.font(.semibold, 14, relativeTo: .footnote))
+                    .foregroundStyle(noteColor(note))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
         .accessibilityElement(children: .combine)
     }
 
+    private func noteColor(_ note: String) -> Color {
+        row.kind == .experimental || note == ControlsText.confirming ? VoltPalette.muted : VoltPalette.accentText
+    }
+
+    /// VoiceOver's value: the last confirmed value, and "Updating" while a change waits.
+    private var spokenValue: String {
+        let value = row.currentText ?? L.noReading
+        return row.pending ? value + ", " + ControlsText.updatingAccessibility : value
+    }
+
     @ViewBuilder private var control: some View {
         switch row.kind {
         case .experimental:
             EmptyView()
+        case .toggle where row.current == nil && !row.pending:
+            // Not reported: unknown, never drawn as Off, and nothing to tap.
+            Text(L.noReading)
+                .font(Saira.font(.regular, 17, relativeTo: .body))
+                .foregroundStyle(VoltPalette.muted)
+                .accessibilityLabel(row.label)
+                .accessibilityValue(ControlsText.reasonFieldAbsent)
         case .toggle:
-            if row.pending { ProgressView() } else {
+            if row.pending { ProgressView().accessibilityLabel(row.label).accessibilityValue(spokenValue) } else {
                 Toggle(row.label, isOn: Binding(get: { row.current == row.onValue },
                                                 set: { on in
                                                     guard let value = on ? row.onValue : row.options.first?.value else { return }
@@ -255,11 +274,14 @@ private struct ControlRowView: View {
             }
         case .choice, .slider, .topSpeed:
             Menu {
+                // The picker keeps the row's description (Lock duration's PIN warning among them).
+                Section(row.about) {
                 ForEach(row.options) { option in
                     Button { pick(row.key, option.value) } label: {
                         if option.value == row.current { Label(option.label, systemImage: "checkmark") } else { Text(option.label) }
                     }
                     .disabled(option.value == row.current)
+                }
                 }
             } label: {
                 HStack(spacing: 6) {
@@ -276,7 +298,7 @@ private struct ControlRowView: View {
             }
             .disabled(!row.enabled)
             .accessibilityLabel(row.label)
-            .accessibilityValue(row.currentText ?? L.noReading)
+            .accessibilityValue(spokenValue)
         }
     }
 }

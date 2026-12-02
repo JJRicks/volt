@@ -51,11 +51,12 @@ final class ControlsTests: XCTestCase {
         let (c, clock) = simulation()
         c.simulationScene?.scooter.acknowledgesChanges = false
         guard case .sent = c.lock(false) else { return XCTFail("unlock refused") }
-        clock.advance(7_000) // no answer: the change times out, the session ends, the simulation reconnects
-        XCTAssertEqual(c.controls.lock.note, ControlsText.lockNotConfirmed)
-        clock.advance(4_000)
-        XCTAssertEqual(c.phase, .ready, "reconnected")
-        XCTAssertEqual(c.controls.lock.note, ControlsText.lockNotConfirmed, "the doubt stays until the next tap")
+        clock.advance(6_700) // no answer: the change times out and the session ends
+        XCTAssertNotEqual(c.phase, .ready)
+        XCTAssertEqual(c.controls.lock.note, ControlsText.lockNotConfirmed, "said while the link is down")
+        clock.advance(6_000)
+        XCTAssertEqual(c.phase, .ready, "reconnected, as Android restarts after an unconfirmed change")
+        XCTAssertNil(c.controls.lock.note, "a reconnect clears the note (Android's chips)")
         XCTAssertEqual(c.controls.lock.state, .locked, "a fresh simulated scooter, still locked")
     }
 
@@ -70,7 +71,8 @@ final class ControlsTests: XCTestCase {
         XCTAssertEqual(row(c, "charge_limit")?.pendingValue, 90)
         clock.advance(1_500)
         XCTAssertEqual(row(c, "charge_limit")?.current, 90)
-        XCTAssertEqual(row(c, "charge_limit")?.note, ControlsText.resultConfirmed)
+        XCTAssertNil(row(c, "charge_limit")?.note, "success says nothing")
+        XCTAssertNil(row(c, "timed_charging"), "Scheduled charging stays off the iPhone page")
     }
 
     func testOutOfBoundsValuesAreNeverOffered() {

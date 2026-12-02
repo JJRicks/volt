@@ -28,6 +28,8 @@ public final class ControlPanel {
         public let live: Bool
         /// A lock or unlock is waiting for its readback.
         public let pending: Bool
+        /// The side a waiting change asked for (true: locked); the knob stays there until the readback settles it.
+        public let pendingLocks: Bool?
         /// Tapping asks for this (true locks, false unlocks); nil when a tap can't do anything now.
         public let target: Bool?
         /// The last tap's outcome or refusal, in Android's words; nil when there's nothing to say.
@@ -48,8 +50,9 @@ public final class ControlPanel {
         }
         /// What a tap does (Lock or Unlock), or nil.
         public var actionWord: String? { target.map { $0 ? ControlsText.lockActionLock : ControlsText.lockActionUnlock } }
+        /// VoiceOver's label: always the last confirmed state (while a change waits too; its value says Updating).
         public var accessibilityLabel: String {
-            guard live, !pending else { return ControlsText.lockSwitchUnavailable }
+            guard live || pending else { return ControlsText.lockSwitchUnavailable }
             switch state {
             case .locked: return ControlsText.lockSwitchLocked
             case .unlocked: return ControlsText.lockSwitchUnlocked
@@ -112,7 +115,8 @@ public final class ControlPanel {
         public let live: Bool
         /// Whether the model is known to the resolver beyond the lock (else readings and lock only).
         public var hasControls: Bool { !sections.isEmpty }
-        public static let empty = Snapshot(lock: LockBar(state: .unknown, live: false, pending: false, target: nil, note: nil, confirmations: 0),
+        public static let empty = Snapshot(lock: LockBar(state: .unknown, live: false, pending: false, pendingLocks: nil, target: nil,
+                                                         note: nil, confirmations: 0),
                                            sections: [], live: false)
     }
 
@@ -223,9 +227,11 @@ public final class ControlPanel {
             live = s.state == .ready && age >= 0 && age <= CapabilityResolver.statusMaxAgeMs
         }
         if live { lastLock = state }
-        let pending = s?.pendingChange?.request.feature == "lock"
+        let waiting = s?.pendingChange.flatMap { $0.request.feature == "lock" ? $0.request.value == 1 : nil }
+        let pending = waiting != nil
         let target: Bool? = live && !pending && state != .unknown ? state == .unlocked : nil
-        return LockBar(state: state, live: live, pending: pending, target: target, note: lockNote(), confirmations: confirmations)
+        return LockBar(state: state, live: live, pending: pending, pendingLocks: waiting, target: target, note: lockNote(),
+                       confirmations: confirmations)
     }
 
     private func lockNote() -> String? {

@@ -1,8 +1,9 @@
 // The dashboard's lock bar, as Android's Home: a rounded bar with the state word and a round knob (locked: the knob at
-// the end; unlocked: at the start), and, while there's no live lock state, Android's "Lock state unknown" row with
-// Connect. iOS differs in one way: a tap (VoiceOver: a double-tap) locks or unlocks instead of a slide. Every tap goes
-// to ScooterConnection.lock, so the gate decides (its refusal shows in Android's words under the bar) and the readback
-// confirms. While a change waits, the knob spins and a second tap does nothing.
+// the end; unlocked: at the start) that the owner slides across to lock or unlock, and, while there's no live lock
+// state, Android's "Lock state unknown" row with Connect. A tap never changes the lock (a stray tap must not unlock a
+// parked scooter); VoiceOver offers the change as a custom action. Every request goes to ScooterConnection.lock, so the
+// gate decides (its refusal shows in Android's words under the bar) and the readback confirms. While a change waits,
+// the knob spins on the side asked for and nothing else can be asked.
 
 import SwiftUI
 import VoltKit
@@ -14,7 +15,14 @@ struct LockBarView: View {
     let toggle: (_ lock: Bool) -> Void
     @ScaledMetric(relativeTo: .title3) private var scaledKnob: CGFloat = 52
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorScheme) private var scheme
     @State private var taps = 0
+    @State private var ticks = 0
+    @State private var hints = 0
+    /// The knob while a finger drags it (0 unlocked … 1 locked); nil at rest.
+    @State private var dragPosition: Float?
+    @State private var dragSide = false
+    @State private var nudge: Float = 0
     /// The knob grows with the text, up to a size that leaves the word room on one line.
     private var knob: CGFloat { min(scaledKnob, 68) }
 
@@ -32,60 +40,131 @@ struct LockBarView: View {
         }
         // iOS's haptics: a tap as the request goes, success on the readback, a warning for a refusal or a doubt.
         .sensoryFeedback(.impact(weight: .medium), trigger: taps)
+        .sensoryFeedback(.selection, trigger: ticks)
+        .sensoryFeedback(.impact(weight: .light), trigger: hints)
         .sensoryFeedback(.success, trigger: bar.confirmations)
         .sensoryFeedback(.warning, trigger: bar.note) { _, note in note != nil }
     }
 
+    /// Android's Home lock: a deliberate slide. The knob follows the finger once it moves sideways; letting go past the
+    /// bar's middle on the other side asks for the change (LockSliderGeometry.releaseLocks), anywhere else it snaps
+    /// back (180 ms, Android's curve). A tap only nudges the knob. VoiceOver: the change is a custom action.
     private var liveBar: some View {
-        Button {
-            guard let target = bar.target else { return }
-            taps += 1
-            toggle(target)
-        } label: {
-            HStack(spacing: 6) {
-                if bar.state == .unlocked && !bar.pending { knobView }
-                // One line, never broken mid-word: the word shrinks a little at the largest sizes instead.
-                Text(bar.word)
-                    .font(Saira.font(.bold, 22, relativeTo: .title3))
-                    .foregroundStyle(VoltPalette.text)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
-                    .frame(maxWidth: .infinity)
-                if !bar.pending && !typeSize.isAccessibilitySize {
-                    Image(systemName: bar.state == .unlocked ? "chevron.right" : "chevron.left")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(VoltPalette.muted)
-                        .accessibilityHidden(true)
-                }
-                if bar.state != .unlocked || bar.pending { knobView }
+        GeometryReader { proxy in
+            let width = Float(proxy.size.width)
+            let geometry = LockSliderGeometry(width: width, height: Float(proxy.size.height), maximumDiameter: Float(knob + 12), inset: 6)
+            let position = dragPosition ?? restingPosition + nudge
+            ZStack(alignment: .leading) {
+                Capsule().fill(trackFill)
+                Capsule().strokeBorder(bar.state == .unlocked && !bar.pending ? VoltPalette.accent.opacity(0.45) : VoltPalette.outline,
+                                       lineWidth: 1)
+                stateWord(geometry: geometry, width: CGFloat(width))
+                knobView
+                    .frame(width: CGFloat(geometry.radius * 2), height: CGFloat(geometry.radius * 2))
+                    .position(x: CGFloat(geometry.centerFor(position)), y: proxy.size.height / 2)
             }
-            .padding(6)
-            .frame(maxWidth: .infinity, minHeight: knob + 12)
-            .background(Capsule().fill(VoltPalette.surface))
-            .overlay(Capsule().strokeBorder(VoltPalette.outline, lineWidth: 1))
             .contentShape(Capsule())
+            .gesture(slide(geometry: geometry, width: width))
+            .onTapGesture { tapped() }
         }
-        .buttonStyle(.plain)
-        // While pending the bar stays at full strength (its knob spins); the tap itself does nothing (no target).
-        .disabled(bar.target == nil && !bar.pending)
+        .frame(height: knob + 12)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(bar.pending ? ControlsText.lockUpdating : bar.accessibilityLabel)
-        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(bar.accessibilityLabel)
+        .accessibilityValue(bar.pending ? ControlsText.updatingAccessibility : "")
+        .accessibilityActions {
+            if let target = bar.target {
+                Button(target ? ControlsText.lockActionLock : ControlsText.lockActionUnlock) { request(target) }
+            }
+        }
     }
 
-    private var knobView: some View {
-        ZStack {
-            Circle().fill(bar.state == .unlocked && !bar.pending ? VoltPalette.accent : Color.white)
-                .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
-            if bar.pending {
-                ProgressView().tint(Color(white: 0.35))
-            } else {
-                Image(systemName: bar.state == .unlocked ? "lock.open.fill" : "lock.fill")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(bar.state == .unlocked ? Color.white : Color(white: 0.15))
+    /// Where the knob rests: the confirmed side, or the side a waiting change asked for.
+    private var restingPosition: Float {
+        if let waiting = bar.pendingLocks { return waiting ? 1 : 0 }
+        return bar.state == .unlocked ? 0 : 1
+    }
+
+    private var trackFill: some ShapeStyle {
+        bar.state == .unlocked && !bar.pending
+            ? AnyShapeStyle(LinearGradient(colors: [VoltPalette.accent.opacity(0.32), VoltPalette.accent.opacity(0.08)],
+                                           startPoint: .leading, endPoint: .trailing))
+            : AnyShapeStyle(VoltPalette.surface)
+    }
+
+    /// The state word between the knob's two ends, with the arrow the slide goes (left to unlock, right to lock).
+    private func stateWord(geometry: LockSliderGeometry, width: CGFloat) -> some View {
+        let diameter = CGFloat(geometry.diameter)
+        let locked = restingPosition == 1
+        return HStack(spacing: 6) {
+            // One line, never broken mid-word: the word shrinks a little at the largest sizes instead.
+            Text(bar.word)
+                .font(Saira.font(.bold, 22, relativeTo: .title3))
+                .foregroundStyle(bar.state == .unlocked && !bar.pending ? VoltPalette.accentText : VoltPalette.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .frame(maxWidth: .infinity)
+            if !bar.pending && dragPosition == nil && !typeSize.isAccessibilitySize {
+                Image(systemName: locked ? "chevron.left" : "chevron.right")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(VoltPalette.muted)
             }
         }
-        .frame(width: knob, height: knob)
+        .padding(.leading, locked ? 18 : diameter + 4)
+        .padding(.trailing, locked ? diameter + 4 : 18)
+        .frame(width: width)
+        .opacity(dragPosition == nil ? 1 : 0.5)
+    }
+
+    private func slide(geometry: LockSliderGeometry, width: Float) -> some Gesture {
+        DragGesture(minimumDistance: 10)
+            .onChanged { drag in
+                guard bar.target != nil else { return }
+                // Sideways only, as Android's touch slop and direction check.
+                if dragPosition == nil && abs(drag.translation.width) <= abs(drag.translation.height) { return }
+                let next = geometry.positionFor(Float(drag.location.x))
+                let side = LockSliderGeometry.releaseLocks(x: Float(drag.location.x), width: width)
+                if dragPosition != nil, side != dragSide { ticks += 1 }
+                dragSide = side
+                dragPosition = next
+            }
+            .onEnded { drag in
+                guard dragPosition != nil else { return }
+                let locks = LockSliderGeometry.releaseLocks(x: Float(drag.location.x), width: width)
+                if let target = bar.target, locks == target { request(target) }
+                // Snap to the side the readback (or the waiting change) says: Android's settle, 180 ms.
+                withAnimation(.timingCurve(0.2, 0, 0, 1, duration: 0.18)) { dragPosition = nil }
+            }
+    }
+
+    /// A tap shows the way: the knob leans toward the other side and comes back. It never changes the lock.
+    private func tapped() {
+        guard let target = bar.target else { return }
+        hints += 1
+        withAnimation(.easeOut(duration: 0.12)) { nudge = target ? 0.12 : -0.12 }
+        withAnimation(.timingCurve(0.2, 0, 0, 1, duration: 0.18).delay(0.12)) { nudge = 0 }
+    }
+
+    private func request(_ target: Bool) {
+        taps += 1
+        toggle(target)
+    }
+
+    /// Android's LockThumbInk: locked, a white knob with a dark padlock (the text colour's knob with a light padlock on
+    /// the light theme); unlocked, a red knob with a white open padlock; waiting, a spinner where the padlock was.
+    private var knobView: some View {
+        let locked = restingPosition == 1
+        let fill: Color = locked ? (scheme == .dark ? .white : VoltPalette.text) : VoltPalette.accent
+        let ink: Color = locked ? (scheme == .dark ? Color(white: 0.12) : VoltPalette.background) : .white
+        return ZStack {
+            Circle().fill(fill).shadow(color: .black.opacity(0.18), radius: 2, y: 1)
+            if bar.pending {
+                ProgressView().tint(ink)
+            } else {
+                Image(systemName: locked ? "lock.fill" : "lock.open.fill")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(ink)
+            }
+        }
         .accessibilityHidden(true)
     }
 
