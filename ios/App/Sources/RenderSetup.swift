@@ -10,6 +10,7 @@
 //   -voltRender charging-mid-note                              charging-mid with the time tile's long-press note open
 //   -voltRender controls-lastknown@<page>                      Controls after a status that lacks Low Battery Mode's
 //                                                               field (from ~2 s; the next status read shows it)
+//   -voltRender controls-lastknown-speed@<page>                the same from Maximum speed's field on (its card grey)
 //   -dashboardLook volt | ios                                 the dashboard's look (also the DEBUG switch's setting)
 
 #if DEBUG
@@ -79,13 +80,15 @@ struct RenderSetup {
         case let s where s == "controls" || s.hasPrefix("controls@"):
             model.startSimulation()
             router.path = [.simulation, .controls]
-        case let s where s.hasPrefix("controls-lastknown@"):
-            // A status too short for Low Battery Mode's field (offset 32), after one that had it: its last known value.
+        case let s where s.hasPrefix("controls-lastknown@") || s.hasPrefix("controls-lastknown-speed@"):
+            // A status too short for Low Battery Mode's field (offset 32), or (-speed) for every field from Maximum
+            // speed's (offset 25), after one that had them: their last known values.
             let c = model.startSimulation()
             router.path = [.simulation, .controls]
+            let keep = s.hasPrefix("controls-lastknown-speed@") ? 26 : 33
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                 if let scene = c.simulationScene, let status = scene.scooter.replies[.vehicle] {
-                    scene.scooter.replies[.vehicle] = Array(status.prefix(33))
+                    scene.scooter.replies[.vehicle] = Array(status.prefix(keep))
                 }
             }
         case "lock-unlocked", "lock-pending", "lock-refused", "lock-notconfirmed":

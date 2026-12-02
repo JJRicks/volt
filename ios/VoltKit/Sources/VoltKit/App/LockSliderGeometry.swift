@@ -71,6 +71,21 @@ public enum LockBarGesture {
     }
 }
 
+/// Whether the gesture in progress became a slide, for its release (Android's sticky dragging flag, read at ACTION_UP).
+/// It only mirrors that gesture's own GestureState (LockDrag): the view calls follow on every change of it, so the
+/// reset SwiftUI applies at the gesture's end or cancel clears it too, and nothing outlives the gesture.
+public struct LockSlideMemory: Equatable, Sendable {
+    public private(set) var slid = false
+    public init() {}
+    /// The gesture's state changed (a reset to LockDrag() at its end or a cancel forgets the slide).
+    public mutating func follow(_ drag: LockDrag) { slid = drag.dragging }
+    /// The release: a slide if the gesture's state says so now or did until its reset (whichever SwiftUI delivers
+    /// first), else judged from the release alone (LockBarGesture.dragEnd).
+    public func release(_ bar: ControlPanel.LockBar, live: LockDrag, dx: Float, dy: Float, x: Float, width: Float) -> Bool? {
+        LockBarGesture.dragEnd(bar, slid: slid || live.dragging, dx: dx, dy: dy, x: x, width: width)
+    }
+}
+
 /// One lock-bar gesture's drag, as LockControl.onTouchEvent's ACTION_MOVE: past the touch slop and more horizontal than
 /// vertical, it becomes a slide and the knob follows the finger. A new value for every gesture (the view keeps it in
 /// SwiftUI's GestureState, which an end or a cancel resets: Android's ACTION_CANCEL → settle), so the sideways rule is

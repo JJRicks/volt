@@ -431,6 +431,43 @@ final class ControlPanelTests: XCTestCase {
         XCTAssertTrue(rig.scene.scooter.changes.isEmpty)
     }
 
+    /// #695 r1: the slide flag lives only as long as its gesture's own state. A slide, then a cancel (the GestureState
+    /// resets, without an end), then a vertical drag from the same start point: no request. A slide that curves at the
+    /// end still asks, whether SwiftUI resets the state before or after the end.
+    func testACancelledSlideNeverCarriesIntoTheNextGesture() {
+        let rig = open()
+        let width: Float = 361
+        let geometry = LockSliderGeometry(width: width, height: 64)
+        let bar = rig.lock
+        var memory = LockSlideMemory()
+        // A slide from x 330 toward the unlocked side...
+        var first = LockDrag()
+        first.move(dx: -40, dy: 4, x: 290, geometry: geometry, bar: bar)
+        XCTAssertTrue(first.dragging)
+        memory.follow(first)
+        XCTAssertTrue(memory.slid)
+        // ...cancelled: the gesture's state resets, and no end comes.
+        memory.follow(LockDrag())
+        XCTAssertFalse(memory.slid)
+        // A vertical drag from the same start point (x 330), released on the unlocked side: nothing.
+        var second = LockDrag()
+        second.move(dx: -3, dy: 60, x: 327, geometry: geometry, bar: bar)
+        second.move(dx: -310, dy: 400, x: 20, geometry: geometry, bar: bar)
+        XCTAssertFalse(second.dragging, "vertical from the start: never a slide")
+        memory.follow(second)
+        XCTAssertNil(memory.release(bar, live: second, dx: -310, dy: 400, x: 20, width: width))
+        XCTAssertNil(memory.release(bar, live: LockDrag(), dx: -310, dy: 400, x: 20, width: width))
+        // A slide that curves at the end asks for the side it ends on: state read live, or mirrored before a reset.
+        var curved = LockDrag()
+        curved.move(dx: -40, dy: 4, x: 290, geometry: geometry, bar: bar)
+        curved.move(dx: -300, dy: 380, x: 30, geometry: geometry, bar: bar)
+        var mirrored = LockSlideMemory()
+        mirrored.follow(curved)
+        XCTAssertEqual(LockSlideMemory().release(bar, live: curved, dx: -300, dy: 380, x: 30, width: width), false)
+        XCTAssertEqual(mirrored.release(bar, live: LockDrag(), dx: -300, dy: 380, x: 30, width: width), false)
+        XCTAssertTrue(rig.scene.scooter.changes.isEmpty)
+    }
+
     func testVoiceOverSaysTheStateAndTheActionNeverAnInstruction() {
         let rig = open()
         XCTAssertEqual(rig.lock.accessibilityLabel, "Electronic lock, locked")

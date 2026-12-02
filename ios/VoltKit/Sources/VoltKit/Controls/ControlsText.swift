@@ -113,6 +113,8 @@ public enum ControlsText {
     /// main_lock_last_known_word_locked / _unlocked
     public static let lockLastKnownLocked = "Last known: locked"
     public static let lockLastKnownUnlocked = "Last known: unlocked"
+    /// VoiceOver's value for a control the latest status doesn't report: its last known value, never read as current.
+    public static func lastKnownValue(_ value: String) -> String { "Last known: " + value }
     /// VoiceOver's lock bar: its label is the state (main_lock_switch_*'s first part); the hint names the action
     /// (lockActionLock / lockActionUnlock), which a double-tap or the custom action does.
     public static let lockSwitchLocked = "Electronic lock, locked"
