@@ -1,0 +1,134 @@
+// Every word the app shows, in one place, so the 10 languages can come later from Volt's one text catalog. English
+// only for now; where Android shows the same thing, its English wording is kept (res/values/strings*.xml).
+// Telemetry's catalogue labels and values (the "More readings" list) are English data from VoltKit, as on Android.
+
+import Foundation
+import VoltKit
+
+enum L {
+    // MARK: Scooters
+    static let appName = "Volt"
+    static let scooters = "Scooters"
+    static let yourScooters = "Your scooters"
+    static let noScooters = "No scooters yet."
+    static let noScootersHint = "Add your scooter with its owner key, or try Volt without one."
+    static let addScooter = "Add a scooter"
+    static let trySimulation = "Try it without a scooter"
+    static let trySimulationHint = "A simulated UT5 MAX on its charger. Nothing connects."
+    static let forget = "Forget"
+    static let forgetTitle = "Forget this scooter?"
+    static let forgetMessage = "Volt removes its owner key from this iPhone. You'll need the key again to add it back."
+    static let cancel = "Cancel"
+    static let genericScooter = "NAVEE scooter"
+    static let unknownModel = "Model not identified yet"
+    static let simulatedScooter = "Simulated UT5 MAX"
+
+    // MARK: Connection states
+    static let notConnected = "Not connected"
+    static let waitingForBluetooth = "Waiting for Bluetooth"
+    static let bluetoothOff = "Bluetooth is off"
+    static let bluetoothDenied = "Bluetooth access is off for Volt in Settings"
+    static let bluetoothUnsupported = "Bluetooth isn't available on this device"
+    static let searching = "Looking for the scooter"
+    static let connecting = "Connecting"
+    static let reconnecting = "Reconnecting"
+    static let checkingOwner = "Checking the owner key"
+    static let opening = "Reading the scooter"
+    static let connected = "Connected"
+    static let simulated = "Simulated"
+    static let disconnected = "Disconnected"
+    static let connect = "Connect"
+    static let disconnect = "Disconnect"
+    static let tryAgain = "Try again"
+
+    static func failure(_ f: SessionFailure) -> String {
+        switch f {
+        case .ownerRejected: return "The scooter refused this owner key"
+        case .ownerCheckFailed: return "The owner check didn't finish"
+        case .unrecognisedScooter: return "This scooter's serial isn't one Volt recognises"
+        case .notExpectedScooter: return "This isn't the saved scooter (its serial is different)"
+        case .unsupportedFirmware: return "This scooter's firmware encrypts its replies, which Volt doesn't support yet"
+        case .writeFailed: return "Sending to the scooter failed"
+        case .writeTimedOut: return "The scooter stopped answering"
+        case .signalLost: return "Signal lost"
+        case .linkLost: return "Connection lost"
+        }
+    }
+    static let noKey = "No owner key is saved for this scooter"
+    static let notThisScooter = "This isn't the saved scooter, so Volt didn't offer its key"
+
+    static func ownerCheck(_ variant: String) -> String {
+        switch variant {
+        case "aes": return "Owner check passed (challenge)"
+        case "xor": return "Owner check passed (simple challenge)"
+        case "challenge_free": return "Owner check passed (no challenge)"
+        default: return "Owner check not done yet"
+        }
+    }
+
+    // MARK: Add a scooter
+    static let nearby = "Scooters nearby"
+    static let scanning = "Looking for scooters…"
+    static let nothingNearby = "No scooters found yet. Switch the scooter on and keep this iPhone close to it."
+    static let nameChanges = "A scooter's advertised name can change. Volt recognises yours by its Bluetooth address and serial number."
+    static let alreadySaved = "Already saved"
+    static let qrTitle = "Scan a QR code"
+    static let qrComingLater = "Coming later: scan the key from Volt's pairing page."
+    static let ownerKey = "Owner key"
+    static let ownerKeyPlaceholder = "12 characters"
+    static let ownerKeyHint = "12 characters, 0–9 and A–F. Spaces, colons and dashes are fine."
+    static func ownerKeyCount(_ n: Int) -> String { "\(n) of 12" }
+    static let ownerKeyInvalid = "That isn't an owner key: it needs exactly 12 characters, 0–9 and A–F."
+    static let ownerKeyStored = "Volt keeps the key in this iPhone's Keychain only. It never leaves the phone."
+    static let showKey = "Show key"
+    static let hideKey = "Hide key"
+    static let nameOptional = "Name (optional)"
+    static let save = "Save"
+    static let saveFailed = "Volt couldn't save the key to the Keychain."
+    static let pickedScooter = "Scooter"
+    static func signal(_ rssi: Int) -> String { "\(rssi) dBm" }
+    static func signalAccessibility(_ rssi: Int) -> String { "Signal \(rssi) dBm" }
+
+    // MARK: Dashboard
+    static let battery = "Battery"
+    static func percentLeft(_ km: String) -> String { "about \(km) km left" }
+    static let voltage = "Battery voltage"
+    static let voltageShort = "Voltage"
+    static let current = "Battery current"
+    static let currentShort = "Current"
+    static let power = "Battery power"
+    static let powerShort = "Power"
+    static let speed = "Speed"
+    static let range = "Est. range"
+    static let odometer = "Odometer"
+    static let temperature = "Battery temp."
+    static let lock = "Electronic lock"
+    static let locked = "Locked"
+    static let unlocked = "Unlocked"
+    static let lockUnknown = "Lock state unknown"
+    static let charging = "Charging"
+    static let notCharging = "Not charging"
+    static let chargingUnknown = "Charging state unknown"
+    static let noReading = "—"
+    static let moreReadings = "More readings"
+    static let connection = "Connection"
+    static let status = "Status"
+    static let ride = "Ride"
+    static let readOnlyNote = "Lock and unlock arrive in a later version. Volt only reads from the scooter for now."
+    static let look = "Look"
+    static let lookVolt = "Volt"
+    static let lookIOS = "iOS"
+    static let noReadingsYet = "No readings yet."
+
+    /// Telemetry's group names are English data; these are the words shown for them.
+    static func group(_ name: String) -> String {
+        switch name {
+        case Telemetry.groupBattery: return "Battery"
+        case Telemetry.groupRide: return "Ride"
+        case Telemetry.groupSettings: return "Settings"
+        case Telemetry.groupDevice: return "Device"
+        case Telemetry.groupDiagnostics: return "Diagnostics"
+        default: return name
+        }
+    }
+}

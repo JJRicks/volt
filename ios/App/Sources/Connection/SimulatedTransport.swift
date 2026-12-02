@@ -1,0 +1,52 @@
+// "Try it without a scooter": a connection to VoltKit's SimulatedScooter (SimulationScene), with no radio. The
+// Simulator has no Bluetooth, so this is how every screen gets exercised and rendered. The scene's once-a-second
+// reports run on the same scheduler as the session, so tests drive both with a ManualScheduler.
+
+import Foundation
+import VoltKit
+
+final class SimulatedTransport: ConnectionTransport {
+    weak var events: TransportEvents?
+    let scene: SimulationScene
+    private let scheduler: SessionScheduler
+    private var running = false
+    private var generation = 0
+
+    init(scheduler: SessionScheduler) {
+        self.scheduler = scheduler
+        scene = SimulationScene(scheduler: scheduler)
+    }
+
+    var link: ScooterLink { scene.scooter }
+    var isSimulated: Bool { true }
+    var candidate: ScooterCandidate? { nil }
+    var advertisedPid: String? { SimulationScene.advertisedPid }
+
+    func open() {
+        generation += 1
+        running = true
+        let g = generation
+        events?.transportConnecting()
+        scheduler.after(300) { [weak self] in
+            guard let self, self.running, self.generation == g else { return }
+            self.events?.transportReady()
+            self.tick(g)
+        }
+    }
+
+    func attach(_ session: Session) { scene.scooter.session = session }
+
+    func shutdown() {
+        running = false
+        generation += 1
+        scene.scooter.close()
+    }
+
+    private func tick(_ g: Int) {
+        scheduler.after(1_000) { [weak self] in
+            guard let self, self.running, self.generation == g else { return }
+            self.scene.step()
+            self.tick(g)
+        }
+    }
+}

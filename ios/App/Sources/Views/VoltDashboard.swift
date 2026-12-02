@@ -1,0 +1,273 @@
+// Look A, "Volt": close to the Android app's Home (its tiles, colours, Saira type and spacing; references in the
+// 2.0.7 dashboard validation renders). Readings dim while the scooter isn't live, as Android's do.
+
+import SwiftUI
+import VoltKit
+
+struct VoltDashboard: View {
+    let state: DashboardState
+    let retry: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var columns: Int { typeSize.isAccessibilitySize ? 1 : typeSize >= .xxLarge ? 2 : 3 }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                header
+                if state.busy || state.stoppedReason != nil { statusTile }
+                batteryTile
+                lockTile
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: columns),
+                          alignment: .leading, spacing: 12) {
+                    SmallTile(symbol: "bolt", label: L.voltageShort, value: ValueText(state.r.voltage))
+                    SmallTile(symbol: "arrow.up.arrow.down", label: L.currentShort, value: ValueText(state.r.current))
+                    SmallTile(symbol: "gauge.with.dots.needle.33percent", label: L.powerShort, value: ValueText(state.r.power))
+                    SmallTile(symbol: "map", label: L.range, value: ValueText(state.r.range))
+                    SmallTile(symbol: "thermometer.medium", label: L.temperature, value: ValueText(state.r.temperature))
+                    SmallTile(symbol: state.r.charging == true ? "bolt.batteryblock.fill" : "bolt.batteryblock",
+                              label: L.charging, value: nil, text: state.chargingText)
+                }
+                .opacity(state.live ? 1 : 0.55)
+                moreReadings
+                Text(L.readOnlyNote)
+                    .font(Saira.font(.regular, 14, relativeTo: .footnote))
+                    .foregroundStyle(VoltPalette.muted)
+                    .padding(.horizontal, 4)
+                    .padding(.top, 4)
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 24)
+        }
+        .background(VoltPalette.background.ignoresSafeArea())
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(VoltPalette.background, for: .navigationBar)
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Circle().fill(state.live ? VoltPalette.ok : VoltPalette.muted).frame(width: 8, height: 8).accessibilityHidden(true)
+                Text(state.live ? state.status + " · " + state.ownerCheck : state.status)
+            }
+            .font(Saira.font(.regular, 15, relativeTo: .subheadline))
+            .foregroundStyle(VoltPalette.muted)
+            Text(state.title)
+                .font(Saira.font(.bold, 34, relativeTo: .largeTitle))
+                .foregroundStyle(VoltPalette.text)
+                .accessibilityAddTraits(.isHeader)
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 4)
+    }
+
+    private var statusTile: some View {
+        VoltTile {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    if state.busy { ProgressView() }
+                    Text(state.stoppedReason ?? state.status)
+                        .font(Saira.font(.semibold, 18, relativeTo: .headline))
+                        .foregroundStyle(state.stoppedReason == nil ? VoltPalette.text : VoltPalette.accentText)
+                }
+                if state.stoppedReason != nil {
+                    Button(action: retry) {
+                        Text(L.tryAgain)
+                            .font(Saira.font(.semibold, 17, relativeTo: .body))
+                            .padding(.horizontal, 18).padding(.vertical, 8)
+                            .background(Capsule().fill(VoltPalette.accent))
+                            .foregroundStyle(.white)
+                    }
+                }
+            }
+        }
+    }
+
+    private var batteryTile: some View {
+        VoltTile {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(L.battery)
+                        .font(Saira.font(.medium, 17, relativeTo: .headline))
+                        .foregroundStyle(VoltPalette.muted)
+                    Spacer()
+                    if state.r.charging == true {
+                        Label(L.charging, systemImage: "bolt.fill")
+                            .font(Saira.font(.semibold, 15, relativeTo: .subheadline))
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(Capsule().fill(VoltPalette.accent.opacity(0.14)))
+                            .foregroundStyle(VoltPalette.accentText)
+                    }
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                    Text(state.batteryText)
+                        .font(Saira.font(.bold, 84, relativeTo: .largeTitle))
+                        .monospacedDigit()
+                    if state.r.batteryPercent != nil {
+                        Text("%").font(Saira.font(.semibold, 34, relativeTo: .title))
+                    }
+                }
+                .foregroundStyle(VoltPalette.text)
+                .minimumScaleFactor(0.6)
+                .lineLimit(1)
+                .accessibilityElement(children: .combine)
+                if let line = state.rangeLine {
+                    Text(line)
+                        .font(Saira.font(.regular, 20, relativeTo: .title3))
+                        .foregroundStyle(VoltPalette.muted)
+                }
+                ChargeBar(fraction: Double(state.r.batteryPercent ?? 0) / 100, charging: state.r.charging == true)
+                    .padding(.vertical, 6)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 16) {
+                        Pair(label: L.odometer, value: ValueText(state.r.odometer)).frame(maxWidth: .infinity, alignment: .leading)
+                        Pair(label: L.speed, value: ValueText(state.r.speed)).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    VStack(alignment: .leading, spacing: 12) {
+                        Pair(label: L.odometer, value: ValueText(state.r.odometer))
+                        Pair(label: L.speed, value: ValueText(state.r.speed))
+                    }
+                }
+            }
+            .opacity(state.live ? 1 : 0.55)
+        }
+    }
+
+    private var lockTile: some View {
+        VoltTile(padding: 12) {
+            HStack(spacing: 14) {
+                Image(systemName: state.lockSymbol)
+                    .font(.title3)
+                    .foregroundStyle(VoltPalette.text)
+                    .frame(width: 48, height: 48)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.raised))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(L.lock)
+                        .font(Saira.font(.regular, 14, relativeTo: .footnote))
+                        .foregroundStyle(VoltPalette.muted)
+                    Text(state.lockText)
+                        .font(Saira.font(.semibold, 22, relativeTo: .title3))
+                        .foregroundStyle(VoltPalette.text)
+                }
+                Spacer(minLength: 0)
+            }
+            .accessibilityElement(children: .combine)
+            .opacity(state.live ? 1 : 0.55)
+        }
+    }
+
+    private var moreReadings: some View {
+        NavigationLink(value: Route.moreReadings) {
+            VoltTile(padding: 12) {
+                HStack(spacing: 14) {
+                    Image(systemName: "list.bullet")
+                        .font(.title3)
+                        .foregroundStyle(VoltPalette.accentText)
+                        .frame(width: 48, height: 48)
+                        .background(Circle().fill(VoltPalette.raised))
+                        .accessibilityHidden(true)
+                    Text(L.moreReadings)
+                        .font(Saira.font(.semibold, 20, relativeTo: .title3))
+                        .foregroundStyle(VoltPalette.text)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(VoltPalette.muted)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct VoltTile<Content: View>: View {
+    var padding: CGFloat = 20
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        content
+            .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(VoltPalette.surface))
+    }
+}
+
+private struct Pair: View {
+    let label: String
+    let value: ValueText
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(label)
+                .font(Saira.font(.regular, 15, relativeTo: .subheadline))
+                .foregroundStyle(VoltPalette.muted)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(value.number).font(Saira.font(.bold, 28, relativeTo: .title)).monospacedDigit()
+                Text(value.unit).font(Saira.font(.semibold, 15, relativeTo: .subheadline))
+            }
+            .foregroundStyle(VoltPalette.text)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct SmallTile: View {
+    let symbol: String
+    let label: String
+    let value: ValueText?
+    var text: String? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Image(systemName: symbol)
+                .font(.title3)
+                .foregroundStyle(VoltPalette.accentText)
+                .accessibilityHidden(true)
+            Text(label)
+                .font(Saira.font(.regular, 15, relativeTo: .subheadline))
+                .foregroundStyle(VoltPalette.muted)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            if let value {
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    Text(value.number).font(Saira.font(.bold, 24, relativeTo: .title2)).monospacedDigit()
+                    Text(value.unit).font(Saira.font(.semibold, 13, relativeTo: .footnote))
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .foregroundStyle(VoltPalette.text)
+            } else if let text {
+                Text(text)
+                    .font(Saira.font(.semibold, 17, relativeTo: .body))
+                    .foregroundStyle(VoltPalette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, minHeight: 0, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(VoltPalette.surface))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct ChargeBar: View {
+    let fraction: Double
+    let charging: Bool
+
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(VoltPalette.track)
+                Capsule().fill(charging ? VoltPalette.ok : VoltPalette.text)
+                    .frame(width: max(0, min(1, fraction)) * g.size.width)
+            }
+        }
+        .frame(height: 12)
+        .accessibilityHidden(true)
+    }
+}
