@@ -15,11 +15,14 @@ extension ChargeSessionStore {
     }
 
     /// What one qualified recording teaches: minutes and power for each 1% bin (NaN where it has none), its complete
-    /// finish if it has one. (outsideTemperature and the jump feed only the curve's chart summary, not ported.)
+    /// finish if it has one; the percents it measured outside the learning temperatures and the scooter's own jump
+    /// ({from, to}), which feed only the curve's chart summary (Curve.summary).
     public struct Evidence: Sendable {
         public var minutes: [Double]
         public var watts: [Double]
         public var finishing: FinishingCurve?
+        public var outsideTemperature = [Bool](repeating: false, count: 100)
+        public var jump: [Int]?
         /// Nil unless both arrays hold the 100 one-percent bins.
         public init?(minutes: [Double], watts: [Double], finishing: FinishingCurve?) {
             guard minutes.count == 100, watts.count == 100 else { return nil }
@@ -160,10 +163,16 @@ extension ChargeSessionStore {
         private var finishing: [FinishingCurve] = []
         private var finishingSource: [UInt64] = []
         private var familyWattsBins = [Double](repeating: .nan, count: 100)
+        /// Summary only: recordings with minutes at each percent (agreeing or not), those measured outside the learning
+        /// temperatures, and each recording's jump.
+        private var covering = [Int](repeating: 0, count: 100), outsideTemperature = [Int](repeating: 0, count: 100)
+        private var jumps: [[Int]] = []
 
         /// The curve Java's constructor builds from these recordings' evidence.
         public init(profile: String, charger: Charger, sessions: [Evidence]) {
             self.profile = profile; self.charger = charger; qualifiedSessions = sessions.count
+            for session in sessions { if let jump = session.jump { jumps.append(jump) } }
+            for session in sessions { for bin in 0..<100 where session.outsideTemperature[bin] { outsideTemperature[bin] += 1 } }
             for (i, session) in sessions.enumerated() {
                 if let finish = session.finishing { finishing.append(finish); finishingSource.append(Self.bit(i)) }
             }
@@ -171,6 +180,7 @@ extension ChargeSessionStore {
                 var values: [Double] = []
                 var only = -1
                 for i in 0..<sessions.count where sessions[i].minutes[bin].isFinite { values.append(sessions[i].minutes[bin]); only = i }
+                covering[bin] = values.count
                 if values.count == 1 {
                     let session = sessions[only]
                     minutes[bin] = values[0]; counts[bin] = 1; sources[bin] = Self.bit(only)
@@ -214,7 +224,7 @@ extension ChargeSessionStore {
             self.familyWattsBins = familyWatts; self.finishing = finishing; self.finishingSource = finishingSource
         }
 
-        private static func familyPowers(_ sessions: [Evidence]) -> [Double] {
+        static func familyPowers(_ sessions: [Evidence]) -> [Double] {
             var result = [Double](repeating: .nan, count: 100)
             for bin in 0..<100 {
                 var powers: [Double] = []
@@ -349,6 +359,13 @@ extension ChargeSessionStore {
         public func hasFinishingCoverage(_ soc: Double) -> Bool {
             for curve in finishing where soc >= curve.points[0].soc && soc < 100 { return true }
             return false
+        }
+
+        /// For summary() (ChargeSummary.swift): where each finish starts, lowest first.
+        func finishStarts() -> [Double] { finishing.map { $0.points[0].soc }.sorted() }
+        func summaryJumps() -> [[Int]] { jumps }
+        func summaryState() -> (minutes: [Double], watts: [Double], counts: [Int], covering: [Int], outsideTemperature: [Int]) {
+            (minutes, watts, counts, covering, outsideTemperature)
         }
 
         static func between(_ value: Double, _ low: Double, _ high: Double) -> Bool { value.isFinite && value >= low && value <= high }
