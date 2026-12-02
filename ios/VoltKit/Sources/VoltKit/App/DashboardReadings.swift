@@ -15,14 +15,23 @@ public struct ReadingValue: Equatable, Sendable {
     public let raw: Double?
     /// Live by its own rule (link up, younger than ReadingFreshness.freshnessMs). False for a last-known value.
     public let live: Bool
+    /// With both units, the metric reading under the imperial one ("25.0 km/h"); nil otherwise (ReadingUnits.gaugeParts).
+    public let secondary: String?
 
     public var available: Bool { number != nil }
 
-    public init(number: String?, unit: String, raw: Double?, live: Bool) {
+    public init(number: String?, unit: String, raw: Double?, live: Bool, secondary: String? = nil) {
         self.number = number
         self.unit = unit
         self.raw = raw
         self.live = live
+        self.secondary = secondary
+    }
+
+    /// The whole value as one line: "15.5 mph / 25.0 km/h", "24 °C" (nil: no reading).
+    public var text: String? {
+        guard let number else { return nil }
+        return ShownValue(number: number, unit: unit, secondary: secondary ?? "").text
     }
 }
 

@@ -342,10 +342,24 @@ final class ScooterConnectionTests: XCTestCase {
         XCTAssertEqual(c.readings.driveMode, "SPORT", "the UT5 MAX's drive-mode names")
         XCTAssertEqual(c.readings.charging, true)
         XCTAssertFalse(c.readings.groups.isEmpty)
-        let state = DashboardState(c)
+        let state = DashboardState(c, units: "km", temperature: "c")
         XCTAssertEqual(state.status, L.simulated)
         XCTAssertEqual(state.lockText, L.locked)
-        XCTAssertEqual(state.rangeLine, L.percentLeft("31"))
+        XCTAssertEqual(state.rangeLine, "about 31 km left")
+        // Android's defaults, miles and Celsius: the same readings, shown in miles.
+        let miles = DashboardState(c, units: "mi", temperature: "c")
+        XCTAssertEqual(miles.rangeLine, "about 19 mi left")
+        XCTAssertEqual(miles.r.odometer.number, "439.37")
+        XCTAssertEqual(miles.r.odometer.unit, "mi")
+        XCTAssertEqual(DashboardState(c, units: "dual", temperature: "f").rangeLine, "about 19 mi / 31 km left")
+        // Both units: the tiles get the imperial reading with its small unit and the metric one as a second line.
+        let both = DashboardState(c, units: "dual", temperature: "f")
+        XCTAssertEqual(both.r.speed.unit, "mph")
+        XCTAssertEqual(both.r.speed.secondary?.hasSuffix(" km/h"), true)
+        XCTAssertEqual(ValueText(both.r.odometer).joined, "439.37 mi / 707.10 km")
+        XCTAssertEqual(ValueText(both.r.odometer).secondary, ShownValue(number: "707.10", unit: "km"))
+        // km: the unit is drawn small again, km/h included.
+        XCTAssertEqual(DashboardState(c, units: "km", temperature: "c").r.speed.unit, "km/h")
         XCTAssertTrue(state.live)
     }
 }

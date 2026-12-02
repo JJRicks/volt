@@ -83,7 +83,8 @@ public struct ChargingDisplay: Equatable, Sendable {
     ///   - alertsOffered: the model is offered charge alerts (it has no native limit).
     ///   - slowdown: ChargeSlowdown's state for this charge.
     public static func make(_ estimate: ChargingEstimate.Result?, alert: ChargingEstimate.Result? = nil, level: Double?,
-                            noChargeLimit: Bool, alertsOffered: Bool, slowdown: ChargeSlowdown.State = .NONE) -> ChargingDisplay? {
+                            noChargeLimit: Bool, alertsOffered: Bool, slowdown: ChargeSlowdown.State = .NONE,
+                            fahrenheit: Bool = false) -> ChargingDisplay? {
         guard let estimate, estimate.charging else { return nil }
         let level = level.flatMap { $0.isFinite ? chMax(0, chMin(100, $0)) : nil }
         let hasLimit = estimate.targetPercent.map { $0 < 100 } ?? false
@@ -111,7 +112,7 @@ public struct ChargingDisplay: Equatable, Sendable {
                                     ChargingEstimate.minutesToAlert(alert, estimate), nil), at: 0)
         }
         return ChargingDisplay(level: level, limit: hasLimit ? estimate.targetPercent : nil, pill: kind,
-                               pillRungs: kind.rungs(batteryTempC: slowdown.batteryTempC, normal: normal), watts: watts,
+                               pillRungs: kind.rungs(batteryTempC: slowdown.batteryTempC, fahrenheit: fahrenheit, normal: normal), watts: watts,
                                readings: readings)
     }
 
