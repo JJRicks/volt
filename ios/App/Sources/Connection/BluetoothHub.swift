@@ -1,0 +1,226 @@
+// The app's one Bluetooth central (VoltBLE's BluetoothScooterLink): the Add screen's foreground scan and the one
+// active scooter connection. Created on first use, so Bluetooth permission is asked only when the owner adds or opens a
+// real scooter, never for the simulation.
+
+import Combine
+import CoreBluetooth
+import Foundation
+import VoltBLE
+import VoltKit
+
+/// A scooter seen in a scan, as the Add screen shows it. The hardware address is kept for matching, never shown.
+struct ScanSighting: Identifiable, Equatable {
+    let id: UUID
+    let name: String
+    let rssi: Int
+    let advertisedPid: String?
+    let address: HardwareAddress?
+
+    var modelName: String { ModelNames.modelName(DeviceIdentity(serial: nil, advertisedPid: advertisedPid)) }
+    var candidate: ScooterCandidate { ScooterCandidate(peripheralID: id, hardwareAddress: address, advertisedPid: advertisedPid) }
+}
+
+final class BluetoothHub: ObservableObject {
+    @Published private(set) var availability: BluetoothAvailability = .unknown
+    @Published private(set) var sightings: [ScanSighting] = []
+    @Published private(set) var scanning = false
+
+    private var link: BluetoothScooterLink?
+    private var peripherals: [UUID: CBPeripheral] = [:]
+    /// What each peripheral last advertised (address, model ID), for the key boundary after connecting.
+    private var seen: [UUID: ScanSighting] = [:]
+    private var scanWanted = false
+    private weak var active: BluetoothTransport?
+
+    /// Creates the central (iOS asks for Bluetooth permission the first time).
+    func start() {
+        guard link == nil else { return }
+        let l = BluetoothScooterLink(queue: .main)
+        link = l
+        l.onBluetoothReady = { [weak self] in self?.bluetoothReady() }
+        l.onBluetoothUnavailable = { [weak self] error in self?.bluetoothUnavailable(error) }
+        l.onSighting = { [weak self] s in self?.sighted(s) }
+        l.onConnected = { [weak self] in self?.active?.connected() }
+        l.onReady = { [weak self] in self?.active?.ready() }
+        l.onReceive = { [weak self] bytes in self?.active?.events?.transportReceived(bytes) }
+        l.onWriteFinished = { [weak self] ok in self?.active?.events?.transportWriteFinished(ok) }
+        l.onLost = { [weak self] _ in self?.active?.lost() }
+    }
+
+    var scooterLink: BluetoothScooterLink? { link }
+
+    // MARK: scanning
+
+    func startScan() {
+        start()
+        scanWanted = true
+        sightings = []
+        if availability == .ready { link?.startScan(); scanning = true }
+    }
+
+    func stopScan() {
+        scanWanted = false
+        scanning = false
+        // The active connection may still be searching for its scooter.
+        if active?.isSearching != true { link?.stopScan() }
+    }
+
+    func peripheral(_ id: UUID) -> CBPeripheral? {
+        if let p = peripherals[id] { return p }
+        guard availability == .ready, let p = link?.known(id) else { return nil }
+        peripherals[id] = p
+        return p
+    }
+
+    func lastSighting(_ id: UUID) -> ScanSighting? { seen[id] }
+
+    // MARK: the active connection
+
+    func attach(_ transport: BluetoothTransport) {
+        if let active, active !== transport { active.shutdown() }
+        active = transport
+    }
+
+    func detach(_ transport: BluetoothTransport) { if active === transport { active = nil } }
+
+    func searchForActive() {
+        if availability == .ready { link?.startScan() }
+    }
+
+    func stopSearchUnlessScanning() { if !scanWanted { link?.stopScan() } }
+
+    // MARK: link callbacks
+
+    private func bluetoothReady() {
+        availability = .ready
+        if scanWanted { link?.startScan(); scanning = true }
+        active?.bluetoothReady()
+    }
+
+    private func bluetoothUnavailable(_ error: BluetoothScooterLink.LinkError) {
+        switch error {
+        case .bluetoothOff: availability = .off
+        case .bluetoothUnauthorized: availability = .unauthorized
+        case .bluetoothUnsupported: availability = .unsupported
+        default: return
+        }
+        scanning = false
+        active?.events?.transportUnavailable(availability)
+    }
+
+    private func sighted(_ s: ScooterSighting) {
+        let sighting = ScanSighting(id: s.identifier, name: s.name, rssi: s.rssi, advertisedPid: s.advertised?.pid,
+                                    address: s.hardwareAddress.flatMap { HardwareAddress(bytes: $0) })
+        peripherals[s.identifier] = s.peripheral
+        seen[s.identifier] = sighting
+        if scanWanted {
+            if let i = sightings.firstIndex(where: { $0.id == sighting.id }) { sightings[i] = sighting } else { sightings.append(sighting) }
+            sightings.sort { $0.rssi > $1.rssi }
+        }
+        active?.sighted(sighting)
+    }
+
+    #if DEBUG
+    /// Renders and UI checks in the Simulator (no Bluetooth there): made-up sightings, clearly not real scooters.
+    func showDemoSightings() {
+        availability = .ready
+        scanning = true
+        scanWanted = true
+        sightings = [
+            ScanSighting(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: "NAVEE", rssi: -52,
+                         advertisedPid: "25382", address: HardwareAddress(text: "02:00:00:00:00:01")),
+            ScanSighting(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, name: "NAVEE ST3 Pro", rssi: -71,
+                         advertisedPid: "23452", address: HardwareAddress(text: "02:00:00:00:00:02")),
+            ScanSighting(id: UUID(uuidString: "00000000-0000-0000-0000-000000000003")!, name: "NAVEE", rssi: -88,
+                         advertisedPid: "2547", address: HardwareAddress(text: "02:00:00:00:00:03")),
+        ]
+    }
+    #endif
+}
+
+/// A Bluetooth connection to one saved scooter (or the one picked in Add): find its peripheral by identifier, or
+/// search the foreground scan for its identifier or address, then connect with a pending connect.
+final class BluetoothTransport: ConnectionTransport {
+    weak var events: TransportEvents?
+    private let hub: BluetoothHub
+    private let saved: () -> SavedScooter?
+    private let allSaved: () -> [SavedScooter]
+    private var peripheral: CBPeripheral?
+    private var wantOpen = false
+    private(set) var isSearching = false
+
+    init(hub: BluetoothHub, saved: @escaping () -> SavedScooter?, allSaved: @escaping () -> [SavedScooter]) {
+        self.hub = hub
+        self.saved = saved
+        self.allSaved = allSaved
+    }
+
+    var link: ScooterLink {
+        // The hub creates its link in attach/open; a session exists only after ready(), which follows open().
+        hub.scooterLink!
+    }
+    var isSimulated: Bool { false }
+
+    var candidate: ScooterCandidate? {
+        guard let peripheral else { return nil }
+        let s = hub.lastSighting(peripheral.identifier)
+        return ScooterCandidate(peripheralID: peripheral.identifier, hardwareAddress: s?.address, advertisedPid: s?.advertisedPid)
+    }
+
+    var advertisedPid: String? {
+        guard let peripheral, let pid = hub.lastSighting(peripheral.identifier)?.advertisedPid else { return nil }
+        return pid
+    }
+
+    func open() {
+        wantOpen = true
+        hub.start()
+        hub.attach(self)
+        guard hub.availability == .ready else {
+            if hub.availability != .unknown { events?.transportUnavailable(hub.availability) }
+            return
+        }
+        if peripheral == nil, let id = saved()?.peripheralID { peripheral = hub.peripheral(id) }
+        if let peripheral {
+            events?.transportConnecting()
+            hub.scooterLink?.connect(peripheral)
+        } else {
+            isSearching = true
+            events?.transportSearching()
+            hub.searchForActive()
+        }
+    }
+
+    func attach(_ session: Session) {}
+
+    func shutdown() {
+        wantOpen = false
+        isSearching = false
+        hub.stopSearchUnlessScanning()
+        hub.scooterLink?.close()
+        hub.detach(self)
+    }
+
+    // MARK: from the hub
+
+    func bluetoothReady() { if wantOpen { open() } }
+
+    func sighted(_ s: ScanSighting) {
+        guard isSearching, let mine = saved(), ScooterMatcher.mayOfferKey(of: mine, to: s.candidate, among: allSaved()),
+              let p = hub.peripheral(s.id) else { return }
+        isSearching = false
+        hub.stopSearchUnlessScanning()
+        peripheral = p
+        events?.transportConnecting()
+        hub.scooterLink?.connect(p)
+    }
+
+    func connected() {}
+
+    func ready() { events?.transportReady() }
+
+    func lost() {
+        guard wantOpen else { return }
+        events?.transportLost()
+    }
+}

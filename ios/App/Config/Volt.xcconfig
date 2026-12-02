@@ -1,0 +1,16 @@
+// Volt for iPhone: build settings shared by Debug and Release.
+//
+// Bundle ID: the personal development ID for now (the store ID gets chosen later). Override it, and set your signing
+// team, in Config/Local.xcconfig (not committed), e.g.
+//     VOLT_BUNDLE_ID = com.example.volt
+//     VOLT_DEV_TEAM = ABCDE12345
+// or on the command line (xcodebuild VOLT_DEV_TEAM=ABCDE12345 …), or as an environment variable of that name.
+// VOLT_DEV_TEAM is deliberately not defined here, so it is empty unless one of those sets it.
+VOLT_BUNDLE_ID = com.jjricks.volt.personaldev
+#include? "Local.xcconfig"
+
+PRODUCT_BUNDLE_IDENTIFIER = $(VOLT_BUNDLE_ID)
+DEVELOPMENT_TEAM = $(VOLT_DEV_TEAM)
+CODE_SIGN_STYLE = Automatic
+// The Simulator signs locally with no team, which the Keychain needs (unsigned builds get errSecMissingEntitlement).
+CODE_SIGN_IDENTITY[sdk=iphonesimulator*] = -

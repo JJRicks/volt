@@ -1,7 +1,8 @@
 # Volt for iPhone
 
-**Status: phase 0. This is not an app yet.** It's the scooter core in Swift, a Mac tool for hardware checks, and the
-tests that keep the Swift and the Android Java giving the same answers. Nothing here is in any store. The first
+**Status: phase 1 ("Connect") under way.** The scooter core in Swift, a first iPhone app shell (`App/`: saved
+scooters, Add a scooter, a read-only dashboard, Simulation), a Mac tool for hardware checks, and the tests that keep
+the Swift and the Android Java giving the same answers. Nothing here is in any store. The first
 public version waits for feature parity with the Android app.
 
 Works with NAVEE scooters. Volt is an independent community project, not affiliated with, endorsed by or sponsored by
@@ -26,6 +27,8 @@ changes.
 | `VoltKit/Sources/VoltKit` | Pure Swift, no Bluetooth. Frames, parsing and the stream decoder; the owner check and its AES; readings; model IDs and layers; the read policy; the session state machine; a simulated scooter. |
 | `VoltKit/Sources/VoltBLE` | The CoreBluetooth transport behind the session (iPhone and Mac). |
 | `Tools/volt-probe` | A read-only Mac command-line session for hardware checks (below). |
+| `VoltKit/Sources/VoltKit/App` | The app's logic, kept out of the UI: saved scooters and the key-offer rules, owner keys in the Keychain, typed keys, model names, the charging rule, the dashboard readings, the simulation scene, the DEBUG-only dev key import. |
+| `App` | The iPhone app (SwiftUI, XcodeGen), below. |
 | `Parity` | Golden cases written from Volt's Java, which the Swift tests replay. |
 
 ### Ported from Volt's Java
@@ -39,6 +42,8 @@ changes.
 | `ReadPolicy.swift` | `ReadPolicy` |
 | `Session.swift` | `BleController`'s owner check, read bundle and status poll, and its gated change path (send, acknowledgement, follow-up reads, confirmation by readback, timeout) |
 | `Controls/` | `ModelRegistry` (every rule and per-model fact), `DeviceDescriptor`, `FeatureVariant`, `KickStartTry`, `ScooterCommands`, `WireCommands`, `StatusFields`, `CapabilityResolver`, `MutationGate`, `ScooterPowerState`, `KeepOnCharging` (decisions, no timers), `NaveeModels` (as `ScooterModels`), `SimulatorModels`, `SettingsRows`, `SettingsChange` |
+| `App/ModelNames.swift` | `ModelRegistry.modelName` (with its KNOWN names) and `driveModeLabelProduct` |
+| `App/OwnerKeyText.swift` | `KeyRoute.ofIdentityInput`'s typed-key shape |
 | `Charging/` | Ported: charging. `ChargingEstimate` (every layer, `withUsableCapacity`, `withFinishAllowance`), the UT5 MAX references and pack model, `FastChargeTaper`, `ChargeSlowdown`, `FinishAllowance`, `UsableCapacity`, `ChargeReferenceGate`, `ChargeProgressTracker`, `ChargeCurrentAverage`, `ChargeEstimateHold`, `ChargerDetection`, `LearnedChargerMatch`, the learned curve's queries (`ChargeSessionStore.Curve`, `ChargeTaperMatcher`), `ChargeAlertPolicy`, `ChargeMeasureWindow`, `ChargeTimeReadings`' reading choice; `ChargeEstimator` runs them in `ScooterService`'s order. Not charge recording or its storage. |
 | `Rides/` (range and rides) | `PowerSign`, `LiveRangeEstimator`, `RangeReadout`, `LearnedRangeEstimate`, `RangeSource`, `RangeFollowPolicy`, `RangeFigure` (numbers), `RideText`, `RideStore`'s summary maths and keep rule (from journal rows; not the file), `RideAutoStopPolicy`, `RideChargeRule`, `RideAutoEnds`, `RideTotals`, `RideTotalsLadder`, `RideAverages`, `ChartScale`, `RideChartData` (the scooter's series) |
 
@@ -47,7 +52,7 @@ changes.
 Everything else: the PIN, proximity unlock and releasing the scooter (deliberately: no iPhone code can build those
 frames), guided tests and Experimental controls tries on a scooter, ride and charge recording (and building learned
 curves from saved charges), every estimate but charging, backups, the text catalog beyond the controls' English
-(`ControlsText`), and every screen.
+(`ControlsText`), and every screen beyond the app shell's (below).
 
 **Controls are gated per model from the start.** Phase 0 names one control, lock, and only for a standard-transport
 scooter (`ControlGate`). A model Volt hasn't identified gets readings and lock only, never another model's controls.
@@ -83,6 +88,38 @@ and refuses every such frame.
 - **The advertised model ID comes from the manufacturer data**, which iOS hands over already parsed. Android's fallback
   to raw scan-record bytes has no counterpart.
 
+## The app (`App/`)
+
+iOS 17 or later, iPhone only, portrait, SwiftUI. It uses VoltKit and VoltBLE from this package. The look follows the
+Android app (its palette, Saira, its cards, buttons and wording); navigation, Dynamic Type, safe areas and system
+prompts are iOS's own.
+
+```sh
+brew install xcodegen              # once
+cd App && xcodegen generate        # writes Volt.xcodeproj (not committed)
+xcodebuild -project Volt.xcodeproj -scheme Volt -destination 'platform=iOS Simulator,name=iPhone 16e' test
+```
+
+- **Bundle ID and signing:** `App/Config/Volt.xcconfig` sets the development bundle ID `com.jjricks.volt.personaldev`
+  (`VOLT_BUNDLE_ID`; the store ID is chosen later). The signing team comes from `VOLT_DEV_TEAM`, empty unless
+  `App/Config/Local.xcconfig` (not committed), the xcodebuild command line or the environment sets it.
+- **Screens:** My scooters (model, name, connection state); Add a scooter (a foreground scan, then the owner key,
+  typed and masked with a reveal toggle; the QR route's place is marked); the dashboard (connection and owner-check
+  state, battery, voltage, current, power, speed, the scooter's range estimate, lock state read-only, odometer,
+  charging, drive mode, and "More readings" by Telemetry's groups); Simulation ("Try it without a scooter").
+- **No write controls yet.** Lock and unlock arrive with the gated write path.
+- **Whose key goes where:** before connecting, a scooter is a saved one by its CoreBluetooth identifier or by the
+  address in its advertisement, and only when no other saved scooter fits as well; after the owner check its serial
+  must match. A key is never offered to anything else, except the one scooter picked in Add. Keys live only in the
+  Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`).
+- **Background:** each Bluetooth event runs the session's overdue work (`DispatchSessionScheduler.runDue`), so every
+  reply can bring the next request while iOS holds the app's timers; a dropped link is reopened with a pending
+  connect, which never times out. Proved only on hardware (phase 1's exit test).
+- **DEBUG builds only:** a one-time key import for a developer's real-iPhone test (`Documents/dev-import/key.txt`
+  and `mac.txt`, deleted after reading), a dashboard look switch (A, Volt; B, native iOS, for comparison), and
+  `-voltRender <screen>` launch arguments that open a screen with made-up data for simulator renders. None of it is in
+  a Release build.
+
 ## Parity kit
 
 `tests/ParityExport.java` runs Volt's Java over the repository's own fixtures and vectors (ProtocolTest's frames,
@@ -95,6 +132,7 @@ to `Parity/*.json`. Numbers are stored as the hex of their IEEE 754 bits, so the
 | `readings-v1.json` | The readings catalogue, the readings that change after every reply in 13 scenarios (477 replies, 360 of them seeded random), driving-mode names, number formatting |
 | `controls-v1.json` | From `tests/ParityExportControls.java`: the catalogue and its builders, `validPayload` over every short payload, 1124 descriptors (every official-app and named model ID by region, firmware and identity) with their facts and rules, decisions and admissions with boundary values and frame bytes, the write gate by origin, `ScooterPowerState`, `KeepOnCharging`, the line-up and the simulator's models |
 | `models-v1.json` | The advertised model ID, and the model layer for serial and model ID combinations |
+| `app-v1.json` | Model names and drive-mode name tables for serial and model ID combinations, typed owner keys, the simulator's serial region (`tests/ParityExportApp.java`) |
 | `rides-v1.json` | `tests/ParityExportRides.java`: PowerSign sequences; the live range over LiveRangeScenarios' rides and hand-made edges (compared within 1e-9 relative: it uses `exp`); the learned range over LearnedRangeEstimateTest's fixtures; 59 rides' summaries, evidence and shown text from their journal rows; 60 short rides through the keep rule; six rides' chart series (preview and full); the automatic ends; the riding totals across midnight, week, month and DST edges; the ladder and the averages |
 | `charging-v1.json` | From `tests/ParityExportCharging.java`: the charging layers' functions over grids (with `StockPackParity`'s cases), learned curves (synthetic evidence, and the committed owner charges through the production store) with their queries, 43 charges (33,483 readings) run frame by frame through the observers and the estimate (the committed owner charges, `StockVoltageReplayTrace`'s, synthetic ones), charge alert and measuring-window runs. Its numbers are Java's `Double.toString`, which round-trips exactly. |
 

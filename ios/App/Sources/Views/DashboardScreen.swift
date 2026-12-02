@@ -1,0 +1,166 @@
+// The connected scooter's dashboard: connection and owner-check state, live readings and "More readings". Read-only:
+// lock and unlock come with the gated write path in a later PR, so the lock state is shown, never offered.
+// Two looks behind a DEBUG-only switch until the owner picks one: (A) "Volt", close to the Android app, and (B) "iOS".
+
+import SwiftUI
+import VoltKit
+
+struct DashboardScreen: View {
+    let scooterID: UUID?
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var router: Router
+    #if DEBUG
+    @AppStorage(DashboardLook.storageKey) private var lookRaw = DashboardLook.volt.rawValue
+    private var look: DashboardLook { DashboardLook(rawValue: lookRaw) ?? .volt }
+    #else
+    private let look = DashboardLook.volt
+    #endif
+
+    private var connection: ScooterConnection? {
+        guard let c = model.connection else { return nil }
+        return scooterID == nil ? (c.isSimulated ? c : nil) : (c.scooterID == scooterID ? c : nil)
+    }
+
+    var body: some View {
+        Group {
+            if let connection {
+                DashboardContent(connection: connection, look: look)
+            } else {
+                notConnected
+            }
+        }
+        .toolbar {
+            #if DEBUG
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Picker(L.look, selection: $lookRaw) {
+                        ForEach(DashboardLook.allCases) { Text($0.title).tag($0.rawValue) }
+                    }
+                } label: {
+                    Label(L.look, systemImage: "paintpalette")
+                }
+            }
+            #endif
+            ToolbarItem(placement: .topBarTrailing) {
+                if let connection, connection.phase != .closed {
+                    Button(L.disconnect) { model.disconnect() }
+                }
+            }
+        }
+    }
+
+    private var notConnected: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "scooter").font(.largeTitle).foregroundStyle(.secondary).accessibilityHidden(true)
+            Text(L.notConnected).font(.title3)
+            Button(L.connect) {
+                if let scooterID { model.connect(scooterID) } else { model.startSimulation() }
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// What both looks show, from one connection.
+struct DashboardState {
+    let title: String
+    let status: String
+    let live: Bool
+    let busy: Bool
+    let stoppedReason: String?
+    let ownerCheck: String
+    let isSimulated: Bool
+    let lastSeen: Date?
+    let r: DashboardReadings
+
+    init(_ c: ScooterConnection) {
+        title = c.title
+        live = c.phase == .ready
+        switch c.phase {
+        case .ready: status = c.isSimulated ? L.simulated : L.connected
+        default: status = ScooterRow.status(c.phase)
+        }
+        switch c.phase {
+        case .searching, .connecting, .reconnecting, .checkingOwner, .opening, .waitingForBluetooth(.unknown): busy = true
+        default: busy = false
+        }
+        if case .stopped(let why) = c.phase { stoppedReason = why } else { stoppedReason = nil }
+        lastSeen = c.lastSeen
+        ownerCheck = L.ownerCheck(c.ownerCheckVariant)
+        isSimulated = c.isSimulated
+        r = c.readings
+    }
+
+    var lockText: String {
+        switch r.lock {
+        case .locked: return L.locked
+        case .unlocked: return L.unlocked
+        case .unknown: return L.lockUnknown
+        }
+    }
+    var lockSymbol: String { r.lock == .unlocked ? "lock.open.fill" : r.lock == .locked ? "lock.fill" : "lock.slash" }
+    /// Android's rule: "Charging" only for a live charging_state of 1; no live state, no claim (a dash).
+    var chargingText: String { r.charging == true ? L.charging : r.charging == false ? L.notCharging : L.noReading }
+    var rangeLine: String? { r.range.number.map(L.percentLeft) }
+    /// Android's connection line when the link isn't live: "Disconnected · last seen 2:49 AM" (or Reconnecting…).
+    var statusLine: String {
+        guard !live, let lastSeen else { return status }
+        return L.lastSeen(status == L.notConnected ? L.disconnectedWord : status, DashboardState.lastSeenText(lastSeen))
+    }
+
+    /// The time alone when it was today, else the date as well, so yesterday's readings never look like today's.
+    static func lastSeenText(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        calendar.isDate(date, inSameDayAs: now)
+            ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+    }
+
+    /// When this scooter's current carries no direction (PowerSign), the Current and Power tiles say so.
+    var directionNote: String? { r.currentSigned ? nil : L.directionUnknown }
+    var batteryText: String { r.batteryPercent.map(String.init) ?? L.noReading }
+}
+
+struct DashboardContent: View {
+    @ObservedObject var connection: ScooterConnection
+    let look: DashboardLook
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var router: Router
+
+    var body: some View {
+        let state = DashboardState(connection)
+        Group {
+        switch look {
+        case .volt: VoltDashboard(state: state, retry: retry, exitSimulation: { model.disconnect(); router.path = [] })
+        case .ios: IOSDashboard(state: state, retry: retry)
+        }
+        }
+        // iOS's haptics: a tap when the scooter opens, a warning when the connection stops for the owner.
+        .sensoryFeedback(.success, trigger: state.live) { _, live in live }
+        .sensoryFeedback(.warning, trigger: state.stoppedReason) { _, why in why != nil }
+    }
+
+    private func retry() {
+        if let id = connection.scooterID { model.connect(id) } else { connection.start() }
+    }
+}
+
+/// A reading's number and unit, or a dash.
+struct ValueText {
+    let number: String
+    let unit: String
+    /// Live by the reading's own rule; a last-known value is drawn muted, as Android greys it.
+    let live: Bool
+    /// False for the dash: no value has arrived, so there's nothing "last known" to read.
+    let hasValue: Bool
+    init(_ v: ReadingValue) {
+        number = v.number ?? L.noReading
+        unit = v.number == nil ? "" : v.unit
+        live = v.live
+        hasValue = v.number != nil
+    }
+    var joined: String { unit.isEmpty ? number : number + " " + unit }
+    init(text: String, live: Bool) { number = text; unit = ""; self.live = live; hasValue = text != L.noReading }
+    /// VoiceOver's value for a muted reading: it's read as last known, never as current. The dash adds nothing.
+    var accessibilityValue: String? { live || !hasValue ? nil : L.lastKnown }
+}

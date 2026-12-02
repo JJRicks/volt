@@ -27,7 +27,12 @@ public final class SimulatedScooter: ScooterLink {
     private var challengePassed = false
 
     /// - Parameter owner: the owner key this scooter is bound to, as 12 hex characters.
-    public init(owner ownerHex: String, style: ChallengeStyle = .aes, serial: String = "N25380000US000001",
+    /// A made-up UT5 MAX serial (no real scooter's) whose region, characters 8-9, is "US": the official app's USA
+    /// bucket (DeviceDescriptor.sku), so Simulation shows Top speed and the other US-bucket controls. Checked against the
+    /// Java in ios/Parity/app-v1.json ("simulator").
+    public static let defaultSerial = "N2538000US0000001"
+
+    public init(owner ownerHex: String, style: ChallengeStyle = .aes, serial: String = SimulatedScooter.defaultSerial,
                 scheduler: SessionScheduler) {
         ownerBytes = Hex.bytes(ownerHex) ?? []
         self.style = style

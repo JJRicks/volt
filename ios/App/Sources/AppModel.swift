@@ -1,0 +1,225 @@
+// The app's state: saved scooters (UserDefaults, no keys), owner keys (Keychain), the Bluetooth hub and the one active
+// connection, real or simulated.
+
+import Combine
+import Foundation
+import os
+import VoltKit
+
+final class AppModel: ObservableObject {
+    @Published private(set) var saved: [SavedScooter] = []
+    @Published private(set) var connection: ScooterConnection?
+
+    let store: SavedScooterStore
+    let keys: OwnerKeyStore
+    let bluetooth: BluetoothHub
+    private let makeScheduler: () -> SessionScheduler
+    /// Tests: a stand-in for the Bluetooth transport of a saved scooter's connection.
+    var makeTransport: ((_ scooter: UUID, _ scheduler: SessionScheduler) -> ConnectionTransport)?
+    private var connectionWatch: AnyCancellable?
+    private var refreshTimer: Timer?
+    private let log = Logger(subsystem: "com.jjricks.volt", category: "app")
+
+    init(storage: ScooterListStorage, secrets: SecretBackend, bluetooth: BluetoothHub = BluetoothHub(),
+         makeScheduler: @escaping () -> SessionScheduler = { DispatchSessionScheduler() }) {
+        store = SavedScooterStore(storage: storage)
+        keys = OwnerKeyStore(backend: secrets)
+        self.bluetooth = bluetooth
+        self.makeScheduler = makeScheduler
+        saved = store.scooters
+        store.onChange = { [weak self] in self?.saved = self?.store.scooters ?? [] }
+    }
+
+    #if DEBUG
+    /// DEBUG builds: the one-time key import for a real-iPhone test (VoltKit's DevKeyImport). Release has none.
+    func runDevKeyImport(documents: URL) {
+        DevKeyImport.run(documents: documents, scooters: store, keys: keys) { [log] line in log.notice("\(line, privacy: .public)") }
+    }
+    #endif
+
+    // MARK: scooters
+
+    func displayName(_ s: SavedScooter) -> String {
+        if !s.name.isEmpty { return s.name }
+        let model = s.modelName
+        return model.isEmpty ? L.genericScooter : model
+    }
+
+    enum AddError: Error, Equatable {
+        /// The scooter has a new key waiting for its owner check (the scooter may already hold it), and this Add would
+        /// replace or drop it: the owner must see it and confirm they've saved it first (pendingKeyAtRisk).
+        case pendingKeyNotSaved
+    }
+
+    /// The new key already waiting for this scooter's owner check that adding `keyText` would replace or drop, so Add
+    /// shows it (masked, with reveal and Copy) and waits for the owner to confirm they've saved it. Nil: nothing at risk
+    /// (no pending key, or the same key typed again, which just keeps it).
+    func pendingKeyAtRisk(_ sighting: ScanSighting, keyText: String) -> String? {
+        guard let existing = ScooterMatcher.match(sighting.candidate, among: store.scooters)?.scooter,
+              let pending = keys.pendingKeyText(for: existing.id) else { return nil }
+        return pending == OwnerKeyText.normalize(keyText) ? nil : pending
+    }
+
+    /// Add a scooter: saves the picked scooter (identifier, address, model ID) and its key, then connects to it.
+    /// For a scooter that's already saved with a key, the new key waits (OwnerKeyStore.savePending) until it passes the
+    /// owner check, so a mistyped key never replaces the one that works. A key already waiting is replaced or dropped
+    /// only once the owner confirms they've saved it (pendingKeyAtRisk); otherwise this throws pendingKeyNotSaved.
+    @discardableResult
+    func add(_ sighting: ScanSighting, keyText: String, name: String, pendingKeySaved: Bool = false) throws -> SavedScooter {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let existing = ScooterMatcher.match(sighting.candidate, among: store.scooters)?.scooter {
+            if pendingKeyAtRisk(sighting, keyText: keyText) != nil,
+               !ForgetGate.mayForget(hasKey: true, ownerConfirmedSaved: pendingKeySaved) {
+                throw AddError.pendingKeyNotSaved
+            }
+            let typed = OwnerKeyText.normalize(keyText)
+            if typed != nil, keys.pendingKeyText(for: existing.id) == typed {
+                // The same new key again: it keeps waiting for the owner check.
+            } else if keys.hasKey(for: existing.id) {
+                if keys.keyText(for: existing.id) == typed { keys.discardPending(for: existing.id) }
+                else { try keys.savePending(keyText, for: existing.id) }
+            } else {
+                try keys.save(keyText, for: existing.id)
+            }
+            store.record(existing.id, peripheralID: sighting.id, address: sighting.address, advertisedPid: sighting.advertisedPid)
+            if !trimmedName.isEmpty, var s = store.scooter(existing.id) { s.name = trimmedName; store.put(s) }
+            return store.scooter(existing.id) ?? existing
+        }
+        let scooter = SavedScooter(name: trimmedName, peripheralID: sighting.id, hardwareAddress: sighting.address?.text,
+                                   advertisedPid: sighting.advertisedPid ?? "")
+        try keys.save(keyText, for: scooter.id)
+        store.put(scooter)
+        return scooter
+    }
+
+    /// Every key Forget would delete (the saved one, and a pending new one if any), shown so the owner can save them
+    /// first (masked until revealed). Empty: no key stored.
+    func keysToSaveBeforeForgetting(_ id: UUID) -> [(key: String, pending: Bool)] {
+        let saved = keys.keyText(for: id)
+        return keys.keysForForget(id).map { ($0, $0 != saved) }
+    }
+
+    /// Forgets a scooter and its key. Refused (false) while it has a key the owner hasn't confirmed saving: no path drops
+    /// an owner key without a saved copy (ForgetGate).
+    @discardableResult
+    func forget(_ id: UUID, ownerConfirmedSaved: Bool) -> Bool {
+        let hasAnyKey = keys.hasKey(for: id) || keys.hasPending(for: id)
+        guard ForgetGate.mayForget(hasKey: hasAnyKey, ownerConfirmedSaved: ownerConfirmedSaved) else { return false }
+        if connection?.scooterID == id { disconnect() }
+        try? keys.remove(for: id)
+        store.remove(id)
+        return true
+    }
+
+    // MARK: connections
+
+    /// The connection for this saved scooter, starting one if needed.
+    @discardableResult
+    func connect(_ id: UUID, addPick: UUID? = nil, fresh: Bool = false) -> ScooterConnection? {
+        if let connection, connection.scooterID == id, !fresh {
+            if connection.phase == .closed || isStopped(connection.phase) { connection.start() }
+            return connection
+        }
+        guard let scooter = store.scooter(id) else { return nil }
+        disconnect()
+        let store = self.store, keys = self.keys
+        let scheduler = makeScheduler()
+        let transport = makeTransport?(id, scheduler)
+            ?? BluetoothTransport(hub: bluetooth, saved: { store.scooter(id) }, allSaved: { store.scooters })
+        let c = ScooterConnection(scooterID: id, title: displayName(scooter), transport: transport, scheduler: scheduler,
+                                  saved: { store.scooter(id) }, allSaved: { store.scooters },
+                                  keyFor: { keys.keyForOwnerCheck(id) }, addPick: addPick)
+        c.onOpened = { serial, candidate, pid in
+            // The owner check passed: a new key from Add becomes the saved one.
+            keys.promotePending(for: id)
+            store.record(id, peripheralID: candidate?.peripheralID, address: candidate?.hardwareAddress, advertisedPid: pid, serial: serial)
+        }
+        c.onStopped = { failure in
+            // A new key is dropped only when the scooter refused it; any other stop (another scooter, unsupported
+            // firmware...) keeps it for the next attempt and shows the real failure. The saved key was never touched.
+            guard case .ownerRejected = failure, keys.hasPending(for: id) else { return nil }
+            keys.discardPending(for: id)
+            return keys.hasKey(for: id) ? L.keptPreviousKey : nil
+        }
+        use(c)
+        c.start()
+        return c
+    }
+
+    @discardableResult
+    func startSimulation() -> ScooterConnection {
+        if let connection, connection.isSimulated, connection.phase != .closed { return connection }
+        disconnect()
+        let scheduler = makeScheduler()
+        let c = ScooterConnection(scooterID: nil, title: L.simulatedScooter, transport: SimulatedTransport(scheduler: scheduler),
+                                  scheduler: scheduler, saved: { nil },
+                                  keyFor: { OwnerIdentity(hex: SimulationScene.ownerKey) })
+        use(c)
+        c.start()
+        return c
+    }
+
+    func disconnect() {
+        connection?.close()
+        connection = nil
+        connectionWatch = nil
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+    }
+
+    private func use(_ c: ScooterConnection) {
+        connection = c
+        // The scooter list shows the connection's state.
+        connectionWatch = c.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        // The charging rule ages its readings: re-read them every few seconds even if nothing arrives.
+        refreshTimer?.invalidate()
+        refreshTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak c] _ in c?.refresh() }
+    }
+
+    private func isStopped(_ p: ScooterConnection.Phase) -> Bool { if case .stopped = p { return true } else { return false } }
+
+    // MARK: the scooter list
+
+    func rows() -> [ScooterRow] {
+        ScooterRow.rows(saved: saved, name: displayName, active: connection.flatMap { c in c.scooterID.map { ($0, c.phase) } })
+    }
+}
+
+/// One line of the scooter list.
+struct ScooterRow: Identifiable, Equatable {
+    let id: UUID
+    let title: String
+    let model: String
+    let status: String
+    let live: Bool
+
+    static func rows(saved: [SavedScooter], name: (SavedScooter) -> String,
+                     active: (id: UUID, phase: ScooterConnection.Phase)?) -> [ScooterRow] {
+        saved.map { s in
+            let phase = active?.id == s.id ? active!.phase : nil
+            let model = s.modelName
+            return ScooterRow(id: s.id, title: name(s), model: model.isEmpty ? L.unknownModel : model,
+                              status: phase.map(ScooterRow.status) ?? L.notConnected, live: phase == .ready)
+        }
+    }
+
+    static func status(_ phase: ScooterConnection.Phase) -> String {
+        switch phase {
+        case .idle, .closed: return L.notConnected
+        case .waitingForBluetooth(let why):
+            switch why {
+            case .off: return L.bluetoothOff
+            case .unauthorized: return L.bluetoothDenied
+            case .unsupported: return L.bluetoothUnsupported
+            case .unknown, .ready: return L.waitingForBluetooth
+            }
+        case .searching: return L.searching
+        case .connecting: return L.connecting
+        case .reconnecting: return L.reconnecting
+        case .checkingOwner: return L.checkingOwner
+        case .opening: return L.opening
+        case .ready: return L.connected
+        case .stopped(let why): return why
+        }
+    }
+}

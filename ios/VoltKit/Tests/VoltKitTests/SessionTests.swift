@@ -32,7 +32,7 @@ final class SessionTests: XCTestCase {
         let (session, scooter, recorder, _) = run()
         XCTAssertEqual(session.state, .ready)
         XCTAssertEqual(session.ownerCheckVariant, "aes_extended")
-        XCTAssertEqual(session.serial, "N25380000US000001")
+        XCTAssertEqual(session.serial, "N2538000US0000001")
         XCTAssertEqual(Array(recorder.states.prefix(3)), [.checkingOwner, .opening, .ready])
         // Owner check, challenge reply, the second owner check, then reads only.
         XCTAssertEqual(scooter.written.prefix(3).map(\.kind), [.ownerCheck, .challengeReply, .ownerCheck])
@@ -44,7 +44,7 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(session.telemetry.metric("voltage_v")?.value, "52.345 V")
         XCTAssertEqual(session.telemetry.metric("current_a")?.value, "-1.234 A")
         XCTAssertEqual(session.telemetry.metric("lock_status")?.value, "Locked (1)")
-        XCTAssertEqual(session.telemetry.metric("scooter_serial")?.value, "N25380000US000001")
+        XCTAssertEqual(session.telemetry.metric("scooter_serial")?.value, "N2538000US0000001")
         XCTAssertGreaterThan(recorder.readings, 3)
     }
 
@@ -124,11 +124,11 @@ final class SessionTests: XCTestCase {
 
     func testSerialIsTrimmedAsJavaTrimsIt() {
         // As BleController: only data bytes 1-17 count, NULs dropped, then String.trim(); later bytes are ignored.
-        let (session, _, _, _) = run { $0.replies[.serial] = [0] + Array("N25380000US000001".utf8) + [0, 0x0a, 0x41] }
+        let (session, _, _, _) = run { $0.replies[.serial] = [0] + Array("N2538000US0000001".utf8) + [0, 0x0a, 0x41] }
         let (padded, _, _, _) = run { $0.replies[.serial] = [0, 0x20] + Array("N25380000US00000".utf8) + [0x01] }
         XCTAssertEqual(padded.state, .failed(.unrecognisedScooter)) // 16 characters left after the trim
         XCTAssertEqual(session.state, .ready)
-        XCTAssertEqual(session.serial, "N25380000US000001")
+        XCTAssertEqual(session.serial, "N2538000US0000001")
     }
 
     func testSilentScooterLosesTheSignal() {
@@ -196,7 +196,7 @@ final class IdentityAndGateTests: XCTestCase {
     func testUnknownModelGetsReadingsAndLockOnly() {
         // No identity, an unlisted ID, an OEM-listed ID and the UT5 MAX: lock is the only control phase 0 can name.
         for identity in [DeviceIdentity(serial: nil, advertisedPid: nil), DeviceIdentity(serial: nil, advertisedPid: "9999"),
-                         DeviceIdentity(serial: nil, advertisedPid: "2547"), DeviceIdentity(serial: "N25380000US000001", advertisedPid: nil)] {
+                         DeviceIdentity(serial: nil, advertisedPid: "2547"), DeviceIdentity(serial: "N2538000US0000001", advertisedPid: nil)] {
             XCTAssertEqual(ControlGate.controls(for: identity), [.lock])
         }
         XCTAssertEqual(ControlGate.controls(for: DeviceIdentity(serial: nil, advertisedPid: "27681", transport: .exo)), [])
