@@ -1,211 +1,203 @@
-// Every word the app shows, in one place, so the 10 languages can come later from Volt's one text catalog. English
-// only for now; where Android shows the same thing, its English wording is kept (res/values/strings*.xml).
-// Telemetry's catalogue labels and values (the "More readings" list) are English data from VoltKit, as on Android.
+// Every word the app shows, in one place: VoltKit's TextCatalog (ios/README.md, "Text"), keyed by Android's string names
+// where Android shows the same text (res/values/strings*.xml), else by an iPhone-only key from ios/Text/strings_ios.xml.
+// The names here stay as they were, so the views don't change. English only for now; the other languages are in the
+// catalog, switched off. Reading names come from ScooterReadingLabels (Android's); Telemetry's values stay English data.
 
 import Foundation
 import VoltKit
 
 enum L {
     // MARK: Scooters
-    static let appName = "Volt"
-    static let scooters = "My scooters"
-    static let yourScooters = "Your scooters"
-    static let noScooters = "No scooters yet."
-    static let noScootersHint = "Add your scooter with its owner key, or try Volt without one."
-    static let addScooter = "Add a scooter"
-    static let trySimulation = "Try it without a scooter"
-    static let trySimulationHint = "A simulated UT5 MAX on its charger. Nothing connects."
-    static let forget = "Forget"
-    static func forgetTitle(_ name: String) -> String { "Forget \(name)?" }
-    static let forgetThis = "Forget this scooter"
-    static let forgetMessage = "Removes its connection setup and owner key from this iPhone."
-    static let forgetSaveKeyTitle = "Save the owner key first"
-    static let forgetSaveKeyBody = "This iPhone holds the only copy Volt has of this scooter's owner key, and the scooter stays tied to it. Write it down or copy it somewhere safe before you forget the scooter."
-    static let copyKey = "Copy key"
-    static let copied = "Copied"
-    static let savedKeyConfirm = "I've saved this key somewhere safe"
-    static let savedKeysConfirm = "I've saved these keys somewhere safe"
-    static let savedKeyLabel = "Saved key"
-    static let pendingKeyLabel = "New key, not confirmed yet"
-    static let cancel = "Cancel"
-    static let replacePendingTitle = "Replace the waiting key?"
-    static let replacePendingMessage = "A new key for this scooter is still waiting for its owner check. Adding another key replaces it."
-    static let replacePendingSaveBody = "The scooter may already be tied to the waiting key. Write it down or copy it somewhere safe before you replace it."
-    static let genericScooter = "NAVEE scooter"
-    static let unknownModel = "Model not identified"
-    static let simulatedScooter = "Simulated UT5 MAX"
+    static var appName: String { TextCatalog.string("app_name") }
+    static var scooters: String { TextCatalog.string("more_section_scooters") }
+    static var yourScooters: String { TextCatalog.string("ios_scooters_yours") }
+    static var noScooters: String { TextCatalog.string("ios_scooters_none") }
+    static var noScootersHint: String { TextCatalog.string("ios_scooters_none_hint") }
+    static var addScooter: String { TextCatalog.string("more_scooters_add") }
+    static var trySimulation: String { TextCatalog.string("ios_simulation_try") }
+    static var trySimulationHint: String { TextCatalog.string("ios_simulation_try_hint") }
+    static var forget: String { TextCatalog.string("more_scooters_forget_action") }
+    static func forgetTitle(_ name: String) -> String { TextCatalog.string("more_scooters_forget_title", name) }
+    static var forgetThis: String { TextCatalog.string("more_scooters_forget") }
+    static var forgetMessage: String { TextCatalog.string("ios_scooters_forget_message") }
+    static var forgetSaveKeyTitle: String { TextCatalog.string("ios_scooters_forget_save_key_title") }
+    static var forgetSaveKeyBody: String { TextCatalog.string("ios_scooters_forget_save_key_body") }
+    static var copyKey: String { TextCatalog.string("ios_key_copy") }
+    static var copied: String { TextCatalog.string("ios_key_copied") }
+    static var savedKeyConfirm: String { TextCatalog.string("ios_key_saved_confirm") }
+    static var savedKeysConfirm: String { TextCatalog.string("ios_keys_saved_confirm") }
+    static var savedKeyLabel: String { TextCatalog.string("ios_key_saved_label") }
+    static var pendingKeyLabel: String { TextCatalog.string("ios_key_pending_label") }
+    static var cancel: String { TextCatalog.string("common_cancel") }
+    static var replacePendingTitle: String { TextCatalog.string("ios_key_replace_pending_title") }
+    static var replacePendingMessage: String { TextCatalog.string("ios_key_replace_pending_message") }
+    static var replacePendingSaveBody: String { TextCatalog.string("ios_key_replace_pending_save_body") }
+    static var genericScooter: String { TextCatalog.string("main_name_navee") }
+    static var unknownModel: String { TextCatalog.string("more_scooters_model_unknown") }
+    static var simulatedScooter: String { TextCatalog.string("ios_simulation_scooter_name") }
 
     // MARK: Connection states
-    static let notConnected = "Offline"
-    static let currentScooter = "Current"
-    static let simulationBanner = "Simulation · Exit"
-    static let simulationBannerAccessibility = "Simulation, sample data. Tap to exit simulation."
-    static let emptyScooters = "Your saved scooters will appear here."
-    static let waitingForBluetooth = "Waiting for Bluetooth"
-    static let bluetoothOff = "Bluetooth is off"
-    static let bluetoothDenied = "Bluetooth access is off for Volt in Settings"
-    static let bluetoothUnsupported = "Bluetooth isn't available on this device"
-    static let searching = "Looking for the scooter"
-    static let connecting = "Connecting"
-    static let reconnecting = "Reconnecting"
-    static let checkingOwner = "Checking the owner key"
-    static let opening = "Reading the scooter"
-    static let connected = "Connected"
-    static let simulated = "Simulated"
-    static let disconnected = "Disconnected"
-    static let connect = "Connect"
-    static let disconnect = "Disconnect"
-    static let tryAgain = "Try again"
+    static var notConnected: String { TextCatalog.string("more_scooters_offline") }
+    static var currentScooter: String { TextCatalog.string("more_scooters_current") }
+    static var simulationBanner: String { TextCatalog.string("main_simulation_banner") }
+    static var simulationBannerAccessibility: String { TextCatalog.string("main_simulation_description") }
+    static var emptyScooters: String { TextCatalog.string("more_scooters_empty") }
+    static var waitingForBluetooth: String { TextCatalog.string("ios_ble_waiting") }
+    static var bluetoothOff: String { TextCatalog.string("ios_ble_off") }
+    static var bluetoothDenied: String { TextCatalog.string("ios_ble_denied") }
+    static var bluetoothUnsupported: String { TextCatalog.string("ios_ble_unsupported") }
+    static var searching: String { TextCatalog.string("ios_connection_searching") }
+    static var connecting: String { TextCatalog.string("main_lock_connecting") }
+    static var reconnecting: String { TextCatalog.string("ios_connection_reconnecting") }
+    static var checkingOwner: String { TextCatalog.string("ios_connection_checking_owner") }
+    static var opening: String { TextCatalog.string("ios_connection_opening") }
+    static var connected: String { TextCatalog.string("dashboard_status_connected") }
+    static var simulated: String { TextCatalog.string("main_connection_simulated") }
+    static var disconnected: String { TextCatalog.string("dashboard_status_disconnected") }
+    static var connect: String { TextCatalog.string("main_action_connect") }
+    static var disconnect: String { TextCatalog.string("main_action_disconnect") }
+    static var tryAgain: String { TextCatalog.string("common_try_again") }
 
     static func failure(_ f: SessionFailure) -> String {
         switch f {
-        case .ownerRejected: return "The scooter refused this owner key"
-        case .ownerCheckFailed: return "The owner check didn't finish"
-        case .unrecognisedScooter: return "This scooter's serial isn't one Volt recognises"
-        case .notExpectedScooter: return "This isn't the saved scooter (its serial is different)"
-        case .unsupportedFirmware: return "This scooter's firmware encrypts its replies, which Volt doesn't support yet"
-        case .writeFailed: return "Sending to the scooter failed"
-        case .writeTimedOut: return "The scooter stopped answering"
-        case .signalLost: return "Signal lost"
-        case .linkLost: return "Connection lost"
-        case .changeNotConfirmed: return "The scooter didn't confirm a change in time"
+        case .ownerRejected: return TextCatalog.string("ios_failure_owner_rejected")
+        case .ownerCheckFailed: return TextCatalog.string("ios_failure_owner_check")
+        case .unrecognisedScooter: return TextCatalog.string("ios_failure_unrecognised")
+        case .notExpectedScooter: return TextCatalog.string("ios_failure_not_expected")
+        case .unsupportedFirmware: return TextCatalog.string("ios_failure_firmware")
+        case .writeFailed: return TextCatalog.string("ios_failure_write")
+        case .writeTimedOut: return TextCatalog.string("ios_failure_write_timeout")
+        case .signalLost: return TextCatalog.string("ble_failed_signal_lost")
+        case .linkLost: return TextCatalog.string("ble_failed_connection_lost")
+        case .changeNotConfirmed: return TextCatalog.string("ios_failure_change_not_confirmed")
         }
     }
-    static let noKey = "No owner key is saved for this scooter"
-    static let keptPreviousKey = "The scooter refused the new owner key. Volt kept the key that worked before."
-    static let notThisScooter = "This isn't the saved scooter, so Volt didn't offer its key"
+    static var noKey: String { TextCatalog.string("ios_key_none") }
+    static var keptPreviousKey: String { TextCatalog.string("ios_key_kept_previous") }
+    static var notThisScooter: String { TextCatalog.string("ios_key_not_this_scooter") }
 
     static func ownerCheck(_ variant: String) -> String {
         switch variant {
-        case "aes", "aes_extended": return "Owner check passed (challenge)"
-        case "xor": return "Owner check passed (simple challenge)"
-        case "challenge_free": return "Owner check passed (no challenge)"
-        default: return "Owner check not done yet"
+        case "aes", "aes_extended": return TextCatalog.string("ios_owner_check_challenge")
+        case "xor": return TextCatalog.string("ios_owner_check_simple")
+        case "challenge_free": return TextCatalog.string("ios_owner_check_free")
+        default: return TextCatalog.string("ios_owner_check_pending")
         }
     }
 
     // MARK: Add a scooter
-    static let findTitle = "Find your scooter"
-    static let found = "Found your scooter"
-    static let nearby = "Scooters nearby"
-    static let scanning = "Looking for your scooter"
-    static let nothingNearby = "No scooters found yet. Switch the scooter on and keep this iPhone close to it."
-    static let nameChanges = "A scooter's advertised name can change. Volt recognises yours by its Bluetooth address and serial number."
-    static let alreadySaved = "Already saved"
-    static let qrTitle = "Scan a QR code"
-    static let qrComingLater = "Coming later: scan the key from Volt's pairing page."
-    static let ownerKey = "Owner key"
-    static let enterOwnerKey = "Enter owner key"
-    static let notAPassword = "Not a password."
-    static let hexOnly = "Only 0–9 and A–F."
-    static let nameYourScooter = "Name your scooter"
-    static let scooterName = "Scooter name"
-    static let saveAndContinue = "Save and continue"
-    static func keyBoxAccessibility(_ n: Int) -> String { "Owner key, \(n) of 12 characters entered" }
-    static let ownerKeyPlaceholder = "12 characters"
-    static let ownerKeyHint = "12 characters, 0–9 and A–F. Spaces, colons and dashes are fine."
-    static func ownerKeyCount(_ n: Int) -> String { "\(n) of 12" }
-    static let ownerKeyInvalid = "That isn't an owner key: it needs exactly 12 characters, 0–9 and A–F."
-    static let ownerKeyStored = "Volt keeps the key in this iPhone's Keychain and sends it only to your scooter."
-    static let showKey = "Show key"
-    static let hideKey = "Hide key"
-    static let nameOptional = "Name (optional)"
-    static let save = "Save"
-    static let saveFailed = "Volt couldn't save the key to the Keychain."
-    static let pickedScooter = "Scooter"
-    static func signal(_ rssi: Int) -> String { "\(rssi) dBm" }
-    static func signalAccessibility(_ rssi: Int) -> String { "Signal \(rssi) dBm" }
+    static var findTitle: String { TextCatalog.string("onboarding_connect_title") }
+    static var found: String { TextCatalog.string("onboarding_connect_found") }
+    static var nearby: String { TextCatalog.string("ios_scan_nearby") }
+    static var scanning: String { TextCatalog.string("onboarding_connect_looking") }
+    static var nothingNearby: String { TextCatalog.string("ios_scan_nothing") }
+    static var nameChanges: String { TextCatalog.string("ios_scan_name_changes") }
+    static var alreadySaved: String { TextCatalog.string("ios_scan_already_saved") }
+    static var qrTitle: String { TextCatalog.string("ios_qr_title") }
+    static var qrComingLater: String { TextCatalog.string("ios_qr_later") }
+    static var ownerKey: String { TextCatalog.string("onboarding_step_new_key") }
+    static var enterOwnerKey: String { TextCatalog.string("onboarding_identity_title") }
+    static var notAPassword: String { TextCatalog.string("onboarding_identity_not_password") }
+    static var hexOnly: String { TextCatalog.string("onboarding_identity_hex_only") }
+    static var nameYourScooter: String { TextCatalog.string("onboarding_name_label") }
+    static var scooterName: String { TextCatalog.string("main_rename_title") }
+    static var saveAndContinue: String { TextCatalog.string("onboarding_save_continue") }
+    static func keyBoxAccessibility(_ n: Int) -> String { TextCatalog.string("ios_key_box_accessibility", n) }
+    static var ownerKeyPlaceholder: String { TextCatalog.string("ios_key_placeholder") }
+    static var ownerKeyHint: String { TextCatalog.string("ios_key_hint") }
+    static func ownerKeyCount(_ n: Int) -> String { TextCatalog.string("ios_key_count", n) }
+    static var ownerKeyInvalid: String { TextCatalog.string("ios_key_invalid") }
+    static var ownerKeyStored: String { TextCatalog.string("ios_key_stored") }
+    static var showKey: String { TextCatalog.string("ios_key_show") }
+    static var hideKey: String { TextCatalog.string("ios_key_hide") }
+    static var nameOptional: String { TextCatalog.string("ios_name_optional") }
+    static var save: String { TextCatalog.string("dashboard_save") }
+    static var saveFailed: String { TextCatalog.string("ios_key_save_failed") }
+    static var pickedScooter: String { TextCatalog.string("main_nav_scooter") }
+    static func signal(_ rssi: Int) -> String { TextCatalog.string("ios_signal_dbm", rssi) }
+    static func signalAccessibility(_ rssi: Int) -> String { TextCatalog.string("ios_signal_dbm_accessibility", rssi) }
 
     // MARK: Units (VoltKit's UnitWords: Android's More › Units wording)
-    static let unitsTitle = UnitWords.title
-    static let unitsDistance = UnitWords.distance
-    static let unitsTemperature = UnitWords.temperature
+    static var unitsTitle: String { UnitWords.title }
+    static var unitsDistance: String { UnitWords.distance }
+    static var unitsTemperature: String { UnitWords.temperature }
 
     // MARK: Dashboard
-    static let battery = "Battery"
-    static let voltage = "Battery voltage"
-    static let voltageShort = "Voltage"
-    static let current = "Battery current"
-    static let currentShort = "Current"
-    static let power = "Battery power"
-    static let powerShort = "Power"
-    static let speed = "Speed"
-    static let range = "Est. range"
-    static let odometer = "Odometer"
-    static let driveMode = "Drive mode"
-    static let temperature = "Battery temp."
-    static let lock = "Electronic lock"
-    static let locked = "Locked"
-    static let unlocked = "Unlocked"
-    static let lockUnknown = "Lock state unknown"
-    static let charging = "Charging"
-    static let notCharging = "Not charging"
-    static let chargingUnknown = "Charging state unknown"
+    static var battery: String { TextCatalog.string("dashboard_battery") }
+    static var voltage: String { TextCatalog.string("readings_voltage_v_short") }
+    static var voltageShort: String { TextCatalog.string("readings_voltage_v_compact") }
+    static var current: String { TextCatalog.string("readings_current_a_short") }
+    static var currentShort: String { TextCatalog.string("readings_current_a_compact") }
+    static var power: String { TextCatalog.string("readings_power_w_short") }
+    static var powerShort: String { TextCatalog.string("readings_power_w_compact") }
+    static var speed: String { TextCatalog.string("readings_speed_kmh_short") }
+    static var range: String { TextCatalog.string("readings_remaining_range_km_short") }
+    static var odometer: String { TextCatalog.string("readings_odometer_km_short") }
+    static var driveMode: String { TextCatalog.string("readings_driving_mode_short") }
+    static var temperature: String { TextCatalog.string("readings_temperature_c_short") }
+    static var lock: String { TextCatalog.string("readings_lock_status") }
+    static var locked: String { TextCatalog.string("main_lock_locked") }
+    static var unlocked: String { TextCatalog.string("main_lock_unlocked") }
+    static var lockUnknown: String { TextCatalog.string("main_lock_state_unknown") }
+    static var charging: String { TextCatalog.string("dashboard_charging") }
+    static var notCharging: String { TextCatalog.string("charging_estimate_not_charging") }
+    static var chargingUnknown: String { TextCatalog.string("ios_charging_unknown") }
     static let noReading = "—"
-    static let moreReadings = "More readings"
-    static let connection = "Connection"
-    static let status = "Status"
-    static let ride = "Ride"
-    static func lastSeen(_ state: String, _ time: String) -> String { "\(state) · last seen \(time)" }
-    static let disconnectedWord = "Disconnected"
+    static var moreReadings: String { TextCatalog.string("ios_more_readings") }
+    static var connection: String { TextCatalog.string("main_connection_title") }
+    static var status: String { TextCatalog.string("readings_battery_status_compact") }
+    static var ride: String { TextCatalog.string("hub_subject_ride") }
+    static func lastSeen(_ state: String, _ time: String) -> String { TextCatalog.string("main_status_last_seen", state, time) }
+    static var disconnectedWord: String { TextCatalog.string("dashboard_status_disconnected") }
     /// VoiceOver's word for a muted (not live) reading.
-    static let lastKnown = "last known"
+    static var lastKnown: String { TextCatalog.string("ios_last_known") }
     /// VoiceOver's value for a reading: "last known" only for a value that's no longer live. A live value, or no value
     /// at all (the dash), adds nothing.
     static func staleAccessibility(live: Bool, hasValue: Bool) -> String { live || !hasValue ? "" : lastKnown }
-    static let directionUnknown = "direction unknown"
+    static var directionUnknown: String { TextCatalog.string("ios_direction_unknown") }
     /// The dashboard's way to the Controls page (Android's dock "Controls") and the page's title (hub_subject_controls).
-    static let controlsTitle = "Controls"
-    static let continueWord = "Continue"
-    static let look = "Look"
-    static let lookVolt = "Volt"
-    static let lookIOS = "iOS"
-    static let noReadingsYet = "No readings yet."
+    static var controlsTitle: String { TextCatalog.string("hub_subject_controls") }
+    static var continueWord: String { TextCatalog.string("onboarding_continue") }
+    static var look: String { TextCatalog.string("ios_look") }
+    static var lookVolt: String { TextCatalog.string("app_name") }
+    static var lookIOS: String { TextCatalog.string("ios_look_ios") }
+    static var noReadingsYet: String { TextCatalog.string("ios_readings_none") }
 
     // MARK: Home and navigation (Android's Hub: HubPages, CleanHomeScreen's header, Settings, My scooters)
     /// home_settings_description, hub_page_settings.
-    static let settings = "Settings"
+    static var settings: String { TextCatalog.string("hub_page_settings") }
     /// home_switch_scooter_description: the Home header's name, which opens My scooters.
-    static func switchScooterDescription(_ name: String) -> String { "\(name). Switch scooter" }
+    static func switchScooterDescription(_ name: String) -> String { TextCatalog.string("home_switch_scooter_description", name) }
     /// hub_settings_section_scooters, hub_settings_section_about.
-    static let settingsSectionScooters = "Scooters & data"
-    static let settingsSectionAbout = "About"
+    static var settingsSectionScooters: String { TextCatalog.string("hub_settings_section_scooters") }
+    static var settingsSectionAbout: String { TextCatalog.string("hub_settings_section_about") }
     /// more_section_developer, more_dev_simulate, more_dev_simulating, more_dev_simulation_active.
-    static let developerOptions = "Developer options"
-    static let simulateScooter = "Simulate scooter as connected"
-    static let simulating = "Simulating"
-    static let simulationActive = "Simulation active · sample data"
+    static var developerOptions: String { TextCatalog.string("more_section_developer") }
+    static var simulateScooter: String { TextCatalog.string("more_dev_simulate") }
+    static var simulating: String { TextCatalog.string("more_dev_simulating") }
+    static var simulationActive: String { TextCatalog.string("more_dev_simulation_active") }
     /// more_prefs_connection, more_prefs_auto_connect (My scooters' Connection section).
-    static let connectionSection = "Connection & recording"
-    static let autoConnect = "Connect automatically"
-    /// more_prefs_background, more_prefs_background_sub (the row after it), ble_status_paused (ConnectionWords).
-    static let backgroundConnection = ConnectionWords.background
-    static let backgroundConnectionSub = ConnectionWords.backgroundSub
-    static let pausedInBackground = ConnectionWords.paused
+    static var connectionSection: String { TextCatalog.string("more_prefs_connection") }
+    static var autoConnect: String { TextCatalog.string("more_prefs_auto_connect") }
+    /// more_prefs_background, more_prefs_background_sub (the row after it), ble_status_paused.
+    static var backgroundConnection: String { TextCatalog.string("more_prefs_background") }
+    static var backgroundConnectionSub: String { TextCatalog.string("more_prefs_background_sub") }
+    static var pausedInBackground: String { TextCatalog.string("ble_status_paused") }
     /// compat_dismiss: closes a held note (a refused key's) on Home.
-    static let dismiss = "Dismiss"
+    static var dismiss: String { TextCatalog.string("compat_dismiss") }
     /// main_action_cancel_description, main_action_connect_description (Home's lock card).
-    static let cancelConnection = "Cancel connection"
-    static let connectScooter = "Connect scooter"
+    static var cancelConnection: String { TextCatalog.string("main_action_cancel_description") }
+    static var connectScooter: String { TextCatalog.string("main_action_connect_description") }
     /// onboarding_welcome_title, onboarding_welcome_get_started: Android's first-run Welcome.
-    static let welcomeTitle = "Your scooter, no cloud"
-    static let getStarted = "Get started"
+    static var welcomeTitle: String { TextCatalog.string("onboarding_welcome_title") }
+    static var getStarted: String { TextCatalog.string("onboarding_welcome_get_started") }
     /// Home while Bluetooth keeps it from connecting, in Android's words (ble_bluetooth_off, ble_nearby_needed with
     /// iOS's name for the permission, main_action_allow_nearby likewise, main_scan_no_bluetooth).
-    static let homeBluetoothOff = "Bluetooth off"
-    static let homeBluetoothNeeded = "Bluetooth permission needed"
-    static let allowBluetooth = "Allow Bluetooth"
-    static let homeNoBluetooth = "This phone does not support Bluetooth."
+    static var homeBluetoothOff: String { TextCatalog.string("ble_bluetooth_off") }
+    static var homeBluetoothNeeded: String { TextCatalog.string("ios_ble_permission_needed") }
+    static var allowBluetooth: String { TextCatalog.string("ios_ble_allow") }
+    static var homeNoBluetooth: String { TextCatalog.string("main_scan_no_bluetooth") }
 
-    /// Telemetry's group names are English data; these are the words shown for them.
-    static func group(_ name: String) -> String {
-        switch name {
-        case Telemetry.groupBattery: return "Battery"
-        case Telemetry.groupRide: return "Ride"
-        case Telemetry.groupSettings: return "Settings"
-        case Telemetry.groupDevice: return "Device"
-        case Telemetry.groupDiagnostics: return "Diagnostics"
-        default: return name
-        }
-    }
+    /// Telemetry's group names are English ids; these are the words shown for them (Android's ScooterReadingLabels.group).
+    static func group(_ name: String) -> String { ScooterReadingLabels.group(name) }
 }

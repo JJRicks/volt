@@ -1,0 +1,41 @@
+# The iPhone's English outside the text catalog (tools/l10n/ios_english_check.py): flagged literals per
+# Swift file. Counts may only go down. Columns: file, count, why it is still there.
+file	count	why
+ios/App/Sources/Connection/ScooterConnection.swift	2	log messages (os Logger interpolation), not shown
+ios/App/Sources/Theme.swift	4	font names
+ios/VoltKit/Sources/VoltKit/App/DashboardReadings.swift	1	Telemetry group id compared, not shown
+ios/VoltKit/Sources/VoltKit/App/HardwareAddress.swift	1	debug description
+ios/VoltKit/Sources/VoltKit/App/ModelNames.swift	46	model names: data, as ModelRegistry.KNOWN on Android
+ios/VoltKit/Sources/VoltKit/ChargeRecorder/ChargeJava.swift	2	Java number spellings (Infinity)
+ios/VoltKit/Sources/VoltKit/ChargeRecorder/ChargeLibrary.swift	20	charge store errors in English, as ChargeSessionStore.java throws them; JSON export field templates
+ios/VoltKit/Sources/VoltKit/ChargeRecorder/ChargeRecorder.swift	7	charge store errors in English, as ChargeSessionStore.java throws them; journal line formats
+ios/VoltKit/Sources/VoltKit/Charging/ChargeAlertPolicy.swift	2	stored state encoding, not shown
+ios/VoltKit/Sources/VoltKit/Charging/ChargeMeasureWindow.swift	5	English in Java too (ChargeMeasureWindow reasons); move with Android
+ios/VoltKit/Sources/VoltKit/Charging/ChargeTypes.swift	3	errors and number spellings, not shown
+ios/VoltKit/Sources/VoltKit/Charging/ChargingEstimate.swift	89	status sentences: fixed English diagnostic wording code compares, as in Java
+ios/VoltKit/Sources/VoltKit/Charging/ChargingText.swift	5	alert watch line: Java builds it in English (ChargeAlertPolicy.watchText); move with Android
+ios/VoltKit/Sources/VoltKit/Controls/CapabilityResolver.swift	2	option data and diagnostics, as in Java
+ios/VoltKit/Sources/VoltKit/Controls/ControlWriter.swift	2	log and error messages
+ios/VoltKit/Sources/VoltKit/Controls/DeviceDescriptor.swift	9	debug description
+ios/VoltKit/Sources/VoltKit/Controls/FeatureVariant.swift	8	precondition messages and option data, as in Java
+ios/VoltKit/Sources/VoltKit/Controls/ModelRules.swift	125	model names and option labels: English data, as ModelRegistry in Java
+ios/VoltKit/Sources/VoltKit/Controls/ScooterCommands.swift	59	option labels: English data, as ScooterCommands in Java
+ios/VoltKit/Sources/VoltKit/Controls/ScooterModels.swift	41	model names: data
+ios/VoltKit/Sources/VoltKit/Controls/SimulatorModels.swift	5	Simulation scene names (DEBUG-only screens use them); data, as SimulatorModels in Java
+ios/VoltKit/Sources/VoltKit/Controls/WireCommands.swift	4	precondition messages
+ios/VoltKit/Sources/VoltKit/Crypto.swift	4	error messages
+ios/VoltKit/Sources/VoltKit/Frame.swift	15	protocol error messages
+ios/VoltKit/Sources/VoltKit/Outbound.swift	4	log descriptions (key hidden)
+ios/VoltKit/Sources/VoltKit/Prefs/PrefsRegistry.swift	303	registry notes on each backed-up key (where Android reads it, why it is kept): documentation data, never shown
+ios/VoltKit/Sources/VoltKit/Rides/LearnedRangeEstimate.swift	15	range estimate reasons: English in Java too (LearnedRangeEstimate); move with Android
+ios/VoltKit/Sources/VoltKit/Rides/RideChargeRule.swift	1	stored state encoding
+ios/VoltKit/Sources/VoltKit/Rides/RideJournal.swift	1	Java number spellings (Infinity)
+ios/VoltKit/Sources/VoltKit/Rides/RideLibrary.swift	1	journal RECOVER detail: file data, written byte for byte as RideStore.java writes it
+ios/VoltKit/Sources/VoltKit/Rides/RideNames.swift	1	"Mode " before a raw drive-mode name, as RidesScreen.java builds it (English there too); move with Android
+ios/VoltKit/Sources/VoltKit/Rides/RideRecorder.swift	3	journal gap reasons: file data, as ScooterService.java writes them
+ios/VoltKit/Sources/VoltKit/Rides/RideStore.swift	7	ride summary notes: English in Java too (RideStore); move with Android
+ios/VoltKit/Sources/VoltKit/Rides/RideText.swift	1	Java number spellings (Infinity)
+ios/VoltKit/Sources/VoltKit/Session.swift	8	session event log lines (diagnostics); the app shows its own L text
+ios/VoltKit/Sources/VoltKit/Telemetry.swift	127	Telemetry catalogue: English ids and data, as Telemetry.java; display names come from ScooterReadingLabels
+ios/VoltKit/Sources/VoltKit/Text/TextCatalog.swift	2	assertion messages
+ios/VoltKit/Sources/VoltKit/Units/DisplayUnits.swift	1	Java number spellings (Infinity)

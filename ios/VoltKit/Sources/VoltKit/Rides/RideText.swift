@@ -1,17 +1,24 @@
-// The range and rides display text, English only for now (ports of RideText.java, RangeFigure.java's numeric path and
-// the parts of Fmt.java they use). Every word and template the rides screens show comes from `RideWords`, so the other
-// languages can be added in one place later. Numbers round half up, as Java's String.format does (JavaFormat.fixed).
+// The range and rides display text (ports of RideText.java, RangeFigure.java's numeric path and the parts of Fmt.java
+// they use). Every word and template the rides screens show comes from `RideWords`, which reads the text catalog
+// (Text/TextCatalog.swift). Numbers round half up, as Java's String.format does (JavaFormat.fixed).
 
-/// The English catalog entries for range and rides (res/values strings of the same names).
+/// The catalog entries for range and rides, under the Android names. Templates come back in Java's form ("%1$s"),
+/// as RideFormatted.compose (Fmt.compose's port) reads them.
 public enum RideWords {
     /// fmt_quantity, fmt_dual: "12.5 km/h", "7.8 mph / 12.5 km/h".
-    static let quantity = "%1$s %2$s", dual = "%1$s / %2$s"
+    static var quantity: String { TextCatalog.template("fmt_quantity") }
+    static var dual: String { TextCatalog.template("fmt_dual") }
     /// rides_efficiency_net, rides_efficiency_throughput: "54.3 Wh/mi · net".
-    static let efficiencyNet = "%1$s · net", efficiencyThroughput = "%1$s · throughput"
+    static var efficiencyNet: String { TextCatalog.template("rides_efficiency_net") }
+    static var efficiencyThroughput: String { TextCatalog.template("rides_efficiency_throughput") }
     /// units_km, units_mi, units_kmh, units_mph.
-    static let km = "km", mi = "mi", kmh = "km/h", mph = "mph"
-    /// RidesScreen's own unit symbols (data symbols shown as they are).
-    static let wattHour = "Wh", whPerKm = "Wh/km", whPerMile = "Wh/mi"
+    static var km: String { UnitWords.km }
+    static var mi: String { UnitWords.mi }
+    static var kmh: String { UnitWords.kmh }
+    static var mph: String { UnitWords.mph }
+    /// units_watt_hour; RidesScreen's own efficiency symbols are data symbols shown as they are (as in the Java).
+    static var wattHour: String { TextCatalog.string("units_watt_hour") }
+    static let whPerKm = "Wh/km", whPerMile = "Wh/mi"
 }
 
 /// Display text with where its numbers and unit symbols sit (Formatted.java): half-open UTF-16 offsets, in text order.

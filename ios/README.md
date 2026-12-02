@@ -55,8 +55,8 @@ changes.
 
 Everything else: the PIN, proximity unlock and releasing the scooter (deliberately: no iPhone code can build those
 frames), guided tests and Experimental controls tries on a scooter, ride and charge recording (and building learned
-curves from saved charges), every estimate but charging, backups, the text catalog beyond the controls' English
-(`ControlsText`), and every screen beyond the app shell's (below).
+curves from saved charges), every estimate but charging, backups, the other ten languages (generated and tested, not switched on; see
+"Text"), and every screen beyond the app shell's (below).
 
 **Controls are gated per model from the start.** Phase 0 names one control, lock, and only for a standard-transport
 scooter (`ControlGate`). A model Volt hasn't identified gets readings and lock only, never another model's controls.
@@ -155,7 +155,9 @@ xcodebuild -project Volt.xcodeproj -scheme Volt -destination 'platform=iOS Simul
 
 `tests/ParityExport.java` runs Volt's Java over the repository's own fixtures and vectors (ProtocolTest's frames,
 TelemetryTest's battery fixture, the test owner identity) and seeded random inputs, and writes what the Java computes
-to `Parity/*.json`. Numbers are stored as the hex of their IEEE 754 bits, so the comparison is exact.
+to `Parity/*.json`. Numbers are stored as the hex of their IEEE 754 bits, so the comparison is exact. The files and their exporters are listed in
+`tests/parity-exports.tsv`, one line per file, sorted: a new exporter adds a line there (and nothing in `tests/run.sh`
+or `ParityExport.main`), so exporters added in parallel don't conflict.
 
 | File | Cases |
 | --- | --- |
@@ -167,6 +169,7 @@ to `Parity/*.json`. Numbers are stored as the hex of their IEEE 754 bits, so the
 | `connection-v1.json` | `WorkReasons` over all 64 reason combinations with every answer, the ten-second background deadline, and the Background connection switch's key, default and English (`tests/ParityExportConnection.java`) |
 | `app-v1.json` | Model names and drive-mode name tables for serial and model ID combinations, typed owner keys, the simulator's serial region (`tests/ParityExportApp.java`) |
 | `rides-v1.json` | `tests/ParityExportRides.java`: PowerSign sequences; the live range over LiveRangeScenarios' rides and hand-made edges (compared within 1e-9 relative: it uses `exp`); the learned range over LearnedRangeEstimateTest's fixtures; 59 rides' summaries, evidence and shown text from their journal rows; 60 short rides through the keep rule; six rides' chart series (preview and full); the automatic ends; the riding totals across midnight, week, month and DST edges; the ladder and the averages |
+| `text-v1.json` | From `tests/ParityExportText.java`: Java's `T` in all eleven languages (Android's folders, the folder's plural rules, the English fallback) for every formatted key and every plural at ten quantities, with distinct arguments (21,000+ cases); a SHA-256 per language over every plain key's text; `ScooterReadingLabels` (full, short, compact) for every Telemetry reading and group in every language. See "Text". |
 | `rides-recorder-v1.json` | `tests/ParityExportRideRecorder.java`: Java's `Double.toString` and `Double.valueOf` (about 16,000 numbers; 1e16 to 1e24 left out, where JDK 17 and 19+ print differently), the UTC stamp, CSV quoting and reading; 13 scripts through a real `RideStore` (samples, gaps, every stop reason, the short-ride rule with `RideHold`'s Undo and purge, rename, notes, delete, crashes with torn tails), whose journals Swift must write byte for byte and read into the same summaries; damaged journals and recovery; `AutoStartPolicy` (40 sequences, 6,000 steps) |
 | `charging-v1.json` | From `tests/ParityExportCharging.java`: the charging layers' functions over grids (with `StockPackParity`'s cases), learned curves (synthetic evidence, and the committed owner charges through the production store) with their queries, 43 charges (33,483 readings) run frame by frame through the observers and the estimate (the committed owner charges, `StockVoltageReplayTrace`'s, synthetic ones), charge alert and measuring-window runs, and `FinishingCurve.from` over 87 finish recordings (valid, each rule broken, seeded damage). Its numbers are Java's `Double.toString`, which round-trips exactly. |
 | `prefs-v1.json` | From `tests/ParityExportPrefs.java`: every `BackupRegistry` rule from the running Java, its categories and namespaces, the defaults Android's read sites give each key (a scan of `src/`, constants resolved) and, for keys read through a function, what a missing key reads as; `Rule.matches`, `profile`, `rename`, `BackupRegistry.rule` and the text size bound. A new or changed Android setting fails `PrefsParityTests` until `PrefsRegistry` follows it. |
@@ -177,6 +180,36 @@ compared within 1e-9 relative (the tests say which, and count them); every other
 
 `tests/run.sh` checks that the files still match the Java and fails if they don't. Two exceptions, `rides-v1.json` and `charging-v1.json` (`ParityExport.TOLERANT`): there the check lets a finite number differ from the committed one by up to 1e-9 relative, because their live-range, chart-scale and charging values go through `exp`, `log10` and `pow`, which the JDK computes with each platform's own math library (the CI's Linux and a Mac differ in the last bits). This applies to every number in those files, not only those; `charging-v1.json` is compared token by token, a frame line's numbers apart. A NaN or an infinity must keep its exact bits, and all other text in the file must match byte for byte. On the Swift side, only the live range, chart scales and the charging values above are compared with that tolerance; every other value is compared exactly. After a deliberate change to the
 Java behind them, run `bash tests/parity-export.sh`, port the change to VoltKit, and commit both together.
+
+## Text
+
+Every word the app shows comes from one catalog, `VoltKit/Sources/VoltKit/Text/Volt.xcstrings.json`, keyed by Android's
+string names, in all eleven of Volt's languages. `tools/l10n/gen_ios_catalog.py` generates it from Android's
+`res/values*/strings*.xml` and the iPhone-only English in `ios/Text/strings_ios.xml` (same XML format and rules as
+Android's; keys start with `ios_`). Never edit the catalog by hand: change the XML and run `bash tests/parity-export.sh`
+(or `python3 tools/l10n/gen_ios_catalog.py --write`), which also rewrites `Parity/text-v1.json`. `tests/run.sh` and the
+iOS workflow fail when either is out of date.
+
+- **Format:** an Apple String Catalog (`.xcstrings`, JSON), Apple's one file for all languages, with plural variations
+  by CLDR category and numbered arguments. Android's `%N$s` becomes `%N$@`, `%N$d` becomes `%N$lld`, `%%` stays; a key
+  Android shows as written (no `%` in its English, or `formatted="false"`) has every `%` doubled. Argument numbers never
+  change, so each translation keeps its own order. A language folder that lacks a key leaves it out (`pt-BR` first
+  falls back to `pt-PT`'s `values-pt`, as Android does). It is stored as `.xcstrings.json` and copied into VoltKit's
+  bundle as is: Xcode's String Catalog compiler would refuse its plurals, whose count is a separate quantity as on
+  Android, not a format argument (rename it to `.xcstrings` to open it in Xcode's editor).
+- **Rendering:** `TextCatalog.string(key, args...)` and `TextCatalog.plural(key, quantity, args...)`, as Android's
+  `T.render` and `T.renderPlural`: the shown language's text, else English; a plural's item by the CLDR rules of the
+  language whose text is shown ("other" when that item is missing); numbers as plain ASCII digits. `TextCatalog`
+  renders itself rather than through `Bundle.localizedString`, so the text is Java's to the byte and the app never
+  follows the phone's language on its own. The plural rules are also checked against Apple's own CLDR data.
+- **Languages:** only English is switched on (`TextCatalog.enabledLanguages`). The other ten are generated and tested,
+  and the language lane switches them on after translating the iPhone-only keys.
+- **The app's constants** (`App/Sources/Strings.swift`'s `L`, `ControlsText`, `ChargingText`, `UnitWords`, `RideWords`)
+  keep their names and read from the catalog, so views don't change. Reading names come from `ScooterReadingLabels`
+  (Android's tables).
+- **The English check:** `tools/l10n/ios_english_check.py` flags English-looking literals in the app's and VoltKit's
+  Swift outside the catalog. `ios/Text/english-baseline.tsv` lists what is left per file and why (mostly English data
+  and diagnostics that Android keeps in English too); a count may only go down.
 
 ## volt-probe
 

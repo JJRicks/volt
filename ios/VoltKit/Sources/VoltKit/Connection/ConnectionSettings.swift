@@ -1,6 +1,6 @@
 // Android's connection settings and their words (MoreScreen's My scooters › Connection & recording), under Android's
-// preference names and defaults so a later backup restore maps one to one. English only for now; the words are checked
-// against Android's catalog by ios/Parity/connection-v1.json.
+// preference names and defaults so a later backup restore maps one to one. The words come from the text catalog and are
+// checked against Android's by ios/Parity/connection-v1.json.
 
 import Foundation
 
@@ -18,18 +18,13 @@ public enum ConnectionSettings {
     }
 }
 
-/// Android's English for the connection settings and the paused status.
+/// Android's words for the connection settings and the paused status, from the text catalog under Android's names.
 public enum ConnectionWords {
-    /// more_prefs_connection
-    public static let section = "Connection & recording"
-    /// more_prefs_auto_connect
-    public static let autoConnect = "Connect automatically"
-    /// more_prefs_background
-    public static let background = "Stay connected in background"
-    /// more_prefs_background_sub
-    public static let backgroundSub = "Recordings stay connected, and so do Live charging and charge alerts during a charge"
-    /// ble_status_paused: BleController.suspend's status once the ten-second stop ends the connection.
-    public static let paused = "Paused in background"
-    /// ble_status_disconnected
-    public static let disconnected = "Disconnected"
+    public static var section: String { TextCatalog.string("more_prefs_connection") }
+    public static var autoConnect: String { TextCatalog.string("more_prefs_auto_connect") }
+    public static var background: String { TextCatalog.string("more_prefs_background") }
+    public static var backgroundSub: String { TextCatalog.string("more_prefs_background_sub") }
+    /// BleController.suspend's status once the ten-second stop ends the connection.
+    public static var paused: String { TextCatalog.string("ble_status_paused") }
+    public static var disconnected: String { TextCatalog.string("ble_status_disconnected") }
 }

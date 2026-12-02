@@ -33,7 +33,7 @@ struct VoltApp: App {
             UIApplication.shared.endBackgroundTask(task)
             task = .invalid
         }
-        task = UIApplication.shared.beginBackgroundTask(withName: "Background connection stop") {
+        task = UIApplication.shared.beginBackgroundTask(withName: "volt.background-stop") {
             expired()
             end()
         }
