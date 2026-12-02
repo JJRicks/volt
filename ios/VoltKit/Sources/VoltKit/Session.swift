@@ -405,6 +405,12 @@ public final class Session {
         return motionMs > 0 && now >= motionMs && now - motionMs < Session.motionFreshMs && speedRaw == 0 && driving == 0
     }
 
+    /// A current motion report showing speed or a driving state (the DEBUG hardware sweep stops on it).
+    public var moving: Bool {
+        let now = scheduler.nowMs
+        return motionMs > 0 && now >= motionMs && now - motionMs < Session.motionFreshMs && (speedRaw != 0 || driving != 0)
+    }
+
     /// The runtime the gate decides on (BleController.runtime). No discovery, guided test or recording runs here yet.
     public var runtime: CapabilityResolver.Runtime {
         var rt = CapabilityResolver.Runtime()
