@@ -204,9 +204,13 @@ public enum RideArchive {
         var profiles = OrderedMap<String>()
         let folder = files.appendingPathComponent("rides")
         var total: Int64 = 0, rides = 0
-        var isDirectory: ObjCBool = false
-        if FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory) && !isDirectory.boolValue { throw BackupError("backup_engine_ride_storage_cannot_read") }
-        for name in ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []) {
+        // As Java: an absent rides folder holds nothing; one that exists but can't be listed is refused.
+        var names: [String] = []
+        if FileManager.default.fileExists(atPath: folder.path) {
+            guard let listed = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { throw BackupError("backup_engine_ride_storage_cannot_read") }
+            names = listed
+        }
+        for name in names {
             if name.hasSuffix(".repair") { continue }
             guard BackupFiles.matches(BackupFiles.whole(BackupFiles.UUID_PATTERN + "\\.csv"), name) else { throw BackupError("backup_engine_unsupported_ride_file") }
             let file = folder.appendingPathComponent(name)

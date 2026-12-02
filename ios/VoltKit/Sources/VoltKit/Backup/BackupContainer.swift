@@ -155,7 +155,10 @@ public enum BackupContainer {
     }
     static func nonce(_ header: [UInt8], _ index: Int32) -> [UInt8] { Array(header[(header.count - 8)...]) + bigEndian(index) }
     static func aad(_ header: [UInt8], _ index: Int32, _ length: Int32) -> [UInt8] { header + bigEndian(index) + bigEndian(length) }
-    static func bigEndian(_ v: Int32) -> [UInt8] { let u = UInt32(bitPattern: v); return [UInt8(u >> 24), UInt8((u >> 16) & 0xff), UInt8((u >> 8) & 0xff), UInt8(u & 0xff)] }
+    static func bigEndian(_ v: Int32) -> [UInt8] {
+        let u: UInt32 = UInt32(bitPattern: v)
+        return [UInt8(truncatingIfNeeded: u >> 24), UInt8(truncatingIfNeeded: u >> 16), UInt8(truncatingIfNeeded: u >> 8), UInt8(truncatingIfNeeded: u)]
+    }
 
     /// AppDataArchive.decrypt: authenticate every record, including the terminal one, writing the plain bytes on.
     /// Returns the plain length. A wrong password and a damaged record both fail the tag, with Java's one message.

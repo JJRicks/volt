@@ -72,8 +72,11 @@ extension BackupArchive {
         for entry in files {
             try zip.putNextEntry(entry.name)
             let copied: Int64
-            if let plain = entry.plain { try zip.write(plain); copied = Int64(plain.count) }
-            else { copied = try BackupFiles.copy(try ByteSource(file: entry.url), ZipEntrySink(zip), limit: BackupFiles.fileLimit(entry.name)) }
+            if entry.inflate {
+                // A compressed journal rewritten mid-read reads as changed (Java: ZipException or EOFException).
+                do { copied = try BackupFiles.copy(try GzipSource(file: entry.url), ZipEntrySink(zip), limit: BackupFiles.fileLimit(entry.name)) }
+                catch let failure as BackupError where failure.javaClass == "ZipException" || failure.javaClass == "EOFException" { copied = -1 }
+            } else { copied = try BackupFiles.copy(try ByteSource(file: entry.url), ZipEntrySink(zip), limit: BackupFiles.fileLimit(entry.name)) }
             guard copied == entry.length, size(entry.url) == entry.disk else { throw BackupError("backup_engine_app_data_changed_during_backup_try_again") }
             try zip.closeEntry()
         }
@@ -96,7 +99,9 @@ extension BackupArchive {
     }
 
     struct Bytes: Equatable, Sendable { let value: [UInt8]; init(_ v: [UInt8]) { value = v } }
-    private struct FileEntry { let name, category: String; let url: URL; let length, disk: Int64; let plain: [UInt8]? }
+    /// One file to write. A compressed charge journal travels plain (`inflate`): `length` is then its plain length, measured
+    /// by reading it through once (ChargeSessionStore.plainLength), and it is inflated again as it is written.
+    private struct FileEntry { let name, category: String; let url: URL; let length, disk: Int64; let inflate: Bool }
 
     /// BackupArchive.collect: the durable files of the selected categories, in Java's name order.
     private static func collect(_ sources: BackupSourceFiles, _ categories: Set<String>) throws -> [FileEntry] {
@@ -106,8 +111,16 @@ extension BackupArchive {
                 let category = folder == "charge-recordings" ? "charges" : "rides"
                 guard categories.contains(category) else { continue }
                 let directory = files.appendingPathComponent(folder)
-                if BackupFiles.isLink(directory) { throw BackupError("backup_engine_recording_folder_could_not_read") }
-                for child in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [] {
+                // As Java: an absent folder holds nothing; one that exists but can't be listed (or is a link) is refused.
+                let children: [String]
+                if !FileManager.default.fileExists(atPath: directory.path) && !BackupFiles.isLink(directory) { children = [] }
+                else {
+                    guard !BackupFiles.isLink(directory), let listed = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else {
+                        throw BackupError("backup_engine_recording_folder_could_not_read")
+                    }
+                    children = listed
+                }
+                for child in children {
                     let name = "files/" + folder + "/" + child
                     let url = directory.appendingPathComponent(child)
                     if !BackupFiles.allowedFile(name) {
@@ -118,21 +131,26 @@ extension BackupArchive {
                     let disk = size(url)
                     guard disk <= BackupFiles.fileLimit(name) else { throw BackupError("backup_engine_one_recording_too_large_backup") }
                     // A compressed charge journal travels plain, so an older Volt restores it (a corrupt one as it is).
-                    if category == "charges", disk >= 2, let data = try? Data(contentsOf: url), ChargeGzip.compressed(data) {
-                        if let plain = ChargeGzip.open(data) {
-                            result.append(FileEntry(name: name, category: category, url: url, length: Int64(plain.count), disk: disk, plain: [UInt8](plain)))
-                            continue
-                        }
+                    if category == "charges", try ChargeGzip.compressed(Data(try ByteSource(file: url).readUpTo(2))) {
+                        let plain = plainLength(url)
+                        if plain >= 0 { result.append(FileEntry(name: name, category: category, url: url, length: plain, disk: disk, inflate: true)); continue }
                     }
-                    result.append(FileEntry(name: name, category: category, url: url, length: disk, disk: disk, plain: nil))
+                    result.append(FileEntry(name: name, category: category, url: url, length: disk, disk: disk, inflate: false))
                 }
             }
         }
         if let database = sources.database, categories.contains("history"), FileManager.default.fileExists(atPath: database.path) {
             guard BackupFiles.isFile(database), size(database) <= HISTORY_BYTES else { throw BackupError("backup_engine_history_storage_not_supported") }
-            result.append(FileEntry(name: DATABASE, category: "history", url: database, length: size(database), disk: size(database), plain: nil))
+            result.append(FileEntry(name: DATABASE, category: "history", url: database, length: size(database), disk: size(database), inflate: false))
         }
         return result.sorted { JavaText.javaLess($0.name, $1.name) }
+    }
+    /// ChargeSessionStore.plainLength: a compressed journal's plain length read through once in blocks, or -1 when it is
+    /// corrupt, cut short or larger than a journal may be (it then travels as it is).
+    static func plainLength(_ url: URL) -> Int64 {
+        final class Count: ByteSink { func write(_ bytes: UnsafeRawBufferPointer) throws {} }
+        guard let source = try? GzipSource(file: url), let total = try? BackupFiles.copy(source, Count(), limit: BackupContainer.MAX_FILE_BYTES) else { return -1 }
+        return total
     }
     static func size(_ url: URL) -> Int64 { ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? -1 }
 

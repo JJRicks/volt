@@ -3,7 +3,13 @@
 import Foundation
 
 public enum BackupRewrite {
+    /// The work folder is removed afterwards, also when it fails; a failed write leaves no output.
     public static func rewrite(_ input: URL, to output: URL, work: URL, password: String?) throws {
+        defer { try? FileManager.default.removeItem(at: work) }
+        do { try write(input, to: output, work: work, password: password) }
+        catch { try? FileManager.default.removeItem(at: output); throw error }
+    }
+    private static func write(_ input: URL, to output: URL, work: URL, password: String?) throws {
         let storage = FixtureBackupStorage(root: work)
         let prepared = try BackupArchive.stage(storage, file: input, password: password)
         defer { try? BackupArchive.discard(storage, prepared) }

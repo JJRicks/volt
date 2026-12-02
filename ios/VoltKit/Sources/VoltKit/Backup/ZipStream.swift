@@ -33,7 +33,9 @@ final class ZipReader {
     func nextEntry() throws -> Entry? {
         if entry != nil { try closeEntry() }
         crc = crc32(0, nil, 0)
-        guard let header = try? source.readFully(30) else { return nil }
+        // Java returns no entry at the end of the input (EOFException); any other read failure is reported.
+        let header: [UInt8]
+        do { header = try source.readFully(30) } catch let failure as BackupError where failure == .eof { return nil }
         guard le32(header, 0) == 0x0403_4b50 else { return nil }
         let flag = Int(le16(header, 6))
         let nameBytes = try source.readFully(Int(le16(header, 26)))
@@ -146,10 +148,18 @@ final class ZipReader {
     }
 }
 
-private func le16(_ b: [UInt8], _ at: Int) -> UInt16 { UInt16(b[at]) | UInt16(b[at + 1]) << 8 }
+private func le16(_ b: [UInt8], _ at: Int) -> UInt16 {
+    let low: UInt16 = UInt16(b[at])
+    let high: UInt16 = UInt16(b[at + 1]) << 8
+    return low | high
+}
 private func le32<C: RandomAccessCollection>(_ b: C, _ at: Int) -> UInt32 where C.Element == UInt8, C.Index == Int {
     let s = b.startIndex + at
-    return UInt32(b[s]) | UInt32(b[s + 1]) << 8 | UInt32(b[s + 2]) << 16 | UInt32(b[s + 3]) << 24
+    let b0: UInt32 = UInt32(b[s])
+    let b1: UInt32 = UInt32(b[s + 1]) << 8
+    let b2: UInt32 = UInt32(b[s + 2]) << 16
+    let b3: UInt32 = UInt32(b[s + 3]) << 24
+    return b0 | b1 | b2 | b3
 }
 
 /// ZipOutputStream with its defaults, writing into a sink (a RecordWriter for a backup).
@@ -169,8 +179,9 @@ final class ZipWriter {
         self.out = out
         dosTime = ZipWriter.dosTime(time)
     }
+    private var deflating = false
     deinit {
-        if open != nil { deflateEnd(stream) }
+        if deflating { deflateEnd(stream) }
         stream.deallocate(); chunk.deallocate()
     }
 
@@ -181,11 +192,14 @@ final class ZipWriter {
         var h: [UInt8] = []
         h += le(0x0403_4b50, 4) + le(20, 2) + le(0x0808, 2) + le(8, 2) + le(dosTime, 4) + le(0, 4) + le(0, 4) + le(0, 4)
         h += le(UInt32(bytes.count), 2) + le(0, 2) + bytes
-        open = (bytes, offset)
-        try emit(h)
+        // The deflater is set up first and tracked, so a header that fails to write never leaves deinit an uninitialised
+        // stream to end.
         stream.initialize(to: z_stream())
         guard deflateInit2_(stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION,
                             Int32(MemoryLayout<z_stream>.size)) == Z_OK else { throw BackupError.zip("deflate unavailable") }
+        deflating = true
+        do { try emit(h) } catch { deflateEnd(stream); deflating = false; throw error }
+        open = (bytes, offset - Int64(h.count))
         crc = crc32(0, nil, 0)
     }
     func write(_ bytes: UnsafeRawBufferPointer) throws {
@@ -201,7 +215,7 @@ final class ZipWriter {
         stream.pointee.avail_in = 0
         try pump(Z_FINISH)
         let size = UInt32(truncatingIfNeeded: stream.pointee.total_in), csize = UInt32(truncatingIfNeeded: stream.pointee.total_out)
-        deflateEnd(stream)
+        deflateEnd(stream); deflating = false
         open = nil
         try emit(le(0x0807_4b50, 4) + le(UInt32(crc), 4) + le(csize, 4) + le(size, 4))
         written.append(Written(name: entry.name, time: dosTime, crc: UInt32(crc), csize: csize, size: size, offset: UInt32(entry.start)))
@@ -241,7 +255,55 @@ final class ZipWriter {
         let c = Calendar(identifier: .gregorian).dateComponents(in: TimeZone.current, from: date)
         let year = c.year ?? 1980
         if year < 1980 { return (1 << 21) | (1 << 16) }
-        return UInt32(year - 1980) << 25 | UInt32(c.month ?? 1) << 21 | UInt32(c.day ?? 1) << 16
-            | UInt32(c.hour ?? 0) << 11 | UInt32(c.minute ?? 0) << 5 | UInt32((c.second ?? 0) >> 1)
+        let years: UInt32 = UInt32(year - 1980) << 25
+        let month: UInt32 = UInt32(c.month ?? 1) << 21
+        let day: UInt32 = UInt32(c.day ?? 1) << 16
+        let hour: UInt32 = UInt32(c.hour ?? 0) << 11
+        let minute: UInt32 = UInt32(c.minute ?? 0) << 5
+        let second: UInt32 = UInt32((c.second ?? 0) >> 1)
+        return years | month | day | hour | minute | second
+    }
+}
+
+/// A gzip file inflated as it is read (ChargeSessionStore.open's GZIPInputStream): zlib checks the header, the CRC and the
+/// length; a corrupt or cut-short file throws Java's ZipException or EOFException text.
+final class GzipSource: ByteReading {
+    private let source: ByteSource
+    private let stream = UnsafeMutablePointer<z_stream>.allocate(capacity: 1)
+    private let input = UnsafeMutableRawBufferPointer.allocate(byteCount: 65536, alignment: 1)
+    private var initialised = false, finished = false
+
+    init(file: URL) throws {
+        source = try ByteSource(file: file)
+        stream.initialize(to: z_stream())
+        guard inflateInit2_(stream, 15 + 16, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else {
+            stream.deallocate(); input.deallocate()
+            throw BackupError.zip("Invalid ZLIB data format")
+        }
+        initialised = true
+    }
+    deinit {
+        if initialised { inflateEnd(stream) }
+        stream.deallocate(); input.deallocate()
+    }
+    func read(_ buffer: UnsafeMutableRawBufferPointer) throws -> Int {
+        if finished || buffer.count == 0 { return 0 }
+        while true {
+            if stream.pointee.avail_in == 0 {
+                let n = try source.read(input)
+                if n == 0 { throw BackupError(java: "EOFException", "Unexpected end of ZLIB input stream") }
+                stream.pointee.next_in = input.baseAddress!.assumingMemoryBound(to: Bytef.self)
+                stream.pointee.avail_in = uInt(n)
+            }
+            stream.pointee.next_out = buffer.baseAddress!.assumingMemoryBound(to: Bytef.self)
+            stream.pointee.avail_out = uInt(buffer.count)
+            let status = inflate(stream, Z_NO_FLUSH)
+            let produced = buffer.count - Int(stream.pointee.avail_out)
+            if status == Z_STREAM_END { finished = true; return produced }
+            if status != Z_OK && status != Z_BUF_ERROR {
+                throw BackupError.zip(stream.pointee.msg.map { String(cString: $0) } ?? "Invalid ZLIB data format")
+            }
+            if produced > 0 { return produced }
+        }
     }
 }

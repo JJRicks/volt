@@ -58,9 +58,16 @@ enum JavaText {
     static func encodeModifiedUTF8(_ value: String) -> [UInt8] {
         var out: [UInt8] = []
         for c in value.utf16 {
+            let low: UInt16 = c & 0x3f
+            let middle: UInt16 = (c >> 6) & 0x3f
             if c >= 0x01 && c <= 0x7f { out.append(UInt8(c)) }
-            else if c <= 0x7ff { out.append(UInt8(0xc0 | (c >> 6))); out.append(UInt8(0x80 | (c & 0x3f))) }
-            else { out.append(UInt8(0xe0 | (c >> 12))); out.append(UInt8(0x80 | ((c >> 6) & 0x3f))); out.append(UInt8(0x80 | (c & 0x3f))) }
+            else if c <= 0x7ff {
+                let lead: UInt16 = 0xc0 | (c >> 6)
+                out.append(UInt8(lead)); out.append(UInt8(0x80 | low))
+            } else {
+                let lead: UInt16 = 0xe0 | (c >> 12)
+                out.append(UInt8(lead)); out.append(UInt8(0x80 | middle)); out.append(UInt8(0x80 | low))
+            }
         }
         return out
     }
@@ -78,13 +85,17 @@ enum JavaText {
                 guard i <= data.count else { throw BackupError.utf("malformed input: partial character at end") }
                 let c2 = Int(data[i - 1])
                 guard c2 & 0xc0 == 0x80 else { throw BackupError.utf("malformed input around byte \(i - 1)") }
-                units.append(UInt16(((c & 0x1f) << 6) | (c2 & 0x3f)))
+                let high: Int = (c & 0x1f) << 6
+                units.append(UInt16(high | (c2 & 0x3f)))
             case 14:
                 i += 3
                 guard i <= data.count else { throw BackupError.utf("malformed input: partial character at end") }
                 let c2 = Int(data[i - 2]), c3 = Int(data[i - 1])
                 guard c2 & 0xc0 == 0x80, c3 & 0xc0 == 0x80 else { throw BackupError.utf("malformed input around byte \(i - 2)") }
-                units.append(UInt16(((c & 0x0f) << 12) | ((c2 & 0x3f) << 6) | (c3 & 0x3f)))
+                let high: Int = (c & 0x0f) << 12
+                let middle: Int = (c2 & 0x3f) << 6
+                let low: Int = c3 & 0x3f
+                units.append(UInt16(high | middle | low))
             default: throw BackupError.utf("malformed input around byte \(i)")
             }
         }

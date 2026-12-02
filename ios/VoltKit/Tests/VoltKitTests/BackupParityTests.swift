@@ -5,6 +5,22 @@
 import XCTest
 @testable import VoltKit
 
+/// Linux test builds have no backup encryption (BackupPlatform.swift's LinuxTestPlatform): the cases that need the key
+/// skip there, and the Mac job and the coordinator's Mac check run them.
+let backupCryptoSkip = "Linux test build: no backup encryption (BackupPlatform.swift); the Mac runs this"
+func skipWithoutBackupCrypto() throws {
+    #if !(canImport(CommonCrypto) && canImport(CryptoKit))
+    throw XCTSkip(backupCryptoSkip)
+    #endif
+}
+var hasBackupCrypto: Bool {
+    #if canImport(CommonCrypto) && canImport(CryptoKit)
+    return true
+    #else
+    return false
+    #endif
+}
+
 final class BackupParityTests: XCTestCase {
     static var golden: [String: Any] = try! Parity.load("backup-v1.json")
     var json: [String: Any] { Self.golden }
@@ -33,6 +49,7 @@ final class BackupParityTests: XCTestCase {
     // MARK: - the password, the key and the records
 
     func testPasswordsDeriveJavasKeyAndRecords() throws {
+        try skipWithoutBackupCrypto()
         let header = Self.bytes(json["header"] as! String)
         let cases = json["passwords"] as! [[String: Any]]
         XCTAssertEqual(cases.count, 10)
@@ -78,7 +95,19 @@ final class BackupParityTests: XCTestCase {
         }
         return out
     }
-    func same(_ a: Any, _ b: Any) -> Bool { NSDictionary(dictionary: ["v": a]).isEqual(to: ["v": b]) }
+    func same(_ a: Any, _ b: Any) -> Bool { canon(a) == canon(b) }
+    /// One spelling for a JSON value on Apple platforms and Linux (whose JSONSerialization types numbers and booleans
+    /// differently): objects by sorted key, booleans as 1/0 like NSNumber, numbers as their digits.
+    func canon(_ x: Any) -> String {
+        switch x {
+        case let s as String: return "s:" + s
+        case let d as [String: Any]: return "{" + d.keys.sorted().map { $0 + "=" + canon(d[$0]!) }.joined(separator: ",") + "}"
+        case let a as [Any]: return "[" + a.map(canon).joined(separator: ",") + "]"
+        case let b as Bool: return b ? "n:1" : "n:0"
+        case let n as NSNumber: return "n:" + n.stringValue
+        default: return "n:\(x)"
+        }
+    }
 
     func testPreferencesDecodeAndEncodeToJavasBytes() throws {
         let cases = json["preferences"] as! [[String: Any]]
@@ -164,10 +193,17 @@ final class BackupParityTests: XCTestCase {
     func testEveryJavaFileStagesAsJavaStagesIt() throws {
         let files = json["files"] as! [[String: Any]]
         XCTAssertGreaterThanOrEqual(files.count, 40)
-        for item in files { try check(item, versionCode: Int32(item["versionCode"] as! Int)) }
+        var skipped = 0
+        for item in files {
+            // Encrypted files need the key: on Linux only the ride, layout, owner and other files run.
+            if !hasBackupCrypto && item["sniff"] as? Int == BackupArchive.Kind.encrypted.rawValue { skipped += 1; continue }
+            try check(item, versionCode: Int32(item["versionCode"] as! Int))
+        }
+        if skipped > 0 { print("BackupParityTests: \(skipped) encrypted files skipped (\(backupCryptoSkip))") }
     }
 
     func testCraftedArchivesAreRefusedAsJavaRefusesThem() throws {
+        try skipWithoutBackupCrypto()
         let cases = json["crafted"] as! [[String: Any]]
         XCTAssertGreaterThanOrEqual(cases.count, 36)
         for item in cases { try check(item) }
@@ -177,6 +213,7 @@ final class BackupParityTests: XCTestCase {
     /// one file here, so the iPhone refuses them as a repeated entry (Java on Android keeps two rides, or refuses the
     /// repeated charge). See "Differences from Android".
     func testNamesDifferingOnlyInCaseAreRefused() throws {
+        try skipWithoutBackupCrypto()
         for item in json["caseOnly"] as! [[String: Any]] {
             let bytes = [UInt8](Data(base64Encoded: item["base64"] as! String)!)
             let (storage, result) = try stage(bytes, name: item["name"] as! String)
@@ -196,6 +233,7 @@ final class BackupParityTests: XCTestCase {
 
     /// A file cut short at any byte is refused (EOFException, as Java's readFully), never half-accepted.
     func testCutShortAtEveryByteIsRefused() throws {
+        try skipWithoutBackupCrypto()
         let file = goldenFile("complete.voltbackup")
         let header = Array(file[0..<32]), key = try BackupContainer.key(password, header)
         for cut in 0..<file.count {
@@ -215,6 +253,7 @@ final class BackupParityTests: XCTestCase {
 
     /// A flipped bit anywhere after the magic, a record moved, repeated or left out, or bytes after the end: refused.
     func testDamagedRecordsAreRefused() throws {
+        try skipWithoutBackupCrypto()
         let file = goldenFile("complete.voltbackup")
         let header = Array(file[0..<32]), key = try BackupContainer.key(password, header)
         func open(_ bytes: [UInt8]) throws {
@@ -230,7 +269,8 @@ final class BackupParityTests: XCTestCase {
         // Split the records: [length][sealed] ...
         var records: [[UInt8]] = [], at = 32
         while at < file.count {
-            let length = Int(UInt32(file[at]) << 24 | UInt32(file[at + 1]) << 16 | UInt32(file[at + 2]) << 8 | UInt32(file[at + 3]))
+            var length = 0
+            for i in 0..<4 { length = length << 8 | Int(file[at + i]) }
             records.append(Array(file[at..<(at + 4 + length + 16)])); at += 4 + length + 16
         }
         XCTAssertGreaterThanOrEqual(records.count, 2)
@@ -257,6 +297,7 @@ final class BackupParityTests: XCTestCase {
     /// manifest and every entry (settings files, recordings, the database) are Java's bytes. Only the ZIP's compressed
     /// form and the random salt may differ, and Java reads the result (tools/ios/replay-check.sh, "the iPhone wrote them").
     func testWrittenBackupMatchesJavasEntriesByteForByte() throws {
+        try skipWithoutBackupCrypto()
         // A partial backup's manifest names the phone's scooters from its live settings, which the file itself doesn't
         // carry: the live settings are the complete backup's (made from the same synthetic phone).
         let (liveStorage, liveResult) = try stage(goldenFile("complete.voltbackup"), name: "live")
@@ -305,7 +346,12 @@ final class BackupParityTests: XCTestCase {
         XCTAssertEqual(try RideArchive.write(files: prepared.data.appendingPathComponent("files"), sink, profileNames: names), 3)
         let (_, second) = try stage(sink.bytes, name: "rides-again")
         let a = try describe(try second.get()), b = try describe(prepared)
-        for key in ["categories", "sources", "rides", "orphans", "data", "fileCount", "totalBytes"] { XCTAssertTrue(same(a[key]!, b[key]!), key) }
+        // RideArchive.write names the scooters in the folder's listing order (Java's listFiles too), which differs by file system.
+        let sortedSources = { (p: [String: Any]) in (p["sources"] as! [[String]]).sorted { $0[0] < $1[0] } }
+        XCTAssertEqual(sortedSources(a), sortedSources(b))
+        for key in ["categories", "rides", "orphans", "data", "fileCount", "totalBytes"] {
+            XCTAssertTrue(same(a[key]!, b[key]!), "\(key): \(canon(a[key]!)) vs \(canon(b[key]!))")
+        }
         try BackupArchive.discard(storage, prepared)
     }
 }

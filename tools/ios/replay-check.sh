@@ -9,7 +9,7 @@
 #   4. rides: Java and Swift must agree on every ride journal (kept, discarded, unfinished, recovered, damaged), also when
 #      Swift reads them through RideLibrary's saved summaries (--summaries): the first pass writes an entry for each
 #      finished ride, the second serves every one of them from its entry, and both still match Java.
-#   5. backups: Java and Swift must stage every Java-written backup file the same way (refusals included); then VoltKit
+#   5. backups (Mac only; the Linux test build has no backup encryption): Java and Swift must stage every Java-written backup file the same way (refusals included); then VoltKit
 #      writes each readable one again (volt-digest rewrite) and Java must read the iPhone's files the same way, with every
 #      file and setting entry byte-identical to the Java-written original;
 #   6. neither digest tool may create its output over an existing file or inside the input folder.
@@ -130,8 +130,14 @@ for r in rows:
         assert "scooter-synthetic" not in value and "Synthetic ride" not in value and "synthetic note" not in value, f"{r['name']}: {key} in the clear"
 print(f"rides: {len(rows)} files, verdicts {verdicts}")
 PY
-echo "== backups (Java wrote them)"
+DIGEST="$(swift build -c release --package-path "$REPO/ios" --show-bin-path)/volt-digest"
 export VOLT_PW="a long backup password"   # BackupTestStore.PASSWORD: synthetic
+if [[ "$(uname -s)" == Linux ]]; then
+    # VoltKit's Linux test build has no backup encryption (BackupPlatform.swift): the Mac job and the coordinator's Mac
+    # check run these two steps.
+    echo "== backups: skipped on Linux (no backup encryption in the Linux test build; the Mac runs them)"
+else
+echo "== backups (Java wrote them)"
 VOLT_REPLAY_SKIP_BUILD=1 "$COMPARE" backup "$SCRATCH/backups" "$SCRATCH/out-backups"
 python3 -I - "$SCRATCH/out-backups/java.jsonl" <<'PY'
 import json, sys
@@ -150,7 +156,6 @@ PY
 
 echo "== backups (the iPhone wrote them again; Java reads them)"
 mkdir -p "$SCRATCH/rewritten"
-DIGEST="$(swift build -c release --package-path "$REPO/ios" --show-bin-path)/volt-digest"
 for name in complete.voltbackup rides-and-settings.voltbackup scooters.voltbackup history-charges.voltbackup full-v1.voltbackup rides.voltrides; do
     "$DIGEST" rewrite "$SCRATCH/backups/$name" "$SCRATCH/rewritten/$name"
 done
@@ -175,6 +180,7 @@ for name, r in rewritten.items():
         assert prefs(d) == prefs(o), f"{name}: a settings file is not byte-identical"
 print(f"rewritten: {len(rewritten)} files read back by Java, entries identical")
 PY
+fi
 
 echo "== a digest never creates its output over a file or inside the input folder"
 cp "$SCRATCH/backups/notes.txt" "$SCRATCH/keep.txt"

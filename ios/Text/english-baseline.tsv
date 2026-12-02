@@ -12,9 +12,10 @@ ios/VoltKit/Sources/VoltKit/Backup/BackupFixtures.swift	5	test doubles' errors (
 ios/VoltKit/Sources/VoltKit/Backup/BackupJson.swift	1	"UT5 MAX": BackupProfiles.java's default profile name, data
 ios/VoltKit/Sources/VoltKit/Backup/BackupPlatform.swift	1	Java's own cipher error text (AppDataArchive.crypt)
 ios/VoltKit/Sources/VoltKit/Backup/BackupRewrite.swift	1	replay kit tool error, not shown in the app
+ios/VoltKit/Sources/VoltKit/Backup/BackupWriter.swift	1	Java exception class names compared, not shown
 ios/VoltKit/Sources/VoltKit/Backup/JavaData.swift	6	Java's UTFDataFormatException text, English on Android too
 ios/VoltKit/Sources/VoltKit/Backup/RideArchive.swift	6	Java's own English (RideStore's IOException, "Saved scooter", journal headers, MalformedInputException)
-ios/VoltKit/Sources/VoltKit/Backup/ZipStream.swift	14	java.util.zip's ZipException text, English on Android too
+ios/VoltKit/Sources/VoltKit/Backup/ZipStream.swift	17	java.util.zip's ZipException text, English on Android too
 ios/VoltKit/Sources/VoltKit/ChargeRecorder/ChargeJava.swift	2	Java number spellings (Infinity)
 ios/VoltKit/Sources/VoltKit/ChargeRecorder/ChargeLibrary.swift	20	charge store errors in English, as ChargeSessionStore.java throws them; JSON export field templates
 ios/VoltKit/Sources/VoltKit/ChargeRecorder/ChargeRecorder.swift	7	charge store errors in English, as ChargeSessionStore.java throws them; journal line formats
@@ -32,7 +33,7 @@ ios/VoltKit/Sources/VoltKit/Controls/ScooterCommands.swift	59	option labels: Eng
 ios/VoltKit/Sources/VoltKit/Controls/ScooterModels.swift	41	model names: data
 ios/VoltKit/Sources/VoltKit/Controls/SimulatorModels.swift	5	Simulation scene names (DEBUG-only screens use them); data, as SimulatorModels in Java
 ios/VoltKit/Sources/VoltKit/Controls/WireCommands.swift	4	precondition messages
-ios/VoltKit/Sources/VoltKit/Crypto.swift	4	error messages
+ios/VoltKit/Sources/VoltKit/Crypto.swift	3	error messages
 ios/VoltKit/Sources/VoltKit/Frame.swift	15	protocol error messages
 ios/VoltKit/Sources/VoltKit/Outbound.swift	4	log descriptions (key hidden)
 ios/VoltKit/Sources/VoltKit/Prefs/PrefsRegistry.swift	303	registry notes on each backed-up key (where Android reads it, why it is kept): documentation data, never shown
