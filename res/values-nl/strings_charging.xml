@@ -38,7 +38,7 @@
     <!-- src:778a8b81b0439fa1abd83f095fb12575c440a4db -->
     <string name="charging_estimate_waiting_battery" formatted="false">Wachten op accustand</string>
     <!-- src:1402fc8d78adbf3fa078aab0ce076cfed2707bb3 -->
-    <string name="charging_estimate_estimating">Bezig met schatten</string>
+    <string name="charging_estimate_estimating">Schatten…</string>
     <!-- src:f6d5e21815c378bc0bb8cc1d0ff26ae7f1d96684 -->
     <string name="charging_estimate_no_estimate">Geen schatting</string>
     <!-- src:a3bde74b0c56a42264d0d297dd097df688de820e -->
@@ -156,4 +156,12 @@
     <string name="charging_schedule_connection_changed">Verbinding gewijzigd; controleer het schema van de step voordat je het opnieuw probeert</string>
     <!-- src:7bc9b4b59362f543f1dda93235a136bf1848b91b -->
     <string name="charging_schedule_stopped_before_finish">Volt is gestopt voordat het klaar was; controleer of ‘Gepland laden’ uitstaat</string>
+    <!-- src:cf06927fcaab79d104a249b47de6d185815454c2 -->
+    <string name="charging_keep_on_row">Step aanlaten tijdens het opladen</string>
+    <!-- src:60430110660bf622667ba9cce0318ab71b228e45 -->
+    <string name="charging_keep_on_row_detail">Zet de vergrendelduur op 24 u terwijl de step vergrendeld oplaadt en zet daarna jouw waarde terug</string>
+    <!-- src:357e31a5e6fcbc47f917582e551b4ac1d985aee0 -->
+    <string name="charging_keep_on_line">Vergrendelduur %1$s bij opladen · daarna %2$s</string>
+    <!-- src:6936c522a876c255a4ff54a1b012ccf140248fdc -->
+    <string name="charging_keep_on_line_short">Vergrendeltijd %1$s · dan %2$s</string>
 </resources>

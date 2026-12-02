@@ -158,4 +158,12 @@
     <string name="charging_schedule_connection_changed">A conexão mudou; verifique a programação do patinete antes de tentar novamente</string>
     <!-- src:7bc9b4b59362f543f1dda93235a136bf1848b91b -->
     <string name="charging_schedule_stopped_before_finish">O Volt parou antes de concluir; verifique se o carregamento programado está desativado</string>
+    <!-- src:cf06927fcaab79d104a249b47de6d185815454c2 -->
+    <string name="charging_keep_on_row">Manter o patinete ligado durante o carregamento</string>
+    <!-- src:60430110660bf622667ba9cce0318ab71b228e45 -->
+    <string name="charging_keep_on_row_detail">A duração do bloqueio passa para 24 h enquanto o patinete carrega bloqueado e depois volta à sua</string>
+    <!-- src:357e31a5e6fcbc47f917582e551b4ac1d985aee0 -->
+    <string name="charging_keep_on_line">Duração do bloqueio %1$s ao carregar · depois %2$s</string>
+    <!-- src:6936c522a876c255a4ff54a1b012ccf140248fdc -->
+    <string name="charging_keep_on_line_short">Bloqueio %1$s · depois %2$s</string>
 </resources>

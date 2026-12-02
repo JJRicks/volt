@@ -156,4 +156,12 @@
     <string name="charging_schedule_connection_changed">Anslutningen har ändrats; kontrollera elsparkcykelns schema innan du försöker igen</string>
     <!-- src:7bc9b4b59362f543f1dda93235a136bf1848b91b -->
     <string name="charging_schedule_stopped_before_finish">Volt stoppade innan åtgärden var klar; kontrollera att schemalagd laddning är avstängd</string>
+    <!-- src:cf06927fcaab79d104a249b47de6d185815454c2 -->
+    <string name="charging_keep_on_row">Håll elsparkcykeln påslagen under laddning</string>
+    <!-- src:60430110660bf622667ba9cce0318ab71b228e45 -->
+    <string name="charging_keep_on_row_detail">Låstiden ställs in på 24 h medan elsparkcykeln laddas i låst läge och ställs sedan tillbaka till din inställning</string>
+    <!-- src:357e31a5e6fcbc47f917582e551b4ac1d985aee0 -->
+    <string name="charging_keep_on_line">Låstid %1$s under laddning · sedan %2$s igen</string>
+    <!-- src:6936c522a876c255a4ff54a1b012ccf140248fdc -->
+    <string name="charging_keep_on_line_short">Låstid %1$s · sedan %2$s</string>
 </resources>

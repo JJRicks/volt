@@ -695,6 +695,8 @@
     <string name="more_update_no_answer">GitHub yanıt vermedi. Bağlantınızı kontrol edin ve yeniden deneyin.</string>
     <!-- src:f48e551519d69b7cea27ece3681cb6b9826b5674 -->
     <string name="more_update_unreadable">GitHub’ın yanıtı Volt’un okuyabileceği bir biçimde değildi. Daha sonra yeniden deneyin veya tarayıcınızda sürümler sayfasına bakın.</string>
+    <!-- src:9114a99405ef0d777da9eb4a37a660169fab1391 -->
+    <string name="more_update_notes_cut">Burada notların yalnızca ilk kısmı gösteriliyor.</string>
     <!-- src:61d071defd0b87c7672db50a772370e52654fa3e -->
     <string name="more_update_open">Sürüm sayfasını aç</string>
     <!-- src:17a3b79ad2d6b7db025f9d4f5ec6c216d9f41798 -->

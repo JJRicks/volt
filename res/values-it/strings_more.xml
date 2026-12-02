@@ -698,6 +698,8 @@
     <string name="more_update_no_answer">GitHub non ha risposto. Controlla la connessione e riprova.</string>
     <!-- src:f48e551519d69b7cea27ece3681cb6b9826b5674 -->
     <string name="more_update_unreadable">Volt non è riuscita a leggere la risposta di GitHub. Riprova più tardi o apri la pagina delle versioni nel browser.</string>
+    <!-- src:9114a99405ef0d777da9eb4a37a660169fab1391 -->
+    <string name="more_update_notes_cut">Qui è visibile solo la parte iniziale delle note.</string>
     <!-- src:61d071defd0b87c7672db50a772370e52654fa3e -->
     <string name="more_update_open">Apri la pagina delle versioni</string>
     <!-- src:17a3b79ad2d6b7db025f9d4f5ec6c216d9f41798 -->

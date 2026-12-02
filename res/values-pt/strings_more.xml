@@ -698,6 +698,8 @@
     <string name="more_update_no_answer">O GitHub não respondeu. Verifica a tua ligação e tenta novamente.</string>
     <!-- src:f48e551519d69b7cea27ece3681cb6b9826b5674 -->
     <string name="more_update_unreadable">A Volt não conseguiu ler a resposta do GitHub. Tenta novamente mais tarde ou consulta a página de lançamentos no navegador.</string>
+    <!-- src:9114a99405ef0d777da9eb4a37a660169fab1391 -->
+    <string name="more_update_notes_cut">Só cabem aqui as primeiras notas.</string>
     <!-- src:61d071defd0b87c7672db50a772370e52654fa3e -->
     <string name="more_update_open">Abrir página de lançamentos</string>
     <!-- src:17a3b79ad2d6b7db025f9d4f5ec6c216d9f41798 -->
