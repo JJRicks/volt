@@ -161,7 +161,7 @@ final class RideController: ObservableObject {
     @discardableResult
     func stop() -> Outcome {
         guard recording else { return .notRecording }
-        let now = clock.nowMs, wall = RideController.wallMs()
+        let now = clock.nowMs, wall = wallClock()
         var failed = false
         let outcome = queue.sync { () -> RideRecorder.StopOutcome? in
             guard let recorder else { return nil }
@@ -255,7 +255,7 @@ final class RideController: ObservableObject {
     }
 
     private func runChargeEnd() {
-        let f = facts(), now = clock.nowMs, wall = RideController.wallMs()
+        let f = facts(), now = clock.nowMs, wall = wallClock()
         let outcome = queue.sync { try? recorder?.runPostedChargeEnd(profile: f.profile, live: f.liveCharging, readingMono: f.chargingMono,
                                                                       movingFast: f.movingFast, nowMs: now, wallMs: wall) }
         if let outcome { stopped(outcome) }
@@ -272,13 +272,13 @@ final class RideController: ObservableObject {
                                               simulating: f.simulating)
         let label = defaultName(f)
         let zone = timeZone().identifier
-        let started = queue.sync { recorder?.observeAutoStart(look, monoMs: now, wallMs: RideController.wallMs(), label: { label }, timeZone: zone) }
+        let started = queue.sync { recorder?.observeAutoStart(look, monoMs: now, wallMs: wallClock(), label: { label }, timeZone: zone) }
         if started != nil { afterStart() }
     }
 
     /// beginRide + noteRideStart: the ride for the selected scooter, named now.
     private func begin(_ f: Facts, byHand: Bool) -> Bool {
-        let now = clock.nowMs, wall = RideController.wallMs(), label = defaultName(f)
+        let now = clock.nowMs, wall = wallClock(), label = defaultName(f)
         let zone = timeZone()
         var failure: Error?
         let id = queue.sync { () -> String? in
@@ -307,6 +307,9 @@ final class RideController: ObservableObject {
     var onRecordingChanged: (() -> Void)?
 
     // MARK: the tick (ScooterService.tick's record step)
+
+    /// The wall clock (System.currentTimeMillis); tests tie it to their manual clock.
+    var wallClock: () -> Int64 = { RideController.wallMs() }
 
     /// The phone's time zone, kept in a new ride's START row (TimeZone.getDefault). Tests fix it.
     var timeZone: () -> TimeZone = { TimeZone.current }
@@ -337,7 +340,7 @@ final class RideController: ObservableObject {
     func tick() {
         guard recording else { tickTimer?.invalidate(); tickTimer = nil; return }
         let f = facts()
-        let now = clock.nowMs, wall = RideController.wallMs()
+        let now = clock.nowMs, wall = wallClock()
         lastTickMs = now
         let enabled = autoStopOn
         var wrote: String?
@@ -383,7 +386,7 @@ final class RideController: ObservableObject {
 
     /// The app is going away mid-ride (ScooterService.onDestroy): a "Service ended" gap; the next launch recovers it.
     func serviceEnded() {
-        let now = clock.nowMs, wall = RideController.wallMs()
+        let now = clock.nowMs, wall = wallClock()
         queue.sync { recorder?.serviceEnded(wallMs: wall, monoMs: now) }
     }
 
@@ -459,7 +462,7 @@ final class RideController: ObservableObject {
     private func defaultName(_ f: Facts) -> String {
         let phone24 = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("H") ?? false
         let use24 = RideNames.is24Hour(timeFormat: settings.string(forKey: RideNames.timeFormatKey), phone24Hour: phone24)
-        return RideNames.defaultName(wallMs: RideController.wallMs(), zone: timeZone(), locale: .current, use24Hour: use24,
+        return RideNames.defaultName(wallMs: wallClock(), zone: timeZone(), locale: .current, use24Hour: use24,
                                      mode: f.mode.isEmpty ? nil : f.mode)
     }
 

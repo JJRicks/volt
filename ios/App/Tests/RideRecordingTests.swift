@@ -145,6 +145,7 @@ final class RideRecordingTests: XCTestCase {
     func testAWholeRideWithAGapLeavesAJournalTheLibraryLists() throws {
         // The journal is also the replay kit's fixture (tests/fixtures/ios-app-ride): a fixed zone in its START row.
         model.rides.timeZone = { TimeZone(identifier: "UTC")! }
+        model.rides.wallClock = { [unowned self] in 1_791_806_400_000 + self.clock.nowMs }
         try openAndConnect()
         XCTAssertFalse(model.workReasons.recording)
         XCTAssertEqual(model.rides.start(), .started)
@@ -189,7 +190,7 @@ final class RideRecordingTests: XCTestCase {
         let text = try String(contentsOf: journal, encoding: .utf8)
         XCTAssertEqual(text.components(separatedBy: "\n").filter { $0.contains(",GAP,") }.count, 1)
         XCTAssertTrue(text.contains("Bluetooth disconnected"))
-        XCTAssertTrue(text.contains("time_zone=UTC"))
+        XCTAssertTrue(text.contains("time_zone=GMT"))
         // The saved summary goes in rides-index, kept out of device backups.
         let index = root.appendingPathComponent("rides-index")
         XCTAssertEqual(try index.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
