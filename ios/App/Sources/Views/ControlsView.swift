@@ -146,7 +146,7 @@ private struct TopSpeedCard: View {
         .padding(.bottom, VoltMetrics.speedCardPaddingBottom)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: VoltMetrics.cardRadius, style: .continuous).fill(cardFill))
-        .sensoryFeedback(.selection, trigger: row.current)
+        .voltSensoryFeedback(.selection, trigger: row.current)
     }
 
     /// The red card (white ink) while live; the raised grey with the page's ink when only last known values show.
@@ -205,8 +205,8 @@ private struct ControlRowView: View {
             .padding(.vertical, VoltMetrics.rowPaddingVertical)
             .frame(minHeight: VoltMetrics.rowMinHeight)
             // The confirmation counter, as the lock bar's: success says nothing in the note (Android's resultChip).
-            .sensoryFeedback(.success, trigger: row.confirmations)
-            .sensoryFeedback(.warning, trigger: row.note, condition: ControlRowView.warns)
+            .voltSensoryFeedback(.success, trigger: row.confirmations)
+            .voltSensoryFeedback(.warning, trigger: row.note, condition: ControlRowView.warns)
     }
 
     /// Kept apart so the compiler type-checks each piece quickly.

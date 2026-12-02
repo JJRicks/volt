@@ -1,0 +1,235 @@
+// Settings' choices on the iPhone: each is stored under Android's name with Android's value and default, changing one
+// changes what the app draws without a restart, a value the app doesn't know is shown as Android shows it and never
+// written back by opening a page, an unfinished language can't be shown, and haptics obey their switch.
+
+import SwiftUI
+import UIKit
+import XCTest
+import VoltKit
+@testable import Volt
+
+@MainActor
+final class SettingsTests: XCTestCase {
+    private let keys = ["theme", "text_scale", "time_format", "haptics_enabled", "app_language", "units", "temperature_unit"]
+    private var saved: [String: Any] = [:]
+
+    override func setUp() {
+        let d = UserDefaults.standard
+        for k in keys { saved[k] = d.object(forKey: k); d.removeObject(forKey: k) }
+        AppSettingsState.applyScaleAndLanguage()
+    }
+
+    override func tearDown() {
+        let d = UserDefaults.standard
+        for k in keys { if let v = saved[k] { d.set(v, forKey: k) } else { d.removeObject(forKey: k) } }
+        AppSettingsState.applyScaleAndLanguage()
+    }
+
+    func testDefaultsAreAndroids() {
+        let p = AppSettingsState.prefs
+        XCTAssertEqual(p.get(Appearance.pref), "dark")
+        XCTAssertEqual(p.get(TextSize.pref), 1)
+        XCTAssertEqual(p.get(TimeFormat.pref), "system")
+        XCTAssertEqual(p.get(PrefsRegistry.App.hapticsEnabled), true)
+        XCTAssertEqual(p.get(PrefsRegistry.App.appLanguage), "")
+        XCTAssertTrue(VoltHaptics.enabled)
+        XCTAssertEqual(Appearance.forced(p.stored(Appearance.pref)), true, "Android's default theme is Dark")
+    }
+
+    func testStoredUnderAndroidsNamesAndTypes() throws {
+        let p = AppSettingsState.prefs
+        p.set(TextSize.pref, TextSize.scale(progress: 8))
+        let n = try XCTUnwrap(UserDefaults.standard.object(forKey: "text_scale") as? NSNumber)
+        XCTAssertTrue(CFNumberIsFloatType(n), "text_scale is Android's float")
+        XCTAssertEqual(n.floatValue, TextSize.scale(progress: 8))
+        XCTAssertEqual(p.raw("app_settings", "text_scale"), .float(TextSize.scale(progress: 8)))
+        UserDefaults.standard.set("light", forKey: "theme")
+        XCTAssertEqual(p.raw("app_settings", "theme"), .string("light"))
+        UserDefaults.standard.set(false, forKey: "haptics_enabled")
+        XCTAssertEqual(p.raw("app_settings", "haptics_enabled"), .boolean(false))
+        XCTAssertFalse(VoltHaptics.enabled)
+        UserDefaults.standard.set("24h", forKey: "time_format")
+        XCTAssertTrue(AppSettingsState.use24Hour)
+        UserDefaults.standard.set("12h", forKey: "time_format")
+        XCTAssertFalse(AppSettingsState.use24Hour)
+    }
+
+    func testTextSizeChangesTheFontsAtOnce() {
+        let before = VoltType.body.font
+        AppSettingsState.prefs.set(TextSize.pref, Float(1.4))
+        AppSettingsState.applyScaleAndLanguage()
+        XCTAssertEqual(VoltTextScale.factor, CGFloat(Float(1.4)), accuracy: 1e-6)
+        XCTAssertNotEqual(VoltType.body.font, before)
+        // Ui's clamp: a restored 3.0 draws at 1.8, a 0.5 at 0.75; the row still shows the stored value, as Android's.
+        AppSettingsState.prefs.set(TextSize.pref, Float(3))
+        AppSettingsState.applyScaleAndLanguage()
+        XCTAssertEqual(VoltTextScale.factor, CGFloat(Float(1.8)), accuracy: 1e-6)
+        XCTAssertEqual(TextSize.percent(3), "300%")
+        AppSettingsState.prefs.set(TextSize.pref, Float(0.5))
+        AppSettingsState.applyScaleAndLanguage()
+        XCTAssertEqual(VoltTextScale.factor, 0.75, accuracy: 1e-6)
+    }
+
+    /// Two text sizes multiplied: Volt's 140% grows text only up to Dynamic Type's own largest size, never past it.
+    func testVoltsSizeStopsAtDynamicTypesLargest() {
+        let saved = (VoltTextScale.factor, VoltTextScale.contentSize)
+        defer { VoltTextScale.factor = saved.0; VoltTextScale.contentSize = saved.1 }
+        VoltTextScale.factor = CGFloat(TextSize.scale(progress: TextSize.maxProgress))
+        VoltTextScale.contentSize = .large
+        XCTAssertEqual(VoltTextScale.factor(for: .body), VoltTextScale.factor, accuracy: 1e-6)
+        VoltTextScale.contentSize = .accessibilityExtraExtraExtraLarge
+        XCTAssertEqual(VoltTextScale.factor(for: .body), 1, accuracy: 1e-6)
+        VoltTextScale.contentSize = .accessibilityLarge
+        XCTAssertGreaterThan(VoltTextScale.factor(for: .body), 1)
+        XCTAssertLessThanOrEqual(VoltTextScale.factor(for: .body), VoltTextScale.factor)
+        // Smaller than 100% always applies.
+        VoltTextScale.factor = 0.8
+        XCTAssertEqual(VoltTextScale.factor(for: .body), 0.8, accuracy: 1e-6)
+    }
+
+    /// A damaged last-known record (a capture time at Int64's end) is no last-seen time, and never traps.
+    func testDamagedLastSeenTimeIsUnknown() {
+        let record = LastKnownReadings(capturedWallMs: Int64.max, entries: [])
+        XCTAssertFalse(DisplayTime.shows(record.capturedWallMs))
+        XCTAssertEqual(DashboardState.lastSeenText(record.capturedDate), "")
+        XCTAssertEqual(DashboardState.lastSeenText(Date(timeIntervalSince1970: .infinity)), "")
+        XCTAssertFalse(DashboardState.lastSeenText(Date()).isEmpty)
+    }
+
+    /// The iPhone's text size rebuilds the pages only while Volt's own size is above 100%; at 100% a half-typed key
+    /// (kept by the Router, not the page) and an open sheet stay.
+    func testTextSizeChangeAt100KeepsTheStack() {
+        let a = AppSettingsRoot.rebuildKey(scale: 1, language: "en", timeFormat: "", typeSize: .large)
+        let b = AppSettingsRoot.rebuildKey(scale: 1, language: "en", timeFormat: "", typeSize: .accessibility5)
+        XCTAssertEqual(a, b)
+        XCTAssertEqual(AppSettingsRoot.rebuildKey(scale: 0.8, language: "en", timeFormat: "", typeSize: .large),
+                       AppSettingsRoot.rebuildKey(scale: 0.8, language: "en", timeFormat: "", typeSize: .xxxLarge))
+        XCTAssertNotEqual(AppSettingsRoot.rebuildKey(scale: 1.4, language: "en", timeFormat: "", typeSize: .large),
+                          AppSettingsRoot.rebuildKey(scale: 1.4, language: "en", timeFormat: "", typeSize: .accessibility5))
+        let router = Router()
+        let id = UUID()
+        router.path = [.add, .addKey(id)]
+        let entry = router.ownerKeyEntry(id)
+        entry.keyText = "8600 12"
+        entry.name = "Commuter"
+        XCTAssertTrue(router.ownerKeyEntry(id) === entry, "a rebuilt page gets the same entry back")
+        XCTAssertEqual(router.ownerKeyEntry(id).keyText, "8600 12")
+        router.path = [.add]
+        XCTAssertFalse(router.ownerKeyEntry(id) === entry, "leaving the page drops its entry")
+    }
+
+    /// The text-size sample is capped as the app is, and the stale colour follows the size actually drawn.
+    func testSampleAndStaleColourFollowTheDrawnSize() {
+        XCTAssertEqual(VoltTextScale.capped(1.4, for: .body, at: .accessibilityExtraExtraExtraLarge), 1, accuracy: 1e-6)
+        XCTAssertEqual(VoltTextScale.capped(1.4, for: .body, at: .large), 1.4, accuracy: 1e-6)
+        let saved = VoltTextScale.factor
+        defer { VoltTextScale.factor = saved }
+        VoltTextScale.factor = 1
+        XCTAssertEqual(VoltPalette.stale(drawing: VoltType.rangeLine, at: .xxLarge), VoltPalette.staleSmall)
+        XCTAssertEqual(VoltPalette.stale(drawing: VoltType.rangeLine, at: .xxxLarge), VoltPalette.stale)
+        VoltTextScale.factor = 0.8 // 15 × 0.8 × 1.3 = 15.6 pt: not large text, so the 4.5:1 colour
+        XCTAssertEqual(VoltPalette.stale(drawing: VoltType.rangeLine, at: .xxxLarge), VoltPalette.staleSmall)
+        VoltTextScale.factor = 1.4
+        XCTAssertEqual(VoltPalette.stale(drawing: VoltType.rangeLine, at: .xLarge), VoltPalette.stale)
+    }
+
+    /// Opening Settings, its Units page and the sheets never rewrites a value the app doesn't know.
+    func testUnknownValuesAreShownAsAndroidButNeverWrittenBack() {
+        let d = UserDefaults.standard
+        d.set("amoled", forKey: "theme")
+        d.set("bogus", forKey: "units")
+        d.set("25h", forKey: "time_format")
+        d.set("de", forKey: "app_language")
+        XCTAssertEqual(Appearance.value("amoled"), L.lookDarkName)
+        XCTAssertEqual(Appearance.forced("amoled"), false, "MainActivity.darkTheme draws an unknown theme light")
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(),
+                             settings: UserDefaults(suiteName: "volt-settings-tests-\(UUID().uuidString)")!)
+        for view in [AnyView(SettingsView()), AnyView(UnitsSettingsView()), AnyView(AppearanceSheet()),
+                     AnyView(LanguageSheet()), AnyView(TextSizeSheet(stored: 1)), AnyView(AboutView())] {
+            let host = UIHostingController(rootView: NavigationStack { view }.environmentObject(model).environmentObject(Router()))
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 812))
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            host.view.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            window.isHidden = true
+        }
+        XCTAssertEqual(d.string(forKey: "theme"), "amoled")
+        XCTAssertEqual(d.string(forKey: "units"), "bogus")
+        XCTAssertEqual(d.string(forKey: "time_format"), "25h")
+        XCTAssertEqual(d.string(forKey: "app_language"), "de")
+    }
+
+    /// A language the iPhone hasn't finished (restored from Android, or stored by hand) shows English and keeps its value.
+    func testUnfinishedLanguageShowsEnglishAndKeepsTheChoice() {
+        UserDefaults.standard.set("de", forKey: "app_language")
+        AppSettingsState.applyScaleAndLanguage()
+        XCTAssertEqual(TextCatalog.language, TextCatalog.enabledLanguages.contains("de") ? "de" : "en")
+        XCTAssertEqual(UserDefaults.standard.string(forKey: "app_language"), "de")
+        // English, the one finished language today, is the only choice; the other ten are In progress.
+        XCTAssertEqual(AppLanguages.choices(AppLanguages.iosStatuses()).map { AppLanguages.tags[$0] }, ["en"])
+        UserDefaults.standard.set("en", forKey: "app_language")
+        AppSettingsState.applyScaleAndLanguage()
+        XCTAssertEqual(TextCatalog.language, "en")
+        XCTAssertEqual(AppSettingsState.displayLocale.identifier.hasPrefix("en"), true)
+    }
+
+    func testConnectionCuesFollowAndroidsRules() {
+        final class Link {}
+        let a = Link(), b = Link()
+        let cues = ConnectionCues()
+        cues.setFocused(true)
+        cues.observe(ObjectIdentifier(a), false) // a new link: a baseline
+        cues.observe(ObjectIdentifier(a), true)
+        XCTAssertEqual(cues.played, ["connected"])
+        cues.observe(ObjectIdentifier(a), false)
+        XCTAssertEqual(cues.played, ["connected", "disconnected"])
+        cues.observe(ObjectIdentifier(a), true) // within five seconds of the loss: quiet
+        XCTAssertEqual(cues.played.count, 2)
+        cues.observe(ObjectIdentifier(b), true) // another link: a baseline, no cue
+        XCTAssertEqual(cues.played.count, 2)
+        cues.setFocused(false)
+        cues.observe(ObjectIdentifier(b), false) // away from the screen: nothing
+        XCTAssertEqual(cues.played.count, 2)
+        cues.observe(nil, false) // a simulation (no source): nothing
+        XCTAssertEqual(cues.played.count, 2)
+    }
+
+    func testHapticsOffSilencesTheCues() {
+        UserDefaults.standard.set(false, forKey: "haptics_enabled")
+        final class Link {}
+        let a = Link()
+        let cues = ConnectionCues()
+        cues.setFocused(true)
+        cues.observe(ObjectIdentifier(a), false)
+        cues.observe(ObjectIdentifier(a), true)
+        XCTAssertEqual(cues.played, [], "Haptic feedback off: no connection cue")
+    }
+
+    func testSimulationNeverCues() {
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(),
+                             settings: UserDefaults(suiteName: "volt-settings-tests-\(UUID().uuidString)")!)
+        let cues = ConnectionCues()
+        cues.attach(model)
+        cues.setFocused(true)
+        model.startSimulation()
+        RunLoop.main.run(until: Date().addingTimeInterval(2))
+        XCTAssertEqual(cues.played, [])
+        model.exitSimulation()
+    }
+
+    func testLastSeenFollowsTheTimeFormat() {
+        let now = Date(timeIntervalSince1970: 1_796_198_400)
+        let zone = TimeZone(identifier: "America/Boise")!
+        UserDefaults.standard.set("24h", forKey: "time_format")
+        XCTAssertEqual(DashboardState.lastSeenText(now.addingTimeInterval(-60), now: now, zone: zone,
+                                                   locale: Locale(identifier: "en_US")), "00:59")
+        UserDefaults.standard.set("12h", forKey: "time_format")
+        XCTAssertEqual(DashboardState.lastSeenText(now.addingTimeInterval(-60), now: now, zone: zone,
+                                                   locale: Locale(identifier: "en_US")).replacingOccurrences(of: "\u{202F}", with: " "), "12:59 AM")
+    }
+}
+
+private extension L {
+    static var lookDarkName: String { Appearance.names[0] }
+}

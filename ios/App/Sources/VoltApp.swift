@@ -68,10 +68,25 @@ enum Route: Hashable {
     case units
     /// Settings › Developer options (HubPages.SETTINGS_DEVELOPER): where Android enters Simulation.
     case developer
+    /// Settings › About & permissions (HubPages.SETTINGS_ABOUT).
+    case about
 }
 
 final class Router: ObservableObject {
-    @Published var path: [Route] = []
+    @Published var path: [Route] = [] {
+        // An owner-key form's entry lives while its page is in the stack.
+        didSet { ownerKeyEntries = ownerKeyEntries.filter { path.contains(.addKey($0.key)) } }
+    }
+    /// The owner-key forms' entries (what's typed), kept here rather than in the page, so a rebuild of the page stack
+    /// (Settings › Text size or Language) never clears a half-typed key or name.
+    private var ownerKeyEntries: [UUID: OwnerKeyEntry] = [:]
+
+    func ownerKeyEntry(_ sighting: UUID) -> OwnerKeyEntry {
+        if let entry = ownerKeyEntries[sighting] { return entry }
+        let entry = OwnerKeyEntry()
+        ownerKeyEntries[sighting] = entry
+        return entry
+    }
     #if DEBUG
     /// Renders only: open Forget's sheet for this scooter.
     @Published var renderForget: UUID?
@@ -81,6 +96,7 @@ final class Router: ObservableObject {
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
     @StateObject private var router = Router()
+    @StateObject private var cues = ConnectionCues()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -96,14 +112,18 @@ struct RootView: View {
                     case .settings: SettingsView()
                     case .units: UnitsSettingsView()
                     case .developer: DeveloperOptionsView()
+                    case .about: AboutView()
                     }
                 }
         }
+        .modifier(AppSettingsRoot())
         .environmentObject(router)
         // Volt in front or not (Android's onResume/onPause: ScooterService.applyVisibility). Opening the app connects to
         // the active scooter when auto_connect is on (connectLast while visible and disconnected); leaving it with no
         // work and Background connection off ends the connection after ten seconds. Renders never connect on their own.
         .onChange(of: scenePhase, initial: true) { _, phase in
+            cues.attach(model)
+            cues.setFocused(phase == .active)
             #if DEBUG
             if RenderSetup.current != nil { return }
             #endif

@@ -19,7 +19,8 @@ struct VoltTypeSpec: Equatable {
         self.style = style
     }
 
-    var font: Font { Saira.font(weight, size, relativeTo: style) }
+    /// Times Volt's own text size (Settings › Text size, VoltTextScale), then Dynamic Type through `style`.
+    var font: Font { Saira.font(weight, size * VoltTextScale.factor(for: style), relativeTo: style) }
     /// The same role in another weight (Android's `setTypeface` on a shared size).
     func weight(_ other: Saira.Weight) -> VoltTypeSpec { VoltTypeSpec(other, size, style) }
 }

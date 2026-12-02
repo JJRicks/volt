@@ -32,8 +32,13 @@ extension TextArg: TextArgument { public var textArg: TextArg { self } }
 public enum TextCatalog {
     /// The languages the app offers. English only until the language lane switches the others on.
     public static let enabledLanguages: [String] = ["en"]
-    /// The language the app shows. Always English for now (no other language is enabled).
-    public static var language: String { shownOverride ?? enabledLanguages[0] }
+    /// The language the app shows: the one Settings › Language resolves to (AppLanguages.shown), when it is enabled,
+    /// else English.
+    public static var language: String {
+        shownOverride ?? (enabledLanguages.contains(chosenLanguage) ? chosenLanguage : enabledLanguages[0])
+    }
+    /// The app sets this from Settings › Language (app_language) at launch and on every change.
+    public static var chosenLanguage: String = "en"
 
     /// Tests (and later the language lane's previews): run `body` with another catalog language shown. Never offered
     /// to riders; not for concurrent use.

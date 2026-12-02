@@ -36,7 +36,7 @@ public enum RideNames {
     /// `hourCycle` (h12 or h23) forces Volt's clock choice: a template alone follows the iPhone's own 24-Hour Time switch,
     /// where Android's getBestDateTimePattern keeps the skeleton's hours. The locale's hc keyword asks ICU for it, and a
     /// pattern that still has the other hours is rewritten.
-    private static func format(_ template: String, _ date: Date, _ zone: TimeZone, _ locale: Locale, hourCycle: String? = nil) -> String {
+    static func format(_ template: String, _ date: Date, _ zone: TimeZone, _ locale: Locale, hourCycle: String? = nil) -> String {
         var patternLocale = locale
         if let hourCycle {
             var components = Locale.Components(locale: locale)
