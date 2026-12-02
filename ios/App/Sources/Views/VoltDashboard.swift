@@ -59,7 +59,7 @@ struct VoltDashboard: View {
             #if DEBUG
             .onAppear {
                 // Renders of the lock bar: bring it on screen once the readings (and the charging view above it) are in.
-                if RenderSetup.current?.screen.hasPrefix("lock-") == true {
+                if RenderSetup.current?.screen.hasPrefix("lock-") == true || UserDefaults.standard.string(forKey: "voltScroll") == "lock-bar" {
                     for delay in [1.5, 3.0, 5.0, 7.5, 8.6] {
                         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { proxy.scrollTo(VoltDashboard.lockBarID, anchor: .center) }
                     }

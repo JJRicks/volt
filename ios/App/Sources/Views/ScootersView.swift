@@ -74,6 +74,8 @@ struct ScootersView: View {
         }
         .navigationTitle("")
         #if DEBUG
+        // Renders only (-voltScroll bottom): the Connection & recording rows in sight.
+        .defaultScrollAnchor(UserDefaults.standard.string(forKey: "voltScroll") == "bottom" ? .bottom : nil)
         .onReceive(router.$renderForget) { id in
             guard let id, let row = model.rows().first(where: { $0.id == id }) else { return }
             forgetting = row

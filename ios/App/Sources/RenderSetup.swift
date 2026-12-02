@@ -18,6 +18,10 @@
 //                                                               off, not allowed or missing (a stand-in transport says so)
 //   -voltRender settings | settings-sim | developer            Settings (simulating: its Developer options value), and
 //                                                               Developer options while simulating
+//   -voltRender home-paused | home-note                       Home for a saved scooter (a simulated scooter behind a
+//                                                               stand-in transport): its connection ended by the
+//                                                               background stop (last readings, "Paused in background"),
+//                                                               and connected again with a refused attempt's held note
 //   -units mi | km | dual, -temperature_unit c | f            the unit settings (UserDefaults' argument domain)
 //   -dashboardLook volt | ios                                 the dashboard's look (also the DEBUG switch's setting)
 
@@ -44,7 +48,7 @@ struct RenderSetup {
         settings.removePersistentDomain(forName: "volt-render")
         let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings)
         if ["scooters", "forget", "home-offline", "home-connecting", "settings", "settings-sim",
-            "bluetooth-off", "bluetooth-denied", "bluetooth-unsupported"].contains(screen) {
+            "bluetooth-off", "bluetooth-denied", "bluetooth-unsupported", "home-paused", "home-note"].contains(screen) {
             model.store.put(SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01",
                                          advertisedPid: "25382", serial: "N2538000US0000001"))
             model.store.put(SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "23452"))
@@ -100,6 +104,23 @@ struct RenderSetup {
             let why: BluetoothAvailability = screen == "bluetooth-off" ? .off : screen == "bluetooth-denied" ? .unauthorized : .unsupported
             model.makeTransport = { _, _ in UnavailableTransport(why) }
             if let id = model.activeScooter?.id { model.connect(id) }
+        case "home-paused", "home-note":
+            // A saved scooter answered by a simulated one. home-paused: connected, then the background stop's pause.
+            // home-note: the first attempt finds another scooter (no key, a note), the next one connects.
+            guard let saved = model.activeScooter, let peripheral = saved.peripheralID else { break }
+            var transport: RenderSimulatedTransport?
+            model.makeTransport = { _, scheduler in
+                let t = RenderSimulatedTransport(scheduler: scheduler, peripheral: screen == "home-note" ? UUID() : peripheral)
+                transport = t
+                return t
+            }
+            let c = model.connect(saved.id)
+            func at(_ seconds: Double, _ work: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work) }
+            if screen == "home-paused" {
+                at(3) { c?.pause() }
+            } else {
+                at(2) { transport?.peripheral = peripheral; model.connect(saved.id) }
+            }
         case "home-connecting":
             // Bluetooth in the Simulator never finds the scooter: the connection stays in its first, busy phase.
             if let id = model.activeScooter?.id { model.connect(id) }
@@ -149,6 +170,27 @@ struct RenderSetup {
         }
     }
 }
+/// Renders only: a saved scooter's transport answered by a simulated scooter (the demo key), as if over Bluetooth.
+final class RenderSimulatedTransport: ConnectionTransport {
+    weak var events: TransportEvents?
+    private let scheduler: SessionScheduler
+    var peripheral: UUID
+    private var scooter: SimulatedScooter?
+    init(scheduler: SessionScheduler, peripheral: UUID) { self.scheduler = scheduler; self.peripheral = peripheral }
+    var link: ScooterLink { scooter! }
+    var isSimulated: Bool { false }
+    var candidate: ScooterCandidate? { ScooterCandidate(peripheralID: peripheral) }
+    var advertisedPid: String? { "25382" }
+    func open() {
+        scooter = SimulatedScooter(owner: RenderSetup.demoKey.replacingOccurrences(of: " ", with: ""), style: .aes,
+                                   serial: "N2538000US0000001", scheduler: scheduler)
+        events?.transportConnecting()
+        scheduler.after(300) { [weak self] in self?.events?.transportReady() }
+    }
+    func attach(_ session: Session) { scooter?.session = session }
+    func shutdown() { scooter?.close() }
+}
+
 /// Renders only: a transport whose Bluetooth is off, not allowed or missing (what CoreBluetooth reports).
 final class UnavailableTransport: ConnectionTransport {
     weak var events: TransportEvents?

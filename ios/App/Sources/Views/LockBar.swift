@@ -234,7 +234,7 @@ struct LockBarView: View {
             ViewThatFits(in: .horizontal) {
                 connectLabel(Text(connectTitle), action: connect)
                 connectLabel(VStack(spacing: 0) { ForEach(Array(connectWords.enumerated()), id: \.offset) { Text($0.element) } },
-                             action: connect)
+                             lines: connectWords.count, action: connect)
                 connectLabel(Text(L.shortConnectTitle(connectTitle)), action: connect)
             }
             .accessibilityElement(children: .ignore)
@@ -248,13 +248,14 @@ struct LockBarView: View {
 extension LockBarView {
     fileprivate var connectWords: [String] { connectTitle.split(separator: " ").map(String.init) }
 
-    fileprivate func connectLabel<Label: View>(_ label: Label, action: @escaping () -> Void) -> some View {
+    fileprivate func connectLabel<Label: View>(_ label: Label, lines: Int = 1, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             label
                 .font(Saira.font(.semibold, 18, relativeTo: .body))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 18).padding(.vertical, 10)
-                .background(Capsule().fill(VoltPalette.accent))
+                // One line: the pill. A word a line: a rounded card, so the pill doesn't swell into an oval.
+                .background(RoundedRectangle(cornerRadius: lines > 1 ? 22 : 999, style: .continuous).fill(VoltPalette.accent))
                 .foregroundStyle(.white)
         }
         .buttonStyle(.plain)
