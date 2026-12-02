@@ -2748,7 +2748,7 @@ final class RidingScreen implements AppScreen {
             String[][] marks = null;
             for (int i = 0; i < n; i++) {
                 Chip chip = picked.get(i);
-                boolean inRow = split.row[i] >= 0;
+                boolean inRow = split.row[i] >= 0, tooWide = false;
                 if (inRow) {
                     // Its own width: a usual-room reading's usual one until a value goes past it. Wider than the row (a value
                     // kept past its widest in a very narrow window), it takes a tighter rung or its compact form where that
@@ -2761,11 +2761,13 @@ final class RidingScreen implements AppScreen {
                                 (r, st, c) -> chip.widthAt(normal, r, st, c), room);
                         rung = form[0]; step = form[1]; small = form[2] == 1;
                     }
+                    // Too wide for its row in every form: it steps aside, whole or not at all, and keeps its row.
+                    tooWide = chip.widthAt(normal, rung, step, small) > room;
                     widths[i] = Math.min(room, chip.widthAt(normal, rung, step, small));
                     chip.useRung(normal, rung, step, small, widths[i]);
                     chip.measure(MeasureSpec.makeMeasureSpec(widths[i], MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(rowHeight, MeasureSpec.EXACTLY));
                 }
-                showing[i] = inRow && chip.wanted;
+                showing[i] = inRow && chip.wanted && !tooWide;
             }
             // A chip widened past its widest values (a ±1000 ft fix) can make its row too wide: the row's last chip steps
             // aside, and nothing changes row (RidingChipRows.fitting).

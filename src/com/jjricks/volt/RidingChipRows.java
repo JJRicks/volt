@@ -223,7 +223,8 @@ final class RidingChipRows {
      * A chip's form once it draws wider than its row (Focus, a very narrow window, a value kept past its widest: a ±1000 ft
      * fix in a 220 dp split screen): the first of the shared rung and every tighter one, in full and then (for a chip with
      * one) in its compact form, that fits room, with the name step it takes there among the chips shown. Without one that
-     * fits, the tightest. Returns {rung, step, compact (1 or 0)}; a chip that fits as it is keeps its form. It used to be
+     * fits, the tightest, and the chip steps aside (ChipRows: a chip shows whole or not at all). Returns {rung, step,
+     * compact (1 or 0)}; a chip that fits as it is keeps its form. It used to be
      * clamped to the row at the shared rung, and its value, which never ends in an ellipsis, was cut at the pill's edge
      * (the council on #500).
      *

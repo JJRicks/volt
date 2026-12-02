@@ -252,7 +252,7 @@ public final class RidingChipRowsTest {
         RidingChipRows.Widths dash = (rung, step, compact) -> compact ? 150 : 260;
         int[] small = RidingChipRows.narrowed(marks, contents, shown, 0, RidingChipFit.FULL, RidingChipFit.NAME_FULL, false, true, dash, 200);
         check(small[2] == 1 && small[0] == RidingChipFit.FULL, "no rung fits in full: the compact form at the shared rung " + java.util.Arrays.toString(small));
-        // A chip without a compact form that fits nowhere ends at the tightest rung (and is clamped to the row).
+        // A chip without a compact form that fits nowhere ends at the tightest rung (and ChipRows hides it).
         int[] none = RidingChipRows.narrowed(marks, contents, shown, 0, RidingChipFit.FULL, RidingChipFit.NAME_FULL, false, false, dash, 200);
         check(none[0] == RidingChipFit.TIGHT && none[2] == 0, "nothing fits: the tightest rung, in full " + java.util.Arrays.toString(none));
         // Its name among the chips shown: a second chip holding the route icon keeps this one's name longer.

@@ -44,6 +44,7 @@ import java.util.function.BooleanSupplier;
  */
 final class RidingChipFitCheck {
     private final ValidationInstrumentation run;
+    private String immersiveBefore;
     private MainActivity activity;
     private String profileId, part;
     private File evidence;
@@ -67,6 +68,10 @@ final class RidingChipFitCheck {
             require(run.getTargetContext().databaseList().length == 0, "Refusing existing databases");
             String[] files = run.getTargetContext().getFilesDir().list();
             require(files == null || files.length == 0, "Refusing existing files");
+            // Riding mode is immersive: Android's one-time "Viewing full screen" note would sit over the pictures. Read once
+            // the run is admitted, put back in finally (as RidingChipChoicesValidation does).
+            immersiveBefore = shell("settings get secure immersive_mode_confirmations").trim();
+            shell("settings put secure immersive_mode_confirmations confirmed");
             evidence = new File(run.getTargetContext().getExternalFilesDir(null), "riding-chip-fit");
             require(evidence.isDirectory() || evidence.mkdirs(), "evidence folder");
             require(prefs().edit().putBoolean("auto_connect", false).putBoolean("background_connection", false).putBoolean("developer_options", true)
@@ -100,6 +105,10 @@ final class RidingChipFitCheck {
             result.putString("result", "FAIL"); result.putString("error", android.util.Log.getStackTraceString(error));
             try { shot(part + "-failure"); } catch (Throwable ignored) { }
         } finally {
+            if (immersiveBefore != null) try {
+                shell(immersiveBefore.isEmpty() || immersiveBefore.equals("null") ? "settings delete secure immersive_mode_confirmations"
+                        : "settings put secure immersive_mode_confirmations " + immersiveBefore);
+            } catch (Throwable ignored) { }
             if (activity != null) try { main(() -> { invoke(activity, "closeRiding"); activity.service().setSimulation(false); activity.finish(); ScooterService.setUiVisible(false); run.getTargetContext().stopService(new Intent(run.getTargetContext(), ScooterService.class)); }); } catch (Throwable ignored) { }
             result.putInt("assertions", assertions);
             result.putStringArrayList("notes", notes);
@@ -113,7 +122,7 @@ final class RidingChipFitCheck {
         require("ChipRows".equals(rows.getClass().getSimpleName()), "Focus's chips are in its rows, not " + rows.getClass().getSimpleName());
         float density = activity.getResources().getDisplayMetrics().density;
         int tall = View.MeasureSpec.makeMeasureSpec(Math.round(400 * density), View.MeasureSpec.AT_MOST);
-        int narrowed = 0, widths = 0;
+        int narrowed = 0, stepped = 0, widths = 0;
         for (int width = Math.round(420 * density); width >= Math.round(60 * density); width--) {
             rows.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), tall);
             rows.layout(0, 0, rows.getMeasuredWidth(), rows.getMeasuredHeight());
@@ -125,10 +134,15 @@ final class RidingChipFitCheck {
                 require(chip.getMeasuredWidth() <= width, "Focus at " + width + " px: a chip of " + chip.getMeasuredWidth() + " px is wider than its row");
                 if (chip == voltage && (Integer) field(chip, "rung") > splitRung) narrowed++;
             }
+            if (voltage.getVisibility() != View.VISIBLE && (Integer) field(field(rows, "split"), "rows") > 0) {
+                int[] row = (int[]) field(field(rows, "split"), "row");
+                if (row[0] >= 0) stepped++;
+            }
             widths++;
         }
         require(narrowed > 0, "the sweep never reached a width where the widened voltage chip is wider than its row (" + widths + " widths)");
-        note("Focus: " + widths + " widths, every chip shown whole; the widened voltage chip took a tighter rung than its rows' at " + narrowed);
+        note("Focus: " + widths + " widths, every chip shown whole; the widened voltage chip took a tighter rung than its rows' at " + narrowed
+                + " and, too wide for its row in every form, stepped aside at " + stepped);
     }
 
     /** Trace: where the odometer follows its value, its growing value never narrows the widened voltage pill. */
@@ -201,7 +215,18 @@ final class RidingChipFitCheck {
         run.waitForIdleSync();
         Bitmap bitmap = run.getUiAutomation().takeScreenshot();
         require(bitmap != null, "screenshot");
-        try (FileOutputStream out = new FileOutputStream(new File(evidence, name + ".png"))) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); }
+        File image = new File(evidence, name + ".png");
+        try (FileOutputStream out = new FileOutputStream(image)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); }
+        TextCensus.write(run, image);
+    }
+
+    private String shell(String command) throws Exception {
+        StringBuilder out = new StringBuilder();
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(
+                new android.os.ParcelFileDescriptor.AutoCloseInputStream(run.getUiAutomation().executeShellCommand(command))))) {
+            for (String line; (line = reader.readLine()) != null; ) out.append(line).append('\n');
+        }
+        return out.toString();
     }
 
     private void note(String text) { notes.add(text); android.util.Log.i("RidingChipFit", text); }
