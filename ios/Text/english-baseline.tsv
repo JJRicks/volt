@@ -27,6 +27,8 @@ ios/VoltKit/Sources/VoltKit/Crypto.swift	4	error messages
 ios/VoltKit/Sources/VoltKit/Frame.swift	15	protocol error messages
 ios/VoltKit/Sources/VoltKit/Outbound.swift	4	log descriptions (key hidden)
 ios/VoltKit/Sources/VoltKit/Prefs/PrefsRegistry.swift	303	registry notes on each backed-up key (where Android reads it, why it is kept): documentation data, never shown
+ios/VoltKit/Sources/VoltKit/Replay/ReplayDigest+Rides.swift	1	replay kit digest value for tools/ios/replay-compare.sh, not shown in the app
+ios/VoltKit/Sources/VoltKit/Replay/ReplayDigest.swift	3	replay kit JSON field names for tools/ios/replay-compare.sh, not shown in the app
 ios/VoltKit/Sources/VoltKit/Rides/LearnedRangeEstimate.swift	15	range estimate reasons: English in Java too (LearnedRangeEstimate); move with Android
 ios/VoltKit/Sources/VoltKit/Rides/RideChargeRule.swift	1	stored state encoding
 ios/VoltKit/Sources/VoltKit/Rides/RideJournal.swift	1	Java number spellings (Infinity)

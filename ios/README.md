@@ -46,6 +46,8 @@ changes.
 | `App/OwnerKeyText.swift` | `KeyRoute.ofIdentityInput`'s typed-key shape |
 | `Charging/` | Ported: charging. `ChargingEstimate` (every layer, `withUsableCapacity`, `withFinishAllowance`), the UT5 MAX references and pack model, `FastChargeTaper`, `ChargeSlowdown`, `FinishAllowance`, `UsableCapacity`, `ChargeReferenceGate`, `ChargeProgressTracker`, `ChargeCurrentAverage`, `ChargeEstimateHold`, `ChargerDetection`, `LearnedChargerMatch`, the learned curve's queries (`ChargeSessionStore.Curve`, `ChargeTaperMatcher`), `ChargeAlertPolicy`, `ChargeMeasureWindow`, `ChargeTimeReadings`' reading choice, `FinishingCurve.from`; `ChargeEstimator` runs them in `ScooterService`'s order. Not charge recording or its storage. |
 | `App/ChargingDisplay.swift` | The charging view's words and choices: `DashboardScreen`'s charging hero (`chargeTimeLabels`, `showChargeTime`, `duration`, the time tile's two readings), `ChargingPillStatus` (kind, rungs, degrees), and `ScooterService.chargeFrame`'s frame from the readings (`ChargeFrames`) |
+| `Connection/` | `WorkReasons` (every answer), `ScooterService`'s ten-second background stop (`applyVisibility`, `backgroundStop`, `applyWorkPolicy`'s stop) as `BackgroundStop`, the `background_connection` and `auto_connect` settings' names, defaults and words (`ConnectionSettings`, `ConnectionWords`) |
+| `App/LastKnownReadings.swift` | `TelemetryHistory`'s "latest" snapshot as Home uses it: the last readings per saved scooter, kept every five seconds while connected and when the link ends, shown dimmed after a restart |
 | `Rides/` (range and rides) | `PowerSign`, `LiveRangeEstimator`, `RangeReadout`, `LearnedRangeEstimate`, `RangeSource`, `RangeFollowPolicy`, `RangeFigure` (numbers), `RideText`, `RideStore`'s summary maths and keep rule, the journal file (`RideJournal`, byte for byte) and the store on disk (`RideLibrary`, with `RideHold`'s Undo and `RideSummaryStore`'s saved summaries), `RideRecorder` (ScooterService's ride paths), `AutoStartPolicy`, `RideAutoStopPolicy`, `RideChargeRule`, `RideAutoEnds`, `RideTotals`, `RideTotalsLadder`, `RideAverages`, `ChartScale`, `RideChartData` (the scooter's series) |
 | `Prefs/` | `BackupRegistry`: every preference key and per-scooter prefix Android classifies (`PrefsRegistry`, in its order, by namespace), with Android's type, backup category, default and valid values; `Prefs` reads and writes them over `PrefStorage` (UserDefaults: app_settings keys under their own names, other namespaces as `<namespace>.<key>`; memory in tests). Not backups themselves. |
 
@@ -92,6 +94,20 @@ and refuses every such frame.
   simulation does, and the plug-in hold never applies there. A restored finish (`FinishingCurve(points:)`) must pass
   `FinishingCurve.from`'s rules, and a saved charge-alert time outside the wall clock's range ends the saved session:
   iOS-only checks (Java keeps the values and its longs wrap).
+- **Keeping the connection out of sight.** Android's rule is ported as it is: leaving Volt with no work (recording a
+  ride or a charge, keep-on's hold, a watched charge alert, Live charging, saving a phone ride) and "Stay connected in
+  background" off (the default) arms a ten-second stop; then the link ends ("Paused in background") and nothing
+  reconnects until Volt is back, when "Connect automatically" connects. On the iPhone, "leaving" is the scene no longer
+  being active (Control Center and the app switcher count, as Android's onPause does), and iOS suspends an app soon
+  after it leaves, so the ten seconds run inside a background task; if iOS ends that time early the link ends then
+  rather than late, and a Bluetooth event that wakes a suspended Volt runs an overdue stop. With the setting on, or a
+  reason, CoreBluetooth holds the link (the bluetooth-central background mode) but Volt itself is suspended: its
+  status poll doesn't run while out of sight, and the app wakes only when the scooter sends something. None of the
+  reasons runs on the iPhone yet (`AppModel.workReasons`, one line each). The simulation is never paused, as
+  Android's suspend leaves it.
+- **Last-known readings are kept in the app's settings** (one entry per saved scooter), not a Stats history database;
+  the iPhone has no Stats history yet. Each save merges key by key over the kept ones, as Android's does; a damaged
+  value (not finite, beyond a four-byte field (2^32), a percentage outside 0...100) is dropped on restore.
 - **The advertised model ID comes from the manufacturer data**, which iOS hands over already parsed. Android's fallback
   to raw scan-record bytes has no counterpart.
 
@@ -150,6 +166,7 @@ or `ParityExport.main`), so exporters added in parallel don't conflict.
 | `controls-v1.json` | From `tests/ParityExportControls.java`: the catalogue and its builders, `validPayload` over every short payload, 1124 descriptors (every official-app and named model ID by region, firmware and identity) with their facts and rules, decisions and admissions with boundary values and frame bytes, the write gate by origin, `ScooterPowerState`, `KeepOnCharging`, the line-up and the simulator's models |
 | `models-v1.json` | The advertised model ID, and the model layer for serial and model ID combinations |
 | `controls-ui-v1.json` | `ControlsPages` (every page's rows, cards, links and Lab entries, `pageOf`) and the rows each of 53 models offers by MainActivity's rules (`tests/ParityExportControlsUi.java`) |
+| `connection-v1.json` | `WorkReasons` over all 64 reason combinations with every answer, the ten-second background deadline, and the Background connection switch's key, default and English (`tests/ParityExportConnection.java`) |
 | `app-v1.json` | Model names and drive-mode name tables for serial and model ID combinations, typed owner keys, the simulator's serial region (`tests/ParityExportApp.java`) |
 | `rides-v1.json` | `tests/ParityExportRides.java`: PowerSign sequences; the live range over LiveRangeScenarios' rides and hand-made edges (compared within 1e-9 relative: it uses `exp`); the learned range over LearnedRangeEstimateTest's fixtures; 59 rides' summaries, evidence and shown text from their journal rows; 60 short rides through the keep rule; six rides' chart series (preview and full); the automatic ends; the riding totals across midnight, week, month and DST edges; the ladder and the averages |
 | `text-v1.json` | From `tests/ParityExportText.java`: Java's `T` in all eleven languages (Android's folders, the folder's plural rules, the English fallback) for every formatted key and every plural at ten quantities, with distinct arguments (21,000+ cases); a SHA-256 per language over every plain key's text; `ScooterReadingLabels` (full, short, compact) for every Telemetry reading and group in every language. See "Text". |

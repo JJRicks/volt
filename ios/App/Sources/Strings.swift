@@ -179,6 +179,12 @@ enum L {
     /// more_prefs_connection, more_prefs_auto_connect (My scooters' Connection section).
     static var connectionSection: String { TextCatalog.string("more_prefs_connection") }
     static var autoConnect: String { TextCatalog.string("more_prefs_auto_connect") }
+    /// more_prefs_background, more_prefs_background_sub (the row after it), ble_status_paused.
+    static var backgroundConnection: String { TextCatalog.string("more_prefs_background") }
+    static var backgroundConnectionSub: String { TextCatalog.string("more_prefs_background_sub") }
+    static var pausedInBackground: String { TextCatalog.string("ble_status_paused") }
+    /// compat_dismiss: closes a held note (a refused key's) on Home.
+    static var dismiss: String { TextCatalog.string("compat_dismiss") }
     /// main_action_cancel_description, main_action_connect_description (Home's lock card).
     static var cancelConnection: String { TextCatalog.string("main_action_cancel_description") }
     static var connectScooter: String { TextCatalog.string("main_action_connect_description") }

@@ -84,6 +84,9 @@ struct DashboardState {
     let live: Bool
     let busy: Bool
     let stoppedReason: String?
+    /// The last stop's note, kept through the automatic reconnect until the owner dismisses it; nil while the stop
+    /// itself is showing (stoppedReason).
+    let heldNote: String?
     let ownerCheck: String
     let isSimulated: Bool
     let lastSeen: Date?
@@ -117,6 +120,7 @@ struct DashboardState {
         live = c.phase == .ready
         switch c.phase {
         case .ready: status = c.isSimulated ? L.simulated : L.connected
+        case .closed where c.pausedInBackground: status = L.pausedInBackground
         case .waitingForBluetooth(.off): status = L.homeBluetoothOff
         case .waitingForBluetooth(.unauthorized): status = L.homeBluetoothNeeded
         case .waitingForBluetooth(.unsupported): status = L.homeNoBluetooth
@@ -127,6 +131,7 @@ struct DashboardState {
         default: busy = false
         }
         if case .stopped(let why) = c.phase { stoppedReason = why } else { stoppedReason = nil }
+        heldNote = stoppedReason == nil ? c.heldNote : nil
         switch c.phase {
         case .waitingForBluetooth(let why) where why == .off || why == .unauthorized || why == .unsupported: bluetooth = why
         default: bluetooth = nil
@@ -190,10 +195,10 @@ struct DashboardContent: View {
         switch look {
         case .volt: VoltDashboard(state: state, retry: state.bluetooth == .unauthorized ? openSettings : retry, exitSimulation: { model.exitSimulation(); router.path = [] },
                                   lock: { connection.lock($0) }, switchChargeTime: { connection.switchChargeTime() },
-                                  cancel: { model.disconnect() },
+                                  cancel: { model.disconnect() }, dismissNote: { connection.dismissNote() },
                                   openScooters: { router.path = [.settings, .scooters] },
                                   openSettings: { router.path = [.settings] })
-        case .ios: IOSDashboard(state: state, retry: retry)
+        case .ios: IOSDashboard(state: state, retry: retry, dismissNote: { connection.dismissNote() })
         }
         }
         // iOS's haptics: a tap when the scooter opens, a warning when the connection stops for the owner.
@@ -203,8 +208,8 @@ struct DashboardContent: View {
 
     private func retry() {
         guard let id = connection.scooterID else { connection.start(); return }
-        // Connect while Bluetooth was off: a fresh attempt (the waiting one has nothing new to try).
-        if case .waitingForBluetooth = connection.phase { model.connect(id, fresh: true) } else { model.connect(id) }
+        // Connect while Bluetooth is off: the waiting connection asks again and keeps its last readings.
+        if case .waitingForBluetooth = connection.phase { connection.retryWaiting() } else { model.connect(id) }
     }
 
     /// Allow Bluetooth: iOS asks only once, so the route is the Settings app's page for Volt.

@@ -149,6 +149,12 @@ public final class ControlPanel {
 
     public init() {}
 
+    /// The lock state kept from an earlier session (LastKnownReadings), for the lock card's last known value: never
+    /// live, so it offers no tap and decides no write. A live report replaces it.
+    public func restoreLastKnownLock(_ locked: Bool) {
+        if lastLock == .unknown { lastLock = locked ? .locked : .unlocked }
+    }
+
     /// The connection's current session (a new one after each reconnect). A note from an earlier session stays while
     /// the link is down (so "not confirmed" can be read), and the new session's statuses drop it by the same rule
     /// (shownResult), never sooner; the last lock state stays, shown as last known.

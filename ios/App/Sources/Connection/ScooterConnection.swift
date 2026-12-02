@@ -81,6 +81,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     @Published private(set) var charging: ChargingDisplay?
     /// The time tile's chosen reading (ChargeTimeReadings.LIMIT or FULL), kept per saved scooter.
     @Published private(set) var chargeTimePreferred = ChargeTimeReadings.LIMIT
+    /// Closed by the ten-second background stop (BleController.suspend's "Paused in background"), not by the owner.
+    @Published private(set) var pausedInBackground = false
+    /// The last stop's note for the owner (a refused key, another scooter, no key): it stays, through the automatic
+    /// reconnect and a later connection, until the owner dismisses it (dismissNote).
+    @Published private(set) var heldNote: String?
     var isSimulated: Bool { transport.isSimulated }
 
     /// Called once per session when it opens (serial read), to update the saved scooter.
@@ -119,6 +124,15 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private var chargeLinked = false
     /// Android's preferences (VoltKit's Prefs) in the given UserDefaults.
     private let prefs: Prefs
+    /// Called with the readings to keep for Home after the link ends and across restarts (LastKnownReadings): at most
+    /// every five seconds while open, and at once when the link ends (ScooterService.persistHistory). Saved scooters only.
+    var onLastKnown: ((LastKnownReadings) -> Void)?
+    /// The telemetry is a session's (not restored from an earlier one): only that is kept again.
+    private var telemetryFromSession = false
+    /// The readings kept from before this session (restored, or an earlier session's), all last known: Home shows
+    /// them, key by key, wherever the session hasn't reported yet (Telemetry.displayMerging).
+    private var keptTelemetry: Telemetry?
+    private var lastKnownWrittenMs: Int64?
     /// Tests: each frame the estimator observes, in order.
     var onChargeFrame: ((ChargeEstimator.Frame) -> Void)?
 
@@ -144,15 +158,22 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
 
     func start() {
+        guard phase == .idle || phase == .closed || isStopped else { return }
         userClosed = false
+        pausedInBackground = false
+        // A new attempt after a stop, Cancel, Disconnect or the background pause connects afresh, as Android's connectLast
+        // does ("Connecting"); a drop on its own reconnects (transportLost).
+        opened = false
         if case .stopped = phase { phase = .idle }
-        guard phase == .idle || phase == .closed else { return }
         phase = transport.isSimulated ? .connecting : .waitingForBluetooth(.unknown)
         transport.open()
     }
 
-    /// The owner disconnects: no reconnect.
+    /// The owner disconnects (or cancels): no reconnect. The last readings, lock state and notes stay, dimmed, as
+    /// Android's last-known values do, until a new session opens.
     func close() {
+        guard phase != .closed else { return }
+        keepLastKnown(force: true)
         userClosed = true
         session?.close()
         session = nil
@@ -160,6 +181,32 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         (scheduler as? DispatchSessionScheduler)?.cancelAll()
         phase = .closed
     }
+
+    /// The ten-second background stop ends the connection as BleController.suspend does: closed, no reconnect until
+    /// Volt is back (auto_connect) or the owner connects, and the status says it was paused.
+    func pause() {
+        guard !transport.isSimulated else { return }
+        switch phase {
+        // Nothing connected or connecting: BleController.suspend returns without its notice. A stopped attempt keeps
+        // its message and Try again.
+        case .idle, .closed, .stopped: return
+        // Waiting for Bluetooth: the wait ends (Android's wanted=false), quietly, so nothing connects out of sight.
+        case .waitingForBluetooth: close()
+        default:
+            close()
+            pausedInBackground = true
+        }
+    }
+
+    /// Connect while Bluetooth keeps the scooter from connecting: the waiting connection asks again (Android's
+    /// BLUETOOTH_OFF notice repeats), keeping its last readings, rather than being replaced by an empty one.
+    func retryWaiting() {
+        guard case .waitingForBluetooth = phase, !userClosed else { return }
+        transport.open()
+    }
+
+    /// The owner closes the held note.
+    func dismissNote() { heldNote = nil }
 
     // MARK: TransportEvents
 
@@ -210,6 +257,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
 
     func transportLost() {
+        keepLastKnown(force: true)
         session?.linkLost()
         session = nil
         guard !userClosed, !isStopped else { return }
@@ -220,6 +268,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     func transportUnavailable(_ why: BluetoothAvailability) {
         guard !userClosed, !isStopped else { return }
+        keepLastKnown(force: true)
         session?.linkLost()
         session = nil
         phase = .waitingForBluetooth(why)
@@ -314,7 +363,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     func refresh() {
         publishControls()
         guard let telemetry else { return }
-        let next = DashboardReadings(telemetry: telemetry, nowMs: scheduler.nowMs, linkUp: phase == .ready,
+        let next = DashboardReadings(telemetry: shownTelemetry(telemetry), nowMs: scheduler.nowMs, linkUp: phase == .ready,
                                      driveModeProduct: driveModeProduct, currentSigned: powerSign.signedNow)
         if next != readings { readings = next }
         updateCharging(observe: false)
@@ -370,7 +419,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// The new session's readings replace the last ones only once it has opened (serial and status read).
     private func adopt(_ s: Session) {
         guard telemetry !== s.telemetry else { return }
+        // What Home showed until now stays as last known under the new session's readings, key by key.
+        if let shown = telemetry.map({ shownTelemetry($0) }) { keptTelemetry = shown.lastKnownCopy() }
         telemetry = s.telemetry
+        telemetryFromSession = true
         powerSign = PowerSign()
     }
 
@@ -391,10 +443,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         if let state = s.telemetry.metric("current_sign_state"), let n = state.numericValue, n.isFinite { powerSign.signState(n) }
         if let current = s.telemetry.number("current_a"), current.isFinite { powerSign.current(current) }
         lastSeen = Date()
+        keepLastKnown(force: false)
         // The lock bar and the Controls page follow every report too.
         publishControls()
         guard let telemetry else { return }
-        let next = DashboardReadings(telemetry: telemetry, nowMs: scheduler.nowMs, linkUp: phase == .ready,
+        let next = DashboardReadings(telemetry: shownTelemetry(telemetry), nowMs: scheduler.nowMs, linkUp: phase == .ready,
                                      driveModeProduct: driveModeProduct, currentSigned: powerSign.signedNow)
         if next != readings { readings = next }
         updateCharging(observe: true)
@@ -419,12 +472,58 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     private var isStopped: Bool { if case .stopped = phase { return true } else { return false } }
 
+    // MARK: last-known readings
+
+    /// Shows readings kept from an earlier session (Home after an app restart), dimmed until a session opens.
+    /// Everything publishReadings derives for the display is derived here the same way, from the saved scooter and the
+    /// kept readings: the drive-mode names (the saved serial and advertised Model ID), the current's direction
+    /// (PowerSign from the kept current_sign_state and current), the lock card's last known state (ControlPanel, never
+    /// live, never used for a write), and the last-seen time. The charging view stays off: it needs a live charging
+    /// state. The Controls page's rows need a session, as before.
+    func restore(_ kept: LastKnownReadings) {
+        guard telemetry == nil, !transport.isSimulated else { return }
+        let t = kept.telemetry()
+        telemetry = t
+        keptTelemetry = t
+        telemetryFromSession = false
+        lastSeen = kept.capturedDate
+        let mine = saved()
+        driveModeProduct = ModelNames.driveModeLabelProduct(DeviceIdentity(serial: mine?.serial, advertisedPid: mine?.advertisedPid))
+        powerSign = PowerSign()
+        if let state = t.metric("current_sign_state"), let n = state.numericValue, n.isFinite { powerSign.signState(n) }
+        if let current = t.number("current_a"), current.isFinite { powerSign.current(current) }
+        switch t.number("lock_status") {
+        case 1: panel.restoreLastKnownLock(true)
+        case 0: panel.restoreLastKnownLock(false)
+        default: break
+        }
+        refresh()
+    }
+
+    /// What Home shows: the session's readings over the kept ones (displayMerging), never the other way round.
+    private func shownTelemetry(_ t: Telemetry) -> Telemetry {
+        guard let keptTelemetry, keptTelemetry !== t else { return t }
+        return t.displayMerging(keptTelemetry)
+    }
+
+    private func keepLastKnown(force: Bool) {
+        guard let onLastKnown, !transport.isSimulated, telemetryFromSession, let telemetry, let lastSeen else { return }
+        let now = scheduler.nowMs
+        if !force, let written = lastKnownWrittenMs, now - written < LastKnownReadings.writeIntervalMs { return }
+        let snapshot = LastKnownReadings(telemetry: telemetry, capturedWallMs: Int64((lastSeen.timeIntervalSince1970 * 1000).rounded()))
+        // The ready callback runs before the first reports: an empty snapshot is never written (nor counted).
+        guard snapshot.hasReadings else { return }
+        lastKnownWrittenMs = now
+        onLastKnown(snapshot)
+    }
+
     private func stop(_ why: String, failure: SessionFailure? = nil) {
         let s = session
         session = nil
         s?.close()
         transport.shutdown()
         let note = onStopped?(failure)
+        heldNote = note ?? why
         phase = .stopped(note ?? why)
     }
 
