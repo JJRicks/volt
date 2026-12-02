@@ -182,6 +182,61 @@ final class RideRecorderTests: XCTestCase {
         XCTAssertTrue(reopened.activeSummary!.recovered)
     }
 
+    func testAutoRecordStartsOnMotionAndAHandStopHoldsIt() throws {
+        let (recorder, _) = try setUp(hold: false)
+        recorder.discardsShort = false
+        final class Transport {}
+        let transport = Transport()
+        func look(_ mono: Int64, speed: Int, up: Bool = true, generation: Int = 1, enabled: Bool = true, charging: Bool? = false) -> RideRecorder.AutoStartLook {
+            RideRecorder.AutoStartLook(linkUp: up, generation: generation, transport: transport, speedRaw: speed, speedSampleMs: mono,
+                                       profile: "scooter-1", liveCharging: charging, enabled: enabled, canStart: up)
+        }
+        // Switch off, or standing still: nothing starts.
+        XCTAssertNil(recorder.observeAutoStart(look(1_000, speed: 150, enabled: false), monoMs: 1_000, wallMs: Self.wall0, label: { "x" }))
+        XCTAssertNil(recorder.observeAutoStart(look(2_000, speed: 0), monoMs: 2_000, wallMs: Self.wall0, label: { "x" }))
+        let id = try XCTUnwrap(recorder.observeAutoStart(look(3_000, speed: 150), monoMs: 3_000, wallMs: Self.wall0, label: { "Auto ride" }))
+        XCTAssertEqual(try recorder.library.get(id)?.label, "Auto ride")
+        // An automatic start's standing is NO: no CHARGE row.
+        XCTAssertFalse(try rows(recorder, id).contains { $0[1] == "CHARGE" })
+        _ = try recorder.stop(wallMs: Self.wall0 + 60_000, monoMs: 63_000)
+        XCTAssertTrue(recorder.autoStart.recordHeld)
+        XCTAssertNil(recorder.observeAutoStart(look(64_000, speed: 150), monoMs: 64_000, wallMs: Self.wall0 + 61_000, label: { "x" }))
+        // The link lost for real for two minutes ends the session; back on a scooter that is on, the hold is gone.
+        XCTAssertNil(recorder.observeAutoStart(look(65_000, speed: 0, up: false), monoMs: 65_000, wallMs: Self.wall0, label: { "x" }))
+        XCTAssertNil(recorder.observeAutoStart(look(186_000, speed: 0, up: false), monoMs: 186_000, wallMs: Self.wall0, label: { "x" }))
+        XCTAssertNotNil(recorder.observeAutoStart(look(187_000, speed: 150, generation: 2), monoMs: 187_000, wallMs: Self.wall0 + 190_000, label: { "Again" }))
+        // An automatic end sets no hold.
+        _ = try recorder.stop(reason: RideStore.stopAutoNoMotion, wallMs: Self.wall0 + 900_000, monoMs: 900_000)
+        XCTAssertFalse(recorder.autoStart.recordHeld)
+    }
+
+    func testAutoRecordWaitsWhileTheScooterCharges() throws {
+        let (recorder, _) = try setUp(hold: false)
+        let look = RideRecorder.AutoStartLook(linkUp: true, generation: 1, transport: nil, speedRaw: 30, speedSampleMs: 5_000,
+                                              profile: "scooter-1", liveCharging: true, enabled: true, canStart: true)
+        XCTAssertNil(recorder.observeAutoStart(look, monoMs: 5_000, wallMs: Self.wall0, label: { "x" }))
+        XCTAssertFalse(recorder.isRecording)
+    }
+
+    func testRideNamesFollowAndroidsParts() {
+        let utc = TimeZone(identifier: "UTC")!, us = Locale(identifier: "en_US")
+        let twelve = RideNames.defaultName(wallMs: 1_764_669_600_000, zone: utc, locale: us, use24Hour: false, mode: "SPORT")
+        XCTAssertTrue(twelve.hasPrefix("Dec 2, 2025 - 10:00"), twelve)
+        XCTAssertTrue(twelve.hasSuffix("AM - SPORT"), twelve)
+        XCTAssertEqual(RideNames.defaultName(wallMs: 1_764_669_600_000, zone: utc, locale: us, use24Hour: true, mode: nil), "Dec 2, 2025 - 10:00")
+        XCTAssertTrue(RideNames.is24Hour(timeFormat: "24h", phone24Hour: false))
+        XCTAssertFalse(RideNames.is24Hour(timeFormat: "12h", phone24Hour: true))
+        XCTAssertTrue(RideNames.is24Hour(timeFormat: "system", phone24Hour: true))
+        func mode(_ code: Double?, _ updated: Int64) -> Metric {
+            Metric(group: "Ride", key: "driving_mode", label: "Mode", value: nil, numericValue: code, sourceCmd: 0x75, updatedMs: updated)
+        }
+        XCTAssertEqual(RideNames.modeLabel(mode(3, 10_000), driveModeProduct: 2538, nowMs: 17_000), "SPORT")
+        XCTAssertEqual(RideNames.modeLabel(mode(3, 10_000), driveModeProduct: 2538, nowMs: 17_001), "")
+        XCTAssertEqual(RideNames.modeLabel(mode(7, 10_000), driveModeProduct: 2538, nowMs: 11_000), "Mode 7 (raw)")
+        XCTAssertEqual(RideNames.modeLabel(mode(nil, 10_000), driveModeProduct: 2538, nowMs: 11_000), "")
+        XCTAssertEqual(RideNames.modeLabel(mode(3, 12_000), driveModeProduct: 2538, nowMs: 11_000), "")
+    }
+
     /// The #690 review's follow-up: a recovery or a later gap clears the switch-off mark, so a Bluetooth loss after a
     /// switch-off breaks coverage as any loss does.
     func testANewGapClearsTheSwitchOffMark() {

@@ -49,6 +49,7 @@ final class ParityExportRideRecorder {
             scripts(out);
             reads(out);
             repairs(out);
+            autoStart(out);
         } finally {
             for (File folder : folders) delete(folder);
         }
@@ -579,6 +580,80 @@ final class ParityExportRideRecorder {
                     .key("active").bool(id.equals(store.activeId())).close('}');
         }
         out.close(']');
+    }
+
+    // ---------------------------------------------------------------- auto-record's gate and holds
+
+    /**
+     * AutoStartPolicy: seeded random sequences of link looks, speed samples and the rider's and Volt's own acts, with both
+     * holds after each step; the static rules over every combination.
+     */
+    private static void autoStart(ParityExport.Json out) {
+        out.key("autoStart").open('{').key("sequences").open('[');
+        Random random = new Random(71);
+        for (int sequence = 0; sequence < 40; sequence++) {
+            AutoStartPolicy policy = new AutoStartPolicy();
+            Object[] controllers = {new Object(), new Object()};
+            long now = 1000 + random.nextInt(5000);
+            int generation = 1, controller = 0;
+            long disconnects = 0;
+            boolean connected = true;
+            out.open('[');
+            for (int step = 0; step < 150; step++) {
+                int pick = random.nextInt(20);
+                long[] jumps = {0, 500, 1000, 3000, 20_000, 60_000, 121_000, 600_000, 1_900_000};
+                now += jumps[random.nextInt(jumps.length)] + random.nextInt(1000);
+                out.open('[');
+                if (pick < 8) {
+                    if (random.nextInt(4) == 0) connected = !connected;
+                    if (random.nextInt(6) == 0) generation++;
+                    if (random.nextInt(25) == 0) controller = 1 - controller;
+                    if (random.nextInt(20) == 0) disconnects++;
+                    boolean off = random.nextInt(10) == 0, pause = random.nextInt(3) == 0;
+                    out.str("link").bool(connected).num(generation).num(now).bool(off).num(controller).num(disconnects).bool(pause);
+                    policy.observeLink(connected, generation, now, off, controllers[controller], disconnects, pause);
+                } else if (pick < 16) {
+                    int speedRaw = random.nextInt(5) == 0 ? 0 : random.nextInt(4) == 0 ? 90 + random.nextInt(20) : 100 + random.nextInt(200);
+                    long sample = random.nextInt(8) == 0 ? -1 : now - random.nextInt(4000);
+                    boolean linkUp = random.nextInt(8) == 0 ? !connected : connected;
+                    out.str("speed").bool(linkUp).num(speedRaw).num(sample).num(now);
+                    policy.observeSpeed(linkUp, speedRaw, sample, now);
+                } else {
+                    String[] acts = {"riderStoppedRecording", "recordingStartFailed", "riderLeftRidingMode", "rideModeOpened"};
+                    String act = acts[pick - 16];
+                    out.str(act);
+                    if (pick == 16) policy.riderStoppedRecording();
+                    else if (pick == 17) policy.recordingStartFailed();
+                    else if (pick == 18) policy.riderLeftRidingMode();
+                    else policy.rideModeOpened();
+                }
+                out.open('{').key("expect").open('[').bool(policy.recordHeld()).bool(policy.rideModeHeld())
+                        .bool(policy.shouldRecord(true, true, false, false, false, false, true))
+                        .bool(policy.shouldOpenRidingMode(true, true, true)).close(']').close('}');
+                out.close(']');
+            }
+            out.close(']');
+        }
+        out.close(']');
+        out.key("moving").open('[');
+        long[] samples = {-1, 0, 1, 5000, 6999, 7000, 8000, 8001, 9000};
+        for (boolean connected : new boolean[] {false, true})
+            for (int speed : new int[] {-1, 0, 1, 64, 101})
+                for (long sample : samples)
+                    out.open('[').bool(connected).num(speed).num(sample).num(8000).open('{').key("expect").bool(AutoStartPolicy.moving(connected, speed, sample, 8000)).close('}').close(']');
+        out.close(']');
+        out.key("rules").open('[');
+        for (int bits = 0; bits < 128; bits++) {
+            boolean[] b = new boolean[7];
+            for (int i = 0; i < 7; i++) b[i] = (bits >> i & 1) == 1;
+            out.open('[').num(bits).open('{').key("expect").open('[')
+                    .bool(AutoStartPolicy.recordsNow(b[0], b[1], b[2])).bool(AutoStartPolicy.backgroundSwitchDrawnOn(b[0], b[1]))
+                    .bool(AutoStartPolicy.asksLocationFirst(b[0], b[1], b[2])).bool(AutoStartPolicy.asksLocationOnGpsOn(b[0], b[1], b[2]))
+                    .bool(AutoStartPolicy.offersLocationOnScreen(b[0], b[1], b[2], b[3], b[4], b[5], b[6]))
+                    .bool(AutoStartPolicy.declineNote(b[0], b[1], b[2])).bool(AutoStartPolicy.screenClear(b[0], b[1], b[2], b[3], b[4], b[5]))
+                    .close(']').close('}').close(']');
+        }
+        out.close(']').close('}');
     }
 
     // ---------------------------------------------------------------- summaries

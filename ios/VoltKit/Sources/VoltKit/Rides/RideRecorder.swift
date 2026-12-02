@@ -4,8 +4,8 @@
 // the one stop path with the short-ride rule and its Undo (RideHold), and the "Service ended" gap. The caller owns the
 // clocks (wall and monotonic ms) and the link's facts; this never talks to the scooter.
 //
-// Left to the caller, as the Java service does them itself: auto-record's start gate (AutoStartPolicy, not ported yet),
-// notifications and toasts, the phone GPS track, wake locks, the automatic export and RideAutoEnds' count (it takes
+// Auto-record (observeAutoStart) starts a ride on its own through AutoStartPolicy's gate and holds. Left to the caller,
+// as the Java service does them itself: notifications and toasts, the phone GPS track, wake locks, the automatic export and RideAutoEnds' count (it takes
 // `StopOutcome.endedByItself`).
 import Foundation
 
@@ -20,6 +20,8 @@ public final class RideRecorder {
     public let library: RideLibrary
     /// The process's charge rule (the service keeps one; auto-record reads it too).
     public let chargeRule: RideChargeRule
+    /// The process's auto-record and auto ride mode holds (the service's AUTO_START): one for the whole process.
+    public let autoStart: AutoStartPolicy
     /// RideStore.discardsShort(): only Android's validations keep short rides.
     public var discardsShort = true
     public private(set) var autoStop: RideAutoStopPolicy?
@@ -30,9 +32,10 @@ public final class RideRecorder {
     public private(set) var undoOffer: String?
     public private(set) var undoOfferedAt: Int64 = -1
 
-    public init(library: RideLibrary, chargeRule: RideChargeRule = RideChargeRule()) {
+    public init(library: RideLibrary, chargeRule: RideChargeRule = RideChargeRule(), autoStart: AutoStartPolicy = AutoStartPolicy()) {
         self.library = library
         self.chargeRule = chargeRule
+        self.autoStart = autoStart
     }
 
     public var isRecording: Bool { library.activeId != nil }
@@ -149,11 +152,60 @@ public final class RideRecorder {
     public func stop(reason: String = "", wallMs: Int64, monoMs: Int64, phoneKm: (() -> Double?)? = nil) throws -> StopOutcome? {
         guard let id = library.activeId else { return nil }
         autoStop = nil
+        // The rider's own stop is the only one that holds auto-record, set before anything could start a new recording.
+        if reason.isEmpty { autoStart.riderStoppedRecording() }
         let summary = try library.stop(wallMs: wallMs, monoMs: monoMs, reason: reason, discardShort: discardsShort, phoneKm: phoneKm)
         let discarded = library.lastStopDiscarded
         if discarded { undoOffer = id; undoOfferedAt = monoMs }
         library.hold?.purge(nowWallMs: wallMs)
         return StopOutcome(rideId: id, reason: reason, summary: summary, discarded: discarded)
+    }
+
+    /// What auto-record looks at, on every Bluetooth change and service tick (ScooterService.observeAutoStart).
+    public struct AutoStartLook {
+        /// Connected to a real scooter (not the simulator), its connection number, whether it is switched off, the transport
+        /// (a new one restarts the Disconnect count) and the rider's Disconnect count.
+        public var linkUp: Bool, generation: Int, switchedOff: Bool, transport: AnyObject?, riderDisconnects: Int64
+        /// The link is down because Volt paused it out of sight, and Volt is not on screen.
+        public var ownPause: Bool
+        /// The speed push (0.1 km/h) and its own time.
+        public var speedRaw: Int, speedSampleMs: Int64
+        /// The selected scooter's id, its fresh charging reading (nil: stale or none) and a fresh speed above the
+        /// ridden-off threshold (ChargeAutoRecordPolicy.movedAway).
+        public var profile: String?, liveCharging: Bool?, movingFast: Bool
+        /// The switches (AutoStartPolicy.recordsNow's answer), whether a ride may start on this link (authenticated to the
+        /// selected scooter) and what else is busy.
+        public var enabled: Bool, canStart: Bool, chargeRecording: Bool, simulating: Bool, phoneSaving: Bool
+        public init(linkUp: Bool, generation: Int, switchedOff: Bool = false, transport: AnyObject?, riderDisconnects: Int64 = 0,
+                    ownPause: Bool = false, speedRaw: Int, speedSampleMs: Int64, profile: String?, liveCharging: Bool? = nil,
+                    movingFast: Bool = false, enabled: Bool, canStart: Bool, chargeRecording: Bool = false, simulating: Bool = false,
+                    phoneSaving: Bool = false) {
+            self.linkUp = linkUp; self.generation = generation; self.switchedOff = switchedOff; self.transport = transport
+            self.riderDisconnects = riderDisconnects; self.ownPause = ownPause; self.speedRaw = speedRaw; self.speedSampleMs = speedSampleMs
+            self.profile = profile; self.liveCharging = liveCharging; self.movingFast = movingFast; self.enabled = enabled
+            self.canStart = canStart; self.chargeRecording = chargeRecording; self.simulating = simulating; self.phoneSaving = phoneSaving
+        }
+    }
+
+    /// Auto-record: feeds the holds, and starts a ride (silently) when the scooter moves, the switches allow it, nothing
+    /// holds it and the scooter isn't charging or just did (RideChargeRule). A start that fails holds auto-record until
+    /// the next connection. Returns the new ride's id, or nil.
+    @discardableResult
+    public func observeAutoStart(_ look: AutoStartLook, monoMs: Int64, wallMs: Int64, label: () -> String,
+                                 timeZone: String? = TimeZone.current.identifier) -> String? {
+        autoStart.observeLink(connected: look.linkUp, generation: look.generation, nowMs: monoMs, switchedOff: look.switchedOff,
+                              controller: look.transport, riderDisconnects: look.riderDisconnects, ownPause: look.ownPause)
+        autoStart.observeSpeed(connected: look.linkUp, speedRaw: look.speedRaw, sampleMs: look.speedSampleMs, nowMs: monoMs)
+        chargeRule.observe(profile: look.profile, live: look.liveCharging, nowMs: monoMs)
+        if chargeRule.blocksAutoRecord(profile: look.profile, nowMs: monoMs, movingFast: look.movingFast) { return nil }
+        let moving = !look.simulating && AutoStartPolicy.moving(connected: look.linkUp, speedRaw: look.speedRaw, sampleMs: look.speedSampleMs, nowMs: monoMs)
+        guard autoStart.shouldRecord(enabled: look.enabled, moving: moving, recording: isRecording, chargeRecording: look.chargeRecording,
+                                     simulating: look.simulating, phoneSaving: look.phoneSaving, canStart: look.canStart),
+              let profile = look.profile else { return nil }
+        let id = try? start(scooterId: profile, label: label(), wallMs: wallMs, monoMs: monoMs, timeZone: timeZone, byHand: false,
+                            liveCharging: look.liveCharging)
+        if !isRecording { autoStart.recordingStartFailed() }
+        return id
     }
 
     /// Undo: brings a held ride back as if it had been kept. False when it isn't held any more.

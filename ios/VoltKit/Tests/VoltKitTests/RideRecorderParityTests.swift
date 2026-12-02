@@ -232,6 +232,57 @@ final class RideRecorderParityTests: XCTestCase {
         }
     }
 
+    /// Auto-record's gate and holds (AutoStartPolicy): every step of Java's sequences, and the static rules.
+    func testAutoStartPolicyMatchesJava() throws {
+        let json = try RecorderParity.json()["autoStart"] as! [String: Any]
+        final class Transport {}
+        var steps = 0
+        for sequence in json["sequences"] as! [[[Any]]] {
+            let policy = AutoStartPolicy()
+            let controllers = [Transport(), Transport()]
+            for step in sequence {
+                func long(_ i: Int) -> Int64 { (step[i] as! NSNumber).int64Value }
+                switch step[0] as! String {
+                case "link":
+                    policy.observeLink(connected: step[1] as! Bool, generation: Int(long(2)), nowMs: long(3), switchedOff: step[4] as! Bool,
+                                       controller: controllers[Int(long(5))], riderDisconnects: long(6), ownPause: step[7] as! Bool)
+                case "speed": policy.observeSpeed(connected: step[1] as! Bool, speedRaw: Int(long(2)), sampleMs: long(3), nowMs: long(4))
+                case "riderStoppedRecording": policy.riderStoppedRecording()
+                case "recordingStartFailed": policy.recordingStartFailed()
+                case "riderLeftRidingMode": policy.riderLeftRidingMode()
+                case "rideModeOpened": policy.rideModeOpened()
+                default: XCTFail("unknown step \(step[0])")
+                }
+                let expect = (step.last as! [String: Any])["expect"] as! [Bool]
+                XCTAssertEqual([policy.recordHeld, policy.rideModeHeld,
+                                policy.shouldRecord(enabled: true, moving: true, recording: false, chargeRecording: false, simulating: false,
+                                                    phoneSaving: false, canStart: true),
+                                policy.shouldOpenRidingMode(enabled: true, moving: true, screenClear: true)], expect, "step \(steps)")
+                steps += 1
+            }
+        }
+        XCTAssertEqual(steps, 6000)
+        for c in json["moving"] as! [[Any]] {
+            XCTAssertEqual(AutoStartPolicy.moving(connected: c[0] as! Bool, speedRaw: (c[1] as! NSNumber).intValue,
+                                                  sampleMs: (c[2] as! NSNumber).int64Value, nowMs: (c[3] as! NSNumber).int64Value),
+                           (c[4] as! [String: Any])["expect"] as? Bool)
+        }
+        for c in json["rules"] as! [[Any]] {
+            let bits = (c[0] as! NSNumber).intValue
+            let b = (0..<7).map { bits >> $0 & 1 == 1 }
+            let mine = [AutoStartPolicy.recordsNow(autoRecord: b[0], backgroundAllowed: b[1], onScreen: b[2]),
+                        AutoStartPolicy.backgroundSwitchDrawnOn(autoRecord: b[0], backgroundAllowed: b[1]),
+                        AutoStartPolicy.asksLocationFirst(phoneGps: b[0], simulating: b[1], riding: b[2]),
+                        AutoStartPolicy.asksLocationOnGpsOn(autoRecord: b[0], simulating: b[1], riding: b[2]),
+                        AutoStartPolicy.offersLocationOnScreen(autoRecord: b[0], phoneGps: b[1], hasLocation: b[2], declined: b[3],
+                                                               simulating: b[4], riding: b[5], screenClear: b[6]),
+                        AutoStartPolicy.declineNote(b[0], answered: b[1], hasLocation: b[2]),
+                        AutoStartPolicy.screenClear(resumed: b[0], windowFocused: b[1], ridingOpen: b[2], onboarding: b[3],
+                                                    inSetupOrEditor: b[4], textEntry: b[5])]
+            XCTAssertEqual(mine, (c[1] as! [String: Any])["expect"] as! [Bool], "rules \(bits)")
+        }
+    }
+
     private func firstDifference(_ mine: String, _ java: String, _ name: String) {
         let a = mine.components(separatedBy: "\n"), b = java.components(separatedBy: "\n")
         for i in 0..<max(a.count, b.count) where (i < a.count ? a[i] : "") != (i < b.count ? b[i] : "") {
