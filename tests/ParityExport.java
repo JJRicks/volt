@@ -54,6 +54,7 @@ public final class ParityExport {
                 Files.write(path, wanted);
             } else if (!Files.exists(path) || !Arrays.equals(Files.readAllBytes(path), wanted)) {
                 stale.add(file.getKey());
+                if (Files.exists(path)) firstDifference(file.getKey(), new String(Files.readAllBytes(path), StandardCharsets.UTF_8), file.getValue());
             }
         }
         if (!stale.isEmpty()) {
@@ -64,6 +65,21 @@ public final class ParityExport {
         }
         System.out.println("iPhone parity cases " + (args[0].equals("--write") ? "written" : "match Volt's Java output")
                 + ": " + cases + " cases in " + files.size() + " files");
+    }
+
+    /** Names the first line where a committed file and the Java output part, to show which cases moved. */
+    private static void firstDifference(String name, String committed, String wanted) {
+        String[] a = committed.split("\n", -1), b = wanted.split("\n", -1);
+        for (int i = 0; i < Math.max(a.length, b.length); i++) {
+            String x = i < a.length ? a[i] : "", y = i < b.length ? b[i] : "";
+            if (x.equals(y)) continue;
+            int at = 0;
+            while (at < Math.min(x.length(), y.length()) && x.charAt(at) == y.charAt(at)) at++;
+            int from = Math.max(0, at - 200);
+            System.err.println(name + " line " + (i + 1) + ", column " + (at + 1) + ":\n  committed: ..." + x.substring(from, Math.min(x.length(), at + 120))
+                    + "\n  Java now:  ..." + y.substring(from, Math.min(y.length(), at + 120)));
+            return;
+        }
     }
 
     /** Cases: one per object that carries an "expect" (or "changed") field. */
