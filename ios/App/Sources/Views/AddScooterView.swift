@@ -31,7 +31,7 @@ struct AddScooterView: View {
                         HStack(spacing: 14) {
                             ProgressView()
                             Text(L.scanning)
-                                .font(Saira.font(.regular, 17, relativeTo: .body))
+                                .font(VoltType.body.font)
                                 .foregroundStyle(VoltPalette.muted)
                         }
                     }
@@ -45,26 +45,26 @@ struct AddScooterView: View {
                 if hub.scanning && !hub.sightings.isEmpty {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text(L.scanning).font(Saira.font(.regular, 15, relativeTo: .subheadline))
+                        Text(L.scanning).font(VoltType.rowValue.font)
                     }
                     .foregroundStyle(VoltPalette.muted)
                     .padding(.horizontal, 4)
                 }
             }
             Text(L.nameChanges)
-                .font(Saira.font(.regular, 15, relativeTo: .footnote))
+                .font(VoltType.caption.font)
                 .foregroundStyle(VoltPalette.muted)
                 .padding(.horizontal, 4)
 
             // QR CODE ROUTE (later): the pairing page will show the owner key as a QR code for the camera to scan, with
             // the grouped text as the typed fallback (the plan's store-build key routes). Until then this card is a
             // disabled placeholder.
-            VoltCard(padding: 14, outlined: true) {
-                HStack(spacing: 14) {
+            VoltCard(padding: VoltMetrics.cardPadding, outlined: true) {
+                HStack(spacing: VoltMetrics.rowIconGap) {
                     VoltIconSquare(symbol: "qrcode.viewfinder", tint: VoltPalette.muted)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L.qrTitle).font(Saira.font(.bold, 18, relativeTo: .headline)).foregroundStyle(VoltPalette.muted)
-                        Text(L.qrComingLater).font(Saira.font(.regular, 15, relativeTo: .subheadline)).foregroundStyle(VoltPalette.muted)
+                        Text(L.qrTitle).font(VoltType.body.weight(.bold).font).foregroundStyle(VoltPalette.muted)
+                        Text(L.qrComingLater).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
                     }
                     Spacer(minLength: 0)
                 }
@@ -79,7 +79,7 @@ struct AddScooterView: View {
     private func notice(_ text: String) -> some View {
         VoltCard {
             Label(text, systemImage: "exclamationmark.triangle")
-                .font(Saira.font(.semibold, 17, relativeTo: .body))
+                .font(VoltType.body.weight(.semibold).font)
                 .foregroundStyle(VoltPalette.text)
         }
     }
@@ -91,21 +91,21 @@ struct SightingCard: View {
     var chevron = true
 
     var body: some View {
-        VoltCard(padding: 14, outlined: true) {
-            HStack(spacing: 14) {
+        VoltCard(padding: VoltMetrics.cardPadding, outlined: true) {
+            HStack(spacing: VoltMetrics.rowIconGap) {
                 VoltIconSquare(symbol: "scooter")
                 VStack(alignment: .leading, spacing: 2) {
                     Text(sighting.name.isEmpty ? L.genericScooter : sighting.name)
-                        .font(Saira.font(.bold, 19, relativeTo: .headline))
+                        .font(VoltType.body.weight(.bold).font)
                         .foregroundStyle(VoltPalette.text)
                     Text(sighting.modelName.isEmpty ? L.unknownModel : sighting.modelName)
-                        .font(Saira.font(.regular, 16, relativeTo: .subheadline))
+                        .font(VoltType.rowValue.font)
                         .foregroundStyle(VoltPalette.muted)
                     HStack(spacing: 6) {
                         Image(systemName: "cellularbars", variableValue: SightingCard.strength(sighting.rssi))
                             .foregroundStyle(VoltPalette.accentText)
                         Text(L.signal(sighting.rssi))
-                            .font(Saira.font(.regular, 15, relativeTo: .footnote))
+                            .font(VoltType.caption.font)
                             .foregroundStyle(VoltPalette.muted)
                             .monospacedDigit()
                         if saved { VoltPill(text: L.alreadySaved) }
@@ -116,7 +116,7 @@ struct SightingCard: View {
                 Spacer(minLength: 0)
                 if chevron {
                     Image(systemName: "chevron.right")
-                        .font(.body.weight(.semibold))
+                        .voltSymbol(13, weight: .semibold)
                         .foregroundStyle(VoltPalette.muted)
                         .accessibilityHidden(true)
                 }
@@ -190,7 +190,7 @@ struct OwnerKeyView: View {
                 }
                 .foregroundStyle(VoltPalette.accentText)
             }
-            .font(Saira.font(.regular, 16, relativeTo: .subheadline))
+            .font(VoltType.rowValue.font)
             .foregroundStyle(VoltPalette.muted)
             .padding(.horizontal, 4)
 
@@ -201,27 +201,29 @@ struct OwnerKeyView: View {
                 Text(L.ownerKeyHint)
                 Text(L.ownerKeyStored)
             }
-            .font(Saira.font(.regular, 15, relativeTo: .footnote))
+            .font(VoltType.caption.font)
             .foregroundStyle(VoltPalette.muted)
             .padding(.horizontal, 4)
 
             VStack(alignment: .leading, spacing: 8) {
                 Text(L.nameYourScooter)
-                    .font(Saira.font(.regular, 16, relativeTo: .subheadline))
+                    .font(VoltType.rowValue.font)
                     .foregroundStyle(VoltPalette.muted)
                 TextField(L.scooterName, text: $entry.name,
                           prompt: Text(sighting.map { $0.modelName.isEmpty ? L.scooterName : $0.modelName } ?? L.scooterName)
                               .foregroundStyle(VoltPalette.muted))
-                    .font(Saira.font(.regular, 20, relativeTo: .body))
+                    // Ui.styleSearch's field (Ui.java:218-224): 16 / 14 dp padding, 52 dp tall, 14 dp corners.
+                    .font(VoltType.body.font)
                     .foregroundStyle(VoltPalette.text)
                     .textInputAutocapitalization(.words)
-                    .padding(.horizontal, 18).padding(.vertical, 16)
-                    .background(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1.5))
+                    .padding(.horizontal, 16).padding(.vertical, 14)
+                    .frame(minHeight: 52)
+                    .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1.5))
             }
             .padding(.top, 8)
 
             if let error = entry.error {
-                Text(error).font(Saira.font(.semibold, 16, relativeTo: .body)).foregroundStyle(VoltPalette.accentText)
+                Text(error).font(VoltType.body.weight(.semibold).font).foregroundStyle(VoltPalette.accentText)
             }
         } bottom: {
             Button(L.saveAndContinue, action: save)
