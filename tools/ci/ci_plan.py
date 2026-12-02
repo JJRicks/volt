@@ -11,7 +11,8 @@ Two workflows call it from a small ubuntu job, and print its key=value lines int
       english=true|false   whether english-proof is needed.
 
 The decisions are the pure functions below; main() only reads GitHub through `gh api` (GH_TOKEN, GITHUB_REPOSITORY,
-GITHUB_EVENT_NAME, GITHUB_RUN_ID from the job's environment). Any question GitHub can't answer means "run it".
+GITHUB_EVENT_NAME, GITHUB_RUN_ID from the job's environment). Any question GitHub can't answer means "run it", and
+the workflows read only an explicit "false" as "skip": a crash fails the step (pipefail) and a missing answer runs.
 """
 import argparse
 import fnmatch
@@ -38,6 +39,8 @@ MAC_BACKUP = [
     "src/com/jjricks/volt/KeyBackups.java",
     "tests/ParityExportBackup*.java",
     "tests/RealData*.java",
+    # The kit's backup files come from BackupTestStore's rich data, which uses BackupArchiveTest and BackupPlanTest.
+    "tests/Backup*.java",
 ]
 # english-proof may skip a pull request whose every path is one of these: iPhone files and the parity exporters,
 # which the Android app never reads.
@@ -71,9 +74,14 @@ def english_needed(event, paths, file_count):
     return not all(_matches(path, ENGLISH_SKIPPABLE) for path in paths)
 
 
-def is_stale(sha, head_sha):
-    """The run's commit is no longer its branch's (or pull request's) head. Unknown head: not stale."""
-    return bool(head_sha) and head_sha != sha
+def is_stale(event, sha, head_sha):
+    """The run's commit is no longer its pull request's (or branch's) head. Unknown head: not stale.
+
+    Never for a push to main: a push that touches no iPhone file starts no run of this workflow, so main's run for an
+    iPhone merge may be the only one even when main has already moved on, and it is the backstop for what the pull
+    request's checks missed.
+    """
+    return event != "push" and bool(head_sha) and head_sha != sha
 
 
 def _start(run):
@@ -119,12 +127,15 @@ def _changed_paths(repo, pr):
 
 
 def _head(repo, pr, branch):
+    """The head commit, or "" when GitHub's answer isn't one (an error, an empty or malformed reply)."""
     try:
         if pr:
-            return _gh(f"repos/{repo}/pulls/{pr}", jq=".head.sha").strip()
-        return _gh(f"repos/{repo}/git/ref/heads/{branch}", jq=".object.sha").strip()
+            head = _gh(f"repos/{repo}/pulls/{pr}", jq=".head.sha").strip()
+        else:
+            head = _gh(f"repos/{repo}/git/ref/heads/{branch}", jq=".object.sha").strip()
     except (subprocess.CalledProcessError, OSError):
         return ""
+    return head if len(head) == 40 and all(c in "0123456789abcdef" for c in head) else ""
 
 
 def _runs(repo, sha, run_id):
@@ -132,6 +143,8 @@ def _runs(repo, sha, run_id):
     try:
         me = json.loads(_gh(f"repos/{repo}/actions/runs/{run_id}", jq="{id, run_started_at, status, path}"))
         workflow = os.path.basename(me["path"])
+        if not isinstance(me["id"], int):
+            return None, []
         out = _gh(f"repos/{repo}/actions/workflows/{workflow}/runs?head_sha={sha}&per_page=100",
                   jq=".workflow_runs[] | {id, run_started_at, status}")
         runs = [json.loads(line) for line in out.splitlines() if line]
@@ -140,7 +153,7 @@ def _runs(repo, sha, run_id):
                 jobs = _gh(f"repos/{repo}/actions/runs/{run['id']}/jobs", jq=".jobs[] | {name, conclusion}")
                 run["jobs"] = [json.loads(line) for line in jobs.splitlines() if line]
         return me, runs
-    except (subprocess.CalledProcessError, OSError, ValueError, KeyError):
+    except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError):
         return None, []
 
 
@@ -164,7 +177,7 @@ def main(argv=None):
 
     run = True
     head = _head(repo, args.pr, args.branch)
-    if is_stale(args.sha, head):
+    if is_stale(event, args.sha, head):
         print(f"{args.sha} is no longer the head ({head}): a newer commit's run checks the branch.", file=sys.stderr)
         run = False
     else:

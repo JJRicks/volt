@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Cases for tools/ci/ci_plan.py: which CI jobs run for which changed paths and events, duplicate runs, stale commits."""
+import contextlib
+import io
 import os
+import subprocess
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "ci"))
 import ci_plan  # noqa: E402
@@ -72,7 +76,8 @@ class MacJob(unittest.TestCase):
                      "src/com/jjricks/volt/AppDataArchive.java", "src/com/jjricks/volt/AppDataBackup.java",
                      "src/com/jjricks/volt/RideArchive.java", "src/com/jjricks/volt/RideBackup.java",
                      "src/com/jjricks/volt/KeyBackups.java", "tests/ParityExportBackup.java",
-                     "tests/ParityExportBackupContainer.java", "tests/RealDataFixtures.java", "tests/RealDataDigest.java"):
+                     "tests/ParityExportBackupContainer.java", "tests/RealDataFixtures.java", "tests/RealDataDigest.java",
+                     "tests/BackupTestStore.java", "tests/BackupArchiveTest.java", "tests/BackupPlanTest.java"):
             self.assertTrue(mac(["src/com/jjricks/volt/Protocol.java", path]), path)
 
     def test_a_rename_out_of_ios_app_runs(self):
@@ -150,11 +155,58 @@ class Duplicates(unittest.TestCase):
 
 class Stale(unittest.TestCase):
     def test_head_moved(self):
-        self.assertTrue(ci_plan.is_stale("a" * 40, "b" * 40))
+        for event in ("pull_request", "workflow_dispatch"):
+            self.assertTrue(ci_plan.is_stale(event, "a" * 40, "b" * 40), event)
 
     def test_still_head_or_unknown(self):
-        self.assertFalse(ci_plan.is_stale("a" * 40, "a" * 40))
-        self.assertFalse(ci_plan.is_stale("a" * 40, ""))
+        self.assertFalse(ci_plan.is_stale("pull_request", "a" * 40, "a" * 40))
+        self.assertFalse(ci_plan.is_stale("pull_request", "a" * 40, ""))
+
+    def test_never_for_a_push_to_main(self):
+        # An iPhone merge, then a docs-only merge seconds later (which starts no run of this workflow): main's run for
+        # the iPhone merge still checks it.
+        self.assertFalse(ci_plan.is_stale("push", "a" * 40, "b" * 40))
+
+
+class Main(unittest.TestCase):
+    """main() with GitHub answering badly: every answer must still mean "run it"."""
+
+    ENV = {"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "7"}
+    SHA = "a" * 40
+
+    def run_main(self, gh, mode, event):
+        argv = [mode, "--pr", "5"] + (["--sha", self.SHA, "--branch", "b"] if mode == "ios" else [])
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, dict(self.ENV, GITHUB_EVENT_NAME=event)), \
+                mock.patch.object(ci_plan, "_gh", gh), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(ci_plan.main(argv), 0)
+        return dict(line.split("=", 1) for line in out.getvalue().split())
+
+    @staticmethod
+    def failing(*args, **kwargs):
+        raise subprocess.CalledProcessError(1, "gh")
+
+    BROKEN = {
+        "error": failing.__func__,
+        "empty": lambda *a, **k: "",
+        "malformed": lambda *a, **k: "{not json\n<html>",
+    }
+
+    def test_english_runs_on_any_broken_answer(self):
+        for name, gh in self.BROKEN.items():
+            self.assertEqual(self.run_main(gh, "english", "pull_request"), {"english": "true"}, name)
+
+    def test_ios_runs_on_any_broken_answer(self):
+        for event in ("pull_request", "workflow_dispatch", "push"):
+            for name, gh in self.BROKEN.items():
+                self.assertEqual(self.run_main(gh, "ios", event), {"run": "true", "app": "true"}, (event, name))
+
+    def test_an_exception_in_main_exits_non_zero(self):
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "ci", "ci_plan.py")
+        env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_REPOSITORY", "GITHUB_EVENT_NAME")}
+        result = subprocess.run([sys.executable, "-I", script, "english"], env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
 
 
 if __name__ == "__main__":

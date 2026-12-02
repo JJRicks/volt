@@ -151,7 +151,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
-        run: python3 -I tools/ci/ci_plan.py english --pr "$PR" | tee -a "$GITHUB_OUTPUT"
+        # pipefail: a crash in the script fails this step instead of passing with no answer; english-proof reads only
+        # an explicit "false" as skip, so a missing answer runs it.
+        run: |
+          set -o pipefail
+          python3 -I tools/ci/ci_plan.py english --pr "$PR" | tee -a "$GITHUB_OUTPUT"
 
   english-proof:
     # Not on the private ARM workers, for the same reasons as android-build.
@@ -160,7 +164,7 @@ jobs:
     # reads none of them, so its English-fallback answer can't change. Anything else, pushes to main and hand-started
     # runs always run it, and a release still proves zero English fallback over the whole app.
     needs: changes
-    if: needs.changes.outputs.english == 'true'
+    if: needs.changes.outputs.english != 'false'
     runs-on: ubuntu-latest
     # Measured 5.4 to 9.6 minutes over 8 runs (Nov 13 2026). It runs tests/run.sh, which alone has taken
     # up to 9.8 minutes in core-tests, plus three builds; 25 is about twice that slowest case.

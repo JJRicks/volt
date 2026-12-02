@@ -154,10 +154,14 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           BRANCH: ${{ github.head_ref || github.ref_name }}
           PR: ${{ github.event.pull_request.number }}
-        run: python3 -I tools/ci/ci_plan.py ios --sha "$SHA" --branch "$BRANCH" --pr "$PR" | tee -a "$GITHUB_OUTPUT"
+        # pipefail: a crash in the script fails this step instead of passing with no answer. The jobs below read only
+        # an explicit "false" as skip, so a missing answer runs them.
+        run: |
+          set -o pipefail
+          python3 -I tools/ci/ci_plan.py ios --sha "$SHA" --branch "$BRANCH" --pr "$PR" | tee -a "$GITHUB_OUTPUT"
       - name: Nothing to check, so cancel this run rather than end green
         # A stale commit (a newer one's run checks the branch) or a duplicate (another run already covers this commit).
-        if: steps.plan.outputs.run != 'true'
+        if: steps.plan.outputs.run == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" || echo "Couldn't cancel (read-only token); the jobs skip."
@@ -166,7 +170,7 @@ jobs:
     # Linux, in the official Swift container pinned by version and digest. VoltKit's logic and its tests need no Mac;
     # the Apple-only pieces are fenced, with Linux-only stand-ins for the tests (ios/README.md, "Linux").
     needs: plan
-    if: needs.plan.outputs.run == 'true'
+    if: needs.plan.outputs.run != 'false'
     concurrency:
       group: ios-swift-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
       cancel-in-progress: true
@@ -208,7 +212,7 @@ jobs:
     # ("Sign to Run Locally"), which the Simulator's Keychain needs. Then the Swift package on macOS, as the swift job
     # ran it before it moved to Linux: the Apple code paths that Linux replaces with stand-ins, and volt-probe.
     needs: plan
-    if: needs.plan.outputs.run == 'true' && needs.plan.outputs.app == 'true'
+    if: needs.plan.outputs.run != 'false' && needs.plan.outputs.app != 'false'
     concurrency:
       group: ios-app-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
       cancel-in-progress: true

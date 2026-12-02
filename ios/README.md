@@ -38,11 +38,23 @@ What is skipped when (both workflows; paths include every renamed file's old pat
 
 | Check | Skipped when | Otherwise |
 | --- | --- | --- |
-| `swift`, `app` (iPhone workflow) | The run's commit is no longer the head of its branch or pull request, or another run for the same commit started earlier, hasn't finished, hasn't failed a job and hasn't skipped its Mac job (a re-run counts from when it was re-run). The run then cancels itself, so it never ends green. | They run. |
-| `app` | A pull request changes only `src/`, `tests/`, `docs/`, `ios/Parity/` or Markdown outside `ios/App/`, and none of it can change the backup parity data or the replay kit's backups (`ios/Parity/backup-*`, `src/com/jjricks/volt/Backup*.java`, `AppDataArchive`, `AppDataBackup`, `RideArchive`, `RideBackup`, `KeyBackups`, `tests/ParityExportBackup*.java`, `tests/RealData*.java`). | It runs, and always for pushes to main, hand-started runs, an unreadable or empty file list, or one at GitHub's 3000-file limit. |
+| `swift`, `app` (iPhone workflow) | The run's commit is no longer the head of its branch or pull request (never for pushes to main: main's run is the backstop, and a later non-iPhone merge starts no run of this workflow), or another run for the same commit started earlier, hasn't finished, hasn't failed a job and hasn't skipped its Mac job (a re-run counts from when it was re-run). The run then cancels itself, so it never ends green. | They run. |
+| `app` | A pull request changes only `src/`, `tests/`, `docs/`, `ios/Parity/` or Markdown outside `ios/App/`, and none of it can change the backup parity data or the replay kit's backups (`ios/Parity/backup-*`, `src/com/jjricks/volt/Backup*.java`, `AppDataArchive`, `AppDataBackup`, `RideArchive`, `RideBackup`, `KeyBackups`, `tests/ParityExportBackup*.java`, `tests/RealData*.java`, `tests/Backup*.java`). | It runs, and always for pushes to main, hand-started runs, an unreadable or empty file list, or one at GitHub's 3000-file limit. |
 | `english-proof` (core workflow, `tests.yml`) | A pull request changes only `ios/`, `tests/ParityExport*.java` or `tests/parity-exports.tsv`. It shows as skipped. | It runs, under the same always-run cases. A release still proves zero English fallback over the whole app. |
 
 Each job's concurrency group is per branch, so a newer commit cancels an older commit's waiting or running job.
+
+The plan job and the core workflow's `changes` job fail if `tools/ci/ci_plan.py` crashes, and the jobs after them skip
+only on an explicit "false": a missing answer runs them.
+
+Known limits, accepted to keep the workflow readable:
+
+- **Re-run failed jobs** on an old commit doesn't re-run `plan`, so the still-the-head rule isn't applied again; the
+  re-run jobs then join the branch's groups and can cancel the newer commit's. Use it on the head only.
+- **A hand-started run stands down** for an earlier run of its commit whose Mac decision isn't known yet (its `plan`
+  hasn't finished). If that run then skips the Mac job, start the workflow again by hand.
+- **A commit pushed** between `plan` reading the head and the jobs starting isn't seen; the newer commit's own run
+  cancels the older jobs when its jobs start.
 
 Linux-only stand-ins (test-only; never compiled for the iPhone or the Mac):
 
