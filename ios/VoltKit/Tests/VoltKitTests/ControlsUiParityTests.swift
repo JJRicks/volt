@@ -27,6 +27,34 @@ final class ControlsUiParityTests: XCTestCase {
         }
     }
 
+    func testResultChipTimeIsAndroids() throws {
+        let java = try load()["resultChipMs"] as! Int
+        XCTAssertEqual(ControlPanel.resultChipMs, Int64(java), "MainActivity.RESULT_CHIP_MS")
+    }
+
+    /// The lock slide: geometry and the release rule, exactly (Float, as Java computes it).
+    func testLockSliderMatchesJava() throws {
+        let cases = try load()["slider"] as! [[String: Any]]
+        XCTAssertGreaterThan(cases.count, 10)
+        func f(_ v: Any?) -> Float { Float(Parity.double(v)!) }
+        for c in cases {
+            let w = f(c["width"]), h = f(c["height"]), rtl = c["rtl"] as! Bool
+            let g = LockSliderGeometry(width: w, height: h, rightToLeft: rtl)
+            let context = "\(w)x\(h) rtl \(rtl)"
+            XCTAssertEqual(g.diameter.bitPattern, f(c["diameter"]).bitPattern, context)
+            XCTAssertEqual(g.radius.bitPattern, f(c["radius"]).bitPattern, context)
+            XCTAssertEqual(g.firstCenter.bitPattern, f(c["firstCenter"]).bitPattern, context)
+            XCTAssertEqual(g.travel.bitPattern, f(c["travel"]).bitPattern, context)
+            for pair in c["centers"] as! [[Any]] {
+                XCTAssertEqual(g.centerFor(f(pair[0])).bitPattern, f(pair[1]).bitPattern, "\(context) center \(pair[0])")
+            }
+            for row in c["positions"] as! [[Any]] {
+                XCTAssertEqual(g.positionFor(f(row[0])).bitPattern, f(row[1]).bitPattern, "\(context) position \(row[0])")
+                XCTAssertEqual(LockSliderGeometry.releaseLocks(x: f(row[0]), width: w), row[2] as! Bool, "\(context) release \(row[0])")
+            }
+        }
+    }
+
     func testRowsEachModelOffersMatchJava() throws {
         let models = try load()["models"] as! [[String: Any]]
         XCTAssertGreaterThan(models.count, 40)

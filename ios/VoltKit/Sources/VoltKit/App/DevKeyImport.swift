@@ -1,8 +1,9 @@
 // DEBUG builds only: a one-time owner-key import for a developer's test on a real iPhone, with no Add a scooter step.
 // At launch the app looks for Documents/dev-import/key.txt (one line: the 12-hex-character key) and mac.txt (the
 // scooter's advertised address), saves the key to the Keychain for the saved scooter at that address (adding one if
-// there is none), then deletes both files, and logs only "dev key imported". A refused import keeps its files (so the
-// developer can see what went wrong and fix them) and logs only the reason, never the key. Like Add, it never
+// there is none), then deletes both files, and logs only "dev key imported". A refused import moves its files aside to
+// dev-import/refused/ (kept so the developer can see what went wrong, never imported again by themselves) and logs
+// only the reason, never the key. Like Add, it never
 // overwrites a working key: for a scooter that already has a different one, the import waits as a pending key until it
 // passes the owner check, and a different key already waiting is never replaced or dropped (it can't be shown here),
 // even when the import is the saved key itself. Release builds don't contain this code at all.
@@ -19,11 +20,13 @@ public enum DevKeyImport {
         /// passes (OwnerKeyStore.savePending), so a mistyped import can't replace the key that works.
         case pending(UUID)
         /// The files were there but unusable, or a different key is waiting (the reason names no key or address). The
-        /// files stay.
+        /// files move to dev-import/refused/.
         case refused(String)
     }
 
     public static let folderName = "dev-import"
+    /// Where a refused import's files go: kept, never imported automatically.
+    public static let refusedFolderName = "refused"
 
     @discardableResult
     public static func run(documents: URL, scooters: SavedScooterStore, keys: OwnerKeyStore,
@@ -40,7 +43,15 @@ public enum DevKeyImport {
             if let left = try? fileManager.contentsOfDirectory(atPath: folder.path), left.isEmpty {
                 try? fileManager.removeItem(at: folder)
             }
-        case .refused(let reason): log("dev key import refused: " + reason)
+        case .refused(let reason):
+            log("dev key import refused: " + reason)
+            let aside = folder.appendingPathComponent(refusedFolderName, isDirectory: true)
+            try? fileManager.createDirectory(at: aside, withIntermediateDirectories: true)
+            for file in [keyFile, macFile] where fileManager.fileExists(atPath: file.path) {
+                let target = aside.appendingPathComponent(file.lastPathComponent)
+                try? fileManager.removeItem(at: target)
+                if (try? fileManager.moveItem(at: file, to: target)) == nil { try? fileManager.removeItem(at: file) }
+            }
         case .nothing: break
         }
         return outcome

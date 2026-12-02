@@ -121,7 +121,7 @@ xcodebuild -project Volt.xcodeproj -scheme Volt -destination 'platform=iOS Simul
   reply can bring the next request while iOS holds the app's timers; a dropped link is reopened with a pending
   connect, which never times out. Proved only on hardware (phase 1's exit test).
 - **DEBUG builds only:** a one-time key import for a developer's real-iPhone test (`Documents/dev-import/key.txt`
-  and `mac.txt`, deleted after reading), a dashboard look switch (A, Volt; B, native iOS, for comparison), and
+  and `mac.txt`, deleted once imported; a refused import's files move to `dev-import/refused/` and are never retried), a dashboard look switch (A, Volt; B, native iOS, for comparison), and
   `-voltRender <screen>` launch arguments that open a screen with made-up data for simulator renders. None of it is in
   a Release build.
 

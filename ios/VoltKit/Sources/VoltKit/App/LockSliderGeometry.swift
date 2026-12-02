@@ -1,0 +1,38 @@
+// The lock bar's slide, ported from Volt's LockSliderGeometry.java and MainActivity.LockControl's touch rule: a
+// horizontal thumb whose travel stays even in a tall bar. Positions run from 0 (unlocked, the start edge) to 1 (locked,
+// the end edge). A release sets the side the finger ends on (past the bar's middle: locked); anything else snaps back.
+// Parity: ios/Parity/controls-ui-v1.json ("slider"). Only + − × ÷ and min/max, in Float as the Java computes them, so they match exactly.
+
+public struct LockSliderGeometry: Equatable, Sendable {
+    public let diameter, radius, firstCenter, travel: Float
+    public let rightToLeft: Bool
+    private let width: Float
+
+    /// Android's lock bar: maximumDiameter 58 dp, inset 5 dp.
+    public static let maximumDiameter: Float = 58, inset: Float = 5
+
+    public init(width: Float, height: Float, maximumDiameter: Float = LockSliderGeometry.maximumDiameter,
+                inset: Float = LockSliderGeometry.inset, rightToLeft: Bool = false) {
+        diameter = Swift.max(0, Swift.min(Swift.min(height, maximumDiameter), width / 2))
+        radius = Swift.max(0, diameter / 2 - inset)
+        firstCenter = diameter / 2
+        travel = Swift.max(0, width - diameter)
+        self.width = width
+        self.rightToLeft = rightToLeft
+    }
+
+    /// The thumb's centre, as an x coordinate from the bar's left edge.
+    public func centerFor(_ position: Float) -> Float {
+        let fromStart = firstCenter + travel * Swift.max(0, Swift.min(1, position))
+        return rightToLeft ? width - fromStart : fromStart
+    }
+
+    /// The position a touch at x (from the bar's left edge) points at.
+    public func positionFor(_ x: Float) -> Float {
+        let fromStart = rightToLeft ? width - x : x
+        return Swift.max(0, Swift.min(1, (fromStart - firstCenter) / Swift.max(1, travel)))
+    }
+
+    /// LockControl's release: the locked side when the finger lifts past the bar's middle (left to right layouts).
+    public static func releaseLocks(x: Float, width: Float) -> Bool { x > width / 2 }
+}

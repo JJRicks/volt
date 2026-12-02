@@ -101,6 +101,7 @@ final class ControlPanelTests: XCTestCase {
         XCTAssertEqual(rig.scene.scooter.changes.count, 1, "written")
         rig.session.linkLost()
         XCTAssertEqual(rig.forward.outcomes.last, .notConfirmed(feature: "lock", lastRead: nil))
+        // (Kept while the link is down; the reconnect's new session clears it.)
         let bar = rig.lock
         XCTAssertEqual(bar.note, ControlsText.lockNotConfirmed)
         XCTAssertFalse(bar.live)
@@ -133,7 +134,7 @@ final class ControlPanelTests: XCTestCase {
         let done = rig.row("cruise_control")!
         XCTAssertEqual(done.current, 1)
         XCTAssertFalse(done.pending)
-        XCTAssertEqual(done.note, ControlsText.resultConfirmed)
+        XCTAssertNil(done.note, "success says nothing (Android's resultChip)")
         // A choice: energy recovery's levels, with Android's labels.
         let ers = rig.row("energy_recovery")!
         XCTAssertEqual(ers.options.map(\.label), ["Off", "Low", "Medium", "High"])
@@ -151,6 +152,77 @@ final class ControlPanelTests: XCTestCase {
         XCTAssertEqual(rig.panel.change("cruise_control", to: 1), .refused(.moving, ControlsText.reasonMoving))
         XCTAssertEqual(rig.row("cruise_control")?.note, ControlsText.reasonMoving)
         XCTAssertTrue(rig.scene.scooter.changes.isEmpty)
+        // The refusal drops once a status arrives more than RESULT_CHIP_MS after it (Android's resultChip).
+        rig.run(2)
+        XCTAssertEqual(rig.row("cruise_control")?.note, ControlsText.reasonMoving, "still within 4 s")
+        rig.run(4)
+        XCTAssertNil(rig.row("cruise_control")?.note)
+    }
+
+    func testResultNotesFollowAndroidsChipRule() {
+        let rig = open()
+        // A failure: Not confirmed, kept while the session is down, cleared by the reconnect's new session.
+        rig.scene.scooter.appliesChanges = false
+        guard case .sent = rig.panel.change("cruise_control", to: 1) else { return XCTFail("cruise refused") }
+        rig.run(8)
+        XCTAssertEqual(rig.forward.outcomes.last, .notConfirmed(feature: "cruise_control", lastRead: 0))
+        XCTAssertNotEqual(rig.session.state, .ready)
+        XCTAssertEqual(rig.panel.shownResult("cruise_control"), .notConfirmed)
+        rig.panel.attach(Session(owner: OwnerIdentity(hex: SimulationScene.ownerKey)!, link: rig.scene.scooter, scheduler: rig.clock))
+        XCTAssertNil(rig.panel.shownResult("cruise_control"), "a reconnect clears it")
+    }
+
+    func testARowKeepsItsDescriptionBesideItsNote() {
+        let rig = open()
+        let expiry = rig.row("lock_expiry")!
+        XCTAssertEqual(expiry.about, "Stays locked when off; know PIN.")
+        rig.scene.speedRaw = 150
+        rig.run(1)
+        _ = rig.panel.change("lock_expiry", to: expiry.options.first { $0.value != expiry.current }!.value)
+        let refused = rig.row("lock_expiry")!
+        XCTAssertNotNil(refused.note)
+        XCTAssertEqual(refused.about, "Stays locked when off; know PIN.", "the PIN warning stays")
+    }
+
+    func testScheduledChargingIsNeverOffered() throws {
+        let rig = open()
+        XCTAssertNil(rig.row("timed_charging"), "not on the iPhone page until ChargeScheduleController is ported")
+        XCTAssertNil(rig.row("charge_start"))
+        guard case .invalid = rig.panel.change("timed_charging", to: 1) else { return XCTFail("a bare On reached the session") }
+        XCTAssertTrue(rig.scene.scooter.changes.isEmpty)
+        // No model's page places it.
+        let models = try Parity.load("controls-ui-v1.json")["models"] as! [[String: Any]]
+        for m in models {
+            let pid = m["advertisedPid"] as! String
+            let d = DeviceDescriptor.of(serial: m["serial"] as? String, advertisedPid: pid, advertisedWallMs: pid.isEmpty ? 0 : 1)
+            XCTAssertNil(ControlPanel.placement("timed_charging", d, topSpeed: ControlsPages.topSpeedCard(d), lab: ModelRegistry.experimental(d)), pid)
+        }
+    }
+
+    func testAToggleWithNoReportedValueIsUnknownAndNeverWritten() {
+        // A status too short to hold Low Battery Mode's field (offset 32).
+        let rig = open(scene: { scene in
+            if let status = scene.scooter.replies[.vehicle] { scene.scooter.replies[.vehicle] = Array(status.prefix(33)) }
+        })
+        let row = rig.row("low_power")!
+        XCTAssertEqual(row.kind, .toggle)
+        XCTAssertNil(row.current, "unknown, never Off")
+        XCTAssertNil(row.currentText)
+        XCTAssertFalse(row.enabled)
+        guard case .refused(.fieldAbsent, _) = rig.panel.change("low_power", to: 1) else { return XCTFail("an unknown toggle wrote") }
+        XCTAssertTrue(rig.scene.scooter.changes.isEmpty)
+        XCTAssertEqual(rig.row("charge_limit")?.current, 80, "the fields it has still read")
+    }
+
+    func testTheLockBarTakesTheNewestReportFromEither0x70Or0x90() {
+        let rig = open()
+        XCTAssertEqual(rig.lock.state, .locked)
+        // A push says unlocked (0x90's lock field: 1 unlocked, 2 locked) before the next status read.
+        var home = [UInt8](repeating: 0, count: 19)
+        home[8] = 1
+        rig.scene.scooter.push(0x90, home)
+        rig.clock.advance(50)
+        XCTAssertEqual(rig.lock.state, .unlocked)
     }
 
     func testOutOfBoundsValuesAreNeverOffered() {

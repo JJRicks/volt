@@ -128,6 +128,11 @@ public enum ControlsText {
     public static func resultRejected(_ code: Int) -> String { "Rejected (\(code))" }
     public static let resultCancelled = "Cancelled before sending"
     public static let resultAcceptedUnreadable = "Accepted; state not exposed by firmware"
+    /// main_chip_rejected, main_chip_not_confirmed: a failed change's note (Android's failureWords).
+    public static let chipRejected = "Rejected"
+    public static let chipNotConfirmed = "Not confirmed"
+    /// VoiceOver's value while a change waits, after the last confirmed state.
+    public static let updatingAccessibility = "Updating"
     /// main_speed_confirming_visible
     public static let confirming = "Confirming…"
     /// main_row_unconfirmed: an owner saw this model keep its old value after a change.

@@ -274,7 +274,8 @@ final class DevKeyImportTests: XCTestCase {
         }
         XCTAssertEqual(keys.pendingKeyText(for: existing.id), "ABCDEF012345")
         XCTAssertEqual(keys.keyText(for: existing.id), "860012345678")
-        XCTAssertTrue(exists("key.txt"), "a refused import keeps its files")
+        XCTAssertFalse(exists("key.txt"), "never retried automatically")
+        XCTAssertTrue(exists("refused/key.txt"), "a refused import's files are kept aside")
         // The working key itself while a different key waits: refused too (the waiting key is never dropped unseen).
         try write("key.txt", "860012345678")
         try write("mac.txt", "11:22:33:44:55:66")
@@ -282,9 +283,12 @@ final class DevKeyImportTests: XCTestCase {
             return XCTFail("the saved key's import ignored the waiting key")
         }
         XCTAssertEqual(keys.pendingKeyText(for: existing.id), "ABCDEF012345")
-        XCTAssertTrue(exists("key.txt"))
+        XCTAssertTrue(exists("refused/key.txt"))
+        XCTAssertFalse(exists("key.txt"))
         // With nothing waiting, the working key itself: nothing changes.
         keys.discardPending(for: existing.id)
+        try write("key.txt", "860012345678")
+        try write("mac.txt", "11:22:33:44:55:66")
         XCTAssertEqual(DevKeyImport.run(documents: documents, scooters: scooters, keys: keys) { _ in }, .imported(existing.id))
         XCTAssertEqual(keys.keyText(for: existing.id), "860012345678")
         XCTAssertFalse(exists("key.txt"))
@@ -304,6 +308,7 @@ final class DevKeyImportTests: XCTestCase {
         }
         XCTAssertNil(keys.keyText(for: existing.id))
         try write("key.txt", "ABCDEF012345")
+        try write("mac.txt", "11:22:33:44:55:66")
         XCTAssertEqual(DevKeyImport.run(documents: documents, scooters: scooters, keys: keys) { _ in }, .imported(existing.id))
         XCTAssertEqual(keys.keyText(for: existing.id), "ABCDEF012345")
         XCTAssertFalse(keys.hasPending(for: existing.id))
@@ -332,7 +337,7 @@ final class DevKeyImportTests: XCTestCase {
         XCTAssertEqual(keys.keyText(for: id), "860012345678")
     }
 
-    func testRefusesBadFilesAndKeepsThem() throws {
+    func testRefusesBadFilesAndMovesThemAside() throws {
         for (key, mac) in [("86001234567", "11:22:33:44:55:66"), ("86:00:12:34:56:78", "11:22:33:44:55:66"),
                            ("860012345678", "not an address"), ("860012345678", "")] {
             try write("key.txt", key)
@@ -343,9 +348,10 @@ final class DevKeyImportTests: XCTestCase {
                                            keys: OwnerKeyStore(backend: backend)) { logs.append($0) }
             guard case .refused = outcome else { return XCTFail("\(key) \(mac): \(outcome)") }
             XCTAssertTrue(backend.accounts.isEmpty)
-            XCTAssertTrue(exists("key.txt"), "a refused import keeps its files")
-            XCTAssertEqual(exists("mac.txt"), !mac.isEmpty)
-            try? FileManager.default.removeItem(at: documents.appendingPathComponent("dev-import/mac.txt"))
+            XCTAssertFalse(exists("key.txt"), "never retried automatically")
+            XCTAssertTrue(exists("refused/key.txt"), "kept aside")
+            XCTAssertEqual(exists("refused/mac.txt"), !mac.isEmpty)
+            try? FileManager.default.removeItem(at: documents.appendingPathComponent("dev-import/refused"))
             XCTAssertFalse(logs.joined().contains("8600"), "no key in the log")
             try FileManager.default.createDirectory(at: documents.appendingPathComponent("dev-import"), withIntermediateDirectories: true)
         }

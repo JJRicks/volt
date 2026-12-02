@@ -30,11 +30,40 @@ final class ParityExportControlsUi {
             {"", "25732"}, {"", "26112"}, {"", "26122"}, {"", "26432"}, {"", "23531"}, {"", "25042"}, {"", "25052"},
             {"", "25062"}};
 
-    static String build() {
+    static String build(java.nio.file.Path root) {
         ParityExport.Json out = new ParityExport.Json();
         out.open('{');
         out.key("format").str("volt-parity").key("version").num(ParityExport.VERSION).key("generator").str("tests/ParityExportControlsUi.java")
                 .key("covers").str("ControlsPages and MainActivity's offered, rowOffered, topSpeedCard and labOffered by model");
+
+        // MainActivity.RESULT_CHIP_MS, read from the source (MainActivity is an Android class the JVM suite doesn't compile).
+        String main;
+        try { main = new String(java.nio.file.Files.readAllBytes(root.resolve("src/com/jjricks/volt/MainActivity.java")), "UTF-8"); }
+        catch (java.io.IOException e) { throw new RuntimeException(e); }
+        java.util.regex.Matcher chip = java.util.regex.Pattern.compile("RESULT_CHIP_MS=(\\d+)").matcher(main);
+        if (!chip.find()) throw new IllegalStateException("RESULT_CHIP_MS not found");
+        out.key("resultChipMs").num(Long.parseLong(chip.group(1)));
+
+        // LockSliderGeometry, and LockControl's release rule (previewX > width / 2).
+        out.key("slider").open('[');
+        float[][] sizes = {{390, 64}, {361, 58}, {343, 72}, {100, 120}, {80, 40}, {0, 0}, {1032, 58}, {58, 58}, {116, 30}};
+        for (float[] size : sizes) {
+            for (boolean rtl : new boolean[] {false, true}) {
+                LockSliderGeometry g = new LockSliderGeometry(size[0], size[1], 58, 5, rtl);
+                out.open('{').key("width").dbl(size[0]).key("height").dbl(size[1]).key("rtl").bool(rtl)
+                        .key("diameter").dbl(g.diameter).key("radius").dbl(g.radius).key("firstCenter").dbl(g.firstCenter).key("travel").dbl(g.travel);
+                out.key("centers").open('[');
+                for (float p : new float[] {-0.5f, 0, 0.25f, 0.5f, 0.75f, 1, 1.5f}) out.open('[').dbl(p).dbl(g.centerFor(p)).close(']');
+                out.close(']');
+                out.key("positions").open('[');
+                for (float x : new float[] {-10, 0, 20, size[0] / 4, size[0] / 2, size[0] / 2 + 1, size[0] * 3 / 4, size[0], size[0] + 10}) {
+                    out.open('[').dbl(x).dbl(g.positionFor(x)).bool(x > size[0] / 2f).close(']');
+                }
+                out.close(']');
+                out.close('}');
+            }
+        }
+        out.close(']');
 
         out.key("never").open('[');
         for (String id : ControlsPages.NEVER) out.str(id);

@@ -121,15 +121,24 @@ public final class ControlPanel {
                                ControlsPages.batteryModes, ControlsPages.lights, ControlsPages.lightsLine, ControlsPages.lightsStar,
                                ControlsPages.security]
 
+    /// MainActivity.RESULT_CHIP_MS: a failure's note stays until a status observed this long after it (Android's
+    /// resultChip). Checked against the Java in ios/Parity/controls-ui-v1.json.
+    public static let resultChipMs: Int64 = 4000
+
     public private(set) var session: Session?
-    private var results: [String: Result] = [:]
+    /// Each control's latest result and when it came (the session clock).
+    private var results: [String: (result: Result, atMs: Int64)] = [:]
     private var lastLock: LockBar.State = .unknown
     private var confirmations = 0
 
     public init() {}
 
-    /// The connection's current session (a new one after each reconnect). Results and the last lock state stay.
-    public func attach(_ session: Session?) { self.session = session }
+    /// The connection's current session (a new one after each reconnect). A new session clears the result notes, as
+    /// Android's reconnect clears its chips; the last lock state stays (shown as last known).
+    public func attach(_ session: Session?) {
+        if session !== self.session { results.removeAll() }
+        self.session = session
+    }
 
     // MARK: changes
 
@@ -140,11 +149,17 @@ public final class ControlPanel {
     /// Changes one control through Session.change. A value the row doesn't offer never reaches the session.
     @discardableResult
     public func change(_ feature: String, to value: Int) -> ChangeRequest {
-        // The lock has its own bar; the PIN and proximity unlock are never offered on the iPhone.
-        guard !ControlsPages.never.contains(feature) else { return .invalid(ControlsText.refusalNotAvailable) }
+        // Only a row the page shows as changeable: never the lock (its own bar), the PIN, proximity unlock, an
+        // Experimental entry or Scheduled charging (Android's ChargeScheduleController flow isn't ported).
         guard let session else { return record(feature, .refused(.notConnected, ControlsText.reasonNotConnected)) }
+        guard changeable(feature, session.descriptor) else { return .invalid(ControlsText.refusalNotAvailable) }
         guard offered(feature, session).contains(value) else {
             return record(feature, .invalid(ControlsText.refusalOutsideDomain))
+        }
+        // A toggle whose field the latest status doesn't report is unknown, never Off: a tap writes nothing.
+        let decision = session.decision(feature)
+        if ScooterCommands.feature(feature)?.type == .toggle, decision.variant?.readable == true, decision.current == nil {
+            return record(feature, .refused(.fieldAbsent, ControlsText.reasonFieldAbsent))
         }
         return record(feature, session.change(feature, to: value))
     }
@@ -169,7 +184,7 @@ public final class ControlPanel {
             feature = f
             result = reason.map { .refused(CapabilityResolver.text($0)) } ?? .cancelled
         }
-        results[feature] = result
+        results[feature] = (result, from.runtime.nowMs)
         if feature == "lock", case .confirmed = result { confirmations += 1 }
     }
 
@@ -177,7 +192,7 @@ public final class ControlPanel {
         let request = request ?? .refused(.notConnected, ControlsText.reasonNotConnected)
         switch request {
         case .sent, .alreadySet: results[feature] = nil
-        case .refused(_, let words), .invalid(let words): results[feature] = .refused(words)
+        case .refused(_, let words), .invalid(let words): results[feature] = (.refused(words), session?.runtime.nowMs ?? 0)
         }
         return request
     }
@@ -189,10 +204,24 @@ public final class ControlPanel {
         return Snapshot(lock: lockBar(session), sections: sections(session), live: session.state == .ready)
     }
 
+    /// The note to show for a result now, by Android's resultChip rule: nothing for a success; a failure or refusal
+    /// until a status observed more than resultChipMs after it (while the session is open).
+    func shownResult(_ key: String) -> Result? {
+        guard let entry = results[key], entry.result != .confirmed else { return nil }
+        if let s = session, s.state == .ready, s.status.accepted, s.status.observedMs > entry.atMs + ControlPanel.resultChipMs { return nil }
+        return entry.result
+    }
+
     private func lockBar(_ s: Session?) -> LockBar {
-        let live = s?.state == .ready && s?.status.fresh(s!.runtime.nowMs, CapabilityResolver.statusMaxAgeMs) == true
+        // The newest lock report from either the status read (0x70) or the scooter's push (0x90), as the dashboard's
+        // telemetry keeps it; live while that report is fresh and the session open.
         var state = lastLock
-        if let s, let value = s.decision("lock").current { state = value == 1 ? .locked : value == 0 ? .unlocked : .unknown }
+        var live = false
+        if let s, let metric = s.telemetry.metric("lock_status"), let value = metric.numericValue, metric.updatedMs >= 0 {
+            state = value == 1 ? .locked : value == 0 ? .unlocked : .unknown
+            let age = s.runtime.nowMs - metric.updatedMs
+            live = s.state == .ready && age >= 0 && age <= CapabilityResolver.statusMaxAgeMs
+        }
         if live { lastLock = state }
         let pending = s?.pendingChange?.request.feature == "lock"
         let target: Bool? = live && !pending && state != .unknown ? state == .unlocked : nil
@@ -200,7 +229,7 @@ public final class ControlPanel {
     }
 
     private func lockNote() -> String? {
-        switch results["lock"] {
+        switch shownResult("lock") {
         case nil, .confirmed?: return nil
         case .notConfirmed?, .acceptedUnreadable?: return ControlsText.lockNotConfirmed
         case .cancelled?: return ControlsText.lockConnectionLost
@@ -211,18 +240,28 @@ public final class ControlPanel {
 
     /// Which rows each page shows for a model, and how: decided from the model alone, so it's kept per descriptor
     /// (ModelRegistry.experimental compares the model with every listed one).
-    private enum Placement { case topSpeed, ordinary, experimental }
-    private struct Placed { let key: String; let placement: Placement }
+    enum Placement { case topSpeed, ordinary, experimental }
+    struct Placed { let key: String; let placement: Placement }
     private struct PagePlan { let page: String; let rows: [Placed] }
     private var layout: (descriptor: DeviceDescriptor, pages: [PagePlan])?
 
-    private static func placement(_ id: String, _ d: DeviceDescriptor, topSpeed: Bool, lab: [String]) -> Placed? {
+    static func placement(_ id: String, _ d: DeviceDescriptor, topSpeed: Bool, lab: [String]) -> Placed? {
         guard let f = ScooterCommands.feature(id), !ControlsPages.never.contains(id), f.type != .time, f.type != .pin,
-              !f.sensitive, !f.requiresBond else { return nil }
+              !f.sensitive, !f.requiresBond, !ControlPanel.notOnPhone.contains(id) else { return nil }
         if id == "maximum_speed" && topSpeed { return Placed(key: id, placement: .topSpeed) }
         if ControlsPages.rowOffered(id, d) { return Placed(key: id, placement: .ordinary) }
         if ControlsPages.labOffered(id, d, lab: lab) { return Placed(key: id, placement: .experimental) }
         return nil
+    }
+
+    /// Rows Android shows that the iPhone leaves out until their flow is ported: Scheduled charging needs
+    /// ChargeScheduleController (a start time first, a past start moved forward, the clock, Charge done by), so a bare
+    /// On is never sent.
+    public static let notOnPhone = ["timed_charging"]
+
+    /// A row the page shows as changeable now (an ordinary row or the top speed card).
+    private func changeable(_ feature: String, _ d: DeviceDescriptor) -> Bool {
+        pageLayout(d).contains { $0.rows.contains { $0.key == feature && $0.placement != .experimental } }
     }
 
     private func pageLayout(_ d: DeviceDescriptor) -> [PagePlan] {
@@ -291,7 +330,9 @@ public final class ControlPanel {
         let current = decision.current
         let live = s.state == .ready
         let pending = s.pendingChange.flatMap { $0.request.feature == f.key ? $0.request.value : nil }
-        let enabled = live && pending == nil && s.pendingChange == nil && decision.rowTappable && !values.isEmpty
+        // A toggle with no reported value is unknown (never shown or written as Off).
+        let unknownToggle = kind == .toggle && current == nil
+        let enabled = live && pending == nil && s.pendingChange == nil && decision.rowTappable && !values.isEmpty && !unknownToggle
         return Row(key: f.key, label: f.label, about: f.description, kind: kind, unit: decision.variant?.unit ?? f.unit, options: options,
                    current: current, currentText: current.map { decision.label($0) }, enabled: enabled, pendingValue: pending,
                    note: note(f.key, decision, pending: pending != nil, live: live, descriptor: s.descriptor))
@@ -306,13 +347,12 @@ public final class ControlPanel {
     /// controlNote), else "Unconfirmed here" where an owner saw this model keep its old value.
     private func note(_ key: String, _ d: CapabilityResolver.Decision, pending: Bool, live: Bool, descriptor: DeviceDescriptor) -> String? {
         if pending { return ControlsText.confirming }
-        if let result = results[key] {
+        // Android's failureWords: Rejected, else Not confirmed; a refusal keeps the gate's words. Success says nothing.
+        if let result = shownResult(key) {
             switch result {
-            case .confirmed: return ControlsText.resultConfirmed
-            case .notConfirmed: return ControlsText.resultNotConfirmed
-            case .rejected(let code): return ControlsText.resultRejected(code)
-            case .acceptedUnreadable: return ControlsText.resultAcceptedUnreadable
-            case .cancelled: return ControlsText.resultCancelled
+            case .confirmed: break
+            case .rejected: return ControlsText.chipRejected
+            case .notConfirmed, .acceptedUnreadable, .cancelled: return ControlsText.chipNotConfirmed
             case .refused(let words): return words
             }
         }
