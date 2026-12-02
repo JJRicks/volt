@@ -129,6 +129,10 @@ final class TextCatalogParityTests: XCTestCase {
     /// Volt's integer plural rules against Apple's own CLDR data (a .stringsdict rendered by Foundation for each locale),
     /// for 0 to 200 and a few large numbers: an independent check of the rules both phones' cases share.
     func testPluralRulesMatchApplesCLDR() throws {
+        #if !canImport(Darwin)
+        // Apple's stringsdict plural engine is what this checks; swift-corelibs-foundation 6.1 crashes in it on Linux.
+        throw XCTSkip("Apple's plural rules: Linux CI skips it; the app job runs it on macOS.")
+        #endif
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("volt-plural-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         // No "zero" item: Foundation serves it for 0 in every language, whatever CLDR says (none of Volt's languages has it).

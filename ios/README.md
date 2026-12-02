@@ -64,8 +64,10 @@ Linux-only stand-ins (test-only; never compiled for the iPhone or the Mac):
 - **Keychain**: `KeychainSecretBackend` is already Apple only; VoltKit's tests use `InMemorySecretBackend`, and the app's
   Keychain test runs in the `app` job.
 
-Skipped on Linux (both run in the `app` job): `WritePathReviewTests.testTheRealClocks` (it checks the Mach clocks
-themselves) and `RideRecorderTests.testRepairingALargeJournalStreams` (it measures the Mach memory footprint). One
+Skipped on Linux (all three run in the `app` job): `WritePathReviewTests.testTheRealClocks` (it checks the Mach clocks
+themselves), `RideRecorderTests.testRepairingALargeJournalStreams` (it measures the Mach memory footprint) and
+`TextCatalogParityTests.testPluralRulesMatchApplesCLDR` (it checks Apple's stringsdict plural engine, which crashes in
+swift-corelibs-foundation 6.1 on x86_64 Linux). One
 assertion is Apple only: `RideRecorderTests.testTheHoldFolderIsOutOfBackupsAndPurgedAtOpen` checks the Undo folder's
 `isExcludedFromBackup` on Apple platforms only (Linux has no device backups); the rest of that test runs everywhere. Linux only: `LinuxTestCryptoTests.testSHA256MatchesFIPS180` (Apple platforms don't compile the stand-in).
 
