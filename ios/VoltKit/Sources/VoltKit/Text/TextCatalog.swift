@@ -1,5 +1,5 @@
 // The iPhone app's one text catalog (ios/README.md, "Text"): every word the app shows, keyed by Android's string names,
-// read from Volt.xcstrings, which tools/l10n/gen_ios_catalog.py generates from Android's res/values*/strings*.xml and
+// read from Volt.xcstrings.json, which tools/l10n/gen_ios_catalog.py generates from Android's res/values*/strings*.xml and
 // ios/Text/strings_ios.xml (the iPhone-only English) for all of Volt's languages.
 //
 // It renders as Android's T does (T.render, T.renderPlural and AndroidText): a key's text in the shown language, else
@@ -189,12 +189,13 @@ public enum TextCatalog {
         var languages: [String] = []
     }
 
-    /// Read once, on first use.
+    /// Read once, on first use. The file is a String Catalog stored as .json, so Xcode copies it as is: its String
+    /// Catalog compiler wants every plural to take its count from a format argument, and Android's quantity is separate.
     static let store: Store = {
-        guard let url = Bundle.module.url(forResource: "Volt", withExtension: "xcstrings"),
+        guard let url = Bundle.module.url(forResource: "Volt.xcstrings", withExtension: "json"),
               let data = try? Data(contentsOf: url),
               let store = parse(data) else {
-            assertionFailure("Volt.xcstrings is missing or unreadable")
+            assertionFailure("Volt.xcstrings.json is missing or unreadable")
             return Store()
         }
         return store

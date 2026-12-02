@@ -160,7 +160,7 @@ Java behind them, run `bash tests/parity-export.sh`, port the change to VoltKit,
 
 ## Text
 
-Every word the app shows comes from one catalog, `VoltKit/Sources/VoltKit/Text/Volt.xcstrings`, keyed by Android's
+Every word the app shows comes from one catalog, `VoltKit/Sources/VoltKit/Text/Volt.xcstrings.json`, keyed by Android's
 string names, in all eleven of Volt's languages. `tools/l10n/gen_ios_catalog.py` generates it from Android's
 `res/values*/strings*.xml` and the iPhone-only English in `ios/Text/strings_ios.xml` (same XML format and rules as
 Android's; keys start with `ios_`). Never edit the catalog by hand: change the XML and run `bash tests/parity-export.sh`
@@ -171,7 +171,9 @@ iOS workflow fail when either is out of date.
   by CLDR category and numbered arguments. Android's `%N$s` becomes `%N$@`, `%N$d` becomes `%N$lld`, `%%` stays; a key
   Android shows as written (no `%` in its English, or `formatted="false"`) has every `%` doubled. Argument numbers never
   change, so each translation keeps its own order. A language folder that lacks a key leaves it out (`pt-BR` first
-  falls back to `pt-PT`'s `values-pt`, as Android does). The file is copied into VoltKit's bundle as is.
+  falls back to `pt-PT`'s `values-pt`, as Android does). It is stored as `.xcstrings.json` and copied into VoltKit's
+  bundle as is: Xcode's String Catalog compiler would refuse its plurals, whose count is a separate quantity as on
+  Android, not a format argument (rename it to `.xcstrings` to open it in Xcode's editor).
 - **Rendering:** `TextCatalog.string(key, args...)` and `TextCatalog.plural(key, quantity, args...)`, as Android's
   `T.render` and `T.renderPlural`: the shown language's text, else English; a plural's item by the CLDR rules of the
   language whose text is shown ("other" when that item is missing); numbers as plain ASCII digits. `TextCatalog`

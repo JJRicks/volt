@@ -166,7 +166,7 @@ sources+=("$TEST_DIR/ParityExportControls.java")
 sources+=("$TEST_DIR/ParityExportControlsUi.java")
 # The iPhone display units' cases (DisplayUnits, DisplayTemperature and the screens' unit rules): ios/Parity/units-v1.json.
 sources+=("$TEST_DIR/ParityExportUnits.java")
-# The iPhone text catalog's cases (T in every language against ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings): ios/Parity/text-v1.json.
+# The iPhone text catalog's cases (T in every language against ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings.json): ios/Parity/text-v1.json.
 sources+=("$TEST_DIR/ParityExportText.java")
 # Model compatibility suites (separate block to limit merge conflicts with sibling branches).
 COMPAT_TESTS=(DeviceDescriptor AdvertisedIdentity StatusFields WireCommands ModelRegistry ScooterPowerState CapabilityResolver MutationGate ReadPolicy DiscoveryCoordinator CompatibilityReport TestJournal GuidedTest ReportInvite ConnectionReport UpdateCheck VersionName DriveModeSurvey NaveeModels IssueReport ModelTiles CommandLog DiagnosticsBundle CrashRecord ProximityFollowUp)
@@ -228,7 +228,7 @@ done
 javac --release 8 -encoding UTF-8 -d "$TEST_BUILD_DIR/classes" "${unique_sources[@]}"
 # The iPhone parity kit (ios/README.md): Volt's Java output for the frame, reading and model cases that ios/VoltKit
 # replays. tests/parity-export.sh rewrites them after a deliberate change (VOLT_PARITY_WRITE=1 stops here).
-# The iPhone's text catalog (ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings) is generated from res/values*/strings*.xml and
+# The iPhone's text catalog (ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings.json) is generated from res/values*/strings*.xml and
 # ios/Text/strings_ios.xml by tools/l10n/gen_ios_catalog.py; it must match them, as the parity cases must match the Java.
 if [[ "${VOLT_PARITY_WRITE:-}" == 1 ]]; then
     python3 -I "$APP_DIR/tools/l10n/gen_ios_catalog.py" --write

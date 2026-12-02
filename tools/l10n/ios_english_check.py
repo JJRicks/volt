@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The iPhone's English check: user-facing English in Swift outside the text catalog may only shrink.
 
-Every word the iPhone app shows belongs in its text catalog (ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings, from
+Every word the iPhone app shows belongs in its text catalog (ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings.json, from
 Android's strings and ios/Text/strings_ios.xml), read through VoltKit's TextCatalog. This check scans the app's and
 VoltKit's Swift sources for string literals that look like English words a person reads, and compares the count per
 file with ios/Text/english-baseline.tsv: a file may hold fewer than its baseline (then lower the baseline with

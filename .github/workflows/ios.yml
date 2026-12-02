@@ -74,7 +74,7 @@ on:
       - 'src/com/jjricks/volt/LearnedChargerMatch.java'
       - 'src/com/jjricks/volt/ChargeTaperMatcher.java'
       - '.github/workflows/ios.yml'
-      # The text catalog (ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings) and its cases come from Android's strings.
+      # The text catalog (ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings.json) and its cases come from Android's strings.
       - 'res/values*/strings*.xml'
       - 'l10n/lang/**'
       - 'tools/l10n/gen_catalog.py'

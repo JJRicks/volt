@@ -83,7 +83,7 @@ final class ParityExportText {
         out.open('{');
         out.key("format").str("volt-parity").key("version").num(ParityExport.VERSION).key("generator").str("tests/ParityExportText.java")
                 .key("covers").str("T.render and T.renderPlural in every language (Android's folders, plural rules and English "
-                        + "fallback) against the iPhone's TextCatalog and ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings");
+                        + "fallback) against the iPhone's TextCatalog and ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings.json");
         out.key("quantities").open('[');
         for (long q : QUANTITIES) out.num(q);
         out.close(']');

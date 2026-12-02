@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the iPhone app's text catalog (ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings) from Android's strings.
+"""Generate the iPhone app's text catalog (ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings.json) from Android's strings.
 
 One catalog for every word the iPhone app shows, keyed by Android's string names, in all of Volt's languages:
 
@@ -7,7 +7,9 @@ One catalog for every word the iPhone app shows, keyed by Android's string names
   res/values-*/strings*.xml          the other languages, one per l10n/lang/*.tsv row
   ios/Text/strings_ios.xml           iPhone-only English (keys start with ios_), in the same XML format
 
-The output is an Apple String Catalog (.xcstrings, JSON): Apple's one-file format for all languages, with plural
+The output is an Apple String Catalog (the .xcstrings JSON schema, stored as .xcstrings.json so Xcode copies it
+rather than compiling it: Xcode's compiler wants each plural's count to be a format argument, and Android's quantity
+is separate): Apple's one-file format for all languages, with plural
 variations and numbered arguments. VoltKit's TextCatalog reads it at run time and renders it the way Android's T does,
 so the same key and arguments give the same text on both phones (ios/Parity/text-v1.json proves it; see
 ios/README.md, "Text"). Conversion rules:
@@ -42,7 +44,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gen_catalog  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-CATALOG = os.path.join("ios", "VoltKit", "Sources", "VoltKit", "Text", "Volt.xcstrings")
+CATALOG = os.path.join("ios", "VoltKit", "Sources", "VoltKit", "Text", "Volt.xcstrings.json")
 IOS_SOURCE = os.path.join("ios", "Text", "strings_ios.xml")
 IOS_PREFIX = "ios_"
 PLACEHOLDER = re.compile(r"%(?:(\d+)\$)?([-#+ 0,(]*)(\d+)?(?:\.(\d+))?([a-zA-Z%])")

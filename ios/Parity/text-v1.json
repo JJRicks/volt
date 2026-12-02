@@ -2,7 +2,7 @@
   "format":"volt-parity",
   "version":1,
   "generator":"tests/ParityExportText.java",
-  "covers":"T.render and T.renderPlural in every language (Android's folders, plural rules and English fallback) against the iPhone's TextCatalog and ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings",
+  "covers":"T.render and T.renderPlural in every language (Android's folders, plural rules and English fallback) against the iPhone's TextCatalog and ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings.json",
   "quantities":[
     0,
     1,
