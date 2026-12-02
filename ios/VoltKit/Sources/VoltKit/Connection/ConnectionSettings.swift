@@ -6,14 +6,15 @@ import Foundation
 
 public enum ConnectionSettings {
     /// Android's auto_connect: connect to the active scooter when Volt opens. On by default.
-    public static let autoConnectKey = "auto_connect"
-    public static let autoConnectDefault = true
+    public static let autoConnectKey = PrefsRegistry.App.autoConnect.name
+    public static let autoConnectDefault = PrefsRegistry.App.autoConnect.defaultValue!
     /// Android's background_connection (ScooterService.BACKGROUND_CONNECTION): stay connected out of sight. Off by default.
-    public static let backgroundConnectionKey = "background_connection"
-    public static let backgroundConnectionDefault = false
+    public static let backgroundConnectionKey = PrefsRegistry.App.backgroundConnection.name
+    public static let backgroundConnectionDefault = PrefsRegistry.App.backgroundConnection.defaultValue!
 
+    /// Read through the settings store (Prefs), as auto_connect is.
     public static func backgroundConnection(_ defaults: UserDefaults) -> Bool {
-        defaults.object(forKey: backgroundConnectionKey) as? Bool ?? backgroundConnectionDefault
+        Prefs(UserDefaultsPrefStorage(defaults)).get(PrefsRegistry.App.backgroundConnection) ?? backgroundConnectionDefault
     }
 }
 

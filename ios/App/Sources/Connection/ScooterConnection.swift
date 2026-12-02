@@ -122,7 +122,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private var noChargeLimit = false, chargeAlertsOffered = false
     /// Whether the estimator last saw the link up, so a drop is observed once (the observers' disconnected/linkLost).
     private var chargeLinked = false
-    private let defaults: UserDefaults
+    /// Android's preferences (VoltKit's Prefs) in the given UserDefaults.
+    private let prefs: Prefs
     /// Called with the readings to keep for Home after the link ends and across restarts (LastKnownReadings): at most
     /// every five seconds while open, and at once when the link ends (ScooterService.persistHistory). Saved scooters only.
     var onLastKnown: ((LastKnownReadings) -> Void)?
@@ -141,7 +142,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
          saved: @escaping () -> SavedScooter?, allSaved: @escaping () -> [SavedScooter] = { [] },
          keyFor: @escaping () -> OwnerIdentity?, addPick: UUID? = nil, defaults: UserDefaults = .standard) {
         self.scooterID = scooterID
-        self.defaults = defaults
+        self.prefs = Prefs(UserDefaultsPrefStorage(defaults))
         self.title = title
         self.transport = transport
         self.scheduler = scheduler
@@ -150,7 +151,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         self.keyFor = keyFor
         self.addPick = addPick
         transport.events = self
-        if let key = chargeTimeKey { chargeTimePreferred = ChargeTimeReadings.preferred(defaults.string(forKey: key)) }
+        if let pref = chargeTimePref { chargeTimePreferred = ChargeTimeReadings.preferred(prefs.get(pref)) }
     }
 
     func start() {
@@ -362,14 +363,14 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// The profile the estimator keys its observers by: the saved scooter, or the simulation.
     var chargeProfile: String { scooterID?.uuidString ?? "simulation" }
     /// Where the time tile's choice is kept: saved scooters only (the simulation keeps it in memory).
-    private var chargeTimeKey: String? { scooterID.flatMap { ChargeTimeReadings.key($0.uuidString) } }
+    private var chargeTimePref: Pref<String>? { scooterID.flatMap { PrefsRegistry.App.chargeTimeReading($0.uuidString) } }
 
     /// The time tile's other reading becomes the one shown, and is remembered for this scooter.
     func switchChargeTime() {
         guard let charging, charging.two else { return }
         let shown = ChargeTimeReadings.shown(true, chargeTimePreferred)
         chargeTimePreferred = ChargeTimeReadings.other(shown)
-        if let key = chargeTimeKey { defaults.set(ChargeTimeReadings.encode(chargeTimePreferred), forKey: key) }
+        if let pref = chargeTimePref { prefs.set(pref, ChargeTimeReadings.encode(chargeTimePreferred)) }
     }
 
     /// The estimator's setup for this session: the saved scooter's profile, the transport's serial, the model's products.

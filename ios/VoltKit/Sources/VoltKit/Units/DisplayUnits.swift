@@ -44,16 +44,17 @@ public enum UnitWords {
     public static let temperature = "Temperature", celsiusOption = "Celsius · °C", fahrenheitOption = "Fahrenheit · °F"
 }
 
-/// Android's two unit preferences, by their exact names, values and defaults.
+/// Android's two unit preferences, by their exact names, values and defaults (PrefsRegistry's "units" and
+/// "temperature_unit", read through Prefs).
 public enum UnitPreferences {
     /// Distance and speed: "mi" (Android's default), "km" or "dual" (both, miles first).
-    public static let unitsKey = "units"
-    public static let unitsDefault = "mi"
-    public static let unitsValues = ["mi", "km", "dual"]
+    public static let unitsKey = PrefsRegistry.App.units.name
+    public static let unitsDefault = PrefsRegistry.App.units.defaultValue!
+    public static let unitsValues = PrefsRegistry.App.units.rule.choices
     /// Temperature: "c" (Android's default) or "f".
-    public static let temperatureKey = "temperature_unit"
-    public static let temperatureDefault = "c"
-    public static let temperatureValues = ["c", "f"]
+    public static let temperatureKey = PrefsRegistry.App.temperatureUnit.name
+    public static let temperatureDefault = PrefsRegistry.App.temperatureUnit.defaultValue!
+    public static let temperatureValues = PrefsRegistry.App.temperatureUnit.rule.choices
 
     /// The settings rows' options, as MoreScreen.units lists them: (label, stored value).
     public static let unitsOptions: [(label: String, value: String)] =
@@ -63,12 +64,12 @@ public enum UnitPreferences {
 
     /// The stored distance setting, Android's default when there's none or it isn't one Android knows.
     public static func units(_ defaults: UserDefaults = .standard) -> String {
-        normalizedUnits(defaults.string(forKey: unitsKey))
+        Prefs(UserDefaultsPrefStorage(defaults)).valid(PrefsRegistry.App.units) ?? unitsDefault
     }
 
     /// The stored temperature setting, Android's default when there's none or it isn't one Android knows.
     public static func temperature(_ defaults: UserDefaults = .standard) -> String {
-        normalizedTemperature(defaults.string(forKey: temperatureKey))
+        Prefs(UserDefaultsPrefStorage(defaults)).valid(PrefsRegistry.App.temperatureUnit) ?? temperatureDefault
     }
 
     /// A stored value as one of Android's ("mi", "km", "dual"), else Android's default, so a choice always shows.
