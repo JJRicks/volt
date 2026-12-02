@@ -16,7 +16,7 @@ struct ControlsView: View {
     var body: some View {
         VoltPage(title: L.controlsTitle) {
             if let c = model.connection {
-                ControlsList(connection: c, exitSimulation: { model.disconnect(); router.path = [] })
+                ControlsList(connection: c, exitSimulation: { model.exitSimulation(); router.path = [] })
             } else {
                 Text(ControlsText.controlsNotConnected)
                     .font(Saira.font(.regular, 17, relativeTo: .body))
