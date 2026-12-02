@@ -18,7 +18,8 @@ enum VoltPalette {
     }
     // Ui.java (Android): bg, surface, raised, text, muted, accent, accentText, ok, outline.
     static let background = dynamic(0xF3F3F0, 0x111211)
-    static let surface = dynamic(0xFFFFFF, 0x1F201E)
+    static let surfaceHex: (light: UInt32, dark: UInt32) = (0xFFFFFF, 0x1F201E)
+    static let surface = dynamic(surfaceHex.light, surfaceHex.dark)
     static let raised = dynamic(0xECECE8, 0x2A2B28)
     static let text = dynamic(0x161716, 0xF4F5F0)
     static let muted = dynamic(0x62645E, 0x9A9C95)
@@ -27,8 +28,22 @@ enum VoltPalette {
     static let ok = dynamic(0x1E8A47, 0x5FCB7E)
     static let outline = dynamic(0xDADAD5, 0x3A3B37)
     static let track = dynamic(0xE2E2DD, 0x2E2F2C)
-    /// Secondary text that is no longer current (a stale range line): fainter than muted.
-    static let stale = dynamic(0x9C9E98, 0x63655F)
+    /// Secondary text that is no longer current (a stale range line, 20 pt so large text): fainter than muted (about
+    /// 5.9:1) but still readable, at least 3:1 on the card in both themes: 3.54:1 light, 3.60:1 dark (WCAG contrast;
+    /// VoltThemeTests checks the numbers).
+    static let staleHex: (light: UInt32, dark: UInt32) = (0x878983, 0x75776F)
+    static let stale = dynamic(staleHex.light, staleHex.dark)
+}
+
+/// WCAG 2 contrast ratio of two sRGB colours (1...21).
+func contrastRatio(_ a: UInt32, _ b: UInt32) -> Double {
+    func luminance(_ hex: UInt32) -> Double {
+        let channels = [16, 8, 0].map { Double((hex >> UInt32($0)) & 255) / 255 }
+            .map { $0 <= 0.03928 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+        return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+    }
+    let (x, y) = (luminance(a), luminance(b))
+    return (max(x, y) + 0.05) / (min(x, y) + 0.05)
 }
 
 extension UIColor {

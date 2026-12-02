@@ -151,13 +151,16 @@ struct ValueText {
     let unit: String
     /// Live by the reading's own rule; a last-known value is drawn muted, as Android greys it.
     let live: Bool
+    /// False for the dash: no value has arrived, so there's nothing "last known" to read.
+    let hasValue: Bool
     init(_ v: ReadingValue) {
         number = v.number ?? L.noReading
         unit = v.number == nil ? "" : v.unit
         live = v.live
+        hasValue = v.number != nil
     }
     var joined: String { unit.isEmpty ? number : number + " " + unit }
-    init(text: String, live: Bool) { number = text; unit = ""; self.live = live }
-    /// VoiceOver's value for a muted reading: it's read as last known, never as current.
-    var accessibilityValue: String? { live ? nil : L.lastKnown }
+    init(text: String, live: Bool) { number = text; unit = ""; self.live = live; hasValue = text != L.noReading }
+    /// VoiceOver's value for a muted reading: it's read as last known, never as current. The dash adds nothing.
+    var accessibilityValue: String? { live || !hasValue ? nil : L.lastKnown }
 }

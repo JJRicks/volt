@@ -45,15 +45,38 @@ final class AppModel: ObservableObject {
         return model.isEmpty ? L.genericScooter : model
     }
 
+    enum AddError: Error, Equatable {
+        /// The scooter has a new key waiting for its owner check (the scooter may already hold it), and this Add would
+        /// replace or drop it: the owner must see it and confirm they've saved it first (pendingKeyAtRisk).
+        case pendingKeyNotSaved
+    }
+
+    /// The new key already waiting for this scooter's owner check that adding `keyText` would replace or drop, so Add
+    /// shows it (masked, with reveal and Copy) and waits for the owner to confirm they've saved it. Nil: nothing at risk
+    /// (no pending key, or the same key typed again, which just keeps it).
+    func pendingKeyAtRisk(_ sighting: ScanSighting, keyText: String) -> String? {
+        guard let existing = ScooterMatcher.match(sighting.candidate, among: store.scooters)?.scooter,
+              let pending = keys.pendingKeyText(for: existing.id) else { return nil }
+        return pending == OwnerKeyText.normalize(keyText) ? nil : pending
+    }
+
     /// Add a scooter: saves the picked scooter (identifier, address, model ID) and its key, then connects to it.
     /// For a scooter that's already saved with a key, the new key waits (OwnerKeyStore.savePending) until it passes the
-    /// owner check, so a mistyped key never replaces the one that works.
+    /// owner check, so a mistyped key never replaces the one that works. A key already waiting is replaced or dropped
+    /// only once the owner confirms they've saved it (pendingKeyAtRisk); otherwise this throws pendingKeyNotSaved.
     @discardableResult
-    func add(_ sighting: ScanSighting, keyText: String, name: String) throws -> SavedScooter {
+    func add(_ sighting: ScanSighting, keyText: String, name: String, pendingKeySaved: Bool = false) throws -> SavedScooter {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if let existing = ScooterMatcher.match(sighting.candidate, among: store.scooters)?.scooter {
-            if keys.hasKey(for: existing.id) {
-                if keys.keyText(for: existing.id) == OwnerKeyText.normalize(keyText) { keys.discardPending(for: existing.id) }
+            if pendingKeyAtRisk(sighting, keyText: keyText) != nil,
+               !ForgetGate.mayForget(hasKey: true, ownerConfirmedSaved: pendingKeySaved) {
+                throw AddError.pendingKeyNotSaved
+            }
+            let typed = OwnerKeyText.normalize(keyText)
+            if typed != nil, keys.pendingKeyText(for: existing.id) == typed {
+                // The same new key again: it keeps waiting for the owner check.
+            } else if keys.hasKey(for: existing.id) {
+                if keys.keyText(for: existing.id) == typed { keys.discardPending(for: existing.id) }
                 else { try keys.savePending(keyText, for: existing.id) }
             } else {
                 try keys.save(keyText, for: existing.id)

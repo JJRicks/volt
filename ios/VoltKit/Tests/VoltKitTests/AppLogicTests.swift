@@ -246,6 +246,43 @@ final class DevKeyImportTests: XCTestCase {
         XCTAssertEqual(scooters.scooters.count, 1)
     }
 
+    func testNeverReplacesAWorkingKey() throws {
+        let scooters = SavedScooterStore(storage: InMemoryScooterListStorage())
+        let keys = OwnerKeyStore(backend: InMemorySecretBackend())
+        let existing = SavedScooter(name: "Mine", hardwareAddress: "66:55:44:33:22:11")
+        scooters.put(existing)
+        try keys.save("860012345678", for: existing.id)
+        // A different (maybe mistyped) import waits for the owner check, like Add's new key.
+        try write("key.txt", "abcdef012345")
+        try write("mac.txt", "11:22:33:44:55:66")
+        var logs: [String] = []
+        XCTAssertEqual(DevKeyImport.run(documents: documents, scooters: scooters, keys: keys) { logs.append($0) }, .pending(existing.id))
+        XCTAssertEqual(logs, ["dev key imported"])
+        XCTAssertEqual(keys.keyText(for: existing.id), "860012345678", "the working key stays")
+        XCTAssertEqual(keys.pendingKeyText(for: existing.id), "ABCDEF012345")
+        XCTAssertFalse(exists("key.txt"))
+        // The same import again keeps waiting; another one never replaces a key already waiting (it can't be shown here).
+        try FileManager.default.createDirectory(at: documents.appendingPathComponent("dev-import"), withIntermediateDirectories: true)
+        try write("key.txt", "ABCDEF012345")
+        try write("mac.txt", "11:22:33:44:55:66")
+        XCTAssertEqual(DevKeyImport.run(documents: documents, scooters: scooters, keys: keys) { _ in }, .pending(existing.id))
+        try FileManager.default.createDirectory(at: documents.appendingPathComponent("dev-import"), withIntermediateDirectories: true)
+        try write("key.txt", "111111111111")
+        try write("mac.txt", "11:22:33:44:55:66")
+        guard case .refused = DevKeyImport.run(documents: documents, scooters: scooters, keys: keys, log: { _ in }) else {
+            return XCTFail("a waiting key was replaced")
+        }
+        XCTAssertEqual(keys.pendingKeyText(for: existing.id), "ABCDEF012345")
+        XCTAssertEqual(keys.keyText(for: existing.id), "860012345678")
+        XCTAssertFalse(exists("key.txt"), "deleted even when refused")
+        // The working key itself: nothing changes.
+        try FileManager.default.createDirectory(at: documents.appendingPathComponent("dev-import"), withIntermediateDirectories: true)
+        try write("key.txt", "860012345678")
+        try write("mac.txt", "11:22:33:44:55:66")
+        XCTAssertEqual(DevKeyImport.run(documents: documents, scooters: scooters, keys: keys) { _ in }, .imported(existing.id))
+        XCTAssertEqual(keys.keyText(for: existing.id), "860012345678")
+    }
+
     func testRefusesBadFilesButStillDeletesThem() throws {
         for (key, mac) in [("86001234567", "11:22:33:44:55:66"), ("86:00:12:34:56:78", "11:22:33:44:55:66"),
                            ("860012345678", "not an address"), ("860012345678", "")] {

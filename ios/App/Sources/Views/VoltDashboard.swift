@@ -115,7 +115,7 @@ struct VoltDashboard: View {
                 .minimumScaleFactor(0.6)
                 .lineLimit(1)
                 .accessibilityElement(children: .combine)
-                .accessibilityValue(state.r.batteryLive ? "" : L.lastKnown)
+                .accessibilityValue(L.staleAccessibility(live: state.r.batteryLive, hasValue: state.r.batteryPercent != nil))
                 if let line = state.rangeLine {
                     // The range estimate ages by its own rule too: a stale one is fainter and read as last known.
                     Text(line)
@@ -180,7 +180,7 @@ struct VoltDashboard: View {
                 Spacer(minLength: 0)
             }
             .accessibilityElement(children: .combine)
-            .accessibilityValue(state.r.lockLive ? "" : L.lastKnown)
+            .accessibilityValue(L.staleAccessibility(live: state.r.lockLive, hasValue: state.r.lock != .unknown))
         }
     }
 

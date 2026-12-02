@@ -87,7 +87,7 @@ private struct ReadingsList: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
         .accessibilityElement(children: .combine)
-        .accessibilityValue(live ? "" : L.lastKnown)
+        .accessibilityValue(L.staleAccessibility(live: live, hasValue: metric.value != nil))
     }
 
     /// A scooter whose current carries no direction (PowerSign): current and power are magnitudes, so the "(signed)"

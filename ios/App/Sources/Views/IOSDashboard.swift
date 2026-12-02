@@ -103,7 +103,7 @@ struct ReadingRow: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityValue(live ? "" : L.lastKnown)
+        .accessibilityValue(L.staleAccessibility(live: live, hasValue: value != L.noReading && value != L.lockUnknown))
     }
 
     private var valueView: some View {

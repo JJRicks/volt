@@ -28,6 +28,9 @@ enum L {
     static let savedKeyLabel = "Saved key"
     static let pendingKeyLabel = "New key, not yet accepted by the scooter"
     static let cancel = "Cancel"
+    static let replacePendingTitle = "Replace the waiting key?"
+    static let replacePendingMessage = "A new key for this scooter is still waiting for its owner check. Adding another key replaces it."
+    static let replacePendingSaveBody = "The scooter may already be tied to the waiting key. Write it down or copy it somewhere safe before you replace it."
     static let genericScooter = "NAVEE scooter"
     static let unknownModel = "Model not identified"
     static let simulatedScooter = "Simulated UT5 MAX"
@@ -143,6 +146,9 @@ enum L {
     static let disconnectedWord = "Disconnected"
     /// VoiceOver's word for a muted (not live) reading.
     static let lastKnown = "last known"
+    /// VoiceOver's value for a reading: "last known" only for a value that's no longer live. A live value, or no value
+    /// at all (the dash), adds nothing.
+    static func staleAccessibility(live: Bool, hasValue: Bool) -> String { live || !hasValue ? "" : lastKnown }
     static let directionUnknown = "direction unknown"
     static let readOnlyNote = "Lock and unlock arrive in a later version. Volt only reads from the scooter for now."
     static let look = "Look"

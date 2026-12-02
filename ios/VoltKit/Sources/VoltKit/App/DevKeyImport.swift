@@ -1,8 +1,10 @@
 // DEBUG builds only: a one-time owner-key import for a developer's test on a real iPhone, with no Add a scooter step.
 // At launch the app looks for Documents/dev-import/key.txt (one line: the 12-hex-character key) and mac.txt (the
 // scooter's advertised address), saves the key to the Keychain for the saved scooter at that address (adding one if
-// there is none), then deletes both files whatever happened, and logs only "dev key imported". Release builds don't
-// contain this code at all.
+// there is none), then deletes both files whatever happened, and logs only "dev key imported". Like Add, it never
+// overwrites a working key: for a scooter that already has a different one, the import waits as a pending key until it
+// passes the owner check, and a different key already waiting is never replaced (it can't be shown here). Release
+// builds don't contain this code at all.
 
 #if DEBUG
 import Foundation
@@ -12,6 +14,9 @@ public enum DevKeyImport {
         /// No key.txt: nothing to do.
         case nothing
         case imported(UUID)
+        /// The scooter already had a different working key: the import waits as its pending key until the owner check
+        /// passes (OwnerKeyStore.savePending), so a mistyped import can't replace the key that works.
+        case pending(UUID)
         /// The files were there but unusable (the reason names no key or address). Both were deleted anyway.
         case refused(String)
     }
@@ -33,7 +38,7 @@ public enum DevKeyImport {
         }
         let outcome = importFiles(keyFile: keyFile, macFile: macFile, scooters: scooters, keys: keys)
         switch outcome {
-        case .imported: log("dev key imported")
+        case .imported, .pending: log("dev key imported")
         case .refused(let reason): log("dev key import refused: " + reason)
         case .nothing: break
         }
@@ -52,15 +57,22 @@ public enum DevKeyImport {
               let address = HardwareAddress(text: macText.split(whereSeparator: \.isNewline).first.map(String.init) ?? "") else {
             return .refused("mac.txt missing or not an address")
         }
-        var scooter = scooters.scooter(at: address) ?? SavedScooter(hardwareAddress: address.text)
-        if scooters.scooter(scooter.id) == nil { scooters.put(scooter) }
-        do {
-            try keys.save(trimmed, for: scooter.id)
-        } catch {
-            return .refused("the Keychain refused the key")
+        let scooter = scooters.scooter(at: address) ?? SavedScooter(hardwareAddress: address.text)
+        let id = scooter.id
+        let key = OwnerKeyText.normalize(trimmed)
+        // A working key stays put (as in Add): a different import waits for the owner check instead.
+        if let working = keys.keyText(for: id), working != key {
+            if let waiting = keys.pendingKeyText(for: id) {
+                return waiting == key ? .pending(id) : .refused("a different new key is already waiting for this scooter")
+            }
+            do { try keys.savePending(trimmed, for: id) } catch { return .refused("the Keychain refused the key") }
+            return .pending(id)
         }
-        scooter = scooters.scooter(scooter.id) ?? scooter
-        return .imported(scooter.id)
+        if scooters.scooter(id) == nil { scooters.put(scooter) }
+        if keys.keyText(for: id) == nil {
+            do { try keys.save(trimmed, for: id) } catch { return .refused("the Keychain refused the key") }
+        }
+        return .imported(id)
     }
 }
 #endif

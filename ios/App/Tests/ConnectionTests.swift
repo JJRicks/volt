@@ -471,6 +471,53 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(model.keys.hasPending(for: s.id))
     }
 
+    /// A saved scooter with a key waiting for its owner check (the link dropped before the check finished; a reset
+    /// scooter may already hold that key). Adding it again never drops or replaces the waiting key unseen.
+    private func waitingKey() throws -> (AppModel, SavedScooter, ScanSighting) {
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), makeScheduler: { ManualScheduler() })
+        let sighting = ScanSighting(id: UUID(), name: "NAVEE", rssi: -50, advertisedPid: "25382",
+                                    address: HardwareAddress(text: "11:22:33:44:55:66"))
+        let s = try model.add(sighting, keyText: testKey, name: "")
+        _ = try model.add(sighting, keyText: "ABCDEF012345", name: "")
+        XCTAssertEqual(model.keys.pendingKeyText(for: s.id), "ABCDEF012345")
+        return (model, s, sighting)
+    }
+
+    func testReAddWithAnotherKeyShowsTheWaitingKeyFirst() throws {
+        let (model, s, sighting) = try waitingKey()
+        XCTAssertEqual(model.pendingKeyAtRisk(sighting, keyText: "111111111111"), "ABCDEF012345", "shown before it's replaced")
+        XCTAssertThrowsError(try model.add(sighting, keyText: "111111111111", name: "")) {
+            XCTAssertEqual($0 as? AppModel.AddError, .pendingKeyNotSaved)
+        }
+        XCTAssertEqual(model.keys.pendingKeyText(for: s.id), "ABCDEF012345", "unconfirmed: the waiting key stays")
+        XCTAssertEqual(model.keys.keyText(for: s.id), testKey)
+        _ = try model.add(sighting, keyText: "111111111111", name: "", pendingKeySaved: true)
+        XCTAssertEqual(model.keys.pendingKeyText(for: s.id), "111111111111", "confirmed: replaced")
+        XCTAssertEqual(model.keys.keyText(for: s.id), testKey)
+    }
+
+    func testReAddWithTheSavedKeyShowsTheWaitingKeyBeforeDroppingIt() throws {
+        let (model, s, sighting) = try waitingKey()
+        XCTAssertEqual(model.pendingKeyAtRisk(sighting, keyText: testKey), "ABCDEF012345")
+        XCTAssertThrowsError(try model.add(sighting, keyText: testKey, name: ""))
+        XCTAssertEqual(model.keys.pendingKeyText(for: s.id), "ABCDEF012345", "unconfirmed: not dropped")
+        _ = try model.add(sighting, keyText: testKey, name: "", pendingKeySaved: true)
+        XCTAssertFalse(model.keys.hasPending(for: s.id), "confirmed: dropped")
+        XCTAssertEqual(model.keys.keyText(for: s.id), testKey)
+    }
+
+    func testReAddWithTheWaitingKeyKeepsIt() throws {
+        let (model, s, sighting) = try waitingKey()
+        XCTAssertNil(model.pendingKeyAtRisk(sighting, keyText: "abcdef 012345"), "the same key typed again: nothing at risk")
+        _ = try model.add(sighting, keyText: "abcdef 012345", name: "")
+        XCTAssertEqual(model.keys.pendingKeyText(for: s.id), "ABCDEF012345")
+        XCTAssertEqual(model.keys.keyText(for: s.id), testKey)
+        // Nothing at risk without a waiting key, or for a scooter that isn't saved.
+        let other = ScanSighting(id: UUID(), name: "NAVEE", rssi: -50, advertisedPid: "25382",
+                                 address: HardwareAddress(text: "22:22:33:44:55:66"))
+        XCTAssertNil(model.pendingKeyAtRisk(other, keyText: "111111111111"))
+    }
+
     func testRowsShowModelAndState() {
         let a = SavedScooter(name: "", advertisedPid: "25382"), b = SavedScooter(name: "Spare", advertisedPid: "9999")
         let rows = ScooterRow.rows(saved: [a, b], name: { $0.name.isEmpty ? ($0.modelName.isEmpty ? L.genericScooter : $0.modelName) : $0.name },
@@ -515,6 +562,27 @@ final class DashboardWordsTests: XCTestCase {
         XCTAssertNil(ValueText(text: "52.0", live: true).accessibilityValue)
         XCTAssertEqual(ValueText(text: "52.0", live: false).accessibilityValue, L.lastKnown)
         XCTAssertEqual(ValueText(ReadingValue(number: "1.0", unit: "A", raw: 1, live: false)).accessibilityValue, L.lastKnown)
+    }
+
+    func testNoValueIsNeverLastKnown() {
+        // The dash (a GT3 Max's drive mode before its home report, no charging state yet) has nothing last known.
+        XCTAssertNil(ValueText(text: L.noReading, live: false).accessibilityValue)
+        XCTAssertNil(ValueText(ReadingValue(number: nil, unit: "A", raw: nil, live: false)).accessibilityValue)
+        XCTAssertEqual(L.staleAccessibility(live: false, hasValue: false), "")
+        XCTAssertEqual(L.staleAccessibility(live: true, hasValue: true), "")
+        XCTAssertEqual(L.staleAccessibility(live: false, hasValue: true), L.lastKnown)
+    }
+
+    func testStaleTextContrastOnTheCard() {
+        // WCAG: the range line is 20 pt regular (large text), so at least 3:1 against the card in both themes, and
+        // still fainter than the muted colour so it reads as no longer current.
+        for (stale, card, muted) in [(VoltPalette.staleHex.light, VoltPalette.surfaceHex.light, UInt32(0x62645E)),
+                                     (VoltPalette.staleHex.dark, VoltPalette.surfaceHex.dark, UInt32(0x9A9C95))] {
+            let ratio = contrastRatio(stale, card)
+            XCTAssertGreaterThanOrEqual(ratio, 3.0, String(format: "%06X on %06X: %.2f:1", stale, card, ratio))
+            XCTAssertLessThan(ratio, contrastRatio(muted, card))
+        }
+        XCTAssertEqual(contrastRatio(0x000000, 0xFFFFFF), 21, accuracy: 0.001)
     }
 }
 

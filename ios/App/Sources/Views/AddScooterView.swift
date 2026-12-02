@@ -169,6 +169,8 @@ struct OwnerKeyView: View {
     @EnvironmentObject private var router: Router
     @StateObject private var entry = OwnerKeyEntry()
     @FocusState private var keyFocused: Bool
+    /// A key already waiting for this scooter's owner check that Save would replace: shown first (KeySaveSheet).
+    @State private var pendingAtRisk: String?
 
     private var sighting: ScanSighting? { hub.sightings.first { $0.id == sightingID } ?? hub.lastSighting(sightingID) }
 
@@ -227,9 +229,22 @@ struct OwnerKeyView: View {
                 .disabled(!entry.canSave || sighting == nil)
         }
         .navigationTitle("")
+        .sheet(isPresented: Binding(get: { pendingAtRisk != nil }, set: { if !$0 { pendingAtRisk = nil } })) {
+            if let pending = pendingAtRisk {
+                KeySaveSheet.replacePending(pending) { confirmed in
+                    guard let s = sighting else { return false }
+                    return finish(s, pendingKeySaved: confirmed)
+                }
+            }
+        }
         .onAppear {
             #if DEBUG
             if RenderSetup.current?.screen == "key", entry.keyText.isEmpty { entry.keyText = RenderSetup.demoKey; return }
+            if RenderSetup.current?.screen == "replace", entry.keyText.isEmpty {
+                entry.keyText = "1111 2222 3333"
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { save() }
+                return
+            }
             #endif
             keyFocused = true
         }
@@ -237,14 +252,25 @@ struct OwnerKeyView: View {
 
     private func save() {
         guard let s = sighting, entry.canSave else { return }
+        // A key still waiting for its owner check is never replaced unseen: show it and wait for "I've saved it".
+        if let pending = model.pendingKeyAtRisk(s, keyText: entry.keyText) { pendingAtRisk = pending; return }
+        finish(s, pendingKeySaved: false)
+    }
+
+    @discardableResult
+    private func finish(_ s: ScanSighting, pendingKeySaved: Bool) -> Bool {
         do {
-            let scooter = try model.add(s, keyText: entry.keyText, name: entry.name)
+            let scooter = try model.add(s, keyText: entry.keyText, name: entry.name, pendingKeySaved: pendingKeySaved)
             entry.keyText = ""
             // A fresh connection, so a new key for a saved scooter is tried now (it stays pending until it passes).
             model.connect(scooter.id, addPick: s.id, fresh: true)
             router.path = [.dashboard(scooter.id)]
+            return true
+        } catch AppModel.AddError.pendingKeyNotSaved {
+            return false
         } catch {
             entry.error = L.saveFailed
+            return false
         }
     }
 }

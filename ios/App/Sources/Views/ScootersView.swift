@@ -83,7 +83,7 @@ struct ScootersView: View {
         }
         #endif
         .sheet(item: $forgetting) { row in
-            ForgetSheet(row: row, keys: model.keysToSaveBeforeForgetting(row.id)) { confirmed in
+            KeySaveSheet.forget(row: row, keys: model.keysToSaveBeforeForgetting(row.id)) { confirmed in
                 model.forget(row.id, ownerConfirmedSaved: confirmed)
             }
         }
@@ -166,15 +166,32 @@ struct ScooterCard: View {
     }
 }
 
-/// Forget, with the owner's rule: no path drops an owner key without a saved copy. Until key backups come to the iPhone,
-/// the sheet shows the key (masked, with reveal and Copy) and Forget waits for the owner to confirm they've saved it.
-struct ForgetSheet: View {
-    let row: ScooterRow
-    /// Every key Forget would delete (saved, and a pending new one), each shown before the owner confirms. Empty: no
-    /// key (then Forget needs no confirmation).
+/// Shows owner keys about to be deleted or replaced (masked, with reveal and Copy) and holds the action until the owner
+/// confirms they've saved them (ForgetGate): Forget, and an Add that would replace a key still waiting for its owner check.
+struct KeySaveSheet: View {
+    let title: String
+    let subtitle: String
+    let saveTitle: String
+    let saveBody: String
+    let actionTitle: String
+    /// Every key the action would delete or replace (saved, and a pending new one), each shown before the owner
+    /// confirms. Empty: no key (then the action needs no confirmation).
     let keys: [(key: String, pending: Bool)]
-    /// Forgets; returns false if refused.
-    let forget: (_ confirmedSaved: Bool) -> Bool
+    /// Runs the action; returns false if refused.
+    let act: (_ confirmedSaved: Bool) -> Bool
+
+    /// Forget: removes the scooter and every key it has.
+    static func forget(row: ScooterRow, keys: [(key: String, pending: Bool)], forget: @escaping (Bool) -> Bool) -> KeySaveSheet {
+        KeySaveSheet(title: L.forgetTitle(row.title), subtitle: L.forgetMessage, saveTitle: L.forgetSaveKeyTitle,
+                     saveBody: L.forgetSaveKeyBody, actionTitle: L.forget, keys: keys, act: forget)
+    }
+
+    /// Add with another key while one is waiting for the owner check: the scooter may already be tied to that one.
+    static func replacePending(_ pending: String, add: @escaping (Bool) -> Bool) -> KeySaveSheet {
+        KeySaveSheet(title: L.replacePendingTitle, subtitle: L.replacePendingMessage, saveTitle: L.forgetSaveKeyTitle,
+                     saveBody: L.replacePendingSaveBody, actionTitle: L.saveAndContinue, keys: [(pending, true)], act: add)
+    }
+
     @Environment(\.dismiss) private var dismiss
     @State private var revealed = false
     @State private var confirmed = false
@@ -182,14 +199,14 @@ struct ForgetSheet: View {
 
     var body: some View {
         NavigationStack {
-            VoltPage(title: L.forgetTitle(row.title), subtitle: L.forgetMessage) {
+            VoltPage(title: title, subtitle: subtitle) {
                 if !keys.isEmpty {
                     VoltCard(outlined: true) {
                         VStack(alignment: .leading, spacing: 12) {
-                            Text(L.forgetSaveKeyTitle)
+                            Text(saveTitle)
                                 .font(Saira.font(.bold, 20, relativeTo: .title3))
                                 .foregroundStyle(VoltPalette.text)
-                            Text(L.forgetSaveKeyBody)
+                            Text(saveBody)
                                 .font(Saira.font(.regular, 16, relativeTo: .subheadline))
                                 .foregroundStyle(VoltPalette.muted)
                             ForEach(keys, id: \.key) { item in keyBlock(item.key, pending: item.pending) }
@@ -209,7 +226,7 @@ struct ForgetSheet: View {
                 }
             } bottom: {
                 VStack(spacing: 10) {
-                    Button(L.forget) { if forget(confirmed) { dismiss() } }
+                    Button(actionTitle) { if act(confirmed) { dismiss() } }
                         .buttonStyle(VoltPrimaryButtonStyle())
                         .disabled(!ForgetGate.mayForget(hasKey: !keys.isEmpty, ownerConfirmedSaved: confirmed))
                     Button(L.cancel) { dismiss() }
@@ -226,13 +243,13 @@ struct ForgetSheet: View {
             Text(pending ? L.pendingKeyLabel : L.savedKeyLabel)
                 .font(Saira.font(.regular, 15, relativeTo: .subheadline))
                 .foregroundStyle(VoltPalette.muted)
-            Text(revealed ? ForgetSheet.grouped(key) : "•••• •••• ••••")
+            Text(revealed ? KeySaveSheet.grouped(key) : "•••• •••• ••••")
                 .font(Saira.font(.semibold, 26, relativeTo: .title2))
                 .monospaced()
                 .foregroundStyle(VoltPalette.text)
                 .textSelection(.enabled)
                 .accessibilityLabel(pending ? L.pendingKeyLabel : L.savedKeyLabel)
-                .accessibilityValue(revealed ? ForgetSheet.grouped(key) : L.keyBoxAccessibility(12))
+                .accessibilityValue(revealed ? KeySaveSheet.grouped(key) : L.keyBoxAccessibility(12))
             Button {
                 // This device only, and gone after two minutes: the key shouldn't linger on the pasteboard or sync.
                 UIPasteboard.general.setItems([[UTType.plainText.identifier: key]],

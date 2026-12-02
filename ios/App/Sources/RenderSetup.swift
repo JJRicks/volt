@@ -2,7 +2,7 @@
 // (the Simulator has no Bluetooth). Nothing here reaches a Release build, the Keychain or the saved-scooter list:
 // a render runs on in-memory storage.
 //
-//   -voltRender scooters | forget | add | key | dashboard | more | stale | more-stale      the screen to open
+//   -voltRender scooters | forget | add | key | replace | dashboard | more | stale | more-stale      the screen to open
 //   -dashboardLook volt | ios                                 the dashboard's look (also the DEBUG switch's setting)
 
 #if DEBUG
@@ -19,6 +19,8 @@ struct RenderSetup {
 
     /// The key the "key" render types (ProtocolTest's identity, ParityExport.TEST_IDENTITY: no real scooter's).
     static let demoKey = "8600 1234 5678"
+    /// The "replace" render's key waiting for the owner check (made up).
+    static let waitingKey = "ABCD EF01 2345"
 
     func makeModel() -> AppModel {
         let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend())
@@ -41,6 +43,15 @@ struct RenderSetup {
         case "key":
             model.bluetooth.showDemoSightings()
             router.path = [.add, .addKey(model.bluetooth.sightings[0].id)]
+        case "replace":
+            // A saved scooter with a new key still waiting for its owner check; the key screen then saves another key.
+            model.bluetooth.showDemoSightings()
+            let s = model.bluetooth.sightings[0]
+            let saved = SavedScooter(name: "Commuter", peripheralID: s.id, hardwareAddress: s.address?.text, advertisedPid: s.advertisedPid ?? "")
+            model.store.put(saved)
+            try? model.keys.save(RenderSetup.demoKey, for: saved.id)
+            try? model.keys.savePending(RenderSetup.waitingKey, for: saved.id)
+            router.path = [.add, .addKey(s.id)]
         case "dashboard":
             model.startSimulation()
             router.path = [.simulation]
