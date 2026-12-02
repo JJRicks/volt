@@ -79,7 +79,7 @@ to `Parity/*.json`. Numbers are stored as the hex of their IEEE 754 bits, so the
 | `models-v1.json` | The advertised model ID, and the model layer for serial and model ID combinations |
 | `rides-v1.json` | `tests/ParityExportRides.java`: PowerSign sequences; the live range over LiveRangeScenarios' rides and hand-made edges (compared within 1e-9 relative: it uses `exp`); the learned range over LearnedRangeEstimateTest's fixtures; 59 rides' summaries, evidence and shown text from their journal rows; 60 short rides through the keep rule; six rides' chart series (preview and full); the automatic ends; the riding totals across midnight, week, month and DST edges; the ladder and the averages |
 
-`tests/run.sh` checks that the files still match the Java and fails if they don't. After a deliberate change to the
+`tests/run.sh` checks that the files still match the Java and fails if they don't. In `rides-v1.json` a number may differ by 1e-9 relative: its live-range and chart-scale values go through `exp`, `log10` and `pow`, which the JDK computes on each platform's own math library (this Mac and the CI's Linux differ in the last bits); everything else in it must match byte for byte. After a deliberate change to the
 Java behind them, run `bash tests/parity-export.sh`, port the change to VoltKit, and commit both together.
 
 ## volt-probe

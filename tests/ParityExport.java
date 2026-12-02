@@ -52,7 +52,7 @@ public final class ParityExport {
             if (args[0].equals("--write")) {
                 Files.createDirectories(folder);
                 Files.write(path, wanted);
-            } else if (!Files.exists(path) || !Arrays.equals(Files.readAllBytes(path), wanted)) {
+            } else if (!Files.exists(path) || !matches(file.getKey(), Files.readAllBytes(path), wanted)) {
                 stale.add(file.getKey());
                 if (Files.exists(path)) firstDifference(file.getKey(), new String(Files.readAllBytes(path), StandardCharsets.UTF_8), file.getValue());
             }
@@ -65,6 +65,34 @@ public final class ParityExport {
         }
         System.out.println("iPhone parity cases " + (args[0].equals("--write") ? "written" : "match Volt's Java output")
                 + ": " + cases + " cases in " + files.size() + " files");
+    }
+
+    /**
+     * Files whose cases include values that went through Math.exp, log10 or pow (the live range, chart scales). The JDK
+     * computes those on each platform's own math library, so the last bits differ between this Mac and the CI's Linux:
+     * there, a number (the hex of its bits) may differ from the committed one by 1e-9 relative, and everything else must
+     * be byte for byte the same. The Swift tests hold those values to the same tolerance and every other value exactly.
+     */
+    private static final java.util.Set<String> TOLERANT = new java.util.HashSet<String>(Arrays.asList("rides-v" + VERSION + ".json"));
+    private static final java.util.regex.Pattern NUMBER = java.util.regex.Pattern.compile("\"([0-9a-f]{16})\"");
+
+    private static boolean matches(String name, byte[] committed, byte[] wanted) {
+        if (Arrays.equals(committed, wanted)) return true;
+        if (!TOLERANT.contains(name)) return false;
+        String a = new String(committed, StandardCharsets.UTF_8), b = new String(wanted, StandardCharsets.UTF_8);
+        java.util.regex.Matcher x = NUMBER.matcher(a), y = NUMBER.matcher(b);
+        int ax = 0, by = 0;
+        while (true) {
+            boolean fx = x.find(), fy = y.find();
+            if (fx != fy) return false;
+            if (!fx) return a.substring(ax).equals(b.substring(by));
+            if (!a.substring(ax, x.start()).equals(b.substring(by, y.start()))) return false;
+            double u = Double.longBitsToDouble(Long.parseUnsignedLong(x.group(1), 16)), v = Double.longBitsToDouble(Long.parseUnsignedLong(y.group(1), 16));
+            boolean same = x.group(1).equals(y.group(1)) || Double.isNaN(u) && Double.isNaN(v)
+                    || Math.abs(u - v) <= 1e-9 * Math.max(Math.abs(u), Math.abs(v));
+            if (!same) return false;
+            ax = x.end(); by = y.end();
+        }
     }
 
     /** Names the first line where a committed file and the Java output part, to show which cases moved. */
