@@ -168,17 +168,17 @@ struct HardwareSweepView: View {
             ScrollViewReader { proxy in
                 List {
                     if !controller.trouble.isEmpty {
-                        Section { Text(controller.trouble).foregroundStyle(.red).font(.headline) }
+                        Section { Text(controller.trouble).foregroundStyle(.red).font(VoltType.cardHeading.font) }
                     }
                     if !controller.verdict.isEmpty {
                         Section("Verdict") {
-                            Text(controller.verdict).font(.headline)
-                            ForEach(controller.files, id: \.self) { Text("Documents/" + $0).font(.footnote.monospaced()) }
+                            Text(controller.verdict).font(VoltType.cardHeading.font)
+                            ForEach(controller.files, id: \.self) { Text("Documents/" + $0).font(VoltType.caption.font) }
                         }
                     }
                     Section(options.mode == .list ? "Plan (reads only)" : "Progress") {
                         ForEach(Array(controller.lines.enumerated()), id: \.offset) { item in
-                            Text(item.element).font(.footnote.monospaced()).id(item.offset)
+                            Text(item.element).font(VoltType.rowValue.font).id(item.offset)
                         }
                     }
                 }
