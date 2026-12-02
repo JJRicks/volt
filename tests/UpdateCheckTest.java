@@ -47,6 +47,11 @@ public final class UpdateCheckTest {
         check(trimmed.notes.length() <= UpdateCheck.MAX_NOTES + 1 && trimmed.notes.endsWith("…"), "Long notes are cut");
         // The dialog says so under cut notes (Result.cut), never under whole ones (Nov 12 note: 1.13.1's 4,480 characters).
         check(trimmed.cut && trimmed.markdown.endsWith("…"), "Cut notes are marked cut");
+        // F7 (Dec 1): cut after a full stop, both the plain and the Markdown notes end on it without "….".
+        StringBuilder sentences = new StringBuilder(); while (sentences.length() < UpdateCheck.MAX_NOTES) sentences.append("It works better. ");
+        String upToStop = sentences.substring(sentences.length() - UpdateCheck.MAX_NOTES - 1).trim();
+        UpdateCheck.Result stopped = UpdateCheck.evaluate("1.5.0", reply("v1.5.1", page, upToStop + " Then more notes follow.", false, false));
+        check(stopped.cut && stopped.notes.endsWith("better.") && stopped.markdown.endsWith("better."), "Notes cut after a sentence end without an ellipsis");
         check(!newer.cut && !UpdateCheck.evaluate("1.5.0", reply("v1.5.1", page, "", false, false)).cut, "Short or empty notes are not");
         String exact = longNotes.substring(0, UpdateCheck.MAX_NOTES), over = longNotes.substring(0, UpdateCheck.MAX_NOTES + 1);
         check(!UpdateCheck.evaluate("1.5.0", reply("v1.5.1", page, exact, false, false)).cut && UpdateCheck.evaluate("1.5.0", reply("v1.5.1", page, over, false, false)).cut,

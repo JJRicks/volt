@@ -138,7 +138,17 @@ final class ReleaseNotes {
         int cut = line >= max - max / 5 ? line : Math.max(line, text.lastIndexOf(' ', max));
         if (cut < max / 2) cut = max;
         if (cut > 0 && Character.isHighSurrogate(text.charAt(cut - 1))) cut--;
-        return text.substring(0, cut).trim() + "…";
+        return ellipsis(text.substring(0, cut).trim());
+    }
+
+    /**
+     * Cut text with the ellipsis that says more follows, unless it already ends a sentence: "better." reads whole,
+     * "better.…" doesn't. Closing emphasis, code marks, brackets and quotes after the stop don't count.
+     */
+    static String ellipsis(String kept) {
+        int end = kept.length();
+        while (end > 0 && "*_`)]\"'\u201D\u2019".indexOf(kept.charAt(end - 1)) >= 0) end--;
+        return end > 0 && ".!?\u3002\uFF01\uFF1F\u2026".indexOf(kept.charAt(end - 1)) >= 0 ? kept : kept + "…";
     }
 
     /** Whether clip cuts these notes at max: they run past it, so the dialog says only the first ones show. */
