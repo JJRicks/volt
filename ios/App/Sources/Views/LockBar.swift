@@ -26,9 +26,6 @@ struct LockBarView: View {
     private var drag = LockDrag()
     private var dragPosition: Float? { drag.position }
     @State private var settlingUntil: Date?
-    /// Whether this gesture became a slide (Android's sticky dragging flag), mirrored from the gesture's own state:
-    /// cleared when that state resets at the gesture's end or a cancel, so it never outlives the gesture.
-    @State private var slide = LockSlideMemory()
     /// The knob grows with the text, up to a size that leaves the word room on one line.
     private var knob: CGFloat { min(scaledKnob, 68) }
 
@@ -74,8 +71,6 @@ struct LockBarView: View {
             .onTapGesture { tapped() }
             // A haptic tick as a slide crosses the middle, as Android's.
             .onChange(of: drag.position.map { $0 > 0.5 }) { old, new in if old != nil, new != nil, old != new { ticks += 1 } }
-            // The release's slide flag follows the gesture's own state, its reset (end or cancel) included.
-            .onChange(of: drag) { _, now in slide.follow(now) }
         }
         .frame(height: knob + 12)
         // VoiceOver: a button whose label is the state and whose hint is the action (Lock / Unlock), as TalkBack's
@@ -127,8 +122,7 @@ struct LockBarView: View {
 
     /// Android's LockControl.onTouchEvent: past the touch slop and more sideways than up or down, the gesture is a slide
     /// and the knob follows the finger; on release a slide asks for the side it ends on (LockBarGesture.dragEnd, judged
-    /// from this gesture alone, a slide from the moment it became one); a cancel or an interrupted drag settles back (the
-    /// GestureState reset). Anything that
+    /// from this gesture alone); a cancel or an interrupted drag settles back (the GestureState reset). Anything that
     /// isn't a slide asks for nothing here (a tap goes to tapped()).
     private func slide(geometry: LockSliderGeometry, width: Float) -> some Gesture {
         DragGesture(minimumDistance: CGFloat(LockDrag.touchSlop))
@@ -138,11 +132,9 @@ struct LockBarView: View {
                            geometry: geometry, bar: bar)
             }
             .onEnded { value in
-                let memory = slide
-                slide = LockSlideMemory()
                 guard !settling else { return }
-                let target = memory.release(bar, live: drag, dx: Float(value.translation.width), dy: Float(value.translation.height),
-                                            x: Float(value.location.x), width: width)
+                let target = LockBarGesture.dragEnd(bar, dx: Float(value.translation.width), dy: Float(value.translation.height),
+                                                    x: Float(value.location.x), width: width)
                 if let target { settle { request(target) } }
             }
     }

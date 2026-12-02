@@ -53,36 +53,9 @@ public enum LockBarGesture {
     /// a slide only if it went past the touch slop and more sideways than up or down (else it was a scroll, and asks
     /// for nothing), then release's rule.
     public static func dragEnd(_ bar: ControlPanel.LockBar, dx: Float, dy: Float, x: Float, width: Float) -> Bool? {
-        dragEnd(bar, slid: false, dx: dx, dy: dy, x: x, width: width)
-    }
-    /// The same, for a gesture already known to have become a slide at some point (slid): Android's ACTION_UP applies
-    /// any gesture whose dragging flag was set (apply(previewX > width/2)), so a slide that curves up or down before
-    /// the finger lifts still asks for the side it ends on, rather than snapping back.
-    public static func dragEnd(_ bar: ControlPanel.LockBar, slid: Bool, dx: Float, dy: Float, x: Float, width: Float) -> Bool? {
-        if slid || becomesSlide(bar, dx: dx, dy: dy) { return release(bar, x: x, width: width) }
-        return nil
-    }
-    /// Whether this point of a gesture makes it a slide (LockControl's ACTION_MOVE: past the touch slop and more
-    /// sideways than up or down, while a tap may ask for something). Once true, it stays a slide until it ends.
-    public static func becomesSlide(_ bar: ControlPanel.LockBar, dx: Float, dy: Float) -> Bool {
         var drag = LockDrag()
-        drag.move(dx: dx, dy: dy, x: 0, geometry: LockSliderGeometry(width: 1, height: 0), bar: bar)
-        return drag.dragging
-    }
-}
-
-/// Whether the gesture in progress became a slide, for its release (Android's sticky dragging flag, read at ACTION_UP).
-/// It only mirrors that gesture's own GestureState (LockDrag): the view calls follow on every change of it, so the
-/// reset SwiftUI applies at the gesture's end or cancel clears it too, and nothing outlives the gesture.
-public struct LockSlideMemory: Equatable, Sendable {
-    public private(set) var slid = false
-    public init() {}
-    /// The gesture's state changed (a reset to LockDrag() at its end or a cancel forgets the slide).
-    public mutating func follow(_ drag: LockDrag) { slid = drag.dragging }
-    /// The release: a slide if the gesture's state says so now or did until its reset (whichever SwiftUI delivers
-    /// first), else judged from the release alone (LockBarGesture.dragEnd).
-    public func release(_ bar: ControlPanel.LockBar, live: LockDrag, dx: Float, dy: Float, x: Float, width: Float) -> Bool? {
-        LockBarGesture.dragEnd(bar, slid: slid || live.dragging, dx: dx, dy: dy, x: x, width: width)
+        drag.move(dx: dx, dy: dy, x: x, geometry: LockSliderGeometry(width: width, height: 0), bar: bar)
+        return drag.dragging ? release(bar, x: x, width: width) : nil
     }
 }
 

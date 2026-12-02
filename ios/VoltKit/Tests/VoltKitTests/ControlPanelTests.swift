@@ -407,66 +407,28 @@ final class ControlPanelTests: XCTestCase {
         XCTAssertTrue(rig2.scene.scooter.changes.isEmpty)
     }
 
-    /// #693 r3: a slide that curves up or down before the finger lifts still asks for the side it ends on (Android's
-    /// ACTION_UP applies any gesture whose dragging flag was set); one that never became a slide still asks nothing.
-    func testACurvedSlideKeepsItsDecisionFromTheStart() {
-        let rig = open()
-        let width: Float = 361
-        let bar = rig.lock
-        XCTAssertEqual(bar.target, false, "locked: a slide unlocks")
-        // It went sideways first (a slide), then curved: more vertical than sideways by release.
-        XCTAssertTrue(LockBarGesture.becomesSlide(bar, dx: -40, dy: 5))
-        XCTAssertNil(LockBarGesture.dragEnd(bar, dx: -60, dy: 90, x: 20, width: width), "judged at release alone, it snaps back")
-        XCTAssertEqual(LockBarGesture.dragEnd(bar, slid: true, dx: -60, dy: 90, x: 20, width: width), false,
-                       "a slide from its start: released on the unlocked side, it unlocks")
-        XCTAssertNil(LockBarGesture.dragEnd(bar, slid: true, dx: -10, dy: 90, x: 300, width: width),
-                     "released back on the locked side: nothing to ask")
-        // A gesture that was vertical from the start never became a slide.
-        XCTAssertFalse(LockBarGesture.becomesSlide(bar, dx: -6, dy: 40))
-        XCTAssertNil(LockBarGesture.dragEnd(bar, slid: false, dx: -60, dy: 90, x: 20, width: width))
-        // Nothing while a tap can ask nothing (offline), slid or not.
-        let offline = ControlPanel.Snapshot.empty.lock
-        XCTAssertFalse(LockBarGesture.becomesSlide(offline, dx: -60, dy: 0))
-        XCTAssertNil(LockBarGesture.dragEnd(offline, slid: true, dx: -60, dy: 0, x: 20, width: width))
-        XCTAssertTrue(rig.scene.scooter.changes.isEmpty)
-    }
-
-    /// #695 r1: the slide flag lives only as long as its gesture's own state. A slide, then a cancel (the GestureState
-    /// resets, without an end), then a vertical drag from the same start point: no request. A slide that curves at the
-    /// end still asks, whether SwiftUI resets the state before or after the end.
+    /// #695 r1/r2: each release is judged from its own gesture's values alone, so nothing carries over. A slide, then a
+    /// cancel (no end), then a vertical drag from the same start point released on the other side: no request. (A
+    /// slide that curves vertical at the end snaps back; Android's sticky flag is deferred, see followups-STATE.md.)
     func testACancelledSlideNeverCarriesIntoTheNextGesture() {
         let rig = open()
         let width: Float = 361
         let geometry = LockSliderGeometry(width: width, height: 64)
         let bar = rig.lock
-        var memory = LockSlideMemory()
-        // A slide from x 330 toward the unlocked side...
+        XCTAssertEqual(bar.target, false, "locked: a slide unlocks")
         var first = LockDrag()
         first.move(dx: -40, dy: 4, x: 290, geometry: geometry, bar: bar)
-        XCTAssertTrue(first.dragging)
-        memory.follow(first)
-        XCTAssertTrue(memory.slid)
-        // ...cancelled: the gesture's state resets, and no end comes.
-        memory.follow(LockDrag())
-        XCTAssertFalse(memory.slid)
-        // A vertical drag from the same start point (x 330), released on the unlocked side: nothing.
+        XCTAssertTrue(first.dragging, "a slide")
+        // Cancelled: no release. The next gesture starts from the same point, vertical from the start.
         var second = LockDrag()
         second.move(dx: -3, dy: 60, x: 327, geometry: geometry, bar: bar)
         second.move(dx: -310, dy: 400, x: 20, geometry: geometry, bar: bar)
         XCTAssertFalse(second.dragging, "vertical from the start: never a slide")
-        memory.follow(second)
-        XCTAssertNil(memory.release(bar, live: second, dx: -310, dy: 400, x: 20, width: width))
-        XCTAssertNil(memory.release(bar, live: LockDrag(), dx: -310, dy: 400, x: 20, width: width))
-        // A slide that curves at the end asks for the side it ends on: state read live, or mirrored before a reset.
-        var curved = LockDrag()
-        curved.move(dx: -40, dy: 4, x: 290, geometry: geometry, bar: bar)
-        curved.move(dx: -300, dy: 380, x: 30, geometry: geometry, bar: bar)
-        var mirrored = LockSlideMemory()
-        mirrored.follow(curved)
-        XCTAssertEqual(LockSlideMemory().release(bar, live: curved, dx: -300, dy: 380, x: 30, width: width), false)
-        XCTAssertEqual(mirrored.release(bar, live: LockDrag(), dx: -300, dy: 380, x: 30, width: width), false)
+        XCTAssertNil(LockBarGesture.dragEnd(bar, dx: -310, dy: 400, x: 20, width: width), "released on the unlocked side: nothing")
         XCTAssertTrue(rig.scene.scooter.changes.isEmpty)
+        XCTAssertNil(rig.lock.pendingLocks)
     }
+
 
     func testVoiceOverSaysTheStateAndTheActionNeverAnInstruction() {
         let rig = open()
