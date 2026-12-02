@@ -5,12 +5,14 @@ name: iPhone core (ios/)
 # ios/ or what the parity cases come from changes; tests/run.sh (core-tests) checks the Java side of the same cases.
 #
 # Where each check runs (ios/README.md, "Linux"):
-#   plan   ubuntu: is this run a duplicate of one already going for the same commit, and does the pull request need a Mac?
+#   plan   ubuntu, tools/ci/ci_plan.py: is the commit still the head, is another run already covering it (if either
+#          says no, the run cancels itself), and does the pull request need a Mac?
 #   swift  ubuntu, Swift 6.1.2 in the official container: builds VoltKit, VoltBLE (empty off Apple) and ProbeCore, runs
 #          every VoltKit and ProbeCore test, parity cases included. Linux-only stand-ins are listed in ios/README.md.
 #   app    macos-15: the whole package on macOS (CommonCrypto, Mach clocks, Core Foundation, CoreBluetooth, volt-probe)
-#          with all its tests, then the app for the iOS Simulator and its tests. Skipped when a pull request changes
-#          only files that can't reach it (Java, docs, the parity data and Markdown outside ios/App).
+#          with all its tests, the app for the iOS Simulator and its tests, and the replay kit with its backup steps.
+#          Skipped when a pull request changes only files that can't reach it (Java, docs, the parity data and Markdown
+#          outside ios/App), unless one of them can change the backup parity data or the replay kit's backups.
 on:
   push:
     branches: [main]
@@ -86,6 +88,9 @@ on:
       - 'src/com/jjricks/volt/LearnedChargerMatch.java'
       - 'src/com/jjricks/volt/ChargeTaperMatcher.java'
       - '.github/workflows/ios.yml'
+      # The decisions of the plan job, and their cases.
+      - 'tools/ci/**'
+      - 'tests/ci-plan-test.py'
       # The replay kit (tools/ios/replay-compare.sh) and its synthetic check.
       - 'tools/ios/**'
       - 'tests/RealDataDigest.java'
@@ -117,78 +122,51 @@ on:
   workflow_dispatch:
 
 # No workflow-wide concurrency group: one per branch cancelled a waiting run whenever another arrived, so a hand-started
-# run and the pull request's run for the same commit knocked each other out. Instead, plan marks a second run for a
-# commit that already has one going as a duplicate (its jobs skip), and each job's group is per branch, so a waiting
-# or running job is cancelled only by the next commit's.
+# run and the pull request's run for the same commit knocked each other out. Instead, plan cancels a run whose commit
+# is no longer the head, or that another run for its commit already covers, and each job's group is per branch, so a
+# waiting or running job is cancelled only by the next commit's.
 
 permissions:
   contents: read
 
 jobs:
   plan:
-    # Seconds on ubuntu, no checkout: reads this workflow's runs and the pull request's file list with a read-only token.
+    # Seconds on ubuntu. tools/ci/ci_plan.py decides (its cases: tests/ci-plan-test.py): is this commit still the head of
+    # its branch or pull request, is another run for it already going, and does a pull request need the Mac.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      actions: read
+      contents: read
+      actions: write       # read this workflow's runs, and cancel this run when it has nothing to check
       pull-requests: read
     outputs:
-      duplicate: ${{ steps.duplicate.outputs.duplicate }}
-      app: ${{ steps.app.outputs.app }}
+      run: ${{ steps.plan.outputs.run }}
+      app: ${{ steps.plan.outputs.app }}
     steps:
-      - name: Another run already going for this commit?
-        id: duplicate
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/ci
+      - name: Decide
+        id: plan
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          # An earlier run of this workflow for the same commit that hasn't finished (queued, waiting or running) makes
-          # this one a duplicate. The earliest run goes ahead; a run after a finished one is a real retry and goes ahead.
-          # If the question can't be answered, this run goes ahead.
-          earlier=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ios.yml/runs?head_sha=$SHA&per_page=100" \
-            --jq "[.workflow_runs[] | select(.id < $GITHUB_RUN_ID and .status != \"completed\") | .id] | join(\" \")") || earlier=""
-          if [ -n "$earlier" ]; then
-            echo "Commit $SHA already has run(s) $earlier going; this one skips its jobs."
-            echo "duplicate=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "duplicate=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Does the app job need a Mac?
-        id: app
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          PR: ${{ github.event.pull_request.number }}
+        run: python3 -I tools/ci/ci_plan.py ios --sha "$SHA" --branch "$BRANCH" --pr "$PR" | tee -a "$GITHUB_OUTPUT"
+      - name: Nothing to check, so cancel this run rather than end green
+        # A stale commit (a newer one's run checks the branch) or a duplicate (another run already covers this commit).
+        if: steps.plan.outputs.run != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          # Pushes to main and hand-started runs always use the Mac. A pull request skips it only when every changed
-          # path (and every renamed file's old path) is one that neither the app nor the macOS package build reads:
-          # the Java (src/, tests/), docs/, the parity data (ios/Parity/, replayed on Linux), or Markdown outside
-          # ios/App. Anything else, an unreadable file list, or a list at GitHub's 3000-file limit uses the Mac.
-          app=true
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            if files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
-                 --jq '.[] | .filename, (.previous_filename // empty)'); then
-              count=$(printf '%s\n' "$files" | grep -c . || true)
-              if [ "$count" -gt 0 ] && [ "$count" -lt 3000 ]; then
-                app=false
-                while IFS= read -r f; do
-                  case "$f" in
-                    ios/App/*) app=true ;;
-                    src/*|tests/*|docs/*|ios/Parity/*|*.md) ;;
-                    *) app=true ;;
-                  esac
-                done <<< "$files"
-              fi
-            fi
-            printf 'Changed paths:\n%s\n' "$files"
-          fi
-          echo "app=$app"
-          echo "app=$app" >> "$GITHUB_OUTPUT"
+        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" || echo "Couldn't cancel (read-only token); the jobs skip."
 
   swift:
     # Linux, in the official Swift container pinned by version and digest. VoltKit's logic and its tests need no Mac;
     # the Apple-only pieces are fenced, with Linux-only stand-ins for the tests (ios/README.md, "Linux").
     needs: plan
-    if: needs.plan.outputs.duplicate != 'true'
+    if: needs.plan.outputs.run == 'true'
     concurrency:
       group: ios-swift-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
       cancel-in-progress: true
@@ -230,7 +208,7 @@ jobs:
     # ("Sign to Run Locally"), which the Simulator's Keychain needs. Then the Swift package on macOS, as the swift job
     # ran it before it moved to Linux: the Apple code paths that Linux replaces with stand-ins, and volt-probe.
     needs: plan
-    if: needs.plan.outputs.duplicate != 'true' && needs.plan.outputs.app == 'true'
+    if: needs.plan.outputs.run == 'true' && needs.plan.outputs.app == 'true'
     concurrency:
       group: ios-app-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
       cancel-in-progress: true
@@ -282,3 +260,10 @@ jobs:
       - name: Swift package tests on macOS (all of them, including the ones Linux skips)
         working-directory: ios
         run: swift test
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Replay kit on macOS, backup steps included (Linux has no backup encryption, so only the Mac runs those)
+        working-directory: .
+        run: bash tools/ios/replay-check.sh

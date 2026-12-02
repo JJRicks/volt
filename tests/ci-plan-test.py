@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Cases for tools/ci/ci_plan.py: which CI jobs run for which changed paths and events, duplicate runs, stale commits."""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "ci"))
+import ci_plan  # noqa: E402
+
+PR = "pull_request"
+
+
+def mac(paths, event=PR, count=None):
+    return ci_plan.mac_needed(event, paths, len(paths) if count is None and paths is not None else (count or 0))
+
+
+def english(paths, event=PR, count=None):
+    return ci_plan.english_needed(event, paths, len(paths) if count is None and paths is not None else (count or 0))
+
+
+class EnglishProof(unittest.TestCase):
+    def test_iphone_only_skips(self):
+        for paths in (["ios/VoltKit/Sources/VoltKit/Session.swift"], ["ios/App/Sources/AppModel.swift"],
+                      ["ios/Parity/rides-v1.json", "ios/README.md"], ["tests/ParityExport.java"],
+                      ["tests/ParityExportBackup.java"], ["tests/parity-exports.tsv"],
+                      ["ios/Package.swift", "tests/ParityExportText.java", "tests/parity-exports.tsv"]):
+            self.assertFalse(english(paths), paths)
+
+    def test_anything_else_runs(self):
+        for path in ("src/com/jjricks/volt/Protocol.java", "res/values/strings.xml", "l10n/lang/de.json",
+                     "tools/l10n/gen_ios_catalog.py", "tools/ios/replay-check.sh", "tools/ci/ci_plan.py",
+                     ".github/workflows/ios.yml", ".github/workflows/tests.yml", "tests/run.sh",
+                     "tests/RealDataFixtures.java", "tests/ci-plan-test.py", "README.md", "docs/x.md",
+                     "tests/ParityExport.java.orig", "tests/sub/ParityExportX.java", "iosx/a.swift"):
+            self.assertTrue(english(["ios/App/Sources/A.swift", path]), path)
+
+    def test_a_rename_out_of_ios_runs(self):
+        # The files API lists the new path and the old one; the new one is under src/.
+        self.assertTrue(english(["src/com/jjricks/volt/Moved.java", "ios/VoltKit/Sources/VoltKit/Moved.swift"], count=1))
+
+    def test_a_rename_into_ios_from_src_runs(self):
+        self.assertTrue(english(["ios/Moved.swift", "src/com/jjricks/volt/Moved.java"], count=1))
+
+    def test_unreadable_empty_or_at_the_limit_runs(self):
+        self.assertTrue(english(None))
+        self.assertTrue(english([]))
+        self.assertTrue(english(["ios/a.swift"] * 3000))
+        self.assertTrue(english(["ios/a.swift"], count=3000))
+        self.assertFalse(english(["ios/a.swift"] * 2999))
+
+    def test_pushes_and_hand_started_runs_always_run(self):
+        for event in ("push", "workflow_dispatch"):
+            self.assertTrue(english(["ios/a.swift"], event=event))
+
+
+class MacJob(unittest.TestCase):
+    def test_skippable_paths_skip(self):
+        for paths in (["src/com/jjricks/volt/Protocol.java"], ["tests/ParityExportRides.java"], ["docs/x.md"],
+                      ["ios/Parity/rides-v1.json"], ["ios/README.md"], ["README.md"], ["tests/run.sh"]):
+            self.assertFalse(mac(paths), paths)
+
+    def test_app_and_package_paths_run(self):
+        for path in ("ios/App/Sources/A.swift", "ios/App/README.md", "ios/VoltKit/Sources/VoltKit/A.swift",
+                     "ios/VoltKit/Tests/VoltKitTests/A.swift", "ios/Package.swift", "ios/Tools/volt-digest/x.swift",
+                     ".github/workflows/ios.yml", "tools/ios/replay-check.sh", "tools/ci/ci_plan.py",
+                     "res/font/saira_bold.ttf", "res/values/strings.xml", "l10n/lang/de.json"):
+            self.assertTrue(mac(["docs/x.md", path]), path)
+
+    def test_backup_paths_need_the_mac(self):
+        for path in ("ios/Parity/backup-v1.json", "ios/Parity/backup-container-v1.json",
+                     "src/com/jjricks/volt/BackupEngine.java", "src/com/jjricks/volt/BackupCrypto.java",
+                     "src/com/jjricks/volt/AppDataArchive.java", "src/com/jjricks/volt/AppDataBackup.java",
+                     "src/com/jjricks/volt/RideArchive.java", "src/com/jjricks/volt/RideBackup.java",
+                     "src/com/jjricks/volt/KeyBackups.java", "tests/ParityExportBackup.java",
+                     "tests/ParityExportBackupContainer.java", "tests/RealDataFixtures.java", "tests/RealDataDigest.java"):
+            self.assertTrue(mac(["src/com/jjricks/volt/Protocol.java", path]), path)
+
+    def test_a_rename_out_of_ios_app_runs(self):
+        self.assertTrue(mac(["src/com/jjricks/volt/Moved.java", "ios/App/Sources/Moved.swift"], count=1))
+
+    def test_unreadable_empty_or_at_the_limit_runs(self):
+        self.assertTrue(mac(None))
+        self.assertTrue(mac([]))
+        self.assertTrue(mac(["src/a.java"] * 3000))
+        self.assertFalse(mac(["src/a.java"] * 2999))
+
+    def test_pushes_and_hand_started_runs_always_run(self):
+        for event in ("push", "workflow_dispatch"):
+            self.assertTrue(mac(["docs/x.md"], event=event))
+
+
+def run(id, started, status="in_progress", jobs=None):
+    return {"id": id, "run_started_at": started, "status": status, "jobs": jobs or []}
+
+
+class Duplicates(unittest.TestCase):
+    def test_an_earlier_unfinished_run_covers(self):
+        me = run(20, "2026-12-02T10:05:00Z")
+        self.assertEqual(ci_plan.covering_run(me, [run(10, "2026-12-02T10:00:00Z"), me]), 10)
+
+    def test_the_earliest_goes_ahead(self):
+        me = run(10, "2026-12-02T10:00:00Z")
+        self.assertIsNone(ci_plan.covering_run(me, [me, run(20, "2026-12-02T10:05:00Z", status="queued")]))
+
+    def test_a_finished_run_doesnt_cover(self):
+        me = run(20, "2026-12-02T10:05:00Z")
+        self.assertIsNone(ci_plan.covering_run(me, [run(10, "2026-12-02T10:00:00Z", status="completed"), me]))
+
+    def test_a_run_with_a_failed_job_doesnt_cover(self):
+        me = run(20, "2026-12-02T10:05:00Z")
+        for conclusion in ("failure", "cancelled", "timed_out"):
+            earlier = run(10, "2026-12-02T10:00:00Z", jobs=[{"name": "swift", "conclusion": conclusion},
+                                                            {"name": "app", "conclusion": None}])
+            self.assertIsNone(ci_plan.covering_run(me, [earlier, me]), conclusion)
+
+    def test_a_run_that_skipped_the_mac_doesnt_cover(self):
+        me = run(20, "2026-12-02T10:05:00Z")
+        earlier = run(10, "2026-12-02T10:00:00Z", jobs=[{"name": "plan", "conclusion": "success"},
+                                                        {"name": "swift", "conclusion": None},
+                                                        {"name": "app", "conclusion": "skipped"}])
+        self.assertIsNone(ci_plan.covering_run(me, [earlier, me]))
+
+    def test_a_run_still_planning_or_going_covers(self):
+        me = run(20, "2026-12-02T10:05:00Z")
+        earlier = run(10, "2026-12-02T10:00:00Z", jobs=[{"name": "plan", "conclusion": "success"},
+                                                        {"name": "swift", "conclusion": "success"},
+                                                        {"name": "app", "conclusion": None}])
+        self.assertEqual(ci_plan.covering_run(me, [earlier, me]), 10)
+        self.assertEqual(ci_plan.covering_run(me, [run(10, "2026-12-02T10:00:00Z"), me]), 10)
+
+    def test_a_rerun_of_an_older_run_defers_to_the_newer_one(self):
+        # Run 10 finished, run 20 started; then run 10 is re-run: same id, later start. It must not go ahead of 20.
+        me = run(10, "2026-12-02T10:10:00Z")
+        self.assertEqual(ci_plan.covering_run(me, [me, run(20, "2026-12-02T10:05:00Z")]), 20)
+        # And run 20, planning after the re-run started, goes ahead (the re-run started later).
+        me20 = run(20, "2026-12-02T10:05:00Z")
+        self.assertIsNone(ci_plan.covering_run(me20, [run(10, "2026-12-02T10:10:00Z"), me20]))
+
+    def test_same_start_falls_back_to_id(self):
+        me = run(20, "2026-12-02T10:00:00Z")
+        self.assertEqual(ci_plan.covering_run(me, [run(10, "2026-12-02T10:00:00Z"), me]), 10)
+        me10 = run(10, "2026-12-02T10:00:00Z")
+        self.assertIsNone(ci_plan.covering_run(me10, [me10, run(20, "2026-12-02T10:00:00Z")]))
+
+    def test_no_other_runs(self):
+        me = run(20, "2026-12-02T10:05:00Z")
+        self.assertIsNone(ci_plan.covering_run(me, [me]))
+        self.assertIsNone(ci_plan.covering_run(me, []))
+
+
+class Stale(unittest.TestCase):
+    def test_head_moved(self):
+        self.assertTrue(ci_plan.is_stale("a" * 40, "b" * 40))
+
+    def test_still_head_or_unknown(self):
+        self.assertFalse(ci_plan.is_stale("a" * 40, "a" * 40))
+        self.assertFalse(ci_plan.is_stale("a" * 40, ""))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)
