@@ -114,6 +114,36 @@ final class WritePathTests: XCTestCase {
         XCTAssertEqual(scooter.changes.count, 1)
     }
 
+    /// Phase 0's "readings and lock only" for an unknown model, extended to every control and every value: no
+    /// identity, an unlisted ID, a serial-only model, a mismatched identity and the simulator's unknown model get lock
+    /// alone, and an unsupported product or transport gets nothing.
+    func testUnknownModelsGetLockOnlyForEveryControlAndValue() {
+        var rt = CapabilityResolver.Runtime()
+        rt.ready = true; rt.stationary = true; rt.motionSeen = true; rt.owner = true; rt.nowMs = 12_000
+        var data = [UInt8](repeating: 0, count: 46)
+        data[2] = 3; data[6] = 30; data[17] = 1; data[20] = 3; data[26] = 25; data[32] = 80
+        let status = StatusFields.of(try! Wire.parse(Wire.encode(cmd: 0x70, data: data, lengthPresent: true, flag: 0)), observedMs: 10_000)
+        let unknown: [DeviceDescriptor?] = [nil, .of(serial: nil, advertisedPid: nil), .of(serial: nil, advertisedPid: "9999", advertisedWallMs: 1),
+            .of(serial: "N2547000US1234567", advertisedPid: nil), .of(serial: "N2585000US1234567", advertisedPid: "2547", advertisedWallMs: 1),
+            .of(serial: "N3999000US1234567", advertisedPid: "39991", advertisedWallMs: 1), .simulated("39991")]
+        let unsupported: [DeviceDescriptor] = [.of(serial: nil, advertisedPid: "2700", advertisedWallMs: 1),
+            .of(serial: nil, advertisedPid: "27361", advertisedWallMs: 1), .of(serial: nil, advertisedPid: "2538", advertisedWallMs: 1, transport: .exo)]
+        let keys = (ScooterCommands.catalog() + ScooterCommands.oemOnly()).map(\.key)
+        for d in unknown + unsupported.map(Optional.some) {
+            for key in keys {
+                for value in [-1, 0, 1, 2, 3, 5, 25, 30, 32, 80, 90, 100] {
+                    let outcome = ControlWriter.admit(key, value, descriptor: d, status: status, runtime: rt)
+                    if case .admitted = outcome {
+                        XCTAssertEqual(key, "lock", "\(String(describing: d)) \(key)=\(value)")
+                        XCTAssertTrue(unknown.contains { $0 == d }, "an unsupported model admitted lock")
+                    }
+                }
+            }
+            XCTAssertEqual(CapabilityResolver.all(d, status, rt).filter { $0.support == .knownEncoding }.map(\.feature),
+                           unknown.contains { $0 == d } ? ["lock"] : [])
+        }
+    }
+
     func testAnOfficialGroupModelUsesItsOwnVariant() {
         // A group D model (2545): Eco/Turbo on 0x58, and its settings byte 1 is that setting, not the drive mode.
         let (session, scooter, recorder, clock) = open(serial: "N2545000US1234567", advertisedPid: "25451")
