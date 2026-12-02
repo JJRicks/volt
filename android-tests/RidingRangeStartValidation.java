@@ -35,7 +35,7 @@ import java.util.function.BooleanSupplier;
  * and {@code -e theme dark|light} (default dark). Screenshots go to the app's files, riding-range-start/.
  * Disposable emulator only: it refuses a device or an app with data.
  */
-public final class RidingRangeStartValidation extends ValidationInstrumentation {
+public final class RidingRangeStartValidation extends ValidationPart {
     private static final String NAME = "Range at this pace";
     /** The phone, and the unfolded Fold. */
     private static final String[] WINDOWS = {"1080x2400", "2074x2153"};
@@ -228,7 +228,7 @@ public final class RidingRangeStartValidation extends ValidationInstrumentation 
         File image = new File(evidence, label() + "-" + name + ".png");
         try (FileOutputStream out = new FileOutputStream(image)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); }
         finally { bitmap.recycle(); }
-        TextCensus.write(this, image);
+        TextCensus.write(runner(), image);
     }
     private String shell(String command) throws Exception {
         StringBuilder out = new StringBuilder();

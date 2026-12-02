@@ -50,7 +50,7 @@ import com.jjricks.volt.TelemetryHistory;
  *   would otherwise open directly.</li>
  * </ul>
  */
-public final class ChargingWordingValidation extends ValidationInstrumentation {
+public final class ChargingWordingValidation extends ValidationPart {
     private static final String KEY = "charge_invite", STUB = "com.jjricks.volt.tests/com.jjricks.volt.tests.MailStub";
     private MainActivity activity;
     private Bundle args;
@@ -104,7 +104,7 @@ public final class ChargingWordingValidation extends ValidationInstrumentation {
             await(() -> { TelemetryHistory.Reading r = activity.service().displayReadings().get("remaining_range_km"); return r != null && r.live && r.number != null; },
                     "The simulator reported no range");
             main(() -> HubTestPages.open(activity, HubPages.HOME)); settle();
-            HubTestPages.reach(this, activity, HubPages.BATTERY); settle();
+            HubTestPages.reach(runner(), activity, HubPages.BATTERY); settle();
             TextView[] line = {null};
             await(() -> (line[0] = rangeLine()) != null && line[0].isShown() && line[0].getLayout() != null, "Battery & charging shows no range line");
             SystemClock.sleep(700); settle();
@@ -220,7 +220,7 @@ public final class ChargingWordingValidation extends ValidationInstrumentation {
     }
     private void battery() {
         main(() -> HubTestPages.open(activity, HubPages.HOME)); settle();
-        HubTestPages.reach(this, activity, HubPages.BATTERY); settle();
+        HubTestPages.reach(runner(), activity, HubPages.BATTERY); settle();
     }
 
     // ===== Helpers =====
@@ -263,7 +263,7 @@ public final class ChargingWordingValidation extends ValidationInstrumentation {
         File dir = new File(getTargetContext().getExternalFilesDir(null), "charging-wording-validation"); require(dir.isDirectory() || dir.mkdirs(), "Screenshot directory missing");
         File file = new File(dir, name + ".png"); Bitmap bitmap = getUiAutomation().takeScreenshot(); require(bitmap != null, "Screenshot unavailable");
         try (FileOutputStream out = new FileOutputStream(file)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); } finally { bitmap.recycle(); }
-        screenshots.add(file.getAbsolutePath()); TextCensus.write(this, file);
+        screenshots.add(file.getAbsolutePath()); TextCensus.write(runner(), file);
     }
     private SharedPreferences settings() { return prefs("app_settings"); }
     private SharedPreferences prefs(String name) { return getTargetContext().getSharedPreferences(name, Context.MODE_PRIVATE); }

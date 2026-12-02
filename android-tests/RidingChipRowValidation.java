@@ -28,7 +28,7 @@ import com.jjricks.volt.ScooterSimulation;
  * has to fit whole, gaps included, and the first one shown has to start at the row's edge. Simulator only; takes no screenshots.
  * -e part focus or trace runs RidingChipFitCheck instead (a chip holding a value past its widest, 2.0.7).
  */
-public final class RidingChipRowValidation extends ValidationInstrumentation {
+public final class RidingChipRowValidation extends ValidationPart {
     private MainActivity activity;
     private String profileId;
 

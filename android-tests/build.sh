@@ -18,6 +18,8 @@ javac --release 8 -encoding UTF-8 \
     -cp "$ANDROID_JAR:$BUILD_TOOLS/core-lambda-stubs.jar:$APP_JAR" \
     -d "$TEST_BUILD_DIR/classes" \
     "$SCRIPT_DIR/ValidationInstrumentation.java" \
+    "$SCRIPT_DIR/ValidationPart.java" \
+    "$SCRIPT_DIR/PartsValidation.java" \
     "$SCRIPT_DIR/FirstConnectionValidation.java" \
     "$SCRIPT_DIR/MyScootersValidation.java" \
     "$SCRIPT_DIR/NewOwnerKeyValidation.java" \

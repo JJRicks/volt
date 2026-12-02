@@ -35,7 +35,7 @@ sources=()
 for name in ChargeScheduleController ChargeScheduleTest ChargerDetection Protocol Telemetry ScooterCommands OwnerIdentityParser RideStore RideArchive PhoneRideStore DashboardLayout BatteryCapacityEstimate LearnedRangeEstimate ChargingEstimate OwnerCaptureEngine ScooterSimulation QuickAccessActions DisplayTemperature GaugeScaleInput RangeFollowPolicy RideChartData RegenInference ChartScale ChargeSessionStore ChargeEstimateHistory ChargeChartData StatsFavouriteOrder AppDataArchive BackupExportCache ConnectionFeedbackState ChargeRecoveryPolicy ConnectionEventLog LockSliderGeometry ChartAxisLayout ChargeTraceDetail; do
     sources+=("$APP_DIR/src/com/jjricks/volt/$name.java" "$TEST_DIR/${name}Test.java")
 done
-sources+=("$APP_DIR/src/com/jjricks/volt/Ut5MaxStockVoltageReference.java" "$TEST_DIR/StockStartupReferenceTest.java" "$TEST_DIR/StockVoltageReferenceTest.java" "$TEST_DIR/StockVoltageReplayTrace.java" "$TEST_DIR/StockVoltageReplayTest.java" "$TEST_DIR/DualChargerEstimateTest.java" "$APP_DIR/src/com/jjricks/volt/Ut5MaxFastChargeReference.java" "$TEST_DIR/Ut5MaxFastChargeReferenceTest.java" "$APP_DIR/src/com/jjricks/volt/ChargeTaperMatcher.java" "$TEST_DIR/StockChargeHoldoutTrace.java" "$TEST_DIR/ChargeTaperMatcherTest.java" "$APP_DIR/src/com/jjricks/volt/OwnerCaptureProcess.java" "$APP_DIR/src/com/jjricks/volt/Ut5MaxStockChargeReference.java" "$APP_DIR/src/com/jjricks/volt/ChargeReferenceGate.java" "$TEST_DIR/CompletedChargeEstimateTest.java" "$TEST_DIR/StitchedChargeEstimateTest.java" "$APP_DIR/src/com/jjricks/volt/LearnedCurveChart.java" "$TEST_DIR/LearnedCurveChartTest.java" "$TEST_DIR/ChargeJumpRecordings.java" "$TEST_DIR/LearnedJumpTest.java" "$TEST_DIR/ChargeJumpEstimatesTest.java" "$TEST_DIR/LearnNormalTemperatureTest.java" "$APP_DIR/src/com/jjricks/volt/UsableCapacity.java" "$TEST_DIR/UsableCapacityTest.java" "$TEST_DIR/StockChargeReferenceTest.java" "$TEST_DIR/ChargeReferenceGateTest.java")
+sources+=("$APP_DIR/src/com/jjricks/volt/Ut5MaxStockVoltageReference.java" "$TEST_DIR/StockStartupReferenceTest.java" "$TEST_DIR/StockVoltageReferenceTest.java" "$TEST_DIR/StockVoltageReplayTrace.java" "$TEST_DIR/StockVoltageReplayTest.java" "$TEST_DIR/DualChargerEstimateTest.java" "$APP_DIR/src/com/jjricks/volt/Ut5MaxFastChargeReference.java" "$TEST_DIR/Ut5MaxFastChargeReferenceTest.java" "$APP_DIR/src/com/jjricks/volt/ChargeTaperMatcher.java" "$TEST_DIR/StockChargeHoldoutTrace.java" "$TEST_DIR/ChargeTaperMatcherTest.java" "$APP_DIR/src/com/jjricks/volt/OwnerCaptureProcess.java" "$APP_DIR/src/com/jjricks/volt/Ut5MaxStockChargeReference.java" "$APP_DIR/src/com/jjricks/volt/ChargeReferenceGate.java" "$TEST_DIR/CompletedChargeEstimateTest.java" "$TEST_DIR/StitchedChargeEstimateTest.java" "$APP_DIR/src/com/jjricks/volt/LearnedCurveChart.java" "$TEST_DIR/LearnedCurveChartTest.java" "$TEST_DIR/ChargeJumpRecordings.java" "$TEST_DIR/LearnedJumpTest.java" "$TEST_DIR/ChargeJumpEstimatesTest.java" "$TEST_DIR/LearnNormalTemperatureTest.java" "$APP_DIR/src/com/jjricks/volt/UsableCapacity.java" "$TEST_DIR/UsableCapacityTest.java" "$APP_DIR/src/com/jjricks/volt/FinishAllowance.java" "$TEST_DIR/FinishAllowanceTest.java" "$TEST_DIR/PlugInCatchUpTest.java" "$TEST_DIR/StockChargeReferenceTest.java" "$TEST_DIR/ChargeReferenceGateTest.java")
 sources+=( )
 # Compile the actual Android coordinator against test-only binding and preferences APIs.
 # These stubs are confined to this test output and never enter the Android build.
@@ -180,7 +180,7 @@ sources+=("$APP_DIR/src/com/jjricks/volt/MaintenanceDefaults.java" "$TEST_DIR/Ma
 # Settings › Home style's overview readings: catalogue, defaults, each slot, fallback, diagnostics and the backup round trip.
 sources+=("$APP_DIR/src/com/jjricks/volt/HomeReadings.java" "$TEST_DIR/HomeReadingsTest.java")
 # The Ride page's riding totals (2.0.7): today, 3 days, this week and this month over the saved rides.
-sources+=("$APP_DIR/src/com/jjricks/volt/RideTotals.java" "$TEST_DIR/RideTotalsTest.java")
+sources+=("$APP_DIR/src/com/jjricks/volt/RideTotals.java" "$APP_DIR/src/com/jjricks/volt/RideTotalsLadder.java" "$TEST_DIR/RideTotalsTest.java")
 # Localization (l10n/README.md): the generated text catalog (T, M, EnglishText, AppLanguages), the Msg
 # that M needs, and every tests/l10n/*.sources list. Each line of a list is a repository path to compile
 # ("#" starts a comment); every listed tests/l10n/**Test.java then runs from the repository root as
@@ -238,6 +238,8 @@ java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ChargeJumpEstimatesTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.LearnNormalTemperatureTest
 # A scooter's usable charge per gauge percent, learned below 80% (usable-capacity-v1).
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.UsableCapacityTest
+java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.FinishAllowanceTest "$APP_DIR"
+java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.PlugInCatchUpTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.StockStartupReferenceTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.StockChargeReferenceTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.StockVoltageReplayTest
@@ -326,6 +328,8 @@ for name in StockVoltageReferenceTest; do java -cp "$TEST_BUILD_DIR/classes" "co
 
 # build.sh versionName: dev marker, release flag, trees that aren't their own checkout.
 bash "$TEST_DIR/build-version-test.sh"
+# The validation runner's manifest stays under Android 16's cap of 100 instrumentation elements (ValidationPart).
+python3 -I "$TEST_DIR/validation-manifest-test.py"
 # Homepage variants: site/build.sh contract, variant markup and CSP check, nginx headers, live switch (site/README.md).
 site_status=0
 wait "$SITE_TEST_PID" || site_status=$?

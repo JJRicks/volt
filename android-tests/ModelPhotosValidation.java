@@ -47,7 +47,7 @@ import com.jjricks.volt.*;
  * 2026) to be named and pictured, the P50 named only (the catalog has no picture of it). {@code look} only takes the
  * pictures, so the same file run on an older build gives the before pictures. Sends no scooter command.
  */
-public final class ModelPhotosValidation extends ValidationInstrumentation {
+public final class ModelPhotosValidation extends ValidationPart {
     /** Every scooter Model ID in the catalog. */
     private static final String[] CATALOG = {"27452", "25463", "25093", "26432", "26202", "26192", "26122", "26232", "26342", "26112", "26142",
             "25431", "25852", "24492", "26582", "25432", "26572", "25732", "25472", "25382", "25462", "25452", "25172", "25362", "25092", "25292",
@@ -182,7 +182,7 @@ public final class ModelPhotosValidation extends ValidationInstrumentation {
         });
         File file = new File(dir(), "sheet-" + label + ".png");
         try (FileOutputStream out = new FileOutputStream(file)) { drawn.get().compress(Bitmap.CompressFormat.PNG, 100, out); } finally { drawn.get().recycle(); }
-        screenshots.add(file.getAbsolutePath()); TextCensus.writeView(this, file, rendered.get());
+        screenshots.add(file.getAbsolutePath()); TextCensus.writeView(runner(), file, rendered.get());
     }
 
     /** Compatibility's identity card names a model with its Model ID; Home's header keeps the name alone. */
@@ -192,7 +192,7 @@ public final class ModelPhotosValidation extends ValidationInstrumentation {
         main(() -> invoke(activity, "select", new Class<?>[]{String.class}, "home")); settle();
         main(() -> { activity.redraw(); }); settle(); SystemClock.sleep(600); settle();
         main(() -> { List<String> shown = texts(root()); require(shown.contains("NT5 Max") && !shown.contains("NT5 Max \u00b7 25431"), "Home names the NT5 Max alone: " + shown); });
-        HubTestPages.reach(this, activity, HubPages.SERVICE_COMPATIBILITY); settle(); SystemClock.sleep(600); settle();
+        HubTestPages.reach(runner(), activity, HubPages.SERVICE_COMPATIBILITY); settle(); SystemClock.sleep(600); settle();
         main(() -> require(texts(root()).contains("NT5 Max \u00b7 25431"), "The compatibility card does not show NT5 Max · 25431: " + texts(root())));
         screenshot("identity-" + label + "-nt5max-25431");
         checks.add(label + ": Compatibility shows NT5 Max · 25431; Home shows NT5 Max");
@@ -265,7 +265,7 @@ public final class ModelPhotosValidation extends ValidationInstrumentation {
         });
         File file = new File(dir(), "folded-" + label + ".png");
         try (FileOutputStream out = new FileOutputStream(file)) { drawn.get().compress(Bitmap.CompressFormat.PNG, 100, out); } finally { drawn.get().recycle(); }
-        screenshots.add(file.getAbsolutePath()); TextCensus.writeView(this, file, rendered.get());
+        screenshots.add(file.getAbsolutePath()); TextCensus.writeView(runner(), file, rendered.get());
     }
 
     private String photoKey(DeviceDescriptor d) { return (String) callStatic("com.jjricks.volt.ModelRegistry", "photo", new Class<?>[]{DeviceDescriptor.class}, d); }
@@ -288,7 +288,7 @@ public final class ModelPhotosValidation extends ValidationInstrumentation {
         settle(); SystemClock.sleep(400); waitForIdleSync();
         File file = new File(dir(), name + ".png"); Bitmap bitmap = getUiAutomation().takeScreenshot(); require(bitmap != null, "Screenshot unavailable");
         try (FileOutputStream out = new FileOutputStream(file)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); } finally { bitmap.recycle(); }
-        screenshots.add(file.getAbsolutePath()); TextCensus.write(this, file);
+        screenshots.add(file.getAbsolutePath()); TextCensus.write(runner(), file);
     }
     private SharedPreferences settings() { return prefs("app_settings"); }
     private SharedPreferences prefs(String name) { return getTargetContext().getSharedPreferences(name, Context.MODE_PRIVATE); }

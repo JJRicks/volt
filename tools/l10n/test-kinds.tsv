@@ -86,6 +86,7 @@ tests/l10n/MaintenanceOfflineAddTest.java	proof	asserts the add and edit sheets'
 tests/l10n/MaintenancePageTest.java	proof	asserts the page's text and order in km, mi and dual units
 tests/l10n/MapDefaultTest.java	feature	the map provider default and the USGS pin rules on stored ids (usgs, osm); no shown text
 tests/l10n/MapPinTest.java	feature	writing the old-default USGS pin, on stored ids; no shown text
+tests/l10n/MapStoreTest.java	feature	the map store (MapStore): limit, eviction, Clear, the move from the old cache, its backup rule, on synthetic files; asserts no shown text
 tests/l10n/MapStyleTest.java	feature	the shared map style's three states on stored ids (light, dark); no shown text
 tests/l10n/MeasureNoticeTest.java	proof	references the catalog (T, M, Msg or EnglishText), so it asserts catalog English or how code calls it
 tests/l10n/MoreTextTest.java	proof	references the catalog (T, M, Msg or EnglishText), so it asserts catalog English or how code calls it

@@ -580,5 +580,17 @@
     <string name="rides_totals_description" volt:screen="Ride page, riding totals" volt:purpose="accessibility description">%1$s: %2$s, %3$s, %4$s</string>
     <!-- Screen-reader text of a riding totals tile with no rides in the period: %1$s is the period ("Today"). -->
     <string name="rides_totals_description_none" volt:screen="Ride page, riding totals" volt:purpose="accessibility description">%1$s: no rides</string>
+    <!-- A riding totals tile's distance when none of the period's rides has a measured distance (an odometer reset, or too
+         few odometer readings), in place of a number. -->
+    <string name="rides_totals_distance_none" volt:screen="Ride page, riding totals" volt:purpose="value">—</string>
+    <!-- A riding totals tile's distance when some of the period's rides have no measured distance: the sum of the others,
+         so at least this far. %1$s is the distance ("26.7 mi"). Keep it as short as the distance: a tile is narrow. -->
+    <string name="rides_totals_distance_partial" volt:screen="Ride page, riding totals" volt:purpose="value">≥%1$s</string>
+    <!-- Screen-reader text of a riding totals tile whose rides have no measured distance: %1$s is the period ("Today"),
+         %2$s the ride count ("1 ride", rides_totals_rides), %3$s the riding time in words ("25 minutes"). -->
+    <string name="rides_totals_description_unmeasured" volt:screen="Ride page, riding totals" volt:purpose="accessibility description">%1$s: distance not measured, %2$s, %3$s</string>
+    <!-- Screen-reader text of a riding totals tile where some rides have no measured distance: %1$s is the period, %2$s the
+         distance of the others ("26.7 mi"), %3$s the ride count, %4$s the riding time in words. -->
+    <string name="rides_totals_description_partial" volt:screen="Ride page, riding totals" volt:purpose="accessibility description">%1$s: at least %2$s, %3$s, %4$s</string>
 
 </resources>
