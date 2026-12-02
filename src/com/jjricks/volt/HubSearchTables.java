@@ -97,8 +97,8 @@ final class HubSearchTables {
     /**
      * Map settings' Map storage rows (MapStorageControl.TAG: the storage line with Clear, its note and the limit), in the
      * same dialog as the two above and opened the same way (#659 review, F02). Spelled out as they are; HubSearchTest
-     * checks it is the tag the rows carry. Its page and words are here; it joins SCREEN_NAMED_SETTINGS with its shown
-     * name (MapStorageControl, through MoreScreen.searchTitle), so search lists it from then on.
+     * checks it is the tag the rows carry. Named by MapStorageControl (the limit's name) through MoreScreen.searchTitle, so it
+     * is in SCREEN_NAMED_SETTINGS.
      */
     static final String SETTING_MAP_STORAGE = "map_settings_storage";
 
@@ -115,7 +115,7 @@ final class HubSearchTables {
      * their own screen's file reads (MoreScreen.searchTitle). HubText names every row in SETTINGS.
      */
     static final String[] SCREEN_NAMED_SETTINGS = {SETTING_RIDE_AUTO_STOP, SETTING_AUTO_SAVE, SETTING_AUTO_SAVE_FOLDER,
-            SETTING_MAP_STYLE, SETTING_JUST_BACK_MAP};
+            SETTING_MAP_STYLE, SETTING_JUST_BACK_MAP, SETTING_MAP_STORAGE};
 
     /**
      * The page that holds a hand-built row. Rows still on a scooter page are found in ControlsPages; the rows no

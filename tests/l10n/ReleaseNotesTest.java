@@ -492,6 +492,10 @@ public final class ReleaseNotesTest {
 
     private static void clip() {
         check(ReleaseNotes.clip("  short\r\nnotes \n", 100).equals("short\nnotes"), "short notes stay whole");
+        // clipped is clip's own test: whole notes are never marked cut, cut ones always are (UpdateCheck.Result.cut).
+        for (String notes : new String[]{"", "  short\r\nnotes \n", "word word word word word word word word", "0123456789", "01234567890", "\n\n0123456789\n\n"})
+            check(ReleaseNotes.clipped(notes, 10) == !ReleaseNotes.clip(notes, 10).equals(notes.replace("\r\n", "\n").trim()), "clipped agrees with clip: " + notes.replace("\n", "/"));
+        check(!ReleaseNotes.clipped(null, 10) && !ReleaseNotes.clipped("0123456789", 10) && ReleaseNotes.clipped("01234567890", 10), "at the limit whole, one past it cut");
         StringBuilder lines = new StringBuilder();
         for (int i = 0; i < 100; i++) lines.append("- **Line ").append(i).append("** of the notes\n");
         String cut = ReleaseNotes.clip(lines.toString(), 3000 / 4);

@@ -776,6 +776,8 @@
     <string name="more_update_no_answer" volt:screen="Update check" volt:purpose="dialog" volt:dnt="GitHub">GitHub didn\'t answer. Check your connection and try again.</string>
     <!-- Why the check failed. -->
     <string name="more_update_unreadable" volt:screen="Update check" volt:purpose="dialog" volt:dnt="GitHub">GitHub\'s reply wasn\'t one Volt could read. Try again later, or see the releases page in your browser.</string>
+    <!-- Under the release notes in the "Volt 1.13.1 is available" dialog, when they were longer than the dialog shows (about 3,000 characters) and end in "…". No link follows it (a store build has none), so it only says the notes go on. -->
+    <string name="more_update_notes_cut" volt:screen="Update check" volt:purpose="note">Only the first notes fit here.</string>
     <!-- Button: open the release page in the browser. -->
     <string name="more_update_open" volt:screen="Update check" volt:purpose="button">Open release page</string>
     <!-- Shown when no browser app is installed. -->

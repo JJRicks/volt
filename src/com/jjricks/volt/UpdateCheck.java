@@ -26,6 +26,8 @@ final class UpdateCheck {
     /** app_settings: the owner agreed that Volt may ask GitHub. */
     static final String CONSENT = "update_check_consented";
     static final int MAX_BYTES = 256 * 1024, MAX_NOTES = 3000;
+    /** View tag of the update dialog's line under notes that were cut (Result.cut), for validations. */
+    static final String NOTES_CUT_TAG = "update_notes_cut";
     private UpdateCheck() {}
 
     interface Fetcher { String get(String url, String userAgent) throws IOException; }
@@ -62,9 +64,12 @@ final class UpdateCheck {
         /**
          * url: the release page (safePage). download: its APK (safeDownload), or "" when the reply lists none.
          * notes: the release notes as plain text (plain). markdown: the same notes as GitHub wrote them, cut the
-         * same way (ReleaseNotes.clip), for the dialog to draw with their formatting (ReleaseNotesView).
+         * same way (ReleaseNotes.clip), for the dialog to draw with their formatting (ReleaseNotesView). cut: the notes ran
+         * past MAX_NOTES and were cut, so the dialog says only the first ones show (it has no link to the rest: a Play
+         * build may have none).
          */
         final Outcome outcome; final String latest, url, download, notes, markdown;
+        boolean cut;
         Result(Outcome outcome, String latest, String url, String download, String notes) {
             this(outcome, latest, url, download, notes, notes);
         }
@@ -101,8 +106,10 @@ final class UpdateCheck {
             if (notes.length() > MAX_NOTES) notes = notes.substring(0, MAX_NOTES).trim() + "…";
             String markdown = body instanceof String ? ReleaseNotes.clip((String) body, MAX_NOTES) : "";
             String name = ((String) tag).startsWith("v") ? ((String) tag).substring(1) : (String) tag;
-            return new Result(compare(latest, mine) > 0 ? Outcome.AVAILABLE : Outcome.CURRENT, name, (String) url,
+            Result result = new Result(compare(latest, mine) > 0 ? Outcome.AVAILABLE : Outcome.CURRENT, name, (String) url,
                     apk((String) tag, release.get("assets")), notes, markdown);
+            result.cut = body instanceof String && ReleaseNotes.clipped((String) body, MAX_NOTES);
+            return result;
         } catch (IOException | RuntimeException unreadable) {
             return Result.unreadable();
         }
