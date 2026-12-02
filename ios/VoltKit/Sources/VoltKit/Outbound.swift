@@ -1,6 +1,8 @@
-// What a phase 0 session may write to the scooter's command characteristic (B002), as a type: the owner check, its
-// challenge reply and read requests. There is no initializer from raw bytes, and no kind for lock, settings, speed,
-// riding mode, PIN, release or anything else that changes the scooter, so no phase 0 code path can build one.
+// What a session may write to the scooter's command characteristic (B002), as a type: the owner check, its challenge
+// reply, read requests, and one kind that changes the scooter, `change`, which carries a MutationFrame. There is no
+// initializer from raw bytes. A MutationFrame comes only from ControlWriter, after MutationGate admitted that model,
+// control and value; the session sends it only as its one admitted mutation (MutationGate.mayTransmit at the link).
+// There is no kind, and no builder, for the PIN, releasing the scooter, proximity unlock or firmware.
 
 import Foundation
 
@@ -9,6 +11,8 @@ public struct OutboundFrame: Equatable, Sendable, CustomStringConvertible, Custo
         case ownerCheck
         case challengeReply
         case read(ReadCommand)
+        /// The one admitted lock, setting or time change (ControlWriter).
+        case change(MutationFrame)
     }
 
     public let kind: Kind
@@ -27,6 +31,9 @@ public struct OutboundFrame: Equatable, Sendable, CustomStringConvertible, Custo
         return OutboundFrame(kind: .ownerCheck, bytes: bytes)
     }
 
+    /// The admitted change's frame. Internal: only the session sends one, for its admitted mutation.
+    static func change(_ frame: MutationFrame) -> OutboundFrame { OutboundFrame(kind: .change(frame), bytes: frame.bytes) }
+
     public static func challengeReply(to notification: Frame) throws -> OutboundFrame {
         OutboundFrame(kind: .challengeReply, bytes: try Wire.challengeResponse(notification, keyIndex: Session.keyIndex))
     }
@@ -40,6 +47,7 @@ public struct OutboundFrame: Equatable, Sendable, CustomStringConvertible, Custo
         case .ownerCheck: return "owner check (0x30, key hidden)"
         case .challengeReply: return "challenge reply (0x31)"
         case .read(let command): return String(format: "read 0x%02X", Int(command.rawValue))
+        case .change(let frame): return frame.description
         }
     }
 }

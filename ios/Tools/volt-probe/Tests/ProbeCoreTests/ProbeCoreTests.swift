@@ -201,3 +201,57 @@ final class MacMatchTests: XCTestCase {
         XCTAssertTrue(ProbeOptions.usage.contains("--mac"))
     }
 }
+
+/// The iPhone's gated write path (VoltKit's ControlWriter) can build lock, unlock and setting frames. The probe's
+/// read-only allow-list, unchanged, must refuse every one of them.
+final class AllowListRefusesEveryMutationTests: XCTestCase {
+    func testEveryBuildableWriteIsRefused() {
+        var built = 0
+        for opcode in WriteOpcode.allCases {
+            var payloads: [[UInt8]] = []
+            for a in 0..<256 { payloads.append([UInt8(a)]); for b in 0..<256 { payloads.append([UInt8(a), UInt8(b)]) } }
+            for a in 0..<8 { for b in 0..<8 { for c in 0..<8 { payloads.append([UInt8(a), UInt8(b), UInt8(c)]) } } }
+            for sel: UInt8 in [3, 6] { payloads.append([sel, 0x65, 0x53, 0xf1, 0x00]); payloads.append([sel, 0, 0, 0, 1]) }
+            for p in payloads {
+                guard let bytes = try? WireCommands.write(opcode.rawValue, p) else { continue }
+                XCTAssertFalse(ReadOnlyAllowList.permits(bytes), Hex.string(bytes))
+                built += 1
+            }
+        }
+        XCTAssertGreaterThan(built, 300)
+    }
+
+    func testEveryAdmittedControlFrameIsRefused() {
+        var rt = CapabilityResolver.Runtime()
+        rt.ready = true; rt.stationary = true; rt.motionSeen = true; rt.owner = true; rt.nowMs = 12_000
+        var data = [UInt8](repeating: 0, count: 46)
+        data[2] = 3; data[6] = 30; data[8] = 1; data[17] = 1; data[20] = 3; data[26] = 25; data[32] = 80; data[35] = 1
+        let status = StatusFields.of(try! Wire.parse(Wire.encode(cmd: 0x70, data: data, lengthPresent: true, flag: 0)), observedMs: 10_000)
+        var admitted = 0
+        for (serial, pid) in [("N2538000US1234567", "2538"), ("N2585000US1234567", "25851"), ("N2547000ES1234567", "2547"),
+                              ("N2504000US1234567", "2504"), ("N2416000US1234567", "2416"), ("N2620000RU1234567", "2620"),
+                              ("N2418000ES1234567", "24182"), ("N2782000US1234567", "2782")] {
+            let d = DeviceDescriptor.of(serial: serial, advertisedPid: pid, advertisedWallMs: 1)
+            for f in ScooterCommands.catalog() + ScooterCommands.oemOnly() {
+                for value in -1...100 {
+                    guard case .admitted(let frame) = ControlWriter.admit(f.key, value, descriptor: d, status: status, runtime: rt) else { continue }
+                    XCTAssertFalse(ReadOnlyAllowList.permits(frame.bytes), "\(f.key)=\(value) \(Hex.string(frame.bytes))")
+                    XCTAssertFalse(ReadOnlyAllowList.permits(OutboundFrame.change(frame).bytes))
+                    admitted += 1
+                }
+            }
+        }
+        XCTAssertGreaterThan(admitted, 100)
+    }
+}
+
+final class DispatchSchedulerClockTests: XCTestCase {
+    /// The probe's scheduler ages evidence on the clock that counts sleep, and times silence on the awake clock (#691 F02).
+    func testClocks() {
+        let scheduler = DispatchScheduler()
+        let now = scheduler.nowMs, continuous = SessionClock.continuousMs()
+        XCTAssertTrue(continuous >= now && continuous - now <= 5_000)
+        let awake = scheduler.awakeMs, awakeAfter = SessionClock.awakeMs()
+        XCTAssertTrue(awakeAfter >= awake && awakeAfter - awake <= 5_000)
+    }
+}

@@ -42,6 +42,7 @@ public final class ParityExport {
         files.put("frames-v" + VERSION + ".json", frames());
         files.put("readings-v" + VERSION + ".json", readings());
         files.put("models-v" + VERSION + ".json", models());
+        files.put("controls-v" + VERSION + ".json", ParityExportControls.controls());
         files.put("charging-v" + VERSION + ".json", ParityExportCharging.build(folder.toAbsolutePath().getParent().getParent()));
         files.put("rides-v" + VERSION + ".json", ParityExportRides.rides());
         int cases = 0;
