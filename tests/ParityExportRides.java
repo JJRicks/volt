@@ -227,7 +227,8 @@ final class ParityExportRides {
 
     private static void text(ParityExport.Json out) {
         out.key("text").open('[');
-        double[] values = {0, 0.004, 0.005, 0.0049999, 0.125, 1.005, 1.6, 2.5, 3.5, 12.345, 31.5, 49.5, 50.5, 99.95, 100, 1234.5678, 0.3, 16.09344, 1e-7};
+        double[] values = {0, 0.004, 0.005, 0.0049999, 0.125, 1.005, 1.6, 2.5, 3.5, 12.345, 31.5, 49.5, 50.5, 99.95, 100, 1234.5678, 0.3, 16.09344, 1e-7,
+                -0.004, -0.5, -12.3, 1e308, Double.MAX_VALUE, Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY};
         String[] units = {"mi", "km", "dual"};
         for (double value : values)
             for (String unit : units) {
@@ -543,7 +544,11 @@ final class ParityExportRides {
                 sensors = null;
             } else if (event.equals("START")) {
                 out.str("START").num(Long.parseLong(r.get(3))).num(Long.parseLong(r.get(4))).str(r.get(6)).str(r.get(8)).str(r.get(13));
-            } else if (event.equals("GAP") || event.equals("HEARTBEAT")) {
+            } else if (event.equals("GAP")) {
+                // The switch-off verdict's gap: ScooterService marks it (markGapSwitchedOff) right after a GAP whose reason is
+                // SWITCHED_OFF_GAP. RideStore's replay doesn't read the mark back; the live recording has it, and so does this row.
+                out.str(event).num(Long.parseLong(r.get(3))).num(Long.parseLong(r.get(4))).bool(SWITCHED_OFF_GAP.equals(r.get(14)));
+            } else if (event.equals("HEARTBEAT")) {
                 out.str(event).num(Long.parseLong(r.get(3))).num(Long.parseLong(r.get(4)));
             } else if (event.equals("STOP")) {
                 out.str("STOP").num(Long.parseLong(r.get(3))).num(Long.parseLong(r.get(4))).str(r.get(14));
@@ -728,7 +733,92 @@ final class ParityExportRides {
             if (phone.equals("none")) out.str("none"); else if (phone.equals("null")) out.nul(); else out.dbl((Double) phone);
             out.key("expect").open('{').key("tooShort").bool(judged[0]).key("phoneAsked").bool(asked[0]).close('}').close('}');
         }
+        switchOffRides(out);
         out.close(']');
+    }
+
+    static final String SWITCHED_OFF_GAP = "Scooter switched off";
+
+    /**
+     * RecordingRulesTest's switch-offs (#643 round 7): the off verdict's gap is marked (markGapSwitchedOff) and never breaks
+     * coverage, so a 4 s jostle then a switch-off is discarded whatever the phone's track says. The same gap left unmarked
+     * (an ordinary Bluetooth gap) keeps it: the contrast the mark makes.
+     */
+    private static void switchOffRides(ParityExport.Json out) throws Exception {
+        String off = RideStore.switchedOffStopReason(RideStore.STOP_AUTO_QUIET);
+        for (int c = 0; c < 7; c++) {
+            Ride ride = new Ride("switch-off " + c);
+            RideStore rides = ride.store;
+            long t = 5_000_000;
+            ride.start("A", NOW + t, t);
+            long stop;
+            Double phone = 0.45;
+            String name;
+            if (c == 0 || c == 1) {
+                for (long u = t; u <= t + 4_000; u += 1000) rulesSample(rides, u, 3.0, 100.0);
+                stop = rulesSwitchOff(rides, t + 5_000, 3.0, t + 4_000, c == 0);
+                name = c == 0 ? "a 4 s jostle, then switched off (the verdict's gap marked): discarded even with a 450 m track"
+                        : "the same 4 s jostle with the gap left unmarked (a Bluetooth gap): not covered, and over 20 s recorded, so kept";
+            } else if (c == 2) {
+                for (long u = t; u <= t + 25_000; u += 1000) rulesSample(rides, u, 15.0, 100.0 + (u - t) / 3.6e9 * 15_000);
+                stop = rulesSwitchOff(rides, t + 26_000, 15.0, t + 25_000, true); phone = null;
+                name = "a covered 25 s ride at 15 km/h, then switched off: kept";
+            } else if (c == 3) {
+                for (long u = t; u <= t + 25_000; u += 1000) rulesSample(rides, u, 0.0, 100.0);
+                stop = rulesSwitchOff(rides, t + 26_000, 0.0, t + 25_000, true); phone = 0.0;
+                name = "parked 25 s, then switched off: discarded";
+            } else if (c == 4) {
+                for (long u = t; u <= t + 8_000; u += 1000) rulesSample(rides, u, 15.0, 100.0);
+                rides.markGap(NOW + t + 9_000, t + 9_000, "Bluetooth disconnected");
+                for (long u = t + 10_000; u < t + 100_000; u += 1000) rides.heartbeat(NOW + u, u);
+                for (long u = t + 100_000; u <= t + 101_000; u += 1000) rulesSample(rides, u, null, null);
+                rides.markGap(NOW + t + 102_000, t + 102_000, SWITCHED_OFF_GAP);
+                rides.markGapSwitchedOff();
+                for (long u = t + 103_000; u <= t + 112_000; u += 1000) rides.heartbeat(NOW + u, u);
+                stop = t + 112_000;
+                name = "a reconnect with no speed frame, then the switch-off: not covered, over 20 s recorded, kept";
+            } else if (c == 5) {
+                for (long u = t; u <= t + 8_000; u += 1000) rulesSample(rides, u, 15.0, 100.0);
+                rides.markGap(NOW + t + 9_000, t + 9_000, "Bluetooth disconnected");
+                for (long u = t + 10_000; u < t + 100_000; u += 1000) rides.heartbeat(NOW + u, u);
+                for (long u = t + 100_000; u <= t + 130_000; u += 1000) rulesSample(rides, u, 0.0, 100.0);
+                stop = rulesSwitchOff(rides, t + 131_000, 0.0, t + 130_000, true);
+                name = "8 s at 15 km/h, a Bluetooth gap, back stopped, then switched off: not covered, kept";
+            } else {
+                for (long u = t; u <= t + 4_000; u += 1000) rulesSample(rides, u, 3.0, 100.0);
+                stop = rulesSwitchOff(rides, t + 5_000, 3.0, t + 4_000, true); phone = null;
+                name = "a 4 s jostle, then switched off, no phone track: discarded";
+            }
+            final boolean[] asked = {false}, judged = {false};
+            final Double km = phone;
+            rides.stop(NOW + stop, stop, off, true, km == null ? null : () -> { asked[0] = true; return km; }, id -> { judged[0] = true; return false; });
+            out.open('{').key("name").str(name);
+            rows(out, ride.journal());
+            out.key("phone");
+            if (km == null) out.str("none"); else out.dbl(km);
+            out.key("expect").open('{').key("tooShort").bool(judged[0]).key("phoneAsked").bool(asked[0]).close('}').close('}');
+        }
+    }
+    private static void rulesSample(RideStore rides, long now, Double kmh, Double odometer) throws Exception {
+        Map<String, RideStore.Sample> v = values();
+        if (kmh != null) v.put("speed_kmh", new RideStore.Sample(kmh, now));
+        if (odometer != null) v.put("odometer_km", new RideStore.Sample(odometer, now));
+        v.put("voltage_v", new RideStore.Sample(50, now)); v.put("current_a", new RideStore.Sample(0.1, now)); v.put("battery_percent", new RideStore.Sample(60, now));
+        rides.sample(NOW + now, now, v);
+    }
+    /** RecordingRulesTest.switchOff: 10 s with no new push, the verdict's gap (marked when mark), its 10 s of heartbeats. */
+    private static long rulesSwitchOff(RideStore rides, long from, double kmh, long lastPush, boolean mark) throws Exception {
+        for (long u = from; u < from + 10_000; u += 1000) {
+            Map<String, RideStore.Sample> v = values();
+            v.put("speed_kmh", new RideStore.Sample(kmh, lastPush));
+            v.put("odometer_km", new RideStore.Sample(100.0, u));
+            v.put("voltage_v", new RideStore.Sample(50, u)); v.put("current_a", new RideStore.Sample(0.1, u)); v.put("battery_percent", new RideStore.Sample(60, u));
+            rides.sample(NOW + u, u, v);
+        }
+        rides.markGap(NOW + from + 10_000, from + 10_000, mark ? SWITCHED_OFF_GAP : "Bluetooth disconnected");
+        if (mark) rides.markGapSwitchedOff();
+        for (long u = from + 11_000; u <= from + 20_000; u += 1000) rides.heartbeat(NOW + u, u);
+        return from + 20_000;
     }
 
     // ---------------------------------------------------------------- learned range
@@ -762,11 +852,16 @@ final class ParityExportRides {
         sets.add(everything); profiles.add("A"); nows.add(NOW + 89 * DAY);
         sets.add(new int[] {steppedStart, steppedStart + 1, steppedStart + 2, steppedStart + 3, energyStart}); profiles.add("A"); nows.add(NOW);
         sets.add(new int[] {}); profiles.add("A"); nows.add(NOW);
+        // -1: a ride whose journal gave no summary (LearnedRangeEstimate.inspect(null, null)): rejected evidence, skipped.
+        sets.add(new int[] {-1, 0, 1, 2, -1}); profiles.add("A"); nows.add(NOW);
 
+        LearnedRangeEstimate.Evidence none = LearnedRangeEstimate.inspect(null, null);
+        out.key("noSummaryEvidence").open('{').key("rejection").str(none.rejection).key("rideWh").bool(none.rideWh != null)
+                .key("gaugePoints").num(none.gaugePoints()).close('}');
         out.key("learned").open('[');
         for (int c = 0; c < sets.size(); c++) {
             List<LearnedRangeEstimate.Evidence> evidence = new ArrayList<LearnedRangeEstimate.Evidence>();
-            for (int index : sets.get(c)) evidence.add(rides.get(index).evidence);
+            for (int index : sets.get(c)) evidence.add(index < 0 ? LearnedRangeEstimate.inspect(null, null) : rides.get(index).evidence);
             LearnedRangeEstimate.Result r = LearnedRangeEstimate.calculate(profiles.get(c), evidence, nows.get(c));
             results.add(r);
             out.open('{').key("profile").str(profiles.get(c)).key("now").num(nows.get(c)).key("rides").open('[');

@@ -30,11 +30,11 @@ private enum R {
         default: return false
         }
     }
-    /// Within 1e-9 relative (values that went through exp()).
+    /// Within 1e-9 relative (values that went through exp()); a non-finite value must be the same value.
     static func close(_ a: Double?, _ b: Double?) -> Bool {
         switch (a, b) {
         case (nil, nil): return true
-        case let (x?, y?): return same(x, y) || abs(x - y) <= 1e-9 * max(abs(x), abs(y))
+        case let (x?, y?): return same(x, y) || x.isFinite && y.isFinite && abs(x - y) <= 1e-9 * max(abs(x), abs(y))
         default: return false
         }
     }
@@ -65,7 +65,7 @@ private enum R {
                     values[key] = RideStore.Sample(number: number, sourceCmd: cmd, updatedMonoMs: updated)
                 }
                 return .sample(wallMs: long(1), monoMs: mono, values: values)
-            case "GAP": return .gap(wallMs: long(1), monoMs: long(2))
+            case "GAP": return .gap(wallMs: long(1), monoMs: long(2), switchedOff: row.count > 3 && row[3] as! Bool)
             case "HEARTBEAT": return .heartbeat(wallMs: long(1), monoMs: long(2))
             case "STOP": return .stop(wallMs: long(1), monoMs: long(2), details: row[3] as! String)
             case "RECOVER": return .recover
@@ -86,7 +86,7 @@ private enum R {
     }
 
     static func learned(_ c: [String: Any], _ evidence: [LearnedRangeEstimate.Evidence]) -> LearnedRangeEstimate.Result {
-        let set = (c["rides"] as! [Int]).map { evidence[$0] }
+        let set = (c["rides"] as! [Int]).map { $0 < 0 ? LearnedRangeEstimate.inspect(nil, nil) : evidence[$0] }
         return LearnedRangeEstimate.calculate(profile: c["profile"] as? String, evidence: set, now: int(c["now"])!,
                                               unreadable: Int(int(c["unreadable"]) ?? 0))
     }
@@ -319,6 +319,36 @@ final class RidesParityTests: XCTestCase {
             let e = c["expect"] as! [Any]
             XCTAssertTrue(R.close(r.min, R.double(e[0])) && R.close(r.max, R.double(e[1])), "\(c) gave \(r)")
         }
+    }
+
+    /// F01: a ride with no summary is rejected evidence, never a crash, and calculate skips it (as Java does).
+    func testEvidenceWithoutSummary() throws {
+        let e = try R.json()["noSummaryEvidence"] as! [String: Any]
+        let none = LearnedRangeEstimate.inspect(nil, nil)
+        XCTAssertNil(none.summary)
+        XCTAssertEqual(none.rejection, e["rejection"] as? String)
+        XCTAssertEqual(none.rideWh != nil, e["rideWh"] as? Bool)
+        XCTAssertEqual(Int64(none.gaugePoints), R.int(e["gaugePoints"]))
+        let r = LearnedRangeEstimate.calculate(profile: "A", evidence: [none, none], now: 1800000000000)
+        XCTAssertEqual(r.rides, 0)
+        XCTAssertEqual(r.rejectedRides, 0)
+    }
+
+    /// F02: the switch-off verdict's gap, marked live or carried by the replay row, never breaks coverage.
+    func testLiveSwitchOffMarkMatchesReplay() throws {
+        let c = try (R.json()["keepRule"] as! [[String: Any]]).first { ($0["name"] as! String).hasPrefix("a 4 s jostle, then switched off (the verdict") }!
+        let rows = R.rows(c)
+        guard case let .start(wall, mono, scooter, label, direction) = rows[0] else { return XCTFail("no START") }
+        let live = RideStore.Accumulator(id: "live", scooterId: scooter, label: label, wallMs: wall, monoMs: mono,
+                                         direction: RideStore.CurrentDirection(journal: direction))
+        for row in rows.dropFirst() {
+            if case let .gap(w, m, switchedOff) = row {
+                live.apply(.gap(wallMs: w, monoMs: m))
+                if switchedOff { live.markGapSwitchedOff() }
+            } else { live.apply(row) }
+        }
+        XCTAssertTrue(RideStore.tooShort(live, phoneKm: { 0.45 }))
+        XCTAssertTrue(RideStore.tooShort(RideStore.replay(rows, id: "replay")!, phoneKm: { 0.45 }))
     }
 
     func testStopDetailsRoundTrip() {

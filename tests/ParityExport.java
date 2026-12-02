@@ -70,8 +70,8 @@ public final class ParityExport {
     /**
      * Files whose cases include values that went through Math.exp, log10 or pow (the live range, chart scales). The JDK
      * computes those on each platform's own math library, so the last bits differ between this Mac and the CI's Linux:
-     * there, a number (the hex of its bits) may differ from the committed one by 1e-9 relative, and everything else must
-     * be byte for byte the same. The Swift tests hold those values to the same tolerance and every other value exactly.
+     * there, a finite number (the hex of its bits) may differ from the committed one by 1e-9 relative. A non-finite number
+     * (NaN, an infinity) must have the same bits, and everything else must be byte for byte the same. The Swift tests hold those values to the same tolerance and every other value exactly.
      */
     private static final java.util.Set<String> TOLERANT = new java.util.HashSet<String>(Arrays.asList("rides-v" + VERSION + ".json"));
     private static final java.util.regex.Pattern NUMBER = java.util.regex.Pattern.compile("\"([0-9a-f]{16})\"");
@@ -88,8 +88,9 @@ public final class ParityExport {
             if (!fx) return a.substring(ax).equals(b.substring(by));
             if (!a.substring(ax, x.start()).equals(b.substring(by, y.start()))) return false;
             double u = Double.longBitsToDouble(Long.parseUnsignedLong(x.group(1), 16)), v = Double.longBitsToDouble(Long.parseUnsignedLong(y.group(1), 16));
-            boolean same = x.group(1).equals(y.group(1)) || Double.isNaN(u) && Double.isNaN(v)
-                    || Math.abs(u - v) <= 1e-9 * Math.max(Math.abs(u), Math.abs(v));
+            // Equal bits, or two finite values within 1e-9 relative; a non-finite value (NaN, an infinity) only matches its own bits.
+            boolean same = x.group(1).equals(y.group(1))
+                    || Double.isFinite(u) && Double.isFinite(v) && Math.abs(u - v) <= 1e-9 * Math.max(Math.abs(u), Math.abs(v));
             if (!same) return false;
             ax = x.end(); by = y.end();
         }

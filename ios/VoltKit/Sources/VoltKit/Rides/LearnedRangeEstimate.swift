@@ -18,7 +18,8 @@ public enum LearnedRangeEstimate {
 
     /// Compact evidence from a full, completed journal.
     public struct Evidence: Sendable {
-        public let summary: RideStore.Summary
+        /// Nil for a ride whose journal gave no summary (unfinished or unreadable): rejected, and skipped by calculate.
+        public let summary: RideStore.Summary?
         /// Why the ride can't count for the DISTANCE model; nil when it can.
         public let rejection: String?
         /// Net energy for its odometer distance, corrected for missing power samples; nil when unusable.
@@ -112,10 +113,11 @@ public enum LearnedRangeEstimate {
 
     public static func calculate(profile: String?, evidence: [Evidence], now: Int64, unreadable: Int = 0) -> Result {
         var order: [String] = [], unique: [String: Evidence] = [:]
-        for e in evidence where e.summary.scooterId == profile {
-            if let old = unique[e.summary.id] {
-                if e.summary.sampleCount > old.summary.sampleCount { unique[e.summary.id] = e }
-            } else { order.append(e.summary.id); unique[e.summary.id] = e }
+        for e in evidence {
+            guard let summary = e.summary, summary.scooterId == profile else { continue }
+            if let old = unique[summary.id] {
+                if summary.sampleCount > old.summary!.sampleCount { unique[summary.id] = e }
+            } else { order.append(summary.id); unique[summary.id] = e }
         }
         var count = 0, rejected = 0, energyCount = 0
         var km = 0.0, points = 0.0, energyKm = 0.0, energyWh = 0.0
@@ -123,7 +125,7 @@ public enum LearnedRangeEstimate {
         var bandWh = [Double](repeating: 0, count: bands), bandPoints = [Int](repeating: 0, count: bands)
         var riding: [Evidence] = []
         for id in order {
-            let e = unique[id]!, s = e.summary
+            let e = unique[id]!, s = e.summary!
             if s.endWallMs < now - Int64(windowDays) * day { continue }
             if s.endWallMs > now + 300000 { rejected += 1; continue }
             for b in 0..<bands { bandWh[b] += e.bandWh[b]; bandPoints[b] += e.bandPoints[b] }
@@ -192,20 +194,20 @@ public enum LearnedRangeEstimate {
     /// Actual over forecast km for each run of consecutive rides, oldest first, that reaches stretchKm.
     private static func stretches(_ riding: [Evidence], _ remaining: [Double], _ perKm: Double) -> [Double] {
         var ordered = riding.filter {
-            let s = $0.summary
+            let s = $0.summary!
             guard let start = s.startBatteryPercent, let end = s.endBatteryPercent, soc(start), soc(end) else { return false }
             return start >= end
         }
         // Collections.sort is stable; so is this.
         ordered = ordered.enumerated().sorted { a, b in
-            a.element.summary.endWallMs != b.element.summary.endWallMs ? a.element.summary.endWallMs < b.element.summary.endWallMs : a.offset < b.offset
+            a.element.summary!.endWallMs != b.element.summary!.endWallMs ? a.element.summary!.endWallMs < b.element.summary!.endWallMs : a.offset < b.offset
         }.map { $0.element }
         var result: [Double] = []
         for i in ordered.indices {
             var km = 0.0, forecast = 0.0
             var j = i
             while j < ordered.count && km < stretchKm {
-                let s = ordered[j].summary; km += s.distanceKm!
+                let s = ordered[j].summary!; km += s.distanceKm!
                 forecast += (energy(remaining, s.startBatteryPercent!) - energy(remaining, s.endBatteryPercent!)) / perKm
                 j += 1
             }
@@ -287,12 +289,12 @@ public enum LearnedRangeEstimate {
         func finish(_ summary: RideStore.Summary?) -> Evidence {
             let rejection = rejection(summary)
             let sign = summary?.currentDirection == "POSITIVE_IS_DRAW" ? 1.0 : summary?.currentDirection == "NEGATIVE_IS_DRAW" ? -1.0 : 0
-            let signed = sign != 0 && summary!.directionChanges == 0 && !summary!.active
+            let signed = sign != 0 && summary != nil && summary!.directionChanges == 0 && !summary!.active
             var wh = [Double](repeating: 0, count: LearnedRangeEstimate.bands), n = [Int](repeating: 0, count: LearnedRangeEstimate.bands)
             if signed {
                 for b in 0..<LearnedRangeEstimate.bands where bandPoints[b] > 0 && sign * bandWh[b] > 0 { wh[b] = sign * bandWh[b]; n[b] = bandPoints[b] }
             }
-            return Evidence(summary: summary!, rejection: rejection, rideWh: signed ? rideWh(summary!) : nil, bandWh: wh, bandPoints: n)
+            return Evidence(summary: summary, rejection: rejection, rideWh: signed ? rideWh(summary!) : nil, bandWh: wh, bandPoints: n)
         }
 
         /// Energy for the odometer distance, independent of the gauge.

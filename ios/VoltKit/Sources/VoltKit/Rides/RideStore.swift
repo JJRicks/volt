@@ -39,7 +39,11 @@ public enum RideStore {
     public enum Row: Sendable {
         case start(wallMs: Int64, monoMs: Int64, scooterId: String, label: String, direction: String)
         case sample(wallMs: Int64, monoMs: Int64, values: [String: Sample])
-        case gap(wallMs: Int64, monoMs: Int64)
+        /// A GAP row. `switchedOff`: the switch-off verdict's own gap (the service's markGapSwitchedOff right after its
+        /// markGap, whose reason is "Scooter switched off"), which never breaks the short-ride rule's coverage. Android's
+        /// journal replay doesn't read that mark back (only its live recording has it); this replay keeps it, so a
+        /// replayed ride gets the live recording's keep verdict.
+        case gap(wallMs: Int64, monoMs: Int64, switchedOff: Bool = false)
         case heartbeat(wallMs: Int64, monoMs: Int64)
         case recover
         case stop(wallMs: Int64, monoMs: Int64, details: String)
@@ -116,22 +120,7 @@ public enum RideStore {
                 }
                 continue
             }
-            if case let .rename(label) = row { current.label = RideJava.trim(label, 200); continue }
-            if current.stopped { continue }
-            switch row {
-            case let .sample(wall, mono, values): current.accept(wall, mono, values)
-            case let .gap(wall, mono): current.gap(wall, mono)
-            case let .heartbeat(wall, mono): current.heartbeat(wall, mono)
-            case .recover: current.recover()
-            case let .stop(wall, mono, details): current.stop(wall, mono); current.stopReason = RideJava.trim(details, maxStopDetails)
-            case let .note(text): current.notes = text
-            case let .charge(text): current.chargeExemption = RideJava.trim(text, 40)
-            case let .direction(value):
-                let changed = CurrentDirection(journal: value)
-                if changed != current.direction && current.samples > 0 { current.directionChanges += 1 }
-                current.direction = changed; current.breakAnchor()
-            case .start, .rename: break
-            }
+            current.apply(row)
         }
         return a
     }
@@ -185,10 +174,37 @@ public enum RideStore {
             startWall = wall; lastWall = wall; startMono = mono; lastMono = mono
         }
 
+        /// A live recording (the future recorder): starts as a START row would.
+        public convenience init(id: String, scooterId: String, label: String, wallMs: Int64, monoMs: Int64, direction: CurrentDirection) {
+            self.init(id: id, scooterId: RideJava.trim(scooterId, 160), label: RideJava.trim(label, 200), wall: wallMs, mono: monoMs)
+            self.direction = direction
+        }
+
+        /// Takes one journal row, as the replay does: live recording and replay share this path.
+        public func apply(_ row: Row) {
+            if case let .rename(label) = row { self.label = RideJava.trim(label, 200); return }
+            if stopped { return }
+            switch row {
+            case let .sample(wall, mono, values): accept(wall, mono, values)
+            case let .gap(wall, mono, switchedOff): gap(wall, mono); if switchedOff { markGapSwitchedOff() }
+            case let .heartbeat(wall, mono): heartbeat(wall, mono)
+            case .recover: recover()
+            case let .stop(wall, mono, details): stop(wall, mono); stopReason = RideJava.trim(details, RideStore.maxStopDetails)
+            case let .note(text): notes = text
+            case let .charge(text): chargeExemption = RideJava.trim(text, 40)
+            case let .direction(value):
+                let changed = CurrentDirection(journal: value)
+                if changed != direction && samples > 0 { directionChanges += 1 }
+                direction = changed; breakAnchor()
+            case .start, .rename: break
+            }
+        }
+
         func linkGap() -> Bool { gapReconnected || gapOpen && !openGapSwitchedOff }
         func gapBegins() { if firstSpeed >= 0 && !gapOpen { gapOpen = true; openGapSwitchedOff = false } }
         /// The open gap is the switch-off the off verdict judges (RideStore.markGapSwitchedOff): it never breaks coverage
-        /// while nothing follows it. Live recordings only; the journal doesn't keep it.
+        /// while nothing follows it. A live recorder calls it right after the verdict's gap; a replay gets it from the
+        /// gap row's `switchedOff`.
         public func markGapSwitchedOff() { if gapOpen { openGapSwitchedOff = true } }
         func breakAnchor() { previousPower = nil; previousSpeed = nil }
         func recover() { recovered = true; gaps += 1; breakAnchor(); gapBegins() }
