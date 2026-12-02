@@ -2801,7 +2801,7 @@ public final class ScooterService extends Service {
         try{stopped=rides.stop(System.currentTimeMillis(),SystemClock.elapsedRealtime(),reason,RideStore.discardsShort(),()->phoneSavedKm(stopping),id->pendingPhoneDiscard(id,true));invalidateCapacityEstimate();recordingError=null;}catch(IOException e){
             recordingPause = RecordingFit.Pause.SAVE_FAILED;
             recordingError =
-                    "Storage full · free space, then Retry save";
+                    "Storage full: free space, then Retry save";
             android.widget.Toast.makeText(this,recordingError,android.widget.Toast.LENGTH_LONG).show();updateNotification();changed();return false;}
         boolean discarded=rides.lastStopDiscarded();
         // Saved: the ride waits for its automatic copy until its phone journal is complete (rideFullySaved). A discarded one has none.
