@@ -168,7 +168,16 @@ final class ControlPanelTests: XCTestCase {
         XCTAssertEqual(rig.forward.outcomes.last, .notConfirmed(feature: "cruise_control", lastRead: 0))
         XCTAssertNotEqual(rig.session.state, .ready)
         XCTAssertEqual(rig.panel.shownResult("cruise_control"), .notConfirmed)
-        rig.panel.attach(Session(owner: OwnerIdentity(hex: SimulationScene.ownerKey)!, link: rig.scene.scooter, scheduler: rig.clock))
+        // A reconnect: still said while the new session opens, gone once it reports.
+        let scene = SimulationScene(scheduler: rig.clock)
+        let next = Session(owner: OwnerIdentity(hex: SimulationScene.ownerKey)!, advertisedPid: SimulationScene.advertisedPid,
+                           link: scene.scooter, scheduler: rig.clock)
+        scene.scooter.session = next
+        rig.panel.attach(next)
+        XCTAssertEqual(rig.panel.shownResult("cruise_control"), .notConfirmed, "readable while reconnecting")
+        next.linkReady()
+        for _ in 0..<3 { scene.step(); rig.clock.advance(1_000) }
+        XCTAssertEqual(next.state, .ready)
         XCTAssertNil(rig.panel.shownResult("cruise_control"), "a reconnect clears it")
     }
 

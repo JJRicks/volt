@@ -130,19 +130,17 @@ public final class ControlPanel {
     public static let resultChipMs: Int64 = 4000
 
     public private(set) var session: Session?
-    /// Each control's latest result and when it came (the session clock).
-    private var results: [String: (result: Result, atMs: Int64)] = [:]
+    /// Each control's latest result, when it came (the session clock) and from which session.
+    private var results: [String: (result: Result, atMs: Int64, session: ObjectIdentifier?)] = [:]
     private var lastLock: LockBar.State = .unknown
     private var confirmations = 0
 
     public init() {}
 
-    /// The connection's current session (a new one after each reconnect). A new session clears the result notes, as
-    /// Android's reconnect clears its chips; the last lock state stays (shown as last known).
-    public func attach(_ session: Session?) {
-        if session !== self.session { results.removeAll() }
-        self.session = session
-    }
+    /// The connection's current session (a new one after each reconnect). A note from an earlier session stays while
+    /// the link is down (so "not confirmed" can be read) and goes once the new session reports (shownResult); the last
+    /// lock state stays, shown as last known.
+    public func attach(_ session: Session?) { self.session = session }
 
     // MARK: changes
 
@@ -188,7 +186,7 @@ public final class ControlPanel {
             feature = f
             result = reason.map { .refused(CapabilityResolver.text($0)) } ?? .cancelled
         }
-        results[feature] = (result, from.runtime.nowMs)
+        results[feature] = (result, from.runtime.nowMs, ObjectIdentifier(from))
         if feature == "lock", case .confirmed = result { confirmations += 1 }
     }
 
@@ -196,7 +194,8 @@ public final class ControlPanel {
         let request = request ?? .refused(.notConnected, ControlsText.reasonNotConnected)
         switch request {
         case .sent, .alreadySet: results[feature] = nil
-        case .refused(_, let words), .invalid(let words): results[feature] = (.refused(words), session?.runtime.nowMs ?? 0)
+        case .refused(_, let words), .invalid(let words):
+            results[feature] = (.refused(words), session?.runtime.nowMs ?? 0, session.map(ObjectIdentifier.init))
         }
         return request
     }
@@ -212,7 +211,10 @@ public final class ControlPanel {
     /// until a status observed more than resultChipMs after it (while the session is open).
     func shownResult(_ key: String) -> Result? {
         guard let entry = results[key], entry.result != .confirmed else { return nil }
-        if let s = session, s.state == .ready, s.status.accepted, s.status.observedMs > entry.atMs + ControlPanel.resultChipMs { return nil }
+        guard let s = session, s.state == .ready, s.status.accepted else { return entry.result }
+        // A reconnect clears it: the new session has reported.
+        if entry.session != ObjectIdentifier(s) { return nil }
+        if s.status.observedMs > entry.atMs + ControlPanel.resultChipMs { return nil }
         return entry.result
     }
 
