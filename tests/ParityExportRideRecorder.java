@@ -452,6 +452,7 @@ final class ParityExportRideRecorder {
         many.add(new Object[] {"inf_reading", Double.POSITIVE_INFINITY, null, null, -1, -1L});
         many.add(new Object[] {"quoted", 0.5, "say \"hi\"\nnext line\r", "u,nit", 7, mono + 5000});
         many.add(new Object[] {"unicode", -0.0, "温度 °C 🔋", "", 8, mono - 10});
+        many.add(new Object[] {"long_text", 1.5, new String(new char[4095]).replace('\0', 't') + "\ud83d\udd0b" + "more", new String(new char[100]).replace('\0', 'u'), 10, mono});
         for (int i = 0; i < 160; i++) many.add(new Object[] {"extra_" + i, i * 0.1, "x" + i, "", 9, mono});
         s.sample(wall + 1000, mono + 1000, many);
         s.sample(wall + 2000, mono + 2000, new ArrayList<Object[]>());

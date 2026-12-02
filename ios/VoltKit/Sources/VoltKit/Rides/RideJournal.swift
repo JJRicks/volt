@@ -17,29 +17,22 @@ public enum RideJournal {
 
     public enum Failure: Error, Equatable { case recordTooLarge, invalidRideId, rideExists, missing, unreadable(String) }
 
-    /// One reading as the journal keeps it (RideStore.Sample with its text and unit). The number is kept as given, NaN
-    /// included, because Java writes it as it is; the summary maths reads only finite, fresh numbers.
+    /// One reading as the journal keeps it (RideStore.Sample with its text and unit): a number that isn't finite is none,
+    /// the text is at most 4,096 UTF-16 units and the unit 80 (nil is "").
     public struct Reading: Equatable, Sendable {
         public let number: Double?
-        public let text: String?
-        public let unit: String?
+        public let text: String
+        public let unit: String
         public let sourceCmd: Int
         public let updatedMonoMs: Int64
         public init(number: Double?, text: String? = nil, unit: String? = nil, sourceCmd: Int = -1, updatedMonoMs: Int64) {
-            self.number = number; self.text = text; self.unit = unit; self.sourceCmd = sourceCmd; self.updatedMonoMs = updatedMonoMs
+            self.number = RideJava.finite(number) ? number : nil
+            self.text = RideJava.trim(text, 4096); self.unit = RideJava.trim(unit, 80)
+            self.sourceCmd = sourceCmd; self.updatedMonoMs = updatedMonoMs
         }
         /// A Telemetry reading as ScooterService records it: its number, its shown text, an empty unit, its source and time.
         public init(metric: Metric) {
             self.init(number: metric.numericValue, text: metric.value, unit: "", sourceCmd: metric.sourceCmd, updatedMonoMs: metric.updatedMs)
-        }
-        public static func == (a: Reading, b: Reading) -> Bool {
-            let numbers: Bool
-            switch (a.number, b.number) {
-            case (nil, nil): numbers = true
-            case let (x?, y?): numbers = x.bitPattern == y.bitPattern || x.isNaN && y.isNaN
-            default: numbers = false
-            }
-            return numbers && a.text == b.text && a.unit == b.unit && a.sourceCmd == b.sourceCmd && a.updatedMonoMs == b.updatedMonoMs
         }
         var sample: RideStore.Sample { RideStore.Sample(number: number, sourceCmd: sourceCmd, updatedMonoMs: updatedMonoMs) }
     }
@@ -57,8 +50,9 @@ public enum RideJournal {
     /// RideStore.csvRow: a field is quoted only when it holds a comma, a quote, a line feed or a carriage return.
     static func csvRow(_ values: [String?]) -> String {
         var out = ""
-        for (index, value) in values.enumerated() {
-            if index > 0 { out.append(",") }
+        for value in values {
+            // Java appends the comma only after something: leading empty fields lose theirs (a journal row starts with "1").
+            if !out.isEmpty { out.append(",") }
             let v = value ?? ""
             if v.utf16.contains(where: { $0 == 0x2C || $0 == 0x22 || $0 == 0x0A || $0 == 0x0D }) {
                 out.append("\"")
@@ -107,6 +101,8 @@ public enum RideJournal {
         if value.isNaN { return "NaN" }
         if value.isInfinite { return value < 0 ? "-Infinity" : "Infinity" }
         if value == 0 { return value.sign == .minus ? "-0.0" : "0.0" }
+        // Java prints the smallest subnormal with two digits.
+        if abs(value) == .leastNonzeroMagnitude { return value < 0 ? "-4.9E-324" : "4.9E-324" }
         let (digits, exponent) = shortestDigits(abs(value))
         let sign = value < 0 ? "-" : ""
         // value = 0.d1d2d3... x 10^exponent
