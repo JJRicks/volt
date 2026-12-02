@@ -107,7 +107,7 @@ and refuses every such frame.
   Android's suspend leaves it.
 - **Last-known readings are kept in the app's settings** (one entry per saved scooter), not a Stats history database;
   the iPhone has no Stats history yet. Each save merges key by key over the kept ones, as Android's does; a damaged
-  value (not finite, beyond 1e9, a percentage outside 0...100) is dropped on restore.
+  value (not finite, beyond a four-byte field (2^32), a percentage outside 0...100) is dropped on restore.
 - **The advertised model ID comes from the manufacturer data**, which iOS hands over already parsed. Android's fallback
   to raw scan-record bytes has no counterpart.
 
