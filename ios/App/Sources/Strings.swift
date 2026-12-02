@@ -178,6 +178,12 @@ enum L {
     /// more_prefs_connection, more_prefs_auto_connect (My scooters' Connection section).
     static let connectionSection = "Connection & recording"
     static let autoConnect = "Connect automatically"
+    /// more_prefs_background, more_prefs_background_sub (the row after it), ble_status_paused (ConnectionWords).
+    static let backgroundConnection = ConnectionWords.background
+    static let backgroundConnectionSub = ConnectionWords.backgroundSub
+    static let pausedInBackground = ConnectionWords.paused
+    /// compat_dismiss: closes a held note (a refused key's) on Home.
+    static let dismiss = "Dismiss"
     /// main_action_cancel_description, main_action_connect_description (Home's lock card).
     static let cancelConnection = "Cancel connection"
     static let connectScooter = "Connect scooter"

@@ -13,6 +13,8 @@ struct VoltDashboard: View {
     var switchChargeTime: () -> Void = {}
     /// The lock card's Cancel while connecting (Android's busy connection action).
     var cancel: (() -> Void)? = nil
+    /// Closes the held note (a refused key's), which stays through the automatic reconnect until then.
+    var dismissNote: () -> Void = {}
     /// Home's header (CleanHomeScreen): the name switches scooter (My scooters), the gear opens Settings.
     var openScooters: (() -> Void)? = nil
     var openSettings: (() -> Void)? = nil
@@ -28,6 +30,7 @@ struct VoltDashboard: View {
                 if state.isSimulated { SimulationBanner(exit: exitSimulation) }
                 header
                 if state.busy || state.stoppedReason != nil || state.bluetooth != nil { statusTile }
+                if let note = state.heldNote { noteTile(note) }
                 if let charging = state.charging {
                     ChargingHero(display: charging, preferred: state.chargeTimePreferred, switchTime: switchChargeTime)
                 }
@@ -140,6 +143,26 @@ struct VoltDashboard: View {
                             .foregroundStyle(.white)
                     }
                 }
+            }
+        }
+    }
+
+    private func noteTile(_ note: String) -> some View {
+        VoltTile {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(note)
+                    .font(Saira.font(.semibold, 18, relativeTo: .headline))
+                    .foregroundStyle(VoltPalette.accentText)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(action: dismissNote) {
+                    Text(L.dismiss)
+                        .font(Saira.font(.semibold, 17, relativeTo: .body))
+                        .padding(.horizontal, 18).padding(.vertical, 8)
+                        .background(Capsule().fill(VoltPalette.raised))
+                        .overlay(Capsule().strokeBorder(VoltPalette.outline, lineWidth: 1))
+                        .foregroundStyle(VoltPalette.text)
+                }
+                .buttonStyle(.plain)
             }
         }
     }

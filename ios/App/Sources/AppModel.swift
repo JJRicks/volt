@@ -16,6 +16,17 @@ final class AppModel: ObservableObject {
     /// Android's app_settings and the profiles' "active" id: auto_connect, and which saved scooter Home shows.
     let settings: UserDefaults
     private let makeScheduler: () -> SessionScheduler
+    /// The background stop's clock and timer (SessionScheduler.nowMs: Android's elapsedRealtime).
+    private let policyClock: SessionScheduler
+    /// The ten-second stop's state (ScooterService.applyVisibility and backgroundStop).
+    private(set) var backgroundStop = BackgroundStop()
+    /// Each armed stop's timer carries this; a later arm or a cancel makes older ones do nothing.
+    private var stopToken = 0
+    /// iOS suspends an app soon after it leaves the screen, and a suspended app's timers don't run: the ten seconds are
+    /// asked for as background time (UIApplication.beginBackgroundTask). Its expiry handler ends the connection at once
+    /// rather than late. Returns the hold's release. Tests: nil (the ManualScheduler runs the timer).
+    var holdBackgroundTime: ((_ expired: @escaping () -> Void) -> () -> Void)?
+    private var releaseBackgroundTime: (() -> Void)?
     /// Tests: a stand-in for the Bluetooth transport of a saved scooter's connection.
     var makeTransport: ((_ scooter: UUID, _ scheduler: SessionScheduler) -> ConnectionTransport)?
     private var connectionWatch: AnyCancellable?
@@ -24,8 +35,10 @@ final class AppModel: ObservableObject {
 
     init(storage: ScooterListStorage, secrets: SecretBackend, bluetooth: BluetoothHub = BluetoothHub(),
          settings: UserDefaults = .standard,
-         makeScheduler: @escaping () -> SessionScheduler = { DispatchSessionScheduler() }) {
+         makeScheduler: @escaping () -> SessionScheduler = { DispatchSessionScheduler() },
+         policyClock: SessionScheduler? = nil) {
         self.settings = settings
+        self.policyClock = policyClock ?? DispatchSessionScheduler()
         store = SavedScooterStore(storage: storage)
         keys = OwnerKeyStore(backend: secrets)
         self.bluetooth = bluetooth
@@ -119,7 +132,7 @@ final class AppModel: ObservableObject {
     func forget(_ id: UUID, ownerConfirmedSaved: Bool) -> Bool {
         let hasAnyKey = keys.hasKey(for: id) || keys.hasPending(for: id)
         guard ForgetGate.mayForget(hasKey: hasAnyKey, ownerConfirmedSaved: ownerConfirmedSaved) else { return false }
-        if connection?.scooterID == id { disconnect() }
+        if connection?.scooterID == id { dropConnection() }
         try? keys.remove(for: id)
         store.remove(id)
         return true
@@ -152,7 +165,7 @@ final class AppModel: ObservableObject {
 
     private func makeConnection(_ id: UUID, addPick: UUID?) -> ScooterConnection {
         let scooter = store.scooter(id)!
-        disconnect()
+        dropConnection()
         let store = self.store, keys = self.keys
         let scheduler = makeScheduler()
         let transport = makeTransport?(id, scheduler)
@@ -178,7 +191,7 @@ final class AppModel: ObservableObject {
     @discardableResult
     func startSimulation(charge: SimulationScene.Charge = SimulationScene.Charge()) -> ScooterConnection {
         if let connection, connection.isSimulated, connection.phase != .closed { return connection }
-        disconnect()
+        dropConnection()
         let scheduler = makeScheduler()
         let c = ScooterConnection(scooterID: nil, title: L.simulatedScooter, transport: SimulatedTransport(scheduler: scheduler, charge: charge),
                                   scheduler: scheduler, saved: { nil },
@@ -192,11 +205,21 @@ final class AppModel: ObservableObject {
     /// connects to it as opening the app would.
     func exitSimulation() {
         guard connection?.isSimulated == true else { return }
-        disconnect()
+        dropConnection()
         autoConnectOnOpen()
     }
 
+    /// The owner's Disconnect or Cancel. A saved scooter's connection closes but stays, so Home keeps its last readings,
+    /// lock state and notes, dimmed with "Disconnected · last seen", as Android's last-known values do; Connect reuses
+    /// it. A simulation ends.
     func disconnect() {
+        guard let connection else { return }
+        if connection.isSimulated { dropConnection(); return }
+        connection.close()
+    }
+
+    /// Another scooter, a simulation or Forget replaces the connection: the old one closes and goes.
+    private func dropConnection() {
         connection?.close()
         connection = nil
         connectionWatch = nil
@@ -207,7 +230,12 @@ final class AppModel: ObservableObject {
     private func use(_ c: ScooterConnection) {
         connection = c
         // The scooter list shows the connection's state.
-        connectionWatch = c.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        connectionWatch = c.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+            // A Bluetooth event that wakes a suspended app runs an overdue background stop (the timer couldn't), after
+            // this change has been published.
+            DispatchQueue.main.async { self?.checkBackgroundStopOnWake() }
+        }
         // The charging rule ages its readings: re-read them every few seconds even if nothing arrives.
         refreshTimer?.invalidate()
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak c] _ in c?.refresh() }
@@ -220,8 +248,10 @@ final class AppModel: ObservableObject {
     /// Android's ScooterProfiles: the "active" profile id (select), and active(): that profile, else the first saved.
     static let activeKey = "active"
     /// Android's auto_connect (MoreScreen's My scooters › Connection & recording), on by default.
-    static let autoConnectKey = "auto_connect"
-    static let autoConnectDefault = true
+    static let autoConnectKey = ConnectionSettings.autoConnectKey
+    static let autoConnectDefault = ConnectionSettings.autoConnectDefault
+    /// Android's background_connection (the row after it): stay connected out of sight. Off by default.
+    static let backgroundConnectionKey = ConnectionSettings.backgroundConnectionKey
 
     /// The scooter Home shows: the one last selected (added or connected), else the first saved; nil with none saved.
     var activeScooter: SavedScooter? {
@@ -243,6 +273,106 @@ final class AppModel: ObservableObject {
             // connects to the active scooter without leaving the page.
             if newValue { autoConnectOnOpen() }
         }
+    }
+
+    /// Android's background_connection. Changing it applies at once, as Android's preference listener does
+    /// (applyWorkPolicy): turning it on cancels a pending background stop.
+    var backgroundConnection: Bool {
+        get { ConnectionSettings.backgroundConnection(settings) }
+        set {
+            settings.set(newValue, forKey: AppModel.backgroundConnectionKey)
+            objectWillChange.send()
+            applyWorkPolicy()
+        }
+    }
+
+    // MARK: keeping the connection out of sight (ScooterService's work policy)
+
+    /// The work that keeps the connection out of sight (Android's ScooterService.reasons()). None of it runs on the
+    /// iPhone yet: each line becomes its feature's state when that feature arrives.
+    var workReasons: WorkReasons {
+        WorkReasons(recording: false,        // isRecording(): ride recording
+                    chargeRecording: false,  // isChargeRecording(): charge recording
+                    holding: false,          // holding(): keep-on's hold
+                    chargeAlertHold: false,  // chargeAlertHold(): a watched charge alert
+                    chargeLiveHold: false,   // chargeLiveHold(): Live charging
+                    phoneSaving: false)      // phoneSaving(): a phone ride being saved
+    }
+
+    /// Volt came to the front (true) or left it (false): the iPhone's scene is active, as Android's onResume to
+    /// onPause. Leaving with no reason and the Background connection off ends the connection after ten seconds
+    /// (BleController.suspend); coming back cancels that and connects with auto_connect on (applyWorkPolicy(true)).
+    func appVisible(_ visible: Bool) {
+        let shown = backgroundStop.setVisible(visible, nowMs: policyClock.nowMs, reasons: workReasons,
+                                              backgroundConnection: backgroundConnection)
+        switch shown {
+        case .returned:
+            cancelBackgroundStop()
+            autoConnectOnOpen()
+        case .armed(let deadline):
+            armBackgroundStop(deadline)
+        case .none:
+            if visible { autoConnectOnOpen() } else { cancelBackgroundStop() }
+        }
+    }
+
+    /// Android's applyWorkPolicy(false) after a reason or the setting changed.
+    func applyWorkPolicy() {
+        switch backgroundStop.reconsider(nowMs: policyClock.nowMs, reasons: workReasons, backgroundConnection: backgroundConnection) {
+        case .keep: cancelBackgroundStop()
+        case .stop: pauseInBackground()
+        case .wait, .none: break
+        }
+    }
+
+    private func armBackgroundStop(_ deadline: Int64) {
+        stopToken += 1
+        let token = stopToken
+        if releaseBackgroundTime == nil, let hold = holdBackgroundTime {
+            releaseBackgroundTime = hold { [weak self] in
+                // iOS is about to suspend Volt before the ten seconds are up: end the connection now, not late.
+                guard let self, self.stopToken == token, self.backgroundStop.deadlineMs > 0 else { return }
+                self.runBackgroundStop(force: true)
+            }
+        }
+        policyClock.after(max(0, deadline - policyClock.nowMs)) { [weak self] in
+            guard let self, self.stopToken == token else { return }
+            self.runBackgroundStop(force: false)
+        }
+    }
+
+    private func cancelBackgroundStop() {
+        stopToken += 1
+        releaseBackgroundTime?()
+        releaseBackgroundTime = nil
+    }
+
+    /// Android's backgroundStop.run. `force`: iOS's background time ran out first.
+    private func runBackgroundStop(force: Bool) {
+        let now = force ? max(policyClock.nowMs, backgroundStop.deadlineMs) : policyClock.nowMs
+        switch backgroundStop.due(nowMs: now, reasons: workReasons, backgroundConnection: backgroundConnection,
+                                  simulating: connection?.isSimulated == true) {
+        case .keep, .none: cancelBackgroundStop()
+        case .wait(let ms):
+            let token = stopToken
+            policyClock.after(ms) { [weak self] in
+                guard let self, self.stopToken == token else { return }
+                self.runBackgroundStop(force: false)
+            }
+        case .stop: pauseInBackground()
+        }
+    }
+
+    private func checkBackgroundStopOnWake() {
+        guard !backgroundStop.visible, backgroundStop.deadlineMs > 0, policyClock.nowMs >= backgroundStop.deadlineMs else { return }
+        runBackgroundStop(force: false)
+    }
+
+    /// stopIdleWork: BleController.suspend ends the link; the connection stays (closed, "Paused in background") with
+    /// its last readings. The simulation is left alone, as Android's suspend leaves it.
+    private func pauseInBackground() {
+        cancelBackgroundStop()
+        connection?.pause()
     }
 
     /// What BleController.connectLast did.

@@ -6,6 +6,7 @@ import VoltKit
 struct IOSDashboard: View {
     let state: DashboardState
     let retry: () -> Void
+    var dismissNote: () -> Void = {}
     @ScaledMetric(relativeTo: .largeTitle) private var heroSize: CGFloat = 76
 
     var body: some View {
@@ -55,6 +56,10 @@ struct IOSDashboard: View {
                            label: L.connection, value: state.stoppedReason ?? state.statusLine, busy: state.busy)
                 if state.stoppedReason != nil {
                     Button(L.tryAgain, action: retry)
+                }
+                if let note = state.heldNote {
+                    Text(note)
+                    Button(L.dismiss, action: dismissNote)
                 }
                 ReadingRow(symbol: "key", label: L.ownerKey, value: state.ownerCheck)
                 ReadingRow(symbol: state.lockSymbol, label: L.lock, value: state.lockText, live: state.r.lockLive)

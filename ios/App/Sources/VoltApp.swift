@@ -24,6 +24,22 @@ struct VoltApp: App {
         _model = StateObject(wrappedValue: model)
     }
 
+    /// The ten-second background stop's time: iOS suspends an app soon after it leaves the screen, so its timer runs
+    /// inside a background task. The expiry handler (iOS ending that time early) ends the connection at once.
+    static func holdBackgroundTime(_ expired: @escaping () -> Void) -> () -> Void {
+        var task = UIBackgroundTaskIdentifier.invalid
+        let end = {
+            guard task != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(task)
+            task = .invalid
+        }
+        task = UIApplication.shared.beginBackgroundTask(withName: "Background connection stop") {
+            expired()
+            end()
+        }
+        return end
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -81,14 +97,15 @@ struct RootView: View {
                 }
         }
         .environmentObject(router)
-        // Opening the app connects to the active scooter when auto_connect is on (ScooterService: connectLast while
-        // visible and disconnected). Renders never connect on their own.
+        // Volt in front or not (Android's onResume/onPause: ScooterService.applyVisibility). Opening the app connects to
+        // the active scooter when auto_connect is on (connectLast while visible and disconnected); leaving it with no
+        // work and Background connection off ends the connection after ten seconds. Renders never connect on their own.
         .onChange(of: scenePhase, initial: true) { _, phase in
-            guard phase == .active else { return }
             #if DEBUG
             if RenderSetup.current != nil { return }
             #endif
-            model.autoConnectOnOpen()
+            if model.holdBackgroundTime == nil { model.holdBackgroundTime = VoltApp.holdBackgroundTime }
+            model.appVisible(phase == .active)
         }
         #if DEBUG
         .onAppear { RenderSetup.current?.prepare(model: model, router: router) }

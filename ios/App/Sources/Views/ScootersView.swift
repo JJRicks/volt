@@ -1,6 +1,7 @@
 // My scooters (Settings › My scooters, HubPages.SETTINGS_SCOOTERS), as Android's (MoreScreen's scooter list): "Add a
 // scooter" first, then a card per saved scooter with its name, the "Current" pill (the active scooter) and connection
-// state, the model, and a Connect or Disconnect button; then Connection & recording's "Connect automatically".
+// state, the model, and a Connect or Disconnect button; then Connection & recording's "Connect automatically" and
+// "Stay connected in background".
 // Tapping a card or its Connect makes that scooter the active one, connects, and goes back to Home, as Android does.
 
 import SwiftUI
@@ -61,11 +62,14 @@ struct ScootersView: View {
                             forget: { forgetting = row })
             }
 
-            // Connection & recording (moved here from App preferences on Android): the iPhone has its first row,
-            // Connect automatically. Refresh rate and Background connection aren't ported yet (nav-STATE.md).
+            // Connection & recording (moved here from App preferences on Android): Connect automatically, then Stay
+            // connected in background with Android's sub-line. Telemetry refresh isn't ported yet (nav-STATE.md).
             SettingsLabel(text: L.connectionSection)
             SettingsGroup {
                 SettingsToggleRow(title: L.autoConnect, isOn: Binding(get: { model.autoConnect }, set: { model.autoConnect = $0 }))
+                Divider().overlay(VoltPalette.outline).padding(.leading, 18)
+                SettingsToggleRow(title: L.backgroundConnection, subtitle: L.backgroundConnectionSub,
+                                  isOn: Binding(get: { model.backgroundConnection }, set: { model.backgroundConnection = $0 }))
             }
         }
         .navigationTitle("")

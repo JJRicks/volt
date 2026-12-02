@@ -81,6 +81,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     @Published private(set) var charging: ChargingDisplay?
     /// The time tile's chosen reading (ChargeTimeReadings.LIMIT or FULL), kept per saved scooter.
     @Published private(set) var chargeTimePreferred = ChargeTimeReadings.LIMIT
+    /// Closed by the ten-second background stop (BleController.suspend's "Paused in background"), not by the owner.
+    @Published private(set) var pausedInBackground = false
+    /// The last stop's note for the owner (a refused key, another scooter, no key): it stays, through the automatic
+    /// reconnect and a later connection, until the owner dismisses it (dismissNote).
+    @Published private(set) var heldNote: String?
     var isSimulated: Bool { transport.isSimulated }
 
     /// Called once per session when it opens (serial read), to update the saved scooter.
@@ -143,15 +148,21 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
 
     func start() {
+        guard phase == .idle || phase == .closed || isStopped else { return }
         userClosed = false
+        pausedInBackground = false
+        // A new attempt after a stop, Cancel, Disconnect or the background pause connects afresh, as Android's connectLast
+        // does ("Connecting"); a drop on its own reconnects (transportLost).
+        opened = false
         if case .stopped = phase { phase = .idle }
-        guard phase == .idle || phase == .closed else { return }
         phase = transport.isSimulated ? .connecting : .waitingForBluetooth(.unknown)
         transport.open()
     }
 
-    /// The owner disconnects: no reconnect.
+    /// The owner disconnects (or cancels): no reconnect. The last readings, lock state and notes stay, dimmed, as
+    /// Android's last-known values do, until a new session opens.
     func close() {
+        guard phase != .closed else { return }
         userClosed = true
         session?.close()
         session = nil
@@ -159,6 +170,24 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         (scheduler as? DispatchSessionScheduler)?.cancelAll()
         phase = .closed
     }
+
+    /// The ten-second background stop ends the connection as BleController.suspend does: closed, no reconnect until
+    /// Volt is back (auto_connect) or the owner connects, and the status says it was paused.
+    func pause() {
+        guard !transport.isSimulated, phase != .closed else { return }
+        close()
+        pausedInBackground = true
+    }
+
+    /// Connect while Bluetooth keeps the scooter from connecting: the waiting connection asks again (Android's
+    /// BLUETOOTH_OFF notice repeats), keeping its last readings, rather than being replaced by an empty one.
+    func retryWaiting() {
+        guard case .waitingForBluetooth = phase, !userClosed else { return }
+        transport.open()
+    }
+
+    /// The owner closes the held note.
+    func dismissNote() { heldNote = nil }
 
     // MARK: TransportEvents
 
@@ -424,6 +453,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         s?.close()
         transport.shutdown()
         let note = onStopped?(failure)
+        heldNote = note ?? why
         phase = .stopped(note ?? why)
     }
 

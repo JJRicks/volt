@@ -166,6 +166,8 @@ sources+=("$TEST_DIR/ParityExportControls.java")
 sources+=("$TEST_DIR/ParityExportControlsUi.java")
 # The iPhone display units' cases (DisplayUnits, DisplayTemperature and the screens' unit rules): ios/Parity/units-v1.json.
 sources+=("$TEST_DIR/ParityExportUnits.java")
+# The iPhone connection policy's cases (WorkReasons, the background deadline, Background connection): ios/Parity/connection-v1.json.
+sources+=("$TEST_DIR/ParityExportConnection.java" "$APP_DIR/src/com/jjricks/volt/WorkReasons.java")
 # Model compatibility suites (separate block to limit merge conflicts with sibling branches).
 COMPAT_TESTS=(DeviceDescriptor AdvertisedIdentity StatusFields WireCommands ModelRegistry ScooterPowerState CapabilityResolver MutationGate ReadPolicy DiscoveryCoordinator CompatibilityReport TestJournal GuidedTest ReportInvite ConnectionReport UpdateCheck VersionName DriveModeSurvey NaveeModels IssueReport ModelTiles CommandLog DiagnosticsBundle CrashRecord ProximityFollowUp)
 for name in "${COMPAT_TESTS[@]}"; do sources+=("$APP_DIR/src/com/jjricks/volt/$name.java" "$TEST_DIR/${name}Test.java"); done
