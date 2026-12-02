@@ -157,3 +157,45 @@ final class PickerTests: XCTestCase {
         XCTAssertEqual(ReadingsReport.describe(.ready), "session open: reading")
     }
 }
+
+final class MacMatchTests: XCTestCase {
+    // Fixture advertisements (the parity kit's manufacturer data shape): marker, model ID LE, six address bytes.
+    let ut5 = AdvertisedIdentity.hardwareAddress(manufacturerData: [1, 0xea, 0x09, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66])
+    let other = AdvertisedIdentity.hardwareAddress(manufacturerData: [1, 0x76, 0x63, 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0xf6])
+
+    func testAddressComesFromManufacturerData() {
+        XCTAssertEqual(ut5, [0x11, 0x22, 0x33, 0x44, 0x55, 0x66])
+        XCTAssertNil(AdvertisedIdentity.hardwareAddress(manufacturerData: [1, 0xea, 0x09, 0x11, 0x22, 0x33, 0x44, 0x55]))
+        XCTAssertNil(AdvertisedIdentity.hardwareAddress(manufacturerData: [2, 0x76, 0x63]))
+    }
+
+    func testMacMatchesInEitherByteOrder() {
+        XCTAssertTrue(MacAddress.matches(ut5, MacAddress.parse("11:22:33:44:55:66")!))
+        XCTAssertTrue(MacAddress.matches(ut5, MacAddress.parse("66:55:44:33:22:11")!))
+        XCTAssertTrue(MacAddress.matches(ut5, MacAddress.parse("66:55:44:33:22:11".lowercased())!))
+        XCTAssertFalse(MacAddress.matches(ut5, MacAddress.parse("11:22:33:44:55:67")!))
+        XCTAssertFalse(MacAddress.matches(nil, MacAddress.parse("11:22:33:44:55:66")!))
+        for bad in ["", "11:22:33:44:55", "11-22-33-44-55-66", "112233445566", "11:22:33:44:55:6g", "1:22:33:44:55:66"] {
+            XCTAssertNil(MacAddress.parse(bad), bad)
+        }
+    }
+
+    func testMacPicksOnlyTheMatchingScooterWithoutAQuestion() {
+        let seen = [Sighting(name: "NAVEE", rssi: -40, hardwareAddress: other),
+                    Sighting(name: "NAVEE", rssi: -60, hardwareAddress: ut5),
+                    Sighting(name: "NAVEE", rssi: -30, hardwareAddress: nil)]
+        XCTAssertEqual(ScooterPicker.pick(seen, name: nil, mac: MacAddress.parse("66:55:44:33:22:11")), .named(index: 1))
+        XCTAssertEqual(ScooterPicker.pick(seen, name: nil, mac: MacAddress.parse("00:00:00:00:00:01")), ScooterPick.none)
+    }
+
+    func testMacOption() throws {
+        XCTAssertEqual(try ProbeOptions.parse(["--mac", "11:22:33:44:55:66"]).mac, [0x11, 0x22, 0x33, 0x44, 0x55, 0x66])
+        XCTAssertThrowsError(try ProbeOptions.parse(["--mac", "112233445566"]))
+        XCTAssertThrowsError(try ProbeOptions.parse(["--mac", "11:22:33:44:55:66", "--name", "NAVEE"]))
+        XCTAssertThrowsError(try ProbeOptions.parse(["--mac", "11:22:33:44:55:66", "--peripheral", UUID().uuidString]))
+        do { _ = try ProbeOptions.parse(["--mac", "11:22:33:44:55"]); XCTFail() } catch {
+            XCTAssertFalse("\(error)".contains("11:22"))
+        }
+        XCTAssertTrue(ProbeOptions.usage.contains("--mac"))
+    }
+}

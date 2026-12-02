@@ -28,6 +28,14 @@ public enum AdvertisedIdentity {
             : pid == 27681 && marker == 5 ? .exo : .standard
         return Result(pid: String(pid), marker: marker, transport: transport)
     }
+
+    /// The scooter's Bluetooth hardware address as its advertisement carries it: manufacturer data bytes 3-8, after
+    /// the marker and the model ID, in the order they arrive (byte order not yet confirmed on hardware). CoreBluetooth
+    /// exposes no MAC through CBPeripheral, but this lets a saved scooter be matched before connecting, as Android's
+    /// hardwareMatch does by MAC. Volt's Java parser deliberately never returns these bytes; keep them out of logs.
+    public static func hardwareAddress(manufacturerData m: [UInt8]) -> [UInt8]? {
+        m.count >= 9 ? Array(m[3..<9]) : nil
+    }
 }
 
 /// The identity fields ModelRegistry.resolve reads (DeviceDescriptor.of).

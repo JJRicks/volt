@@ -1,9 +1,11 @@
 // The CoreBluetooth transport behind VoltKit's ScooterLink (iPhone and Mac): scan, connect, find the scooter's
 // service, turn on status notifications and write frames. It holds no scooter logic; the Session does.
 //
-// From the Mac probe of a UT5 MAX (Dec 2026): the scooter does NOT advertise its service UUID, so a scan filters by
-// name (or reconnects by the saved peripheral identifier), and iOS never shows a MAC address, so a saved scooter is
-// recognised by that identifier plus its serial after the owner check.
+// From the Mac probes of a UT5 MAX (Dec 2026): the scooter does NOT advertise its service UUID, so a scan can't filter
+// by service, and its advertised name changes (a custom name, later plain "NAVEE"), so a name is no stable key.
+// CoreBluetooth exposes no MAC through CBPeripheral, but the scooter's manufacturer data carries it (marker, model
+// ID, then six address bytes), so a saved scooter can be matched by that address before connecting, by the saved
+// peripheral identifier, and by its serial after the owner check.
 #if canImport(CoreBluetooth)
 import CoreBluetooth
 import Foundation
@@ -24,6 +26,9 @@ public struct ScooterSighting {
     public let advertisesService: Bool
     /// The Model ID from the advertisement's manufacturer data, if any (AdvertisedIdentity).
     public let advertised: AdvertisedIdentity.Result?
+    /// The hardware address from the manufacturer data (AdvertisedIdentity.hardwareAddress), for matching a saved
+    /// scooter. Never logged or printed.
+    public let hardwareAddress: [UInt8]?
 }
 
 public final class BluetoothScooterLink: NSObject, ScooterLink {
@@ -129,7 +134,8 @@ extension BluetoothScooterLink: CBCentralManagerDelegate {
         guard advertises || name.lowercased().contains("navee") else { return }
         let manufacturer = (ad[CBAdvertisementDataManufacturerDataKey] as? Data).map { [UInt8]($0) }
         onSighting?(ScooterSighting(peripheral: p, name: name, rssi: rssi.intValue, advertisesService: advertises,
-                                    advertised: manufacturer.flatMap { AdvertisedIdentity.parse(manufacturerData: $0) }))
+                                    advertised: manufacturer.flatMap { AdvertisedIdentity.parse(manufacturerData: $0) },
+                                    hardwareAddress: manufacturer.flatMap { AdvertisedIdentity.hardwareAddress(manufacturerData: $0) }))
     }
 
     public func centralManager(_ c: CBCentralManager, didConnect p: CBPeripheral) {

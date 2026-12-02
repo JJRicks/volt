@@ -52,8 +52,12 @@ fallback to the UT5 MAX's list.
 
 ### Differences from Android
 
-- **No MAC address.** iOS gives each app its own identifier for a scooter. A saved scooter is recognised by that
-  identifier plus its serial after the owner check.
+- **No MAC address from iOS, but one in the advertisement.** CoreBluetooth gives each app its own identifier for a
+  scooter and exposes no MAC. The scooter's manufacturer data carries it anyway (marker, model ID, then six address
+  bytes), so a saved scooter can be matched by that address before connecting, by the saved identifier, and by its
+  serial after the owner check. Keep the address out of logs.
+- **The advertised name isn't a stable key.** The same UT5 MAX advertised its custom name, then an hour later plain
+  "NAVEE".
 - **No service UUID in the advertisement.** The scooter doesn't advertise its service, so a background scan can't find
   it. Reconnect by the saved identifier, or scan in the foreground by name.
 - **The poll follows the scooter's replies** as well as a timer, because iOS suspends timers in the background and wakes
@@ -83,7 +87,7 @@ Apple's Bluetooth stack before there is an app.
 
 ```sh
 swift build -c release --product volt-probe
-"$(swift build -c release --show-bin-path)/volt-probe" --name "<your scooter's Bluetooth name>" --seconds 60
+"$(swift build -c release --show-bin-path)/volt-probe" --mac AA:BB:CC:DD:EE:FF --seconds 60
 ```
 
 - **The owner key** is read as one line from standard input, or from a hidden prompt when standard input is a terminal:
@@ -94,8 +98,14 @@ swift build -c release --product volt-probe
   0x30, 0x31 and the reads 0x70–0x76, 0x79 and 0x7B. No lock or unlock, no setting, speed or riding-mode command, no
   PIN read, no release.
 - **Only the scooter you name gets the key.** The owner check binds a reset scooter to whatever key it is offered, so
-  the key goes only to the scooter named by `--name` or `--peripheral`, or to the strongest one after you confirm it.
+  the key goes only to the scooter named by `--mac` (recommended: the address its advertisement carries, either byte
+  order), `--peripheral` or `--name`, or to the strongest one after you confirm it.
 - `--serial` stops the session unless the scooter's serial matches. `--help` lists every option.
+
+**First hardware run (Dec 2 2026, a UT5 MAX on its charger):** the owner check passed with no challenge
+(`challenge_free`). All nine reads answered OK (0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x79, 0x7B), the
+scooter's 0x90 and 0x92 reports arrived, and 60 s of polling ended in a clean close with no allow-list refusals. An
+earlier attempt by `--name` refused safely because the scooter's advertised name had changed.
 
 ## Credits
 

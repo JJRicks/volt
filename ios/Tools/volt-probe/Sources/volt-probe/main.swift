@@ -86,8 +86,9 @@ final class Probe {
         link.onBluetoothReady = { [unowned self] in self.start() }
         link.onSighting = { [unowned self] sighting in
             if !self.sightings.contains(where: { $0.identifier == sighting.identifier }) {
+                let matched = self.options.mac.map { MacAddress.matches(sighting.hardwareAddress, $0) } ?? false
                 say("found: \(sighting.name.isEmpty ? "(no name)" : sighting.name)  RSSI \(sighting.rssi)"
-                    + (sighting.advertised.map { "  model ID \($0.pid)" } ?? ""))
+                    + (sighting.advertised.map { "  model ID \($0.pid)" } ?? "") + (matched ? "  (matches --mac)" : ""))
                 self.sightings.append(sighting)
             }
         }
@@ -122,11 +123,13 @@ final class Probe {
 
     func choose() {
         link.stopScan()
-        let pick = ScooterPicker.pick(sightings.map { Sighting(name: $0.name, rssi: $0.rssi) }, name: options.name)
+        let pick = ScooterPicker.pick(sightings.map { Sighting(name: $0.name, rssi: $0.rssi, hardwareAddress: $0.hardwareAddress) },
+                                      name: options.name, mac: options.mac)
         switch pick {
         case .none:
-            say(options.name == nil ? "No scooter found. Is it on, near the Mac, and disconnected from the phone?"
-                : "No scooter named exactly \"\(options.name!)\" was found.")
+            say(options.mac != nil ? "No scooter advertising that address was found (nothing sent)."
+                : options.name == nil ? "No scooter found. Is it on, near the Mac, and disconnected from the phone?"
+                : "No scooter named exactly \"\(options.name!)\" was found (names change; try --mac).")
             finish(); return
         case .named(let index):
             target = sightings[index]

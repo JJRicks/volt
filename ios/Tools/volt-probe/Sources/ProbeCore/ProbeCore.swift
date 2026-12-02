@@ -76,7 +76,24 @@ public enum KeyInput {
     }
 }
 
+/// A hardware address typed as AA:BB:CC:DD:EE:FF (colons only, any case).
+public enum MacAddress {
+    public static func parse(_ text: String) -> [UInt8]? {
+        let parts = text.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 6, parts.allSatisfy({ $0.count == 2 && $0.unicodeScalars.allSatisfy { $0.properties.isASCIIHexDigit } })
+        else { return nil }
+        return parts.map { UInt8($0, radix: 16)! }
+    }
+
+    /// Whether an advertised address is this one, in either byte order (the order on air isn't confirmed yet).
+    public static func matches(_ advertised: [UInt8]?, _ wanted: [UInt8]) -> Bool {
+        guard let advertised, advertised.count == 6, wanted.count == 6 else { return false }
+        return advertised == wanted || advertised == Array(wanted.reversed())
+    }
+}
+
 public struct ProbeOptions: Equatable {
+    public var mac: [UInt8]?
     public var name: String?
     public var peripheral: UUID?
     public var serial: String?
@@ -86,20 +103,25 @@ public struct ProbeOptions: Equatable {
     public var help = false
 
     public static let usage = """
-    Usage: volt-probe [--name NAME | --peripheral UUID] [--serial SERIAL] [--seconds N] [--scan-seconds N] [--role owner|shared]
+    Usage: volt-probe [--mac AA:BB:CC:DD:EE:FF | --peripheral UUID | --name NAME] [--serial SERIAL] [--seconds N]
+                      [--scan-seconds N] [--role owner|shared]
 
     Opens a read-only session with a scooter and prints its readings. The owner key is read from standard input
     (one line, 12 hex characters, as Volt stores it) or from a hidden prompt; it is never an argument, and it is
     never printed, logged or written to disk. The only frames sent are the owner check and read requests.
 
-      --name NAME          connect to the scooter advertising exactly this name (any case)
+      --mac ADDRESS        recommended: connect only to the scooter whose advertisement carries this Bluetooth
+                           address (as Volt on Android shows it; either byte order). Never printed.
       --peripheral UUID    connect to a scooter this Mac has seen before (printed at the end of a run)
+      --name NAME          connect to the scooter advertising exactly this name (any case). Names change: a scooter
+                           may advertise its custom name, then plain "NAVEE"
       --serial SERIAL      stop unless the scooter's serial is this one
       --seconds N          read for N seconds once the session is open (1-600, default 30)
       --scan-seconds N     scan for N seconds (1-60, default 8)
       --role owner|shared  the key's role (default owner)
 
-    Without --name or --peripheral, the strongest scooter found is offered only after you confirm it on the terminal.
+    Without --mac, --peripheral or --name, the strongest scooter found is offered only after you confirm it on the
+    terminal.
     """
 
     public init() {}
@@ -112,7 +134,7 @@ public struct ProbeOptions: Equatable {
             case .missingValue(let o): return "\(o) needs a value."
             case .badValue(let o): return "Bad value for \(o)."
             case .keyAsArgument: return "The owner key is never an argument: pipe it on standard input or type it at the prompt."
-            case .conflicting: return "Use --name or --peripheral, not both."
+            case .conflicting: return "Use one of --mac, --peripheral and --name."
             }
         }
     }
@@ -130,6 +152,12 @@ public struct ProbeOptions: Equatable {
             let arg = args[i]
             if KeyInput.looksLikeKey(arg) { throw ParseError.keyAsArgument }
             switch arg {
+            case "--mac":
+                // Its own strict form (six colon-separated pairs), so it skips the key-shape refusal; never echoed.
+                i += 1
+                guard i < args.count else { throw ParseError.missingValue(arg) }
+                guard let mac = MacAddress.parse(args[i]) else { throw ParseError.badValue(arg) }
+                options.mac = mac
             case "--name": options.name = try value(arg)
             case "--peripheral":
                 guard let id = UUID(uuidString: try value(arg)) else { throw ParseError.badValue(arg) }
@@ -157,7 +185,9 @@ public struct ProbeOptions: Equatable {
             }
             i += 1
         }
-        if options.name != nil && options.peripheral != nil { throw ParseError.conflicting }
+        if [options.mac != nil, options.peripheral != nil, options.name != nil].filter({ $0 }).count > 1 {
+            throw ParseError.conflicting
+        }
         return options
     }
 }
@@ -166,7 +196,7 @@ public struct ProbeOptions: Equatable {
 /// so the key only goes to a scooter the owner named, or confirmed.
 public enum ScooterPick: Equatable {
     case none
-    /// Named by --name: no question needed.
+    /// Named by --mac or --name: no question needed.
     case named(index: Int)
     /// The strongest sighting: only after the owner confirms it.
     case confirm(index: Int)
@@ -175,11 +205,19 @@ public enum ScooterPick: Equatable {
 public struct Sighting: Equatable {
     public let name: String
     public let rssi: Int
-    public init(name: String, rssi: Int) { self.name = name; self.rssi = rssi }
+    public let hardwareAddress: [UInt8]?
+    public init(name: String, rssi: Int, hardwareAddress: [UInt8]? = nil) {
+        self.name = name; self.rssi = rssi; self.hardwareAddress = hardwareAddress
+    }
 }
 
 public enum ScooterPicker {
-    public static func pick(_ sightings: [Sighting], name: String?) -> ScooterPick {
+    public static func pick(_ sightings: [Sighting], name: String?, mac: [UInt8]? = nil) -> ScooterPick {
+        if let mac {
+            let matches = sightings.indices.filter { MacAddress.matches(sightings[$0].hardwareAddress, mac) }
+            guard let best = matches.max(by: { sightings[$0].rssi < sightings[$1].rssi }) else { return .none }
+            return .named(index: best)
+        }
         if let name {
             let matches = sightings.indices.filter { sightings[$0].name.caseInsensitiveCompare(name) == .orderedSame }
             guard let best = matches.max(by: { sightings[$0].rssi < sightings[$1].rssi }) else { return .none }
