@@ -90,6 +90,8 @@ public final class KeepOnChargingTest {
         finishedWhileAway();
         offRunSurvivesRestart();
         riderChangeUnplugged();
+        stopDeferral();
+        cutWrites();
         linkLostThenUnplugged();
         linkLostRiderChangedInNavee();
         riderChangesInVolt();
@@ -282,6 +284,106 @@ public final class KeepOnChargingTest {
         r.policy = new KeepOnCharging(r.store);
         r.quiet(30 * SEC, "Restarted, 2 min 30 s off: nothing");
         check(r.step(30 * SEC).action == KeepOnCharging.Action.RESTORE, "3 min since the off run began, across the restart: restored");
+    }
+
+    /**
+     * The service's own stops (a recording's or a hold's end, the background deadline) wait for a restore after a complete
+     * charge, as ScooterService.keepOnDefersStop asks; the rider's Disconnect, Bluetooth's permission and a backup don't.
+     */
+    private static void stopDeferral() {
+        // (a) A recording completing on the same reading as the complete charge: its stop waits for the restore.
+        Rig r = new Rig();
+        r.raise();
+        check(stops(r, true), "Charging, nothing due: a stop goes at once");
+        check(r.finish().action == KeepOnCharging.Action.RESTORE, "Complete: the restore goes out on that reading");
+        check(!stops(r, true), "The recording's stop on the same reading waits for it");
+        r.mono += 2 * SEC;
+        check(!stops(r, true), "Still in flight: still waiting");
+        check(r.policy.restored(true, r.connection, r.mono, r.wall) == KeepOnCharging.Event.RESTORED, "Confirmed");
+        check(stops(r, true), "Then the stop goes");
+        // Without a restore due the stop is at once, as before: below the target, a rider value, no note.
+        Rig below = new Rig();
+        below.raise();
+        below.charging = false;
+        below.quiet(SEC, "Off below the target");
+        check(stops(below, true), "Off below the target: no wait (an unplug restores at the next connection)");
+        Rig none = new Rig();
+        none.value = KeepOnCharging.RAISED;
+        none.finish();
+        check(stops(none, true), "Nothing raised: no wait");
+        // (b) The hold ends after SLEEP_HOLD_MS even if the restore never confirms.
+        Rig stuck = new Rig();
+        stuck.raise();
+        stuck.finish();
+        stuck.mono += KeepOnCharging.SLEEP_HOLD_MS - 1;
+        check(!stops(stuck, true), "Just under 30 s with the restore unanswered: still waiting");
+        stuck.mono += 1;
+        check(stops(stuck, true), "30 s after the charge completed: the stop goes, answered or not");
+        // (c) The rider's Disconnect during the hold closes the link first: the stop is at once.
+        Rig rider = new Rig();
+        rider.raise();
+        rider.finish();
+        rider.policy.dropped();
+        check(stops(rider, false), "Disconnect (link closed): at once");
+        check(KeepOnCharging.defersStop(true, true, true, false), "The hold with the link up defers");
+        check(!KeepOnCharging.defersStop(true, true, false, false), "Bluetooth's permission gone: at once");
+        check(!KeepOnCharging.defersStop(true, true, true, true), "A backup or restore: at once");
+        check(!KeepOnCharging.defersStop(false, true, true, false), "No hold: at once");
+    }
+
+    /** Whether a stop of Volt's own goes now (the service's rule), with the link up or closed. */
+    private static boolean stops(Rig r, boolean linkUp) {
+        return !KeepOnCharging.defersStop(r.holds(), linkUp, true, false);
+    }
+
+    /** A write cut by the link's close (Volt's own or a loss) is no try: nothing failed, nothing stuck. */
+    private static void cutWrites() {
+        // (d) A restore cut by the close: no failure; the next connection restores; real failures there still give up.
+        Rig r = new Rig();
+        r.raise();
+        check(r.finish().action == KeepOnCharging.Action.RESTORE, "Restore sent");
+        r.policy.dropped();
+        check(!r.policy.writing(), "Cut: nothing in flight");
+        check(r.policy.restored(false, r.connection, r.mono, r.wall) == KeepOnCharging.Event.NONE, "Its late completion changes nothing");
+        check(r.note() != null && r.note().phase == KeepOnCharging.Phase.RAISED && r.note().failures == 0, "Still pending, no failure counted");
+        r.connected = false;
+        r.quiet(MIN, "Link down");
+        r.connected = true; r.connection = 2;
+        check(r.step(SEC).action == KeepOnCharging.Action.RESTORE, "The next connection restores");
+        check(r.policy.restored(false, r.connection, r.mono, r.wall) == KeepOnCharging.Event.RESTORE_FAILED, "A real failure there counts");
+        r.connection = 3;
+        check(r.step(SEC).action == KeepOnCharging.Action.RESTORE, "Its one retry");
+        check(r.policy.restored(false, r.connection, r.mono, r.wall) == KeepOnCharging.Event.GAVE_UP && r.note() == null, "A second real failure gives up");
+        // (e) A raise cut by the close stays SENT: 24 h read later is RAISED, anything else is done.
+        for (int read : new int[] {KeepOnCharging.RAISED, 1}) {
+            Rig raise = new Rig();
+            check(raise.step(SEC).action == KeepOnCharging.Action.RAISE, "Raise sent");
+            raise.policy.dropped();
+            check(raise.policy.raised(false) == KeepOnCharging.Event.NONE, "Its late completion changes nothing");
+            check(raise.note().phase == KeepOnCharging.Phase.SENT && !raise.policy.writing(), "Cut raise: SENT, nothing in flight");
+            raise.connection = 2; raise.value = read;
+            raise.step(SEC);
+            check(raise.note().phase == (read == KeepOnCharging.RAISED ? KeepOnCharging.Phase.RAISED : KeepOnCharging.Phase.DONE),
+                    "Settled by the next read of " + read + ": " + raise.note().phase);
+        }
+        // (f) No stuck flight: a write whose outcome never came (its completion lost with the link) doesn't block the next
+        // connection, and isn't counted.
+        Rig lost = new Rig();
+        lost.raise();
+        check(lost.finish().action == KeepOnCharging.Action.RESTORE, "Restore sent");
+        check(lost.policy.writing(), "In flight");
+        lost.connected = false;
+        lost.quiet(MIN, "Link down, the completion never came");
+        lost.connected = true; lost.connection = 2;
+        check(lost.step(SEC).action == KeepOnCharging.Action.RESTORE, "The next connection's step writes");
+        check(lost.note().failures == 0, "The lost one counted no failure");
+        check(lost.policy.restored(true, lost.connection, lost.mono, lost.wall) == KeepOnCharging.Event.RESTORED, "Restored");
+        // A write on a live link the scooter didn't confirm is still a failed try, on its own connection.
+        Rig live = new Rig();
+        live.raise();
+        live.finish();
+        check(live.policy.restored(false, live.connection, live.mono, live.wall) == KeepOnCharging.Event.RESTORE_FAILED, "Unconfirmed on a live link: failed");
+        check(live.note().failures == 1 && !live.holds(), "Counted, and no hold for it");
     }
 
     /** F08: a lock duration change with no note while the scooter isn't charging leaves nothing behind. */

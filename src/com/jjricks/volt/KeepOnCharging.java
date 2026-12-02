@@ -187,6 +187,8 @@ final class KeepOnCharging {
     private String flightProfile;
     private Action flight = Action.NONE;
     private boolean flightAtEnd;
+    /** The connection the write in flight went out on. */
+    private int flightConnection;
 
     KeepOnCharging(Store store) { this.store = store; }
 
@@ -265,6 +267,16 @@ final class KeepOnCharging {
     boolean writing() { return flight != Action.NONE; }
 
     /**
+     * A stop Volt makes on its own (work no longer allowed, the background deadline, a hold's or a recording's end) waits
+     * while the restore holds sleep ({@link #holdsSleep}) and the link is up, Bluetooth allowed and no backup or restore
+     * runs. Stops the rider or the system asks for (Disconnect closes the link first; Bluetooth off or its permission
+     * gone; a backup or restore) are never put off.
+     */
+    static boolean defersStop(boolean holdsSleep, boolean linkUp, boolean bluetoothAllowed, boolean maintenance) {
+        return holdsSleep && linkUp && bluetoothAllowed && !maintenance;
+    }
+
+    /**
      * Whether the service should put off going to sleep now: this scooter's charge read complete less than
      * {@link #SLEEP_HOLD_MS} ago, and its restore is in flight or still due on this connection (not yet confirmed, failed,
      * or found changed by the rider). Never for the wait below the target: an unplug restores at the next connection.
@@ -282,6 +294,9 @@ final class KeepOnCharging {
 
     /** Decides what to do now. At most one write at a time: none while one is in flight. */
     Step step(Facts f, long mono, long wall) {
+        // A write from an earlier connection whose outcome never came (its link closed first): not a try, and never in
+        // the way of this connection's writes.
+        if (f != null && f.connected && writing() && f.connection != flightConnection) dropped();
         if (f == null || f.profile == null || f.profile.isEmpty() || !f.connected || writing()) return Step.NONE;
         String profile = f.profile;
         Note note = read(profile);
@@ -316,7 +331,7 @@ final class KeepOnCharging {
             if (f.value != note.set) { finish(profile, note, ended, wall, mono); return Step.log(Event.KEPT_RIDER); }
             Integer failed = failedOn.get(profile);
             if (failed != null && failed == f.connection || !f.writable) return Step.log(event);
-            flightProfile = profile; flight = Action.RESTORE; flightAtEnd = ended;
+            flightProfile = profile; flight = Action.RESTORE; flightAtEnd = ended; flightConnection = f.connection;
             return new Step(Action.RESTORE, note.rider, event);
         }
         if (ended) {
@@ -330,7 +345,7 @@ final class KeepOnCharging {
             // The same charge resumed: done for all of it, however long it now runs.
             if (last != null && mono - last < REARM_MS) { write(profile, new Note(Phase.DONE, 0, 0, wall, 0, wall)); return Step.log(event); }
             write(profile, new Note(Phase.SENT, f.value, RAISED, wall, 0, wall));
-            flightProfile = profile; flight = Action.RAISE;
+            flightProfile = profile; flight = Action.RAISE; flightConnection = f.connection;
             return new Step(Action.RAISE, RAISED, event);
         }
         return Step.log(event);
@@ -387,7 +402,12 @@ final class KeepOnCharging {
         offSince.remove(profile); endedAt.remove(profile); finishedAt.remove(profile); failedOn.remove(profile); chargingSeen.remove(profile);
     }
 
-    /** The link closed or the write was dropped without an outcome: nothing in flight any more (the note stays). */
+    /**
+     * The link closed under the write in flight, Volt's own close or a link loss (BleController tells this before the
+     * write's completion): nothing is in flight any more and the note stays. A cut restore is no failed try (its later
+     * completion finds no flight): the note stays RAISED and restores at the next connection. A cut raise stays SENT,
+     * settled by the next value read. A write the scooter answered, or left unconfirmed on a live link, is not this.
+     */
     void dropped() {
         if (flight == Action.RAISE) raised(false);
         else if (flight == Action.RESTORE) clearFlight();

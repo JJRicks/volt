@@ -249,6 +249,8 @@ public final class ScooterService extends Service {
         profiles=new ScooterProfiles(this);ble=new BleController(this,profiles);ble.setListener(this::changed);
         // The rider's own lock duration change wins over keep-on (KeepOnCharging.riderChanged).
         ble.onUserChange(key->{if(KeepOnCharging.FEATURE.equals(key)){String scope=keepOnScope();if(!scope.isEmpty())keepOn().riderChanged(scope,keepOnCharging(),System.currentTimeMillis());}});
+        // A keep-on write cut by the link's close (Volt's own or a loss) is not a failed try (KeepOnCharging.dropped).
+        ble.onKeepOnCut(()->keepOn().dropped());
         startEvidence();
         maintenanceNotices = new MaintenanceNotices(this, profiles);
         maintenance.listen(this::maintenanceChanged);
@@ -1623,6 +1625,19 @@ public final class ScooterService extends Service {
         if(limit==null||!Double.isFinite(limit)||limit<1||limit>100||ChargeAlertPolicy.offered(ble.descriptor()))return null;
         return (int)Math.round(limit);
     }
+    /**
+     * A stop Volt makes on its own waits for keep-on's restore after a complete charge (KeepOnCharging.defersStop): the
+     * background deadline moves a second at a time, so the link may still write, and backgroundStop tries again; at most
+     * KeepOnCharging.SLEEP_HOLD_MS after the charge completed. The rider's Disconnect (the link closes first), Bluetooth's
+     * permission gone and a backup or restore stop at once.
+     */
+    private boolean keepOnDefersStop(){
+        if(ble==null||!KeepOnCharging.defersStop(keepOnHoldsSleep(),ble.connected(),ble.permissions(),dataMaintenance||DataMaintenance.active()))return false;
+        backgroundDeadlineMs=SystemClock.elapsedRealtime()+1000;
+        ble.visibility(visible,isRecording()||isChargeRecording()||holding(),backgroundDeadlineMs);
+        handler.removeCallbacks(backgroundStop);handler.postDelayed(backgroundStop,1000);
+        return true;
+    }
     /** After a complete charge, sleep waits for the connected scooter's restore (KeepOnCharging.holdsSleep). */
     private boolean keepOnHoldsSleep(){
         if(destroyed||settings==null||profiles==null||ble==null)return false;
@@ -2810,14 +2825,6 @@ public final class ScooterService extends Service {
                         handler.postDelayed(this, 1000);
                         return;
                     }
-                    // So does keep-on's restore after a complete charge, due or in flight (KeepOnCharging.holdsSleep, 30 s
-                    // at most): the deadline moves a second at a time, so the link stays allowed to write meanwhile.
-                    if (keepOnHoldsSleep()) {
-                        backgroundDeadlineMs = SystemClock.elapsedRealtime() + 1000;
-                        ble.visibility(visible, isRecording() || isChargeRecording() || holding(), backgroundDeadlineMs);
-                        handler.postDelayed(this, 1000);
-                        return;
-                    }
                     stopIdleWork();
                 }
             };
@@ -2858,6 +2865,8 @@ public final class ScooterService extends Service {
         changed();
     }
     private void stopIdleWork(){
+        // Every stop Volt makes on its own goes through here, so keep-on's restore after a complete charge goes first.
+        if(keepOnDefersStop())return;
         workActive=false;cancelBackgroundDeadline();handler.removeCallbacks(tick);ble.watchBattery(0);ble.visibility(visible,isRecording()||isChargeRecording()||holding(),0);ble.suspend();
         if(wakeLock!=null&&wakeLock.isHeld()&&!isRecording()&&!isChargeRecording()&&!phoneSaving())wakeLock.release();
         notices.cancel(71);stopForeground(STOP_FOREGROUND_REMOVE);foregroundStarted=false;stopSelf();
