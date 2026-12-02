@@ -9,6 +9,10 @@
 #   4. rides: Java and Swift must agree on every ride journal (kept, discarded, unfinished, recovered, damaged), also when
 #      Swift reads them through RideLibrary's saved summaries (--summaries): the first pass writes an entry for each
 #      finished ride, the second serves every one of them from its entry, and both still match Java.
+#   5. backups (Mac only; the Linux test build has no backup encryption): Java and Swift must stage every Java-written backup file the same way (refusals included); then VoltKit
+#      writes each readable one again (volt-digest rewrite) and Java must read the iPhone's files the same way, with every
+#      file and setting entry byte-identical to the Java-written original;
+#   6. neither digest tool may create its output over an existing file or inside the input folder.
 set -euo pipefail
 umask 077
 REPO="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
@@ -21,7 +25,7 @@ VOLT_COMPILE_ONLY=1 bash "$REPO/tests/run.sh" >"$SCRATCH/build-java.log" 2>&1 ||
 swift build -c release --package-path "$REPO/ios" --product volt-digest >"$SCRATCH/build-swift.log" 2>&1 || { cat "$SCRATCH/build-swift.log"; exit 1; }
 source "$REPO/build.sh"
 navee_find_java
-java -cp "${NAVEE_BUILD_DIR:-$REPO/.local/build}/core-tests/classes" com.jjricks.volt.RealDataFixtures "$SCRATCH/charges" "$SCRATCH/rides"
+java -cp "${NAVEE_BUILD_DIR:-$REPO/.local/build}/core-tests/classes" com.jjricks.volt.RealDataFixtures "$SCRATCH/charges" "$SCRATCH/rides" "$SCRATCH/backups"
 
 # A read-only running journal: the library's work copy must still take the recovery append.
 chmod a-w "$SCRATCH/charges/00000007-0000-4000-8000-000000000000.active"
@@ -126,4 +130,75 @@ for r in rows:
         assert "scooter-synthetic" not in value and "Synthetic ride" not in value and "synthetic note" not in value, f"{r['name']}: {key} in the clear"
 print(f"rides: {len(rows)} files, verdicts {verdicts}")
 PY
+DIGEST="$(swift build -c release --package-path "$REPO/ios" --show-bin-path)/volt-digest"
+export VOLT_PW="a long backup password"   # BackupTestStore.PASSWORD: synthetic
+if [[ "$(uname -s)" == Linux ]]; then
+    # VoltKit's Linux test build has no backup encryption (BackupPlatform.swift): the Mac job and the coordinator's Mac
+    # check run these two steps.
+    echo "== backups: skipped on Linux (no backup encryption in the Linux test build; the Mac runs them)"
+else
+echo "== backups (Java wrote them)"
+VOLT_REPLAY_SKIP_BUILD=1 "$COMPARE" backup "$SCRATCH/backups" "$SCRATCH/out-backups"
+python3 -I - "$SCRATCH/out-backups/java.jsonl" <<'PY'
+import json, sys
+rows = {r["name"]: r for r in (json.loads(line) for line in open(sys.argv[1], encoding="utf-8"))}
+kinds = sorted(r["digest"].get("kind", "-") for r in rows.values() if r["readable"])
+assert kinds == ["layout", "owner", "rides", "v1", "v2", "v2", "v2", "v2"], kinds
+for name in ("wrong-password.voltbackup", "flipped-bit.voltbackup", "cut-short.voltbackup", "cut-at-terminal.voltbackup",
+             "trailing-byte.voltbackup", "damaged.voltrides", "notes.txt", "layout-wrong.json"):
+    assert not rows[name]["readable"] and rows[name]["digest"].get("refusal"), name
+assert rows["wrong-password.voltbackup"]["digest"]["refusal"] == rows["flipped-bit.voltbackup"]["digest"]["refusal"]
+for r in rows.values():
+    for value in r["digest"].values():
+        assert "SERIAL-A" not in value and "ABCDEF012345" not in value and "0A1B2C3D4E5F" not in value, r["name"]
+print(f"backups: {len(rows)} files, kinds {kinds}")
+PY
+
+echo "== backups (the iPhone wrote them again; Java reads them)"
+mkdir -p "$SCRATCH/rewritten"
+for name in complete.voltbackup rides-and-settings.voltbackup scooters.voltbackup history-charges.voltbackup full-v1.voltbackup rides.voltrides; do
+    "$DIGEST" rewrite "$SCRATCH/backups/$name" "$SCRATCH/rewritten/$name"
+done
+VOLT_REPLAY_SKIP_BUILD=1 "$COMPARE" backup "$SCRATCH/rewritten" "$SCRATCH/out-rewritten"
+python3 -I - "$SCRATCH/out-backups/java.jsonl" "$SCRATCH/out-rewritten/java.jsonl" <<'PY'
+import json, sys
+original = {r["name"]: r for r in (json.loads(line) for line in open(sys.argv[1], encoding="utf-8"))}
+rewritten = {r["name"]: r for r in (json.loads(line) for line in open(sys.argv[2], encoding="utf-8"))}
+for name, r in rewritten.items():
+    assert r["readable"], f"Java could not read the iPhone's {name}: {r['digest'].get('refusal')}"
+    o = original[name]["digest"]; d = r["digest"]
+    # The older full backup is written again as a complete version 2 backup; everything else keeps its kind.
+    assert d["kind"] == ("v2" if o["kind"] == "v1" else o["kind"]), name
+    # A version 2 backup leaves out this phone's own settings (BackupRegistry's excluded keys), as Android's writer does,
+    # so the older full backup's settings are compared only by the version 2 files.
+    for key in ("categories", "sources", "profiles", "rides", "charges", "orphans", "history", "fileCount") + (("preferences",) if o["kind"] != "v1" else ()):
+        assert d[key] == o[key], f"{name}: {key} differs after the iPhone wrote it"
+    files = lambda dd: {k: v for k, v in dd.items() if k.startswith("entry files/") or k.startswith("entry database/")}
+    assert files(d) == files(o), f"{name}: a file entry differs after the iPhone wrote it"
+    if o["kind"] == "v2":
+        prefs = lambda dd: {k: v for k, v in dd.items() if k.startswith("entry prefs/")}
+        assert prefs(d) == prefs(o), f"{name}: a settings file is not byte-identical"
+print(f"rewritten: {len(rewritten)} files read back by Java, entries identical")
+PY
+fi
+
+echo "== a digest never creates its output over a file or inside the input folder"
+cp "$SCRATCH/backups/notes.txt" "$SCRATCH/keep.txt"
+for side in java swift; do
+    set +e
+    if [[ $side == java ]]; then
+        java -cp "${NAVEE_BUILD_DIR:-$REPO/.local/build}/core-tests/classes" com.jjricks.volt.RealDataDigest backup "$SCRATCH/backups" "$SCRATCH/backups/notes.txt" 2>/dev/null; a=$?
+        java -cp "${NAVEE_BUILD_DIR:-$REPO/.local/build}/core-tests/classes" com.jjricks.volt.RealDataDigest backup "$SCRATCH/backups" "$SCRATCH/backups/new.jsonl" 2>/dev/null; b=$?
+        java -cp "${NAVEE_BUILD_DIR:-$REPO/.local/build}/core-tests/classes" com.jjricks.volt.RealDataDigest backup "$SCRATCH/rides" "$SCRATCH/keep.txt" 2>/dev/null; c=$?
+    else
+        "$DIGEST" backup "$SCRATCH/backups" "$SCRATCH/backups/notes.txt" 2>/dev/null; a=$?
+        "$DIGEST" backup "$SCRATCH/backups" "$SCRATCH/backups/new.jsonl" 2>/dev/null; b=$?
+        "$DIGEST" backup "$SCRATCH/rides" "$SCRATCH/keep.txt" 2>/dev/null; c=$?
+    fi
+    set -e
+    [[ $a -eq 2 && $b -eq 2 && $c -eq 2 ]] || { echo "$side: expected refusals (2 2 2), got $a $b $c" >&2; exit 1; }
+    [[ ! -e "$SCRATCH/backups/new.jsonl" ]] || { echo "$side created an output inside the input folder" >&2; exit 1; }
+    cmp -s "$SCRATCH/backups/notes.txt" "$SCRATCH/keep.txt" || { echo "$side changed an input file" >&2; exit 1; }
+done
+echo "refused, as expected"
 echo "replay kit: OK"

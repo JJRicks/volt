@@ -7,6 +7,8 @@
 #       as rides, then two more Swift passes through RideLibrary's saved summaries (volt-digest with
 #       VOLT_DIGEST_SUMMARIES=<scratch>/summaries): the first fills the folder, the second reads from it. Both must match
 #       Java too. Prints each pass's counts (served from saved entries, replays, entries written) and times.
+#   tools/ios/replay-compare.sh backup  <folder> <scratch>   backup files (.voltbackup, .voltrides, layout, owner); the
+#                                                            password comes from VOLT_PW only, never an argument
 #
 # Runs tests/RealDataDigest.java and ios volt-digest over every file in <folder>, one file at a time, and compares their
 # JSON lines (<scratch>/java.jsonl, <scratch>/swift.jsonl; the Swift side's per-file time and memory in
@@ -19,12 +21,12 @@
 # VOLT_REPLAY_COMPARE_ONLY=1 only compares the two .jsonl files already in <scratch> (the kit's own check uses it).
 set -euo pipefail
 umask 077
-usage() { echo "usage: tools/ios/replay-compare.sh charges|rides [--summaries] <folder> <scratch-folder>" >&2; exit 2; }
+usage() { echo "usage: tools/ios/replay-compare.sh charges|rides|backup <folder> <scratch-folder>  (rides also takes --summaries first)" >&2; exit 2; }
 summaries=0
 if [[ $# -eq 4 && "${1:-}" == rides && "$2" == --summaries ]]; then summaries=1; set -- "$1" "$3" "$4"; fi
 [[ $# -eq 3 ]] || usage
 kind="$1"; folder="$2"; scratch="$3"
-[[ "$kind" == charges || "$kind" == rides ]] || usage
+[[ "$kind" == charges || "$kind" == rides || "$kind" == backup ]] || usage
 [[ -d "$folder" ]] || { echo "Not a folder: $folder" >&2; exit 2; }
 REPO="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 mkdir -p -- "$scratch"
