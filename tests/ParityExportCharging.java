@@ -1161,7 +1161,6 @@ final class ParityExportCharging {
      * one, CI runs another), as they may on Swift's side, which compares them the same way. Prints the first differences.
      */
     static boolean matches(String name, byte[] committed, byte[] wanted) {
-        if (!name.startsWith("charging-")) return false;
         List<String> a = tokens(new String(committed, java.nio.charset.StandardCharsets.UTF_8));
         List<String> b = tokens(new String(wanted, java.nio.charset.StandardCharsets.UTF_8));
         int shown = 0, close = 0;
@@ -1171,7 +1170,8 @@ final class ParityExportCharging {
             String x = a.get(i), y = b.get(i);
             if (x.equals(y)) continue;
             Double dx = number(x), dy = number(y);
-            if (dx != null && dy != null && Math.abs(dx - dy) <= 1e-9 * Math.max(Math.abs(dx), Math.abs(dy))) { close++; continue; }
+            // Equal text, or two finite values within 1e-9 relative; a non-finite value (NaN, an infinity) only matches itself.
+            if (dx != null && dy != null && Double.isFinite(dx) && Double.isFinite(dy) && Math.abs(dx - dy) <= 1e-9 * Math.max(Math.abs(dx), Math.abs(dy))) { close++; continue; }
             same = false;
             if (shown++ < 10) System.err.println(name + ": token " + i + " committed " + x + ", now " + y);
             if (!a.equals(b) && a.size() != b.size()) break;
