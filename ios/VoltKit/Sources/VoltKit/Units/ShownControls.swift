@@ -10,10 +10,11 @@ extension ControlPanel.Row {
         func label(_ v: Int) -> String {
             key == "start_speed" && v == 0 ? UnitWords.standingStart : DisplayUnits.featureValueText(feature, v, units: units)
         }
-        return ControlPanel.Row(key: key, label: self.label, about: about, kind: kind, unit: unit,
-                                options: options.map { ControlPanel.Option(value: $0.value, label: label($0.value)) },
-                                current: current, currentText: current.map(label), enabled: enabled, pendingValue: pendingValue,
-                                note: note)
+        // A copy that changes only the labels, so every other field (last known, confirmations, any added later) stays.
+        var row = self
+        row.options = options.map { ControlPanel.Option(value: $0.value, label: label($0.value)) }
+        row.currentText = current.map(label)
+        return row
     }
 }
 

@@ -126,6 +126,7 @@ final class ControlPanelTests: XCTestCase {
         XCTAssertEqual(cruise.options.map(\.value), [0, 1])
         XCTAssertEqual(cruise.current, 0)
         XCTAssertTrue(cruise.enabled)
+        XCTAssertEqual(cruise.confirmations, 0)
         guard case .sent = rig.panel.change("cruise_control", to: 1) else { return XCTFail("cruise refused") }
         XCTAssertEqual(rig.row("cruise_control")?.pendingValue, 1)
         XCTAssertEqual(rig.row("cruise_control")?.note, ControlsText.confirming)
@@ -135,12 +136,17 @@ final class ControlPanelTests: XCTestCase {
         XCTAssertEqual(done.current, 1)
         XCTAssertFalse(done.pending)
         XCTAssertNil(done.note, "success says nothing (Android's resultChip)")
+        XCTAssertEqual(done.confirmations, 1, "the confirmation counter its success haptic follows")
+        XCTAssertEqual(rig.row("energy_recovery")?.confirmations, 0, "each row its own")
+        XCTAssertEqual(rig.lock.confirmations, 0, "the lock bar's own counter")
         // A choice: energy recovery's levels, with Android's labels.
         let ers = rig.row("energy_recovery")!
         XCTAssertEqual(ers.options.map(\.label), ["Off", "Low", "Medium", "High"])
         guard case .sent = rig.panel.change("energy_recovery", to: 60) else { return XCTFail("energy recovery refused") }
         rig.run(1)
         XCTAssertEqual(rig.row("energy_recovery")?.currentText, "Medium")
+        XCTAssertEqual(rig.row("energy_recovery")?.confirmations, 1)
+        XCTAssertEqual(rig.row("cruise_control")?.confirmations, 1)
     }
 
     func testASettingIsRefusedWhileMoving() {
@@ -223,6 +229,54 @@ final class ControlPanelTests: XCTestCase {
         guard case .refused(.fieldAbsent, _) = rig.panel.change("low_power", to: 1) else { return XCTFail("an unknown toggle wrote") }
         XCTAssertTrue(rig.scene.scooter.changes.isEmpty)
         XCTAssertEqual(rig.row("charge_limit")?.current, 80, "the fields it has still read")
+    }
+
+    /// #693 r2: once a status lacks a field it reported before, the row shows the last known value, not a dash, and
+    /// neither the row nor a tap can write it (Android: actual = live else displayFeatures(); available needs live).
+    func testALaterStatusWithoutTheFieldKeepsItsLastKnownValueGreyed() {
+        let rig = open()
+        let before = rig.row("low_power")!
+        XCTAssertNotNil(before.current)
+        XCTAssertFalse(before.lastKnown)
+        XCTAssertTrue(before.enabled)
+        let known = before.current!
+        let limit = rig.row("charge_limit")!.current
+        if let status = rig.scene.scooter.replies[.vehicle] { rig.scene.scooter.replies[.vehicle] = Array(status.prefix(33)) }
+        rig.run(70) // past the status poll and its freshness
+        let after = rig.row("low_power")!
+        XCTAssertEqual(after.current, known, "the last known value, never a dash or Off")
+        XCTAssertTrue(after.lastKnown)
+        XCTAssertFalse(after.enabled)
+        let other = before.options.first { $0.value != known }!.value
+        guard case .refused(.fieldAbsent, _) = rig.panel.change("low_power", to: other) else { return XCTFail("a last known value wrote") }
+        XCTAssertTrue(rig.scene.scooter.changes.isEmpty)
+        let charge = rig.row("charge_limit")!
+        XCTAssertEqual(charge.current, limit, "the fields it still reports stay live")
+        XCTAssertFalse(charge.lastKnown)
+    }
+
+    /// #695 r3: the units labels (Row.shown, Snapshot.shown) change only the labels: a last known value and the
+    /// confirmation counter (and every other field) come through for mi, km and dual.
+    func testShownUnitsKeepsLastKnownAndConfirmations() {
+        var row = ControlPanel.Row(key: "maximum_speed", label: "Maximum speed", about: "", kind: .topSpeed, unit: "km/h",
+                                   options: [.init(value: 25, label: "25 km/h"), .init(value: 50, label: "50 km/h")],
+                                   current: 50, currentText: "50 km/h", enabled: false, pendingValue: nil, note: "n")
+        row.lastKnown = true
+        row.confirmations = 3
+        let snapshot = ControlPanel.Snapshot(lock: ControlPanel.Snapshot.empty.lock,
+                                             sections: [.init(page: "controls", title: "Controls", rows: [row])], live: true)
+        for units in ["mi", "km", "dual"] {
+            for shown in [row.shown(units: units), snapshot.shown(units: units).sections[0].rows[0]] {
+                XCTAssertTrue(shown.lastKnown, units)
+                XCTAssertEqual(shown.confirmations, 3, units)
+                XCTAssertEqual(shown.current, 50, units)
+                XCTAssertFalse(shown.enabled, units)
+                XCTAssertEqual(shown.note, "n", units)
+                XCTAssertEqual(shown.kind, .topSpeed, units)
+                XCTAssertEqual(shown.options.map(\.value), [25, 50], "values stay km/h (\(units))")
+            }
+        }
+        XCTAssertNotEqual(row.shown(units: "mi").currentText, "50 km/h", "the label follows the units")
     }
 
     func testTheLockBarTakesTheNewestReportFromEither0x70Or0x90() {
@@ -376,6 +430,29 @@ final class ControlPanelTests: XCTestCase {
         XCTAssertEqual(LockBarGesture.dragEnd(rig2.lock, dx: -60, dy: 10, x: 20, width: width), false, "a slide to the unlocked side")
         XCTAssertTrue(rig2.scene.scooter.changes.isEmpty)
     }
+
+    /// #695 r1/r2: each release is judged from its own gesture's values alone, so nothing carries over. A slide, then a
+    /// cancel (no end), then a vertical drag from the same start point released on the other side: no request. (A
+    /// slide that curves vertical at the end snaps back; Android's sticky flag is deferred, see followups-STATE.md.)
+    func testACancelledSlideNeverCarriesIntoTheNextGesture() {
+        let rig = open()
+        let width: Float = 361
+        let geometry = LockSliderGeometry(width: width, height: 64)
+        let bar = rig.lock
+        XCTAssertEqual(bar.target, false, "locked: a slide unlocks")
+        var first = LockDrag()
+        first.move(dx: -40, dy: 4, x: 290, geometry: geometry, bar: bar)
+        XCTAssertTrue(first.dragging, "a slide")
+        // Cancelled: no release. The next gesture starts from the same point, vertical from the start.
+        var second = LockDrag()
+        second.move(dx: -3, dy: 60, x: 327, geometry: geometry, bar: bar)
+        second.move(dx: -310, dy: 400, x: 20, geometry: geometry, bar: bar)
+        XCTAssertFalse(second.dragging, "vertical from the start: never a slide")
+        XCTAssertNil(LockBarGesture.dragEnd(bar, dx: -310, dy: 400, x: 20, width: width), "released on the unlocked side: nothing")
+        XCTAssertTrue(rig.scene.scooter.changes.isEmpty)
+        XCTAssertNil(rig.lock.pendingLocks)
+    }
+
 
     func testVoiceOverSaysTheStateAndTheActionNeverAnInstruction() {
         let rig = open()

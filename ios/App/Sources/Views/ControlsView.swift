@@ -81,8 +81,8 @@ private struct ControlsList: View {
         #if DEBUG
         .onAppear {
             // Renders of the page's lower sections: -voltRender controls@<page id>.
-            if let screen = RenderSetup.current?.screen, screen.hasPrefix("controls@") {
-                let page = String(screen.dropFirst("controls@".count))
+            if let screen = RenderSetup.current?.screen, let at = screen.firstIndex(of: "@"), screen.hasPrefix("controls") {
+                let page = String(screen[screen.index(after: at)...])
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { proxy.scrollTo(page, anchor: .top) }
             }
         }
@@ -110,15 +110,18 @@ private struct TopSpeedCard: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(row.label)
                 .font(Saira.font(.medium, 17, relativeTo: .headline))
-                .foregroundStyle(.white.opacity(0.9))
+                .foregroundStyle(vivid ? .white.opacity(0.9) : VoltPalette.muted)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(row.current.map { DisplayUnits.topSpeedNumber($0, units: units) } ?? L.noReading)
                     .font(Saira.font(.bold, 56, relativeTo: .largeTitle))
                     .monospacedDigit()
                 if row.current != nil { Text(DisplayUnits.topSpeedUnit(row.current, units: units)).font(Saira.font(.medium, 20, relativeTo: .title3)) }
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(vivid ? .white : VoltPalette.text)
             .accessibilityElement(children: .combine)
+            .accessibilityValue(row.lastKnown ? ControlsText.lastKnownValue(row.current.map {
+                DisplayUnits.topSpeedNumber($0, units: units) + " " + DisplayUnits.topSpeedUnit($0, units: units)
+            } ?? L.noReading) : "")
             let columns = typeSize.isAccessibilitySize ? 2 : 4
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: 10) {
                 ForEach(row.options) { option in speedButton(option) }
@@ -126,7 +129,7 @@ private struct TopSpeedCard: View {
             if let note = row.note {
                 Text(note)
                     .font(Saira.font(.semibold, 15, relativeTo: .subheadline))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(vivid ? .white : VoltPalette.text)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -136,9 +139,12 @@ private struct TopSpeedCard: View {
         .sensoryFeedback(.selection, trigger: row.current)
     }
 
+    /// The red card (white ink) while live; the raised grey with the page's ink when only last known values show.
+    private var vivid: Bool { live && !row.lastKnown }
+
     /// Android's red gradient while live; grey when only last-seen values are known.
     private var cardFill: AnyShapeStyle {
-        guard live else { return AnyShapeStyle(VoltPalette.raised) }
+        guard vivid else { return AnyShapeStyle(VoltPalette.raised) }
         let deep = Color(red: 0.72, green: 0.1, blue: 0.13)
         return AnyShapeStyle(LinearGradient(colors: [VoltPalette.accent, deep], startPoint: .topLeading, endPoint: .bottomTrailing))
     }
@@ -149,19 +155,21 @@ private struct TopSpeedCard: View {
         // Android's selected speed: the page's dark in dark mode, its text colour in light, with the other as ink.
         let fill: Color = scheme == .dark ? VoltPalette.background : VoltPalette.text
         let ink: Color = scheme == .dark ? VoltPalette.text : VoltPalette.background
+        // Unselected speeds: white on the red card, the page's text on the grey one.
+        let plain: Color = vivid ? .white : VoltPalette.text
         return Button { if !on { pick(row.key, option.value) } } label: {
             VStack(spacing: 4) {
-                if waiting { ProgressView().tint(.white).frame(height: 18) }
-                else { Image(systemName: "cellularbars").font(.body).foregroundStyle(on ? VoltPalette.accent : .white) }
+                if waiting { ProgressView().tint(plain).frame(height: 18) }
+                else { Image(systemName: "cellularbars").font(.body).foregroundStyle(on ? VoltPalette.accent : plain) }
                 Text(DisplayUnits.topSpeedNumber(option.value, units: units))
                     .font(Saira.font(.bold, 22, relativeTo: .title3))
                     .monospacedDigit()
-                    .foregroundStyle(on ? ink : .white)
+                    .foregroundStyle(on ? ink : plain)
             }
             .frame(maxWidth: .infinity, minHeight: 64)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(on ? fill : Color.black.opacity(0.16)))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(on ? Color.white.opacity(0.6) : Color.white.opacity(0.25), lineWidth: on ? 2 : 1))
+                .strokeBorder(on ? plain.opacity(0.6) : plain.opacity(0.25), lineWidth: on ? 2 : 1))
         }
         .buttonStyle(.plain)
         .disabled(!row.enabled && !on)
@@ -182,7 +190,8 @@ private struct ControlRowView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 10)
             .frame(minHeight: 60)
-            .sensoryFeedback(.success, trigger: row.note, condition: ControlRowView.confirmed)
+            // The confirmation counter, as the lock bar's: success says nothing in the note (Android's resultChip).
+            .sensoryFeedback(.success, trigger: row.confirmations)
             .sensoryFeedback(.warning, trigger: row.note, condition: ControlRowView.warns)
     }
 
@@ -204,9 +213,6 @@ private struct ControlRowView: View {
         }
     }
 
-    private static func confirmed(_ old: String?, _ new: String?) -> Bool {
-        new == ControlsText.resultConfirmed && old != new
-    }
     private static func warns(_ old: String?, _ new: String?) -> Bool {
         guard let new, new != old else { return false }
         let quiet: [String] = [ControlsText.confirming, ControlsText.resultConfirmed, ControlsText.rowUnconfirmed]
@@ -217,7 +223,8 @@ private struct ControlRowView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(row.label)
                 .font(Saira.font(.medium, 19, relativeTo: .body))
-                .foregroundStyle(VoltPalette.text)
+                // Android greys the name of a row it can't change from a live value (its last known value).
+                .foregroundStyle(row.lastKnown ? VoltPalette.muted : VoltPalette.text)
                 .fixedSize(horizontal: false, vertical: true)
             if row.kind == .experimental {
                 Text(ControlsText.experimentalBadge.uppercased())
@@ -248,9 +255,10 @@ private struct ControlRowView: View {
         row.kind == .experimental || note == ControlsText.confirming ? VoltPalette.muted : VoltPalette.accentText
     }
 
-    /// VoiceOver's value: the last confirmed value, and "Updating" while a change waits.
+    /// VoiceOver's value: the last confirmed value ("Last known: …" when the latest status lacks it), and "Updating"
+    /// while a change waits.
     private var spokenValue: String {
-        let value = row.currentText ?? L.noReading
+        let value = row.lastKnown ? ControlsText.lastKnownValue(row.currentText ?? L.noReading) : row.currentText ?? L.noReading
         return row.pending ? value + ", " + ControlsText.updatingAccessibility : value
     }
 
@@ -275,6 +283,7 @@ private struct ControlRowView: View {
                 .labelsHidden()
                 .tint(VoltPalette.accent)
                 .disabled(!row.enabled)
+                .modifier(LastKnownValue(text: row.lastKnown ? spokenValue : nil))
             }
         case .choice, .slider, .topSpeed:
             Menu {
@@ -304,6 +313,14 @@ private struct ControlRowView: View {
             .accessibilityLabel(row.label)
             .accessibilityValue(spokenValue)
         }
+    }
+}
+
+/// A remembered toggle says it's last known in VoiceOver, never read as current; a live one keeps the switch's own value.
+private struct LastKnownValue: ViewModifier {
+    let text: String?
+    func body(content: Content) -> some View {
+        if let text { content.accessibilityValue(text) } else { content }
     }
 }
 

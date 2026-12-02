@@ -129,6 +129,36 @@ final class ChargingDisplayTests: XCTestCase {
         }
     }
 
+    /// #694 r1: voltage and current pair by their own frame time, the battery percent apart (Android's
+    /// computedChargingEstimate). A battery frame whose percent is invalid (above 100, never stored) still shows Charging
+    /// power, and the estimate waits for the percent rather than for paired readings.
+    func testChargingPowerKeepsWithoutAPercent() {
+        let t = Telemetry()
+        var data = [UInt8](repeating: 0, count: 25)
+        data[1] = 200 // an invalid percent: never stored
+        data[2] = 0xF0; data[3] = 0xD2; data[4] = 0x00; data[5] = 0x00 // 54000 mV, little-endian
+        data[6] = 0xD0; data[7] = 0x07; data[8] = 0x00; data[9] = 0x00 // 2000 mA
+        data[12] = 1 // charging
+        data[23] = 0x05; data[24] = 0x14 // 13.00 Ah, big-endian
+        t.accept(cmd: 0x72, dataWithStatus: [0] + data, elapsedMs: 5_000)
+        let f = ChargeFrames.frame(t, nowMs: 6_000, linkUp: true)
+        XCTAssertNil(f.soc)
+        XCTAssertEqual(f.volts, 54)
+        XCTAssertEqual(f.amps, 2)
+        XCTAssertEqual(f.frameMs, 5_000, "voltage and current pair without the percent")
+        let estimator = ChargeEstimator(setup: .init(profile: "p", serial: "s", referenceProduct: -1, finishProduct: 0))
+        estimator.observe(f)
+        let shown = estimator.estimate(f).shown
+        XCTAssertEqual(shown?.charging, true)
+        XCTAssertEqual(shown?.inputWatts, 108, "Charging power stays")
+        XCTAssertEqual(shown?.labelMsg?.key, .waitingBattery)
+        // A voltage from a later frame without a current: the two no longer share a frame, so they don't pair.
+        t.accept(cmd: 0x72, dataWithStatus: [0] + Array(data[0..<6]), elapsedMs: 7_000)
+        let unpaired = ChargeFrames.frame(t, nowMs: 7_500, linkUp: true)
+        XCTAssertEqual(unpaired.frameMs, 0)
+        XCTAssertNil(estimator.estimate(unpaired).shown?.inputWatts)
+    }
+
     func testFramesPairOneBatteryFrame() {
         let t = Telemetry()
         let clock = ManualScheduler()

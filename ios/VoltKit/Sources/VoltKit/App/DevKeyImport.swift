@@ -4,7 +4,9 @@
 // there is none), then deletes both files, and logs only "dev key imported". A refused import never deletes a key file:
 // it moves its files aside to dev-import/refused/<time>-<n>-key.txt (a new name each time, never over an earlier one),
 // and writes a marker (dev-import/refused.marker: the refused key.txt's size and modification time, never its text), so
-// the same file is never retried even when it can't be moved; a new key.txt is. It logs only the reason, never the key. Like Add, it never
+// the same file is never retried even when it can't be moved; a new key.txt is. When neither the marker nor the move can
+// be written (a full disk), the refusal is kept in memory for the rest of the run and logged. It logs only the reason,
+// never the key. Like Add, it never
 // overwrites a working key: for a scooter that already has a different one, the import waits as a pending key until it
 // passes the owner check, and a different key already waiting is never replaced or dropped (it can't be shown here),
 // even when the import is the saved key itself. Release builds don't contain this code at all.
@@ -37,7 +39,13 @@ public enum DevKeyImport {
         guard fileManager.fileExists(atPath: keyFile.path) else { return .nothing }
         let marker = folder.appendingPathComponent(refusedMarkerName)
         let stamp = fileStamp(keyFile, fileManager)
-        // Refused before (and left in place because it couldn't be moved): not tried again until key.txt changes.
+        // Refused before (and left in place because it couldn't be moved): not tried again until key.txt changes. With
+        // neither a marker nor a move (a full disk), this run's memory says so instead.
+        let memoryKey = keyFile.path + "|" + (stamp ?? "?")
+        if refusedThisRun.contains(memoryKey) {
+            log("dev key import refused before; replace key.txt to try again")
+            return .refused("refused before; replace key.txt to try again")
+        }
         if let stamp, let refused = try? String(contentsOf: marker, encoding: .utf8), refused == stamp {
             log("dev key import refused before; replace key.txt to try again")
             return .refused("refused before; replace key.txt to try again")
@@ -54,13 +62,21 @@ public enum DevKeyImport {
             }
         case .refused(let reason):
             log("dev key import refused: " + reason)
-            if let stamp { try? stamp.write(to: marker, atomically: true, encoding: .utf8) }
+            let marked = stamp.map { fileManager.createFile(atPath: marker.path, contents: Data($0.utf8)) } ?? false
             let aside = folder.appendingPathComponent(refusedFolderName, isDirectory: true)
             try? fileManager.createDirectory(at: aside, withIntermediateDirectories: true)
             let prefix = uniquePrefix(in: aside, fileManager)
+            var keyMoved = false
             for file in [keyFile, macFile] where fileManager.fileExists(atPath: file.path) {
                 // A failed move leaves the file where it is (the marker stops a retry); nothing is ever deleted here.
-                try? fileManager.moveItem(at: file, to: aside.appendingPathComponent(prefix + file.lastPathComponent))
+                do {
+                    try fileManager.moveItem(at: file, to: aside.appendingPathComponent(prefix + file.lastPathComponent))
+                    if file == keyFile { keyMoved = true }
+                } catch {}
+            }
+            if !marked && !keyMoved {
+                refusedThisRun.insert(memoryKey)
+                log("dev key import: couldn't mark or move the refused key.txt (disk full?); not retried until the app restarts")
             }
         case .nothing: break
         }
@@ -68,6 +84,15 @@ public enum DevKeyImport {
     }
 
     public static let refusedMarkerName = "refused.marker"
+
+    /// Refusals neither marked nor moved (a full disk): key.txt's path and stamp, for the rest of this run.
+    private static let refusedThisRun = RefusedMemory()
+    private final class RefusedMemory: @unchecked Sendable {
+        private var keys: Set<String> = []
+        private let lock = NSLock()
+        func contains(_ key: String) -> Bool { lock.lock(); defer { lock.unlock() }; return keys.contains(key) }
+        func insert(_ key: String) { lock.lock(); defer { lock.unlock() }; keys.insert(key) }
+    }
 
     /// A file's size and modification time, to know the refused key.txt again without keeping its text.
     static func fileStamp(_ url: URL, _ fileManager: FileManager) -> String? {

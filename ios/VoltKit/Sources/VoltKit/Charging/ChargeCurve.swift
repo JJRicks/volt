@@ -38,11 +38,11 @@ extension ChargeSessionStore {
 
         /// A restored finish (a backup, saved state): nil for damaged data. The points must be a finish
         /// FinishingCurve.from could have kept: every step passes its rules (continues), at least 61 readings over ten
-        /// or more levels and ten minutes, ending at 100%, with finite power and voltage. Reading times only move on, by
+        /// or more levels and ten minutes, from 0% or above, ending at 100%, with finite power and voltage. Reading times only move on, by
         /// at most MAX_GAP_MS, so no time arithmetic here or in the queries can overflow.
         public init?(points: [FinishPoint]) {
             guard points.count >= Self.MIN_POINTS, let first = points.first, let last = points.last, last.soc == 100,
-                  first.soc.isFinite, 100 - first.soc >= 10,
+                  first.soc.isFinite, first.soc >= 0, 100 - first.soc >= 10,
                   points.allSatisfy({ $0.power.isFinite && $0.voltage.isFinite }) else { return nil }
             for i in 1..<points.count where !Self.continues(points[i - 1], points[i]) { return nil }
             guard last.mono - first.mono >= Self.MIN_SPAN_MS else { return nil }
@@ -87,7 +87,8 @@ extension ChargeSessionStore {
                 if !continues(before, point) { start = -1; continue }
                 if start < 0 && point.soc > before.soc { start = i }
             }
-            if start < 0 || points.count - start < MIN_POINTS || 100 - points[start].soc < 10 { return nil }
+            // A level below 0% would index the reach table below its start (Java's from would throw there); refuse it.
+            if start < 0 || points.count - start < MIN_POINTS || 100 - points[start].soc < 10 || !(points[start].soc >= 0) { return nil }
             let (span, overflow) = points[points.count - 1].mono.subtractingReportingOverflow(points[start].mono)
             if overflow || span < MIN_SPAN_MS { return nil }
             return FinishingCurve(checked: Array(points[start...]))
