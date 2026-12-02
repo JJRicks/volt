@@ -1,3 +1,109 @@
+VOLT 2.0.7 — RIDING TOTALS, MAINTENANCE NUMBERS, MAP STORAGE, THE SLOW FINISH, KEEP THE SCOOTER ON WHILE CHARGING (versionCode 67)
+Draft, December 1, 2026. The release checks below are still to run.
+
+- Cut from main. Every pull request merged into main since v2.0.6
+  (007ae64e) is in it:
+  - Ride page: riding totals (#662) and their review fixes (#665);
+  - Maintenance: the manual's numbers and instruction lines (#661);
+  - maps: the rolling map tile store, its limit and Clear (#659), its
+    review fixes (#664), search and the limit in diagnostics (#668, #672
+    and #674), Map settings through a rebuild (#677) and closing with its
+    page (#680);
+  - charging: the slow-finish allowance and the plug-in catch-up (#660), a
+    disagreeing stock baseline and the hold after a background charger
+    swap (#663), Keep the scooter on while charging (#678);
+  - recording: held rides out of the cache and the pause cleared at a
+    ride's end (#657), the storage-full texts from the catalog (#675,
+    #676) in the current language (#680);
+  - the update dialog's cut-notes line (#672);
+  - riding mode and Home: the light theme's lock thumb, the riding-chip
+    fits and the Ride clock's button at the largest text (#667), the GPS
+    chip back after a wide fix (#680);
+  - the odometer and a restore's refused charges (#670, #674, #680).
+  #654, #656, #658, #666, #669 and #673 change tests, the validation
+  runner and CI only, #681 changes the language checker only, and #655
+  (2.0.6's record in this file), #671 and #679 change docs only; none
+  changes the app. #682 (the update notes' ellipsis after a sentence end
+  and Clear emptying the old cache), the language top-up for this
+  release's 44 new texts and this release's own version, changelog and
+  docs come after them.
+  [PHASE 2: the last PR merged before the release commit; for each PR,
+  CI on its merged head and the independent review on the head that
+  merged.]
+- run-release-sweep.py lists 385 steps on main at #681's merge, 18 more
+  than 2.0.6's 367, none removed: keep-on-charging-clean-fold, -look-344
+  and -widgets (#678); lock-thumb-344-dark, -344-light, -fold-dark and
+  -fold-light, recording-moment-412-short-largest and -light, and
+  riding-chip-fit-focus and -trace (#667); maintenance-specs-344,
+  -344-large and -725 (#661); map-storage-344, -344-large and -fold
+  (#659); ride-totals (#662). Every validation registered in
+  android-tests/AndroidManifest.xml is covered (the script's own guard).
+  [PHASE 2: confirm the step list and counts on the release commit.]
+- Languages: [PHASE 2: ship_check --release --aapt required result and the
+  per-language counts, from the release commit. Before the top-up, 44
+  keys per language fell back to English: charging_keep_on_row,
+  charging_keep_on_row_detail, charging_keep_on_line,
+  charging_keep_on_line_short, hub_estimate_tip_keep_on,
+  hub_estimate_tip_keep_on_short, hub_keep_on_tip_title,
+  hub_keep_on_tip_text and hub_keep_on_tip_turn_on (#678);
+  maintenance_spec_pressure, maintenance_spec_torque and the eight
+  maintenance_how_* lines (#661); maps_storage_used,
+  maps_storage_counting, maps_storage_note, maps_storage_limit,
+  maps_storage_clear, maps_storage_clear_title, maps_storage_clear_body
+  and maps_unit_gigabyte (#659); more_update_notes_cut (#672); and the
+  sixteen rides_totals_* keys (#662, #665).]
+- Release candidate: [PHASE 2: commit, VOLT_RELEASE=1 build, APK SHA-256,
+  certificate equal to 2.0.6's, release gates, tests/run.sh suites, the
+  owner-capture guard, capture-owner and hardware-sweep tests.]
+- run-release-sweep.py on that build: [PHASE 2: emulators used, steps
+  listed, first-pass gating and report-only numbers as printed (from the
+  merged result of a split sweep, with its pseudo-locale note), each rerun
+  and why, numbers after reruns, rides-timing, ride auto-save.] The sweep
+  runs on the shared test machines and this Mac, under the owner's
+  standing approval for release candidates on the shared test machines
+  (RELEASING.md step 4, from November 20, 2026).
+- Hardware: [PHASE 2: the parked hardware sweep's report.md outcomes, or
+  the owner's decision to ship without one.] Not yet tried on real
+  hardware: Keep the scooter on while charging on a real locked charge
+  (the raise, the restore at a complete charge, after an unplug and at the
+  next connection, and a rider's change winning), the slow-finish time on
+  a real GT3 Max or other non-UT5 MAX charge, the plug-in hold after a
+  real background charger swap, the odometer rules on a scooter that
+  sends short reports, and everything 2.0.6's list below still owes.
+- Riding totals (#662, #665) were checked by RideTotalsTest (periods,
+  the week's first day, midnight and daylight-saving days, unmeasured
+  distance, the narrow-width ladder), and on an emulator (ride-totals).
+- Maintenance (#661) was checked by MaintenanceSpecsTest against the
+  manuals' values, and on an emulator (maintenance-specs-*).
+- Map storage (#659, #664, #668, #672, #674, #677, #680) was checked by
+  MapStoreTest (the limit, eviction, Clear, two views, migration, a full
+  disk, process death), HubSearchTest and KeptPlaceTest, and on an
+  emulator (map-storage-*, the map-tiles steps, hub-search-targets-*).
+- Charging (#660, #663) was checked by FinishAllowanceTest,
+  ChargingEstimateTest and ChargeProgressTrackerTest (a synthesized charge shaped like the tester's GT3
+  Max charge, the generic finish, link loss and restarts, the plug-in
+  catch-up) and LearnedChargerMatchTest, with a private replay of the
+  tester's charges recorded in #660, and on an emulator (the
+  charge-time-*, charge-estimating-first-* and charging-pill-* steps).
+- Keep the scooter on while charging (#678) was checked by
+  KeepOnChargingTest (the raise, the restore rules, a cut write, the rider's change, the
+  mutation gate) and BackupPlanTest, and on an emulator
+  (keep-on-charging-*); the simulator never switches itself off.
+- Recording (#657, #675, #676, #680) was checked by RecordingRulesTest
+  (the held-ride move, a move cut short) and RecordingClockTest, and on
+  an emulator (short-ride-undo-*, charge-auto-record-ride-rules-full,
+  recording-moment-*).
+- Riding mode, Home and the odometer (#667, #670, #674, #680) were checked
+  by RidingChipRowsTest, RidingChipFitTest and OdometerCarryTest,
+  and on an emulator (riding-chip-fit-*, lock-thumb-*,
+  recording-moment-412-short-largest*).
+- ModelRegistry.REPORTED is unchanged from 2.0.6 (22131, 23452, 24162,
+  24182, 25462, 25852). [PHASE 2: confirm no compatibility report with a
+  new Model ID reached the report inbox since 2.0.6; adding one is the
+  owner's step.]
+
+--- Previous verification ---
+
 VOLT 2.0.6 — A CHARGE ENDS THE RIDE, SHORT RIDES AREN'T KEPT, CHARGING SLOWED SOONER, LIVE UPDATES FOR RIDES, THE RIDE CLOCK ON CLEAN HOME (versionCode 66)
 Built, swept and tagged at commit 007ae64e, #653's merge into main,
 November 25, 2026. That merge is the release commit (RELEASING.md step

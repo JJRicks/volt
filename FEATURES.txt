@@ -1,5 +1,5 @@
 VOLT — MODEL-AWARE FEATURE AVAILABILITY
-Current version: 2.0.6 (versionCode 66)
+Current version: 2.0.7 (versionCode 67)
 Recognised: every scooter in NAVEE's model catalog, by the Model ID it
 advertises, and pictured where a photo exists. Controls follow the official
 app's per-model list (the two S2 Model IDs, newer than that list, get the
@@ -29,7 +29,51 @@ or sponsored by NAVEE.
 That historical release introduced no new scooter command or decoded telemetry field.
 See VERIFICATION.txt for executed checks and physical validation limits.
 
-NEW IN 2.0.6
+NEW IN 2.0.7
+------------
+- Ride page: Totals tiles for Today, 3 days, This week and This month
+  (distance, rides, riding time) above Recent rides, from saved rides only,
+  counted by start time in the phone's time zone; the week starts on the
+  phone's first day of the week. Unmeasured distance shows a dash, a partly
+  measured period a minimum (>=). Narrow or large text: short labels, then
+  two rows of two, then one per row; never cut.
+- Maintenance: each manual row shows the manual's printed number (tire
+  pressure in psi with an approximate bar conversion; screw torque in N m)
+  and one shortened instruction line, from NAVEE's public manuals. None
+  yet for the UT5 MAX or S65C.
+- Map storage: viewed tiles kept in a rolling no-backup store, one limit
+  for every provider (100 MB, 250 MB default, 1 GB; backed up), oldest use
+  evicted first to 90%; Clear (asks first; keeps provider holds; also
+  empties the old cache folder). The old cache moves in once. No area
+  download. Search finds Map storage.
+- Charging estimate (all but the UT5 MAX): a slow-finish allowance above
+  90% where the time to 100% is still the current rate's (the GT3 Max
+  standard charger's measured finish; otherwise a 40 min fade to 30%);
+  a plug-in gauge catch-up teaches nothing; a stock baseline that the
+  owner's labelled charges disagree with leaves the stock curve. UT5 MAX:
+  the plug-in hold after a background charger swap. Estimator
+  finish-v13...plug-v1.
+- Keep the scooter on while charging (Battery & charging, off by default;
+  backed up): a locked charge with a lock duration under 24 h is raised to
+  24 h once, the rider's value restored at a complete charge or after 3 min
+  off below it (after a dropped link, by the same rule once connected
+  again); never over a rider's change.
+  Only the lock duration, only on a confirmed control, under its own
+  mutation origin. Home line and a one-time suggestion.
+- Recording: held short rides moved out of the cache to no-backup storage
+  (migrated with their hold time); the storage-full texts come from the
+  catalog and follow a language change; Ride saved no longer shows beside
+  a storage pause.
+- Fixes: the update dialog says when its notes were cut (no ellipsis after
+  a sentence end); Map settings closes with its page and stays through a
+  rotation or fold; Focus chips step aside rather than cut and come back
+  once they fit; Trace and short-row chip fits; the light theme's locked
+  lock thumb; the Ride clock's button at the largest text; odometer short
+  reports, offline held readings and a reset at the whole-km to tenths
+  switch. All new and changed text is translated in all ten beta
+  languages. Full list: CHANGELOG.md.
+
+PREVIOUSLY IN 2.0.6
 ------------
 - Recording rules: a fresh charging reading taken after a ride started ends
   that ride at once (saved with end code automatic_charging, no hold), so
