@@ -59,3 +59,4 @@
 {"back":"Storage is full","key":"hub_recording_paused_storage_short","model":"gpt-6.2-sol","model_reported":"gpt-6.2-sol","provider":"openai","source_sha1":"7fb4b8e1a5c643f0abab48f594470ce9c49bb11b","target":"Lagringen är full"}
 {"back":"Storage is full: free up space and tap “Try saving again”","key":"hub_recording_save_failed","model":"gpt-6.2-sol","model_reported":"gpt-6.2-sol","provider":"openai","source_sha1":"bb03aa47eac52a99920d9629cfc1f1ca9e58916f","target":"Lagringen är full: frigör utrymme och tryck på ”Försök spara igen”"}
 {"back":"Trip not saved","key":"hub_recording_save_failed_short","model":"gpt-6.2-sol","model_reported":"gpt-6.2-sol","provider":"openai","source_sha1":"d909598b3c0ff81655f69f000ac3e92672b1b853","target":"Turen inte sparad"}
+{"back":"Turn on","key":"hub_keep_on_tip_turn_on","model":"gpt-6.2-sol","model_reported":"gpt-6.2-sol","provider":"openai","source_sha1":"59c2a42a235a5f6abafad61c972935fdefba9143","target":"Slå på"}
