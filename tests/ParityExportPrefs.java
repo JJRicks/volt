@@ -42,6 +42,8 @@ final class ParityExportPrefs {
                 sources.put(name.substring(0, name.length() - 5), new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
             }
         }
+        ParityExportPrefs.sources = sources;
+        UNRESOLVED.clear();
         Map<String, Map<String, String>> constants = constants(sources);
         List<BackupRegistry.Rule> rules = BackupRegistry.rules();
         Map<BackupRegistry.Rule, Set<String>> reads = new HashMap<BackupRegistry.Rule, Set<String>>();
@@ -84,6 +86,9 @@ final class ParityExportPrefs {
             } else if (absent != null) out.key("absent").str(String.valueOf(absent));
             out.close('}');
         }
+        out.close(']');
+        out.key("unresolvedReads").open('[');
+        for (String site : UNRESOLVED) out.str(site);
         out.close(']');
         out.key("cases").open('[');
         lookups(out);
@@ -239,14 +244,52 @@ final class ParityExportPrefs {
                 String value = resolve(head, file, constants);
                 if (value != null && value.startsWith("\"")) key = unquote(value);
             }
-            if (key == null) continue;
             prefix = plus >= 0;
+            if (key == null && plus < 0) {
+                String[] built = builtKey(head, file, constants);
+                if (built != null) { key = built[0]; prefix = built[1] != null; }
+            }
+            if (key == null) {
+                UNRESOLVED.add(file + ": get" + m.group(1) + "(" + keyExpression.replaceAll("\\s+", " ") + ", " + fallback.replaceAll("\\s+", " ") + ")");
+                continue;
+            }
             String type = getterType(m.group(1));
             for (BackupRegistry.Rule rule : rules) {
                 if (rule.prefix != prefix || !rule.key.equals(key) || !type(rule.type).equals(type)) continue;
                 reads.get(rule).add(fallbackText(fallback, file, constants));
             }
         }
+    }
+
+    /** Read sites whose key the scan can't resolve (a variable, an array element, a non-preference getX): PrefsRegistry.unscannedReads lists each, checked by hand, and the parity test fails on a new one. */
+    private static final Set<String> UNRESOLVED = new TreeSet<String>();
+    private static Map<String, String> sources = new TreeMap<String, String>();
+    private static final Pattern CALL = Pattern.compile("(?s)(?:([A-Z][A-Za-z0-9_]*)\\.)?([a-z][A-Za-z0-9_]*)\\s*\\((.*)\\)");
+
+    /**
+     * A key built by a method (RangeSource.key(id), HomeQuickActions.key(id), chargerKey()): the method's one return
+     * expression, a literal or constant optionally followed by "+". {key, null} for an exact key, {prefix, "+"} for a
+     * prefix; null when the method isn't that simple.
+     */
+    private static String[] builtKey(String expression, String file, Map<String, Map<String, String>> constants) {
+        Matcher call = CALL.matcher(expression);
+        if (!call.matches()) return null;
+        String owner = call.group(1) == null ? file : call.group(1);
+        String text = sources.get(owner);
+        if (text == null) return null;
+        Matcher method = Pattern.compile("\\bString\\s+" + Pattern.quote(call.group(2)) + "\\s*\\([^)]*\\)\\s*\\{\\s*return\\s+([^;]+);").matcher(text);
+        if (!method.find()) return null;
+        String body = method.group(1).trim();
+        int plus = topLevelPlus(body);
+        String head = plus < 0 ? body : body.substring(0, plus).trim();
+        String key = null;
+        if (head.startsWith("\"") && isLiteral(head)) key = unquote(head);
+        else if (head.matches("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Z][A-Z0-9_]*)?")) {
+            String value = resolve(head.contains(".") ? head : owner + "." + head, owner, constants);
+            if (value == null) value = resolve(head, owner, constants);
+            if (value != null && value.startsWith("\"")) key = unquote(value);
+        }
+        return key == null ? null : new String[] {key, plus < 0 ? null : "+"};
     }
 
     private static String fallbackText(String fallback, String file, Map<String, Map<String, String>> constants) {

@@ -229,7 +229,7 @@ public enum PrefsRegistry {
             about: "Clean Home's recording moment.")
         public static let homeJustBackDismissed = Pref<String>("app_settings", "home_just_back_dismissed", nil, reason: "Device, window or boot-session state", reads: [],
             about: "The closed Just back card's ride (this phone only).")
-        public static let homeQuickV1 = PrefFamily<String>("app_settings", "home_quick_v1_", .scooterPreferences, perProfile: true, reads: [],
+        public static let homeQuickV1 = PrefFamily<String>("app_settings", "home_quick_v1_", .scooterPreferences, perProfile: true, reads: ["null"],
             about: "Per scooter: Clean Home's four quick actions.")
         public static let homeReading1V1 = PrefFamily<String>("app_settings", "home_reading_1_v1_", .scooterPreferences, perProfile: true, reads: [],
             about: "Per scooter: first overview reading.")
@@ -239,11 +239,11 @@ public enum PrefsRegistry {
             about: "Rides picked for comparison.")
         public static let rideSelected = Pref<String>("app_settings", "ride_selected", .rides, fallback: .string(""), reads: ["\"\""],
             about: "The selected ride.")
-        public static let rangeSource = PrefFamily<String>("app_settings", "range_source_", .scooterPreferences, perProfile: true, reads: [],
+        public static let rangeSource = PrefFamily<String>("app_settings", "range_source_", .scooterPreferences, perProfile: true, fallback: .string("scooter"), allowed: .oneOf(["scooter", "learned"]), reads: ["\"scooter\""],
             about: "Per scooter: range source (scooter's or Volt's learned).")
         public static let rangeFollowMode = PrefFamily<Bool>("app_settings", "range_follow_mode_", .scooterPreferences, perProfile: true, fallback: .boolean(true), reads: ["true"],
             about: "Per scooter: scooter's estimate follows drive mode.")
-        public static let chargeCharger = PrefFamily<String>("app_settings", "charge_charger_", .scooterPreferences, perProfile: true, reads: [],
+        public static let chargeCharger = PrefFamily<String>("app_settings", "charge_charger_", .scooterPreferences, perProfile: true, fallback: .string(""), reads: ["\"\""],
             about: "Per scooter: charger for estimates (Auto, Stock, High-speed).")
         public static let chargeScheduleOwned = PrefFamily<String>("app_settings", "charge_schedule_owned_", .scooterPreferences, perProfile: true, reads: ["null"],
             about: "Per scooter: a confirmed one-shot charging schedule (display only).")
@@ -265,7 +265,7 @@ public enum PrefsRegistry {
             about: "Due reminders already notified (this phone only).")
         public static let keyBackup = PrefFamily<String>("app_settings", "key_backup", nil, reason: "Device, window or boot-session state", perProfile: true, reads: [],
             about: "Which owner keys a backup on this phone holds (this phone only).")
-        public static let madeOwnerKey = PrefFamily<String>("app_settings", "made_owner_key", .scooters, perProfile: true, reads: [],
+        public static let madeOwnerKey = PrefFamily<String>("app_settings", "made_owner_key", .scooters, perProfile: true, reads: ["null"],
             about: "Per scooter: a key Volt made, offered or tied.")
         public static let madeKeyOwed = Pref<String>("app_settings", "made_key_owed", nil, reason: "Device, window or boot-session state", reads: ["null"],
             about: "A made key's popup still owed (this phone only).")
@@ -596,6 +596,39 @@ public enum PrefsRegistry {
         "charge_live_update_last": "Android's Live Update support verdict",
         "owner_import_applied": "An import from Android's owner key capture tools",
         "path": "The owner key capture path picked in Android's setup",
+    ]
+
+    /// Entries that hold an owner key or owner identity. The iPhone keeps owner keys only in the device-only Keychain
+    /// (OwnerKeyStore), so Prefs and UserDefaultsPrefStorage refuse to read or write these: a backup restore must turn
+    /// Android's profiles into SavedScooter records plus Keychain entries, never write them through Prefs.
+    /// "namespace/key", with what it holds.
+    public static let secret: [String: String] = [
+        "profiles/items": "ScooterProfiles' list: each scooter's owner identity (its key) with its name, MAC and serial",
+        "scooter/identity": "The pre-profile setup's owner identity (its key)",
+    ]
+
+    /// Android read sites the exporter can't tie to a key (a variable, an array element, a helper's parameter, or a
+    /// getX that isn't a preference), exactly as ios/Parity/prefs-v1.json's "unresolvedReads" lists them, with what each
+    /// reads. Checked by hand; a new one fails PrefsParityTests until it is listed here and its keys' defaults checked.
+    public static let unscannedReads: [String: String] = [
+        "ChargeBar: getFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, current)": "An accessibility action's argument, not a preference",
+        "DragSheet: getFloat(0, .6f)": "A typed array's attribute, not a preference",
+        "DashboardConfig: getBoolean(emptyExampleKey, false)": "dashboard_empty_example_v1_<profile>: absent reads false (not added yet)",
+        "DashboardConfig: getString(slotKeyPrefix + index, null)": "dashboard_slot_v1_<profile>_<slot>: absent",
+        "DashboardConfig: getString(storageKey, null)": "dashboard_v1_<profile>: absent (the Home preset)",
+        "DashboardScreen: getString(key, null)": "HomeQuickActions' and HomeReadings' per-scooter keys through a reader: absent",
+        "DashboardScreen: getString(restoreUndoKey, \"\")": "dashboard_restore_undo_v1_<profile> (this phone only): absent reads \"\"",
+        "HomeReadingsEditor: getString(key, null)": "home_reading_1_v1_ / home_reading_2_v1_<profile>: absent (HomeReadings' defaults)",
+        "MaintenanceNotices: getString(key, null)": "maintenance_v1_ / maintenance_seen_<profile> through MaintenanceStore: absent",
+        "MoreScreen: getBoolean(key, fallback)": "Settings switch rows: each caller passes the key and its default, the same as the key's direct reads",
+        "MoreScreen: getInt(key, fallback)": "Night vision's custom times: riding_night_start_min 1200, riding_night_end_min 420 (NightSchedule)",
+        "MoreScreen: getString(key, fallback)": "Settings choice rows (segmentedField): units mi, temperature_unit c, time_format system, theme dark, stats_density comfortable; night vision rows",
+        "OnboardingScreen: getString(key, null)": "Setup's own keys in the onboarding namespace: absent",
+        "RidesScreen: getBoolean(key, fallback)": "Ride settings switches: each caller passes the key and its default",
+        "RidingBrightness: getFloat(BAND_KEYS[band], 0)": "riding_brightness_band0-6 (this phone only): absent reads 0",
+        "RidingDisplay: getFloat(key, fallback)": "RidingBrightness' store: riding_brightness_fixed with BrightnessCurve's default",
+        "RidingDisplay: getString(key, fallback)": "RidingBrightness and RidingRotation's store: riding_brightness phone, riding_rotation lock",
+        "ScooterService: getString(key, null)": "MaintenanceStore's reader: maintenance_v1_<profile>: absent",
     ]
 
     /// Fallbacks checked by hand where Android's readers have no getX default to export: key, and the Java that reads it.

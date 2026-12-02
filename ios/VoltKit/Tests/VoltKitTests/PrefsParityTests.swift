@@ -166,21 +166,74 @@ final class PrefsParityTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         for storage in [MemoryPrefStorage(), UserDefaultsPrefStorage(defaults)] as [PrefStorage] {
             let prefs = Prefs(storage)
-            for rule in PrefsRegistry.rules {
+            for rule in PrefsRegistry.rules where !rule.secret {
                 let name = storedName(rule), value = sample(rule.type)
                 XCTAssertNil(prefs.raw(rule.namespace, name), "\(rule.namespace)/\(name) starts empty")
                 XCTAssertTrue(prefs.setRaw(value, rule.namespace, name), "\(rule.namespace)/\(name)")
                 XCTAssertEqual(prefs.raw(rule.namespace, name), value, "\(rule.namespace)/\(name) in \(type(of: storage))")
             }
             for namespace in PrefsRegistry.namespaces {
-                let expected = Set(PrefsRegistry.rules.filter { $0.namespace == namespace }.map(storedName))
+                let expected = Set(PrefsRegistry.rules.filter { $0.namespace == namespace && !$0.secret }.map(storedName))
                 XCTAssertEqual(Set(storage.keys(in: namespace)), expected, namespace)
             }
-            for rule in PrefsRegistry.rules {
+            for rule in PrefsRegistry.rules where !rule.secret {
                 XCTAssertTrue(prefs.setRaw(nil, rule.namespace, storedName(rule)))
                 XCTAssertNil(prefs.raw(rule.namespace, storedName(rule)))
             }
         }
+    }
+
+    /// Owner keys stay in the Keychain: no setter puts a secret entry in UserDefaults (typed, raw, bulk, or the storage
+    /// itself), and none reads one back even when something else wrote it there.
+    func testSecretEntriesNeverReachUserDefaults() throws {
+        XCTAssertEqual(Set(PrefsRegistry.rules.filter(\.secret).map { $0.namespace + "/" + $0.key }), Set(PrefsRegistry.secret.keys))
+        XCTAssertTrue(PrefsRegistry.Profiles.items.rule.secret); XCTAssertTrue(PrefsRegistry.Scooter.identity.rule.secret)
+        let suite = "volt.prefs.secret.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let before = Set(defaults.dictionaryRepresentation().keys)
+        let storage = UserDefaultsPrefStorage(defaults), prefs = Prefs(storage)
+        let profiles = "[{\"id\":\"p1\",\"identity\":\"00112233445566778899aabbccddeeff\"}]"
+        XCTAssertFalse(prefs.set(PrefsRegistry.Profiles.items, profiles))
+        XCTAssertFalse(prefs.set(PrefsRegistry.Scooter.identity, "00112233445566778899aabbccddeeff"))
+        XCTAssertFalse(prefs.setRaw(.string(profiles), "profiles", "items"))
+        XCTAssertFalse(prefs.setRaw(.string("00112233445566778899aabbccddeeff"), "scooter", "identity"))
+        XCTAssertEqual(prefs.setAll([("profiles", "items", .string(profiles)), ("scooter", "identity", .string("00")),
+                                     ("app_settings", "units", .string("km"))]), ["profiles/items", "scooter/identity"])
+        XCTAssertFalse(storage.set(.string(profiles), "profiles", "items"))
+        XCTAssertFalse(storage.set(.string("00"), "scooter", "identity"))
+        XCTAssertEqual(Set(defaults.dictionaryRepresentation().keys).subtracting(before), ["units"], "only the ordinary setting")
+        XCTAssertNil(defaults.object(forKey: "profiles.items")); XCTAssertNil(defaults.object(forKey: "scooter.identity"))
+        // Even a value something else left in UserDefaults never reads back through Prefs or the storage.
+        defaults.set(profiles, forKey: "profiles.items"); defaults.set("00", forKey: "scooter.identity")
+        XCTAssertNil(prefs.get(PrefsRegistry.Profiles.items)); XCTAssertNil(prefs.stored(PrefsRegistry.Scooter.identity))
+        XCTAssertNil(prefs.raw("profiles", "items")); XCTAssertNil(storage.value("scooter", "identity", as: .string))
+        XCTAssertFalse(storage.keys(in: "profiles").contains("items")); XCTAssertFalse(storage.keys(in: "scooter").contains("identity"))
+        // Prefs refuses them over any storage, memory included.
+        let memory = Prefs(MemoryPrefStorage())
+        XCTAssertFalse(memory.set(PrefsRegistry.Profiles.items, profiles))
+        XCTAssertNil(memory.storage.value("profiles", "items", as: .string))
+    }
+
+    /// The float reader takes only a number stored as a floating-point value.
+    func testFloatReaderRejectsOtherTypes() throws {
+        let suite = "volt.prefs.float.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let prefs = Prefs(UserDefaultsPrefStorage(defaults))
+        defaults.set(2, forKey: "text_scale"); XCTAssertNil(prefs.stored(PrefsRegistry.App.textScale), "a whole number")
+        defaults.set(true, forKey: "text_scale"); XCTAssertNil(prefs.stored(PrefsRegistry.App.textScale), "a Bool")
+        defaults.set("1.2", forKey: "text_scale"); XCTAssertNil(prefs.stored(PrefsRegistry.App.textScale), "a string")
+        defaults.set(Float(1.25), forKey: "text_scale"); XCTAssertEqual(prefs.stored(PrefsRegistry.App.textScale), 1.25)
+        defaults.set(Double(1.5), forKey: "text_scale"); XCTAssertEqual(prefs.stored(PrefsRegistry.App.textScale), 1.5)
+        XCTAssertEqual(prefs.get(PrefsRegistry.App.rangeSource("p1")!), "scooter", "ScooterService: RangeSource.SCOOTER")
+    }
+
+    /// Every Android read site the exporter can't tie to a key is listed here, checked by hand.
+    func testUnscannedReadsAreListed() throws {
+        let java = try XCTUnwrap(try json()["unresolvedReads"] as? [String])
+        XCTAssertEqual(Set(java), Set(PrefsRegistry.unscannedReads.keys),
+                       "A new Android read site the exporter can't resolve: check its key's default and list it in PrefsRegistry.unscannedReads")
     }
 
     func testWrongTypesAndUnknownKeysAreRefused() {
@@ -261,9 +314,9 @@ final class PrefsParityTests: XCTestCase {
         XCTAssertEqual(UnitPreferences.units(defaults), "km")
         defaults.set("f", forKey: "temperature_unit")
         XCTAssertEqual(prefs.get(PrefsRegistry.App.temperatureUnit), "f")
-        prefs.set(PrefsRegistry.Profiles.items, "[]")
-        XCTAssertEqual(defaults.string(forKey: "profiles.items"), "[]")
-        XCTAssertNil(defaults.object(forKey: "items"))
+        prefs.set(PrefsRegistry.Profiles.active, "p1")
+        XCTAssertEqual(defaults.string(forKey: "profiles.active"), "p1")
+        XCTAssertNil(defaults.object(forKey: "active"))
         // Types stay apart: a stored Bool isn't an int, and an int isn't a float's Bool.
         defaults.set(true, forKey: "dashboard_columns")
         XCTAssertNil(prefs.stored(PrefsRegistry.App.dashboardColumns))

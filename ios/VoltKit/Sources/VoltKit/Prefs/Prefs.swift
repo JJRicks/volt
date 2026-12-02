@@ -3,6 +3,10 @@
 // an Android backup can later restore here one to one. PrefsRegistry holds the table; Prefs reads and writes it over a
 // small storage protocol (UserDefaults in the app, memory in tests). ios/Parity/prefs-v1.json (tests/ParityExportPrefs.java)
 // is the Java's own registry and read-site defaults; PrefsParityTests fails when this table differs from it.
+//
+// Owner keys never pass through here. The entries that hold one (PrefsRegistry.secret: Android's profiles.items and the
+// pre-profile scooter.identity) read as nil and refuse every write, in Prefs and in UserDefaultsPrefStorage. The backup
+// restore must translate Android's profiles into SavedScooter records plus the device-only Keychain (OwnerKeyStore).
 import Foundation
 
 /// A stored value's type, as BackupRegistry.Rule.type names it (String, Boolean, Integer, Long, Float, Set<String>).
@@ -91,6 +95,9 @@ public struct PrefRule: Equatable, Sendable {
     public let allowed: PrefAllowed
     public let reads: [String]
     public let about: String
+
+    /// The entry holds an owner key or identity (PrefsRegistry.secret): never read or written through Prefs.
+    public var secret: Bool { PrefsRegistry.secret[namespace + "/" + key] != nil }
 
     /// A string key's choices (its settings row's stored values, in Android's order), else [].
     public var choices: [String] {
@@ -204,8 +211,9 @@ public struct PrefFamily<Value: PrefStorable>: Sendable {
 public protocol PrefStorage: AnyObject {
     /// The stored value read as `type`, or nil when absent or stored as another type.
     func value(_ namespace: String, _ key: String, as type: PrefType) -> PrefValue?
-    /// Stores the value, or removes the key for nil.
-    func set(_ value: PrefValue?, _ namespace: String, _ key: String)
+    /// Stores the value, or removes the key for nil. False when the storage refuses the key (nothing is written).
+    @discardableResult
+    func set(_ value: PrefValue?, _ namespace: String, _ key: String) -> Bool
     /// Every key stored in the namespace (for app_settings in UserDefaults, only the keys BackupRegistry knows).
     func keys(in namespace: String) -> [String]
 }
@@ -223,9 +231,11 @@ public final class MemoryPrefStorage: PrefStorage {
         return stored
     }
 
-    public func set(_ value: PrefValue?, _ namespace: String, _ key: String) {
+    @discardableResult
+    public func set(_ value: PrefValue?, _ namespace: String, _ key: String) -> Bool {
         lock.lock(); defer { lock.unlock() }
         values[namespace, default: [:]][key] = value
+        return true
     }
 
     public func keys(in namespace: String) -> [String] {
@@ -247,7 +257,13 @@ public final class UserDefaultsPrefStorage: PrefStorage {
         namespace == appNamespace ? key : namespace + "." + key
     }
 
+    /// An entry that holds an owner key (PrefsRegistry.secret): never in UserDefaults, whoever asks.
+    public static func refuses(_ namespace: String, _ key: String) -> Bool {
+        PrefsRegistry.rule(namespace, key)?.secret == true
+    }
+
     public func value(_ namespace: String, _ key: String, as type: PrefType) -> PrefValue? {
+        guard !Self.refuses(namespace, key) else { return nil }
         guard let object = defaults.object(forKey: Self.storedKey(namespace, key)) else { return nil }
         switch type {
         case .string: return (object as? String).map(PrefValue.string)
@@ -261,7 +277,8 @@ public final class UserDefaultsPrefStorage: PrefStorage {
             guard let n = Self.integer(object) else { return nil }
             return .long(n)
         case .float:
-            guard let n = object as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+            // Only a number stored as a floating-point value: a whole number or a Bool is another type, read as missing.
+            guard let n = object as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), CFNumberIsFloatType(n) else { return nil }
             return .float(n.floatValue)
         case .stringSet:
             guard let items = object as? [String] else { return nil }
@@ -274,7 +291,9 @@ public final class UserDefaultsPrefStorage: PrefStorage {
         return n.int64Value
     }
 
-    public func set(_ value: PrefValue?, _ namespace: String, _ key: String) {
+    @discardableResult
+    public func set(_ value: PrefValue?, _ namespace: String, _ key: String) -> Bool {
+        guard !Self.refuses(namespace, key) else { return false }
         let name = Self.storedKey(namespace, key)
         switch value {
         case nil: defaults.removeObject(forKey: name)
@@ -285,15 +304,17 @@ public final class UserDefaultsPrefStorage: PrefStorage {
         case let .float(v)?: defaults.set(NSNumber(value: v), forKey: name)
         case let .stringSet(v)?: defaults.set(v.sorted(), forKey: name)
         }
+        return true
     }
 
     public func keys(in namespace: String) -> [String] {
         let all = defaults.dictionaryRepresentation().keys
         if namespace == Self.appNamespace {
-            return all.filter { PrefsRegistry.rule(namespace, $0) != nil }.sorted()
+            return all.filter { PrefsRegistry.rule(namespace, $0) != nil && !Self.refuses(namespace, $0) }.sorted()
         }
         let head = namespace + "."
-        return all.filter { $0.hasPrefix(head) && $0.count > head.count }.map { String($0.dropFirst(head.count)) }.sorted()
+        return all.filter { $0.hasPrefix(head) && $0.count > head.count }.map { String($0.dropFirst(head.count)) }
+            .filter { !Self.refuses(namespace, $0) }.sorted()
     }
 }
 
@@ -307,12 +328,14 @@ public final class Prefs {
     public static func standard() -> Prefs { Prefs(UserDefaultsPrefStorage(.standard)) }
 
     /// The stored value, or nil when there is none (or it is stored as another type).
+    /// A secret entry (an owner key) always reads nil: it lives in the Keychain, not here.
     public func stored<V>(_ pref: Pref<V>) -> V? {
-        storage.value(pref.rule.namespace, pref.name, as: V.prefType).flatMap(V.init(prefValue:))
+        guard !pref.rule.secret else { return nil }
+        return storage.value(pref.rule.namespace, pref.name, as: V.prefType).flatMap(V.init(prefValue:))
     }
 
     /// The stored value, else Android's default (nil only for a key Android reads absence from).
-    public func get<V>(_ pref: Pref<V>) -> V? { stored(pref) ?? pref.defaultValue }
+    public func get<V>(_ pref: Pref<V>) -> V? { pref.rule.secret ? nil : stored(pref) ?? pref.defaultValue }
 
     /// The stored value when it is one Android allows, else Android's default: as Android's settings rows read a
     /// choice (MoreScreen.segmentedField), so an unknown value shows the default.
@@ -321,26 +344,36 @@ public final class Prefs {
         return pref.defaultValue
     }
 
-    /// Stores the value, or removes the key for nil.
-    public func set<V>(_ pref: Pref<V>, _ value: V?) {
-        storage.set(value?.prefValue, pref.rule.namespace, pref.name)
+    /// Stores the value, or removes the key for nil. False, with nothing written, for a secret entry (an owner key).
+    @discardableResult
+    public func set<V>(_ pref: Pref<V>, _ value: V?) -> Bool {
+        guard !pref.rule.secret else { return false }
+        return storage.set(value?.prefValue, pref.rule.namespace, pref.name)
     }
 
-    public func remove<V>(_ pref: Pref<V>) { set(pref, nil) }
+    @discardableResult
+    public func remove<V>(_ pref: Pref<V>) -> Bool { set(pref, nil) }
 
     /// Any stored key as its registered type (a backup's view), or nil for an unregistered or absent key.
     public func raw(_ namespace: String, _ key: String) -> PrefValue? {
-        guard let rule = PrefsRegistry.rule(namespace, key) else { return nil }
+        guard let rule = PrefsRegistry.rule(namespace, key), !rule.secret else { return nil }
         return storage.value(namespace, key, as: rule.type)
     }
 
     /// Stores a value under any registered key whose type it has (a restore's write). False when the key isn't
-    /// registered or the type differs, as BackupRegistry.validateTypes refuses it.
+    /// registered or the type differs, as BackupRegistry.validateTypes refuses it, and for a secret entry (an owner key:
+    /// a restore puts those in SavedScooter and the Keychain, never here).
     @discardableResult
     public func setRaw(_ value: PrefValue?, _ namespace: String, _ key: String) -> Bool {
-        guard let rule = PrefsRegistry.rule(namespace, key) else { return false }
+        guard let rule = PrefsRegistry.rule(namespace, key), !rule.secret else { return false }
         if let value, value.type != rule.type { return false }
-        storage.set(value, namespace, key)
-        return true
+        return storage.set(value, namespace, key)
+    }
+
+    /// Stores many values at once (a restore's batch), each as setRaw does. Returns the "namespace/key" of every entry
+    /// refused (unregistered, wrong type, or secret); the others are written.
+    @discardableResult
+    public func setAll(_ values: [(namespace: String, key: String, value: PrefValue?)]) -> [String] {
+        values.compactMap { setRaw($0.value, $0.namespace, $0.key) ? nil : $0.namespace + "/" + $0.key }
     }
 }
