@@ -257,6 +257,11 @@ final class AppModel: ObservableObject {
     static let autoConnectDefault = ConnectionSettings.autoConnectDefault
     /// Android's background_connection (the row after it): stay connected out of sight. Off by default.
     static let backgroundConnectionKey = ConnectionSettings.backgroundConnectionKey
+    #if DEBUG
+    /// Launched for the DEBUG hardware sweep: opening the app never connects by itself, so the sweep's own pick is the
+    /// only connection.
+    var sweepHoldsConnection = HardwareSweep.Options.parse(ProcessInfo.processInfo.arguments) != nil
+    #endif
 
     /// The scooter Home shows: the one last selected (added or connected), else the first saved; nil with none saved.
     var activeScooter: SavedScooter? {
@@ -305,6 +310,15 @@ final class AppModel: ObservableObject {
                     phoneSaving: false)      // phoneSaving(): a phone ride being saved
     }
 
+    /// The Background connection as the policy sees it. DEBUG: a hardware sweep's connection is kept out of sight too,
+    /// so locking the phone never cuts a sweep between a change and its restore.
+    private var policyBackgroundConnection: Bool {
+        #if DEBUG
+        if sweepHoldsConnection { return true }
+        #endif
+        return backgroundConnection
+    }
+
     /// Tests: stands in for the reasons above.
     var workReasonsSource: (() -> WorkReasons)?
 
@@ -313,7 +327,7 @@ final class AppModel: ObservableObject {
     /// (BleController.suspend); coming back cancels that and connects with auto_connect on (applyWorkPolicy(true)).
     func appVisible(_ visible: Bool) {
         let shown = backgroundStop.setVisible(visible, nowMs: policyClock.nowMs, reasons: workReasons,
-                                              backgroundConnection: backgroundConnection)
+                                              backgroundConnection: policyBackgroundConnection)
         switch shown {
         case .returned:
             cancelBackgroundStop()
@@ -327,7 +341,7 @@ final class AppModel: ObservableObject {
 
     /// Android's applyWorkPolicy(false) after a reason or the setting changed.
     func applyWorkPolicy() {
-        switch backgroundStop.reconsider(nowMs: policyClock.nowMs, reasons: workReasons, backgroundConnection: backgroundConnection) {
+        switch backgroundStop.reconsider(nowMs: policyClock.nowMs, reasons: workReasons, backgroundConnection: policyBackgroundConnection) {
         case .keep: cancelBackgroundStop()
         case .stop: pauseInBackground()
         case .wait, .none: break
@@ -359,7 +373,7 @@ final class AppModel: ObservableObject {
     /// Android's backgroundStop.run. `force`: iOS's background time ran out first.
     private func runBackgroundStop(force: Bool) {
         let now = force ? max(policyClock.nowMs, backgroundStop.deadlineMs) : policyClock.nowMs
-        switch backgroundStop.due(nowMs: now, reasons: workReasons, backgroundConnection: backgroundConnection,
+        switch backgroundStop.due(nowMs: now, reasons: workReasons, backgroundConnection: policyBackgroundConnection,
                                   simulating: connection?.isSimulated == true) {
         case .keep, .none: cancelBackgroundStop()
         case .wait(let ms):
@@ -414,6 +428,10 @@ final class AppModel: ObservableObject {
     /// connection is already under way.
     @discardableResult
     func autoConnectOnOpen() -> ConnectLast? {
+        #if DEBUG
+        // The DEBUG hardware sweep chooses and opens the one connection itself (HardwareSweepScreen).
+        if sweepHoldsConnection { return nil }
+        #endif
         guard autoConnect else { return nil }
         if let connection, !AppModel.disconnected(connection.phase) { return nil }
         return connectLast()
