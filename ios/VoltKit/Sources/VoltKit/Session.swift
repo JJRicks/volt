@@ -35,7 +35,7 @@ public enum SessionFailure: Equatable, Sendable {
     case unsupportedFirmware
     case writeFailed
     case writeTimedOut
-    /// Nothing heard from the scooter for Session.silenceLimitMs.
+    /// Nothing heard from the scooter, or no status read answered, for Session.silenceLimitMs.
     case signalLost
     case linkLost
 }
@@ -77,7 +77,8 @@ public final class Session {
     public static let reauthDelayMs: Int64 = 150
     public static let writeGapMs: Int64 = 80
     public static let writeTimeoutMs: Int64 = 3500
-    public static let silenceLimitMs: Int64 = 10_000
+    /// StatusCadence.SILENCE_FAST_MS: the in-sight limit for the last frame and for the last status read.
+    public static let silenceLimitMs: Int64 = 12_000
 
     public weak var delegate: SessionDelegate?
     public let telemetry = Telemetry()
@@ -85,7 +86,8 @@ public final class Session {
     /// The scooter's serial, once read after the owner check.
     public private(set) var serial: String?
     public private(set) var identity: DeviceIdentity
-    /// How the owner check went: "aes", "xor", "challenge_free" (CompatibilityReport.authVariant's words), "" before.
+    /// How the owner check went: "aes", "aes_extended", "xor", "challenge_free" (CompatibilityReport.authVariant's
+    /// words), "" before.
     public private(set) var ownerCheckVariant = ""
 
     private let owner: OwnerIdentity
@@ -104,6 +106,8 @@ public final class Session {
     private var statusSeen = false
     private var pendingSerial: Frame?, pendingStatus: Frame?
     private var lastFrameMs: Int64 = 0, lastPollMs: Int64 = 0, lastBatteryMs: Int64 = -1
+    /// When the last status read (BleController.statusRead) arrived; 0 before the first.
+    private var lastStatusMs: Int64 = 0
     private var pollToken = 0
 
     /// - Parameters:
@@ -182,7 +186,7 @@ public final class Session {
         if f.cmd == Opcode.auth {
             if f.error != 0 { fail(.ownerRejected(f.error)); return }
             if f.data.count > 1 {
-                ownerCheckVariant = f.data.count > 17 && f.data[1] == 0 ? "xor" : "aes"
+                ownerCheckVariant = Session.ownerCheckVariant(dataLength: f.data.count, methodByte: Int(f.data[1]))
                 do {
                     let reply = try OutboundFrame.challengeReply(to: f)
                     challengePending = true
@@ -233,6 +237,7 @@ public final class Session {
         }
         if statusRead(f) {
             statusSeen = true
+            lastStatusMs = scheduler.nowMs
             if state != .ready { pendingStatus = f }
         }
         if state != .ready {
@@ -242,6 +247,9 @@ public final class Session {
                 pendingSerial = nil
                 pendingStatus = nil
                 delegate?.sessionReadingsChanged(self)
+                // As BleController.remember() → refresh(true): other early replies were discarded, so ask again for
+                // the model-appropriate bundle now that this scooter is accepted.
+                for command in currentPolicy().afterAuth() { send(.read(command)) }
             }
             return
         }
@@ -255,6 +263,13 @@ public final class Session {
         // Never the PIN (0x7A) or PIN setting (0x63) replies; Telemetry keeps only reading opcodes anyway.
         if f.cmd == 0x7a || f.cmd == 0x63 { return }
         telemetry.accept(cmd: f.cmd, dataWithStatus: f.data, elapsedMs: scheduler.nowMs)
+    }
+
+    /// CompatibilityReport.authVariant: the owner check's form from its reply's data length and method byte.
+    public static func ownerCheckVariant(dataLength: Int, methodByte: Int) -> String {
+        if dataLength <= 1 { return "challenge_free" }
+        if dataLength > 17 { return methodByte == 0 ? "xor" : "aes_extended" }
+        return "aes"
     }
 
     /// BleController.statusRead: a successful 0x70 with a lock byte of 0 or 1, at least 14 bytes on a UT5 MAX.
@@ -288,7 +303,11 @@ public final class Session {
     private func pollTick() {
         guard authenticated, !state.isTerminal else { return }
         let now = scheduler.nowMs
-        if now - lastFrameMs > Session.silenceLimitMs { fail(.signalLost); return }
+        // As BleController.silentLink: no frame at all, or no status read, for the limit. Pushes alone don't keep a
+        // stale status looking live.
+        if now - lastFrameMs > Session.silenceLimitMs || (lastStatusMs > 0 && now - lastStatusMs > Session.silenceLimitMs) {
+            fail(.signalLost); return
+        }
         let policy = currentPolicy()
         policy.tick(nowMs: now)
         send(.read(.vehicle))
