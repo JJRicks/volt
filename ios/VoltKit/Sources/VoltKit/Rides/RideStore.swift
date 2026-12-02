@@ -1,6 +1,6 @@
 // The summary maths of RideStore.java: a ride's journal rows replayed into its figures (distance, time, averages,
-// energy drawn and returned, coverage, how it ended) and its points. The maths only: the journal file, its CSV, the
-// caches (RideSummaryStore) and the exports stay to be ported with storage. RideRow mirrors the journal's events, with a
+// energy drawn and returned, coverage, how it ended) and its points. The journal file and its CSV are RideJournal and
+// RideLibrary; the caches (RideSummaryStore) and the exports aren't ported. RideRow mirrors the journal's events, with a
 // committed BEGIN/SENSOR/COMMIT frame as one `sample` row.
 
 public enum RideStore {
@@ -207,7 +207,9 @@ public enum RideStore {
         /// gap row's `switchedOff`.
         public func markGapSwitchedOff() { if gapOpen { openGapSwitchedOff = true } }
         func breakAnchor() { previousPower = nil; previousSpeed = nil }
-        func recover() { recovered = true; gaps += 1; breakAnchor(); gapBegins() }
+        /// A recovery or a new gap is never the switch-off verdict's own drop: it clears that mark (#690 review r2), and a
+        /// switch-off gap sets it again right after (markGapSwitchedOff).
+        func recover() { recovered = true; gaps += 1; breakAnchor(); openGapSwitchedOff = false; gapBegins() }
         @discardableResult func advance(_ wall: Int64, _ mono: Int64) -> Int64 {
             var dt = mono >= lastMono ? mono - lastMono : 0
             if mono < lastMono { clockDiscontinuities += 1; gaps += 1; breakAnchor(); gapBegins() }
@@ -215,7 +217,7 @@ public enum RideStore {
             if mono < lastMono && wall > lastWall { dt = wall - lastWall }
             elapsed += dt; lastWall = wall; lastMono = mono; return dt
         }
-        func gap(_ wall: Int64, _ mono: Int64) { advance(wall, mono); gaps += 1; breakAnchor(); gapBegins() }
+        func gap(_ wall: Int64, _ mono: Int64) { advance(wall, mono); gaps += 1; breakAnchor(); openGapSwitchedOff = false; gapBegins() }
         func heartbeat(_ wall: Int64, _ mono: Int64) { advance(wall, mono); breakAnchor() }
         func stop(_ wall: Int64, _ mono: Int64) { advance(wall, mono); stopped = true; breakAnchor() }
 
