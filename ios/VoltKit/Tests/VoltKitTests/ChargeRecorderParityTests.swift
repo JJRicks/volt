@@ -256,6 +256,10 @@ final class ChargeRecorderParityTests: XCTestCase {
                                           budgetBytes: P.int64(library["budget"]))
             func listing() -> String { ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).sorted().joined(separator: " ") }
             XCTAssertEqual(listing(), library["afterOpen"] as? String, "\(name): after open")
+            for file in library["files"] as! [[String: Any]] {
+                let saved = dir.appendingPathComponent((file["name"] as! String).replacingOccurrences(of: ".active", with: ".csv"))
+                if FileManager.default.fileExists(atPath: saved.path) { ChargeLibrary.setModified(saved, P.int64(file["modified"])) }
+            }
             if library["maintain"] as! Bool {
                 XCTAssertEqual(try store.maintain(), (library["removed"] as! NSNumber).intValue, "\(name): removed")
                 XCTAssertEqual(listing(), library["afterMaintain"] as? String, "\(name): after maintain")

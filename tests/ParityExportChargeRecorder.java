@@ -465,6 +465,11 @@ final class ParityExportChargeRecorder {
         make.setAccessible(true);
         ChargeSessionStore store=make.newInstance(dir,ChargeAutoRecordPolicy.RULES,max,budget);
         out.key("afterOpen").str(listing(dir)).key("expect").str("ok");
+        // Recovery renames (and appends to) journals now: give every file its listed time back, so the order is the cases'.
+        for(String[] file:files){
+            File saved=new File(dir,file[0].replace(".active",".csv"));
+            if(saved.exists())saved.setLastModified(Long.parseLong(file[2]));
+        }
         if(maintain){
             out.key("removed").num(store.maintain()).key("afterMaintain").str(listing(dir));
             out.key("facts").open('[');
