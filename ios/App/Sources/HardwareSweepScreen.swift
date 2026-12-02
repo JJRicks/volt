@@ -10,23 +10,17 @@
 // It connects to the saved scooter the normal way (AppModel.connect: the same matcher, the same Keychain key), waits
 // until the session is ready, runs, and writes Documents/hardware-sweep-<UTC time>.json and .txt (no owner key, no
 // hardware address, only the serial's last 4 characters). The tool's own words are English only: a developer tool,
-// never shown to riders. In a Release build the hook below returns the view unchanged and nothing else here exists.
+// never shown to riders. None of it, nor its call site, is in a Release build.
 
+#if DEBUG
 import SwiftUI
 import VoltKit
 
 extension View {
-    /// The one call site (VoltApp): a no-op unless a DEBUG build was launched with -VoltHardwareSweep.
-    func hardwareSweepHook(_ model: AppModel) -> some View {
-        #if DEBUG
-        modifier(HardwareSweepHook(model: model))
-        #else
-        self
-        #endif
-    }
+    /// The one call site (VoltApp, itself inside #if DEBUG): does nothing unless launched with -VoltHardwareSweep.
+    func hardwareSweepHook(_ model: AppModel) -> some View { modifier(HardwareSweepHook(model: model)) }
 }
 
-#if DEBUG
 private struct HardwareSweepHook: ViewModifier {
     let model: AppModel
     private let options = HardwareSweep.Options.parse(ProcessInfo.processInfo.arguments)

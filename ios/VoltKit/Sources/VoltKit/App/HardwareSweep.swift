@@ -15,9 +15,14 @@ import Foundation
 
 public enum HardwareSweep {
     /// The controls the sweep may write, and why each is safe to flip and restore on a parked scooter. All are ordinary
-    /// (not Experimental, not sensitive) toggles or choices that Android's parked hardware sweep changed, read back and
-    /// restored on the owner's UT5 MAX (VERIFICATION.txt, 1.13.0, 1.13.1 and 2.0.5 sweeps). A control is written only
-    /// when the resolver also offers it for this model now.
+    /// (not Experimental, not sensitive) toggles or choices, and every one is named in VERIFICATION.txt lines 2008-2021
+    /// (1.13.0, November 9, 2026): Android's run-hardware-sweep.py --parked, step "settings", on the owner's UT5 MAX,
+    /// parked: "23 settings were each changed, read back and confirmed restored to their original value: cruise
+    /// control, energy recovery, headlight, auto sensor, traction control, turn sound, display units, range algorithm,
+    /// ..., hill start assist, parking assist, hill descent control, and the line light and star light with each one's
+    /// pattern, color and boost color" (lines 2012-2017). The same 23-control settings step passed again on that scooter
+    /// at lines 1688-1697 (1.13.1, November 13) and 629-643 (2.0.5, November 24). A control is written only when the
+    /// resolver also offers it for this model now.
     public static let include: [(key: String, why: String)] = [
         ("cruise_control", "Ride aid only while riding; parked it does nothing. Gated on a parked motion report."),
         ("energy_recovery", "Regen strength while braking; parked it does nothing. Never raises speed. Neighbour level only."),
