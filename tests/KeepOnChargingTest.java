@@ -36,13 +36,15 @@ public final class KeepOnChargingTest {
         int connection = 1;
         Boolean charging = true, locked = true;
         Integer value = 1;
+        /** Charging reads off at the target (KeepOnCharging.finished): set with charging false. */
+        boolean finished;
         Rig() { this(new NoteStore()); }
         Rig(NoteStore store) { this.store = store; policy = new KeepOnCharging(store); }
         KeepOnCharging.Step step(long after) {
             mono += after; wall += after;
             KeepOnCharging.Facts f = new KeepOnCharging.Facts();
             f.profile = profile; f.connected = connected; f.connection = connection; f.enabled = enabled; f.confirmed = confirmed;
-            f.writable = writable; f.charging = charging; f.locked = locked; f.value = value;
+            f.writable = writable; f.charging = charging; f.locked = locked; f.value = value; f.finished = finished;
             return policy.step(f, mono, wall);
         }
         /** A step that must write nothing. */
@@ -59,7 +61,14 @@ public final class KeepOnChargingTest {
             check(policy.raised(true) == KeepOnCharging.Event.RAISED, "A confirmed raise is logged");
             value = KeepOnCharging.RAISED;
         }
-        /** Charging reads off long enough to end the charge: the step that answers. */
+        /** The charge completes: the first not-charging reading at the target answers at once. */
+        KeepOnCharging.Step finish() {
+            charging = false; finished = true;
+            return step(SEC);
+        }
+        /** The service's sleep check now, on this connection. */
+        boolean holds() { return policy.holdsSleep(profile, connection, mono); }
+        /** Charging reads off below the target long enough to end the charge: the step that answers. */
         KeepOnCharging.Step unplug() {
             charging = false;
             quiet(SEC, "The first off reading doesn't end the charge");
@@ -67,11 +76,22 @@ public final class KeepOnChargingTest {
             return step(2 * SEC);
         }
         KeepOnCharging.Note note() { return policy.note(profile); }
+        void resume() { charging = true; finished = false; }
     }
 
     public static void main(String[] args) throws Exception {
         happyPath();
         completeCharge();
+        chargerPauses();
+        endThenResume();
+        finishedRule();
+        finishedRiderValue();
+        sleepHold();
+        finishedWhileAway();
+        offRunSurvivesRestart();
+        riderChangeUnplugged();
+        stopDeferral();
+        cutWrites();
         linkLostThenUnplugged();
         linkLostRiderChangedInNavee();
         riderChangesInVolt();
@@ -107,15 +127,283 @@ public final class KeepOnChargingTest {
         for (int i = 0; i < 3; i++) r.quiet(MIN, "Nothing after the restore");
     }
 
-    /** A complete charge, still plugged in: the scooter reads not charging at the top, and the restore follows. */
+    /** A complete charge, still plugged in: the scooter reads not charging at the top, and the restore follows at once. */
     private static void completeCharge() {
         Rig r = new Rig();
         r.value = 2;
         r.raise();
-        KeepOnCharging.Step s = r.unplug();
-        check(s.action == KeepOnCharging.Action.RESTORE && s.target == 2, "A complete charge restores the rider's 12 h");
+        KeepOnCharging.Step s = r.finish();
+        check(s.action == KeepOnCharging.Action.RESTORE && s.target == 2, "A complete charge restores the rider's 12 h on its first reading");
         r.policy.restored(true, r.connection, r.mono, r.wall);
         check(r.note() == null, "And forgets");
+        // Below the target the same reading waits: a stop there may be a pause.
+        Rig below = new Rig();
+        below.raise();
+        below.charging = false;
+        below.quiet(SEC, "Off below the target: not yet");
+        below.finished = true;
+        check(below.step(SEC).action == KeepOnCharging.Action.RESTORE, "Reaching the target while off ends it at once");
+    }
+
+    /** (a) A charger pause shorter than the wait keeps the charge: no write, still raised, the line still shows. */
+    private static void chargerPauses() {
+        Rig r = new Rig();
+        r.raise();
+        for (long pause : new long[] {60 * SEC, 2 * MIN + 59 * SEC}) {
+            r.charging = false;
+            r.quiet(SEC, "The pause's first off reading");
+            r.quiet(pause, "Paused at 50% for " + pause / SEC + " s: nothing written");
+            check(r.note().phase == KeepOnCharging.Phase.RAISED && Integer.valueOf(1).equals(r.policy.riderValue(A)), "Still raised, the line still shows");
+            check(!r.holds(), "No sleep hold for the wait below the target");
+            r.resume();
+            r.quiet(SEC, "Charging again: nothing");
+            check(r.note().phase == KeepOnCharging.Phase.RAISED && r.note().off == 0, "Still raised, the off run forgotten");
+        }
+        // A gap in the readings neither ends it nor starts the wait over.
+        r.charging = false;
+        r.quiet(SEC, "Off");
+        r.charging = null;
+        r.quiet(2 * MIN, "No fresh reading: nothing");
+        r.charging = false;
+        r.quiet(MIN - SEC, "Off again, 2 min 59 s since the run began: nothing");
+        check(r.step(SEC).action == KeepOnCharging.Action.RESTORE, "3 min since the off run began, the gap included: restored");
+    }
+
+    /** (b) Off for 3 min at 50%: restored; a resume within 10 min is the same charge: done, no second raise. */
+    private static void endThenResume() {
+        Rig r = new Rig();
+        r.raise();
+        r.charging = false;
+        r.quiet(SEC, "Off");
+        r.quiet(KeepOnCharging.END_MS - 1, "Just under 3 min: nothing");
+        KeepOnCharging.Step s = r.step(1);
+        check(s.action == KeepOnCharging.Action.RESTORE && s.target == 1, "Off for 3 min below the target: restored");
+        check(r.policy.restored(true, r.connection, r.mono, r.wall) == KeepOnCharging.Event.RESTORED && r.note() == null, "Confirmed");
+        r.value = 1;
+        r.quiet(5 * MIN, "Unplugged a while");
+        r.resume();
+        r.quiet(SEC, "Plugged in again within 10 min: the same charge, no raise");
+        check(r.note() != null && r.note().phase == KeepOnCharging.Phase.DONE, "Done for the rest of it");
+        for (int i = 0; i < 30; i++) r.quiet(MIN, "However long it now runs: no second raise");
+    }
+
+    /** (c) The target: the limit less one point, 99% without one; only on a fresh level with charging off. */
+    private static void finishedRule() {
+        check(KeepOnCharging.finished(false, 79, 80), "79% with an 80% limit: complete");
+        check(KeepOnCharging.finished(false, 80, 80), "80% with an 80% limit: complete");
+        check(!KeepOnCharging.finished(false, 78, 80), "78% with an 80% limit: not yet");
+        check(KeepOnCharging.finished(false, 99, null) && KeepOnCharging.finished(false, 100, null), "99% or 100% without a limit: complete");
+        check(!KeepOnCharging.finished(false, 98, null), "98% without a limit: not yet");
+        check(KeepOnCharging.finished(false, 99, 100), "A 100% limit is no limit: 99%");
+        check(!KeepOnCharging.finished(true, 100, null) && !KeepOnCharging.finished(null, 100, null), "Still charging, or unknown: never complete");
+        check(!KeepOnCharging.finished(false, null, 80), "Level unknown: not complete (the 3 min wait applies)");
+        for (Integer limit : new Integer[] {80, null}) {
+            Rig r = new Rig();
+            r.raise();
+            r.charging = false; r.finished = KeepOnCharging.finished(false, limit == null ? 99 : 79, limit);
+            KeepOnCharging.Step s = r.step(SEC);
+            check(s.action == KeepOnCharging.Action.RESTORE && s.target == 1, "Off at the target (" + limit + "): restored on the first such reading");
+        }
+    }
+
+    /** (d) Complete, but the scooter reads another value than 24 h: the rider's, left alone. */
+    private static void finishedRiderValue() {
+        Rig r = new Rig();
+        r.raise();
+        r.value = 2;
+        KeepOnCharging.Step s = r.finish();
+        check(s.action == KeepOnCharging.Action.NONE && s.event == KeepOnCharging.Event.KEPT_RIDER, "Another value at the end: kept, logged: " + s.event);
+        check(r.note() == null && !r.holds(), "Nothing pending, nothing holds sleep");
+    }
+
+    /** (e) The service's sleep waits for a restore due or in flight after a complete charge: 30 s at most. */
+    private static void sleepHold() {
+        Rig r = new Rig();
+        check(!r.holds(), "No note: no hold");
+        r.raise();
+        check(!r.holds(), "Charging: no hold");
+        check(r.finish().action == KeepOnCharging.Action.RESTORE, "Restore sent");
+        check(r.holds(), "In flight: held");
+        r.policy.restored(true, r.connection, r.mono, r.wall);
+        check(!r.holds(), "Confirmed: no hold");
+
+        Rig failed = new Rig();
+        failed.raise();
+        failed.finish();
+        failed.policy.restored(false, failed.connection, failed.mono, failed.wall);
+        check(!failed.holds(), "Failed (next connection retries): no hold");
+
+        Rig due = new Rig();
+        due.raise();
+        due.writable = false;
+        due.finish();
+        check(due.holds(), "Due, not writable yet: held");
+        due.quiet(29 * SEC, "Waits");
+        check(due.holds(), "29 s after the end: still held");
+        due.mono += SEC;
+        check(!due.holds(), "30 s after the end: no hold");
+        Rig unknown = new Rig();
+        unknown.raise();
+        unknown.value = null;
+        check(unknown.finish().action == KeepOnCharging.Action.NONE && unknown.holds(), "Value not read yet: due, held");
+        unknown.value = KeepOnCharging.RAISED;
+        check(unknown.step(SEC).action == KeepOnCharging.Action.RESTORE && unknown.holds(), "Then sent, held while in flight");
+        unknown.policy.dropped();
+        check(unknown.holds(), "Dropped without an outcome: still due, held within the 30 s");
+
+        Rig away = new Rig();
+        away.raise();
+        away.policy.forget(A);
+        away.charging = false; away.finished = true;
+        away.step(SEC);
+        check(!away.holds(), "Forgotten: no note, no hold");
+    }
+
+    /** (f) The charge completes while the link is down: the next connection restores at once, as before. */
+    private static void finishedWhileAway() {
+        Rig r = new Rig();
+        r.raise();
+        r.connected = false; r.charging = null; r.value = null;
+        r.quiet(40 * MIN, "Link down");
+        r.connected = true; r.connection = 2; r.value = KeepOnCharging.RAISED;
+        KeepOnCharging.Step s = r.finish();
+        check(s.action == KeepOnCharging.Action.RESTORE && s.target == 1, "At the next connection, complete: restored at once");
+        check(r.holds(), "Held while that restore is in flight");
+        r.policy.restored(true, r.connection, r.mono, r.wall);
+        check(r.note() == null, "Forgotten");
+    }
+
+    /** The off run's start is in the note: a restart doesn't start the 3 min wait over. */
+    private static void offRunSurvivesRestart() {
+        Rig r = new Rig();
+        r.raise();
+        r.charging = false;
+        r.quiet(SEC, "Off");
+        r.quiet(2 * MIN, "Off for 2 min");
+        check(r.note().off > 0, "The note keeps when the off run began");
+        r.policy = new KeepOnCharging(r.store);
+        r.quiet(30 * SEC, "Restarted, 2 min 30 s off: nothing");
+        check(r.step(30 * SEC).action == KeepOnCharging.Action.RESTORE, "3 min since the off run began, across the restart: restored");
+    }
+
+    /**
+     * The service's own stops (a recording's or a hold's end, the background deadline) wait for a restore after a complete
+     * charge, as ScooterService.keepOnDefersStop asks; the rider's Disconnect, Bluetooth's permission and a backup don't.
+     */
+    private static void stopDeferral() {
+        // (a) A recording completing on the same reading as the complete charge: its stop waits for the restore.
+        Rig r = new Rig();
+        r.raise();
+        check(stops(r, true), "Charging, nothing due: a stop goes at once");
+        check(r.finish().action == KeepOnCharging.Action.RESTORE, "Complete: the restore goes out on that reading");
+        check(!stops(r, true), "The recording's stop on the same reading waits for it");
+        r.mono += 2 * SEC;
+        check(!stops(r, true), "Still in flight: still waiting");
+        check(r.policy.restored(true, r.connection, r.mono, r.wall) == KeepOnCharging.Event.RESTORED, "Confirmed");
+        check(stops(r, true), "Then the stop goes");
+        // Without a restore due the stop is at once, as before: below the target, a rider value, no note.
+        Rig below = new Rig();
+        below.raise();
+        below.charging = false;
+        below.quiet(SEC, "Off below the target");
+        check(stops(below, true), "Off below the target: no wait (an unplug restores at the next connection)");
+        Rig none = new Rig();
+        none.value = KeepOnCharging.RAISED;
+        none.finish();
+        check(stops(none, true), "Nothing raised: no wait");
+        // (b) The hold ends after SLEEP_HOLD_MS even if the restore never confirms.
+        Rig stuck = new Rig();
+        stuck.raise();
+        stuck.finish();
+        stuck.mono += KeepOnCharging.SLEEP_HOLD_MS - 1;
+        check(!stops(stuck, true), "Just under 30 s with the restore unanswered: still waiting");
+        stuck.mono += 1;
+        check(stops(stuck, true), "30 s after the charge completed: the stop goes, answered or not");
+        // (c) The rider's Disconnect during the hold closes the link first: the stop is at once.
+        Rig rider = new Rig();
+        rider.raise();
+        rider.finish();
+        rider.policy.dropped();
+        check(stops(rider, false), "Disconnect (link closed): at once");
+        check(KeepOnCharging.defersStop(true, true, true, false), "The hold with the link up defers");
+        check(!KeepOnCharging.defersStop(true, true, false, false), "Bluetooth's permission gone: at once");
+        check(!KeepOnCharging.defersStop(true, true, true, true), "A backup or restore: at once");
+        check(!KeepOnCharging.defersStop(false, true, true, false), "No hold: at once");
+    }
+
+    /** Whether a stop of Volt's own goes now (the service's rule), with the link up or closed. */
+    private static boolean stops(Rig r, boolean linkUp) {
+        return !KeepOnCharging.defersStop(r.holds(), linkUp, true, false);
+    }
+
+    /** A write cut by the link's close (Volt's own or a loss) is no try: nothing failed, nothing stuck. */
+    private static void cutWrites() {
+        // (d) A restore cut by the close: no failure; the next connection restores; real failures there still give up.
+        Rig r = new Rig();
+        r.raise();
+        check(r.finish().action == KeepOnCharging.Action.RESTORE, "Restore sent");
+        r.policy.dropped();
+        check(!r.policy.writing(), "Cut: nothing in flight");
+        check(r.policy.restored(false, r.connection, r.mono, r.wall) == KeepOnCharging.Event.NONE, "Its late completion changes nothing");
+        check(r.note() != null && r.note().phase == KeepOnCharging.Phase.RAISED && r.note().failures == 0, "Still pending, no failure counted");
+        r.connected = false;
+        r.quiet(MIN, "Link down");
+        r.connected = true; r.connection = 2;
+        check(r.step(SEC).action == KeepOnCharging.Action.RESTORE, "The next connection restores");
+        check(r.policy.restored(false, r.connection, r.mono, r.wall) == KeepOnCharging.Event.RESTORE_FAILED, "A real failure there counts");
+        r.connection = 3;
+        check(r.step(SEC).action == KeepOnCharging.Action.RESTORE, "Its one retry");
+        check(r.policy.restored(false, r.connection, r.mono, r.wall) == KeepOnCharging.Event.GAVE_UP && r.note() == null, "A second real failure gives up");
+        // (e) A raise cut by the close stays SENT: 24 h read later is RAISED, anything else is done.
+        for (int read : new int[] {KeepOnCharging.RAISED, 1}) {
+            Rig raise = new Rig();
+            check(raise.step(SEC).action == KeepOnCharging.Action.RAISE, "Raise sent");
+            raise.policy.dropped();
+            check(raise.policy.raised(false) == KeepOnCharging.Event.NONE, "Its late completion changes nothing");
+            check(raise.note().phase == KeepOnCharging.Phase.SENT && !raise.policy.writing(), "Cut raise: SENT, nothing in flight");
+            raise.connection = 2; raise.value = read;
+            raise.step(SEC);
+            check(raise.note().phase == (read == KeepOnCharging.RAISED ? KeepOnCharging.Phase.RAISED : KeepOnCharging.Phase.DONE),
+                    "Settled by the next read of " + read + ": " + raise.note().phase);
+        }
+        // (f) No stuck flight: a write whose outcome never came (its completion lost with the link) doesn't block the next
+        // connection, and isn't counted.
+        Rig lost = new Rig();
+        lost.raise();
+        check(lost.finish().action == KeepOnCharging.Action.RESTORE, "Restore sent");
+        check(lost.policy.writing(), "In flight");
+        lost.connected = false;
+        lost.quiet(MIN, "Link down, the completion never came");
+        lost.connected = true; lost.connection = 2;
+        check(lost.step(SEC).action == KeepOnCharging.Action.RESTORE, "The next connection's step writes");
+        check(lost.note().failures == 0, "The lost one counted no failure");
+        check(lost.policy.restored(true, lost.connection, lost.mono, lost.wall) == KeepOnCharging.Event.RESTORED, "Restored");
+        // A write on a live link the scooter didn't confirm is still a failed try, on its own connection.
+        Rig live = new Rig();
+        live.raise();
+        live.finish();
+        check(live.policy.restored(false, live.connection, live.mono, live.wall) == KeepOnCharging.Event.RESTORE_FAILED, "Unconfirmed on a live link: failed");
+        check(live.note().failures == 1 && !live.holds(), "Counted, and no hold for it");
+    }
+
+    /** F08: a lock duration change with no note while the scooter isn't charging leaves nothing behind. */
+    private static void riderChangeUnplugged() {
+        for (Boolean charging : new Boolean[] {false, null}) {
+            Rig r = new Rig();
+            r.charging = charging;
+            r.quiet(SEC, "Unplugged: nothing");
+            r.policy.riderChanged(A, charging, r.wall);
+            check(r.note() == null, "A change while not charging (" + charging + ") writes no note");
+            r.quiet(60 * MIN, "An hour later");
+            r.resume();
+            check(r.step(SEC).action == KeepOnCharging.Action.RAISE, "The next charge is raised as usual");
+        }
+        // With a note it settles as before, charging or not.
+        Rig pending = new Rig();
+        pending.raise();
+        pending.charging = false;
+        pending.policy.riderChanged(A, false, pending.wall);
+        check(pending.note() != null && pending.note().phase == KeepOnCharging.Phase.DONE && pending.policy.riderValue(A) == null, "A pending restore is forgotten");
     }
 
     /** The link drops mid-charge, the charger comes off meanwhile; at the next connection 24 h is still set: restored. */
@@ -150,7 +438,7 @@ public final class KeepOnChargingTest {
     private static void riderChangesInVolt() {
         Rig r = new Rig();
         r.raise();
-        r.policy.riderChanged(A, r.wall);
+        r.policy.riderChanged(A, r.charging, r.wall);
         r.value = 2;
         check(r.policy.riderValue(A) == null, "The card line goes");
         for (int i = 0; i < 4; i++) r.quiet(MIN, "No raise again for this charge");
@@ -160,13 +448,13 @@ public final class KeepOnChargingTest {
         // The rider picking 24 h itself (the value it already has) also wins: it stays 24 h after the charge.
         Rig same = new Rig();
         same.raise();
-        same.policy.riderChanged(A, same.wall);
+        same.policy.riderChanged(A, same.charging, same.wall);
         check(same.unplug().action == KeepOnCharging.Action.NONE, "The rider's own 24 h stays");
         // A change before any raise (the switch was off, then turned on): nothing is raised over it this charge.
         Rig before = new Rig();
         before.enabled = false;
         before.quiet(SEC, "Off: nothing");
-        before.policy.riderChanged(A, before.wall);
+        before.policy.riderChanged(A, before.charging, before.wall);
         before.enabled = true;
         before.quiet(SEC, "Turned on after the rider's own change this charge: nothing");
     }
@@ -342,8 +630,7 @@ public final class KeepOnChargingTest {
         s.policy.restored(false, s.connection, s.mono, s.wall);
         s.policy = new KeepOnCharging(s.store);
         s.connection = 2;
-        s.quiet(SEC, "After a restart the charge's end is seen again first");
-        check(s.step(KeepOnCharging.END_MS).action == KeepOnCharging.Action.RESTORE, "After a restart, retried");
+        check(s.step(SEC).action == KeepOnCharging.Action.RESTORE, "After a restart, the off run the note saw goes on: retried");
         check(s.policy.restored(true, s.connection, s.mono, s.wall) == KeepOnCharging.Event.RESTORED && s.note() == null, "Restored the second time");
         // A restore that can't be written now (the scooter moving off) waits for the moment it can.
         Rig moving = new Rig();
@@ -406,9 +693,12 @@ public final class KeepOnChargingTest {
         r.connected = true; r.connection = 2; r.policy = new KeepOnCharging(r.store);
         check(r.step(SEC).action == KeepOnCharging.Action.RAISE, "A done note from a charge long over doesn't block a new one");
 
-        KeepOnCharging.Note note = new KeepOnCharging.Note(KeepOnCharging.Phase.RAISED, 2, 3, 1234L, 1, 5678L);
+        KeepOnCharging.Note note = new KeepOnCharging.Note(KeepOnCharging.Phase.RAISED, 2, 3, 1234L, 1, 5678L, 9012L);
         KeepOnCharging.Note back = KeepOnCharging.Note.decode(note.encode());
-        check(back != null && back.phase == note.phase && back.rider == 2 && back.set == 3 && back.wall == 1234L && back.failures == 1 && back.seen == 5678L, "A note round-trips");
+        check(back != null && back.phase == note.phase && back.rider == 2 && back.set == 3 && back.wall == 1234L && back.failures == 1 && back.seen == 5678L
+                && back.off == 9012L, "A note round-trips");
+        KeepOnCharging.Note older = KeepOnCharging.Note.decode(new LinkedHashSet<>(Arrays.asList("phaseRAISED", "rider1", "set3", "wall1")));
+        check(older != null && older.off == 0 && older.seen == 1, "A note without the newer fields reads with none");
         check(KeepOnCharging.Note.decode(null) == null && KeepOnCharging.Note.decode(new LinkedHashSet<>()) == null, "No note");
         check(KeepOnCharging.Note.decode(new LinkedHashSet<>(Arrays.asList("phaseRAISED", "riderx", "set3", "wall1"))) == null, "Unreadable: no note");
         check(KeepOnCharging.Note.decode(new LinkedHashSet<>(Arrays.asList("phaseSIDEWAYS", "rider1", "set3", "wall1"))) == null, "Unknown phase: no note");

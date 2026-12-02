@@ -222,10 +222,10 @@
          puts the rider's own value back when the charge ends. -->
 
     <!-- Battery & charging, the charging card: the switch row's name. -->
-    <string name="charging_keep_on_row" volt:screen="Battery &amp; charging" volt:purpose="switch row name"
+    <string name="charging_keep_on_row" volt:screen="Battery &amp; charging page" volt:purpose="switch"
         volt:safety="lock,charge">Keep the scooter on while charging</string>
     <!-- The same row's one-line summary under its name. "Lock duration" is the scooter's setting of that name (Security). -->
-    <string name="charging_keep_on_row_detail" volt:screen="Battery &amp; charging" volt:purpose="row summary"
+    <string name="charging_keep_on_row_detail" volt:screen="Battery &amp; charging page" volt:purpose="row summary"
         volt:safety="lock,charge">Sets lock duration to 24 h while it charges locked, then puts yours back</string>
     <!-- Home's charging view: one quiet line while Volt has raised the lock duration for this charge. %1$s is the lock
          duration Volt set ("24 h"); %2$s is the rider's own, which Volt puts back when the charge ends ("6 h"). -->

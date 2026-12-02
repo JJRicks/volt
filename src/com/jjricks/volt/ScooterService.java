@@ -248,7 +248,9 @@ public final class ScooterService extends Service {
         odometerRecords = new OdometerCarry.Keeper(maintenanceStorage());
         profiles=new ScooterProfiles(this);ble=new BleController(this,profiles);ble.setListener(this::changed);
         // The rider's own lock duration change wins over keep-on (KeepOnCharging.riderChanged).
-        ble.onUserChange(key->{if(KeepOnCharging.FEATURE.equals(key)){String scope=keepOnScope();if(!scope.isEmpty())keepOn().riderChanged(scope,System.currentTimeMillis());}});
+        ble.onUserChange(key->{if(KeepOnCharging.FEATURE.equals(key)){String scope=keepOnScope();if(!scope.isEmpty())keepOn().riderChanged(scope,keepOnCharging(),System.currentTimeMillis());}});
+        // A keep-on write cut by the link's close (Volt's own or a loss) is not a failed try (KeepOnCharging.dropped).
+        ble.onKeepOnCut(()->keepOn().dropped());
         startEvidence();
         maintenanceNotices = new MaintenanceNotices(this, profiles);
         maintenance.listen(this::maintenanceChanged);
@@ -1612,6 +1614,36 @@ public final class ScooterService extends Service {
         Double state=ble==null?null:ble.liveNumber("charging_state");
         return state==null?null:state==1d?Boolean.TRUE:state==0d?Boolean.FALSE:null;
     }
+    /** The battery level from a fresh reading, or null (the charge end's level, as Live charging reads it). */
+    private Integer keepOnPercent(){
+        Double level=ble==null?null:ble.liveNumber("battery_percent");
+        return level==null||!Double.isFinite(level)||level<0||level>100?null:(int)Math.round(level);
+    }
+    /** The charge limit the charge stops at, from a fresh reading; null without a native one (as chargeLiveFacts). */
+    private Integer keepOnLimit(){
+        Double limit=ble==null?null:ble.liveNumber("charge_limit_percent");
+        if(limit==null||!Double.isFinite(limit)||limit<1||limit>100||ChargeAlertPolicy.offered(ble.descriptor()))return null;
+        return (int)Math.round(limit);
+    }
+    /**
+     * A stop Volt makes on its own waits for keep-on's restore after a complete charge (KeepOnCharging.defersStop): the
+     * background deadline moves a second at a time, so the link may still write, and backgroundStop tries again; at most
+     * KeepOnCharging.SLEEP_HOLD_MS after the charge completed. The rider's Disconnect (the link closes first), Bluetooth's
+     * permission gone and a backup or restore stop at once.
+     */
+    private boolean keepOnDefersStop(){
+        if(ble==null||!KeepOnCharging.defersStop(keepOnHoldsSleep(),ble.connected(),ble.permissions(),dataMaintenance||DataMaintenance.active()))return false;
+        backgroundDeadlineMs=SystemClock.elapsedRealtime()+1000;
+        ble.visibility(visible,isRecording()||isChargeRecording()||holding(),backgroundDeadlineMs);
+        handler.removeCallbacks(backgroundStop);handler.postDelayed(backgroundStop,1000);
+        return true;
+    }
+    /** After a complete charge, sleep waits for the connected scooter's restore (KeepOnCharging.holdsSleep). */
+    private boolean keepOnHoldsSleep(){
+        if(destroyed||settings==null||profiles==null||ble==null)return false;
+        String scope=keepOnScope();
+        return !scope.isEmpty()&&keepOn().holdsSleep(scope,ble.connectionGeneration(),SystemClock.elapsedRealtime());
+    }
     /** The lock duration from a fresh status, or null. */
     private Integer keepOnValue(){
         if(ble==null)return null;
@@ -1632,6 +1664,7 @@ public final class ScooterService extends Service {
                 f.confirmed=keepOnConfirmed();
                 f.writable=ble.pending()==null&&ble.decision(KeepOnCharging.FEATURE,KeepOnCharging.RAISED).available();
                 f.charging=keepOnCharging();f.locked=ble.locked();f.value=keepOnValue();
+                f.finished=KeepOnCharging.finished(f.charging,keepOnPercent(),keepOnLimit());
             }
             KeepOnCharging.Step step=keepOn().step(f,SystemClock.elapsedRealtime(),System.currentTimeMillis());
             keepOnLog(step.event);
@@ -2832,6 +2865,8 @@ public final class ScooterService extends Service {
         changed();
     }
     private void stopIdleWork(){
+        // Every stop Volt makes on its own goes through here, so keep-on's restore after a complete charge goes first.
+        if(keepOnDefersStop())return;
         workActive=false;cancelBackgroundDeadline();handler.removeCallbacks(tick);ble.watchBattery(0);ble.visibility(visible,isRecording()||isChargeRecording()||holding(),0);ble.suspend();
         if(wakeLock!=null&&wakeLock.isHeld()&&!isRecording()&&!isChargeRecording()&&!phoneSaving())wakeLock.release();
         notices.cancel(71);stopForeground(STOP_FOREGROUND_REMOVE);foregroundStarted=false;stopSelf();

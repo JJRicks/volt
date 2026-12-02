@@ -26,7 +26,7 @@ final class KeepOnLine extends TextView {
     KeepOnLine(Context context, Ui ui) {
         super(context);
         setTag(TAG);
-        setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13);
+        setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13 * ui.textScale);
         setTypeface(ui.medium());
         setTextColor(ui.muted);
         setGravity(Gravity.CENTER);
