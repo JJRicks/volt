@@ -1371,11 +1371,45 @@ public final class HubValidation extends ValidationInstrumentation {
                 backToSearch();
             }
         }
+        String grown = mapStorageInGrownDialog();
+        if (grown != null) problems.add(grown);
         checks.add("Search targets: " + checked + " results opened their page" + " (" + anchored + " with their row revealed inside the window, " + held
                 + " of them in the sheet that holds them), " + titles + " row titles found on the page their words open" + (notes.isEmpty() ? "" : "; notes: " + notes));
         try { readingKept(); }
         catch (RuntimeException failure) { problems.add("a reading result: " + failure.getMessage()); }
         require(problems.isEmpty(), problems.size() + " search results do not land on what they name:\n  " + String.join("\n  ", problems));
+    }
+
+    /**
+     * Map storage's result with an online map on (#672 review): Map settings then shows its Dark map row too, so the storage
+     * rows, last in the dialog's scroll, start below its fold, and the result must bring them wholly into view in the
+     * dialog it opens. The walk above runs with no online map, where they may fit anyway. Map on Home's last ride is the
+     * map turned on (no ride is saved, so nothing is fetched); its earlier value is put back. Null when it lands.
+     */
+    private String mapStorageInGrownDialog() throws Exception {
+        String anchor = "map_settings_storage", key = "just_back_basemap";
+        Object entry = null;
+        for (Object e : onMain(this::searchEntries)) if (anchor.equals(field(e, "anchor"))) entry = e;
+        if (entry == null) return "Map storage (" + anchor + ") is not a search entry";
+        Object prior = onMain(() -> settings().getAll().get(key));
+        try {
+            require(settings().edit().putBoolean(key, true).commit(), "Map on Home's last ride could not be turned on");
+            Object found = entry;
+            String name = onMain(() -> String.valueOf(field(found, "shown"))), page = (String) field(entry, "page");
+            String tag = "hub-search-setting-" + anchor;
+            if (!typeAndFind(name, tag)) return "Map storage with an online map on: typing \"" + name + "\" lists no result for it";
+            String problem = openResult(tag, page);
+            if (problem == null) {
+                String[] place = onMain(() -> placeOf(anchor));
+                problem = place[0] != null ? place[0] : !"sheet".equals(place[1]) ? "it did not open in the Map settings dialog (" + place[1] + ")" : null;
+            }
+            backToSearch();
+            return problem == null ? null : "Map storage with an online map on: " + problem;
+        } finally {
+            SharedPreferences.Editor restore = settings().edit();
+            if (prior instanceof Boolean) restore.putBoolean(key, (Boolean) prior); else restore.remove(key);
+            restore.commit();
+        }
     }
 
     /**
@@ -1532,6 +1566,9 @@ public final class HubValidation extends ValidationInstrumentation {
                 if (!(dialog instanceof android.app.Dialog) || !((android.app.Dialog) dialog).isShowing() || ((android.app.Dialog) dialog).getWindow() == null) continue;
                 View control = ((android.app.Dialog) dialog).getWindow().getDecorView().findViewWithTag(anchor);
                 if (control == null) continue;
+                // A row its sheet hides on purpose: Map settings' Dark map row while no online map is on, where the dialog
+                // alone opens (MoreScreen.openHeld). Counted as held, not as a row that should be in view.
+                if (control.getVisibility() == View.GONE) return new String[]{null, "sheet-hidden"};
                 Rect visible = new Rect();
                 if (!shown(control) || !control.getGlobalVisibleRect(visible) || visible.height() < control.getHeight())
                     return new String[]{"the sheet over the page holds " + anchor + " but it is not shown wholly (" + chain(control) + ")", "sheet"};

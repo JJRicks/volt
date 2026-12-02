@@ -1385,7 +1385,12 @@ public final class MoreScreen implements AppScreen {
             // online map is on; hidden, the dialog alone opens, where turning a map on brings the row.
             AlertDialog dialog = mapSettings();
             View control = dialog == null || dialog.getWindow() == null ? null : dialog.getWindow().getDecorView().findViewWithTag(id);
-            if (control != null) Motion.beforeNextDraw(control, () -> { if (!closed && control.isShown()) HubSearchScreen.flash(control, ui); }, null);
+            // Scrolled into view first: the storage rows sit last in the dialog's scroll, below the fold (#672 review).
+            if (control != null) Motion.beforeNextDraw(control, () -> {
+                if (closed || !control.isShown()) return;
+                control.requestRectangleOnScreen(new Rect(0, 0, control.getWidth(), control.getHeight()), true);
+                HubSearchScreen.flash(control, ui);
+            }, null);
             return true;
         }
         if (closed || updatesIndexRow == null || !heldByUpdates(id)) return false;
@@ -1431,7 +1436,10 @@ public final class MoreScreen implements AppScreen {
     }
     private AlertDialog mapSettings() {
         AlertDialog dialog = MapPreferences.show(host);
-        if (dialog != null) dialog.setOnDismissListener(d -> { if (!closed) refresh(); });
+        if (dialog == null) return null;
+        // Listed with this page's other dialogs: it closes with the page, and search's checks find the rows it holds.
+        dialogs.add(dialog);
+        dialog.setOnDismissListener(d -> { dialogs.remove(dialog); if (!closed) refresh(); });
         return dialog;
     }
     /** Android 16's per-app Live Updates setting; Volt's notification settings where that page is missing. */
