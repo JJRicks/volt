@@ -141,6 +141,9 @@ final class ReleaseNotes {
         return text.substring(0, cut).trim() + "…";
     }
 
+    /** Whether clip cuts these notes at max: they run past it, so the dialog says only the first ones show. */
+    static boolean clipped(String markdown, int max) { return normalize(markdown).trim().length() > max; }
+
     /** The notes' blocks, in order. Never throws for any text; null reads as no notes. */
     static List<Block> parse(String markdown) {
         Parser parser = new Parser(0);

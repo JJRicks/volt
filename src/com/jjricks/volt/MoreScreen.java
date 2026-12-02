@@ -1343,9 +1343,10 @@ public final class MoreScreen implements AppScreen {
     private View updatesIndexRow;
     /** Recording settings' Map settings row, or null on a page without it. */
     private View mapRow;
-    /** Whether a search anchor names a row of the Map settings dialog (its Dark map row, its Map on Home's last ride switch). */
+    /** Whether a search anchor names a row of the Map settings dialog (its Dark map row, its Map on Home's last ride switch, its Map storage rows). */
     private static boolean heldByMap(String id) {
-        return HubSearchTables.SETTING_MAP_STYLE.equals(id) || HubSearchTables.SETTING_JUST_BACK_MAP.equals(id);
+        return HubSearchTables.SETTING_MAP_STYLE.equals(id) || HubSearchTables.SETTING_JUST_BACK_MAP.equals(id)
+                || HubSearchTables.SETTING_MAP_STORAGE.equals(id);
     }
     /** Whether a search anchor names a control the Updates sheet holds (its switch, its manual check). */
     private static boolean heldByUpdates(String id) {
@@ -1632,6 +1633,7 @@ public final class MoreScreen implements AppScreen {
         // Map settings' rows, named by the files that show them.
         if (HubSearchTables.SETTING_MAP_STYLE.equals(tag)) return MapStyleControls.name();
         if (HubSearchTables.SETTING_JUST_BACK_MAP.equals(tag)) return MapPreferences.justBackName();
+        if (HubSearchTables.SETTING_MAP_STORAGE.equals(tag)) return MapStorageControl.name();
         return null;
     }
     /** Keep screen awake's title, shown on its switch and named by search (searchRowTitles). */
@@ -2707,6 +2709,13 @@ public final class MoreScreen implements AppScreen {
                 if (!language.isEmpty()) { TextView english = ui.caption(language); english.setPadding(0, ui.dp(10), 0, 0); box.addView(english); }
                 LinearLayout.LayoutParams card = new LinearLayout.LayoutParams(-1, -2); card.topMargin = ui.dp(12); card.bottomMargin = ui.dp(4);
                 notes.setTag("update-notes"); box.addView(notes, card);
+                // Notes past UpdateCheck.MAX_NOTES end in "…": say plainly that only the first ones show.
+                if (r.cut) {
+                    TextView cut = ui.caption(T.moreUpdateNotesCut());
+                    cut.setPadding(0, ui.dp(6), 0, 0);
+                    cut.setTag(UpdateCheck.NOTES_CUT_TAG);
+                    box.addView(cut);
+                }
             }
         } else if (r != null && r.outcome == UpdateCheck.Outcome.CURRENT) {
             box = dialogBox(T.moreUpdateCurrent(), VersionName.dev(installed)

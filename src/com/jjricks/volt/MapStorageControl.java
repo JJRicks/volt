@@ -64,6 +64,9 @@ final class MapStorageControl extends LinearLayout {
         refresh();
     }
 
+    /** The rows' name for search (MoreScreen.searchTitle; HubSearchTables.SETTING_MAP_STORAGE): the limit's, as its selector shows it. */
+    static String name() { return T.mapsStorageLimit(); }
+
     /** A limit as the selector shows it: "100 MB", "250 MB", "1 GB". */
     static String limitLabel(int mb) {
         return mb >= 1000 ? T.fmtQuantity(Fmt.integer(mb / 1000), T.mapsUnitGigabyte()) : T.fmtQuantity(Fmt.integer(mb), T.ridesUnitMegabyte());
