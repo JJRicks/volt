@@ -63,7 +63,7 @@ NEGATION = {
             "nemoj", "nemojmo", "nemojte", "nemam", "nemaš", "nema", "nemamo", "nemate", "nemaju", "ni", "niti", "nikad",
             "nikada", "nikako", "nigdje", "nitko", "nikoga", "ništa", "ničega", "nikakav", "nikakva", "nikakvo", "nikakvi",
             "nikakve", "nikakvih", "nijedan", "nijedna", "nijedno", "bez"}, ("ne", "bez")),
-    "tr": ({"değil", "değilken", "değildir", "değildi", "değilse", "yok", "yoktur", "asla", "hiç", "hiçbir", "olmadan", "hayır"}, ()),
+    "tr": ({"değil", "değildir", "değildi", "değilse", "yok", "yoktur", "asla", "hiç", "hiçbir", "olmadan", "hayır"}, ()),
     "ru": ({"не", "нет", "никогда", "без", "ни", "ничего", "нельзя"}, ("не", "без")),
     "uk": ({"не", "ні", "немає", "ніколи", "без", "нічого", "неможна"}, ("не", "без")),
     "el": ({"δεν", "μη", "μην", "ποτέ", "χωρίς", "όχι", "κανένα", "κανένας", "κανέναν", "καμία", "καμιά"},
@@ -88,15 +88,13 @@ NEGATION_SUFFIXES = {
     "bn": ("য়নি", "েনি", "ইনি"),
     "tr": ("madı", "medi", "mamış", "memiş", "mıyor", "miyor", "muyor", "müyor", "maz", "mez",
            "madıysa", "mediyse", "mıyorsa", "miyorsa", "muyorsa", "müyorsa", "mazsa", "mezse",
-           "mazsınız", "mezsiniz", "mayacak", "meyecek", "mayın", "meyin", "mayan", "meyen",
-           "mıyorken", "miyorken", "muyorken", "müyorken"),  # while not ("şarj olmuyorken"), 2.0.7
+           "mazsınız", "mezsiniz", "mayacak", "meyecek", "mayın", "meyin", "mayan", "meyen"),
 }
 NEGATION_SUFFIXES = dict((k, _nfc(v)) for k, v in NEGATION_SUFFIXES.items())
 
 # Phrases that contain a negation word but negate nothing (Italian "non appena", as soon as). They
 # are removed before the negation words are counted.
-# fr "N·m" (newton-metre) reads as the elided "n'" once split into words (2.0.7, maintenance_spec_torque).
-NON_NEGATING_PHRASES = {"it": ("non appena",), "fr": ("non seulement", "n·m", "n⋅m")}
+NON_NEGATING_PHRASES = {"it": ("non appena",), "fr": ("non seulement",)}
 
 # Negating prefixes a language uses as its standard negation, with the ordinary words that start the
 # same way. A word with one of these prefixes is a negation, also in a safety key.
