@@ -26,7 +26,7 @@ struct VoltApp: App {
 
     /// The ten-second background stop's time: iOS suspends an app soon after it leaves the screen, so its timer runs
     /// inside a background task. The expiry handler (iOS ending that time early) ends the connection at once.
-    static func holdBackgroundTime(_ expired: @escaping () -> Void) -> () -> Void {
+    static func holdBackgroundTime(_ expired: @escaping () -> Void) -> (() -> Void)? {
         var task = UIBackgroundTaskIdentifier.invalid
         let end = {
             guard task != .invalid else { return }
@@ -37,7 +37,7 @@ struct VoltApp: App {
             expired()
             end()
         }
-        return end
+        return task == .invalid ? nil : end
     }
 
     var body: some Scene {

@@ -12,6 +12,10 @@ public struct LastKnownReadings: Codable, Equatable {
         public let value: String
         public let number: Double?
         public let sourceCmd: Int
+
+        public init(key: String, value: String, number: Double?, sourceCmd: Int) {
+            self.key = key; self.value = value; self.number = number; self.sourceCmd = sourceCmd
+        }
     }
 
     /// When they were captured (wall clock, ms): "last seen".
@@ -34,10 +38,35 @@ public struct LastKnownReadings: Codable, Equatable {
         }
     }
 
-    /// A Telemetry holding them as last known (never live).
+    /// Whether any reading carries a number (a snapshot taken before the first reports has none).
+    public var hasReadings: Bool { entries.contains { $0.number != nil } }
+
+    /// These readings over older ones, key by key, as TelemetryHistory's write merges the latest snapshot: a key this
+    /// session hasn't reported keeps its older value.
+    public func merged(over older: LastKnownReadings?) -> LastKnownReadings {
+        guard let older else { return self }
+        let mine = Set(entries.map(\.key))
+        return LastKnownReadings(capturedWallMs: max(capturedWallMs, older.capturedWallMs),
+                                 entries: entries + older.entries.filter { !mine.contains($0.key) })
+    }
+
+    /// The largest magnitude a kept number may have; a percentage must lie in 0...100. Anything else (a damaged
+    /// snapshot) is dropped on restore rather than shown, or converted with a trap.
+    public static let maxMagnitude = 1e9
+
+    static func valid(_ e: Entry) -> Bool {
+        guard let n = e.number else { return true }
+        guard n.isFinite, abs(n) <= maxMagnitude else { return false }
+        if e.key.hasSuffix("_percent") { return n >= 0 && n <= 100 }
+        return true
+    }
+
+    /// A Telemetry holding them as last known (never live). Out-of-range values are dropped (valid).
     public func telemetry() -> Telemetry {
         let t = Telemetry()
-        for e in entries { t.restoreLastKnown(e.key, value: e.value, numeric: e.number, sourceCmd: e.sourceCmd) }
+        for e in entries where LastKnownReadings.valid(e) {
+            t.restoreLastKnown(e.key, value: e.value, numeric: e.number, sourceCmd: e.sourceCmd)
+        }
         return t
     }
 
@@ -57,8 +86,10 @@ public struct LastKnownStore {
         return try? JSONDecoder().decode(LastKnownReadings.self, from: data)
     }
 
+    /// Merges over what's kept (merged(over:)); a snapshot with no readings never replaces a fuller one.
     public func save(_ readings: LastKnownReadings, for scooter: UUID) {
-        guard let data = try? JSONEncoder().encode(readings) else { return }
+        guard readings.hasReadings else { return }
+        guard let data = try? JSONEncoder().encode(readings.merged(over: load(scooter))) else { return }
         defaults.set(data, forKey: LastKnownStore.key(scooter))
     }
 

@@ -106,8 +106,8 @@ and refuses every such frame.
   reasons runs on the iPhone yet (`AppModel.workReasons`, one line each). The simulation is never paused, as
   Android's suspend leaves it.
 - **Last-known readings are kept in the app's settings** (one entry per saved scooter), not a Stats history database;
-  the iPhone has no Stats history yet. They're replaced as a whole when a new session opens, where Android merges a
-  new session's readings key by key into the old ones.
+  the iPhone has no Stats history yet. Each save merges key by key over the kept ones, as Android's does; a damaged
+  value (not finite, beyond 1e9, a percentage outside 0...100) is dropped on restore.
 - **The advertised model ID comes from the manufacturer data**, which iOS hands over already parsed. Android's fallback
   to raw scan-record bytes has no counterpart.
 

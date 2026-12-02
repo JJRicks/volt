@@ -19,6 +19,9 @@ private final class SimScooterTransport: ConnectionTransport {
     var candidate: ScooterCandidate?
     var advertisedPid: String? = "25382"
     var bluetoothOff = false
+    var serial = "N2538000US0000001"
+    /// Adjusts each new scooter's replies.
+    var configure: ((SimulatedScooter) -> Void)?
     private(set) var scooter: SimulatedScooter?
     private(set) var opens = 0
     private(set) var shutdowns = 0
@@ -34,7 +37,8 @@ private final class SimScooterTransport: ConnectionTransport {
     func open() {
         opens += 1
         if bluetoothOff { events?.transportUnavailable(.off); return }
-        scooter = SimulatedScooter(owner: testKey, style: .aes, serial: "N2538000US0000001", scheduler: scheduler)
+        scooter = SimulatedScooter(owner: testKey, style: .aes, serial: serial, scheduler: scheduler)
+        configure?(scooter!)
         events?.transportConnecting()
         scheduler.after(100) { [weak self] in self?.events?.transportReady() }
     }
@@ -364,5 +368,163 @@ final class BackgroundConnectionTests: XCTestCase {
         clock.advance(3_000)
         model.disconnect()
         XCTAssertTrue(settings.dictionaryRepresentation().keys.filter { $0.hasPrefix("last_known_") }.isEmpty)
+    }
+
+    // MARK: round 1 (#704 review)
+
+    func testTheExpiryHandlerStopsTheLinkAfterTheInactiveThenBackgroundArms() throws {
+        var expire: (() -> Void)?
+        model.holdBackgroundTime = { expired in expire = expired; return {} }
+        let c = try openAndConnect()
+        model.appVisible(false) // inactive
+        model.appVisible(false) // background: arms again
+        clock.advance(2_000)
+        expire?()
+        XCTAssertEqual(c.phase, .closed, "whatever arm took the time")
+        XCTAssertTrue(c.pausedInBackground)
+    }
+
+    func testNoBackgroundTimeEndsTheLinkAtOnce() throws {
+        model.holdBackgroundTime = { _ in nil }
+        let c = try openAndConnect()
+        model.appVisible(false)
+        XCTAssertEqual(c.phase, .closed)
+        XCTAssertTrue(c.pausedInBackground)
+    }
+
+    func testNoBackgroundTimeWithTheSettingOnKeepsTheLink() throws {
+        model.holdBackgroundTime = { _ in nil }
+        model.backgroundConnection = true
+        let c = try openAndConnect()
+        model.appVisible(false)
+        clock.advance(60_000)
+        XCTAssertEqual(c.phase, .ready)
+    }
+
+    func testPauseDoesNothingWhenNothingIsConnectedOrConnecting() throws {
+        model.autoConnect = false
+        model.appVisible(true)
+        model.showIdle(scooter.id)
+        let idle = try XCTUnwrap(model.connection)
+        model.appVisible(false)
+        clock.advance(10_000)
+        XCTAssertEqual(idle.phase, .idle)
+        XCTAssertFalse(idle.pausedInBackground)
+        XCTAssertEqual(DashboardState(idle).status, L.notConnected)
+    }
+
+    func testAStoppedAttemptKeepsItsMessageThroughThePause() throws {
+        model.makeTransport = { [unowned self] _, _ in
+            SimScooterTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: UUID()))
+        }
+        model.appVisible(true)
+        clock.advance(3_000)
+        let c = try XCTUnwrap(model.connection)
+        XCTAssertEqual(c.phase, .stopped(L.notThisScooter))
+        model.appVisible(false)
+        clock.advance(10_000)
+        XCTAssertEqual(c.phase, .stopped(L.notThisScooter), "its message and Try again stay")
+        XCTAssertFalse(c.pausedInBackground)
+    }
+
+    func testAnEmptySnapshotNeverReplacesAFullerOne() throws {
+        let store = LastKnownStore(defaults: settings)
+        _ = try openAndConnect()
+        clock.advance(6_000)
+        let full = try XCTUnwrap(store.load(scooter.id))
+        XCTAssertTrue(full.hasReadings)
+        store.save(LastKnownReadings(capturedWallMs: full.capturedWallMs + 1, entries: []), for: scooter.id)
+        XCTAssertEqual(store.load(scooter.id), full)
+        // A later session's readings merge over the older ones key by key (TelemetryHistory's write).
+        let one = LastKnownReadings.Entry(key: "voltage_v", value: "50.0 V", number: 50, sourceCmd: 0x72)
+        store.save(LastKnownReadings(capturedWallMs: full.capturedWallMs + 2, entries: [one]), for: scooter.id)
+        let merged = try XCTUnwrap(store.load(scooter.id))
+        XCTAssertEqual(merged.entries.first { $0.key == "voltage_v" }?.number, 50)
+        XCTAssertEqual(merged.entries.first { $0.key == "battery_percent" }?.number, 67)
+    }
+
+    func testADamagedSnapshotDoesntCrashHome() throws {
+        let bad = LastKnownReadings(capturedWallMs: 1_700_000_000_000, entries: [
+            .init(key: "battery_percent", value: "1e100 %", number: 1e100, sourceCmd: 0x72),
+            .init(key: "voltage_v", value: "huge", number: 1e300, sourceCmd: 0x72),
+            .init(key: "speed_kmh", value: "12.0 km/h", number: 12, sourceCmd: 0x70),
+            .init(key: "no_such_key", value: "x", number: 1, sourceCmd: 0),
+        ])
+        settings.set(try JSONEncoder().encode(bad), forKey: LastKnownStore.key(scooter.id))
+        model.showIdle(scooter.id)
+        let c = try XCTUnwrap(model.connection)
+        XCTAssertNil(c.readings.batteryPercent)
+        XCTAssertNil(c.readings.voltage.number)
+        XCTAssertEqual(c.readings.speed.number, "12.0")
+        _ = DashboardState(c)
+        XCTAssertNil(DashboardReadings(telemetry: { let t = Telemetry(); t.restoreLastKnown("battery_percent", value: "x", numeric: 1e100, sourceCmd: 0x72); return t }(),
+                                       nowMs: 0, linkUp: false).batteryPercent, "no trapping conversion")
+    }
+
+    /// What Home shows from one connection, live flags aside.
+    private struct Shown: Equatable {
+        let battery: Int?, voltage: String?, current: String?, power: String?, speed: String?, temperature: String?
+        let odometer: String?, range: String?, driveMode: String?, lock: LockReading, lockCard: ControlPanel.LockBar.State
+        let direction: String?, lockText: String
+        init(_ c: ScooterConnection) {
+            let s = DashboardState(c, units: "km", temperature: "c")
+            battery = s.r.batteryPercent; voltage = s.r.voltage.number; current = s.r.current.number; power = s.r.power.number
+            speed = s.r.speed.number; temperature = s.r.temperature.number; odometer = s.r.odometer.number; range = s.r.range.number
+            driveMode = s.r.driveMode; lock = s.r.lock; lockCard = s.controls.lock.state; direction = s.directionNote
+            lockText = s.lockText
+        }
+    }
+
+    private func restoredEqualsLive(serial: String, pid: String, configure: ((SimulatedScooter) -> Void)?,
+                                    after: ((SimScooterTransport) -> Void)? = nil) throws -> (live: Shown, restored: Shown) {
+        var s = try XCTUnwrap(model.store.scooter(scooter.id))
+        s.advertisedPid = pid
+        model.store.put(s)
+        scooter = s
+        model.makeTransport = { [unowned self] _, _ in
+            let t = SimScooterTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
+            t.advertisedPid = pid
+            t.serial = serial
+            t.configure = configure
+            self.transport = t
+            return t
+        }
+        let c = try openAndConnect()
+        after?(transport)
+        clock.advance(6_000)
+        let live = Shown(c)
+        model.disconnect()
+        let relaunched = makeModel()
+        relaunched.showIdle(scooter.id)
+        let idle = try XCTUnwrap(relaunched.connection)
+        XCTAssertFalse(idle.readings.voltage.live)
+        XCTAssertFalse(idle.controls.lock.live, "last known: no tap, no write")
+        XCTAssertNil(idle.controls.lock.target)
+        return (live, Shown(idle))
+    }
+
+    func testARestoredHomeEqualsTheLiveOneForAUT5Max() throws {
+        let (live, restored) = try restoredEqualsLive(serial: "N2538000US0000001", pid: "25382", configure: nil)
+        XCTAssertEqual(live.driveMode, "SPORT")
+        XCTAssertEqual(live.lockCard, .locked)
+        XCTAssertEqual(restored, live)
+    }
+
+    func testARestoredHomeEqualsTheLiveOneForAGT3Max() throws {
+        let (live, restored) = try restoredEqualsLive(serial: "N2418000US0000001", pid: "24182", configure: { scooter in
+            // A GT3 Max answers 0x79 with 254 and reports an unsigned current (ConnectionTests' GT3 Max).
+            scooter.replies[.batteryExtra] = [0, 0, 254]
+            var battery = scooter.replies[.battery]!
+            battery[10] = 0x00
+            scooter.replies[.battery] = battery
+        }, after: { t in
+            var home = [UInt8](repeating: 0, count: 19)
+            home[2] = 2
+            home[3] = 70
+            t.scooter?.push(0x90, home)
+        })
+        XCTAssertEqual(live.driveMode, "DRIVE")
+        XCTAssertEqual(live.direction, L.directionUnknown)
+        XCTAssertEqual(restored, live)
     }
 }

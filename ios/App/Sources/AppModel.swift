@@ -24,8 +24,9 @@ final class AppModel: ObservableObject {
     private var stopToken = 0
     /// iOS suspends an app soon after it leaves the screen, and a suspended app's timers don't run: the ten seconds are
     /// asked for as background time (UIApplication.beginBackgroundTask). Its expiry handler ends the connection at once
-    /// rather than late. Returns the hold's release. Tests: nil (the ManualScheduler runs the timer).
-    var holdBackgroundTime: ((_ expired: @escaping () -> Void) -> () -> Void)?
+    /// rather than late. Returns the hold's release, or nil when iOS grants no background time (then the connection
+    /// ends at once: the timer couldn't run). Tests: nil hook (the ManualScheduler runs the timer).
+    var holdBackgroundTime: ((_ expired: @escaping () -> Void) -> (() -> Void)?)?
     private var releaseBackgroundTime: (() -> Void)?
     /// Tests: a stand-in for the Bluetooth transport of a saved scooter's connection.
     var makeTransport: ((_ scooter: UUID, _ scheduler: SessionScheduler) -> ConnectionTransport)?
@@ -352,11 +353,18 @@ final class AppModel: ObservableObject {
         stopToken += 1
         let token = stopToken
         if releaseBackgroundTime == nil, let hold = holdBackgroundTime {
-            releaseBackgroundTime = hold { [weak self] in
-                // iOS is about to suspend Volt before the ten seconds are up: end the connection now, not late.
-                guard let self, self.stopToken == token, self.backgroundStop.deadlineMs > 0 else { return }
+            let release = hold { [weak self] in
+                // iOS is about to suspend Volt before the ten seconds are up: end the connection now, not late, whichever
+                // arm (inactive, then background) took the time.
+                guard let self, !self.backgroundStop.visible, self.backgroundStop.deadlineMs > 0 else { return }
                 self.runBackgroundStop(force: true)
             }
+            guard let release else {
+                // No background time at all: the ten-second timer can't run once Volt is suspended.
+                runBackgroundStop(force: true)
+                return
+            }
+            releaseBackgroundTime = release
         }
         policyClock.after(max(0, deadline - policyClock.nowMs)) { [weak self] in
             guard let self, self.stopToken == token else { return }
