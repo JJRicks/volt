@@ -213,11 +213,12 @@ public abstract class ValidationInstrumentation extends Instrumentation {
         super.finish(resultCode, out);
     }
 
-    /** The first frame outside this class and Instrumentation: the validation line that waited. */
+    /** The first frame outside this class, Instrumentation and ValidationPart: the validation line that waited. */
     private static String caller() {
         for (StackTraceElement frame : new Throwable().getStackTrace()) {
             String type = frame.getClassName();
-            if (!type.equals(ValidationInstrumentation.class.getName()) && !type.equals(Instrumentation.class.getName()))
+            if (!type.equals(ValidationInstrumentation.class.getName()) && !type.equals(Instrumentation.class.getName())
+                    && !type.equals(ValidationPart.class.getName()))
                 return frame.getClassName().substring(frame.getClassName().lastIndexOf('.') + 1) + "." + frame.getMethodName()
                         + ":" + frame.getLineNumber();
         }

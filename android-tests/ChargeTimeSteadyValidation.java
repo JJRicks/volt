@@ -45,7 +45,7 @@ import com.jjricks.volt.*;
  * A real change of width still picks the rung again: measured three times as wide it draws the long words, and back at
  * its own width the short ones. Sends no scooter command.
  */
-public final class ChargeTimeSteadyValidation extends ValidationInstrumentation {
+public final class ChargeTimeSteadyValidation extends ValidationPart {
     private MainActivity activity;
     private ScooterService service;
     private Bundle args;
@@ -245,7 +245,7 @@ public final class ChargeTimeSteadyValidation extends ValidationInstrumentation 
         if (out != full) out.recycle();
         full.recycle();
         screenshots.add(file.getAbsolutePath());
-        if (render != null) TextCensus.writeView(this, file, render); else TextCensus.write(this, file);
+        if (render != null) TextCensus.writeView(runner(), file, render); else TextCensus.write(runner(), file);
     }
 
     // ---- Plumbing ---------------------------------------------------------------------------------------------

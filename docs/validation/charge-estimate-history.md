@@ -30,6 +30,16 @@ to make room, a later version may shorten a part's name, never reuse one for som
 else. Versions since v11 that main carried, newest first (each pull request that
 changed it, and the release that shipped it; the others never shipped):
 
+- `finish-v13.stitch-v1.temps-v1.ucap-v1.match-v1.iavg-v1.plug-v1` (2.0.7):
+  on every model but the UT5 MAX, a time to 100% still at the current rate
+  allows for the slow finish above 90% (`finish-v13`, [details](charge-finish-allowance.md)):
+  seeded for the GT3 Max on its standard charger from a tester's full charge,
+  generic and on the long side for other models and chargers, and giving way
+  to the scooter's own past charges once a complete one sets the time to 100%.
+  Percents the gauge races through in the first five minutes after plug-in
+  teach nothing (`plug-v1`). `finish-v13` is the base estimator v12 with the
+  finish; UT5 MAX estimates are unchanged (every owner recording replays
+  identically).
 - `ut5-fast-warming-v12.stitch-v1.temps-v1.ucap-v1.match-v1.iavg-v1` (2.0.5):
   the slowed estimate's cold model warms the battery at this charge's own
   measured rate once it has 10 minutes of temperatures, never faster than
@@ -60,11 +70,13 @@ Every part name ever used, with its shorter forms:
 |---|---|
 | `ut5-fast-cvpoint-v11` | The base estimator: [where the voltage limit comes](fast-charge-taper.md#v11-where-the-voltage-limit-comes-ut5-fast-cvpoint-v11) |
 | `ut5-fast-warming-v12` | The base estimator, v11 with [the charge's own warming rate](fast-charge-slowdown.md#the-charges-own-warming-rate-ut5-fast-warming-v12) |
+| `finish-v13` | The base estimator, v12 with [the slow finish allowed for](charge-finish-allowance.md) on models without a finish model |
 | `stitched-estimate-v1`, `stitched-v1`, `stitch-v1` | [Provisional and joined estimates](charge-capture.md#provisional-and-joined-estimates-stitched-estimate-v1) |
 | `normal-temps-v1`, `temps-v1` | [Learning only from normal battery temperatures](charge-capture.md#learning-only-from-normal-battery-temperatures-normal-temps-v1) |
 | `usable-cap-v1`, `ucap-v1` | [Learned usable capacity](charge-capture.md#learned-usable-capacity-usable-capacity-v1) |
 | `chg-match-v1`, `match-v1` | [The learned charger match](charge-capture.md#automatic-picks-a-learned-charger-chg-match-v1) |
 | `iavg-v1` | [The averaged charging current](stock-pack-estimates.md#live-current-202) |
+| `plug-v1` | [Plug-in catch-up teaches nothing](charge-finish-allowance.md#plug-in-catch-up-plug-v1) |
 
 Personal curves can change between recordings even when this identifier stays the
 same; saved values, sources, and learned-session count preserve what was predicted.

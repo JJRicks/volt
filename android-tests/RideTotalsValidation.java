@@ -54,6 +54,8 @@ public final class RideTotalsValidation extends ValidationInstrumentation {
     private final AtomicLong now = new AtomicLong();
     private Calendar day;
     private long liveMonoEnd;
+    /** The system font scale found before this run changed it (null: unchanged). */
+    private String fontScale;
 
     @Override public void onCreate(Bundle arguments) { start(); }
     @Override public void onStart() {
@@ -176,6 +178,50 @@ public final class RideTotalsValidation extends ValidationInstrumentation {
             await(() -> together(1).startsWith("3 rides · "), 10_000, "Back on Saturday: 3 days should hold Thursday's three rides, has " + together(1));
             checks.add("Back from the background on a later day: the tiles follow");
 
+            // 6. A period whose rides have no measured distance reads "—"; one where only some do is marked (#662 review F03).
+            //    Saturday the 21st, 12:59 AM now: a ride at 12:20 AM with no odometer readings.
+            Calendar saturday = (Calendar) day.clone(); saturday.add(Calendar.DAY_OF_MONTH, 2);
+            saturday.set(Calendar.HOUR_OF_DAY, 0); saturday.set(Calendar.MINUTE, 20);
+            seedRide(21, saturday.getTimeInMillis(), Double.NaN, 20 * MIN, false);
+            page("dark", "mi", 1f);
+            require("—".contentEquals(value(0).getText()) && "1 ride · 20m".equals(together(0)), "Today with an unmeasured ride: " + value(0).getText() + ", " + together(0));
+            require("Today: distance not measured, 1 ride, 20 minutes".contentEquals(tile(0).getContentDescription()), "Today says " + tile(0).getContentDescription());
+            require("≥5.7 mi".contentEquals(value(1).getText()) && together(1).startsWith("4 rides · "), "3 days, partly measured: " + value(1).getText() + ", " + together(1));
+            require(String.valueOf(tile(1).getContentDescription()).startsWith("3 days: at least 5.7 mi, 4 rides, "), "3 days says " + tile(1).getContentDescription());
+            fits("unmeasured", false);
+            shot("phone-dark-unmeasured");
+            page("light", "dual", 1.4f);
+            require("—".contentEquals(value(0).getText()) && onMain(() -> part(0, 2).getVisibility()) != View.VISIBLE, "Both units, unmeasured: one dash");
+            fits("unmeasured, both units", false);
+            shot("phone-light-unmeasured-both-units-large-text");
+            checks.add("A period with no measured distance reads a dash, a partly measured one at least its sum");
+
+            // 7. Nothing cut where no rung fits, and a one-unit rider never sees both units (#662 review F05, F06): a 1,000 km
+            //    ride this month, then the Fold's 344 dp cover screen in km at the largest Text size and a large system font,
+            //    and a split window 220 dp wide with both units.
+            Calendar second = (Calendar) day.clone(); second.set(Calendar.DAY_OF_MONTH, 2); second.set(Calendar.HOUR_OF_DAY, 7);
+            seedRide(22, second.getTimeInMillis(), 1000.0, 10 * 60 * MIN, false);
+            fontScale = shell("settings get system font_scale").trim();
+            systemFont("1.3");
+            resize("903x2316", false);
+            page("dark", "km", 1.4f);
+            for (int i = 0; i < 4; i++) for (int c = 0; c < 5; c++) {
+                int n = i, k = c;
+                String text = onMain(() -> part(n, k).getVisibility() == View.VISIBLE ? part(n, k).getText().toString() : "");
+                require(!text.contains("mi"), "km rider at the cover screen: tile " + i + " shows miles: " + text);
+            }
+            fits("cover 344 dp, km, largest text", true);
+            shot("cover-344-km-largest-text");
+            systemFont("1.0");
+            resize("578x2400", false);
+            page("dark", "dual", 1.4f);
+            fits("220 dp, both units, largest text", true);
+            shot("split-220-both-units-large-text");
+            page("light", "mi", 1.4f);
+            fits("220 dp, miles, largest text", true);
+            shot("split-220-mi-large-text");
+            checks.add("Narrow windows: nothing cut or broken mid-word, one unit never stacked");
+
             result.putString("result", "PASS");
         } catch (Throwable failure) {
             result.putString("result", "FAIL"); result.putString("error", String.valueOf(failure));
@@ -189,6 +235,7 @@ public final class RideTotalsValidation extends ValidationInstrumentation {
             if (activity != null) try { main(() -> { if (service != null && service.simulating()) service.setSimulation(false); activity.finish(); ScooterService.setUiVisible(false);
                 getTargetContext().stopService(new Intent(getTargetContext(), ScooterService.class)); }); } catch (Throwable ignored) {}
             try { shell("wm size reset"); shell("wm density reset"); } catch (Throwable ignored) {}
+            if (fontScale != null) try { shell(fontScale.isEmpty() || "null".equals(fontScale) ? "settings delete system font_scale" : "settings put system font_scale " + fontScale); } catch (Throwable ignored) {}
             finish("PASS".equals(result.getString("result")) ? 0 : 1, result);
         }
     }
@@ -203,6 +250,19 @@ public final class RideTotalsValidation extends ValidationInstrumentation {
         openRide();
         await(() -> totals().view.isShown(), 8000, "The totals did not show");
         settle(); SystemClock.sleep(500); settle();
+    }
+    /** A new system font scale recreates the activity (as RideChartsValidation): carry on with the new one. */
+    private void systemFont(String scale) throws Exception {
+        android.app.Instrumentation.ActivityMonitor monitor = addMonitor(MainActivity.class.getName(), null, false);
+        shell("settings put system font_scale " + scale);
+        MainActivity recreated = (MainActivity) waitForMonitorWithTimeout(monitor, 5000);
+        removeMonitor(monitor);
+        if (recreated != null) {
+            activity = recreated;
+            await(() -> activity.service() != null && root().getWidth() > 0, 10000, "Volt did not come back after the font change");
+            service = activity.service();
+        }
+        settle(); SystemClock.sleep(800); settle();
     }
     private void openRide() throws Exception {
         main(() -> invoke(activity, "select", new Class<?>[]{String.class}, HubPages.HOME));
@@ -255,10 +315,14 @@ public final class RideTotalsValidation extends ValidationInstrumentation {
         }
     }
     /** Every shown line in the tiles fits on one line inside its tile, and the tiles inside the page. */
-    private void fits(String where) {
+    private void fits(String where) { fits(where, false); }
+    /**
+     * Every shown line in the tiles inside its tile, nothing cut, and the tiles inside the page. wrapped: lines may wrap,
+     * but only between words (the ladder's last resort); otherwise each is one line.
+     */
+    private void fits(String where, boolean wrapped) {
         main(() -> {
             View tilesView = tiles();
-            int[] page = new int[2]; tilesView.getLocationOnScreen(page);
             int pageWidth = ((View) totals().view.getParent()).getWidth();
             require(tilesView.getWidth() <= pageWidth, where + ": the tiles are wider than the page");
             for (int i = 0; i < 4; i++) {
@@ -268,10 +332,18 @@ public final class RideTotalsValidation extends ValidationInstrumentation {
                     TextView text = (TextView) t.getChildAt(c);
                     if (text.getVisibility() != View.VISIBLE) continue;
                     Layout layout = text.getLayout();
-                    require(layout != null && layout.getLineCount() == 1, where + ": tile " + i + " line " + c + " wraps: " + text.getText());
-                    require(layout.getEllipsisCount(0) == 0, where + ": tile " + i + " line " + c + " is cut: " + text.getText());
+                    require(layout != null, where + ": tile " + i + " line " + c + " has no layout");
+                    if (!wrapped) require(layout.getLineCount() == 1, where + ": tile " + i + " line " + c + " wraps: " + text.getText());
                     float room = text.getWidth() - text.getTotalPaddingLeft() - text.getTotalPaddingRight();
-                    require(layout.getLineWidth(0) <= room + 1, where + ": tile " + i + " line " + c + " overflows (" + layout.getLineWidth(0) + " > " + room + "): " + text.getText());
+                    CharSequence shown = layout.getText();
+                    for (int line = 0; line < layout.getLineCount(); line++) {
+                        require(layout.getEllipsisCount(line) == 0, where + ": tile " + i + " line " + c + " is cut: " + text.getText());
+                        require(layout.getLineWidth(line) <= room + 1, where + ": tile " + i + " line " + c + " overflows (" + layout.getLineWidth(line) + " > " + room + "): " + text.getText());
+                        if (line < layout.getLineCount() - 1) {
+                            int end = layout.getLineEnd(line);
+                            require(end > 0 && Character.isWhitespace(shown.charAt(end - 1)), where + ": tile " + i + " line " + c + " breaks mid-word: " + text.getText());
+                        }
+                    }
                     require(text.getBottom() <= t.getHeight(), where + ": tile " + i + " line " + c + " below its tile");
                 }
             }
@@ -295,11 +367,12 @@ public final class RideTotalsValidation extends ValidationInstrumentation {
             for (int i = 0; i <= steps; i++) {
                 long at = mono + i * step;
                 Map<String, RideStore.Sample> s = new LinkedHashMap<>();
-                s.put("battery_percent", new RideStore.Sample(86d - 2.2 * km * i / steps, at));
+                s.put("battery_percent", new RideStore.Sample(Math.max(5d, 86d - 2.2 * (Double.isNaN(km) ? 1 : Math.min(km, 30)) * i / steps), at));
                 s.put("voltage_v", new RideStore.Sample(52d - 3d * i / steps, at));
                 s.put("current_a", new RideStore.Sample(i == 0 || i == steps ? 0.5 : 9d + (i % 7), at));
                 s.put("speed_kmh", new RideStore.Sample(i == 0 || i == steps ? 0d : 22d + (i % 5), at));
-                s.put("odometer_km", new RideStore.Sample(odo + km * i / steps, at));
+                // NaN: a ride with no odometer readings, whose distance is not measured.
+                if (!Double.isNaN(km)) s.put("odometer_km", new RideStore.Sample(odo + km * i / steps, at));
                 rides.sample(start + i * step, at, s);
             }
             if (keepRecording) return id;
