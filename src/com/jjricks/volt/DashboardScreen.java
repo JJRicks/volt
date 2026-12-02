@@ -2963,6 +2963,10 @@ public final class DashboardScreen implements AppScreen {
         final InfoTiles tiles;
         /** The estimate tip's slot under the time tile (ChargeEstimateTip), gone while no tip shows. */
         final EstimateTipSlot tipSlot;
+        /** Keep the scooter on while charging's line under the readings (KeepOnCharging), gone while it isn't active. */
+        final KeepOnLine keepOnLine;
+        /** The charge's time left as the time tile shows it (to the limit, or to full), minutes; null while unknown. */
+        Double minutesLeft;
         final ImageView photo;
         final Stage stage;
         /**
@@ -3125,6 +3129,8 @@ public final class DashboardScreen implements AppScreen {
                 }
             }
             rows.addView(tiles, new LinearLayout.LayoutParams(-1, -2));
+            keepOnLine = new KeepOnLine(host.activity(), ui);
+            rows.addView(keepOnLine, new LinearLayout.LayoutParams(-1, -2));
             tipSlot = new EstimateTipSlot(host.activity(), ui, timeTile,
                     tip -> glyphDrawable(ChargeEstimateTip.icon(tip), ui.accentText, Math.round(14 * ui.textScale)),
                     tip -> { if (!editing && !closed) openTip(tip); });
@@ -3151,6 +3157,29 @@ public final class DashboardScreen implements AppScreen {
             rows.forceLayout();
         }
 
+        /**
+         * Keep the scooter on while charging's line: shown while this charge's raise is the pending restore (a confirmed
+         * raise), with the rider's own hours. It comes and goes with motion like the tip, instantly while the view moves.
+         */
+        void showKeepOn() {
+            ScooterService s = host.service();
+            Integer back = s == null || closed || editing ? null : s.keepOnBackToHours();
+            if (back != null) keepOnLine.hours(KeepOnCharging.hours(KeepOnCharging.RAISED), back);
+            boolean show = back != null;
+            if (show == (keepOnLine.getVisibility() == View.VISIBLE)) return;
+            boolean steady = shown && getVisibility() == View.VISIBLE && isLaidOut() && (clean ? !holdPulse : reveal == null);
+            ViewGroup root = !steady ? null : clean ? this : getParent() instanceof ViewGroup ? (ViewGroup) getParent() : null;
+            Motion.reveal(root, keepOnLine, show);
+        }
+
+        /** Clean: whether the keep-on line has room (KeepOnLine.fits), marked for a fresh measure as fitTip does. */
+        void fitKeepOn(boolean fits) {
+            if (keepOnLine.fits == fits) return;
+            keepOnLine.fits = fits;
+            keepOnLine.forceLayout();
+            rows.forceLayout();
+        }
+
         void showTip() {
             ScooterService s = host.service();
             Map<String, ?> stored;
@@ -3159,10 +3188,14 @@ public final class DashboardScreen implements AppScreen {
                     : ChargeEstimateTip.choose(true, s.chargeRecordingsSaved(), s.isChargeRecording(), stored);
             // The charger tip comes first (ChargeEstimateTip.withCharger: this charge far off the only recorded charger).
             if (s != null && !closed && !editing) next = ChargeEstimateTip.withCharger(next, true, s.recordChargerHint(), stored);
+            // Keep the scooter on's one-time suggestion comes first: a locked charge that would end before it's done.
+            if (s != null && !closed && !editing) next = ChargeEstimateTip.withKeepOn(next, true, s.keepOnSuggested(minutesLeft));
             tipSlot.hold(next);
             boolean steady = shown && getVisibility() == View.VISIBLE && isLaidOut() && (clean ? !holdPulse : reveal == null);
             ViewGroup root = !steady ? null : clean ? this : getParent() instanceof ViewGroup ? (ViewGroup) getParent() : null;
             Motion.reveal(root, tipSlot, next != null);
+            // It has shown (once ever) only once it is really on screen: Clean's slot may have no room for it yet.
+            if (s != null && next == ChargeEstimateTip.Tip.KEEP_ON && tipSlot.fits && tipSlot.isShown() && tipSlot.getHeight() > 0) s.keepOnTipOnScreen();
         }
 
         private ChargeBar.Host barHost() {
@@ -3334,6 +3367,7 @@ public final class DashboardScreen implements AppScreen {
             chipShort.measure(upTo, free);
             percent.measure(free, free);
             fitTip(true);
+            fitKeepOn(true);
             rows.measure(across, free);
             int fullPercent = percent.getMeasuredHeight();
             // While charging is slowed the pill stays: where the line would make way, its short rung keeps the slot's top.
@@ -3345,6 +3379,16 @@ public final class DashboardScreen implements AppScreen {
                         rows.getMeasuredHeight() - tipSlot.getMeasuredHeight(), getResources().getDisplayMetrics().density, pillKind.slowed());
                 if (!ChargingFit.extraFits(plan, without)) {
                     fitTip(false);
+                    rows.measure(across, free);
+                    plan = without;
+                }
+            }
+            // Then the keep-on line, on the same terms: it shows only where it costs the slot nothing but some stage height.
+            if (keepOnLine.getVisibility() != View.GONE && keepOnLine.getMeasuredHeight() > 0) {
+                ChargingFit.Plan without = ChargingFit.plan(inner, chip.getMeasuredHeight(), chipShort.getMeasuredHeight(), fullPercent,
+                        rows.getMeasuredHeight() - keepOnLine.getMeasuredHeight(), getResources().getDisplayMetrics().density, pillKind.slowed());
+                if (!ChargingFit.extraFits(plan, without)) {
+                    fitKeepOn(false);
                     rows.measure(across, free);
                     plan = without;
                 }
@@ -3584,6 +3628,8 @@ public final class DashboardScreen implements AppScreen {
             // Widgets with a picture: the stage's height follows it (Stage.onMeasure).
             if (clean || picture == null) stage.setMinimumHeight(clean ? 0 : ui.dp(known ? 236 : 44));
             updatePulse();
+            minutesLeft = hasLimit ? estimate.remainingMinutesToLimit : estimate.remainingMinutesToFull;
+            showKeepOn();
             timeTile.update(estimate, chargeAlertEstimate(values), level);
             showTip();
             String watts = estimate.inputWatts == null ? null
@@ -9911,9 +9957,24 @@ public final class DashboardScreen implements AppScreen {
                         () -> chargerTipAction(family, files, offered), () -> hideTip(tip));
                 break;
             }
+            case KEEP_ON: {
+                if (dialog != null && dialog.isShowing()) return;
+                ScooterService s = host.service();
+                if (s == null) return;
+                dismiss();
+                dialog = KeepOnTipSheet.show(host, s.keepOnLockHours(), () -> keepOnAnswered(true), () -> keepOnAnswered(false));
+                break;
+            }
             default:
                 break;
         }
+    }
+
+    /** The keep-on suggestion answered (Turn on, or Not now): never again; then gone with motion. */
+    private void keepOnAnswered(boolean turnOn) {
+        ScooterService s = host.service();
+        if (s != null) s.keepOnTipAnswered(turnOn);
+        if (!closed) chargingHero.showTip();
     }
 
     /**

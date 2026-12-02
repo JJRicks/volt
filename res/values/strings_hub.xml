@@ -387,4 +387,22 @@
     <string name="hub_done_by_enable" volt:screen="Charge done by sheet (Battery &amp; charging)" volt:purpose="switch row name" volt:safety="charge">Enable</string>
     <!-- The sheet's time row: the time the charge should be finished by; the row shows that time ("7:30 am") and opens the picker. -->
     <string name="hub_done_by_finish" volt:screen="Charge done by sheet (Battery &amp; charging)" volt:purpose="row name" volt:safety="charge">Finish charging by</string>
+
+    <!-- Home's charging view: the one-time suggestion's button, shown once when a locked scooter's lock duration would end
+         before its charge does. It opens a sheet that offers Keep the scooter on while charging. -->
+    <string name="hub_estimate_tip_keep_on" volt:screen="Home charging view" volt:purpose="button" volt:ladder="full"
+        volt:max="190dp@12sp" volt:overflow="short" volt:safety="lock,charge">Keep the scooter on</string>
+    <!-- The same button's shorter form, where the full one doesn't fit. -->
+    <string name="hub_estimate_tip_keep_on_short" volt:screen="Home charging view" volt:purpose="button" volt:ladder="short"
+        volt:max="110dp@12sp" volt:safety="lock,charge">Keep it on</string>
+    <!-- The sheet that button opens: its title. -->
+    <string name="hub_keep_on_tip_title" volt:screen="Keep the scooter on sheet" volt:purpose="sheet title"
+        volt:safety="lock,charge">Keep the scooter on?</string>
+    <!-- The sheet's text. %1$s is the scooter's lock duration now, a number of hours ("6 h"), which ends before this
+         charge is expected to finish. -->
+    <string name="hub_keep_on_tip_text" volt:screen="Keep the scooter on sheet" volt:purpose="explanation"
+        volt:safety="lock,charge">A locked scooter turns itself off when its lock duration runs out, here after %1$s, before this charge is done. Volt can set 24 h while it charges and put %1$s back after.</string>
+    <!-- The sheet's main button: turns on Keep the scooter on while charging, which then acts on this charge. -->
+    <string name="hub_keep_on_tip_turn_on" volt:screen="Keep the scooter on sheet" volt:purpose="button"
+        volt:safety="lock,charge">Turn on</string>
 </resources>

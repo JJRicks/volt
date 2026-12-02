@@ -22,7 +22,9 @@ public final class ConnectionEventLog {
         UNSUPPORTED_RESPONSE, COMMAND_CONFIRMATION_TIMEOUT, SERVICE_CLOSED,
         CHARGE_STARTED, CHARGE_RECOVERY_STARTED, CHARGE_RECOVERY_RESUMED,
         CHARGE_RECOVERY_TIMEOUT, CHARGE_STOPPED, CHARGE_WRONG_SCOOTER,
-        CHARGE_RECOVERY_CANCELLED
+        CHARGE_RECOVERY_CANCELLED,
+        /** Keep the scooter on while charging (KeepOnCharging.Event): raised to 24 h, put back, left to the rider, a failed put-back, given up. */
+        KEEP_ON_RAISED, KEEP_ON_RESTORED, KEEP_ON_KEPT_RIDER, KEEP_ON_RESTORE_FAILED, KEEP_ON_GAVE_UP
     }
     public static final class Record {
         public final long wallMs, elapsedMs, statusAgeMs, frameAgeMs;
@@ -45,7 +47,8 @@ public final class ConnectionEventLog {
     /** Charge bookkeeping, not connection changes. */
     private static final Set<Reason> CHARGE_EVENTS = Collections.unmodifiableSet(EnumSet.of(Reason.CHARGE_STARTED,
             Reason.CHARGE_RECOVERY_STARTED, Reason.CHARGE_RECOVERY_RESUMED, Reason.CHARGE_RECOVERY_TIMEOUT,
-            Reason.CHARGE_STOPPED, Reason.CHARGE_WRONG_SCOOTER, Reason.CHARGE_RECOVERY_CANCELLED));
+            Reason.CHARGE_STOPPED, Reason.CHARGE_WRONG_SCOOTER, Reason.CHARGE_RECOVERY_CANCELLED, Reason.KEEP_ON_RAISED,
+            Reason.KEEP_ON_RESTORED, Reason.KEEP_ON_KEPT_RIDER, Reason.KEEP_ON_RESTORE_FAILED, Reason.KEEP_ON_GAVE_UP));
     /**
      * True when the latest transport event is the phone's Bluetooth switching off, apart from charge
      * events and the reconnect attempts after it. BleController's retry flag is then still the one that

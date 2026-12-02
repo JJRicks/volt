@@ -17,6 +17,8 @@ import java.util.Map;
  *   <li>{@link Tip#OTHER_CHARGER} comes first: this charge's power is far off the only charger the scooter has recordings
  *   for (RecordChargerHint, through ScooterService.recordChargerHint). Its tap records this charge as the other charger,
  *   or files the running automatic recording under it.</li>
+ *   <li>{@link Tip#KEEP_ON} comes before both: Keep the scooter on while charging's one-time suggestion
+ *   (KeepOnCharging.suggest), for a locked charge whose lock duration ends first. Its tap opens KeepOnTipSheet.</li>
  * </ul>
  *
  * <p>Every tip needs the charging view's time on screen, and a tip the owner hid with its sheet's "Hide this tip" stays
@@ -31,6 +33,11 @@ final class ChargeEstimateTip {
 
     /** A tip the slot can show. Its id names its hide preference; never rename one once shipped. */
     enum Tip {
+        /**
+         * Keep the scooter on while charging's one-time suggestion ("Keep the scooter on"): a locked charge whose lock
+         * duration ends before the charge would (ScooterService.keepOnSuggested). Shown once ever; its sheet answers it.
+         */
+        KEEP_ON("keep_on"),
         NO_RECORDINGS("no_recordings"),
         /** The charger tip ("Record this charger"): this charge is far off the only recorded charger (RecordChargerHint). */
         OTHER_CHARGER("other_charger");
@@ -83,6 +90,14 @@ final class ChargeEstimateTip {
         return timeShown && otherCharger && !hidden(Tip.OTHER_CHARGER, stored) ? Tip.OTHER_CHARGER : chosen;
     }
 
+    /**
+     * The tip Home shows with Keep the scooter on's suggestion first: KEEP_ON when keepOn holds (ScooterService.keepOnSuggested,
+     * which keeps its own once-ever answer, not a hide preference), else chosen.
+     */
+    static Tip withKeepOn(Tip chosen, boolean timeShown, boolean keepOn) {
+        return timeShown && keepOn ? Tip.KEEP_ON : chosen;
+    }
+
     /** Whether the owner hid this tip: only a stored TRUE hides it (a wrong type or damaged restore is no answer). */
     static boolean hidden(Tip tip, Map<String, ?> stored) {
         return stored != null && Boolean.TRUE.equals(stored.get(tip.hiddenKey()));
@@ -105,6 +120,7 @@ final class ChargeEstimateTip {
         switch (tip) {
             case NO_RECORDINGS: return "chart";
             case OTHER_CHARGER: return "bolt";
+            case KEEP_ON: return "lock";
             default: return "chart";
         }
     }

@@ -256,6 +256,10 @@ Scooters without a charge limit setting, such as the GT3 Max, show **Charge aler
 
 **Phones that close apps in the background.** Xiaomi (MIUI/HyperOS) and some other phones stop background apps on their own, which ends the watch. In Volt's app settings (the sheet's **App settings** link), set battery use or battery saver to **No restrictions**; on Xiaomi, also allow **Autostart**. Volt asks for no new permission for alerts.
 
+### Keep the scooter on while charging
+
+A locked scooter turns itself off when its lock duration (**Security → Lock duration**: 6, 12 or 24 hours) runs out, even on its charger; the charge goes on, but Volt's connection and any charge recording end there. **Battery & charging → Keep the scooter on while charging** (off to start; shown for models whose lock duration Volt has confirmed) sets the lock duration to 24 hours when a charge starts on a locked scooter with a shorter one, and puts your own value back when the charge ends (unplugged or complete), or at once if you turn the switch off. Home's charging view says so in one line, for example **Lock duration 24 h while charging · back to 6 h after**. If the connection drops first, Volt puts your value back the next time it connects and the scooter isn't charging. Volt never overrides you: if the lock duration isn't 24 hours by then (you changed it in Volt or in the NAVEE app), or you change it in Volt during the charge, Volt leaves yours alone. It changes nothing on an unlocked scooter, or when your lock duration is already 24 hours, and it never touches any other setting. The first time Volt sees a locked charge that would outlast the lock duration, Home suggests it once.
+
 ### Live charging
 
 **Battery & charging → Live charging** shows a charge in a notification and on the lock screen after you leave Volt. It is on to start; the sheet's switch turns it off. It holds the connection only when both are true at the moment you leave Volt: the scooter is still connected, and it is charging or a **Charge done by** or **Scheduled charging** start time is set. A charge that starts after you've left doesn't start the card.

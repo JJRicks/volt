@@ -10,8 +10,11 @@ import java.util.Arrays;
 final class MutationGate {
     /** RELEASE: the owner's Release this scooter (OwnerRelease, feature OwnerRelease.KEY), only from the owner's tap. */
     enum Kind { SET, CHARGE_START, CLOCK, PIN_SET, PIN_ENABLE, PIN_READ, BOND, PROXIMITY, RELEASE }
-    /** EXPERIMENTAL: a change from Experimental controls, admitted only through the experimental rule (Lab variants). */
-    enum Origin { USER, AUTOMATIC_RANGE_FOLLOW, GUIDED_TEST, GUIDED_RESTORE, EXPERIMENTAL }
+    /**
+     * EXPERIMENTAL: a change from Experimental controls, admitted only through the experimental rule (Lab variants).
+     * AUTOMATIC_KEEP_ON: "Keep the scooter on while charging" (KeepOnCharging) raising or restoring the lock duration.
+     */
+    enum Origin { USER, AUTOMATIC_RANGE_FOLLOW, GUIDED_TEST, GUIDED_RESTORE, EXPERIMENTAL, AUTOMATIC_KEEP_ON }
     static final class Request {
         final Kind kind; final String feature; final int value; final Origin origin;
         Request(Kind k,String f,int v,Origin o){kind=k;origin=o==null?Origin.USER:o;value=v;feature=feature(k,f);}
@@ -59,6 +62,14 @@ final class MutationGate {
             case AUTOMATIC_RANGE_FOLLOW:
                 // Range follow relies on UT5 MAX drive-mode codes, so it never writes to another layer.
                 if(decision.layer!=ModelRegistry.Layer.UT5_MAX||r.kind!=Kind.SET||!r.feature.equals("range_algorithm"))
+                    return CapabilityResolver.withReason(decision,CapabilityResolver.Reason.MODEL_EXCLUDED);
+                if(rt!=null&&rt.discovery)return CapabilityResolver.withReason(decision,CapabilityResolver.Reason.DISCOVERY_ACTIVE);
+                if(rt!=null&&rt.test)return CapabilityResolver.withReason(decision,CapabilityResolver.Reason.TEST_ACTIVE);
+                return decision;
+            case AUTOMATIC_KEEP_ON:
+                // The lock duration only, through the rider's own rule, and only where that control is confirmed for the
+                // model (KeepOnCharging.confirmed): never another setting, a Lab try or a model Volt guesses at.
+                if(r.kind!=Kind.SET||!KeepOnCharging.FEATURE.equals(r.feature)||!KeepOnCharging.confirmed(decision,ModelRegistry.unconfirmed(d,r.feature)))
                     return CapabilityResolver.withReason(decision,CapabilityResolver.Reason.MODEL_EXCLUDED);
                 if(rt!=null&&rt.discovery)return CapabilityResolver.withReason(decision,CapabilityResolver.Reason.DISCOVERY_ACTIVE);
                 if(rt!=null&&rt.test)return CapabilityResolver.withReason(decision,CapabilityResolver.Reason.TEST_ACTIVE);
