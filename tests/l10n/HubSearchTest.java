@@ -99,6 +99,8 @@ public final class HubSearchTest {
         if (HubSearchTables.SETTING_AUTO_SAVE_FOLDER.equals(tag)) return T.moreAutoSaveFolder();
         if (HubSearchTables.SETTING_MAP_STYLE.equals(tag)) return T.mapsDarkMap();
         if (HubSearchTables.SETTING_JUST_BACK_MAP.equals(tag)) return T.mapsJustBackSwitch();
+        // Map storage: the name its limit shows (MapStorageControl; MoreScreen names it once its title is wired, #659 F02).
+        if (HubSearchTables.SETTING_MAP_STORAGE.equals(tag)) return T.mapsStorageLimit();
         return null;
     }
     private static final HubSearch.Gates NONE = new HubSearch.Gates() {
@@ -325,8 +327,9 @@ public final class HubSearchTest {
         check(top, "\"dark map\" lists the Dark map row first among settings: " + order);
         check(T.mapsDarkMap().contentEquals(HubSearch.settings(ALL).stream().filter(e -> HubSearchTables.SETTING_MAP_STYLE.equals(e.anchor))
                 .findFirst().get().shown), "the result is named as the row shows it");
-        for (String tag : new String[] {HubSearchTables.SETTING_MAP_STYLE, HubSearchTables.SETTING_JUST_BACK_MAP})
+        for (String tag : new String[] {HubSearchTables.SETTING_MAP_STYLE, HubSearchTables.SETTING_JUST_BACK_MAP, HubSearchTables.SETTING_MAP_STORAGE})
             check(tag.equals(HubSearchTables.settingAnchor(tag)), "anchored at its own tag: " + tag);
+        mapStorageFindable(index);
         // The tags are the ones the rows carry, and MoreScreen names, anchors and opens them.
         check(read("src/com/jjricks/volt/MapStyleControls.java").contains("TAG_SETTINGS = \"" + HubSearchTables.SETTING_MAP_STYLE + "\""),
                 "SETTING_MAP_STYLE is MapStyleControls.TAG_SETTINGS");
@@ -340,6 +343,46 @@ public final class HubSearchTest {
                 "MoreScreen names them through the files that show them");
         check(more.contains("mapRow = map.view;") && more.contains("if (mapRow != null && heldByMap(id)) return mapRow;")
                 && more.contains("AlertDialog dialog = mapSettings();"), "Recording settings brings its Map settings row on screen and opens the dialog");
+    }
+
+    /**
+     * Map settings' Map storage rows (#659 review, F02), in two steps: this change gives them a search id, page and English
+     * words; a later one names them (MapStorageControl, through MoreScreen.searchTitle) and lists the id in
+     * SCREEN_NAMED_SETTINGS. Always: the id is the tag the rows carry (MapStorageControl.TAG), on Ride › Recording
+     * settings, anchored at itself, and its words hold the limit's English name, as for the other rows the gates name.
+     * Until listed, search leaves it out; once listed, "map storage", "storage limit" and its name find it, named as the
+     * limit shows it.
+     */
+    private static void mapStorageFindable(List<HubSearch.Entry> index) {
+        String tag = HubSearchTables.SETTING_MAP_STORAGE;
+        check(read("src/com/jjricks/volt/MapStorageControl.java").contains("static final String TAG = \"" + tag + "\";"),
+                "SETTING_MAP_STORAGE is MapStorageControl.TAG, the tag on the storage rows");
+        check(HubPages.RIDE_RECORDING.equals(HubSearchTables.settingPage(tag)), "Map storage opens Recording settings, as Map settings' other rows");
+        check(HubSearchTables.settingWords(tag).contains(T.mapsStorageLimit().toLowerCase(Locale.ROOT)),
+                "Map storage's words hold its English name");
+        if (!Arrays.asList(HubSearchTables.SCREEN_NAMED_SETTINGS).contains(tag)) {
+            check(index.stream().noneMatch(e -> tag.equals(e.anchor)), "not yet named, Map storage is not listed");
+            return;
+        }
+        for (String typed : new String[] {"map storage", "Map storage limit", "storage limit", "clear map tiles", "offline maps"}) {
+            HubSearch.Entry hit = null;
+            for (HubSearch.Entry e : HubSearch.search(index, typed)) if (tag.equals(e.anchor)) { hit = e; break; }
+            check(hit != null && hit.kind == HubSearch.Kind.SETTING && HubPages.RIDE_RECORDING.equals(hit.page),
+                    "\"" + typed + "\" finds Map storage on Recording settings: " + (hit == null ? "nothing" : hit.page));
+        }
+        boolean top = false;
+        for (HubSearch.Entry e : HubSearch.search(index, "map storage"))
+            if (e.kind == HubSearch.Kind.SETTING) { top = tag.equals(e.anchor); break; }
+        check(top, "\"map storage\" lists the Map storage row first among settings");
+        check(T.mapsStorageLimit().contentEquals(HubSearch.settings(ALL).stream().filter(e -> tag.equals(e.anchor)).findFirst().get().shown),
+                "the result is named as the limit shows it");
+        check(HubSearch.settings(NONE).stream().noneMatch(e -> tag.equals(e.anchor)), "unnamed by the gates, it is not listed");
+        // Named by the file that shows it, and opened as Map settings' other rows: its Map settings row, the dialog over it.
+        String more = read("src/com/jjricks/volt/MoreScreen.java");
+        check(more.contains("if (HubSearchTables.SETTING_MAP_STORAGE.equals(tag)) return MapStorageControl.name();")
+                && read("src/com/jjricks/volt/MapStorageControl.java").contains("static String name() { return T.mapsStorageLimit(); }"),
+                "MoreScreen names Map storage through MapStorageControl, as its limit shows it");
+        check(more.contains("HubSearchTables.SETTING_MAP_STORAGE.equals(id)"), "Map storage is held by the Map settings dialog (heldByMap)");
     }
 
     private static void recordingInPortuguese() {

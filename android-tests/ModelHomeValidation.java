@@ -35,7 +35,7 @@ import com.jjricks.volt.ScooterProfiles;
  * speed; an owner's own tile choice is never touched; its reported drive modes read DRIVE and SPORT; and on a simulated
  * US GT5 Max a Top speed outside the model's choices shows a dash, not a raw number.
  */
-public final class ModelHomeValidation extends ValidationInstrumentation {
+public final class ModelHomeValidation extends ValidationPart {
     private static final List<String> DEFAULT = Arrays.asList("feature:maximum_speed", "feature:timed_charging"),
             GT5 = Arrays.asList("feature:cruise_control", "feature:energy_recovery"),
             GT5_BEFORE = Arrays.asList("feature:maximum_speed", "feature:cruise_control");
@@ -147,7 +147,7 @@ public final class ModelHomeValidation extends ValidationInstrumentation {
         main(() -> invoke(field(activity, "screen"), "restoreDefaults", new Class<?>[0])); settle();
         main(() -> require(GT5.equals(shortcuts((DashboardConfig) field(field(activity, "screen"), "config"))) && GT5.equals(shortcuts(new DashboardConfig(settings(), gt5Id)))
                 && settings().contains("dashboard_restore_undo_v1_" + gt5Id), "Restore default widgets on a GT5 Max did not show its tiles at once, or offered no Undo"));
-        ActivityMonitor recreated = addMonitor(MainActivity.class.getName(), null, false);
+        Instrumentation.ActivityMonitor recreated = addMonitor(MainActivity.class.getName(), null, false);
         main(() -> activity.recreate());
         MainActivity next = (MainActivity) waitForMonitorWithTimeout(recreated, 10000); removeMonitor(recreated);
         require(next != null && next != activity, "The Activity was not recreated");
@@ -182,7 +182,7 @@ public final class ModelHomeValidation extends ValidationInstrumentation {
             for (DashboardConfig.Widget w : config.widgets) if (w.type.equals("shortcuts")) { w.quickActions.clear(); w.quickActions.addAll(GT5_BEFORE); }
             config.save();
         });
-        ActivityMonitor recreated = addMonitor(MainActivity.class.getName(), null, false);
+        Instrumentation.ActivityMonitor recreated = addMonitor(MainActivity.class.getName(), null, false);
         main(() -> activity.recreate());
         MainActivity next = (MainActivity) waitForMonitorWithTimeout(recreated, 10000); removeMonitor(recreated);
         require(next != null && next != activity, "The Activity was not recreated");
@@ -279,7 +279,7 @@ public final class ModelHomeValidation extends ValidationInstrumentation {
         File file = new File(dir, arguments.getString("theme", "dark") + "-" + label + ".png");
         android.graphics.Bitmap bitmap = getUiAutomation().takeScreenshot(); require(bitmap != null, "Screenshot unavailable");
         try (FileOutputStream out = new FileOutputStream(file)) { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out); } finally { bitmap.recycle(); }
-        screenshots.add(file.getAbsolutePath()); TextCensus.write(this, file);
+        screenshots.add(file.getAbsolutePath()); TextCensus.write(runner(), file);
     }
     private View root() { return (View) field(activity, "root"); }
     private SharedPreferences settings() { return prefs("app_settings"); }

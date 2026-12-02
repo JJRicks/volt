@@ -1,6 +1,7 @@
 package com.jjricks.volt;
 
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.SharedPreferences;
 import android.view.Gravity;
 import android.view.View;
@@ -87,9 +88,11 @@ final class MapStorageControl extends LinearLayout {
 
     /** Applies the saved limit (trimming a store over it at once), then shows what the store takes. */
     private void trimAndCount() {
-        MapStore store = MapTiles.store(host.activity());
+        Context app = host.activity().getApplicationContext();
         int count = ++counts;
         WORK.execute(() -> {
+            // Off the UI thread: the old cache's one-time move (MapTiles.store) and the count.
+            MapStore store = MapTiles.store(app);
             store.trim();
             long bytes = store.size();
             post(() -> shown(count, bytes));
@@ -123,10 +126,12 @@ final class MapStorageControl extends LinearLayout {
 
     /** Removes every stored tile (MapStore.clear: a map drawing meanwhile downloads what it shows next, as viewed). */
     private void clear() {
-        MapStore store = MapTiles.store(host.activity());
+        Context app = host.activity().getApplicationContext();
         int count = ++counts;
         used.setText(T.mapsStorageCounting());
         WORK.execute(() -> {
+            // The old cache moves in first (MapTiles.store), so Clear removes it too.
+            MapStore store = MapTiles.store(app);
             store.clear();
             long bytes = store.size();
             post(() -> shown(count, bytes));

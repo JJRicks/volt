@@ -47,7 +47,7 @@ import com.jjricks.volt.ScooterService;
  * Synthesized profiles only, nothing connects. Arguments: theme (dark), text_scale (1), units (km). Screenshots go to the
  * app's external files (maintenance-specs-validation).
  */
-public final class MaintenanceSpecsValidation extends ValidationInstrumentation {
+public final class MaintenanceSpecsValidation extends ValidationPart {
     private static final long DAY = 86_400_000L;
     /** MaintenanceStore.PREFIX and MaintenanceScreen's tags (package-private in the app). */
     private static final String PREFIX = "maintenance_v1_", VALUE = "maintenance_spec_value", HOW = "maintenance_spec_how";
@@ -223,8 +223,8 @@ public final class MaintenanceSpecsValidation extends ValidationInstrumentation 
     }
 
     private void openPage() {
-        HubTestPages.reach(this, activity, HubPages.SERVICE); settle();
-        HubTestPages.tapRow(this, activity, HubPages.SERVICE_MAINTENANCE);
+        HubTestPages.reach(runner(), activity, HubPages.SERVICE); settle();
+        HubTestPages.tapRow(runner(), activity, HubPages.SERVICE_MAINTENANCE);
         await(() -> HubPages.SERVICE_MAINTENANCE.equals(HubTestPages.current(activity)) && maintenanceOf(field(activity, "screen")) != null, "The Maintenance page did not open");
         SystemClock.sleep(500); settle();
     }
@@ -290,7 +290,7 @@ public final class MaintenanceSpecsValidation extends ValidationInstrumentation 
         File file = new File(dir, arguments.getString("theme", "dark") + "-" + arguments.getString("text_scale", "1") + "-" + label + ".png");
         android.graphics.Bitmap bitmap = getUiAutomation().takeScreenshot(); require(bitmap != null, "Screenshot unavailable");
         try (FileOutputStream out = new FileOutputStream(file)) { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out); } finally { bitmap.recycle(); }
-        screenshots.add(file.getAbsolutePath()); TextCensus.write(this, file);
+        screenshots.add(file.getAbsolutePath()); TextCensus.write(runner(), file);
     }
 
     private static List<View> tagged(View root, String tag) {

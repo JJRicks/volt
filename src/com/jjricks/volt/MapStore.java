@@ -6,6 +6,9 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /**
  * Where the online maps keep the tiles they have shown (N5, owner Dec 1 2026: "any map tiles we download could be cached
@@ -34,8 +37,10 @@ final class MapStore {
     static final int[] LIMITS_MB = {100, 250, 1000};
     static final int DEFAULT_MB = 250;
     static final long MB = 1000L * 1000;
-    /** The store's folder under getNoBackupFilesDir(). The old cache (getCacheDir()/map-tiles) moves here once. */
+    /** The store's folder under getNoBackupFilesDir(). The old cache (LEGACY_DIRECTORY) moves here once. */
     static final String DIRECTORY = "map_tiles";
+    /** The folder under getCacheDir() where versions before 2.0.7 cached tiles, one folder per provider. */
+    static final String LEGACY_DIRECTORY = "map-tiles";
     /** A provider's pause and denial hold (MapTiles.pause): kept through eviction and Clear. */
     static final String PAUSE = "network.meta";
     /** Marks last-used at most this often per tile, so drawing a map doesn't rewrite a file's time on every frame. */
@@ -45,11 +50,27 @@ final class MapStore {
 
     private static final Map<String, MapStore> STORES = new HashMap<>();
     private static final Object MIGRATION = new Object();
+    /** Trims a lowered limit asks for, one at a time, off the thread that set it (a map view opening, Map settings). */
+    private static final ExecutorService TRIMS = Executors.newSingleThreadExecutor(work -> {
+        Thread thread = new Thread(work);
+        thread.setDaemon(true);
+        return thread;
+    });
 
     private final File root;
-    private long limit = DEFAULT_MB * MB;
+    /** Volatile, not under the store's lock: setting or reading it never waits for a scan. */
+    private volatile long limit = DEFAULT_MB * MB;
     /** Bytes stored as last counted, kept up as tiles are saved; -1 until the first scan in this process. */
     private long total = -1;
+    /**
+     * Counts this store's removals (a Clear, an eviction that deleted files), each moved only after its deletes: see
+     * mark(). A plain count never moves it, so two tile threads saving at once don't send each other into rescans.
+     */
+    private volatile long removals;
+    /** Whole-store scans this process ran (MapStoreTest: a save counts as it goes, it doesn't rescan). */
+    private volatile long scansRun;
+    /** Whether this process set the limit yet: the first setting trims a store already over it (a restored limit). */
+    private volatile boolean limitSet;
 
     private MapStore(File root) { this.root = root; }
 
@@ -84,10 +105,29 @@ final class MapStore {
         return folder;
     }
 
-    synchronized long limit() { return limit; }
+    long limit() { return limit; }
 
-    /** Sets the limit (cheap: a map view sets it as it opens); the store trims to it at the next save or trim(). */
-    synchronized void limit(long bytes) { limit = Math.max(MB, bytes); }
+    /**
+     * Sets the limit without waiting on the store (a map view sets it as it opens). A lower limit than before, or the
+     * first one this process sets (it may be a restored limit the store is already over), trims the store at once on a
+     * thread of its own; the returned trim, else null.
+     */
+    Future<?> limit(long bytes) {
+        long next = Math.max(MB, bytes), before = limit;
+        boolean first = !limitSet;
+        limitSet = true;
+        limit = next;
+        return next < before || first ? TRIMS.submit(this::trim) : null;
+    }
+
+    /**
+     * Where the removals stand, taken before a tile's old size is read (bytes()): a Clear or an eviction since (moved
+     * after its deletes) makes stored() count afresh instead of subtracting a size that may be gone already.
+     */
+    long mark() { return removals; }
+
+    /** Whole-store scans this process has run, for tests. */
+    long scansRun() { return scansRun; }
 
     /** Trims the store now when it is over its limit (a lowered limit takes effect at once). Scans: not on the UI thread. */
     synchronized void trim() { trimTo(limit * TRIM_PERCENT / 100, true); }
@@ -103,10 +143,11 @@ final class MapStore {
 
     /**
      * A tile was saved: replaced is what its files held before the write (bytes()), so a refreshed tile isn't counted
-     * twice. Marks it used and trims the store when it is over its limit (the new tile, used last, stays).
+     * twice, and mark the count's mark taken before that (mark()). Marks it used and trims the store when it is over its limit (the new tile, used last, stays).
      */
-    synchronized void stored(long now, long replaced, File... files) {
+    synchronized void stored(long now, long replaced, long mark, File... files) {
         for (File file : files) if (file.isFile()) file.setLastModified(now);
+        if (mark != removals) total = -1;
         if (total >= 0) total = Math.max(0, total - replaced + bytes(files));
         if (total < 0 || total > limit) trimTo(limit * TRIM_PERCENT / 100, true);
     }
@@ -141,6 +182,7 @@ final class MapStore {
             }
         }
         total = scan(null);
+        removals++;   // after the deletes: a mark taken mid-Clear still differs
         return freed;
     }
 
@@ -152,28 +194,34 @@ final class MapStore {
     }
 
     /**
-     * Moves the old cache (getCacheDir()/map-tiles, where every version before this one kept tiles) into the store once,
-     * then removes it. Each provider's folder is renamed whole when the store doesn't have it yet; otherwise (a move cut
-     * short by process death, or tiles a downgraded Volt cached since) its files move one by one, the store's copy kept
-     * where both have one. A file that can't be renamed is dropped, never copied. A missing old cache costs one check.
+     * Moves the old cache (getCacheDir()/LEGACY_DIRECTORY, where every version before this one kept tiles) into the store
+     * once, then removes it. Each provider's folder is renamed whole when the store doesn't have it yet; otherwise (a
+     * move cut short by process death, or tiles a downgraded Volt cached since) its files move one by one, the store's
+     * copy kept where both have one. Nothing is copied. A file that can't be moved (a full disk, a folder that can't be
+     * made) stays where it is, with its folder, for the next try; nothing is lost. A missing old cache costs one check.
      */
     static void migrate(File legacy, File root) {
         synchronized (MIGRATION) {
             if (!legacy.isDirectory()) return;
             root.mkdirs();
+            if (!root.isDirectory()) return;
             File[] providers = legacy.listFiles();
             if (providers != null) for (File provider : providers) {
-                if (!provider.isDirectory()) continue;
+                if (!provider.isDirectory()) { provider.delete(); continue; }
                 File target = new File(root, provider.getName());
                 if (!target.exists() && provider.renameTo(target)) continue;
                 target.mkdirs();
+                if (!target.isDirectory()) continue;
                 File[] files = provider.listFiles();
                 if (files != null) for (File file : files) {
                     File moved = new File(target, file.getName());
-                    if (moved.exists() || !file.isFile() || !file.renameTo(moved)) remove(file);
+                    if (!file.isFile()) remove(file);
+                    else if (moved.exists()) file.delete();
+                    else file.renameTo(moved);
                 }
+                provider.delete();
             }
-            remove(legacy);
+            legacy.delete();
         }
         synchronized (STORES) {
             // Its count is stale now: the next save counts afresh (and trims a store the old cache left over its limit).
@@ -222,6 +270,7 @@ final class MapStore {
             }
         }
         total = sum;
+        scansRun++;
         return sum;
     }
 
@@ -231,6 +280,7 @@ final class MapStore {
         long sum = scan(tiles);
         if (overOnly ? sum <= limit : sum <= target) return;
         tiles.sort((a, b) -> a.used != b.used ? Long.compare(a.used, b.used) : a.name.compareTo(b.name));
+        boolean deleted = false;
         for (Tile tile : tiles) {
             if (sum <= target) break;
             // Sidecars first (the image is first by name): an eviction cut short leaves at most an image without its meta,
@@ -238,9 +288,12 @@ final class MapStore {
             for (int i = tile.files.size() - 1; i >= 0; i--) {
                 File file = tile.files.get(i);
                 long length = file.length();
-                if (file.delete() || !file.exists()) sum -= length;
+                if (file.delete()) deleted = true;
+                if (!file.exists()) sum -= length;
             }
         }
         total = sum;
+        // After the deletes, and only when something went: a refresh that marked before or during them recounts.
+        if (deleted) removals++;
     }
 }
