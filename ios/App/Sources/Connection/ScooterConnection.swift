@@ -129,6 +129,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     var onLastKnown: ((LastKnownReadings) -> Void)?
     /// The telemetry is a session's (not restored from an earlier one): only that is kept again.
     private var telemetryFromSession = false
+    /// The readings kept from before this session (restored, or an earlier session's), all last known: Home shows
+    /// them, key by key, wherever the session hasn't reported yet (Telemetry.displayMerging).
+    private var keptTelemetry: Telemetry?
     private var lastKnownWrittenMs: Int64?
     /// Tests: each frame the estimator observes, in order.
     var onChargeFrame: ((ChargeEstimator.Frame) -> Void)?
@@ -360,7 +363,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     func refresh() {
         publishControls()
         guard let telemetry else { return }
-        let next = DashboardReadings(telemetry: telemetry, nowMs: scheduler.nowMs, linkUp: phase == .ready,
+        let next = DashboardReadings(telemetry: shownTelemetry(telemetry), nowMs: scheduler.nowMs, linkUp: phase == .ready,
                                      driveModeProduct: driveModeProduct, currentSigned: powerSign.signedNow)
         if next != readings { readings = next }
         updateCharging(observe: false)
@@ -416,6 +419,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// The new session's readings replace the last ones only once it has opened (serial and status read).
     private func adopt(_ s: Session) {
         guard telemetry !== s.telemetry else { return }
+        // What Home showed until now stays as last known under the new session's readings, key by key.
+        if let shown = telemetry.map({ shownTelemetry($0) }) { keptTelemetry = shown.lastKnownCopy() }
         telemetry = s.telemetry
         telemetryFromSession = true
         powerSign = PowerSign()
@@ -442,7 +447,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         // The lock bar and the Controls page follow every report too.
         publishControls()
         guard let telemetry else { return }
-        let next = DashboardReadings(telemetry: telemetry, nowMs: scheduler.nowMs, linkUp: phase == .ready,
+        let next = DashboardReadings(telemetry: shownTelemetry(telemetry), nowMs: scheduler.nowMs, linkUp: phase == .ready,
                                      driveModeProduct: driveModeProduct, currentSigned: powerSign.signedNow)
         if next != readings { readings = next }
         updateCharging(observe: true)
@@ -479,6 +484,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         guard telemetry == nil, !transport.isSimulated else { return }
         let t = kept.telemetry()
         telemetry = t
+        keptTelemetry = t
         telemetryFromSession = false
         lastSeen = kept.capturedDate
         let mine = saved()
@@ -492,6 +498,12 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         default: break
         }
         refresh()
+    }
+
+    /// What Home shows: the session's readings over the kept ones (displayMerging), never the other way round.
+    private func shownTelemetry(_ t: Telemetry) -> Telemetry {
+        guard let keptTelemetry, keptTelemetry !== t else { return t }
+        return t.displayMerging(keptTelemetry)
     }
 
     private func keepLastKnown(force: Bool) {

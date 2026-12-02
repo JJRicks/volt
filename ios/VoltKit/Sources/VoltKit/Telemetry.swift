@@ -15,6 +15,11 @@ public struct Metric: Equatable, Sendable {
     public let sourceCmd: Int
     /// Monotonic timestamp (ms) of the underlying reading, or -1 if unavailable.
     public let updatedMs: Int64
+
+    /// The same value with no read time, so no freshness rule counts it as live.
+    var lastKnown: Metric {
+        Metric(group: group, key: key, label: label, value: value, numericValue: numericValue, sourceCmd: sourceCmd, updatedMs: 0)
+    }
 }
 
 public final class Telemetry {
@@ -207,6 +212,26 @@ public final class Telemetry {
     public func restoreLastKnown(_ key: String, value: String, numeric: Double?, sourceCmd: Int) {
         guard let previous = readings[key], previous.value == nil else { return }
         put(key, value, numeric.flatMap { $0.isFinite ? $0 : nil }, sourceCmd, 0)
+    }
+
+    /// For display: these readings, and for every reading this telemetry has no value for, the kept one as last known
+    /// (never live: no read time), key by key, as Android's display cache merges a new session over the saved one.
+    /// The session's own telemetry is never changed: no decision reads a kept value.
+    public func displayMerging(_ kept: Telemetry?) -> Telemetry {
+        guard let kept else { return self }
+        let t = Telemetry()
+        for key in order {
+            if let m = readings[key], m.value != nil { t.readings[key] = m }
+            else if let k = kept.readings[key], k.value != nil { t.readings[key] = k.lastKnown }
+        }
+        return t
+    }
+
+    /// A copy whose every value is last known (no read time): what a previous session leaves for the next one.
+    public func lastKnownCopy() -> Telemetry {
+        let t = Telemetry()
+        for key in order { if let m = readings[key], m.value != nil { t.readings[key] = m.lastKnown } }
+        return t
     }
 
     /// Start a fresh connection without applying sign-state flags from a previous scooter or session.

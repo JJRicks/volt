@@ -527,4 +527,38 @@ final class BackgroundConnectionTests: XCTestCase {
         XCTAssertEqual(live.direction, L.directionUnknown)
         XCTAssertEqual(restored, live)
     }
+
+    // MARK: round 2 (#704 review)
+
+    func testANewSessionMergesOverTheRestoredReadingsKeyByKey() throws {
+        // A kept odometer: the simulated scooter never reports one (no ride report), so it stays, as last known.
+        let kept = LastKnownReadings(capturedWallMs: 1_700_000_000_000, entries: [
+            .init(key: "odometer_km", value: "1234.5 km", number: 1234.5, sourceCmd: 0x91),
+            .init(key: "battery_percent", value: "40 %", number: 40, sourceCmd: 0x72),
+        ])
+        settings.set(try JSONEncoder().encode(kept), forKey: LastKnownStore.key(scooter.id))
+        let c = try openAndConnect()
+        XCTAssertEqual(c.readings.batteryPercent, 67, "the session's own reading wins")
+        XCTAssertTrue(c.readings.batteryLive)
+        XCTAssertEqual(c.readings.odometer.number, "1234.5", "kept where the session hasn't reported")
+        XCTAssertFalse(c.readings.odometer.live, "last known, never live")
+        // A later session keeps what the earlier ones showed, too.
+        model.disconnect()
+        model.connect(scooter.id)
+        clock.advance(3_000)
+        XCTAssertEqual(c.readings.odometer.number, "1234.5")
+        XCTAssertEqual(c.readings.batteryPercent, 67)
+    }
+
+    func testEachRestoredReadingIsBoundedByWhatItIs() throws {
+        let kept = LastKnownReadings(capturedWallMs: 1_700_000_000_000, entries: [
+            .init(key: "scheduled_charge_time_raw", value: "1800000000 (raw)", number: 1.8e9, sourceCmd: 0x70),
+            .init(key: "charge_limit_percent", value: "120 %", number: 120, sourceCmd: 0x70),
+            .init(key: "voltage_v", value: "huge", number: 1e12, sourceCmd: 0x72),
+        ])
+        let t = kept.telemetry()
+        XCTAssertEqual(t.number("scheduled_charge_time_raw"), 1.8e9, "a Unix time fits a four-byte field")
+        XCTAssertNil(t.number("charge_limit_percent"), "a percentage lies in 0...100")
+        XCTAssertNil(t.number("voltage_v"), "beyond any four-byte field")
+    }
 }

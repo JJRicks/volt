@@ -50,13 +50,15 @@ public struct LastKnownReadings: Codable, Equatable {
                                  entries: entries + older.entries.filter { !mine.contains($0.key) })
     }
 
-    /// The largest magnitude a kept number may have; a percentage must lie in 0...100. Anything else (a damaged
-    /// snapshot) is dropped on restore rather than shown, or converted with a trap.
-    public static let maxMagnitude = 1e9
+    /// Each kept number is bounded by what it is. Every scooter reading comes from a wire field of at most four bytes
+    /// (Telemetry.unsigned's widths are 2 and 4), scaled down or not at all, so none can exceed 2^32 in magnitude: a
+    /// scheduled charge's Unix time (about 1.8e9) fits, 1e100 doesn't. A percentage lies in 0...100. Anything else (a
+    /// damaged snapshot) is dropped on restore rather than shown, or converted with a trap.
+    public static let wireFieldMax = 4_294_967_296.0
 
     static func valid(_ e: Entry) -> Bool {
         guard let n = e.number else { return true }
-        guard n.isFinite, abs(n) <= maxMagnitude else { return false }
+        guard n.isFinite, abs(n) <= wireFieldMax else { return false }
         if e.key.hasSuffix("_percent") { return n >= 0 && n <= 100 }
         return true
     }
