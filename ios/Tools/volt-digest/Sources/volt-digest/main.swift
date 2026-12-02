@@ -5,6 +5,11 @@
 //
 // Usage: volt-digest charges <folder> <out.jsonl>
 //        volt-digest rides <folder> <out.jsonl>     (ride journals, read one record at a time)
+//
+// VOLT_DIGEST_SUMMARIES=<folder> (rides only): read the rides through RideLibrary with that saved-summaries folder
+// (ReplayDigest.SavedRides; the journals it reads are copies in the work folder), wait for its writes before exiting,
+// and print one more line on standard error: rides served from saved entries, replays, entries written, and the
+// library's time. The JSON lines keep their shape.
 import Foundation
 import VoltKit
 
@@ -46,6 +51,15 @@ do {
         fail("The work folder exists or overlaps the input folder: \(work.path)", 2)
     }
 }
+let summaries = ProcessInfo.processInfo.environment["VOLT_DIGEST_SUMMARIES"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+if summaries != nil && kind != "rides" { fail("VOLT_DIGEST_SUMMARIES applies to rides only", 2) }
+if let summaries {
+    let s = summaries.standardizedFileURL.resolvingSymlinksInPath().path + "/", f = folder.standardizedFileURL.resolvingSymlinksInPath().path + "/"
+    if s.hasPrefix(f) || f.hasPrefix(s) { fail("The summaries folder overlaps the input folder: \(summaries.path)", 2) }
+}
+let saved: ReplayDigest.SavedRides?
+do { saved = try summaries.map { try ReplayDigest.SavedRides(folder: folder, work: work, summaries: $0) } }
+catch { try? FileManager.default.removeItem(at: work); fail("Cannot prepare the saved-summaries read", 2) }
 let mb = { (bytes: Int64) in String(format: "%.1f MB", Double(bytes) / 1_048_576) }
 var total = 0.0
 for name in ReplayDigest.sortedNames(folder) {
@@ -55,7 +69,8 @@ for name in ReplayDigest.sortedNames(folder) {
     let started = DispatchTime.now().uptimeNanoseconds
     let line: String = autoreleasepool {
         do {
-            let result = kind == "rides" ? try ReplayDigest.ride(file: file) : try ReplayDigest.charge(file: file, work: work)
+            let result = kind == "rides" ? try (saved?.ride(file: file) ?? ReplayDigest.ride(file: file))
+                : try ReplayDigest.charge(file: file, work: work)
             return ReplayDigest.line(name: name, size: size, readable: result.readable, fields: result.fields)
         } catch {
             // An exception is never a verdict: the compare reports it as an error, never as a match.
@@ -68,5 +83,9 @@ for name in ReplayDigest.sortedNames(folder) {
     FileHandle.standardError.write(Data("volt-digest \(name): \(String(format: "%.1f", ms)) ms, \(mb(size)) file, footprint \(mb(footprintBytes())), peak \(mb(peakBytes()))\n".utf8))
 }
 try? out.close()
+if let saved {
+    saved.finish()
+    FileHandle.standardError.write(Data("volt-digest summaries: served \(saved.served), replays \(saved.replays), written \(saved.written), library \(String(format: "%.0f", saved.libraryMs)) ms\n".utf8))
+}
 try? FileManager.default.removeItem(at: work)
 FileHandle.standardError.write(Data("volt-digest: \(String(format: "%.0f", total)) ms in all, peak \(mb(peakBytes()))\n".utf8))

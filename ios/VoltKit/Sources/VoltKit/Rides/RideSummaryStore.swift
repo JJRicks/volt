@@ -37,6 +37,9 @@ public final class RideSummaryStore: @unchecked Sendable {
     /// Entries this process read or wrote, by id, as (length, modified); saves rewriting an unchanged entry.
     private var saved: [String: (Int64, Int64)] = [:]
     private let queue = DispatchQueue(label: "ride-summary-store", qos: .utility)
+    private var written = 0
+    /// How many entries this store has written (the replay kit's counts).
+    var entriesWritten: Int { lock.lock(); defer { lock.unlock() }; return written }
 
     public init(directory: URL, previewPoints: Int = RideStore.maxTrendPoints) {
         self.directory = directory; self.previewPoints = Int32(truncatingIfNeeded: previewPoints); self.analysisVersion = Self.ANALYSIS_VERSION
@@ -129,6 +132,7 @@ public final class RideSummaryStore: @unchecked Sendable {
             try Data(out.bytes).write(to: temporary)
             // rename(2) replaces an existing entry atomically, as Java's renameTo does on Unix.
             guard rename(temporary.path, file(id).path) == 0 else { throw RideSummaryFailure.rename }
+            lock.lock(); written += 1; lock.unlock()
         } catch {
             try? FileManager.default.removeItem(at: temporary)
             forgetSaved(id, length, modified)
