@@ -180,6 +180,11 @@ final class KeepOnCharging {
      * target (mono, for {@link #holdsSleep}), a failed restore's connection.
      */
     private final Map<String, Long> offSince = new HashMap<>(), endedAt = new HashMap<>(), finishedAt = new HashMap<>();
+    /**
+     * Per profile: when a charge recording completed at its target while charging still read on (mono, {@link
+     * #recordingCompleted}): sleep waits up to {@link #SLEEP_HOLD_MS} for the off reading that ends the charge.
+     */
+    private final Map<String, Long> awaitOff = new HashMap<>();
     private final Map<String, Integer> failedOn = new HashMap<>();
     /** Profiles seen charging since their last charge ended: only such an end starts the {@link #REARM_MS} wait. */
     private final Set<String> chargingSeen = new java.util.HashSet<>();
@@ -288,8 +293,26 @@ final class KeepOnCharging {
 
     /** When this scooter's sleep hold ends (mono): {@link #SLEEP_HOLD_MS} after its charge read complete; 0 for none. */
     long holdEnd(String profile) {
-        Long at = profile == null ? null : finishedAt.get(profile);
+        Long at = holdFrom(profile);
         return at == null ? 0 : at + SLEEP_HOLD_MS;
+    }
+
+    /** When the hold began: the charge read complete, else a recording completed at the target still charging; the later. */
+    private Long holdFrom(String profile) {
+        Long done = profile == null ? null : finishedAt.get(profile), wait = profile == null ? null : awaitOff.get(profile);
+        return done == null ? wait : wait == null ? done : Math.max(done, wait);
+    }
+
+    /**
+     * A charge recording completed at its target (percent at or over {@link ChargeLiveHold#finishAt}) while charging still
+     * reads on: with this scooter's raise the pending restore, sleep waits up to {@link #SLEEP_HOLD_MS} for the off reading
+     * that ends the charge ({@link #holdsSleep}), so the restore can go before Volt stops. Nothing else changes.
+     */
+    void recordingCompleted(String profile, Boolean charging, Integer percent, Integer limit, long mono) {
+        if (profile == null || profile.isEmpty() || !Boolean.TRUE.equals(charging) || percent == null || percent < ChargeLiveHold.finishAt(limit)) return;
+        Note note = read(profile);
+        if (note == null || note.phase != Phase.RAISED || awaitOff.containsKey(profile)) return;
+        awaitOff.put(profile, mono);
     }
 
     /**
@@ -299,7 +322,7 @@ final class KeepOnCharging {
      */
     boolean holdsSleep(String profile, int connection, long mono) {
         if (profile == null || profile.isEmpty()) return false;
-        Long at = finishedAt.get(profile);
+        Long at = holdFrom(profile);
         if (at == null || mono < at || mono - at >= SLEEP_HOLD_MS) return false;
         if (flight == Action.RESTORE && profile.equals(flightProfile)) return true;
         Integer failed = failedOn.get(profile);
@@ -332,6 +355,7 @@ final class KeepOnCharging {
             }
             if (note != null && note.off == 0) { note = note.off(wall); write(profile, note); }
             if (f.finished && !finishedAt.containsKey(profile)) finishedAt.put(profile, mono);
+            if (ended) awaitOff.remove(profile);
             ended = f.finished || mono - since >= END_MS;
         }
         Event event = Event.NONE;
@@ -415,7 +439,7 @@ final class KeepOnCharging {
         if (profile == null) return;
         if (profile.equals(flightProfile)) clearFlight();
         write(profile, null);
-        offSince.remove(profile); endedAt.remove(profile); finishedAt.remove(profile); failedOn.remove(profile); chargingSeen.remove(profile);
+        offSince.remove(profile); endedAt.remove(profile); finishedAt.remove(profile); awaitOff.remove(profile); failedOn.remove(profile); chargingSeen.remove(profile);
     }
 
     /**

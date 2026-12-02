@@ -94,6 +94,8 @@ public final class KeepOnChargingTest {
         cutWrites();
         linkKeptForRestore();
         visibilityRoutedOnce();
+        alertHoldEndsOnFinish();
+        recordingCompletesStillCharging();
         linkLostThenUnplugged();
         linkLostRiderChangedInNavee();
         riderChangesInVolt();
@@ -432,6 +434,91 @@ public final class KeepOnChargingTest {
         check(service.contains("KeepOnCharging.bleDeadline(holds,holds?keepOnHoldEnd():0,deadline)"), "bleVisibility hands over KeepOnCharging.bleDeadline");
         check(service.contains("bleVisibility(isRecording()||isChargeRecording()||holding(),backgroundDeadlineMs);\n        if(!workAllowed()){stopIdleWork();return;}"),
                 "applyWorkPolicy hands its visibility through bleVisibility before its stop check");
+    }
+
+    /**
+     * (a) A battery alert's Full ends its hold on the reading that completes the charge, and its work policy hands
+     * BleController a visibility at once (updateChargeAlerts). Keep-on must have seen that reading first, so the hold
+     * is armed and the link stays for the restore.
+     */
+    private static void alertHoldEndsOnFinish() {
+        String service;
+        try { service = new String(Files.readAllBytes(new File("src/com/jjricks/volt/ScooterService.java").toPath()), java.nio.charset.StandardCharsets.UTF_8); }
+        catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+        int changed = service.indexOf("private void changed(){");
+        int keep = service.indexOf("observeKeepOn();", changed), alerts = service.indexOf("updateChargeAlerts();", changed);
+        int end = service.indexOf("\n", changed);
+        check(changed >= 0 && keep > changed && keep < end && alerts < end && keep < alerts, "changed() steps keep-on before the battery alerts");
+        // On that order: keep-on's step sees the complete reading, then the alert's work policy hands over the hold's end.
+        Rig r = new Rig();
+        r.raise();
+        FakeBle ble = new FakeBle();
+        check(r.finish().action == KeepOnCharging.Action.RESTORE, "Keep-on first: the restore goes out on the complete reading");
+        handOver(ble, r, false, 0);
+        check(ble.linkUp && ble.deadline == r.policy.holdEnd(A), "The alert hold's end then keeps the link for it: " + ble.calls);
+        // The other order (the alert first) is what this pins against: keep-on had no complete reading yet, so nothing held.
+        Rig before = new Rig();
+        before.raise();
+        FakeBle early = new FakeBle();
+        handOver(early, before, false, 0);
+        check(!early.linkUp, "Before keep-on sees the reading, an alert's stop closes the link (the order changed() avoids)");
+    }
+
+    /**
+     * (b) A charge recording completes at its target while charging still reads on: sleep waits up to SLEEP_HOLD_MS for
+     * the off reading, the restore goes on it; with no off reading the stop comes at the bound. (c) Nothing due: at once.
+     * (d) The rider's Disconnect: at once.
+     */
+    private static void recordingCompletesStillCharging() {
+        Rig r = new Rig();
+        r.raise();
+        long completed = r.mono;
+        r.policy.recordingCompleted(A, true, 100, null, completed);
+        FakeBle ble = new FakeBle();
+        handOver(ble, r, false, 0);
+        check(ble.linkUp && ble.deadline == completed + KeepOnCharging.SLEEP_HOLD_MS && !stops(r, true), "Completed at 100% still charging: the stop waits, the link stays");
+        r.quiet(10 * SEC, "Still reading charging: nothing yet");
+        check(r.holds(), "Still waiting for the off reading after 10 s");
+        KeepOnCharging.Step s = r.finish();
+        check(s.action == KeepOnCharging.Action.RESTORE && s.target == 1, "The off reading at the target: restored");
+        check(r.holds() && r.policy.holdEnd(A) > completed + KeepOnCharging.SLEEP_HOLD_MS, "The restore gets its own window from the off reading");
+        check(r.policy.restored(true, r.connection, r.mono, r.wall) == KeepOnCharging.Event.RESTORED && stops(r, true), "Confirmed, then the stop");
+        // With no off reading: the stop at the bound.
+        Rig never = new Rig();
+        never.raise();
+        long at = never.mono;
+        never.policy.recordingCompleted(A, true, 79, 80, at);
+        never.quiet(KeepOnCharging.SLEEP_HOLD_MS - SEC, "Charging reads on throughout");
+        check(!stops(never, true), "Just under the bound: still waiting");
+        never.mono += SEC;
+        check(stops(never, true) && Integer.valueOf(1).equals(never.policy.riderValue(A)), "At the bound: the stop; the restore waits for the next connection");
+        // Below the target, already off, or no pending restore: nothing waits.
+        Rig below = new Rig();
+        below.raise();
+        below.policy.recordingCompleted(A, true, 78, 80, below.mono);
+        check(stops(below, true), "Completed below the target: no wait");
+        Rig unknown = new Rig();
+        unknown.raise();
+        unknown.policy.recordingCompleted(A, null, 100, null, unknown.mono);
+        unknown.policy.recordingCompleted(A, true, null, null, unknown.mono);
+        check(stops(unknown, true), "Charging or level unknown: no wait");
+        // (c) Nothing due: the stop at once, as before.
+        Rig none = new Rig();
+        none.value = KeepOnCharging.RAISED;
+        none.step(SEC);
+        none.policy.recordingCompleted(A, true, 100, null, none.mono);
+        check(stops(none, true) && none.policy.holdEnd(A) == 0, "No raise pending: the stop at once");
+        // (d) The rider's Disconnect during the wait closes the link first: at once.
+        Rig rider = new Rig();
+        rider.raise();
+        rider.policy.recordingCompleted(A, true, 100, null, rider.mono);
+        FakeBle gone = new FakeBle();
+        gone.linkUp = false;
+        handOver(gone, rider, false, 0);
+        check(stops(rider, false) && gone.deadline == 0, "Disconnect: at once, nothing handed over");
+        // A forgotten scooter's wait goes with it.
+        rider.policy.forget(A);
+        check(!rider.holds() && rider.policy.holdEnd(A) == 0, "Forgotten: no wait");
     }
 
     /** Whether a stop of Volt's own goes now (the service's rule), with the link up or closed. */
