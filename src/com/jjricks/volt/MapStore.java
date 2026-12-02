@@ -253,11 +253,13 @@ final class MapStore {
                 long length = legacy.length();
                 if (legacy.delete()) freed += length;
             } else if (legacy.isDirectory()) {
-                legacy.renameTo(new File(parent, CLEARING_PREFIX + System.nanoTime()));
+                File now = new File(parent, CLEARING_PREFIX + System.nanoTime());
+                if (legacy.renameTo(now)) aside.add(now);
             }
+            // The old cache's own holds go back first: one a cut-short Clear left aside is older, and only fills a gap.
             File[] siblings = parent == null ? null : parent.listFiles();
             if (siblings != null) for (File sibling : siblings)
-                if (sibling.isDirectory() && sibling.getName().startsWith(CLEARING_PREFIX)) aside.add(sibling);
+                if (sibling.isDirectory() && sibling.getName().startsWith(CLEARING_PREFIX) && !aside.contains(sibling)) aside.add(sibling);
             for (File folder : aside) {
                 File[] providers = folder.listFiles();
                 if (providers != null) for (File provider : providers) {
