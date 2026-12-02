@@ -160,8 +160,9 @@ public struct ChargingDisplay: Equatable, Sendable {
 }
 
 /// A session's readings as the charge estimate's frames (ScooterService.chargeFrame and chargingValue): each reading
-/// only while live by its own freshness rule, voltage, current and battery percent paired when voltage and current
-/// share one frame's time.
+/// only while live by its own freshness rule, voltage and current paired when they share one frame's time. The battery
+/// percent stands apart, as in Android's computedChargingEstimate: a stale or invalid percent never drops Charging power
+/// (the estimator's observers still require it, as updateChargerDetection does).
 public enum ChargeFrames {
     public static func frame(_ t: Telemetry, nowMs: Int64, linkUp: Bool) -> ChargeEstimator.Frame {
         func live(_ key: String) -> Metric? {
@@ -169,7 +170,7 @@ public enum ChargeFrames {
             return m
         }
         let volts = live("voltage_v"), amps = live("current_a"), soc = live("battery_percent")
-        let paired = volts != nil && amps != nil && soc != nil && volts!.updatedMs == amps!.updatedMs && volts!.updatedMs > 0
+        let paired = volts != nil && amps != nil && volts!.updatedMs == amps!.updatedMs && volts!.updatedMs > 0
         return ChargeEstimator.Frame(nowMs: nowMs, chargingState: live("charging_state")?.numericValue,
                                      soc: soc?.numericValue, volts: volts?.numericValue, amps: amps?.numericValue,
                                      frameMs: paired ? volts!.updatedMs : 0, temperatureC: live("temperature_c")?.numericValue,

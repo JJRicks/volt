@@ -13,7 +13,8 @@ public final class ChargeEstimator {
         /// The charging state (1 charging, 0 not), its own reading.
         public var chargingState: Double?
         public var soc, volts, amps: Double?
-        /// The paired battery frame's time (voltage and current share it); 0 when they are not paired.
+        /// The paired battery frame's time (voltage and current share it); 0 when they are not paired. The percent need
+        /// not be live for it (Android's computedChargingEstimate); the observers pair it too (updateChargerDetection).
         public var frameMs: Int64
         public var temperatureC: Double?
         public var ratedAh: Double?
