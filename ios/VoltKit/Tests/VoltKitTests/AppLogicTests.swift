@@ -30,6 +30,10 @@ final class HardwareAddressTests: XCTestCase {
         XCTAssertNil(HardwareAddress(text: "AA:BB:CC:DD:EE"))
         XCTAssertNil(HardwareAddress(text: "AA:BB:CC:DD:EE:FG"))
         XCTAssertNil(HardwareAddress(text: "AABBCCDDEEF"))
+        // Ten ASCII characters and an é: 12 bytes but 11 characters. Refused, never a crash.
+        XCTAssertNil(HardwareAddress(text: "AABBCCDDEE\u{e9}"))
+        XCTAssertNil(HardwareAddress(text: "AABBCCDDEE\u{e9}F"))
+        XCTAssertNil(HardwareAddress(text: "ÄÄBBCCDDEEFF"))
         XCTAssertEqual(HardwareAddress(manufacturerData: [1, 0xea, 0x09, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]), a)
         XCTAssertNil(HardwareAddress(manufacturerData: [1, 0xea, 0x09]))
         XCTAssertFalse("\(a)".contains("AA"), "an address never prints")
@@ -128,6 +132,40 @@ final class OwnerKeyStoreTests: XCTestCase {
         try keys.remove(for: s.id)
         XCTAssertFalse(keys.hasKey(for: s.id))
         XCTAssertNil(keys.ownerIdentity(for: s.id))
+    }
+}
+
+final class PendingKeyTests: XCTestCase {
+    func testANewKeyWaitsForTheOwnerCheck() throws {
+        let backend = InMemorySecretBackend()
+        let keys = OwnerKeyStore(backend: backend)
+        let id = UUID()
+        try keys.save("860012345678", for: id)
+        try keys.savePending("AAAAAAAAAAAA", for: id)
+        XCTAssertTrue(keys.hasPending(for: id))
+        XCTAssertEqual(keys.keyText(for: id), "860012345678", "the saved key is untouched")
+        let offered = try XCTUnwrap(keys.keyForOwnerCheck(id))
+        XCTAssertEqual(OutboundFrame.ownerCheck(offered, role: .owner).bytes,
+                       OutboundFrame.ownerCheck(OwnerIdentity(hex: "AAAAAAAAAAAA")!, role: .owner).bytes, "the new key is tried")
+        // Refused: discarded, the old key is still there.
+        keys.discardPending(for: id)
+        XCTAssertFalse(keys.hasPending(for: id))
+        XCTAssertEqual(keys.keyText(for: id), "860012345678")
+        // Accepted: promoted.
+        try keys.savePending("ABCDEF012345", for: id)
+        keys.promotePending(for: id)
+        XCTAssertFalse(keys.hasPending(for: id))
+        XCTAssertEqual(keys.keyText(for: id), "ABCDEF012345")
+        XCTAssertThrowsError(try keys.savePending("nope", for: id))
+        try keys.savePending("ABCDEF012345", for: id)
+        try keys.remove(for: id)
+        XCTAssertTrue(backend.accounts.isEmpty, "remove drops the pending key too")
+    }
+
+    func testForgetGate() {
+        XCTAssertTrue(ForgetGate.mayForget(hasKey: false, ownerConfirmedSaved: false))
+        XCTAssertFalse(ForgetGate.mayForget(hasKey: true, ownerConfirmedSaved: false))
+        XCTAssertTrue(ForgetGate.mayForget(hasKey: true, ownerConfirmedSaved: true))
     }
 }
 
@@ -262,7 +300,7 @@ final class DashboardReadingsTests: XCTestCase {
         for _ in 0..<6 { clock.advance(1_000); scene.step() }
         clock.advance(100)
         XCTAssertEqual(session.state, .ready)
-        let r = DashboardReadings(telemetry: session.telemetry, nowMs: clock.nowMs)
+        let r = DashboardReadings(telemetry: session.telemetry, nowMs: clock.nowMs, linkUp: true)
         XCTAssertEqual(r.batteryPercent, 74)
         XCTAssertEqual(r.voltage.number, "52.0")
         XCTAssertEqual(r.voltage.unit, "V")
@@ -290,12 +328,92 @@ final class DashboardReadingsTests: XCTestCase {
         XCTAssertTrue(r.groups.isEmpty || r.groups.allSatisfy { $0.metrics.isEmpty == false })
     }
 
-    func testStaleChargingReadingsStopCounting() {
+    private func battery(chargingState: UInt8, milliamps: UInt32, at ms: Int64, into t: Telemetry) {
+        var b = [UInt8](repeating: 0, count: 14)
+        b[2] = 70
+        for i in 0..<4 { b[3 + i] = UInt8((51_000 >> (8 * i)) & 255) }
+        for i in 0..<4 { b[7 + i] = UInt8((milliamps >> (8 * UInt32(i))) & 255) }
+        b[13] = chargingState // charging state (data 12)
+        t.accept(cmd: 0x72, dataWithStatus: b, elapsedMs: ms)
+    }
+
+    func testChargingFollowsAndroidsChargingStateRule() {
+        // A live charging_state of 1: Charging.
         let t = Telemetry()
-        var battery = [UInt8](repeating: 0, count: 14)
-        battery[13] = 1 // charging state (data 12)
-        t.accept(cmd: 0x72, dataWithStatus: battery, elapsedMs: 1_000)
-        XCTAssertEqual(DashboardReadings(telemetry: t, nowMs: 1_000 + 7_000).charging, true)
-        XCTAssertEqual(DashboardReadings(telemetry: t, nowMs: 1_000 + 7_001).charging, false)
+        battery(chargingState: 1, milliamps: 0x8000_0000 | 2_160, at: 1_000, into: t)
+        XCTAssertEqual(DashboardReadings(telemetry: t, nowMs: 1_000, linkUp: true).charging, true)
+        // Riding: a large current but charging_state 0. Never Charging (the scooter-off rule's current test isn't used).
+        let ride = Telemetry()
+        battery(chargingState: 0, milliamps: 8_000, at: 1_000, into: ride)
+        XCTAssertEqual(DashboardReadings(telemetry: ride, nowMs: 1_000, linkUp: true).charging, false)
+        let riding = Telemetry()
+        battery(chargingState: 0, milliamps: 0x8000_0000 | 8_000, at: 1_000, into: riding)
+        XCTAssertEqual(DashboardReadings(telemetry: riding, nowMs: 1_000, linkUp: true).charging, false)
+        // Other non-zero states are not charging on Android's Home either.
+        let two = Telemetry()
+        battery(chargingState: 2, milliamps: 0, at: 1_000, into: two)
+        XCTAssertEqual(DashboardReadings(telemetry: two, nowMs: 1_000, linkUp: true).charging, false)
+    }
+
+    func testStaleEvidenceMakesNoChargingClaim() {
+        let t = Telemetry()
+        battery(chargingState: 1, milliamps: 0, at: 1_000, into: t)
+        XCTAssertEqual(DashboardReadings(telemetry: t, nowMs: 1_000 + 15_000, linkUp: true).charging, true)
+        // Older than its 15 s rule: no claim at all, not "Not charging".
+        XCTAssertNil(DashboardReadings(telemetry: t, nowMs: 1_000 + 15_001, linkUp: true).charging)
+        // The link down: no claim either, however fresh.
+        XCTAssertNil(DashboardReadings(telemetry: t, nowMs: 1_000, linkUp: false).charging)
+    }
+
+    func testEachReadingAgesByItsOwnRule() {
+        let t = Telemetry()
+        battery(chargingState: 0, milliamps: 1_000, at: 1_000, into: t)
+        // A ride report with speed at 2 s; then only battery reads keep arriving.
+        var ride = [UInt8](repeating: 0, count: 19)
+        ride[3] = 0xc8 // 20.0 km/h
+        t.accept(cmd: 0x92, dataWithStatus: ride, elapsedMs: 2_000)
+        battery(chargingState: 0, milliamps: 1_000, at: 16_500, into: t)
+        let r = DashboardReadings(telemetry: t, nowMs: 17_500, linkUp: true)
+        XCTAssertEqual(r.speed.number, "20.0")
+        XCTAssertFalse(r.speed.live, "a speed 15.5 s old isn't current")
+        XCTAssertTrue(r.voltage.live)
+        XCTAssertTrue(r.batteryLive)
+        XCTAssertFalse(r.liveKeys.contains("speed_kmh"))
+        XCTAssertTrue(r.liveKeys.contains("voltage_v"))
+        // Link down: the values stay, none is live.
+        let down = DashboardReadings(telemetry: t, nowMs: 17_500, linkUp: false)
+        XCTAssertEqual(down.voltage.number, r.voltage.number)
+        XCTAssertFalse(down.voltage.live)
+        XCTAssertTrue(down.liveKeys.isEmpty)
+    }
+
+    func testFreshnessRules() {
+        // TelemetryHistory.freshnessMs, by group and key.
+        XCTAssertEqual(ReadingFreshness.freshnessMs(key: "lock_status", group: Telemetry.groupSettings), 60_000)
+        XCTAssertEqual(ReadingFreshness.freshnessMs(key: "meter_version", group: Telemetry.groupDevice), 300_000)
+        XCTAssertEqual(ReadingFreshness.freshnessMs(key: "battery_manufactured", group: Telemetry.groupBattery), 300_000)
+        XCTAssertEqual(ReadingFreshness.freshnessMs(key: "rated_capacity_ah", group: Telemetry.groupBattery), 300_000)
+        XCTAssertEqual(ReadingFreshness.freshnessMs(key: "battery_health_percent", group: Telemetry.groupBattery), 300_000)
+        XCTAssertEqual(ReadingFreshness.freshnessMs(key: "health_adjusted_capacity_ah", group: Telemetry.groupBattery), 300_000)
+        XCTAssertEqual(ReadingFreshness.freshnessMs(key: "charge_cycles", group: Telemetry.groupBattery), 300_000)
+        XCTAssertEqual(ReadingFreshness.freshnessMs(key: "battery_serial_raw", group: Telemetry.groupDevice), 300_000)
+        XCTAssertEqual(ReadingFreshness.freshnessMs(key: "speed_kmh", group: Telemetry.groupRide), 15_000)
+        XCTAssertEqual(ReadingFreshness.freshnessMs(key: "charging_state", group: Telemetry.groupBattery), 15_000)
+        XCTAssertEqual(ReadingFreshness.freshnessMs(key: "response_70", group: Telemetry.groupDiagnostics), 15_000)
+        XCTAssertEqual(ReadingFreshness.freshnessMs(key: "unknown", group: nil), 15_000)
+        // StatusCadence.live
+        XCTAssertFalse(ReadingFreshness.live(readMs: 0, nowMs: 5, freshMs: 15_000))
+        XCTAssertFalse(ReadingFreshness.live(readMs: 10, nowMs: 5, freshMs: 15_000))
+        XCTAssertTrue(ReadingFreshness.live(readMs: 10, nowMs: 15_010, freshMs: 15_000))
+        XCTAssertFalse(ReadingFreshness.live(readMs: 10, nowMs: 15_011, freshMs: 15_000))
+    }
+
+    func testUnsignedCurrentShowsAsMagnitude() {
+        let t = Telemetry()
+        battery(chargingState: 0, milliamps: 0x8000_0000 | 2_000, at: 1_000, into: t)
+        XCTAssertEqual(DashboardReadings(telemetry: t, nowMs: 1_000, linkUp: true).current.number, "-2.0")
+        let unsigned = DashboardReadings(telemetry: t, nowMs: 1_000, linkUp: true, currentSigned: false)
+        XCTAssertEqual(unsigned.current.number, "2.0")
+        XCTAssertFalse(unsigned.currentSigned)
     }
 }

@@ -87,5 +87,61 @@ public final class OwnerKeyStore {
         return OwnerIdentity(hex: String(decoding: data, as: UTF8.self))
     }
 
-    public func remove(for scooter: UUID) throws { try backend.delete(account: scooter.uuidString) }
+    /// Removes the key and any pending one. Callers check ForgetGate first: never drop the only copy unconfirmed.
+    public func remove(for scooter: UUID) throws {
+        try backend.delete(account: scooter.uuidString)
+        try backend.delete(account: OwnerKeyStore.pendingAccount(scooter))
+    }
+
+    /// The stored key as text (12 upper-case hex characters), for Forget's "save it first" step. Never logged.
+    public func keyText(for scooter: UUID) -> String? {
+        guard let data = (try? backend.read(account: scooter.uuidString)) ?? nil else { return nil }
+        return OwnerKeyText.normalize(String(decoding: data, as: UTF8.self))
+    }
+
+    // MARK: a new key for a scooter that already has one
+
+    // Re-adding a saved scooter with a new key must not lose the old key to a typo: the new key waits here until it
+    // passes the owner check (promotePending), and a failure discards it (discardPending), so the old key stays.
+
+    static func pendingAccount(_ scooter: UUID) -> String { scooter.uuidString + ".pending" }
+
+    public func savePending(_ keyText: String, for scooter: UUID) throws {
+        guard let key = OwnerKeyText.normalize(keyText) else { throw SecretStoreError.invalidKey }
+        try backend.write(Data(key.utf8), account: OwnerKeyStore.pendingAccount(scooter))
+    }
+
+    public func hasPending(for scooter: UUID) -> Bool {
+        ((try? backend.read(account: OwnerKeyStore.pendingAccount(scooter))) ?? nil) != nil
+    }
+
+    /// The key the next owner check should offer: a pending key first, else the saved one.
+    public func keyForOwnerCheck(_ scooter: UUID) -> OwnerIdentity? {
+        if let data = (try? backend.read(account: OwnerKeyStore.pendingAccount(scooter))) ?? nil {
+            return OwnerIdentity(hex: String(decoding: data, as: UTF8.self))
+        }
+        return ownerIdentity(for: scooter)
+    }
+
+    /// The pending key passed the owner check: it becomes the saved key.
+    public func promotePending(for scooter: UUID) {
+        guard let data = (try? backend.read(account: OwnerKeyStore.pendingAccount(scooter))) ?? nil else { return }
+        do {
+            try backend.write(data, account: scooter.uuidString)
+            try backend.delete(account: OwnerKeyStore.pendingAccount(scooter))
+        } catch {
+            // Leave both: the saved key is untouched and the pending one is tried again next time.
+        }
+    }
+
+    /// The pending key failed (or was abandoned): drop it; the saved key was never touched.
+    public func discardPending(for scooter: UUID) {
+        try? backend.delete(account: OwnerKeyStore.pendingAccount(scooter))
+    }
+}
+
+/// Forget never drops the only copy of an owner key unconfirmed (the owner's rule: no path drops an owner key without a
+/// saved backup). Until key backups are ported, the owner must say they've saved the key Forget shows them.
+public enum ForgetGate {
+    public static func mayForget(hasKey: Bool, ownerConfirmedSaved: Bool) -> Bool { !hasKey || ownerConfirmedSaved }
 }

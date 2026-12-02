@@ -61,14 +61,30 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     let scooterID: UUID?
     let title: String
-    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var phase: Phase = .idle {
+        didSet {
+            guard phase != oldValue else { return }
+            // Readings are live only while the session is open: leaving .ready dims them at once.
+            if phase == .ready || oldValue == .ready { refresh() }
+            if phase == .checkingOwner { armOwnerCheckDeadline() }
+        }
+    }
     @Published private(set) var readings = DashboardReadings.empty
+    /// When the scooter last sent anything this app saw (wall clock), for "last seen".
+    @Published private(set) var lastSeen: Date?
     @Published private(set) var ownerCheckVariant = ""
     @Published private(set) var serial: String?
     var isSimulated: Bool { transport.isSimulated }
 
     /// Called once per session when it opens (serial read), to update the saved scooter.
     var onOpened: ((_ serial: String, _ candidate: ScooterCandidate?, _ advertisedPid: String?) -> Void)?
+    /// Called when the connection stops for the owner (a refused key, another scooter, no key), with the failure if the
+    /// session gave one. It may return words to show instead of the default.
+    var onStopped: ((_ failure: SessionFailure?) -> String?)?
+
+    /// How long an owner check may wait for the scooter's answer once its frame is written (the write itself has
+    /// Session.writeTimeoutMs). Then the attempt fails and reconnects, as a lost link does.
+    static let ownerCheckDeadlineMs: Int64 = 8_000
 
     private let transport: ConnectionTransport
     private let scheduler: SessionScheduler
@@ -80,6 +96,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private(set) var session: Session?
     private var userClosed = false
     private var opened = false
+    /// The last session's readings, kept after it ends so they stay on screen (dimmed) while reconnecting.
+    private var telemetry: Telemetry?
+    private var driveModeProduct = 0
+    private var powerSign = PowerSign()
+    private var deadlineToken = 0
 
     /// - Parameters:
     ///   - saved: the saved scooter as it is now (nil for the simulation).
@@ -143,10 +164,12 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             }
         }
         guard let owner = keyFor() else { return stop(L.noKey) }
+        powerSign = PowerSign()
         let s = Session(owner: owner, expectedSerial: saved()?.serial, advertisedPid: transport.advertisedPid ?? saved()?.advertisedPid,
                         link: transport.link, scheduler: scheduler)
         s.delegate = self
         session = s
+        telemetry = s.telemetry
         transport.attach(s)
         s.linkReady()
         catchUp()
@@ -158,6 +181,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
 
     func transportWriteFinished(_ success: Bool) {
+        // The owner check's wait for an answer starts once its frame is written.
+        if success && phase == .checkingOwner { armOwnerCheckDeadline() }
         session?.linkWriteFinished(success: success)
         catchUp()
     }
@@ -204,7 +229,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                 if !userClosed { phase = .reconnecting }
                 if transport.isSimulated { session = nil; transport.open() }
             default:
-                stop(L.failure(failure))
+                stop(L.failure(failure), failure: failure)
             }
         case .closed: break
         }
@@ -221,23 +246,50 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     // MARK: helpers
 
-    /// Re-reads the readings (the charging rule ages them).
-    func refresh() { if let session { publishReadings(session) } }
+    /// Re-reads the readings: each one ages by its own rule, so they're re-judged even when nothing arrives.
+    func refresh() {
+        guard let telemetry else { return }
+        let next = DashboardReadings(telemetry: telemetry, nowMs: scheduler.nowMs, linkUp: phase == .ready,
+                                     driveModeProduct: driveModeProduct, currentSigned: powerSign.signedNow)
+        if next != readings { readings = next }
+    }
 
     private func publishReadings(_ s: Session) {
-        let next = DashboardReadings(telemetry: s.telemetry, nowMs: scheduler.nowMs,
-                                     driveModeProduct: ModelNames.driveModeLabelProduct(s.identity))
-        if next != readings { readings = next }
+        telemetry = s.telemetry
+        driveModeProduct = ModelNames.driveModeLabelProduct(s.identity)
+        // PowerSign (Android's live displays): whether this scooter's current carries a direction.
+        if let state = s.telemetry.metric("current_sign_state"), let n = state.numericValue, n.isFinite { powerSign.signState(n) }
+        if let current = s.telemetry.number("current_a"), current.isFinite { powerSign.current(current) }
+        lastSeen = Date()
+        refresh()
+    }
+
+    /// The owner check gets an answer within ownerCheckDeadlineMs, or this attempt fails and reconnects (a reply lost
+    /// while the link stays up would otherwise leave "Checking the owner key" forever).
+    private func armOwnerCheckDeadline() {
+        deadlineToken += 1
+        let token = deadlineToken
+        let s = session
+        scheduler.after(ScooterConnection.ownerCheckDeadlineMs) { [weak self] in
+            guard let self, self.deadlineToken == token, self.phase == .checkingOwner, !self.userClosed,
+                  let s, s === self.session else { return }
+            self.log.info("owner check got no answer in time")
+            self.session = nil
+            self.phase = .reconnecting
+            s.close() // closes the link; the transport reports the drop (transportLost) and reopens
+            if self.transport.isSimulated { self.transport.open() }
+        }
     }
 
     private var isStopped: Bool { if case .stopped = phase { return true } else { return false } }
 
-    private func stop(_ why: String) {
+    private func stop(_ why: String, failure: SessionFailure? = nil) {
         let s = session
         session = nil
         s?.close()
         transport.shutdown()
-        phase = .stopped(why)
+        let note = onStopped?(failure)
+        phase = .stopped(note ?? why)
     }
 
     private func catchUp() { (scheduler as? CatchUpScheduler)?.runDue() }

@@ -14,6 +14,8 @@ final class AppModel: ObservableObject {
     let keys: OwnerKeyStore
     let bluetooth: BluetoothHub
     private let makeScheduler: () -> SessionScheduler
+    /// Tests: a stand-in for the Bluetooth transport of a saved scooter's connection.
+    var makeTransport: ((_ scooter: UUID, _ scheduler: SessionScheduler) -> ConnectionTransport)?
     private var connectionWatch: AnyCancellable?
     private var refreshTimer: Timer?
     private let log = Logger(subsystem: "com.jjricks.volt", category: "app")
@@ -44,11 +46,18 @@ final class AppModel: ObservableObject {
     }
 
     /// Add a scooter: saves the picked scooter (identifier, address, model ID) and its key, then connects to it.
+    /// For a scooter that's already saved with a key, the new key waits (OwnerKeyStore.savePending) until it passes the
+    /// owner check, so a mistyped key never replaces the one that works.
     @discardableResult
     func add(_ sighting: ScanSighting, keyText: String, name: String) throws -> SavedScooter {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if let existing = ScooterMatcher.match(sighting.candidate, among: store.scooters)?.scooter {
-            try keys.save(keyText, for: existing.id)
+            if keys.hasKey(for: existing.id) {
+                if keys.keyText(for: existing.id) == OwnerKeyText.normalize(keyText) { keys.discardPending(for: existing.id) }
+                else { try keys.savePending(keyText, for: existing.id) }
+            } else {
+                try keys.save(keyText, for: existing.id)
+            }
             store.record(existing.id, peripheralID: sighting.id, address: sighting.address, advertisedPid: sighting.advertisedPid)
             if !trimmedName.isEmpty, var s = store.scooter(existing.id) { s.name = trimmedName; store.put(s) }
             return store.scooter(existing.id) ?? existing
@@ -60,30 +69,48 @@ final class AppModel: ObservableObject {
         return scooter
     }
 
-    func forget(_ id: UUID) {
+    /// The key Forget shows so the owner can save it first (masked until they reveal it). nil: no key stored.
+    func keyToSaveBeforeForgetting(_ id: UUID) -> String? { keys.keyText(for: id) }
+
+    /// Forgets a scooter and its key. Refused (false) while it has a key the owner hasn't confirmed saving: no path drops
+    /// an owner key without a saved copy (ForgetGate).
+    @discardableResult
+    func forget(_ id: UUID, ownerConfirmedSaved: Bool) -> Bool {
+        guard ForgetGate.mayForget(hasKey: keys.hasKey(for: id), ownerConfirmedSaved: ownerConfirmedSaved) else { return false }
         if connection?.scooterID == id { disconnect() }
         try? keys.remove(for: id)
         store.remove(id)
+        return true
     }
 
     // MARK: connections
 
     /// The connection for this saved scooter, starting one if needed.
     @discardableResult
-    func connect(_ id: UUID, addPick: UUID? = nil) -> ScooterConnection? {
-        if let connection, connection.scooterID == id {
+    func connect(_ id: UUID, addPick: UUID? = nil, fresh: Bool = false) -> ScooterConnection? {
+        if let connection, connection.scooterID == id, !fresh {
             if connection.phase == .closed || isStopped(connection.phase) { connection.start() }
             return connection
         }
         guard let scooter = store.scooter(id) else { return nil }
         disconnect()
         let store = self.store, keys = self.keys
-        let transport = BluetoothTransport(hub: bluetooth, saved: { store.scooter(id) }, allSaved: { store.scooters })
-        let c = ScooterConnection(scooterID: id, title: displayName(scooter), transport: transport, scheduler: makeScheduler(),
+        let scheduler = makeScheduler()
+        let transport = makeTransport?(id, scheduler)
+            ?? BluetoothTransport(hub: bluetooth, saved: { store.scooter(id) }, allSaved: { store.scooters })
+        let c = ScooterConnection(scooterID: id, title: displayName(scooter), transport: transport, scheduler: scheduler,
                                   saved: { store.scooter(id) }, allSaved: { store.scooters },
-                                  keyFor: { keys.ownerIdentity(for: id) }, addPick: addPick)
+                                  keyFor: { keys.keyForOwnerCheck(id) }, addPick: addPick)
         c.onOpened = { serial, candidate, pid in
+            // The owner check passed: a new key from Add becomes the saved one.
+            keys.promotePending(for: id)
             store.record(id, peripheralID: candidate?.peripheralID, address: candidate?.hardwareAddress, advertisedPid: pid, serial: serial)
+        }
+        c.onStopped = { _ in
+            // A new key that didn't pass is dropped; the key that worked before stays.
+            guard keys.hasPending(for: id) else { return nil }
+            keys.discardPending(for: id)
+            return keys.hasKey(for: id) ? L.keptPreviousKey : nil
         }
         use(c)
         c.start()

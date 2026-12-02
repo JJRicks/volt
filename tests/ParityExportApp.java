@@ -10,9 +10,9 @@ import java.util.List;
  * checks it and tests/parity-export.sh rewrites it like the others.
  *
  * Covers the logic the app shell ports: a scooter's model name (ModelRegistry.modelName, for the scooter list) and its
- * drive-mode names (ModelRegistry.driveModeLabelProduct, for the dashboard), whether
- * typed text is an owner key (KeyRoute.ofIdentityInput's TYPED shape, for Add a scooter), and the charging rule
- * (ScooterPowerState.charging, for the dashboard).
+ * drive-mode names (ModelRegistry.driveModeLabelProduct, for the dashboard), whether typed text is an owner key
+ * (KeyRoute.ofIdentityInput's TYPED shape, for Add a scooter), and the simulator's serial (DeviceDescriptor.sku).
+ * The charging display follows DashboardScreen's live charging_state == 1 rule, which needs no golden cases.
  */
 final class ParityExportApp {
     private ParityExportApp() { }
@@ -21,7 +21,7 @@ final class ParityExportApp {
         ParityExport.Json out = new ParityExport.Json();
         out.open('{');
         out.key("format").str("volt-parity").key("version").num(ParityExport.VERSION).key("generator").str("tests/ParityExportApp.java")
-                .key("covers").str("ModelRegistry.modelName and driveModeLabelProduct, KeyRoute.ofIdentityInput (typed owner keys) and ScooterPowerState.charging");
+                .key("covers").str("ModelRegistry.modelName and driveModeLabelProduct, KeyRoute.ofIdentityInput (typed owner keys) and the simulator serial");
 
         out.key("modelNames").open('[');
         List<String> pids = new ArrayList<String>(Arrays.asList("", "2538", "25382", "25381", "2547", "9999", "12345", "65535",
@@ -59,25 +59,6 @@ final class ParityExportApp {
         }
         out.close(']');
 
-        out.key("charging").open('[');
-        Double[] states = {null, 0d, 1d, 2d, 255d};
-        Double[] currents = {null, 0d, 0.1, 0.19, 0.2, -0.2, -0.199, 2.16, -2.16, -10.09};
-        long[] ages = {-1, 0, 3500, CapabilityResolver.STATUS_MAX_AGE_MS, CapabilityResolver.STATUS_MAX_AGE_MS + 1};
-        for (Double state : states) {
-            for (long stateAge : ages) {
-                for (Double current : currents) {
-                    for (long currentAge : new long[] {-1, 0, CapabilityResolver.STATUS_MAX_AGE_MS + 1}) {
-                        out.open('{');
-                        if (state == null) out.key("state").nul(); else out.key("state").dbl(state);
-                        out.key("stateAgeMs").num(stateAge);
-                        if (current == null) out.key("current").nul(); else out.key("current").dbl(current);
-                        out.key("currentAgeMs").num(currentAge)
-                                .key("expect").bool(ScooterPowerState.charging(state, stateAge, current, currentAge)).close('}');
-                    }
-                }
-            }
-        }
-        out.close(']');
         // The iPhone simulator's made-up serial (SimulatedScooter.defaultSerial): a UT5 MAX in the official app's USA bucket.
         String simulated = "N2538000US0000001";
         DeviceDescriptor sim = DeviceDescriptor.of(simulated, "25382", 1, null, false, DeviceDescriptor.Transport.STANDARD, 0);

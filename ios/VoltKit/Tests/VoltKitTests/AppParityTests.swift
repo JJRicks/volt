@@ -41,16 +41,4 @@ final class AppParityTests: XCTestCase {
         XCTAssertEqual(ModelRegistry.resolve(DeviceIdentity(serial: serial, advertisedPid: SimulationScene.advertisedPid)).layer, .ut5Max)
     }
 
-    func testChargingRuleMatchesJava() throws {
-        let json = try Parity.load("app-v1.json")
-        let cases = json["charging"] as! [[String: Any]]
-        XCTAssertEqual(cases.count, 750)
-        for item in cases {
-            let result = ChargingRule.charging(chargingState: Parity.double(item["state"]),
-                                                    stateAgeMs: Int64(item["stateAgeMs"] as! Int),
-                                                    currentA: Parity.double(item["current"]),
-                                                    currentAgeMs: Int64(item["currentAgeMs"] as! Int))
-            XCTAssertEqual(result, item["expect"] as! Bool, "\(item)")
-        }
-    }
 }

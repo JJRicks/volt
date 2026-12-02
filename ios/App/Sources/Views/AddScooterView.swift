@@ -145,10 +145,20 @@ final class OwnerKeyEntry: ObservableObject {
             && (OwnerKeyText.digitCount(keyText) >= 12 || !keyText.unicodeScalars.allSatisfy {
                 $0.properties.isASCIIHexDigit || OwnerKeyText.separators.contains($0) })
     }
-    /// The hex digits typed so far (separators dropped), upper-case, for the six boxes.
+    /// The characters typed so far for the six boxes: separators dropped, printable ASCII upper-cased by ASCII rules,
+    /// anything else shown as "?" (the invalid-key hint explains), so no character (ß, say) can expand or trap.
     var digits: [Character] {
-        Array(keyText.unicodeScalars.filter { !OwnerKeyText.separators.contains($0) }.map { Character($0) }.prefix(12))
-            .map { Character($0.uppercased()) }
+        var out: [Character] = []
+        for scalar in keyText.unicodeScalars where !OwnerKeyText.separators.contains(scalar) {
+            guard out.count < 12 else { break }
+            let v = scalar.value
+            if v > 0x20 && v < 0x7f {
+                out.append(Character(Unicode.Scalar(v >= 0x61 && v <= 0x7a ? v - 0x20 : v)!))
+            } else {
+                out.append("?")
+            }
+        }
+        return out
     }
 }
 
@@ -230,7 +240,8 @@ struct OwnerKeyView: View {
         do {
             let scooter = try model.add(s, keyText: entry.keyText, name: entry.name)
             entry.keyText = ""
-            model.connect(scooter.id, addPick: s.id)
+            // A fresh connection, so a new key for a saved scooter is tried now (it stays pending until it passes).
+            model.connect(scooter.id, addPick: s.id, fresh: true)
             router.path = [.dashboard(scooter.id)]
         } catch {
             entry.error = L.saveFailed

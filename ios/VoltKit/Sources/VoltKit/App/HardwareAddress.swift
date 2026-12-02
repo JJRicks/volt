@@ -20,7 +20,8 @@ public struct HardwareAddress: Hashable, Sendable, CustomStringConvertible, Cust
         if trimmed.contains(":") { parts = trimmed.split(separator: ":", omittingEmptySubsequences: false) }
         else if trimmed.contains("-") { parts = trimmed.split(separator: "-", omittingEmptySubsequences: false) }
         else {
-            guard trimmed.utf8.count == 12 else { return nil }
+            // ASCII hex first: stepping two characters at a time is only safe once every character is one byte.
+            guard trimmed.utf8.count == 12, trimmed.unicodeScalars.allSatisfy({ $0.properties.isASCIIHexDigit }) else { return nil }
             var chunks: [Substring] = []
             var index = trimmed.startIndex
             while index < trimmed.endIndex {

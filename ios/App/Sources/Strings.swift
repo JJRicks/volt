@@ -19,6 +19,11 @@ enum L {
     static func forgetTitle(_ name: String) -> String { "Forget \(name)?" }
     static let forgetThis = "Forget this scooter"
     static let forgetMessage = "Removes its connection setup and owner key from this iPhone."
+    static let forgetSaveKeyTitle = "Save the owner key first"
+    static let forgetSaveKeyBody = "This iPhone holds the only copy Volt has of this scooter's owner key, and the scooter stays tied to it. Write it down or copy it somewhere safe before you forget the scooter."
+    static let copyKey = "Copy key"
+    static let copied = "Copied"
+    static let savedKeyConfirm = "I've saved this key somewhere safe"
     static let cancel = "Cancel"
     static let genericScooter = "NAVEE scooter"
     static let unknownModel = "Model not identified"
@@ -60,6 +65,7 @@ enum L {
         }
     }
     static let noKey = "No owner key is saved for this scooter"
+    static let keptPreviousKey = "The scooter refused the new owner key. Volt kept the key that worked before."
     static let notThisScooter = "This isn't the saved scooter, so Volt didn't offer its key"
 
     static func ownerCheck(_ variant: String) -> String {
@@ -93,7 +99,7 @@ enum L {
     static let ownerKeyHint = "12 characters, 0–9 and A–F. Spaces, colons and dashes are fine."
     static func ownerKeyCount(_ n: Int) -> String { "\(n) of 12" }
     static let ownerKeyInvalid = "That isn't an owner key: it needs exactly 12 characters, 0–9 and A–F."
-    static let ownerKeyStored = "Volt keeps the key in this iPhone's Keychain only. It never leaves the phone."
+    static let ownerKeyStored = "Volt keeps the key in this iPhone's Keychain and sends it only to your scooter."
     static let showKey = "Show key"
     static let hideKey = "Hide key"
     static let nameOptional = "Name (optional)"
@@ -129,6 +135,9 @@ enum L {
     static let connection = "Connection"
     static let status = "Status"
     static let ride = "Ride"
+    static func lastSeen(_ state: String, _ time: String) -> String { "\(state) · last seen \(time)" }
+    static let disconnectedWord = "Disconnected"
+    static let directionUnknown = "direction unknown"
     static let readOnlyNote = "Lock and unlock arrive in a later version. Volt only reads from the scooter for now."
     static let look = "Look"
     static let lookVolt = "Volt"

@@ -28,9 +28,8 @@ struct VoltDashboard: View {
                     SmallTile(symbol: "speedometer", label: L.speed, value: ValueText(state.r.speed))
                     SmallTile(symbol: "thermometer.medium", label: L.temperature, value: ValueText(state.r.temperature))
                     SmallTile(symbol: state.r.charging == true ? "bolt.batteryblock.fill" : "bolt.batteryblock",
-                              label: L.charging, value: nil, text: state.chargingText)
+                              label: L.charging, value: ValueText(text: state.chargingText, live: state.r.charging != nil), isText: true)
                 }
-                .opacity(state.live ? 1 : 0.55)
                 moreReadings
                 Text(L.readOnlyNote)
                     .font(Saira.font(.regular, 14, relativeTo: .footnote))
@@ -51,7 +50,7 @@ struct VoltDashboard: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Circle().fill(state.live ? VoltPalette.ok : VoltPalette.muted).frame(width: 8, height: 8).accessibilityHidden(true)
-                Text(state.live ? state.status + " · " + state.ownerCheck : state.status)
+                Text(state.live ? state.status + " · " + state.ownerCheck : state.statusLine)
             }
             .font(Saira.font(.regular, 15, relativeTo: .subheadline))
             .foregroundStyle(VoltPalette.muted)
@@ -110,7 +109,7 @@ struct VoltDashboard: View {
                         Text("%").font(Saira.font(.semibold, 34, relativeTo: .title))
                     }
                 }
-                .foregroundStyle(VoltPalette.text)
+                .foregroundStyle(state.r.batteryLive ? VoltPalette.text : VoltPalette.muted)
                 .minimumScaleFactor(0.6)
                 .lineLimit(1)
                 .accessibilityElement(children: .combine)
@@ -132,11 +131,10 @@ struct VoltDashboard: View {
                     }
                 }
             }
-            .opacity(state.live ? 1 : 0.55)
         }
     }
 
-    private var modeValue: ValueText { ValueText(text: state.r.driveMode ?? L.noReading) }
+    private var modeValue: ValueText { ValueText(text: state.r.driveMode ?? L.noReading, live: state.r.driveModeLive) }
 
     private var batteryLabel: some View {
         Text(L.battery)
@@ -169,14 +167,14 @@ struct VoltDashboard: View {
                     Text(L.lock)
                         .font(Saira.font(.regular, 14, relativeTo: .footnote))
                         .foregroundStyle(VoltPalette.muted)
+                    // The last lock state stays visible but muted once it isn't live: never shown as current.
                     Text(state.lockText)
                         .font(Saira.font(.semibold, 22, relativeTo: .title3))
-                        .foregroundStyle(VoltPalette.text)
+                        .foregroundStyle(state.r.lockLive ? VoltPalette.text : VoltPalette.muted)
                 }
                 Spacer(minLength: 0)
             }
             .accessibilityElement(children: .combine)
-            .opacity(state.live ? 1 : 0.55)
         }
     }
 
@@ -231,7 +229,8 @@ private struct Pair: View {
                 Text(value.number).font(Saira.font(.bold, 28, relativeTo: .title)).monospacedDigit()
                 if !value.unit.isEmpty { Text(value.unit).font(Saira.font(.semibold, 15, relativeTo: .subheadline)) }
             }
-            .foregroundStyle(accent && value.number != L.noReading ? VoltPalette.accentText : VoltPalette.text)
+            .foregroundStyle(!value.live ? VoltPalette.muted
+                             : accent && value.number != L.noReading ? VoltPalette.accentText : VoltPalette.text)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
         }
@@ -243,8 +242,9 @@ private struct SmallTile: View {
     @ScaledMetric(relativeTo: .title3) private var iconHeight: CGFloat = 28
     let symbol: String
     let label: String
-    let value: ValueText?
-    var text: String? = nil
+    let value: ValueText
+    /// A word (Charging), not a number with a unit.
+    var isText = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -258,19 +258,19 @@ private struct SmallTile: View {
                 .foregroundStyle(VoltPalette.muted)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
-            if let value {
+            if isText {
+                Text(value.number)
+                    .font(Saira.font(.semibold, 17, relativeTo: .body))
+                    .foregroundStyle(value.live ? VoltPalette.text : VoltPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
                 HStack(alignment: .firstTextBaseline, spacing: 3) {
                     Text(value.number).font(Saira.font(.bold, 24, relativeTo: .title2)).monospacedDigit()
                     Text(value.unit).font(Saira.font(.semibold, 13, relativeTo: .footnote))
                 }
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-                .foregroundStyle(VoltPalette.text)
-            } else if let text {
-                Text(text)
-                    .font(Saira.font(.semibold, 17, relativeTo: .body))
-                    .foregroundStyle(VoltPalette.text)
-                    .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(value.live ? VoltPalette.text : VoltPalette.muted)
             }
         }
         .padding(16)

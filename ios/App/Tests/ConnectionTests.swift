@@ -28,22 +28,42 @@ private final class FakeTransport: ConnectionTransport {
         self.candidate = candidate
     }
 
-    var link: ScooterLink { scooter }
+    /// When set, the scooter never answers the owner check (its writes still complete); closing the link reports
+    /// the drop as CoreBluetooth would.
+    var dropOwnerCheck = false
+    private(set) var mute: MuteLink?
+
+    var link: ScooterLink { dropOwnerCheck ? mute! : scooter }
     var isSimulated: Bool { false }
 
     func open() {
         opens += 1
         scooter = SimulatedScooter(owner: scooterKey, style: .aes, serial: serial, scheduler: scheduler)
         scooters.append(scooter)
+        if dropOwnerCheck { mute = MuteLink(scheduler: scheduler) { [weak self] in self?.events?.transportLost() } }
         events?.transportConnecting()
         scheduler.after(100) { [weak self] in self?.events?.transportReady() }
     }
 
-    func attach(_ session: Session) { scooter.session = session }
+    func attach(_ session: Session) { scooter.session = session; mute?.session = session }
     func shutdown() { shutdowns += 1; scooter?.close() }
 
     /// Every frame sent to any scooter of this transport.
     var written: [OutboundFrame] { scooters.flatMap(\.written) }
+}
+
+/// A link whose scooter takes every write and answers none.
+private final class MuteLink: ScooterLink {
+    weak var session: Session?
+    private let scheduler: ManualScheduler
+    private let onClose: () -> Void
+    private(set) var writes = 0
+    init(scheduler: ManualScheduler, onClose: @escaping () -> Void) { self.scheduler = scheduler; self.onClose = onClose }
+    func write(_ frame: OutboundFrame) {
+        writes += 1
+        scheduler.after(5) { [weak self] in self?.session?.linkWriteFinished(success: true) }
+    }
+    func close() { scheduler.after(20) { [onClose] in onClose() } }
 }
 
 final class ScooterConnectionTests: XCTestCase {
@@ -175,6 +195,11 @@ final class ScooterConnectionTests: XCTestCase {
         c.transportLost()
         XCTAssertEqual(c.phase, .reconnecting)
         XCTAssertEqual(c.readings.batteryPercent, 67, "the last readings stay on screen")
+        XCTAssertFalse(c.readings.lockLive, "but none of them is current: the lock state is a last-known value")
+        XCTAssertFalse(c.readings.batteryLive)
+        XCTAssertTrue(c.readings.liveKeys.isEmpty)
+        XCTAssertNil(c.readings.charging, "no charging claim without a live link")
+        XCTAssertNotNil(c.lastSeen)
         XCTAssertEqual(transport.opens, 2, "a pending connect is issued at once")
         clock.advance(3_000)
         XCTAssertEqual(c.phase, .ready)
@@ -190,6 +215,40 @@ final class ScooterConnectionTests: XCTestCase {
         XCTAssertEqual(c.phase, .reconnecting)
         // The real transport reports the disconnect that follows the session's close.
         c.transportLost()
+        clock.advance(3_000)
+        XCTAssertEqual(c.phase, .ready)
+    }
+
+    func testOwnerCheckWithNoAnswerFailsAndRetries() {
+        let saved = SavedScooter(peripheralID: peripheral, advertisedPid: "25382", serial: testSerial)
+        let (c, transport, clock) = connection(saved: saved, candidate: ScooterCandidate(peripheralID: peripheral))
+        transport.dropOwnerCheck = true
+        c.start()
+        clock.advance(1_000)
+        XCTAssertEqual(c.phase, .checkingOwner)
+        clock.advance(ScooterConnection.ownerCheckDeadlineMs - 1_000)
+        XCTAssertEqual(c.phase, .checkingOwner, "not yet: the deadline runs from the write")
+        clock.advance(1_000)
+        XCTAssertEqual(c.phase, .checkingOwner, "the retry is checking again")
+        XCTAssertGreaterThanOrEqual(transport.opens, 2, "the attempt failed and reconnected")
+        // Once the scooter answers again, the session opens.
+        transport.dropOwnerCheck = false
+        clock.advance(ScooterConnection.ownerCheckDeadlineMs + 1_000)
+        XCTAssertEqual(c.phase, .ready)
+    }
+
+    func testSimulationRecoversAfterASilence() {
+        let clock = ManualScheduler()
+        let transport = SimulatedTransport(scheduler: clock)
+        let c = ScooterConnection(scooterID: nil, title: L.simulatedScooter, transport: transport,
+                                  scheduler: clock, saved: { nil }, keyFor: { OwnerIdentity(hex: SimulationScene.ownerKey) })
+        c.start()
+        clock.advance(3_000)
+        XCTAssertEqual(c.phase, .ready)
+        let first = transport.scene
+        first.scooter.silent = true
+        clock.advance(20_000)
+        XCTAssertTrue(transport.scene !== first, "a fresh scene, not the one the failure closed")
         clock.advance(3_000)
         XCTAssertEqual(c.phase, .ready)
     }
@@ -257,9 +316,60 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(again.id, s.id)
         XCTAssertEqual(model.saved.count, 1)
         XCTAssertThrowsError(try model.add(sighting, keyText: "12345", name: ""))
-        model.forget(s.id)
+        // Forget never drops the only copy of a key unconfirmed.
+        XCTAssertFalse(model.forget(s.id, ownerConfirmedSaved: false))
+        XCTAssertEqual(model.saved.count, 1)
+        XCTAssertEqual(model.keyToSaveBeforeForgetting(s.id), "860012345678", "the key Forget shows to save")
+        XCTAssertTrue(model.forget(s.id, ownerConfirmedSaved: true))
         XCTAssertTrue(model.saved.isEmpty)
         XCTAssertTrue(secrets.accounts.isEmpty)
+    }
+
+    func testForgetWithoutAKeyNeedsNoConfirmation() {
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), makeScheduler: { ManualScheduler() })
+        let s = SavedScooter(hardwareAddress: "11:22:33:44:55:66")
+        model.store.put(s)
+        XCTAssertNil(model.keyToSaveBeforeForgetting(s.id))
+        XCTAssertTrue(model.forget(s.id, ownerConfirmedSaved: false))
+        XCTAssertTrue(model.saved.isEmpty)
+    }
+
+    /// Re-adding a saved scooter: the new key waits until the owner check, and a refused one leaves the old key.
+    private func readd(newKey: String, scooterKey: String) throws -> (AppModel, SavedScooter, ScooterConnection, ManualScheduler) {
+        let secrets = InMemorySecretBackend()
+        let clock = ManualScheduler()
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: secrets, makeScheduler: { clock })
+        let peripheral = UUID()
+        let sighting = ScanSighting(id: peripheral, name: "NAVEE", rssi: -50, advertisedPid: "25382",
+                                    address: HardwareAddress(text: "11:22:33:44:55:66"))
+        let s = try model.add(sighting, keyText: testKey, name: "")
+        model.makeTransport = { _, scheduler in
+            let t = FakeTransport(scheduler: scheduler as! ManualScheduler,
+                                  candidate: ScooterCandidate(peripheralID: peripheral, hardwareAddress: sighting.address))
+            t.scooterKey = scooterKey
+            return t
+        }
+        _ = try model.add(sighting, keyText: newKey, name: "")
+        XCTAssertEqual(model.keys.keyText(for: s.id), testKey, "nothing replaced before the owner check")
+        let c = try XCTUnwrap(model.connect(s.id, addPick: peripheral, fresh: true))
+        clock.advance(3_000)
+        return (model, s, c, clock)
+    }
+
+    func testReAddWithAWrongKeyKeepsTheOldOne() throws {
+        let (model, s, c, _) = try readd(newKey: "AAAAAAAAAAAA", scooterKey: testKey)
+        XCTAssertEqual(c.phase, .stopped(L.keptPreviousKey))
+        XCTAssertEqual(model.keys.keyText(for: s.id), testKey, "the key that worked is still saved")
+        XCTAssertFalse(model.keys.hasPending(for: s.id))
+        // Trying again uses the kept key and connects.
+        model.connect(s.id)
+    }
+
+    func testReAddWithTheRightNewKeyReplacesTheOldOne() throws {
+        let (model, s, c, _) = try readd(newKey: "ABCDEF012345", scooterKey: "ABCDEF012345")
+        XCTAssertEqual(c.phase, .ready)
+        XCTAssertEqual(model.keys.keyText(for: s.id), "ABCDEF012345")
+        XCTAssertFalse(model.keys.hasPending(for: s.id))
     }
 
     func testRowsShowModelAndState() {
@@ -304,6 +414,13 @@ final class OwnerKeyEntryTests: XCTestCase {
         XCTAssertTrue(e.showsInvalid)
         XCTAssertEqual(String(e.digits), "8600123456" + "7X")
         XCTAssertFalse(e.canSave)
+        // Pasting characters that aren't ASCII hex never traps (ß upper-cases to two letters).
+        e.keyText = "ßßßß 1234 5678"
+        XCTAssertEqual(String(e.digits), "????12345678")
+        XCTAssertTrue(e.showsInvalid)
+        e.keyText = "ﬀ86001234567８"
+        XCTAssertFalse(e.canSave)
+        _ = e.digits
         e.keyText = "8600 1234 5678"
         XCTAssertTrue(e.canSave)
         XCTAssertEqual(e.normalized, "860012345678")

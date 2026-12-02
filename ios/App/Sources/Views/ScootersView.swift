@@ -3,6 +3,7 @@
 // simulation. Tapping a card opens its dashboard.
 
 import SwiftUI
+import UniformTypeIdentifiers
 import VoltKit
 
 struct ScootersView: View {
@@ -75,13 +76,10 @@ struct ScootersView: View {
             .padding(.top, 8)
         }
         .navigationTitle("")
-        .confirmationDialog(forgetting.map { L.forgetTitle($0.title) } ?? L.forgetThis,
-                            isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
-                            titleVisibility: .visible, presenting: forgetting) { row in
-            Button(L.forget, role: .destructive) { model.forget(row.id) }
-            Button(L.cancel, role: .cancel) {}
-        } message: { _ in
-            Text(L.forgetMessage)
+        .sheet(item: $forgetting) { row in
+            ForgetSheet(row: row, key: model.keyToSaveBeforeForgetting(row.id)) { confirmed in
+                model.forget(row.id, ownerConfirmedSaved: confirmed)
+            }
         }
     }
 }
@@ -159,5 +157,96 @@ struct ScooterCard: View {
                 .font(Saira.font(.regular, 17, relativeTo: .body))
                 .foregroundStyle(VoltPalette.muted)
         }
+    }
+}
+
+/// Forget, with the owner's rule: no path drops an owner key without a saved copy. Until key backups come to the iPhone,
+/// the sheet shows the key (masked, with reveal and Copy) and Forget waits for the owner to confirm they've saved it.
+struct ForgetSheet: View {
+    let row: ScooterRow
+    /// The stored key, nil when there's none (then Forget needs no confirmation).
+    let key: String?
+    /// Forgets; returns false if refused.
+    let forget: (_ confirmedSaved: Bool) -> Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var revealed = false
+    @State private var confirmed = false
+    @State private var copied = false
+
+    var body: some View {
+        NavigationStack {
+            VoltPage(title: L.forgetTitle(row.title), subtitle: L.forgetMessage) {
+                if let key {
+                    VoltCard(outlined: true) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text(L.forgetSaveKeyTitle)
+                                .font(Saira.font(.bold, 20, relativeTo: .title3))
+                                .foregroundStyle(VoltPalette.text)
+                            Text(L.forgetSaveKeyBody)
+                                .font(Saira.font(.regular, 16, relativeTo: .subheadline))
+                                .foregroundStyle(VoltPalette.muted)
+                            Text(revealed ? ForgetSheet.grouped(key) : "•••• •••• ••••")
+                                .font(Saira.font(.semibold, 26, relativeTo: .title2))
+                                .monospaced()
+                                .foregroundStyle(VoltPalette.text)
+                                .textSelection(.enabled)
+                                .padding(.vertical, 4)
+                                .accessibilityLabel(L.ownerKey)
+                                .accessibilityValue(revealed ? ForgetSheet.grouped(key) : L.keyBoxAccessibility(12))
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 16) { revealButton; copyButton }
+                                VStack(alignment: .leading, spacing: 8) { revealButton; copyButton }
+                            }
+                            Toggle(isOn: $confirmed) {
+                                Text(L.savedKeyConfirm)
+                                    .font(Saira.font(.semibold, 17, relativeTo: .body))
+                                    .foregroundStyle(VoltPalette.text)
+                            }
+                            .tint(VoltPalette.accent)
+                        }
+                    }
+                }
+            } bottom: {
+                VStack(spacing: 10) {
+                    Button(L.forget) { if forget(confirmed) { dismiss() } }
+                        .buttonStyle(VoltPrimaryButtonStyle())
+                        .disabled(!ForgetGate.mayForget(hasKey: key != nil, ownerConfirmedSaved: confirmed))
+                    Button(L.cancel) { dismiss() }
+                        .font(Saira.font(.semibold, 17, relativeTo: .body))
+                        .foregroundStyle(VoltPalette.accentText)
+                        .frame(minHeight: 44)
+                }
+            }
+        }
+    }
+
+    private var revealButton: some View {
+        Button { revealed.toggle() } label: {
+            Label(revealed ? L.hideKey : L.showKey, systemImage: revealed ? "eye.slash" : "eye")
+        }
+        .font(Saira.font(.semibold, 17, relativeTo: .body))
+        .foregroundStyle(VoltPalette.accentText)
+    }
+
+    private var copyButton: some View {
+        Button {
+            guard let key else { return }
+            // This device only, and gone after two minutes: the key shouldn't linger on the pasteboard or sync.
+            UIPasteboard.general.setItems([[UTType.plainText.identifier: key]],
+                                          options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
+            copied = true
+        } label: {
+            Label(copied ? L.copied : L.copyKey, systemImage: copied ? "checkmark" : "doc.on.doc")
+        }
+        .font(Saira.font(.semibold, 17, relativeTo: .body))
+        .foregroundStyle(VoltPalette.accentText)
+    }
+
+    /// "860012345678" → "8600 1234 5678".
+    static func grouped(_ key: String) -> String {
+        stride(from: 0, to: key.count, by: 4).map { i -> String in
+            let start = key.index(key.startIndex, offsetBy: i)
+            return String(key[start..<key.index(start, offsetBy: min(4, key.count - i))])
+        }.joined(separator: " ")
     }
 }

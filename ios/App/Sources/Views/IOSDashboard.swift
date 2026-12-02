@@ -36,36 +36,34 @@ struct IOSDashboard: View {
                     }
                 }
                 .padding(.vertical, 6)
-                .opacity(state.live ? 1 : 0.5)
+                .opacity(state.r.batteryLive ? 1 : 0.5)
             }
 
             Section(L.status) {
                 ReadingRow(symbol: state.live ? "dot.radiowaves.left.and.right" : "antenna.radiowaves.left.and.right.slash",
-                           label: L.connection, value: state.stoppedReason ?? state.status, busy: state.busy)
+                           label: L.connection, value: state.stoppedReason ?? state.statusLine, busy: state.busy)
                 if state.stoppedReason != nil {
                     Button(L.tryAgain, action: retry)
                 }
                 ReadingRow(symbol: "key", label: L.ownerKey, value: state.ownerCheck)
-                ReadingRow(symbol: state.lockSymbol, label: L.lock, value: state.lockText)
+                ReadingRow(symbol: state.lockSymbol, label: L.lock, value: state.lockText, live: state.r.lockLive)
                 ReadingRow(symbol: state.r.charging == true ? "bolt.batteryblock.fill" : "bolt.batteryblock", label: L.charging,
-                           value: state.chargingText)
+                           value: state.chargingText, live: state.r.charging != nil)
             }
 
             Section(L.battery) {
-                ReadingRow(symbol: "bolt", label: L.voltage, value: ValueText(state.r.voltage).joined)
-                ReadingRow(symbol: "arrow.up.arrow.down", label: L.current, value: ValueText(state.r.current).joined)
-                ReadingRow(symbol: "gauge.with.dots.needle.33percent", label: L.power, value: ValueText(state.r.power).joined)
-                ReadingRow(symbol: "thermometer.medium", label: L.temperature, value: ValueText(state.r.temperature).joined)
+                ReadingRow(symbol: "bolt", label: L.voltage, value: ValueText(state.r.voltage).joined, live: state.r.voltage.live)
+                ReadingRow(symbol: "arrow.up.arrow.down", label: L.current, value: ValueText(state.r.current).joined, live: state.r.current.live)
+                ReadingRow(symbol: "gauge.with.dots.needle.33percent", label: L.power, value: ValueText(state.r.power).joined, live: state.r.power.live)
+                ReadingRow(symbol: "thermometer.medium", label: L.temperature, value: ValueText(state.r.temperature).joined, live: state.r.temperature.live)
             }
-            .opacity(state.live ? 1 : 0.5)
 
             Section(L.ride) {
-                ReadingRow(symbol: "speedometer", label: L.speed, value: ValueText(state.r.speed).joined)
-                ReadingRow(symbol: "gauge.with.needle", label: L.driveMode, value: state.r.driveMode ?? L.noReading)
-                ReadingRow(symbol: "map", label: L.range, value: ValueText(state.r.range).joined)
-                ReadingRow(symbol: "road.lanes", label: L.odometer, value: ValueText(state.r.odometer).joined)
+                ReadingRow(symbol: "speedometer", label: L.speed, value: ValueText(state.r.speed).joined, live: state.r.speed.live)
+                ReadingRow(symbol: "gauge.with.needle", label: L.driveMode, value: state.r.driveMode ?? L.noReading, live: state.r.driveModeLive)
+                ReadingRow(symbol: "map", label: L.range, value: ValueText(state.r.range).joined, live: state.r.range.live)
+                ReadingRow(symbol: "road.lanes", label: L.odometer, value: ValueText(state.r.odometer).joined, live: state.r.odometer.live)
             }
-            .opacity(state.live ? 1 : 0.5)
 
             Section {
                 NavigationLink(value: Route.moreReadings) {
@@ -87,6 +85,8 @@ struct ReadingRow: View {
     let label: String
     let value: String
     var busy = false
+    /// A last-known value (not live) is drawn fainter.
+    var live = true
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -107,7 +107,7 @@ struct ReadingRow: View {
     private var valueView: some View {
         HStack(spacing: 6) {
             if busy { ProgressView().controlSize(.small) }
-            Text(value).foregroundStyle(.secondary).monospacedDigit()
+            Text(value).foregroundStyle(live ? .secondary : .tertiary).monospacedDigit()
         }
     }
 }

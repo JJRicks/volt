@@ -7,7 +7,9 @@ import VoltKit
 
 final class SimulatedTransport: ConnectionTransport {
     weak var events: TransportEvents?
-    let scene: SimulationScene
+    /// The scene for the current attempt: each open builds a fresh one, because a scooter the session closed (after a
+    /// suspension's silence, say) stays closed.
+    private(set) var scene: SimulationScene
     private let scheduler: SessionScheduler
     private var running = false
     private var generation = 0
@@ -25,6 +27,7 @@ final class SimulatedTransport: ConnectionTransport {
     func open() {
         generation += 1
         running = true
+        if scene.scooter.closed { scene = SimulationScene(scheduler: scheduler) }
         let g = generation
         events?.transportConnecting()
         scheduler.after(300) { [weak self] in

@@ -71,6 +71,7 @@ struct DashboardState {
     let stoppedReason: String?
     let ownerCheck: String
     let isSimulated: Bool
+    let lastSeen: Date?
     let r: DashboardReadings
 
     init(_ c: ScooterConnection) {
@@ -85,6 +86,7 @@ struct DashboardState {
         default: busy = false
         }
         if case .stopped(let why) = c.phase { stoppedReason = why } else { stoppedReason = nil }
+        lastSeen = c.lastSeen
         ownerCheck = L.ownerCheck(c.ownerCheckVariant)
         isSimulated = c.isSimulated
         r = c.readings
@@ -98,8 +100,15 @@ struct DashboardState {
         }
     }
     var lockSymbol: String { r.lock == .unlocked ? "lock.open.fill" : r.lock == .locked ? "lock.fill" : "lock.slash" }
-    var chargingText: String { r.charging == true ? L.charging : r.charging == false ? L.notCharging : L.chargingUnknown }
+    /// Android's rule: "Charging" only for a live charging_state of 1; no live state, no claim (a dash).
+    var chargingText: String { r.charging == true ? L.charging : r.charging == false ? L.notCharging : L.noReading }
     var rangeLine: String? { r.range.number.map(L.percentLeft) }
+    /// Android's connection line when the link isn't live: "Disconnected · last seen 2:49 AM" (or Reconnecting…).
+    var statusLine: String {
+        guard !live, let lastSeen else { return status }
+        return L.lastSeen(status == L.notConnected ? L.disconnectedWord : status,
+                          lastSeen.formatted(date: .omitted, time: .shortened))
+    }
     var batteryText: String { r.batteryPercent.map(String.init) ?? L.noReading }
 }
 
@@ -131,10 +140,13 @@ struct DashboardContent: View {
 struct ValueText {
     let number: String
     let unit: String
+    /// Live by the reading's own rule; a last-known value is drawn muted, as Android greys it.
+    let live: Bool
     init(_ v: ReadingValue) {
         number = v.number ?? L.noReading
         unit = v.number == nil ? "" : v.unit
+        live = v.live
     }
     var joined: String { unit.isEmpty ? number : number + " " + unit }
-    init(text: String) { number = text; unit = "" }
+    init(text: String, live: Bool) { number = text; unit = ""; self.live = live }
 }
