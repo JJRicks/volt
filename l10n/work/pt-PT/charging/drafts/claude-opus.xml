@@ -83,4 +83,8 @@
     <string name="charging_schedule_enable_not_confirmed" volt:src="634e2ebcee0b6520bffd2454e166fd1de348658d">O início do carregamento mudou, mas a ativação da programação não foi confirmada</string>
     <string name="charging_schedule_connection_changed" volt:src="25fe61147b8404efb684ce3a9bfda49efc2c7207">A ligação mudou; verifica a programação da trotinete antes de tentares novamente</string>
     <string name="charging_schedule_stopped_before_finish" volt:src="7bc9b4b59362f543f1dda93235a136bf1848b91b">A Volt parou antes de terminar; verifica se o carregamento programado está desativado</string>
+    <string name="charging_keep_on_row" volt:src="cf06927fcaab79d104a249b47de6d185815454c2">Manter a trotinete ligada durante o carregamento</string>
+    <string name="charging_keep_on_row_detail" volt:src="60430110660bf622667ba9cce0318ab71b228e45">A duração do bloqueio passa para 24 h enquanto a trotinete carrega bloqueada e depois volta à tua</string>
+    <string name="charging_keep_on_line" volt:src="357e31a5e6fcbc47f917582e551b4ac1d985aee0">Duração do bloqueio %1$s a carregar · depois %2$s</string>
+    <string name="charging_keep_on_line_short" volt:src="6936c522a876c255a4ff54a1b012ccf140248fdc">Bloqueio %1$s · depois %2$s</string>
 </resources>

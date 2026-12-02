@@ -31,3 +31,4 @@
 {"calls":1,"chunk":0,"draft":"openai","keys":10,"model":"gpt-6.1-terra","model_reported":"gpt-6.1-terra","provider":"openai","received":10,"stage":"draft","top_up":true,"when":"2026-12-02T02:37:50Z"}
 {"chunk":0,"draft":"google","keys":10,"model":"gemini-3.8-flash","provider":"google","stage":"api-call","step":"draft","usage":{"candidatesTokenCount":512,"promptTokenCount":15945,"thoughtsTokenCount":6047,"totalTokenCount":22504},"when":"2026-12-02T02:40:13Z"}
 {"calls":1,"chunk":0,"draft":"google","keys":10,"model":"gemini-3.8-flash","model_reported":"gemini-3.8-flash","provider":"google","received":10,"stage":"draft","top_up":true,"when":"2026-12-02T02:40:13Z"}
+{"chunks":1,"draft":"claude-opus","keys":10,"model":"claude-opus-5-5","problems":0,"provider":"claude","set":"d89ff3fab742","stage":"import-chunks","when":"2026-12-02T02:56:14Z"}
