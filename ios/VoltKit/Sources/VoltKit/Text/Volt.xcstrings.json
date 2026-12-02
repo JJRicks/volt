@@ -1651,6 +1651,7 @@
 "ios_owner_check_free":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Owner check passed (no challenge)"}}}},
 "ios_owner_check_pending":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Owner check not done yet"}}}},
 "ios_owner_check_simple":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Owner check passed (simple challenge)"}}}},
+"ios_percent_literal":{"comment":"Shown as written (formatted=\"false\"), as Android's T shows such a key: the parity case for a literal %, which ios/Parity/text-v1.json checks. Not on a screen yet.","extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"100%% charged"}}}},
 "ios_qr_later":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Coming later: scan the key from Volt's pairing page."}}}},
 "ios_qr_title":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Scan a QR code"}}}},
 "ios_readings_none":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"No readings yet."}}}},

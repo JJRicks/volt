@@ -35,6 +35,10 @@ on:
       - 'src/com/jjricks/volt/SettingsRows.java'
       - 'src/com/jjricks/volt/SettingsChange.java'
       - 'tests/ParityExportRides.java'
+      - 'tests/ParityExportRideRecorder.java'
+      - 'src/com/jjricks/volt/RideStore.java'
+      - 'src/com/jjricks/volt/RideHold.java'
+      - 'src/com/jjricks/volt/AutoStartPolicy.java'
       - 'tests/LiveRangeScenarios.java'
       - 'src/com/jjricks/volt/PowerSign.java'
       - 'src/com/jjricks/volt/LiveRangeEstimator.java'
@@ -81,6 +85,7 @@ on:
       - 'tools/l10n/gen_ios_catalog.py'
       - 'tools/l10n/ios_english_check.py'
       - 'tests/ParityExportText.java'
+      - 'tests/parity-exports.tsv'
       # The app bundles the Android app's Saira font files.
       - 'res/font/**'
   pull_request:

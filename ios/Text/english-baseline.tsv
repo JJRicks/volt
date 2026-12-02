@@ -29,6 +29,10 @@ ios/VoltKit/Sources/VoltKit/Outbound.swift	4	log descriptions (key hidden)
 ios/VoltKit/Sources/VoltKit/Prefs/PrefsRegistry.swift	303	registry notes on each backed-up key (where Android reads it, why it is kept): documentation data, never shown
 ios/VoltKit/Sources/VoltKit/Rides/LearnedRangeEstimate.swift	15	range estimate reasons: English in Java too (LearnedRangeEstimate); move with Android
 ios/VoltKit/Sources/VoltKit/Rides/RideChargeRule.swift	1	stored state encoding
+ios/VoltKit/Sources/VoltKit/Rides/RideJournal.swift	1	Java number spellings (Infinity)
+ios/VoltKit/Sources/VoltKit/Rides/RideLibrary.swift	1	journal RECOVER detail: file data, written byte for byte as RideStore.java writes it
+ios/VoltKit/Sources/VoltKit/Rides/RideNames.swift	1	"Mode " before a raw drive-mode name, as RidesScreen.java builds it (English there too); move with Android
+ios/VoltKit/Sources/VoltKit/Rides/RideRecorder.swift	3	journal gap reasons: file data, as ScooterService.java writes them
 ios/VoltKit/Sources/VoltKit/Rides/RideStore.swift	7	ride summary notes: English in Java too (RideStore); move with Android
 ios/VoltKit/Sources/VoltKit/Rides/RideText.swift	1	Java number spellings (Infinity)
 ios/VoltKit/Sources/VoltKit/Session.swift	8	session event log lines (diagnostics); the app shows its own L text

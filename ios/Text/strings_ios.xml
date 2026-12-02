@@ -98,4 +98,7 @@
     <string name="ios_sweep_progress">Progress</string>
     <string name="ios_sweep_title_list">Hardware sweep: list</string>
     <string name="ios_sweep_title">Hardware sweep</string>
+    <!-- Shown as written (formatted="false"), as Android's T shows such a key: the parity case for a literal %, which
+         ios/Parity/text-v1.json checks. Not on a screen yet. -->
+    <string name="ios_percent_literal" formatted="false">100% charged</string>
 </resources>

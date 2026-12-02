@@ -51,9 +51,11 @@ final class ParityExportText {
 
     /** A string (one "other" item) or a plural, as Android stores it. */
     static final class Entry {
-        final boolean plural, translatable;
+        final boolean plural, translatable, formatted;
         final Map<String, String> items = new LinkedHashMap<String, String>();
-        Entry(boolean plural, boolean translatable) { this.plural = plural; this.translatable = translatable; }
+        Entry(boolean plural, boolean translatable, boolean formatted) {
+            this.plural = plural; this.translatable = translatable; this.formatted = formatted;
+        }
     }
 
     static String build(Path repo) throws Exception {
@@ -115,8 +117,9 @@ final class ParityExportText {
                 for (Map.Entry<String, Entry> e : ios.entrySet()) {
                     String key = e.getKey(), sig = signatures.get(key);
                     Entry entry = e.getValue();
+                    // As T decides (gen_catalog.flag): formatted unless formatted="false", and only when the text holds a %.
                     boolean formatted = false;
-                    for (String text : entry.items.values()) formatted |= text.indexOf('%') >= 0;
+                    for (String text : entry.items.values()) formatted |= entry.formatted && text.indexOf('%') >= 0;
                     if (entry.plural) {
                         for (long q : QUANTITIES) {
                             String text = q == 1 && entry.items.containsKey("one") ? entry.items.get("one") : entry.items.get("other");
@@ -124,6 +127,9 @@ final class ParityExportText {
                         }
                     } else if (formatted) {
                         cases.add(new Object[] {lang.tag, key, null, sig, String.format(Locale.ROOT, entry.items.get("other"), args(sig, null))});
+                    } else if (entry.items.get("other").indexOf('%') >= 0) {
+                        // A % shown as written (formatted="false"): its own case, so a mistaken format shows by name.
+                        cases.add(new Object[] {lang.tag, key, null, sig, entry.items.get("other")});
                     } else {
                         plain.put(key, entry.items.get("other"));
                     }
@@ -295,12 +301,13 @@ final class ParityExportText {
             String name = e.getAttribute("name");
             if (name.equals("l10n_tag")) continue;
             boolean translatable = !"false".equals(e.getAttribute("translatable"));
+            boolean formatted = !"false".equals(e.getAttribute("formatted"));
             if (e.getLocalName().equals("string")) {
-                Entry entry = new Entry(false, translatable);
+                Entry entry = new Entry(false, translatable, formatted);
                 entry.items.put("other", decode(e.getTextContent()));
                 out.put(name, entry);
             } else if (e.getLocalName().equals("plurals")) {
-                Entry entry = new Entry(true, translatable);
+                Entry entry = new Entry(true, translatable, formatted);
                 NodeList items = e.getElementsByTagName("item");
                 for (int k = 0; k < items.getLength(); k++) {
                     Element item = (Element) items.item(k);
