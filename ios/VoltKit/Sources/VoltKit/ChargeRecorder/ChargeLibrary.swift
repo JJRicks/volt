@@ -466,7 +466,11 @@ public final class ChargeLibrary {
         Self.setModified(temporary, modified)
         if Self.modified(temporary) != modified { return false }
         if file.lastPathComponent == activeName || !Self.exists(file) || Self.length(file) != length || Self.modified(file) != modified { return false }
+        #if canImport(Darwin)
         do { _ = try FileManager.default.replaceItemAt(file, withItemAt: temporary) } catch { return false }
+        #else
+        guard LinuxTestFiles.replace(file, with: temporary) else { return false }   // Linux CI only
+        #endif
         Self.setModified(file, modified)
         known[file.lastPathComponent] = Known(length: Self.length(file), modified: Self.modified(file), facts: facts, packed: true)
         return true

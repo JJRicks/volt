@@ -125,7 +125,11 @@ public final class ChargeRecorder {
             guard let bytes = try? Data(contentsOf: current), let rewritten = Self.rewriteHeader(bytes, { $0[2] = to.rawValue }) else { return false }
             let temporary = library.url(current.lastPathComponent + ".mapping")
             guard FileManager.default.createFile(atPath: temporary.path, contents: rewritten) else { return false }
+            #if canImport(Darwin)
             do { _ = try FileManager.default.replaceItemAt(current, withItemAt: temporary) } catch { try? FileManager.default.removeItem(at: temporary); return false }
+            #else
+            guard LinuxTestFiles.replace(current, with: temporary) else { try? FileManager.default.removeItem(at: temporary); return false }   // Linux CI only
+            #endif
             charger = to
         }
         var id = Store.automaticId(current.lastPathComponent, newSource)

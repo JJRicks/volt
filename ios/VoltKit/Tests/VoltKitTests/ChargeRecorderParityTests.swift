@@ -2,7 +2,9 @@
 // the same operations write the same journal bytes; Java's journals read to the same facts and evidence; the same folders
 // recover, rotate, compress (byte for byte, SHA-256), list, export and teach the same curves. Every comparison is exact:
 // nothing here passes through exp, log, pow or sqrt.
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
 import XCTest
 @testable import VoltKit
 
@@ -21,7 +23,12 @@ enum ChargeRecorderParity {
     static func source(_ value: Any?) -> Store.LabelSource? { (value as? String).flatMap(Store.LabelSource.init(rawValue:)) }
     static func javaName<T: RawRepresentable>(_ value: T?) -> String where T.RawValue == String { value?.rawValue ?? "null" }
     static func bits(_ value: Double?) -> String { value.map { String(format: "%016llx", $0.bitPattern) } ?? "null" }
+    #if canImport(CryptoKit)
     static func sha256(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+    #else
+    // Linux CI (no CryptoKit): VoltKit's Linux-only SHA-256, held to FIPS 180-4 by LinuxTestCryptoTests.
+    static func sha256(_ data: Data) -> String { LinuxTestSHA256.hash([UInt8](data)).map { String(format: "%02x", $0) }.joined() }
+    #endif
 
     static func value(_ json: Any?) -> Store.Value? {
         guard let json = json as? [String: Any] else { return nil }
