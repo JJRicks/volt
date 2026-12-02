@@ -1,5 +1,17 @@
 VOLT 2.0.7 — RIDING TOTALS, MAINTENANCE NUMBERS, MAP STORAGE, THE SLOW FINISH, KEEP THE SCOOTER ON WHILE CHARGING (versionCode 67)
-Draft, December 1, 2026. The release checks below are still to run.
+Built, swept and tagged at commit 78820a4b, #684's merge into main,
+December 1, 2026. That merge is the release commit (RELEASING.md step
+2): the candidate was built on it, and the tests, ship_check and the
+VOLT_RELEASE=1 build ran again on it before the draft. When the final
+build ran, main was still at the release commit, so the checked, built
+and tagged commit is one SHA (step 7). One pull request merged into main
+after the final build and before the publish: #686, which changes
+android-tests/DashboardValidation.java only (see dashboard under the
+sweep below). The draft and publish scripts checked that only test and
+docs files changed after the release commit, here
+android-tests/DashboardValidation.java alone, so main is ahead of the
+tag by test code only. The release APK is identical to the swept one
+outside META-INF. Its hash is recorded below, after publishing.
 
 - Cut from main. Every pull request merged into main since v2.0.6
   (007ae64e) is in it:
@@ -25,11 +37,25 @@ Draft, December 1, 2026. The release checks below are still to run.
   (2.0.6's record in this file), #671 and #679 change docs only; none
   changes the app. #682 (the update notes' ellipsis after a sentence end
   and Clear emptying the old cache), the language top-up for this
-  release's 44 new texts and this release's own version, changelog and
-  docs come after them.
-  [PHASE 2: the last PR merged before the release commit; for each PR,
-  CI on its merged head and the independent review on the head that
-  merged.]
+  release's 44 new texts (#685) and this release's own version,
+  changelog and docs come after them: #684 (version, changelog and docs)
+  merged after #685, and its merge is the release commit. That makes 31
+  pull requests: #654 to #685 apart from #683, a Keep the scooter on
+  while charging follow-up that is still open and not in this release.
+- Every one of the 31 merged with CI passing on its merged head (4 checks
+  each: android-build, core-tests, english-proof and web-setup), and the
+  release commit passed the same 4. On #685's head a first CI run was
+  cancelled when a second run on the same head started; the second
+  passed all 4.
+- The independent review: all 31 were reviewed by a Claude seat (Claude
+  Opus 5.5) and a GPT seat (GPT-6.1 Terra) together, 43 passes in all,
+  with both seats present on every pass. Earlier passes requested changes
+  on 7 of them (#655, #660, #661, #664, #666, #678 and #682); each was
+  fixed and reviewed again, #678 in four passes. No last pass requested
+  changes, and for all 31 the last pass was on the head that merged. The
+  69 P3s upheld on the last passes (on 23 of the 31) don't block; those
+  not fixed by a later pull request of this release are left for later
+  releases.
 - run-release-sweep.py lists 385 steps on main at #681's merge, 18 more
   than 2.0.6's 367, none removed: keep-on-charging-clean-fold, -look-344
   and -widgets (#678); lock-thumb-344-dark, -344-light, -fold-dark and
@@ -38,9 +64,13 @@ Draft, December 1, 2026. The release checks below are still to run.
   -344-large and -725 (#661); map-storage-344, -344-large and -fold
   (#659); ride-totals (#662). Every validation registered in
   android-tests/AndroidManifest.xml is covered (the script's own guard).
-  [PHASE 2: confirm the step list and counts on the release commit.]
-- Languages: [PHASE 2: ship_check --release --aapt required result and the
-  per-language counts, from the release commit. Before the top-up, 44
+  Confirmed on the release commit: 385 steps, the same list the sweep
+  below ran, and 18 more than v2.0.6's 367 with none removed (compared
+  with the list each release sweep ran).
+- Languages: ship_check --release --aapt required on the release commit:
+  PASS. All ten beta languages (es, pt-PT, pt-BR, sv, de, fr, it, nl, tr,
+  pl) have 0 of 4243 keys falling back to English, and aapt 36.1.0
+  compiled every language's texts exactly. Before the top-up, 44
   keys per language fell back to English: charging_keep_on_row,
   charging_keep_on_row_detail, charging_keep_on_line,
   charging_keep_on_line_short, hub_estimate_tip_keep_on,
@@ -51,24 +81,98 @@ Draft, December 1, 2026. The release checks below are still to run.
   maps_storage_counting, maps_storage_note, maps_storage_limit,
   maps_storage_clear, maps_storage_clear_title, maps_storage_clear_body
   and maps_unit_gigabyte (#659); more_update_notes_cut (#672); and the
-  sixteen rides_totals_* keys (#662, #665).]
-- Release candidate: [PHASE 2: commit, VOLT_RELEASE=1 build, APK SHA-256,
-  certificate equal to 2.0.6's, release gates, tests/run.sh suites, the
-  owner-capture guard, capture-owner and hardware-sweep tests.]
-- run-release-sweep.py on that build: [PHASE 2: emulators used, steps
-  listed, first-pass gating and report-only numbers as printed (from the
-  merged result of a split sweep, with its pseudo-locale note), each rerun
-  and why, numbers after reruns, rides-timing, ride auto-save.] The sweep
-  runs on the shared test machines and this Mac, under the owner's
-  standing approval for release candidates on the shared test machines
-  (RELEASING.md step 4, from November 20, 2026).
-- Hardware: [PHASE 2: the parked hardware sweep's report.md outcomes, or
-  the owner's decision to ship without one.] Not yet tried on real
-  hardware: Keep the scooter on while charging on a real locked charge
-  (the raise, the restore at a complete charge, after an unplug and at the
-  next connection, and a rider's change winning), the slow-finish time on
-  a real GT3 Max or other non-UT5 MAX charge, the plug-in hold after a
-  real background charger swap, the odometer rules on a scooter that
+  sixteen rides_totals_* keys (#662, #665). #685 translated the 44 in
+  all ten languages, made and checked as its pull request describes.
+- Release candidate checks on the release commit (78820a4b), December 1,
+  2026, 10:59 to 11:04 PM MST:
+  - Pinned Shizuku dependencies verified. tests/run.sh passes (252
+    suites). The owner-capture guard, capture-owner, hardware-sweep and
+    release-sweep summary tests pass.
+  - VOLT_RELEASE=1 bash build.sh with the release key on that commit:
+    versionName 2.0.7 (no -dev), versionCode 67, signed with 2.0.6's
+    certificate. APK SHA-256
+    d4f402080c0fac88d1127ec8d7b79b67a779a35680944ef146fa091e6b9b5b67.
+    This is the build the sweep below ran. The release gates passed on it:
+    it is zipaligned and reads 2.0.7 (67). The validation runner was
+    built with the same key.
+- run-release-sweep.py on that build, December 1 to 2, 2026, 11:58 PM to
+  12:37 AM MST (39 minutes, the finale included), under the owner's
+  standing approval for release candidates on the shared test pool
+  (RELEASING.md step 4, from November 20, 2026). A first start at
+  11:53 PM was stopped before any step finished and the sweep was started
+  again to add a new pool machine; nothing from the stopped start is
+  counted. Emulators on six machines of the shared test pool, one of them
+  a pool Mac, and on the maintainer's Mac (four lanes for the main run,
+  the six Mac-only steps alongside it, and rerun lanes). The pool
+  machines gave the final verdict of 330 steps and the Mac of 55. The 385
+  steps were spread over three runs, merged by the release kit's
+  merge-tally.py, which keeps each step's newest verdict, and
+  cross-checked with report-merge: the main run (378 steps), the compat
+  run (6 steps on the Mac: compat-controls, compat-gating,
+  reveal-motion-night, responsive-modes, charge-transition-344 and -725;
+  6 of 6 passed), both done at 12:29 AM, 31 minutes after the start, and
+  a finale alone on the Mac (rides-timing, the ride auto-save check and
+  an idle rerun of dashboard). Every step has a verdict. Closing numbers
+  of the release runner, as merge-tally printed them over the three runs:
+  - Gating steps: 292 passed, 1 failed: dashboard.
+  - Report-only steps (never counted as passes): 83 ran, 0 did not
+    finish, 9 skipped. The 9 skipped are the en-XA and ar-XB
+    pseudo-locale steps: no pseudo-locale APK was supplied.
+  - The ride auto-save check passed (585 checks).
+  402 tries in the 3 runs:
+  - 35 steps planned on one pool machine were never sent there, because
+    its scheduler was holding new jobs at its load limit; they ran on the
+    other machines and are not extra tries.
+  - 11 steps handed from the Mac to two pool machines hadn't started there
+    within 4 minutes of submission and were handed to a third pool
+    machine, where all 11 passed or reported.
+  - Four steps failed on one pool machine and passed when rerun on the
+    Mac: new-owner-key-344 and -725 ("Setup finished before the wait was
+    over"; 203 assertions on the Mac), just-back-basemap-fold-folded (the
+    card's "Ride ended 1 minute ago" turned to "2 minutes ago" during its
+    no-network check; 256 assertions on the Mac) and search-focus (the
+    runner's activity did not finish, a machine failure; 16 checks on the
+    Mac).
+  - dashboard failed on a pool machine, then on one of the Mac's rerun
+    lanes, then on an idle emulator in the finale, each time with
+    "Unknown cutoff did not keep the hypothetical full estimate separate".
+- The dashboard failure was in the validation runner, not the app.
+  DashboardValidation fed a synthetic charge (50%, 2 A, 14.5 Ah rated),
+  removed the charge cutoff and expected exactly "≈ 3h 38m" to 100%, the
+  straight line of 7.25 Ah at 2 A. Since #660 (finish-v13), a model
+  without its own finish model adds the slow finish of the last 10% to
+  the time to 100%, so the app shows a longer time, as this release
+  intends; the expectation was older than #660. It was fixed in
+  android-tests/ only (#686, which changes
+  android-tests/DashboardValidation.java to require the same label and a
+  time of at least 3h 38m and at most 10 h) and rerun on the same
+  candidate APK, with a runner rebuilt from #686's commit 8f626ba6 with
+  the same key (its certificate equal to the candidate's), alone on an
+  idle emulator on the Mac, 12:40 to 12:41 AM MST. It passed: 17 checks.
+  #686 merged into main after the final build (see the top of this
+  section).
+  - With that rerun replacing dashboard's failed tries (merge-tally over
+    the three runs and the rerun, so the total combines the release
+    runner and the rebuilt one): gating 293 passed, 0 failed (dashboard
+    passed only with the rebuilt runner). Report-only: 83 ran, 0 did not
+    finish, 9 skipped. merge-tally printed the verdict change as: failed
+    (main), failed (finale), passed (the rerun).
+  - Every translated gps-accuracy-riding step finished, at both sizes.
+    They report only and are not counted as passes.
+  - rides-timing passed, alone on the Mac. Best of two cold starts per
+    case, slowest case: first frame 117 ms and service start command
+    100 ms (budgets 1.5 s). In any run, Rides showed its first row within
+    45 ms, and the longest main-thread message on Rides was at most 44 ms
+    cold and 42 ms warm (budget 1 s). The longest main-thread message at
+    launch was 116 ms in any single run.
+- No parked hardware sweep was run for this release, so this release is
+  checked on emulators and by tests only, and nothing in it was tried on
+  a real scooter. Not yet tried on real hardware: Keep the scooter on
+  while charging on a real locked charge (the raise, the restore at a
+  complete charge, after an unplug and at the next connection, and a
+  rider's change winning), the slow-finish time on a real GT3 Max or
+  other non-UT5 MAX charge, the plug-in hold after a real background
+  charger swap, the odometer rules on a scooter that
   sends short reports, and everything 2.0.6's list below still owes.
 - Riding totals (#662, #665) were checked by RideTotalsTest (periods,
   the week's first day, midnight and daylight-saving days, unmeasured
@@ -98,9 +202,32 @@ Draft, December 1, 2026. The release checks below are still to run.
   and on an emulator (riding-chip-fit-*, lock-thumb-*,
   recording-moment-412-short-largest*).
 - ModelRegistry.REPORTED is unchanged from 2.0.6 (22131, 23452, 24162,
-  24182, 25462, 25852). [PHASE 2: confirm no compatibility report with a
-  new Model ID reached the report inbox since 2.0.6; adding one is the
-  owner's step.]
+  24182, 25462, 25852), so no new Model ID is recorded in this release.
+  Whether a compatibility report with a new Model ID reached the report
+  inbox since 2.0.6 is not part of this release's evidence; adding any
+  that did is the owner's step.
+- Published December 2, 2026 at 12:52 AM MST (07:52 UTC) from main, on
+  the owner's go, without a hardware sweep: tag v2.0.7 points at
+  78820a4b4a426778efb9e5540321e2a360bf9083, #684's merge, the release
+  commit. Main was then at #686's merge (eb09ce12), ahead of the release
+  commit by android-tests/DashboardValidation.java only; the draft and
+  publish scripts checked that only test and docs files changed after the
+  release commit, here android-tests/DashboardValidation.java alone. Its
+  tests (252 suites), ship_check and VOLT_RELEASE=1 build ran again from
+  12:42 to 12:47 AM, before the draft. The release APK (SHA-256
+  3dc94bf62d756eb57082a70c119dd4f86f1fb15c668f4d95e1eb2b9f5388f2fb) is
+  content-identical outside META-INF to the swept candidate (88 of 88
+  entries), signed with 2.0.6's certificate, zipaligned, and reads 2.0.7
+  (67). The source ZIP's SHA-256 is
+  ac6d8fbb5a910a94186eeec457baf745d31a2e44014a64d9dd84d7aae0f7393f. The
+  drafted and published assets were downloaded again and matched the
+  final build, the release gates passed on the published APK, the tag
+  and the latest release were checked, and the update check offers its
+  Download: the APK is listed at its expected address. The homepage was
+  deployed from the tag at 12:53 AM MST with site/server/deploy-release.sh;
+  the live variant stayed as chosen, and the deploy's checks passed
+  (every served file of its manifest at its URL, byte for byte, 126 of
+  126). The live page shows Volt 2.0.7.
 
 --- Previous verification ---
 
