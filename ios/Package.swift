@@ -12,6 +12,7 @@ let package = Package(
         .library(name: "VoltKit", targets: ["VoltKit"]),
         .library(name: "VoltBLE", targets: ["VoltBLE"]),
         .executable(name: "volt-probe", targets: ["volt-probe"]),
+        .executable(name: "volt-digest", targets: ["volt-digest"]),
     ],
     targets: [
         // Pure Swift, no Bluetooth: frames, the owner check's crypto, readings, the session state machine.
@@ -29,6 +30,8 @@ let package = Package(
             // macOS asks for Bluetooth permission by the usage text embedded in the binary.
             linkerSettings: [.unsafeFlags(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist",
                                            "-Xlinker", here + "/Tools/volt-probe/Info.plist"])]),
+        // volt-digest: the replay kit's Swift side (tools/ios/replay-compare.sh); reads files, no Bluetooth.
+        .executableTarget(name: "volt-digest", dependencies: ["VoltKit"], path: "Tools/volt-digest/Sources/volt-digest"),
         .testTarget(name: "ProbeCoreTests", dependencies: ["ProbeCore", "VoltKit"], path: "Tools/volt-probe/Tests/ProbeCoreTests"),
     ]
 )

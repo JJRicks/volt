@@ -27,8 +27,10 @@ java() { command java -Djava.io.tmpdir="$TEST_TMP" "$@"; }
 # its own temporary folders, so it runs beside the Java suites. Its output is printed, and its result checked, where
 # it used to run, near the end; a failure still fails this script.
 SITE_TEST_LOG="$TEST_TMP/site-homepage-test.log"
-python3 -I "$TEST_DIR/site-homepage-test.py" >"$SITE_TEST_LOG" 2>&1 &
-SITE_TEST_PID=$!
+if [[ "${VOLT_COMPILE_ONLY:-}" != 1 ]]; then
+    python3 -I "$TEST_DIR/site-homepage-test.py" >"$SITE_TEST_LOG" 2>&1 &
+    SITE_TEST_PID=$!
+fi
 rm -rf -- "$TEST_BUILD_DIR/classes"
 mkdir -p "$TEST_BUILD_DIR/classes"
 sources=()
@@ -168,6 +170,8 @@ sources+=("$TEST_DIR/ParityExportControlsUi.java")
 sources+=("$TEST_DIR/ParityExportUnits.java")
 # Charge recording's cases (ChargeSessionStore's journals, reading, learning and the folder): ios/Parity/charge-recorder-v1.json.
 sources+=("$TEST_DIR/ParityExportChargeRecorder.java")
+# The replay kit's Java side and its synthetic folders (tools/ios/replay-compare.sh).
+sources+=("$TEST_DIR/RealDataDigest.java" "$TEST_DIR/RealDataFixtures.java")
 # Model compatibility suites (separate block to limit merge conflicts with sibling branches).
 COMPAT_TESTS=(DeviceDescriptor AdvertisedIdentity StatusFields WireCommands ModelRegistry ScooterPowerState CapabilityResolver MutationGate ReadPolicy DiscoveryCoordinator CompatibilityReport TestJournal GuidedTest ReportInvite ConnectionReport UpdateCheck VersionName DriveModeSurvey NaveeModels IssueReport ModelTiles CommandLog DiagnosticsBundle CrashRecord ProximityFollowUp)
 for name in "${COMPAT_TESTS[@]}"; do sources+=("$APP_DIR/src/com/jjricks/volt/$name.java" "$TEST_DIR/${name}Test.java"); done
@@ -228,6 +232,8 @@ done
 javac --release 8 -encoding UTF-8 -d "$TEST_BUILD_DIR/classes" "${unique_sources[@]}"
 # The iPhone parity kit (ios/README.md): Volt's Java output for the frame, reading and model cases that ios/VoltKit
 # replays. tests/parity-export.sh rewrites them after a deliberate change (VOLT_PARITY_WRITE=1 stops here).
+# VOLT_COMPILE_ONLY=1 stops here too: tools/ios/replay-compare.sh needs only the classes.
+if [[ "${VOLT_COMPILE_ONLY:-}" == 1 ]]; then exit 0; fi
 if [[ "${VOLT_PARITY_WRITE:-}" == 1 ]]; then java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ParityExport --write "$APP_DIR/ios/Parity"; exit 0; fi
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ParityExport --check "$APP_DIR/ios/Parity"
 for name in ChargeScheduleController ChargeScheduleTest ChargerDetection Protocol Telemetry ScooterCommands OwnerIdentityParser RideStore RideArchive PhoneRideStore DashboardLayout BatteryCapacityEstimate LearnedRangeEstimate ChargingEstimate OwnerCaptureEngine ScooterSimulation QuickAccessActions DisplayTemperature GaugeScaleInput RangeFollowPolicy RideChartData RegenInference ChartScale ChargeSessionStore ChargeEstimateHistory ChargeChartData StatsFavouriteOrder AppDataArchive BackupExportCache ConnectionFeedbackState ChargeRecoveryPolicy ConnectionEventLog LockSliderGeometry ChartAxisLayout ChargeTraceDetail; do
