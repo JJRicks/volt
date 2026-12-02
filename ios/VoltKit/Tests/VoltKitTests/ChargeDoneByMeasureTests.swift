@@ -31,7 +31,7 @@ final class ChargeDoneByMeasureTests: XCTestCase {
         s.reply(true); s.reply(true); s.c.enabled = 1; s.reply(true)
         XCTAssertFalse(m.measuring()); XCTAssertTrue(s.controller.view().doneByEnabled)
         let v = s.controller.view()
-        XCTAssertEqual(notices, [.armed(measured: true, startWallMs: v.startWallMs, doneByWallMs: v.doneByWallMs)])
+        XCTAssertEqual(notices, [.armed(measured: true, startWallMs: v.startWallMs, doneByWallMs: v.doneByWallMs, confirmedStart: v.startWallMs)])
         XCTAssertEqual(env.ops, [.measureStart, .measureArm])
     }
 
@@ -52,4 +52,26 @@ final class ChargeDoneByMeasureTests: XCTestCase {
         s.reply(true); s.reply(false)
         XCTAssertEqual(notices, [.result(TextCatalog.string("charging_schedule_start_not_confirmed"))]); XCTAssertFalse(m.measuring())
     }
+
+    /// Volt closing with a window arming (#710 review): the controller is cancelled first (no answer), then the window is
+    /// finished and the owner told it closed; a late confirmation then arms nothing and says nothing.
+    func testClosedWhileArming() {
+        var (s, _, m, notices) = rig(); m.notice = { notices.append($0) }
+        XCTAssertTrue(m.start()); m.scheduleNow(); XCTAssertTrue(m.arming()); s.reply(true)
+        s.controller.cancel(.serviceEnded); m.close()
+        XCTAssertEqual(notices, [.closed]); XCTAssertFalse(m.measuring())
+        s.reply(true); XCTAssertEqual(notices, [.closed]); XCTAssertEqual(s.writes.count, 2); XCTAssertTrue(s.writes[1].hasPrefix("time "))
+        m.close(); XCTAssertEqual(notices, [.closed], "closing again says nothing")
+        // Closing with a window open (not arming) is said too; with none, nothing.
+        var (_, _, open, said) = rig(); open.notice = { said.append($0) }
+        XCTAssertTrue(open.start()); open.close(); XCTAssertEqual(said, [.closed])
+    }
+
+    /// On screen, a confirmed start is the short "start sent" line; a start that passed during its confirmation is not.
+    func testStartSentOnScreenOnly() {
+        var (s, env, m, notices) = rig(); m.notice = { notices.append($0) }; env.visible = true
+        XCTAssertTrue(m.start()); m.scheduleNow(); s.reply(true); s.reply(true); s.c.enabled = 1; s.reply(true)
+        XCTAssertEqual(notices, [.startSent(startWallMs: s.controller.view().startWallMs)])
+    }
 }
+

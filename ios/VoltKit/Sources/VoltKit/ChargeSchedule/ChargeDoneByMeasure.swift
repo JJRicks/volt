@@ -31,14 +31,18 @@ public final class ChargeDoneByMeasure {
     public enum Notice: Equatable {
         /// Armed while on screen with its start confirmed: the short "start sent" line for startWallMs.
         case startSent(startWallMs: Int64)
-        /// Armed: measured (the charge's age known) or planned cautiously, with the start and the finish.
-        case armed(measured: Bool, startWallMs: Int64, doneByWallMs: Int64)
+        /// Armed: measured (the charge's age known) or planned cautiously, with the start and the finish. confirmedStart:
+        /// the start the scooter confirmed in time (Android's measuredStartSent), 0 when none; with it, Volt out of sight
+        /// adds "Safe to disconnect" (service_done_safe_to_disconnect), and the app can withdraw the notice if the plan changes.
+        case armed(measured: Bool, startWallMs: Int64, doneByWallMs: Int64, confirmedStart: Int64)
         /// The arming answered nothing but Charge done by is not on (service_measure_off).
         case off
         /// The arming was refused: its answer, already shown text (service_measure_result).
         case result(String)
         /// The window ended without arming: why (service_measure_not_set with ChargeMeasureWindow's reason).
         case notSet(ChargeMeasureWindow.Reason?)
+        /// Volt closed with a window open or arming (service_measure_closed): nothing more will arm.
+        case closed
     }
 
     public let window = ChargeMeasureWindow()
@@ -120,10 +124,19 @@ public final class ChargeDoneByMeasure {
             if !window.active() { return }
             let plan = controller.view(); let armed = result == nil && plan.doneByEnabled
             window.finish()
-            if armed && env.visible && measuredStartSent > 0 { notice?(.startSent(startWallMs: plan.startWallMs)); return }
-            notice?(armed ? .armed(measured: measured, startWallMs: plan.startWallMs, doneByWallMs: plan.doneByWallMs)
+            // Consumed here: this arm's confirmed start, for this notice only (chargeDoneNotice).
+            let safeStart = armed ? measuredStartSent : 0; measuredStartSent = 0
+            if armed && env.visible && safeStart > 0 { notice?(.startSent(startWallMs: plan.startWallMs)); return }
+            notice?(armed ? .armed(measured: measured, startWallMs: plan.startWallMs, doneByWallMs: plan.doneByWallMs, confirmedStart: safeStart)
                     : result == nil ? .off : .result(ChargeScheduleText.shown(result) ?? ""))
         }, confirmed: { [self] start in measuredStartSent = start })
+    }
+    /// Volt is closing (ScooterService.onDestroy): cancel the controller first (controller.cancel(.serviceEnded), which
+    /// answers no completion, so an arming in flight never reports), then this: a window open or arming is finished and
+    /// the owner is told measuring was closed.
+    public func close() {
+        if !window.active() { return }
+        window.finish(); measuredStartSent = 0; notice?(.closed)
     }
     /// A window that cannot finish is never silent: the owner hears why nothing was armed.
     private func end(_ reason: ChargeMeasureWindow.Reason?) {
