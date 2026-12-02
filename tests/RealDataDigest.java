@@ -22,7 +22,13 @@ import java.util.TreeMap;
  * with its name, its size, whether Volt could read it, and a digest of what Volt derives from it. The iPhone's
  * volt-digest (ios/Tools/volt-digest) writes the same lines from VoltKit, and the compare script diffs the two.
  *
- * Usage: RealDataDigest charges|rides <folder> <out.jsonl>
+ * Usage: RealDataDigest charges|rides|backup <folder> <out.jsonl>
+ *
+ * The backup kind stages each picked file (.voltbackup, .voltrides, layout and owner files) with BackupArchive.stage in
+ * a work folder (BackupTestStore), the password from VOLT_PW only, and lists counts, kinds, the settings' number by type
+ * and each entry's path, size and SHA-256: never a value, a key, a serial or an address. A refusal is its verdict.
+ *
+ * The output must be a new file outside the input folder; every path is checked before anything is created.
  *
  * Privacy by construction: the digest never holds a file's raw contents, and no field carries coordinates, serials,
  * hardware addresses or keys. A scooter profile id, a ride's scooter id, its name and its notes appear only as a short
@@ -37,8 +43,8 @@ public final class RealDataDigest {
     private RealDataDigest() {}
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 3 || !(args[0].equals("charges") || args[0].equals("rides"))) {
-            System.err.println("usage: RealDataDigest charges|rides <folder> <out.jsonl>");
+        if (args.length != 3 || !(args[0].equals("charges") || args[0].equals("rides") || args[0].equals("backup"))) {
+            System.err.println("usage: RealDataDigest charges|rides|backup <folder> <out.jsonl>");
             System.exit(2);
         }
         File folder = new File(args[1]), out = new File(args[2]);
@@ -46,19 +52,15 @@ public final class RealDataDigest {
         if (names == null) { System.err.println("Not a folder: " + folder); System.exit(2); }
         Arrays.sort(names);
         File work = new File(out.getPath() + ".work");
-        // The work folder is removed recursively, so it must be new and apart from the folder being replayed.
-        String w = work.getCanonicalPath() + File.separator, f = folder.getCanonicalPath() + File.separator;
-        if (work.exists() || w.startsWith(f) || f.startsWith(w)) {
-            System.err.println("The work folder exists or overlaps the input folder: " + work);
-            System.exit(2);
-        }
+        String problem = pathProblem(folder, out, work);
+        if (problem != null) { System.err.println(problem); System.exit(2); }
         try (Writer writer = new OutputStreamWriter(new FileOutputStream(out), StandardCharsets.UTF_8)) {
             for (String name : names) {
                 File file = new File(folder, name);
                 if (!file.isFile()) continue;
                 Map<String, String> digest = new LinkedHashMap<String, String>();
                 boolean readable;
-                try { readable = args[0].equals("charges") ? charge(file, work, digest) : ride(file, digest); }
+                try { readable = args[0].equals("charges") ? charge(file, work, digest) : args[0].equals("backup") ? backup(file, work, digest) : ride(file, digest); }
                 // An exception is never a verdict: the compare reports it as an error, never as a match.
                 catch (Throwable t) { readable = false; digest.clear(); digest.put("error", "exception"); }
                 StringBuilder line = new StringBuilder("{");
@@ -75,6 +77,108 @@ public final class RealDataDigest {
                 writer.write(line.append("}}\n").toString());
             }
         } finally { delete(work); }
+    }
+
+    /**
+     * Why the paths can't be used, or null; checked before anything is created. The output must not exist yet and must
+     * lie outside the input folder (a hand-typed call naming an input file must never empty it); the work folder, removed
+     * recursively afterwards, must be new and apart from the input folder.
+     */
+    static String pathProblem(File folder, File out, File work) throws IOException {
+        String f = folder.getCanonicalPath() + File.separator, o = out.getCanonicalPath() + File.separator;
+        if (out.exists() || Files.isSymbolicLink(out.toPath())) return "The output already exists: " + out;
+        if (o.startsWith(f)) return "The output is inside the input folder: " + out;
+        String w = work.getCanonicalPath() + File.separator;
+        if (work.exists() || w.startsWith(f) || f.startsWith(w)) return "The work folder exists or overlaps the input folder: " + work;
+        return null;
+    }
+
+    // ---------------------------------------------------------------------------------------------- backups
+
+    /** What BackupArchive.stage makes of one picked file, then each entry of the file itself (ReplayDigest+Backup.swift). */
+    static boolean backup(File file, File work, Map<String, String> d) throws Exception {
+        if (!file.canRead()) throw new IOException("Cannot read the file");
+        try {
+            BackupTestStore store = new BackupTestStore(work);
+            store.version = Integer.MAX_VALUE;
+            byte[] head = new byte[64];
+            int length = 0;
+            try (java.io.InputStream in = new java.io.FileInputStream(file)) {
+                for (int n; length < head.length && (n = in.read(head, length, head.length - length)) > 0; ) length += n;
+            }
+            d.put("sniff", String.valueOf(BackupArchive.sniff(head, length)));
+            String pw = System.getenv("VOLT_PW");
+            char[] password = pw == null ? null : pw.toCharArray();
+            BackupArchive.Prepared p;
+            try (java.io.InputStream in = new java.io.FileInputStream(file)) { p = BackupArchive.stage(store, in, password); }
+            catch (IOException refusal) {
+                d.put("refusal", refusal.getClass().getSimpleName() + ": " + (refusal.getMessage() == null ? "" : refusal.getMessage()));
+                return false;
+            }
+            try {
+                d.put("kind", p.kind);
+                d.put("appVersionCode", String.valueOf(p.appVersionCode));
+                d.put("complete", String.valueOf(p.complete));
+                StringBuilder categories = new StringBuilder();
+                for (Map.Entry<String, Integer> e : p.categories.entrySet()) categories.append(categories.length() == 0 ? "" : " ").append(e.getKey()).append('=').append(e.getValue());
+                d.put("categories", categories.toString());
+                d.put("sources", String.valueOf(p.sources.size()));
+                d.put("profiles", String.valueOf(p.profiles.size()));
+                int readableRides = 0, rideFiles = 0, readableCharges = 0;
+                for (BackupArchive.Recording r : p.rides) { if (r.readable) readableRides++; rideFiles += r.group.size(); }
+                for (BackupArchive.Recording r : p.charges) if (r.readable) readableCharges++;
+                d.put("rides", p.rides.size() + " readable " + readableRides + " files " + rideFiles);
+                d.put("charges", p.charges.size() + " readable " + readableCharges);
+                d.put("orphans", String.valueOf(p.orphans.size()));
+                d.put("history", String.valueOf(p.history.size()));
+                d.put("fileCount", String.valueOf(p.fileCount));
+                d.put("totalBytes", String.valueOf(p.totalBytes));
+                d.put("preferences", typeCounts(p.preferences));
+                if (p.kind.equals("v1") || p.kind.equals("v2")) {
+                    File payload = new File(work, "payload-digest.zip");
+                    try (java.io.InputStream in = new java.io.FileInputStream(file); java.io.OutputStream out = new FileOutputStream(payload)) {
+                        AppDataArchive.decrypt(in, out, password);
+                    }
+                    try (java.util.zip.ZipInputStream zip = new java.util.zip.ZipInputStream(new java.io.FileInputStream(payload))) { entries(zip, d); }
+                } else if (p.kind.equals("rides")) {
+                    try (java.util.zip.ZipInputStream zip = new java.util.zip.ZipInputStream(new java.io.FileInputStream(file))) { entries(zip, d); }
+                }
+                return true;
+            } finally { BackupArchive.discard(store, p); }
+        } finally { delete(work); }
+    }
+    private static void entries(java.util.zip.ZipInputStream zip, Map<String, String> d) throws Exception {
+        for (java.util.zip.ZipEntry e; (e = zip.getNextEntry()) != null; ) {
+            String name = e.getName();
+            boolean prefs = name.endsWith(".bin") && (name.startsWith("prefs/") || name.equals("preferences.bin"));
+            java.security.MessageDigest sha = java.security.MessageDigest.getInstance("SHA-256");
+            java.io.ByteArrayOutputStream kept = prefs ? new java.io.ByteArrayOutputStream() : null;
+            long size = 0;
+            byte[] buffer = new byte[65536];
+            for (int n; (n = zip.read(buffer)) != -1; ) { sha.update(buffer, 0, n); size += n; if (kept != null) kept.write(buffer, 0, n); }
+            d.put("entry " + name, size + " " + hex(sha.digest()));
+            if (kept != null) {
+                try { d.put("prefs " + name, typeCounts(AppDataArchive.decodePreferences(kept.toByteArray(), !name.equals("preferences.bin")))); }
+                catch (IOException unreadable) { /* left out on both sides */ }
+            }
+        }
+    }
+    /** "namespace:type=count,…" for each namespace holding keys (types: string, boolean, int, long, float, stringSet). */
+    static String typeCounts(Map<String, Map<String, Object>> prefs) {
+        StringBuilder out = new StringBuilder();
+        Class<?>[] types = {String.class, Boolean.class, Integer.class, Long.class, Float.class, java.util.Set.class};
+        String[] names = {"string", "boolean", "int", "long", "float", "stringSet"};
+        for (Map.Entry<String, Map<String, Object>> namespace : prefs.entrySet()) {
+            if (namespace.getValue().isEmpty()) continue;
+            StringBuilder counts = new StringBuilder();
+            for (int i = 0; i < types.length; i++) {
+                int n = 0;
+                for (Object v : namespace.getValue().values()) if (types[i].isInstance(v)) n++;
+                if (n > 0) counts.append(counts.length() == 0 ? "" : ",").append(names[i]).append('=').append(n);
+            }
+            out.append(out.length() == 0 ? "" : " ").append(namespace.getKey()).append(':').append(counts);
+        }
+        return out.toString();
     }
 
     // ---------------------------------------------------------------------------------------------- charges
