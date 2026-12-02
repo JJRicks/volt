@@ -9,6 +9,10 @@ ios/VoltKit/Sources/VoltKit/App/ModelNames.swift	46	model names: data, as ModelR
 ios/VoltKit/Sources/VoltKit/ChargeRecorder/ChargeJava.swift	2	Java number spellings (Infinity)
 ios/VoltKit/Sources/VoltKit/ChargeRecorder/ChargeLibrary.swift	20	charge store errors in English, as ChargeSessionStore.java throws them; JSON export field templates
 ios/VoltKit/Sources/VoltKit/ChargeRecorder/ChargeRecorder.swift	7	charge store errors in English, as ChargeSessionStore.java throws them; journal line formats
+ios/VoltKit/Sources/VoltKit/ChargeRecorder/ChargeSend.swift	2	error messages, not shown
+ios/VoltKit/Sources/VoltKit/ChargeSchedule/ChargeScheduleClock.swift	2	Java number spellings (Infinity) in the saved record
+ios/VoltKit/Sources/VoltKit/ChargeSchedule/ChargeScheduleController.swift	26	blocked-reason ids and saved statuses: English data, as ChargeScheduleController.java keeps them; shown only through ChargeScheduleText
+ios/VoltKit/Sources/VoltKit/ChargeSchedule/ChargeScheduleSimulator.swift	2	test simulator journal lines, not shown
 ios/VoltKit/Sources/VoltKit/Charging/ChargeAlertPolicy.swift	2	stored state encoding, not shown
 ios/VoltKit/Sources/VoltKit/Charging/ChargeMeasureWindow.swift	5	English in Java too (ChargeMeasureWindow reasons); move with Android
 ios/VoltKit/Sources/VoltKit/Charging/ChargeTypes.swift	3	errors and number spellings, not shown

@@ -1,4 +1,4 @@
-// A scripted scooter for ChargeScheduleController, with no Bluetooth: it holds the Context the controller reads, keeps the
+// A scripted scooter for ChargeScheduleController, with no Bluetooth: it holds the Context the controller reads (c), keeps the
 // saved records in memory, records every write it is asked to send, and answers only when told (reply), so a test can
 // make the scooter confirm, refuse, never answer (drop), lose the link, or change its own schedule between two writes.
 // The parity cases (tests/ParityExportChargeSchedule.java) drive the same rig in Java.
