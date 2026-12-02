@@ -48,6 +48,7 @@ public final class ParityExport {
         files.put("rides-v" + VERSION + ".json", ParityExportRides.rides());
         files.put("controls-ui-v" + VERSION + ".json", ParityExportControlsUi.build(folder.toAbsolutePath().getParent().getParent()));
         files.put("units-v" + VERSION + ".json", ParityExportUnits.units());
+        files.put("charge-recorder-v" + VERSION + ".json", ParityExportChargeRecorder.build());
         int cases = 0;
         List<String> stale = new ArrayList<String>();
         for (Map.Entry<String, String> file : files.entrySet()) {
@@ -83,6 +84,8 @@ public final class ParityExport {
 
     private static boolean matches(String name, byte[] committed, byte[] wanted) {
         if (Arrays.equals(committed, wanted)) return true;
+        // The charge recorder's compressed journals come from the JDK's zlib, which the CI's may build differently.
+        if (name.startsWith("charge-recorder-")) return ParityExportChargeRecorder.matches(committed, wanted);
         if (!TOLERANT.contains(name)) return false;
         // The charging file writes numbers as Double.toString text (frames as CSV lines), so it is compared token by token.
         if (name.startsWith("charging-")) return ParityExportCharging.matches(name, committed, wanted);
