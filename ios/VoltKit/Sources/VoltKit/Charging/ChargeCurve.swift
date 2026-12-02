@@ -151,6 +151,17 @@ extension ChargeSessionStore {
             familyWattsBins = Self.familyPowers(sessions)
         }
 
+        /// A curve with the state Java's constructor left (per-percent minutes, power, counts, recordings as bits,
+        /// single-recording power, family power, the finishes and their recordings): for a curve restored or replayed.
+        public init(profile: String, charger: Charger, qualifiedSessions: Int, minutes: [Double], watts: [Double], counts: [Int],
+                    sources: [UInt64], singleWatts: [Bool], familyWatts: [Double], finishing: [FinishingCurve], finishingSource: [UInt64]) {
+            precondition([minutes.count, watts.count, counts.count, sources.count, singleWatts.count, familyWatts.count].allSatisfy { $0 == 100 })
+            precondition(finishing.count == finishingSource.count)
+            self.profile = profile; self.charger = charger; self.qualifiedSessions = qualifiedSessions
+            self.minutes = minutes; self.watts = watts; self.counts = counts; self.sources = sources; self.singleWatts = singleWatts
+            self.familyWattsBins = familyWatts; self.finishing = finishing; self.finishingSource = finishingSource
+        }
+
         private static func familyPowers(_ sessions: [Evidence]) -> [Double] {
             var result = [Double](repeating: .nan, count: 100)
             for bin in 0..<100 {

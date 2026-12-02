@@ -20,12 +20,32 @@ public enum ChargeSessionStore {
         case chosen = "CHOSEN", detected = "DETECTED", guess = "GUESS", setting = "SETTING"
     }
 
-    /// What a charge recording keeps of the estimate at each sample (ChargingEstimate.recordingSnapshot).
+    /// Past charges a learned curve counts at most (Java's LEARN_SESSIONS).
+    public static let LEARN_SESSIONS = 20
+
+    /// What a charge recording keeps of the estimate at each sample (ChargingEstimate.recordingSnapshot). As Java's
+    /// constructor: an unusable time is dropped with its source, a limit only with a target, sessions only when personal.
     public struct Estimate: Equatable, Sendable {
         public let version: String
         public let remainingMinutesToFull, remainingMinutesToLimit, targetPercent: Double?
         public let fullSource, limitSource: Source?
         public let learnedSessions: Int
+
+        public init(version: String, remainingMinutesToFull full: Double?, remainingMinutesToLimit limit: Double?, targetPercent target: Double?,
+                    fullSource: Source?, limitSource: Source?, learnedSessions: Int) {
+            precondition(!version.isEmpty && version.count <= 64 && version.unicodeScalars.allSatisfy {
+                ("A"..."Z").contains($0) || ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "_" || $0 == "." || $0 == "-"
+            }, "Invalid estimator version")
+            func duration(_ value: Double?) -> Double? { value != nil && value!.isFinite && value! >= 0 ? value : nil }
+            self.version = version
+            remainingMinutesToFull = duration(full)
+            targetPercent = target != nil && target!.isFinite && target! >= 0 && target! <= 100 && target! > 0 ? target : nil
+            remainingMinutesToLimit = targetPercent == nil ? nil : duration(limit)
+            self.fullSource = remainingMinutesToFull == nil ? nil : fullSource
+            self.limitSource = remainingMinutesToLimit == nil ? nil : limitSource
+            self.learnedSessions = self.fullSource == .personal || self.limitSource == .personal
+                ? max(0, min(LEARN_SESSIONS, learnedSessions)) : 0
+        }
     }
 
     /// Minutes over a span of battery levels from past charges (Curve), and how many charges back them.
