@@ -39,12 +39,15 @@ changes.
 | `ReadPolicy.swift` | `ReadPolicy` |
 | `Session.swift` | `BleController`'s owner check, read bundle and status poll, and its gated change path (send, acknowledgement, follow-up reads, confirmation by readback, timeout) |
 | `Controls/` | `ModelRegistry` (every rule and per-model fact), `DeviceDescriptor`, `FeatureVariant`, `KickStartTry`, `ScooterCommands`, `WireCommands`, `StatusFields`, `CapabilityResolver`, `MutationGate`, `ScooterPowerState`, `KeepOnCharging` (decisions, no timers), `NaveeModels` (as `ScooterModels`), `SimulatorModels`, `SettingsRows`, `SettingsChange` |
+| `Charging/` | Ported: charging. `ChargingEstimate` (every layer, `withUsableCapacity`, `withFinishAllowance`), the UT5 MAX references and pack model, `FastChargeTaper`, `ChargeSlowdown`, `FinishAllowance`, `UsableCapacity`, `ChargeReferenceGate`, `ChargeProgressTracker`, `ChargeCurrentAverage`, `ChargeEstimateHold`, `ChargerDetection`, `LearnedChargerMatch`, the learned curve's queries (`ChargeSessionStore.Curve`, `ChargeTaperMatcher`), `ChargeAlertPolicy`, `ChargeMeasureWindow`, `ChargeTimeReadings`' reading choice; `ChargeEstimator` runs them in `ScooterService`'s order. Not charge recording or its storage. |
+| `Rides/` (range and rides) | `PowerSign`, `LiveRangeEstimator`, `RangeReadout`, `LearnedRangeEstimate`, `RangeSource`, `RangeFollowPolicy`, `RangeFigure` (numbers), `RideText`, `RideStore`'s summary maths and keep rule (from journal rows; not the file), `RideAutoStopPolicy`, `RideChargeRule`, `RideAutoEnds`, `RideTotals`, `RideTotalsLadder`, `RideAverages`, `ChartScale`, `RideChartData` (the scooter's series) |
 
 ### Not ported yet
 
 Everything else: the PIN, proximity unlock and releasing the scooter (deliberately: no iPhone code can build those
-frames), guided tests and Experimental controls tries on a scooter, ride and charge recording, every estimate, backups,
-the text catalog beyond the controls' English (`ControlsText`), and every screen.
+frames), guided tests and Experimental controls tries on a scooter, ride and charge recording (and building learned
+curves from saved charges), every estimate but charging, backups, the text catalog beyond the controls' English
+(`ControlsText`), and every screen.
 
 **Controls are gated per model from the start.** Phase 0 names one control, lock, and only for a standard-transport
 scooter (`ControlGate`). A model Volt hasn't identified gets readings and lock only, never another model's controls.
@@ -74,6 +77,9 @@ and refuses every such frame.
   a sleep never admits Lock. `awakeMs` stops in sleep (Android's uptimeMillis): it times the scooter's silence.
 - **The poll follows the scooter's replies** as well as a timer, because iOS suspends timers in the background and wakes
   the app only when the scooter sends something.
+- **Charging takes the model as products.** `ChargeEstimator.Setup` takes `ModelRegistry.chargeReferenceProduct` and
+  `chargeFinishProduct` as numbers (2538, 24182 or none) until the rest of `ModelRegistry` is ported, and whether a model
+  is offered charge alerts is `ChargeAlertPolicy.step`'s input for the same reason.
 - **The advertised model ID comes from the manufacturer data**, which iOS hands over already parsed. Android's fallback
   to raw scan-record bytes has no counterpart.
 
@@ -89,8 +95,13 @@ to `Parity/*.json`. Numbers are stored as the hex of their IEEE 754 bits, so the
 | `readings-v1.json` | The readings catalogue, the readings that change after every reply in 13 scenarios (477 replies, 360 of them seeded random), driving-mode names, number formatting |
 | `controls-v1.json` | From `tests/ParityExportControls.java`: the catalogue and its builders, `validPayload` over every short payload, 1124 descriptors (every official-app and named model ID by region, firmware and identity) with their facts and rules, decisions and admissions with boundary values and frame bytes, the write gate by origin, `ScooterPowerState`, `KeepOnCharging`, the line-up and the simulator's models |
 | `models-v1.json` | The advertised model ID, and the model layer for serial and model ID combinations |
+| `rides-v1.json` | `tests/ParityExportRides.java`: PowerSign sequences; the live range over LiveRangeScenarios' rides and hand-made edges (compared within 1e-9 relative: it uses `exp`); the learned range over LearnedRangeEstimateTest's fixtures; 59 rides' summaries, evidence and shown text from their journal rows; 60 short rides through the keep rule; six rides' chart series (preview and full); the automatic ends; the riding totals across midnight, week, month and DST edges; the ladder and the averages |
+| `charging-v1.json` | From `tests/ParityExportCharging.java`: the charging layers' functions over grids (with `StockPackParity`'s cases), learned curves (synthetic evidence, and the committed owner charges through the production store) with their queries, 43 charges (33,483 readings) run frame by frame through the observers and the estimate (the committed owner charges, `StockVoltageReplayTrace`'s, synthetic ones), charge alert and measuring-window runs. Its numbers are Java's `Double.toString`, which round-trips exactly. |
 
-`tests/run.sh` checks that the files still match the Java and fails if they don't. After a deliberate change to the
+A charging value that passes through `log`, `exp` or `pow` may differ from the JDK's in the last bit, so those are
+compared within 1e-9 relative (the tests say which, and count them); every other number matches bit for bit.
+
+`tests/run.sh` checks that the files still match the Java and fails if they don't. Two exceptions, `rides-v1.json` and `charging-v1.json` (`ParityExport.TOLERANT`): there the check lets a finite number differ from the committed one by up to 1e-9 relative, because their live-range, chart-scale and charging values go through `exp`, `log10` and `pow`, which the JDK computes with each platform's own math library (the CI's Linux and a Mac differ in the last bits). This applies to every number in those files, not only those; `charging-v1.json` is compared token by token, a frame line's numbers apart. A NaN or an infinity must keep its exact bits, and all other text in the file must match byte for byte. On the Swift side, only the live range, chart scales and the charging values above are compared with that tolerance; every other value is compared exactly. After a deliberate change to the
 Java behind them, run `bash tests/parity-export.sh`, port the change to VoltKit, and commit both together.
 
 ## volt-probe
