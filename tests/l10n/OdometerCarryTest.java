@@ -50,6 +50,7 @@ public final class OdometerCarryTest {
         roundThreeShortReportShown();
         roundThreeShortReportOnWholeKm();
         roundThreeResetAtSwitch();
+        leftOutWhileCached();
         System.out.println("OdometerCarryTest: " + checks + " checks passed");
     }
 
@@ -966,6 +967,47 @@ public final class OdometerCarryTest {
         check(!OdometerCarry.sameCounter(0.1, 255, 255) && !OdometerCarry.sameCounter(0.9, 254, 254) && OdometerCarry.sameCounter(254.1, 255, 255)
                 && OdometerCarry.sameCounter(0.4, 1, 1) && OdometerCarry.sameCounter(511.3, 255, 255) && OdometerCarry.sameCounter(266.5, 10, 10),
                 "sameCounter: never below the one byte less 1 km; modulo 256 above it");
+    }
+
+    // #670 review: after a disconnect Home shows the cached reading, and a cached short report is newer than the record's
+    // reading, so the age rule doesn't hold it. The record remembers the reading it last left out (leftOutKm), written at
+    // the connection's end, so that value shows the record's own last reading live or cached, after a restart too.
+    private static void leftOutWhileCached() throws Exception {
+        Telemetry model = new Telemetry();
+        OdometerCarry c = new OdometerCarry();
+        feed(model, c, 0x92, ride(0, 5000), 10); feed(model, c, 0x92, ride(0, 0), 20); feed(model, c, 0x92, ride(0, 0), 30);
+        feed(model, c, 0x92, ride(0, 12345), 40);
+        check(feed(model, c, 0x92, rideShort(0), 50) == OdometerCarry.Step.IGNORED && near(c.leftOutKm, 0), "the short report's 0 is remembered as left out");
+        // Disconnected: the cached reading is the short report's 0, newer than the record's last reading.
+        check(near(c.shownKm(0, WALL + 50, false), 1734.5) && near(c.shownKm(0, WALL + 50, false, 0, false), 1734.5),
+                "Home's cached odometer holds 1,734.5 km, not 500 (with the report's field unknown too)");
+        check(near(c.displayKm(0, 0, false), 1734.5), "riding mode's, after a truncated report left the field unknown");
+        check(near(c.shownKm(1234.9, WALL + 60, false), 1734.9), "another cached value is as before");
+        // Written and read back with the record, so a restart keeps it; any accepted reading forgets it.
+        OdometerCarry back = OdometerCarry.read(OdometerCarry.encode(c));
+        check(back != null && near(back.leftOutKm, 0) && near(back.shownKm(0, WALL + 50, false), 1734.5), "kept through encode and read");
+        check(c.copy().leftOut(0), "and through copy");
+        check(feed(model, c, 0x92, ride(0, 12350), 60) == OdometerCarry.Step.FORWARD && Double.isNaN(c.leftOutKm) && !c.leftOut(0)
+                && !OdometerCarry.encode(c).contains("left_out_km"), "an accepted reading forgets it");
+        // A whole-km record and a short report's 16-bit 0 it leaves out (the review's 232 km case: 1,000 km on one byte).
+        OdometerCarry whole = new OdometerCarry();
+        whole.observe(232, 8, 1, WALL);
+        check(whole.observe(0, 16, false, 2, WALL + 1) == OdometerCarry.Step.IGNORED && near(whole.shownKm(0, WALL + 1, false), 232), "a whole-km record holds 232, not 0");
+        // Through the Keeper: never a write by itself, written when the connection ends.
+        Map<String, String> stored = new HashMap<>();
+        OdometerCarry.Keeper keeper = new OdometerCarry.Keeper(new MaintenanceKeeper.Storage() {
+            @Override public String read(String key) { return stored.get(key); }
+            @Override public void write(String key, String value) { stored.put(key, value); }
+            @Override public void remove(String key) { stored.remove(key); }
+        });
+        Telemetry live = new Telemetry();
+        feed(live, keeper, 0x92, ride(0, 12345), 10);
+        String before = stored.get(OdometerCarry.key(P));
+        check(feed(live, keeper, 0x92, rideShort(0), 20) == OdometerCarry.Step.IGNORED && before.equals(stored.get(OdometerCarry.key(P))) && keeper.unwritten(P),
+                "a left-out reading writes nothing by itself");
+        keeper.flush(P);
+        check(near(OdometerCarry.decode(stored.get(OdometerCarry.key(P))).leftOutKm, 0) && near(OdometerCarry.decode(stored.get(OdometerCarry.key(P))).shownKm(0, WALL + 20, false), 1234.5),
+                "written at the connection's end: a restart still holds 1,234.5");
     }
 
     private static int count(String text, String part) { int n = 0; for (int i = text.indexOf(part); i >= 0; i = text.indexOf(part, i + 1)) n++; return n; }
