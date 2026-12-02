@@ -49,7 +49,6 @@ extension Optional where Wrapped == String {
     func contains(_ p: String) -> Bool { self!.contains(p) }
     func components(separatedBy s: String) -> [String] { self!.components(separatedBy: s) }
 }
-func + <T>(l: String, r: T) -> String { l + "\(r)" }
 
 private func isoTime(_ iso: String) -> Int64 { Int64(ISO8601DateFormatter().date(from: iso)!.timeIntervalSince1970 * 1000) }
 private func tz(_ id: String) -> TimeZone { TimeZone(identifier: id)! }
@@ -134,7 +133,7 @@ final class ChargeScheduleControllerTests: XCTestCase {
         // Each step of a failed enable.
         for fail in 0..<(3) {var r = Rig();heard.clear();r.controller.setDoneEnabled(true,r.results.adder,heard.adder);
             for step in 0...(fail) {r.reply(step != fail);}
-            check(heard.isEmpty() && !r.controller.view().doneByEnabled && r.results.get(0) != nil,"unconfirmed step "+fail+" is not heard");}
+            check(heard.isEmpty() && !r.controller.view().doneByEnabled && r.results.get(0) != nil,"unconfirmed step \(fail) is not heard");}
         // A limit changed while the switch was being confirmed keeps the time but drops the plan :  no claim.
         var limit = Rig();heard.clear();limit.controller.setDoneEnabled(true,limit.results.adder,heard.adder);limit.reply(true);limit.reply(true);limit.c.target=80;limit.reply(true);
         check(heard.isEmpty() && limit.results.get(0) != nil,"changed limit after ACK is not heard");
@@ -174,7 +173,7 @@ final class ChargeScheduleControllerTests: XCTestCase {
         check(heard.isEmpty(),"manual enable waits for confirmation");
         for fail in 0..<(3) {var f = Rig();f.c.wireStart=first/1000-6*3600;var none: JList<Int64> = JList();f.controller.setManualEnabled(true,f.results.adder,none.adder);
             for step in 0...(fail) {f.reply(step != fail);}
-            check(none.isEmpty() && f.results.get(0) != nil,"unconfirmed manual step "+fail+" is not heard");}
+            check(none.isEmpty() && f.results.get(0) != nil,"unconfirmed manual step \(fail) is not heard");}
         confirmWrites(r);
         check(heard.size() == 1 && heard.get(0) == r.sentTime && r.controller.view().manualEnabled && r.results.get(0) == nil,"confirmed manual enable heard with the saved start");
         heard.clear();r.controller.setManualStart(second,r.results.adder,heard.adder);r.reply(true);check(heard.isEmpty(),"manual edit waits for the time confirmation");r.c.wireStart=second/1000-6*3600;r.reply(true);
@@ -430,17 +429,17 @@ final class ChargeScheduleControllerTests: XCTestCase {
         retryManual.controller.setManualEnabled(true,retryManual.results.adder);check(retryManual.writes.get(3).equals("clock"),"manual enable retry doesn't require choosing the same time again");
         var busy = Rig();busy.enable();busy.controller.setDoneTime(9,0,busy.results.adder);
         check(busy.results.get(0).contains("Wait") && busy.controller.view().doneByMinuteOfDay == 480,"in-flight activation cannot race local preference save");
-        var v1 = "1|2|480|"+start+"|"+(start/1000-6*3600)+"|"+deadline+"|"+isoTime("2026-10-20T05:00:00Z")+"|100.0|90.0|false";
+        let v1Wire: Int64 = start/1000-6*3600; let v1Armed: Int64 = isoTime("2026-10-20T05:00:00Z"); var v1 = "1|2|480|\(start)|\(v1Wire)|\(deadline)|\(v1Armed)|100.0|90.0|false";
         var legacy = Rig();legacy.saved.put("owner-A",v1);legacy.recreate();legacy.c.charging=0;
         check(legacy.controller.view().doneByEnabled && legacy.controller.view().manualStartWallMs == 0,"v1 active done-by cannot fabricate lost manual preference");
         legacy.controller.setDoneEnabled(false,legacy.results.adder);legacy.reply(true);
         check(legacy.writes.equals(["off"]) && legacy.controller.view().manualStartWallMs == 0,"v1 cancellation without manual preference only disables");
-        var manualV1 = "1|1|480|"+manual+"|"+(manual/1000-6*3600)+"|"+(manual+86400000)+"|"+isoTime("2026-10-20T05:00:00Z")+"|100.0|0.0|false";
+        let manualWire: Int64 = manual/1000-6*3600; let manualDeadline: Int64 = manual+86400000; let manualArmed: Int64 = isoTime("2026-10-20T05:00:00Z"); var manualV1 = "1|1|480|\(manual)|\(manualWire)|\(manualDeadline)|\(manualArmed)|100.0|0.0|false";
         check(ChargeScheduleController.decode(manualV1).manualStart == manual,"v1 genuine manual start migrates");
         check(ChargeScheduleController.decode(manualV1.replace("|0.0|false","|90.0|false")).manualStart == 0,"v1 downgraded calculated schedule not mistaken for prior manual preference");
         var migrated = ChargeScheduleController.decode(manualV1);
         check(ChargeScheduleController.encode(migrated).startsWith("5|") && ChargeScheduleController.decode(ChargeScheduleController.encode(migrated)).manualStart == manual,"new schema roundtrips migrated preference");
-        check(ChargeScheduleController.decode(ChargeScheduleController.encode(migrated).replace("|"+manual,"|-1")).mode == 0,"invalid v3 timestamp rejected");
+        check(ChargeScheduleController.decode(ChargeScheduleController.encode(migrated).replace("|\(manual)","|-1")).mode == 0,"invalid v3 timestamp rejected");
         var v2 = legacyRecord(ChargeScheduleController.encode(migrated),11,"2");
         check(ChargeScheduleController.decode(v2).manualStart == manual && ChargeScheduleController.decode(v2).calculatedWire == 0,"v2 manual preference remains readable");
     }
@@ -611,8 +610,8 @@ final class ChargeScheduleControllerTests: XCTestCase {
         var stale = manualAt41();stale.c.statusStale=true;var staleCommands: Int = stale.writes.size();pastStart(stale,41);
         var sd = stale.controller.diagnostics()!;
         check(stale.controller.view().missed != nil && stale.writes.size() == staleCommands && sd.outcome == ChargeScheduleController.Outcome.missed,"a stale status frame finds the same miss, sending nothing");
-        check(sd.outcomeEnabled == nil && sd.readEnabled == nil,"a stale status frame leaves the switch unknown at the outcome and in the readback: "+sd.outcomeEnabled+" "+sd.readEnabled);
-        check(sd.outcomeSoc == 41 && sd.generation == 1,"the rest of the outcome is kept, on generation 1: "+sd.outcomeSoc+" "+sd.generation);
+        check(sd.outcomeEnabled == nil && sd.readEnabled == nil,"a stale status frame leaves the switch unknown at the outcome and in the readback: \(String(describing: sd.outcomeEnabled)) \(String(describing: sd.readEnabled))");
+        check(sd.outcomeSoc == 41 && sd.generation == 1,"the rest of the outcome is kept, on generation 1: \(String(describing: sd.outcomeSoc)) \(sd.generation)");
         check(ChargeScheduleController.diagnostics(stale.saved.get("owner-A")).generation == -1,"a decoded record was taken on no connection");
 
         var drift = manualAt41();pastStart(drift,42);check(drift.controller.view().missed != nil,"one point of reading noise is still a missed start");
@@ -703,7 +702,7 @@ final class ChargeScheduleControllerTests: XCTestCase {
         var active = "5|1|" + encoded!.dropFirst(4);check(ChargeScheduleController.decode(active).mode == 1,"fixture: the record is otherwise valid");
         for field in [13,14,15,16,17,18,19,20,21,22,23] {
             var v = active.components(separatedBy: "|");v[field]=field == 13 || field == 17 || field == 22 ? "101" : field == 23 ? "maybe" : "9999999999999999";
-            check(ChargeScheduleController.decode((v).joined(separator: "|")).mode == 0,"invalid version 5 field "+field+" rejected");
+            check(ChargeScheduleController.decode((v).joined(separator: "|")).mode == 0,"invalid version 5 field \(field) rejected");
         }
         var alert = active.components(separatedBy: "|");alert[21]="3";check(ChargeScheduleController.decode((alert).joined(separator: "|")).mode == 0,"unknown alert state rejected");
         var outcome = active.components(separatedBy: "|");outcome[14]=String(ChargeScheduleController.Outcome.allCases.count);check(ChargeScheduleController.decode((outcome).joined(separator: "|")).mode == 0,"unknown outcome rejected");
@@ -736,7 +735,7 @@ final class ChargeScheduleControllerTests: XCTestCase {
         woken(active);
         check(active.controller.view().timeBlockedReason == nil,"the picker stays available just after a wake");
         active.controller.setDoneTime(9,30,active.results.adder);
-        check(active.results.get(1) == nil && active.controller.view().doneByMinuteOfDay == 570 && active.writes.size() == commands,"just after a wake an edit to an active Done by is saved, nothing sent "+active.results);
+        check(active.results.get(1) == nil && active.controller.view().doneByMinuteOfDay == 570 && active.writes.size() == commands,"just after a wake an edit to an active Done by is saved, nothing sent \(active.results)");
         check(active.controller.view().doneByEnabled && active.controller.view().startWallMs == start && active.controller.view().doneByWallMs == deadline,"and the plan on the scooter is left as it is");
         fresh(active,1,wire);active.c.charging=1;
         active.controller.setDoneTime(10,0,active.results.adder);
@@ -744,19 +743,19 @@ final class ChargeScheduleControllerTests: XCTestCase {
         var one = Rig();one.arm();var sent: Int = one.writes.size();
         woken(one);one.c.ready=true;// fde6403f :  ready = linked(), the gate still refuses
         one.controller.setDoneTime(9,30,one.results.adder);
-        check(GATE.equals(one.results.get(1)) && one.controller.view().doneByMinuteOfDay == 480 && one.writes.size() == sent,"one answer chose a write the gate refused, and the time was lost "+one.results);
+        check(GATE.equals(one.results.get(1)) && one.controller.view().doneByMinuteOfDay == 480 && one.writes.size() == sent,"one answer chose a write the gate refused, and the time was lost \(one.results)");
 
         // Blocked reasons and every other send :  ready. Nothing is attempted while the status is stale, even with a fresh charging reading.
         var blocked = Rig();woken(blocked);blocked.c.charging=1;blocked.c.soc=79;blocked.c.target=100;blocked.c.estimateMinutes=90;blocked.c.enabled=0;
         var v = blocked.controller.view();
         check("Connect the scooter first".equals(v.manualBlockedReason) && "Connect the scooter first".equals(v.manualTimeBlockedReason)
-                 && "Connect the scooter first".equals(v.doneByBlockedReason) && "Connect the scooter first".equals(v.testBlockedReason),"every blocked reason asks ready "+v.manualBlockedReason+" "+v.doneByBlockedReason+" "+v.testBlockedReason);
+                 && "Connect the scooter first".equals(v.doneByBlockedReason) && "Connect the scooter first".equals(v.testBlockedReason),"every blocked reason asks ready \(String(describing: v.manualBlockedReason)) \(String(describing: v.doneByBlockedReason)) \(String(describing: v.testBlockedReason))");
         check(v.chargerConnected,"while a fresh charging reading on the live connection still shows the charger");
         blocked.controller.setDoneEnabled(true,blocked.results.adder);
         blocked.controller.setManualEnabled(true,blocked.results.adder);
         blocked.controller.setManualStart(blocked.c.now+3_600_000,blocked.results.adder);
         check(blocked.controller.startTest(tested.adder) != nil,"a schedule test does not start");
-        check(blocked.writes.isEmpty() && blocked.results.size() == 3 && !blocked.results.contains(nil) && !blocked.controller.busy(),"Done by, Scheduled charging and Charge start send nothing "+blocked.results);
+        check(blocked.writes.isEmpty() && blocked.results.size() == 3 && !blocked.results.contains(nil) && !blocked.controller.busy(),"Done by, Scheduled charging and Charge start send nothing \(blocked.results)");
         var off = Rig();off.arm();var before: Int = off.writes.size();woken(off);off.controller.setDoneEnabled(false,off.results.adder);
         check(off.writes.size() == before && "Connect the scooter first".equals(off.results.get(1)) && off.controller.view().doneByEnabled,"turning a plan off sends nothing either, and keeps it");
         var missed = manualAt41();pastStart(missed,41);var was: Int = missed.writes.size();woken(missed);missed.controller.turnOffMissed(missed.results.adder);
@@ -775,7 +774,7 @@ final class ChargeScheduleControllerTests: XCTestCase {
         // A step confirmed while the readings are stale never arms on them :  it stops, with nothing more sent (as before #418).
         var blind = Rig();blind.enable();blind.reply(true);check(blind.writes.equals(["clock","time"]),"time in flight");
         woken(blind);blind.reply(true);
-        check(blind.writes.size() == 2 && blind.results.size() == 1 && blind.results.get(0) != nil && !blind.controller.busy(),"a time confirmed on stale readings does not switch on blind "+blind.results);
+        check(blind.writes.size() == 2 && blind.results.size() == 1 && blind.results.get(0) != nil && !blind.controller.busy(),"a time confirmed on stale readings does not switch on blind \(blind.results)");
         var lost = Rig();lost.enable();lost.c.ready=false;lost.c.linked=false;lost.controller.observe();
         check(lost.results.size() == 1 && lost.results.get(0) != nil && !lost.controller.busy(),"a lost connection still interrupts");
         var running = testingRig();var testStart: Int64 = running.sentTime;woken(running);at(running,testStart-100_000,nil);
@@ -962,7 +961,7 @@ final class ChargeScheduleControllerTests: XCTestCase {
 
         var v = pass.saved.get("owner-A").components(separatedBy: "|");
         for field in [24,25,26,27,28,29] {var bad = v;bad[field]=field == 27 ? "99" : field == 28 ? "2" : field == 29 ? "maybe" : "-1";
-            check(ChargeScheduleController.decode((bad).joined(separator: "|")).testWall == 0,"invalid test field "+field+" rejected");}
+            check(ChargeScheduleController.decode((bad).joined(separator: "|")).testWall == 0,"invalid test field \(field) rejected");}
     }
     /** Report diagnostics' journal :  what it hears, the result ids and interruption reasons; it never changes what is sent. */
     /// Java's Heard: a journal recording each operation as "OP RESULT [why] [test outcome] [test]" and each saved record.
