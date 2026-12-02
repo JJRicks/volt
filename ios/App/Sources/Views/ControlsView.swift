@@ -128,11 +128,15 @@ private struct TopSpeedCard: View {
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 28, style: .continuous)
-            .fill(live ? AnyShapeStyle(LinearGradient(colors: [VoltPalette.accent, Color(red: 0.72, green: 0.1, blue: 0.13)],
-                                                       startPoint: .topLeading, endPoint: .bottomTrailing))
-                       : AnyShapeStyle(VoltPalette.raised)))
+        .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(cardFill))
         .sensoryFeedback(.selection, trigger: row.current)
+    }
+
+    /// Android's red gradient while live; grey when only last-seen values are known.
+    private var cardFill: AnyShapeStyle {
+        guard live else { return AnyShapeStyle(VoltPalette.raised) }
+        let deep = Color(red: 0.72, green: 0.1, blue: 0.13)
+        return AnyShapeStyle(LinearGradient(colors: [VoltPalette.accent, deep], startPoint: .topLeading, endPoint: .bottomTrailing))
     }
 
     private func speedButton(_ option: ControlPanel.Option) -> some View {
@@ -170,28 +174,39 @@ private struct ControlRowView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        Group {
-            if typeSize.isAccessibilitySize {
-                // The largest sizes: the name gets the whole width (no icon square), the control under it.
-                VStack(alignment: .leading, spacing: 10) {
-                    title
-                    control
-                }
-            } else {
-                HStack(spacing: 12) {
-                    VoltIconSquare(symbol: ControlIcons.symbol(row.key))
-                    title
-                    Spacer(minLength: 8)
-                    control
-                }
+        layout
+            .padding(.horizontal, 8)
+            .padding(.vertical, 10)
+            .frame(minHeight: 60)
+            .sensoryFeedback(.success, trigger: row.note, condition: ControlRowView.confirmed)
+            .sensoryFeedback(.warning, trigger: row.note, condition: ControlRowView.warns)
+    }
+
+    /// Kept apart so the compiler type-checks each piece quickly.
+    @ViewBuilder private var layout: some View {
+        if typeSize.isAccessibilitySize {
+            // The largest sizes: the name gets the whole width (no icon square), the control under it.
+            VStack(alignment: .leading, spacing: 10) {
+                title
+                control
+            }
+        } else {
+            HStack(spacing: 12) {
+                VoltIconSquare(symbol: ControlIcons.symbol(row.key))
+                title
+                Spacer(minLength: 8)
+                control
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 10)
-        .frame(minHeight: 60)
-        .sensoryFeedback(.success, trigger: row.note) { old, new in new == ControlsText.resultConfirmed && old != new }
-        .sensoryFeedback(.warning, trigger: row.note) { old, new in new != nil && new != old && new != ControlsText.confirming
-            && new != ControlsText.resultConfirmed && new != ControlsText.rowUnconfirmed }
+    }
+
+    private static func confirmed(_ old: String?, _ new: String?) -> Bool {
+        new == ControlsText.resultConfirmed && old != new
+    }
+    private static func warns(_ old: String?, _ new: String?) -> Bool {
+        guard let new, new != old else { return false }
+        let quiet: [String] = [ControlsText.confirming, ControlsText.resultConfirmed, ControlsText.rowUnconfirmed]
+        return !quiet.contains(new)
     }
 
     private var title: some View {
