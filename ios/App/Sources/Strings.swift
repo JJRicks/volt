@@ -1,7 +1,7 @@
 // Every word the app shows, in one place: VoltKit's TextCatalog (ios/README.md, "Text"), keyed by Android's string names
 // where Android shows the same text (res/values/strings*.xml), else by an iPhone-only key from ios/Text/strings_ios.xml.
 // The names here stay as they were, so the views don't change. English only for now; the other languages are in the
-// catalog, switched off. Telemetry's catalogue labels and values (the "More readings" list) are English data from VoltKit.
+// catalog, switched off. Reading names come from ScooterReadingLabels (Android's); Telemetry's values stay English data.
 
 import Foundation
 import VoltKit
@@ -163,15 +163,6 @@ enum L {
     static var lookIOS: String { TextCatalog.string("ios_look_ios") }
     static var noReadingsYet: String { TextCatalog.string("ios_readings_none") }
 
-    /// Telemetry's group names are English data; these are the words shown for them.
-    static func group(_ name: String) -> String {
-        switch name {
-        case Telemetry.groupBattery: return TextCatalog.string("readings_group_battery")
-        case Telemetry.groupRide: return TextCatalog.string("readings_group_ride")
-        case Telemetry.groupSettings: return TextCatalog.string("readings_group_settings")
-        case Telemetry.groupDevice: return TextCatalog.string("readings_group_device")
-        case Telemetry.groupDiagnostics: return TextCatalog.string("readings_group_diagnostics")
-        default: return name
-        }
-    }
+    /// Telemetry's group names are English ids; these are the words shown for them (Android's ScooterReadingLabels.group).
+    static func group(_ name: String) -> String { ScooterReadingLabels.group(name) }
 }

@@ -136,6 +136,27 @@ final class ParityExportText {
             T.install(saved);
         }
         out.close('}');
+        // ScooterReadingLabels in every language: each Telemetry reading's full, short and compact name, and the groups.
+        out.key("readingLabels").open('[');
+        saved = T.source();
+        try {
+            Telemetry model = new Telemetry();
+            for (Language lang : languages) {
+                T.install(lang.tag.equals("en") ? null : source(lang));
+                for (Telemetry.Metric metric : model.metrics()) {
+                    out.open('{').key("lang").str(lang.tag).key("key").str(metric.key).key("fallback").str(metric.label)
+                            .key("full").str(ScooterReadingLabels.full(metric.key, metric.label))
+                            .key("label").str(ScooterReadingLabels.label(metric.key, metric.label))
+                            .key("expect").str(ScooterReadingLabels.compact(metric.key, metric.label)).close('}');
+                }
+                for (String group : new String[] {Telemetry.GROUP_BATTERY, Telemetry.GROUP_RIDE, Telemetry.GROUP_SETTINGS,
+                        Telemetry.GROUP_DEVICE, Telemetry.GROUP_DIAGNOSTICS, "Firmware"})
+                    out.open('{').key("lang").str(lang.tag).key("group").str(group).key("expect").str(ScooterReadingLabels.group(group)).close('}');
+            }
+        } finally {
+            T.install(saved);
+        }
+        out.close(']');
         out.key("cases").open('[');
         for (Object[] c : cases) {
             out.open('{').key("lang").str((String) c[0]).key("key").str((String) c[1]);

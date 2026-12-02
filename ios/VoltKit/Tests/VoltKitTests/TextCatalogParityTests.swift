@@ -40,6 +40,26 @@ final class TextCatalogParityTests: XCTestCase {
         }
     }
 
+    func testReadingLabelsMatchJava() throws {
+        let json = try Parity.load("text-v1.json")
+        var checked = 0
+        for item in json["readingLabels"] as! [[String: Any]] {
+            let lang = item["lang"] as! String
+            if let group = item["group"] as? String {
+                XCTAssertEqual(TextCatalog.withLanguage(lang) { ScooterReadingLabels.group(group) }, item["expect"] as? String, "\(lang) \(group)")
+            } else {
+                let key = item["key"] as! String, fallback = item["fallback"] as! String
+                let got = TextCatalog.withLanguage(lang) {
+                    [ScooterReadingLabels.full(key, fallback: fallback), ScooterReadingLabels.label(key, fallback: fallback),
+                     ScooterReadingLabels.compact(key, fallback: fallback)]
+                }
+                XCTAssertEqual(got, [item["full"] as! String, item["label"] as! String, item["expect"] as! String], "\(lang) \(key)")
+            }
+            checked += 1
+        }
+        XCTAssertGreaterThan(checked, 1000)
+    }
+
     /// The same arguments as ParityExportText.args: "«n»" for text, 100 + n for a number, a plural's first number its quantity.
     static func args(_ signature: String, _ quantity: Int64?) -> [TextArg] {
         var first = true

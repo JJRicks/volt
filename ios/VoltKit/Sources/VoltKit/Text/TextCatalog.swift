@@ -33,7 +33,17 @@ public enum TextCatalog {
     /// The languages the app offers. English only until the language lane switches the others on.
     public static let enabledLanguages: [String] = ["en"]
     /// The language the app shows. Always English for now (no other language is enabled).
-    public static var language: String { enabledLanguages[0] }
+    public static var language: String { shownOverride ?? enabledLanguages[0] }
+
+    /// Tests (and later the language lane's previews): run `body` with another catalog language shown. Never offered
+    /// to riders; not for concurrent use.
+    static func withLanguage<Result>(_ language: String, _ body: () throws -> Result) rethrows -> Result {
+        let saved = shownOverride
+        shownOverride = language
+        defer { shownOverride = saved }
+        return try body()
+    }
+    private static var shownOverride: String?
 
     // MARK: Rendering in the shown language
 

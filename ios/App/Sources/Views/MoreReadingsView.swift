@@ -95,7 +95,7 @@ private struct ReadingsList: View {
     /// A scooter whose current carries no direction (PowerSign): current and power are magnitudes, so the "(signed)"
     /// label would be wrong; say the direction is unknown, as Android's live displays do.
     static func label(_ m: Metric, signed: Bool) -> String {
-        guard !signed, m.key == "current_a" || m.key == "power_w" else { return m.label }
+        guard !signed, m.key == "current_a" || m.key == "power_w" else { return ScooterReadingLabels.label(m.key, fallback: m.label) }
         let base = m.key == "current_a" ? L.current : L.power
         return base + " (" + L.directionUnknown + ")"
     }
