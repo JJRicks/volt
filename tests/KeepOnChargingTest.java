@@ -98,6 +98,7 @@ public final class KeepOnChargingTest {
         recordingCompletesStillCharging();
         tipEndsWithItsCharge();
         tipCountsOnlyInView();
+        sameChargeAcrossRestart();
         linkLostThenUnplugged();
         linkLostRiderChangedInNavee();
         riderChangesInVolt();
@@ -521,6 +522,43 @@ public final class KeepOnChargingTest {
         // A forgotten scooter's wait goes with it.
         rider.policy.forget(A);
         check(!rider.holds() && rider.policy.holdEnd(A) == 0, "Forgotten: no wait");
+    }
+
+    /** The last end is kept with the notes: a restart doesn't turn a charge resumed within REARM_MS into a new one. */
+    private static void sameChargeAcrossRestart() {
+        Rig r = new Rig();
+        r.raise();
+        check(r.unplug().action == KeepOnCharging.Action.RESTORE, "Ended: restored");
+        r.policy.restored(true, r.connection, r.mono, r.wall);
+        r.value = 1;
+        check(r.note() == null && r.policy.lastEnd(A) > 0 && r.policy.riderValue(A) == null && !r.holds(), "The end is noted; nothing pending, no line");
+        r.policy = new KeepOnCharging(r.store);
+        r.quiet(4 * MIN, "Volt restarted, still unplugged");
+        r.resume();
+        r.quiet(SEC, "Plugged in again 4 min after the end, after a restart: the same charge, no raise");
+        check(r.note() != null && r.note().phase == KeepOnCharging.Phase.DONE && r.note().ended == 0, "Done for the rest of it");
+        for (int i = 0; i < 20; i++) r.quiet(MIN, "However long it runs: no second raise");
+        // After the wait, a restart doesn't block a new charge.
+        Rig later = new Rig();
+        later.raise();
+        later.unplug();
+        later.policy.restored(true, later.connection, later.mono, later.wall);
+        later.value = 1;
+        later.policy = new KeepOnCharging(later.store);
+        later.quiet(KeepOnCharging.REARM_MS, "Restarted, unplugged past the wait");
+        check(later.note() == null && later.policy.lastEnd(A) == 0, "The end note is gone after the wait");
+        later.resume();
+        check(later.step(SEC).action == KeepOnCharging.Action.RAISE, "A new charge: raised");
+        // A complete charge leaves the same note; the rider's change while unplugged still leaves nothing that blocks.
+        Rig full = new Rig();
+        full.raise();
+        full.finish();
+        full.policy.restored(true, full.connection, full.mono, full.wall);
+        check(full.note() == null && full.policy.lastEnd(A) > 0, "A complete charge's end is noted too");
+        full.policy.riderChanged(A, false, full.wall);
+        check(full.note() == null && full.policy.lastEnd(A) > 0, "A rider change while unplugged leaves only the end note");
+        KeepOnCharging.Note back = KeepOnCharging.Note.decode(new KeepOnCharging.Note(KeepOnCharging.Phase.DONE, 0, 0, 5L, 0, 5L, 0, 5L).encode());
+        check(back != null && back.ended == 5L, "The end note round-trips");
     }
 
     /** The suggestion counts as seen only with part of it inside the visible window, and Home asks it that way. */
