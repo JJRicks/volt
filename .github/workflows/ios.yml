@@ -86,6 +86,19 @@ on:
       - 'src/com/jjricks/volt/LearnedChargerMatch.java'
       - 'src/com/jjricks/volt/ChargeTaperMatcher.java'
       - '.github/workflows/ios.yml'
+      # The replay kit (tools/ios/replay-compare.sh) and its synthetic check.
+      - 'tools/ios/**'
+      - 'tests/RealDataDigest.java'
+      - 'tests/RealDataFixtures.java'
+      - 'src/com/jjricks/volt/ChargeAutoRecordPolicy.java'
+      # The text catalog (ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings.json) and its cases come from Android's strings.
+      - 'res/values*/strings*.xml'
+      - 'l10n/lang/**'
+      - 'tools/l10n/gen_catalog.py'
+      - 'tools/l10n/gen_ios_catalog.py'
+      - 'tools/l10n/ios_english_check.py'
+      - 'tests/ParityExportText.java'
+      - 'tests/parity-exports.tsv'
       # The app bundles the Android app's Saira font files.
       - 'res/font/**'
   pull_request:
@@ -180,13 +193,25 @@ jobs:
           persist-credentials: false
       - name: Toolchain
         run: swift --version
-      - name: Build and test as an ordinary user (VoltKit, ProbeCore; unit tests and the parity cases in ios/Parity)
+      - name: Python and Java for the checks below (Ubuntu packages)
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends python3 openjdk-17-jdk-headless
+      - name: The text catalog matches Android's strings (tools/l10n/gen_ios_catalog.py)
+        run: python3 -I ../tools/l10n/gen_ios_catalog.py --check
+      - name: No new English outside the text catalog (tools/l10n/ios_english_check.py)
+        run: python3 -I ../tools/l10n/ios_english_check.py
+      - name: Build and test as an ordinary user (VoltKit, ProbeCore, volt-digest; unit tests and the parity cases in ios/Parity)
         # Some storage tests make a file read-only to make a write fail, which root ignores: the container runs as
         # root, so the package builds and tests as a plain user.
         run: |
           useradd --create-home tester
           chown -R tester "$GITHUB_WORKSPACE"
           su tester -c 'swift build --build-tests && swift test --skip-build'
+      - name: Replay kit on synthetic files (Java and Swift read every charge and ride file the same way)
+        working-directory: .
+        run: su tester -c 'bash tools/ios/replay-check.sh'
 
   app:
     # The iPhone app shell: generate the Xcode project (XcodeGen), build it for the iOS Simulator with signing off,

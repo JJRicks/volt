@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""Generate the iPhone app's text catalog (ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings.json) from Android's strings.
+
+One catalog for every word the iPhone app shows, keyed by Android's string names, in all of Volt's languages:
+
+  res/values/strings*.xml            English, read by gen_catalog.py exactly as T and EnglishText read it
+  res/values-*/strings*.xml          the other languages, one per l10n/lang/*.tsv row
+  ios/Text/strings_ios.xml           iPhone-only English (keys start with ios_), in the same XML format
+
+The output is an Apple String Catalog (the .xcstrings JSON schema, stored as .xcstrings.json so Xcode copies it
+rather than compiling it: Xcode's compiler wants each plural's count to be a format argument, and Android's quantity
+is separate): Apple's one-file format for all languages, with plural
+variations and numbered arguments. VoltKit's TextCatalog reads it at run time and renders it the way Android's T does,
+so the same key and arguments give the same text on both phones (ios/Parity/text-v1.json proves it; see
+ios/README.md, "Text"). Conversion rules:
+
+  * Keys are Android's resource names unchanged. A plural is a key with variations.plural; its items are the
+    Android <item quantity> names, which are CLDR's categories, as Apple's are.
+  * A key T formats (its English text contains %, and formatted is not false) converts %N$s to %N$@, %N$d to
+    %N$lld and keeps %%. Any other placeholder is refused (gen_catalog.py allows only s, d and f, and the
+    catalog has no f today). Argument numbers never change, so a translation's own order stays.
+  * Every other key is shown as written, as T shows it: each % becomes %% so the value is still a valid
+    format string.
+  * A language folder that lacks a key leaves that localization out; TextCatalog then shows English with English
+    plural rules, as Android serves res/values. pt-BR (values-pt-rBR) falls back to pt-PT's values-pt first,
+    as Android does. Untranslatable keys (translatable="false") exist in English only.
+  * Comments carry the Android note and screen, for translators.
+
+Only English is switched on in the app (TextCatalog.enabledLanguages); the other languages are generated and
+tested so the language lane can switch them on after reviewing the iPhone-only strings.
+
+  gen_ios_catalog.py --write     rewrite the committed catalog
+  gen_ios_catalog.py --check     fail when the committed catalog differs from what Android's strings give
+"""
+
+import argparse
+import collections
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gen_catalog  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+CATALOG = os.path.join("ios", "VoltKit", "Sources", "VoltKit", "Text", "Volt.xcstrings.json")
+IOS_SOURCE = os.path.join("ios", "Text", "strings_ios.xml")
+IOS_PREFIX = "ios_"
+PLACEHOLDER = re.compile(r"%(?:(\d+)\$)?([-#+ 0,(]*)(\d+)?(?:\.(\d+))?([a-zA-Z%])")
+APPLE = {"s": "@", "d": "lld"}
+
+
+class Problem(Exception):
+    pass
+
+
+def formats(entry):
+    """True when Android's T passes this key's text through String.format (gen_catalog.flag)."""
+    return gen_catalog.flag(entry) in ("f", "q")
+
+
+def convert(text, formatted, where):
+    """Android text as T renders it, written as an Apple format string (see the module doc)."""
+    if not formatted:
+        return text.replace("%", "%%")
+    out, at = [], 0
+    for m in PLACEHOLDER.finditer(text):
+        out.append(text[at:m.start()])
+        index, flags, width, precision, conversion = m.groups()
+        if conversion == "%" and not (index or flags or width or precision):
+            out.append("%%")
+        elif index and not (flags or width or precision) and conversion in APPLE:
+            out.append("%" + index + "$" + APPLE[conversion])
+        else:
+            raise Problem("%s: placeholder %r has no rule for the iPhone catalog (only %%N$s, %%N$d and %%%%)"
+                          % (where, m.group(0)))
+        at = m.end()
+    rest = text[at:]
+    if "%" in rest:
+        raise Problem("%s: a lone %% the iPhone catalog cannot convert" % where)
+    out.append(rest)
+    return "".join(out)
+
+
+def read_folder(path):
+    """{name: Entry} for every strings*.xml in one res folder."""
+    found = {}
+    problems = []
+    for filename in sorted(os.listdir(path)):
+        if not re.match(r"^strings.*\.xml$", filename):
+            continue
+        entries, file_problems = gen_catalog.read_strings_file(os.path.join(path, filename))
+        problems.extend(file_problems)
+        for entry in entries:
+            found[entry.name] = entry
+    if problems:
+        raise Problem("\n".join(problems))
+    return found
+
+
+def load_ios(path, english):
+    if not os.path.exists(path):
+        return []
+    entries, problems = gen_catalog.read_strings_file(path, os.path.relpath(path, ROOT))
+    for entry in entries:
+        if not entry.name.startswith(IOS_PREFIX):
+            problems.append("%s: %s: iPhone-only keys start with %s" % (IOS_SOURCE, entry.name, IOS_PREFIX))
+        if entry.name in english:
+            problems.append("%s: %s is also an Android key" % (IOS_SOURCE, entry.name))
+        for item in entry.items.values():
+            problems.extend("%s: %s: %s" % (IOS_SOURCE, entry.name, p) for p in item.problems)
+        if entry.kind == "plural" and set(entry.items) - set(gen_catalog.ENGLISH_QUANTITIES):
+            problems.append("%s: %s: an English plural holds only one and other" % (IOS_SOURCE, entry.name))
+    if problems:
+        raise Problem("\n".join(problems))
+    return entries
+
+
+def comment(entry):
+    parts = []
+    if entry.note:
+        parts.append(" ".join(entry.note.split()))
+    for name in ("screen", "purpose", "max", "safety", "dnt"):
+        if name in entry.meta:
+            parts.append("%s: %s" % (name, entry.meta[name]))
+    return "; ".join(parts)
+
+
+def unit(value):
+    return {"stringUnit": {"state": "translated", "value": value}}
+
+
+def localization(english, entry, where):
+    """One language's catalog value for a key: a stringUnit, or plural variations."""
+    formatted = formats(english)
+    if english.kind != entry.kind:
+        raise Problem("%s: is a %s in English but a %s here" % (where, english.kind, entry.kind))
+    if entry.kind == "string":
+        return unit(convert(entry.items["other"].text, formatted, where))
+    return {"variations": {"plural": collections.OrderedDict(
+        (q, unit(convert(item.text, formatted, "%s[%s]" % (where, q)))) for q, item in entry.items.items())}}
+
+
+def build(res_dir=None, lang_dir=None, ios_source=None):
+    res_dir = res_dir or os.path.join(ROOT, "res")
+    lang_dir = lang_dir or os.path.join(ROOT, "l10n", "lang")
+    entries, _ = gen_catalog.load_catalog(os.path.join(res_dir, "values"), ROOT)
+    english = collections.OrderedDict((e.name, e) for e in entries)
+    ios_entries = load_ios(ios_source or os.path.join(ROOT, IOS_SOURCE), english)
+    languages = gen_catalog.load_languages(lang_dir)
+    folders = {}
+    for lang in languages[1:]:
+        directory = os.path.join(res_dir, lang.folder)
+        folders[lang.tag] = read_folder(directory) if os.path.isdir(directory) else {}
+    # Android's resolution for a key a regional folder lacks: the language's folder without a region, then English.
+    by_folder = dict((lang.folder, lang.tag) for lang in languages)
+    chains = {}
+    for lang in languages[1:]:
+        chain = [lang.tag]
+        parsed = gen_catalog.folder_locale(lang.folder)
+        if parsed and parsed[2]:
+            for other in languages[1:]:
+                p = gen_catalog.folder_locale(other.folder)
+                if other.tag != lang.tag and p and p[0] == parsed[0] and not p[2]:
+                    chain.append(other.tag)
+        chains[lang.tag] = chain
+
+    strings = collections.OrderedDict()
+    for name in sorted(list(english) + [e.name for e in ios_entries]):
+        strings[name] = None
+    ios_by_name = dict((e.name, e) for e in ios_entries)
+    for name in strings:
+        source = english.get(name) or ios_by_name[name]
+        record = collections.OrderedDict()
+        note = comment(source)
+        if note:
+            record["comment"] = note
+        record["extractionState"] = "manual"
+        locs = collections.OrderedDict()
+        locs["en"] = localization(source, source, "%s (en)" % name)
+        if name in english and english[name].translatable:
+            for lang in languages[1:]:
+                for i, tag in enumerate(chains[lang.tag]):
+                    entry = folders[tag].get(name)
+                    if entry is None:
+                        continue
+                    if i > 0 and entry.kind == "plural":
+                        # Android would pick the item by the fallback folder's plural rules; TextCatalog uses the
+                        # language's own. Refused until a language needs it.
+                        raise Problem("%s: plural %s is missing from %s but in %s" % (lang.folder, name, lang.tag, tag))
+                    locs[lang.tag] = localization(source, entry, "%s (%s)" % (name, lang.tag))
+                    break
+        if not source.translatable:
+            record["shouldTranslate"] = False
+        record["localizations"] = collections.OrderedDict(sorted(locs.items()))
+        strings[name] = record
+    catalog = collections.OrderedDict([("sourceLanguage", "en"), ("strings", strings), ("version", "1.0")])
+    return catalog, languages, ios_entries
+
+
+def render(catalog):
+    """Compact JSON with one key per line: about half the size of Xcode's indented layout, and a string change is a
+    one-line diff. Xcode reads it as is (it re-indents only a file someone edits there; this one is generated)."""
+    def dump(value):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    lines = ["{", '"sourceLanguage":%s,' % dump(catalog["sourceLanguage"]), '"strings":{']
+    names = list(catalog["strings"])
+    for i, name in enumerate(names):
+        lines.append("%s:%s%s" % (dump(name), dump(catalog["strings"][name]), "," if i < len(names) - 1 else ""))
+    lines += ["},", '"version":%s' % dump(catalog["version"]), "}"]
+    return "\n".join(lines) + "\n"
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--write", action="store_true", help="rewrite " + CATALOG)
+    mode.add_argument("--check", action="store_true", help="fail when " + CATALOG + " is out of date")
+    parser.add_argument("--out", default=os.path.join(ROOT, CATALOG))
+    args = parser.parse_args(argv)
+    try:
+        catalog, languages, ios_entries = build()
+    except (Problem, gen_catalog.CatalogError) as error:
+        print("gen_ios_catalog: %s" % error, file=sys.stderr)
+        return 1
+    text = render(catalog)
+    keys = len(catalog["strings"])
+    summary = "%d keys (%d Android, %d iPhone-only), %d languages" % (
+        keys, keys - len(ios_entries), len(ios_entries), len(languages))
+    if args.write:
+        os.makedirs(os.path.dirname(args.out), exist_ok=True)
+        with open(args.out, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        print("gen_ios_catalog: wrote %s: %s" % (os.path.relpath(args.out, ROOT), summary))
+        return 0
+    try:
+        with open(args.out, encoding="utf-8") as f:
+            committed = f.read()
+    except OSError:
+        committed = None
+    if committed != text:
+        print("gen_ios_catalog: %s is out of date with Android's strings. Run: bash tests/parity-export.sh "
+              "(or python3 tools/l10n/gen_ios_catalog.py --write), and commit the result." % CATALOG, file=sys.stderr)
+        return 1
+    print("gen_ios_catalog: %s matches Android's strings: %s" % (CATALOG, summary))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

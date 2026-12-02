@@ -27,8 +27,10 @@ java() { command java -Djava.io.tmpdir="$TEST_TMP" "$@"; }
 # its own temporary folders, so it runs beside the Java suites. Its output is printed, and its result checked, where
 # it used to run, near the end; a failure still fails this script.
 SITE_TEST_LOG="$TEST_TMP/site-homepage-test.log"
-python3 -I "$TEST_DIR/site-homepage-test.py" >"$SITE_TEST_LOG" 2>&1 &
-SITE_TEST_PID=$!
+if [[ "${VOLT_COMPILE_ONLY:-}" != 1 ]]; then
+    python3 -I "$TEST_DIR/site-homepage-test.py" >"$SITE_TEST_LOG" 2>&1 &
+    SITE_TEST_PID=$!
+fi
 rm -rf -- "$TEST_BUILD_DIR/classes"
 mkdir -p "$TEST_BUILD_DIR/classes"
 sources=()
@@ -157,21 +159,17 @@ sources+=("$APP_DIR/src/com/jjricks/volt/ScooterOffWords.java")
 sources+=("$APP_DIR/src/com/jjricks/volt/KeyRoute.java" "$APP_DIR/src/com/jjricks/volt/NewOwnerKey.java" "$TEST_DIR/KeyRouteTest.java")
 # The iPhone parity kit's exporter (reads ProtocolTest's and TelemetryTest's fixtures; run after javac, below).
 sources+=("$TEST_DIR/ParityExport.java" "$TEST_DIR/ParityExportCharging.java")
-# The iPhone app shell's golden cases (model names, typed owner keys, the simulator's serial): ios/Parity/app-v1.json.
-sources+=("$TEST_DIR/ParityExportApp.java")
+# Every exporter tests/parity-exports.tsv lists (one line per file, sorted: add a line there, not here). Extra sources an
+# exporter needs go in their own line below.
+while IFS=$'\t' read -r _ target || [[ -n "$target" ]]; do
+    [[ -n "$target" ]] && sources+=("$TEST_DIR/${target%.*}.java")
+done < <(grep -v '^#' "$TEST_DIR/parity-exports.tsv")
+# The connection policy's cases (ParityExportConnection) need Android's WorkReasons.
+sources+=("$APP_DIR/src/com/jjricks/volt/WorkReasons.java")
 # Its range and rides cases (tests/ParityExportRides.java; LiveRangeScenarios, RideText and RangeFigure come from the lists above and below).
 sources+=("$TEST_DIR/ParityExportRides.java" "$APP_DIR/src/com/jjricks/volt/RangeSource.java" "$APP_DIR/src/com/jjricks/volt/RideChargeRule.java")
-sources+=("$TEST_DIR/ParityExportControls.java")
-# The iPhone Controls page's cases (ControlsPages and the rows a model offers): ios/Parity/controls-ui-v1.json.
-sources+=("$TEST_DIR/ParityExportControlsUi.java")
-# The iPhone display units' cases (DisplayUnits, DisplayTemperature and the screens' unit rules): ios/Parity/units-v1.json.
-sources+=("$TEST_DIR/ParityExportUnits.java")
-# The iPhone ride recorder's cases (RideStore's journal format, recording, recovery, RideHold): ios/Parity/rides-recorder-v1.json.
-sources+=("$TEST_DIR/ParityExportRideRecorder.java")
-# The iPhone settings store's registry (BackupRegistry's rules and the read sites' defaults): ios/Parity/prefs-v1.json.
-sources+=("$TEST_DIR/ParityExportPrefs.java")
-# Charge recording's cases (ChargeSessionStore's journals, reading, learning and the folder): ios/Parity/charge-recorder-v1.json.
-sources+=("$TEST_DIR/ParityExportChargeRecorder.java")
+# The replay kit's Java side and its synthetic folders (tools/ios/replay-compare.sh).
+sources+=("$TEST_DIR/RealDataDigest.java" "$TEST_DIR/RealDataFixtures.java")
 # Model compatibility suites (separate block to limit merge conflicts with sibling branches).
 COMPAT_TESTS=(DeviceDescriptor AdvertisedIdentity StatusFields WireCommands ModelRegistry ScooterPowerState CapabilityResolver MutationGate ReadPolicy DiscoveryCoordinator CompatibilityReport TestJournal GuidedTest ReportInvite ConnectionReport UpdateCheck VersionName DriveModeSurvey NaveeModels IssueReport ModelTiles CommandLog DiagnosticsBundle CrashRecord ProximityFollowUp)
 for name in "${COMPAT_TESTS[@]}"; do sources+=("$APP_DIR/src/com/jjricks/volt/$name.java" "$TEST_DIR/${name}Test.java"); done
@@ -232,7 +230,17 @@ done
 javac --release 8 -encoding UTF-8 -d "$TEST_BUILD_DIR/classes" "${unique_sources[@]}"
 # The iPhone parity kit (ios/README.md): Volt's Java output for the frame, reading and model cases that ios/VoltKit
 # replays. tests/parity-export.sh rewrites them after a deliberate change (VOLT_PARITY_WRITE=1 stops here).
-if [[ "${VOLT_PARITY_WRITE:-}" == 1 ]]; then java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ParityExport --write "$APP_DIR/ios/Parity"; exit 0; fi
+# VOLT_COMPILE_ONLY=1 stops here: tools/ios/replay-compare.sh needs only the classes.
+if [[ "${VOLT_COMPILE_ONLY:-}" == 1 ]]; then exit 0; fi
+# The iPhone's text catalog (ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings.json) is generated from res/values*/strings*.xml and
+# ios/Text/strings_ios.xml by tools/l10n/gen_ios_catalog.py; it must match them, as the parity cases must match the Java.
+if [[ "${VOLT_PARITY_WRITE:-}" == 1 ]]; then
+    python3 -I "$APP_DIR/tools/l10n/gen_ios_catalog.py" --write
+    java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ParityExport --write "$APP_DIR/ios/Parity"; exit 0
+fi
+python3 -I "$APP_DIR/tools/l10n/gen_ios_catalog.py" --check
+# No new user-facing English in the iPhone's Swift outside that catalog (ios/Text/english-baseline.tsv only shrinks).
+python3 -I "$APP_DIR/tools/l10n/ios_english_check.py"
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ParityExport --check "$APP_DIR/ios/Parity"
 for name in ChargeScheduleController ChargeScheduleTest ChargerDetection Protocol Telemetry ScooterCommands OwnerIdentityParser RideStore RideArchive PhoneRideStore DashboardLayout BatteryCapacityEstimate LearnedRangeEstimate ChargingEstimate OwnerCaptureEngine ScooterSimulation QuickAccessActions DisplayTemperature GaugeScaleInput RangeFollowPolicy RideChartData RegenInference ChartScale ChargeSessionStore ChargeEstimateHistory ChargeChartData StatsFavouriteOrder AppDataArchive BackupExportCache ConnectionFeedbackState ChargeRecoveryPolicy ConnectionEventLog LockSliderGeometry ChartAxisLayout ChargeTraceDetail; do
     java -cp "$TEST_BUILD_DIR/classes" "com.jjricks.volt.${name}Test"

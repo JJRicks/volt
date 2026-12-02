@@ -3,7 +3,9 @@
 // recover, rotate, compress (byte for byte, SHA-256), list, export and teach the same curves. Every comparison is exact:
 // nothing here passes through exp, log, pow or sqrt.
 #if canImport(CryptoKit)
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
 #endif
 import XCTest
 @testable import VoltKit

@@ -32,16 +32,21 @@ let package = Package(
     products: [
         .library(name: "VoltKit", targets: ["VoltKit"]),
         .library(name: "VoltBLE", targets: ["VoltBLE"]),
+        .executable(name: "volt-digest", targets: ["volt-digest"]),
     ] + probeProducts,
     targets: [
         // Pure Swift, no Bluetooth: frames, the owner check's crypto, readings, the session state machine.
-        .target(name: "VoltKit", dependencies: linuxTargets.map { .target(name: $0.name) }, path: "VoltKit/Sources/VoltKit"),
+        .target(name: "VoltKit", dependencies: linuxTargets.map { .target(name: $0.name) }, path: "VoltKit/Sources/VoltKit",
+                // The text catalog (Text/TextCatalog.swift), generated from Android's strings and read as is.
+                resources: [.copy("Text/Volt.xcstrings.json")]),
         // The CoreBluetooth transport behind VoltKit's ScooterLink (iPhone and Mac).
         .target(name: "VoltBLE", dependencies: ["VoltKit"], path: "VoltKit/Sources/VoltBLE"),
         .testTarget(name: "VoltKitTests", dependencies: ["VoltKit"], path: "VoltKit/Tests/VoltKitTests"),
 
         // volt-probe: a read-only Mac command-line session for hardware checks (ios/README.md, "volt-probe").
         .target(name: "ProbeCore", dependencies: ["VoltKit"], path: "Tools/volt-probe/Sources/ProbeCore"),
+        // volt-digest: the replay kit's Swift side (tools/ios/replay-compare.sh); reads files, no Bluetooth.
+        .executableTarget(name: "volt-digest", dependencies: ["VoltKit"], path: "Tools/volt-digest/Sources/volt-digest"),
         .testTarget(name: "ProbeCoreTests", dependencies: ["ProbeCore", "VoltKit"], path: "Tools/volt-probe/Tests/ProbeCoreTests"),
     ] + probeTargets + linuxTargets
 )

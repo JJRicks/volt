@@ -1,8 +1,9 @@
 // Linux only, for the tests in CI (ios/README.md, "Linux"): plain-Swift SHA-256 (FIPS 180-4) and AES-128 block
-// encryption (FIPS 197) where CommonCrypto doesn't exist. Apple platforms never compile this file's contents: the
-// iPhone and Mac keep CommonCrypto (Crypto.swift, RideChargeRule.swift). Not constant-time and not for shipping; the
+// encryption (FIPS 197) where CommonCrypto and CryptoKit don't exist. Apple platforms never compile this file's
+// contents: the iPhone and Mac keep CommonCrypto (Crypto.swift, RideChargeRule.swift) and CryptoKit (ReplayDigest). Not constant-time and not for shipping; the
 // known-answer tests (LinuxTestCryptoTests) and the parity cases hold it to the standards' outputs.
 #if !canImport(CommonCrypto)
+import Foundation
 
 enum LinuxTestSHA256 {
     private static let k: [UInt32] = [
@@ -51,6 +52,15 @@ enum LinuxTestSHA256 {
         }
         return h.flatMap { word in (0..<4).map { UInt8(truncatingIfNeeded: word >> UInt32(24 - 8 * $0)) } }
     }
+}
+
+/// CryptoKit's SHA256, as much of it as ReplayDigest uses (Linux has no CryptoKit). Buffers the input.
+struct SHA256 {
+    private var buffer: [UInt8] = []
+    init() {}
+    mutating func update(data: Data) { buffer += data }
+    func finalize() -> [UInt8] { LinuxTestSHA256.hash(buffer) }
+    static func hash(data: Data) -> [UInt8] { LinuxTestSHA256.hash([UInt8](data)) }
 }
 
 enum LinuxTestAES128 {

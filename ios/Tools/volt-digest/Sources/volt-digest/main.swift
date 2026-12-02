@@ -1,0 +1,85 @@
+// volt-digest: the replay kit's Swift side (tools/ios/replay-compare.sh). For each file in a folder of Android files,
+// one JSON line: its name, its size, whether VoltKit could read it, and ReplayDigest's fields, the same lines
+// tests/RealDataDigest.java writes from Volt's Java. Files are read one at a time. Each file's time and the process's
+// memory go to standard error (names and numbers only, never contents).
+//
+// Usage: volt-digest charges <folder> <out.jsonl>
+//        volt-digest rides <folder> <out.jsonl>     (ride journals, read one record at a time)
+import Foundation
+import VoltKit
+
+func fail(_ message: String, _ code: Int32) -> Never {
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+    exit(code)
+}
+
+/// The process's peak resident memory so far, in bytes (macOS reports ru_maxrss in bytes).
+func peakBytes() -> Int64 {
+    var usage = rusage()
+    #if canImport(Darwin)
+    getrusage(RUSAGE_SELF, &usage)
+    #else
+    getrusage(__rusage_who_t(RUSAGE_SELF.rawValue), &usage)   // Linux CI (reports kilobytes; standard error only)
+    #endif
+    return Int64(usage.ru_maxrss)
+}
+
+#if !canImport(ObjectiveC)
+/// Linux CI: no Objective-C runtime, so no autorelease pools; the body just runs.
+func autoreleasepool<Result>(invoking body: () throws -> Result) rethrows -> Result { try body() }
+#endif
+
+/// The process's current physical footprint, in bytes.
+func footprintBytes() -> Int64 {
+    #if !canImport(Darwin)
+    return -1   // Linux CI: no Mach task info (standard error's diagnostics only)
+    #else
+    var info = task_vm_info_data_t()
+    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+    let result = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+    }
+    return result == KERN_SUCCESS ? Int64(info.phys_footprint) : -1
+    #endif
+}
+
+let args = CommandLine.arguments
+guard args.count == 4, ["charges", "rides"].contains(args[1]) else { fail("usage: volt-digest charges|rides <folder> <out.jsonl>", 2) }
+let kind = args[1], folder = URL(fileURLWithPath: args[2]), output = URL(fileURLWithPath: args[3])
+var isDirectory: ObjCBool = false
+guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else { fail("Not a folder: \(folder.path)", 2) }
+guard FileManager.default.createFile(atPath: output.path, contents: nil), let out = try? FileHandle(forWritingTo: output) else {
+    fail("Cannot write \(output.path)", 2)
+}
+let work = URL(fileURLWithPath: output.path + ".swift-work")
+// The work folder is removed recursively, so it must be new and apart from the folder being replayed.
+do {
+    let w = work.standardizedFileURL.resolvingSymlinksInPath().path + "/", f = folder.standardizedFileURL.resolvingSymlinksInPath().path + "/"
+    if FileManager.default.fileExists(atPath: work.path) || w.hasPrefix(f) || f.hasPrefix(w) {
+        fail("The work folder exists or overlaps the input folder: \(work.path)", 2)
+    }
+}
+let mb = { (bytes: Int64) in String(format: "%.1f MB", Double(bytes) / 1_048_576) }
+var total = 0.0
+for name in ReplayDigest.sortedNames(folder) {
+    let file = folder.appendingPathComponent(name)
+    guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path), attributes[.type] as? FileAttributeType == .typeRegular else { continue }
+    let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+    let started = DispatchTime.now().uptimeNanoseconds
+    let line: String = autoreleasepool {
+        do {
+            let result = kind == "rides" ? try ReplayDigest.ride(file: file) : try ReplayDigest.charge(file: file, work: work)
+            return ReplayDigest.line(name: name, size: size, readable: result.readable, fields: result.fields)
+        } catch {
+            // An exception is never a verdict: the compare reports it as an error, never as a match.
+            return ReplayDigest.line(name: name, size: size, readable: false, fields: [("error", "exception")])
+        }
+    }
+    let ms = Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6
+    total += ms
+    out.write(Data((line + "\n").utf8))
+    FileHandle.standardError.write(Data("volt-digest \(name): \(String(format: "%.1f", ms)) ms, \(mb(size)) file, footprint \(mb(footprintBytes())), peak \(mb(peakBytes()))\n".utf8))
+}
+try? out.close()
+try? FileManager.default.removeItem(at: work)
+FileHandle.standardError.write(Data("volt-digest: \(String(format: "%.0f", total)) ms in all, peak \(mb(peakBytes()))\n".utf8))

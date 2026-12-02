@@ -21,13 +21,13 @@ public enum PrefCategory: String, Sendable, CaseIterable {
 
     public var label: String {
         switch self {
-        case .scooters: return "Scooters & setup keys"
-        case .dashboards: return "Dashboards"
-        case .preferences: return "App preferences"
-        case .rides: return "Rides"
-        case .charges: return "Charges"
-        case .history: return "Readings history"
-        case .scooterPreferences: return "Scooter preferences"
+        case .scooters: return TextCatalog.string("backup_engine_category_scooters")
+        case .dashboards: return TextCatalog.string("backup_engine_category_dashboards")
+        case .preferences: return TextCatalog.string("backup_engine_category_preferences")
+        case .rides: return TextCatalog.string("backup_engine_category_rides")
+        case .charges: return TextCatalog.string("backup_engine_category_charges")
+        case .history: return TextCatalog.string("backup_engine_category_history")
+        case .scooterPreferences: return TextCatalog.string("backup_engine_category_scooter_preferences")
         }
     }
 }

@@ -581,9 +581,9 @@ public final class ChargeLibrary {
     @discardableResult
     public func restore(_ incoming: [(id: String, plain: Data)]) throws -> [(id: String, outcome: RestoreOutcome)] {
         var seen = Set<String>()
-        for item in incoming where !seen.insert(item.id.lowercased()).inserted { throw ChargeLibraryError.recording("The backup repeats a charge recording.") }
+        for item in incoming where !seen.insert(item.id.lowercased()).inserted { throw ChargeLibraryError.recording(TextCatalog.string("backup_engine_backup_repeats_charge_recording")) }
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else {
-            throw ChargeLibraryError.unavailable("Saved recordings cannot be read.")
+            throw ChargeLibraryError.unavailable(TextCatalog.string("backup_engine_saved_recordings_cannot_read"))
         }
         var clocks = Set<String>()
         var kept = 0
@@ -609,7 +609,7 @@ public final class ChargeLibrary {
                     continue
                 }
                 exists = true
-                if values?.isSymbolicLink == true || values?.isRegularFile != true { throw ChargeLibraryError.recording("Unexpected recording file.") }
+                if values?.isSymbolicLink == true || values?.isRegularFile != true { throw ChargeLibraryError.recording(TextCatalog.string("backup_engine_unexpected_recording_file")) }
                 // Only a .csv can match (a backup carries no running journal); compare plain text, as Android's digest.
                 if suffix == ".active" { equal = false; continue }
                 if Self.length(mine) > Store.MAX_FILE_BYTES + 1024 { equal = false; continue }

@@ -31,7 +31,7 @@ What runs where in CI:
 | Job | Runner | What it does |
 | --- | --- | --- |
 | `plan` | ubuntu | Seconds. Marks a second run for a commit that already has one going as a duplicate (its jobs skip), and decides whether a pull request needs the Mac. |
-| `swift` | ubuntu, `swift:6.1.2-noble` container (the Swift version of the macOS runner's Xcode), pinned by digest | `swift build --build-tests` and `swift test`: VoltKit, ProbeCore, VoltBLE (empty off Apple platforms), every VoltKitTests and ProbeCoreTests case, parity cases included. Runs as a plain user, because the storage tests that make a file read-only to fail a write don't fail as root. |
+| `swift` | ubuntu, `swift:6.1.2-noble` container (the Swift version of the macOS runner's Xcode), pinned by digest | The text catalog checks (Python), then `swift build --build-tests` and `swift test`: VoltKit, ProbeCore, volt-digest, VoltBLE (empty off Apple platforms), every VoltKitTests and ProbeCoreTests case, parity cases included; then the replay kit (`tools/ios/replay-check.sh`, Java and Swift). Python 3 and OpenJDK 17 come from Ubuntu's packages. Builds and tests run as a plain user, because the storage tests that make a file read-only to fail a write don't fail as root. |
 | `app` | macos-15 | The app for the iOS Simulator (Debug and Release) and its unit tests, then `swift build` and `swift test` on macOS: the whole package, volt-probe and VoltBLE included, with every test, so the Apple code paths that Linux replaces are still tested on each pull request that reaches the Mac. |
 
 The `app` job skips a pull request whose every changed path (renames' old paths too) is Java (`src/`, `tests/`),
@@ -47,7 +47,8 @@ Linux-only stand-ins (test-only; never compiled for the iPhone or the Mac):
 - **volt-probe** (`Package.swift`): the executable is left out on Linux (its linker flags embed a macOS Info.plist, and
   it is CoreBluetooth only). ProbeCore and its tests build and run.
 - **AES-128 and SHA-256** (`VoltKit/Sources/VoltKit/LinuxTestCrypto.swift`): plain Swift where CommonCrypto doesn't
-  exist, for the owner check's AES-ECB (`Crypto.swift`) and the ride Bloom filter's SHA-256 (`RideChargeRule.swift`).
+  exist, for the owner check's AES-ECB (`Crypto.swift`) and the ride Bloom filter's SHA-256 (`RideChargeRule.swift`),
+  plus a small `SHA256` with CryptoKit's shape for `ReplayDigest` and the tests that import CryptoKit.
   Not constant-time; `LinuxTestCryptoTests` holds them to FIPS 197, SP 800-38A and FIPS 180-4 answers, and the parity
   cases to Java's outputs. The charge recorder tests' SHA-256 (CryptoKit on Apple platforms) uses the same function.
 - **Session clocks** (`Session.swift`): `CLOCK_BOOTTIME` and `CLOCK_MONOTONIC` instead of `mach_continuous_time` and
@@ -56,8 +57,10 @@ Linux-only stand-ins (test-only; never compiled for the iPhone or the Mac):
   of `NSNumber.objCType` (swift-corelibs-foundation keeps a Bool as `c`, a Float or Double as `f` or `d`).
 - **Replacing a file** (`LinuxTestFiles.swift`, used by `ChargeLibrary`, `ChargeRecorder` and `RideJournal`): swift-corelibs-foundation
   6.1's `FileManager.replaceItemAt` deletes the original and throws on Linux, so a same-directory `rename(2)` stands in.
-- **autoreleasepool** (`LinuxTestFiles.swift`, used by `RideJournal`): Linux has no Objective-C runtime, so the pool
-  just runs its body.
+- **autoreleasepool** (`LinuxTestFiles.swift`, used by `RideJournal`; volt-digest has its own copy): Linux has no
+  Objective-C runtime, so the pool just runs its body.
+- **volt-digest's memory figures** (standard error only): no Mach task info on Linux, so the footprint reads -1, and
+  `ru_maxrss` is in kilobytes there.
 - **Keychain**: `KeychainSecretBackend` is already Apple only; VoltKit's tests use `InMemorySecretBackend`, and the app's
   Keychain test runs in the `app` job.
 
@@ -101,6 +104,8 @@ The build goes to `/tmp/build` inside the container, so it never touches the Mac
 | `App/OwnerKeyText.swift` | `KeyRoute.ofIdentityInput`'s typed-key shape |
 | `Charging/` | Ported: charging. `ChargingEstimate` (every layer, `withUsableCapacity`, `withFinishAllowance`), the UT5 MAX references and pack model, `FastChargeTaper`, `ChargeSlowdown`, `FinishAllowance`, `UsableCapacity`, `ChargeReferenceGate`, `ChargeProgressTracker`, `ChargeCurrentAverage`, `ChargeEstimateHold`, `ChargerDetection`, `LearnedChargerMatch`, the learned curve's queries (`ChargeSessionStore.Curve`, `ChargeTaperMatcher`), `ChargeAlertPolicy`, `ChargeMeasureWindow`, `ChargeTimeReadings`' reading choice, `FinishingCurve.from`; `ChargeEstimator` runs them in `ScooterService`'s order. Not charge recording or its storage. |
 | `App/ChargingDisplay.swift` | The charging view's words and choices: `DashboardScreen`'s charging hero (`chargeTimeLabels`, `showChargeTime`, `duration`, the time tile's two readings), `ChargingPillStatus` (kind, rungs, degrees), and `ScooterService.chargeFrame`'s frame from the readings (`ChargeFrames`) |
+| `Connection/` | `WorkReasons` (every answer), `ScooterService`'s ten-second background stop (`applyVisibility`, `backgroundStop`, `applyWorkPolicy`'s stop) as `BackgroundStop`, the `background_connection` and `auto_connect` settings' names, defaults and words (`ConnectionSettings`, `ConnectionWords`) |
+| `App/LastKnownReadings.swift` | `TelemetryHistory`'s "latest" snapshot as Home uses it: the last readings per saved scooter, kept every five seconds while connected and when the link ends, shown dimmed after a restart |
 | `Rides/` (range and rides) | `PowerSign`, `LiveRangeEstimator`, `RangeReadout`, `LearnedRangeEstimate`, `RangeSource`, `RangeFollowPolicy`, `RangeFigure` (numbers), `RideText`, `RideStore`'s summary maths and keep rule, the journal file (`RideJournal`, byte for byte) and the store on disk (`RideLibrary`, with `RideHold`'s Undo), `RideRecorder` (ScooterService's ride paths), `AutoStartPolicy`, `RideAutoStopPolicy`, `RideChargeRule`, `RideAutoEnds`, `RideTotals`, `RideTotalsLadder`, `RideAverages`, `ChartScale`, `RideChartData` (the scooter's series) |
 | `Prefs/` | `BackupRegistry`: every preference key and per-scooter prefix Android classifies (`PrefsRegistry`, in its order, by namespace), with Android's type, backup category, default and valid values; `Prefs` reads and writes them over `PrefStorage` (UserDefaults: app_settings keys under their own names, other namespaces as `<namespace>.<key>`; memory in tests). Not backups themselves. |
 
@@ -108,8 +113,8 @@ The build goes to `/tmp/build` inside the container, so it never touches the Mac
 
 Everything else: the PIN, proximity unlock and releasing the scooter (deliberately: no iPhone code can build those
 frames), guided tests and Experimental controls tries on a scooter, ride and charge recording (and building learned
-curves from saved charges), every estimate but charging, backups, the text catalog beyond the controls' English
-(`ControlsText`), and every screen beyond the app shell's (below).
+curves from saved charges), every estimate but charging, backups, the other ten languages (generated and tested, not switched on; see
+"Text"), and every screen beyond the app shell's (below).
 
 **Controls are gated per model from the start.** Phase 0 names one control, lock, and only for a standard-transport
 scooter (`ControlGate`). A model Volt hasn't identified gets readings and lock only, never another model's controls.
@@ -147,6 +152,20 @@ and refuses every such frame.
   simulation does, and the plug-in hold never applies there. A restored finish (`FinishingCurve(points:)`) must pass
   `FinishingCurve.from`'s rules, and a saved charge-alert time outside the wall clock's range ends the saved session:
   iOS-only checks (Java keeps the values and its longs wrap).
+- **Keeping the connection out of sight.** Android's rule is ported as it is: leaving Volt with no work (recording a
+  ride or a charge, keep-on's hold, a watched charge alert, Live charging, saving a phone ride) and "Stay connected in
+  background" off (the default) arms a ten-second stop; then the link ends ("Paused in background") and nothing
+  reconnects until Volt is back, when "Connect automatically" connects. On the iPhone, "leaving" is the scene no longer
+  being active (Control Center and the app switcher count, as Android's onPause does), and iOS suspends an app soon
+  after it leaves, so the ten seconds run inside a background task; if iOS ends that time early the link ends then
+  rather than late, and a Bluetooth event that wakes a suspended Volt runs an overdue stop. With the setting on, or a
+  reason, CoreBluetooth holds the link (the bluetooth-central background mode) but Volt itself is suspended: its
+  status poll doesn't run while out of sight, and the app wakes only when the scooter sends something. None of the
+  reasons runs on the iPhone yet (`AppModel.workReasons`, one line each). The simulation is never paused, as
+  Android's suspend leaves it.
+- **Last-known readings are kept in the app's settings** (one entry per saved scooter), not a Stats history database;
+  the iPhone has no Stats history yet. Each save merges key by key over the kept ones, as Android's does; a damaged
+  value (not finite, beyond a four-byte field (2^32), a percentage outside 0...100) is dropped on restore.
 - **The advertised model ID comes from the manufacturer data**, which iOS hands over already parsed. Android's fallback
   to raw scan-record bytes has no counterpart.
 
@@ -194,7 +213,9 @@ xcodebuild -project Volt.xcodeproj -scheme Volt -destination 'platform=iOS Simul
 
 `tests/ParityExport.java` runs Volt's Java over the repository's own fixtures and vectors (ProtocolTest's frames,
 TelemetryTest's battery fixture, the test owner identity) and seeded random inputs, and writes what the Java computes
-to `Parity/*.json`. Numbers are stored as the hex of their IEEE 754 bits, so the comparison is exact.
+to `Parity/*.json`. Numbers are stored as the hex of their IEEE 754 bits, so the comparison is exact. The files and their exporters are listed in
+`tests/parity-exports.tsv`, one line per file, sorted: a new exporter adds a line there (and nothing in `tests/run.sh`
+or `ParityExport.main`), so exporters added in parallel don't conflict.
 
 | File | Cases |
 | --- | --- |
@@ -203,8 +224,10 @@ to `Parity/*.json`. Numbers are stored as the hex of their IEEE 754 bits, so the
 | `controls-v1.json` | From `tests/ParityExportControls.java`: the catalogue and its builders, `validPayload` over every short payload, 1124 descriptors (every official-app and named model ID by region, firmware and identity) with their facts and rules, decisions and admissions with boundary values and frame bytes, the write gate by origin, `ScooterPowerState`, `KeepOnCharging`, the line-up and the simulator's models |
 | `models-v1.json` | The advertised model ID, and the model layer for serial and model ID combinations |
 | `controls-ui-v1.json` | `ControlsPages` (every page's rows, cards, links and Lab entries, `pageOf`) and the rows each of 53 models offers by MainActivity's rules (`tests/ParityExportControlsUi.java`) |
+| `connection-v1.json` | `WorkReasons` over all 64 reason combinations with every answer, the ten-second background deadline, and the Background connection switch's key, default and English (`tests/ParityExportConnection.java`) |
 | `app-v1.json` | Model names and drive-mode name tables for serial and model ID combinations, typed owner keys, the simulator's serial region (`tests/ParityExportApp.java`) |
 | `rides-v1.json` | `tests/ParityExportRides.java`: PowerSign sequences; the live range over LiveRangeScenarios' rides and hand-made edges (compared within 1e-9 relative: it uses `exp`); the learned range over LearnedRangeEstimateTest's fixtures; 59 rides' summaries, evidence and shown text from their journal rows; 60 short rides through the keep rule; six rides' chart series (preview and full); the automatic ends; the riding totals across midnight, week, month and DST edges; the ladder and the averages |
+| `text-v1.json` | From `tests/ParityExportText.java`: Java's `T` in all eleven languages (Android's folders, the folder's plural rules, the English fallback) for every formatted key and every plural at ten quantities, with distinct arguments (21,000+ cases); a SHA-256 per language over every plain key's text; `ScooterReadingLabels` (full, short, compact) for every Telemetry reading and group in every language. See "Text". |
 | `rides-recorder-v1.json` | `tests/ParityExportRideRecorder.java`: Java's `Double.toString` and `Double.valueOf` (about 16,000 numbers; 1e16 to 1e24 left out, where JDK 17 and 19+ print differently), the UTC stamp, CSV quoting and reading; 13 scripts through a real `RideStore` (samples, gaps, every stop reason, the short-ride rule with `RideHold`'s Undo and purge, rename, notes, delete, crashes with torn tails), whose journals Swift must write byte for byte and read into the same summaries; damaged journals and recovery; `AutoStartPolicy` (40 sequences, 6,000 steps) |
 | `charging-v1.json` | From `tests/ParityExportCharging.java`: the charging layers' functions over grids (with `StockPackParity`'s cases), learned curves (synthetic evidence, and the committed owner charges through the production store) with their queries, 43 charges (33,483 readings) run frame by frame through the observers and the estimate (the committed owner charges, `StockVoltageReplayTrace`'s, synthetic ones), charge alert and measuring-window runs, and `FinishingCurve.from` over 87 finish recordings (valid, each rule broken, seeded damage). Its numbers are Java's `Double.toString`, which round-trips exactly. |
 | `prefs-v1.json` | From `tests/ParityExportPrefs.java`: every `BackupRegistry` rule from the running Java, its categories and namespaces, the defaults Android's read sites give each key (a scan of `src/`, constants resolved) and, for keys read through a function, what a missing key reads as; `Rule.matches`, `profile`, `rename`, `BackupRegistry.rule` and the text size bound. A new or changed Android setting fails `PrefsParityTests` until `PrefsRegistry` follows it. |
@@ -215,6 +238,36 @@ compared within 1e-9 relative (the tests say which, and count them); every other
 
 `tests/run.sh` checks that the files still match the Java and fails if they don't. Two exceptions, `rides-v1.json` and `charging-v1.json` (`ParityExport.TOLERANT`): there the check lets a finite number differ from the committed one by up to 1e-9 relative, because their live-range, chart-scale and charging values go through `exp`, `log10` and `pow`, which the JDK computes with each platform's own math library (the CI's Linux and a Mac differ in the last bits). This applies to every number in those files, not only those; `charging-v1.json` is compared token by token, a frame line's numbers apart. A NaN or an infinity must keep its exact bits, and all other text in the file must match byte for byte. On the Swift side, only the live range, chart scales and the charging values above are compared with that tolerance; every other value is compared exactly. After a deliberate change to the
 Java behind them, run `bash tests/parity-export.sh`, port the change to VoltKit, and commit both together.
+
+## Text
+
+Every word the app shows comes from one catalog, `VoltKit/Sources/VoltKit/Text/Volt.xcstrings.json`, keyed by Android's
+string names, in all eleven of Volt's languages. `tools/l10n/gen_ios_catalog.py` generates it from Android's
+`res/values*/strings*.xml` and the iPhone-only English in `ios/Text/strings_ios.xml` (same XML format and rules as
+Android's; keys start with `ios_`). Never edit the catalog by hand: change the XML and run `bash tests/parity-export.sh`
+(or `python3 tools/l10n/gen_ios_catalog.py --write`), which also rewrites `Parity/text-v1.json`. `tests/run.sh` and the
+iOS workflow fail when either is out of date.
+
+- **Format:** an Apple String Catalog (`.xcstrings`, JSON), Apple's one file for all languages, with plural variations
+  by CLDR category and numbered arguments. Android's `%N$s` becomes `%N$@`, `%N$d` becomes `%N$lld`, `%%` stays; a key
+  Android shows as written (no `%` in its English, or `formatted="false"`) has every `%` doubled. Argument numbers never
+  change, so each translation keeps its own order. A language folder that lacks a key leaves it out (`pt-BR` first
+  falls back to `pt-PT`'s `values-pt`, as Android does). It is stored as `.xcstrings.json` and copied into VoltKit's
+  bundle as is: Xcode's String Catalog compiler would refuse its plurals, whose count is a separate quantity as on
+  Android, not a format argument (rename it to `.xcstrings` to open it in Xcode's editor).
+- **Rendering:** `TextCatalog.string(key, args...)` and `TextCatalog.plural(key, quantity, args...)`, as Android's
+  `T.render` and `T.renderPlural`: the shown language's text, else English; a plural's item by the CLDR rules of the
+  language whose text is shown ("other" when that item is missing); numbers as plain ASCII digits. `TextCatalog`
+  renders itself rather than through `Bundle.localizedString`, so the text is Java's to the byte and the app never
+  follows the phone's language on its own. The plural rules are also checked against Apple's own CLDR data.
+- **Languages:** only English is switched on (`TextCatalog.enabledLanguages`). The other ten are generated and tested,
+  and the language lane switches them on after translating the iPhone-only keys.
+- **The app's constants** (`App/Sources/Strings.swift`'s `L`, `ControlsText`, `ChargingText`, `UnitWords`, `RideWords`)
+  keep their names and read from the catalog, so views don't change. Reading names come from `ScooterReadingLabels`
+  (Android's tables).
+- **The English check:** `tools/l10n/ios_english_check.py` flags English-looking literals in the app's and VoltKit's
+  Swift outside the catalog. `ios/Text/english-baseline.tsv` lists what is left per file and why (mostly English data
+  and diagnostics that Android keeps in English too); a count may only go down.
 
 ## volt-probe
 

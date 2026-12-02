@@ -176,6 +176,8 @@ struct SettingsLinkRow: View {
 
 struct SettingsToggleRow: View {
     let title: String
+    /// Android's caption under the row's title (preferenceToggle's sub-line), if any.
+    var subtitle: String? = nil
     @Binding var isOn: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -200,9 +202,17 @@ struct SettingsToggleRow: View {
     }
 
     private var label: some View {
-        Text(title)
-            .font(VoltType.body.font)
-            .foregroundStyle(VoltPalette.text)
-            .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(VoltType.body.font)
+                .foregroundStyle(VoltPalette.text)
+                .fixedSize(horizontal: false, vertical: true)
+            if let subtitle {
+                Text(subtitle)
+                    .font(VoltType.caption.font)
+                    .foregroundStyle(VoltPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
