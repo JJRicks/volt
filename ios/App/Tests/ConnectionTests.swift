@@ -576,9 +576,10 @@ final class DashboardWordsTests: XCTestCase {
     func testStaleTextContrastOnTheCard() {
         // WCAG: the range line is 20 pt regular (large text), so at least 3:1 against the card in both themes, and
         // still fainter than the muted colour so it reads as no longer current.
-        for (stale, card, muted) in [(VoltPalette.staleHex.light, VoltPalette.surfaceHex.light, UInt32(0x62645E)),
-                                     (VoltPalette.staleHex.dark, VoltPalette.surfaceHex.dark, UInt32(0x9A9C95))] {
-            let ratio = contrastRatio(stale, card)
+        let light: (stale: UInt32, card: UInt32, muted: UInt32) = (VoltPalette.staleHex.light, VoltPalette.surfaceHex.light, 0x62645E)
+        let dark: (stale: UInt32, card: UInt32, muted: UInt32) = (VoltPalette.staleHex.dark, VoltPalette.surfaceHex.dark, 0x9A9C95)
+        for (stale, card, muted) in [light, dark] {
+            let ratio: Double = contrastRatio(stale, card)
             XCTAssertGreaterThanOrEqual(ratio, 3.0, String(format: "%06X on %06X: %.2f:1", stale, card, ratio))
             XCTAssertLessThan(ratio, contrastRatio(muted, card))
         }
