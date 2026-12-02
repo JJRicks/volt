@@ -166,6 +166,8 @@ sources+=("$TEST_DIR/ParityExportControls.java")
 sources+=("$TEST_DIR/ParityExportControlsUi.java")
 # The iPhone display units' cases (DisplayUnits, DisplayTemperature and the screens' unit rules): ios/Parity/units-v1.json.
 sources+=("$TEST_DIR/ParityExportUnits.java")
+# The iPhone text catalog's cases (T in every language against ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings): ios/Parity/text-v1.json.
+sources+=("$TEST_DIR/ParityExportText.java")
 # Model compatibility suites (separate block to limit merge conflicts with sibling branches).
 COMPAT_TESTS=(DeviceDescriptor AdvertisedIdentity StatusFields WireCommands ModelRegistry ScooterPowerState CapabilityResolver MutationGate ReadPolicy DiscoveryCoordinator CompatibilityReport TestJournal GuidedTest ReportInvite ConnectionReport UpdateCheck VersionName DriveModeSurvey NaveeModels IssueReport ModelTiles CommandLog DiagnosticsBundle CrashRecord ProximityFollowUp)
 for name in "${COMPAT_TESTS[@]}"; do sources+=("$APP_DIR/src/com/jjricks/volt/$name.java" "$TEST_DIR/${name}Test.java"); done
@@ -226,7 +228,13 @@ done
 javac --release 8 -encoding UTF-8 -d "$TEST_BUILD_DIR/classes" "${unique_sources[@]}"
 # The iPhone parity kit (ios/README.md): Volt's Java output for the frame, reading and model cases that ios/VoltKit
 # replays. tests/parity-export.sh rewrites them after a deliberate change (VOLT_PARITY_WRITE=1 stops here).
-if [[ "${VOLT_PARITY_WRITE:-}" == 1 ]]; then java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ParityExport --write "$APP_DIR/ios/Parity"; exit 0; fi
+# The iPhone's text catalog (ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings) is generated from res/values*/strings*.xml and
+# ios/Text/strings_ios.xml by tools/l10n/gen_ios_catalog.py; it must match them, as the parity cases must match the Java.
+if [[ "${VOLT_PARITY_WRITE:-}" == 1 ]]; then
+    python3 -I "$APP_DIR/tools/l10n/gen_ios_catalog.py" --write
+    java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ParityExport --write "$APP_DIR/ios/Parity"; exit 0
+fi
+python3 -I "$APP_DIR/tools/l10n/gen_ios_catalog.py" --check
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ParityExport --check "$APP_DIR/ios/Parity"
 for name in ChargeScheduleController ChargeScheduleTest ChargerDetection Protocol Telemetry ScooterCommands OwnerIdentityParser RideStore RideArchive PhoneRideStore DashboardLayout BatteryCapacityEstimate LearnedRangeEstimate ChargingEstimate OwnerCaptureEngine ScooterSimulation QuickAccessActions DisplayTemperature GaugeScaleInput RangeFollowPolicy RideChartData RegenInference ChartScale ChargeSessionStore ChargeEstimateHistory ChargeChartData StatsFavouriteOrder AppDataArchive BackupExportCache ConnectionFeedbackState ChargeRecoveryPolicy ConnectionEventLog LockSliderGeometry ChartAxisLayout ChargeTraceDetail; do
     java -cp "$TEST_BUILD_DIR/classes" "com.jjricks.volt.${name}Test"
