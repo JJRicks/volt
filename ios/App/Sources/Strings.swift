@@ -195,9 +195,6 @@ enum L {
     static let homeBluetoothOff = "Bluetooth off"
     static let homeBluetoothNeeded = "Bluetooth permission needed"
     static let allowBluetooth = "Allow Bluetooth"
-    /// The lock card's action when even a word a line doesn't fit (the largest text): Allow Bluetooth's short form
-    /// ("Allow"; the card's words above say it's Bluetooth), Connect unchanged.
-    static func shortConnectTitle(_ full: String) -> String { full == allowBluetooth ? "Allow" : full }
     static let homeNoBluetooth = "This phone does not support Bluetooth."
 
     /// Telemetry's group names are English data; these are the words shown for them.

@@ -66,8 +66,8 @@ struct DashboardScreen: View {
                 // Home for a saved scooter: its idle connection, so the offline dashboard shows (with Connect).
                 Color.clear.onAppear { model.showIdle(scooterID) }
             }
-            Image(systemName: "scooter").font(.largeTitle).foregroundStyle(.secondary).accessibilityHidden(true)
-            Text(L.notConnected).font(.title3)
+            Image(systemName: "scooter").voltSymbol(28, relativeTo: .title3).foregroundStyle(VoltPalette.muted).accessibilityHidden(true)
+            Text(L.notConnected).font(VoltType.body.font)
             Button(L.connect) {
                 if let scooterID { model.connect(scooterID) } else { model.startSimulation() }
             }

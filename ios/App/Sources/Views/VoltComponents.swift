@@ -14,29 +14,28 @@ struct VoltPage<Content: View, Bottom: View>: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(title)
-                        .font(Saira.font(.bold, 34, relativeTo: .largeTitle))
+                        .font(VoltType.pageTitle.font)
                         .foregroundStyle(VoltPalette.text)
                         .accessibilityAddTraits(.isHeader)
                     if let subtitle {
                         Text(subtitle)
-                            .font(Saira.font(.regular, 17, relativeTo: .body))
+                            .font(VoltType.body.font)
                             .foregroundStyle(VoltPalette.muted)
                     }
                 }
-                .padding(.horizontal, 4)
-                .padding(.bottom, 4)
+                .padding(.bottom, 6)
                 content
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, VoltMetrics.pageSide)
             .padding(.bottom, 24)
         }
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) {
             bottom
-                .padding(.horizontal, 16)
+                .padding(.horizontal, VoltMetrics.pageSide)
                 .padding(.bottom, 8)
                 .background(VoltPalette.background.opacity(Bottom.self == EmptyView.self ? 0 : 1))
         }
@@ -61,12 +60,13 @@ struct VoltPrimaryButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(Saira.font(.bold, 19, relativeTo: .headline))
+            .font(VoltType.button.font)
             .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity, minHeight: 56)
-            .padding(.vertical, 4)
+            .padding(.horizontal, VoltMetrics.buttonPaddingHorizontal)
+            .padding(.vertical, VoltMetrics.buttonPaddingVertical)
+            .frame(maxWidth: .infinity, minHeight: VoltMetrics.buttonMinHeight)
             .foregroundStyle(enabled ? Color.white : VoltPalette.muted)
-            .background(RoundedRectangle(cornerRadius: 26, style: .continuous)
+            .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous)
                 .fill(enabled ? VoltPalette.accent : VoltPalette.raised))
             .opacity(configuration.isPressed ? 0.8 : 1)
     }
@@ -74,7 +74,7 @@ struct VoltPrimaryButtonStyle: ButtonStyle {
 
 /// A rounded card on Volt's surface colour; `outlined` draws Android's hairline.
 struct VoltCard<Content: View>: View {
-    var padding: CGFloat = 18
+    var padding: CGFloat = VoltMetrics.cardPadding
     var outlined = false
     @ViewBuilder let content: Content
 
@@ -82,24 +82,24 @@ struct VoltCard<Content: View>: View {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(VoltPalette.surface))
-            .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous)
+            .background(RoundedRectangle(cornerRadius: VoltMetrics.cardRadius, style: .continuous).fill(VoltPalette.surface))
+            .overlay(RoundedRectangle(cornerRadius: VoltMetrics.cardRadius, style: .continuous)
                 .strokeBorder(outlined ? VoltPalette.outline : .clear, lineWidth: 1))
     }
 }
 
-/// Android's rounded icon square (raised fill, red glyph).
+/// Android's rounded icon square (Ui.iconSquare: a 17 dp glyph in a square of the page colour).
 struct VoltIconSquare: View {
     let symbol: String
     var tint: Color = VoltPalette.accentText
-    @ScaledMetric(relativeTo: .title3) private var side: CGFloat = 52
+    @ScaledMetric(relativeTo: .body) private var side: CGFloat = VoltMetrics.rowIcon
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.title3)
+            .voltSymbol(17)
             .foregroundStyle(tint)
             .frame(width: side, height: side)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(VoltPalette.background))
+            .background(RoundedRectangle(cornerRadius: VoltMetrics.rowIconRadius, style: .continuous).fill(VoltPalette.background))
             .accessibilityHidden(true)
     }
 }
@@ -111,8 +111,8 @@ struct VoltPill: View {
 
     var body: some View {
         Text(text)
-            .font(Saira.font(.semibold, 15, relativeTo: .subheadline))
-            .padding(.horizontal, 12).padding(.vertical, 4)
+            .font(VoltType.pill.font)
+            .padding(.horizontal, VoltMetrics.pillPaddingHorizontal).padding(.vertical, VoltMetrics.pillPaddingVertical)
             .foregroundStyle(tinted ? VoltPalette.accentText : VoltPalette.text)
             .background(Capsule().fill(tinted ? VoltPalette.accent.opacity(0.14) : VoltPalette.raised))
             .overlay(Capsule().strokeBorder(tinted ? .clear : VoltPalette.outline, lineWidth: 1))
@@ -127,12 +127,12 @@ struct SimulationBanner: View {
     var body: some View {
         Button(action: exit) {
             Text(L.simulationBanner)
-                .font(Saira.font(.bold, 17, relativeTo: .headline))
+                .font(VoltType.banner.font)
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
                 .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(VoltPalette.accent))
+                .frame(maxWidth: .infinity, minHeight: VoltMetrics.buttonMinHeight)
+                .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.accent))
         }
         .buttonStyle(.plain)
         // A banner, not reading text: it stops growing at the first accessibility size.
