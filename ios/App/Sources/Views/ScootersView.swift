@@ -14,11 +14,12 @@ struct ScootersView: View {
     var body: some View {
         VoltPage(title: L.scooters) {
             Button { router.path.append(.add) } label: {
-                VoltCard(padding: 14, outlined: true) {
-                    HStack(spacing: 14) {
+                // Ui.secondaryButton (MoreScreen.java:914): the 14 sp semibold label centred, an icon square at the start.
+                VoltCard(padding: VoltMetrics.cardPadding - 2, outlined: true) {
+                    HStack(spacing: VoltMetrics.rowIconGap) {
                         VoltIconSquare(symbol: "plus")
                         Text(L.addScooter)
-                            .font(Saira.font(.bold, 20, relativeTo: .title3))
+                            .font(VoltType.button.font)
                             .foregroundStyle(VoltPalette.text)
                             .frame(maxWidth: .infinity)
                         // Balances the icon so the words sit in the middle, as on Android.
@@ -31,9 +32,8 @@ struct ScootersView: View {
             let rows = model.rows()
             if rows.isEmpty {
                 Text(L.emptyScooters)
-                    .font(Saira.font(.regular, 17, relativeTo: .body))
+                    .font(VoltType.body.font)
                     .foregroundStyle(VoltPalette.muted)
-                    .padding(.horizontal, 4)
                     .padding(.vertical, 8)
             }
             ForEach(rows) { row in
@@ -57,15 +57,15 @@ struct ScootersView: View {
                 model.startSimulation()
                 router.path.append(.simulation)
             } label: {
-                VoltCard(padding: 14, outlined: true) {
-                    HStack(spacing: 14) {
+                VoltCard(padding: VoltMetrics.cardPadding, outlined: true) {
+                    HStack(spacing: VoltMetrics.rowIconGap) {
                         VoltIconSquare(symbol: "play.fill")
                         VStack(alignment: .leading, spacing: 2) {
                             Text(L.trySimulation)
-                                .font(Saira.font(.bold, 20, relativeTo: .title3))
+                                .font(VoltType.body.weight(.bold).font)
                                 .foregroundStyle(VoltPalette.text)
                             Text(L.trySimulationHint)
-                                .font(Saira.font(.regular, 15, relativeTo: .subheadline))
+                                .font(VoltType.caption.font)
                                 .foregroundStyle(VoltPalette.muted)
                         }
                         Spacer(minLength: 0)
@@ -73,7 +73,6 @@ struct ScootersView: View {
                 }
             }
             .buttonStyle(.plain)
-            .padding(.top, 8)
 
             UnitsRow()
         }
@@ -98,32 +97,35 @@ struct ScooterCard: View {
     let open: () -> Void
     let toggle: () -> Void
     let forget: () -> Void
-    @ScaledMetric(relativeTo: .largeTitle) private var picture: CGFloat = 72
+    @ScaledMetric(relativeTo: .title3) private var pictureWidth: CGFloat = VoltMetrics.scooterPictureWidth
+    @ScaledMetric(relativeTo: .title3) private var pictureHeight: CGFloat = VoltMetrics.scooterPictureHeight
 
     var body: some View {
-        VoltCard(padding: 18, outlined: true) {
+        // MoreScreen.ScooterCard (:986-1022): 16 dp inside (14 at the foot), the picture and name, the Current pill and
+        // status 8 dp under them, the model 8 dp under that, the button 12 dp under it.
+        VoltCard(padding: VoltMetrics.scooterCardPadding, outlined: true) {
             VStack(alignment: .leading, spacing: 12) {
                 Button(action: open) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(alignment: .center, spacing: 14) {
-                            // Android shows the model's photo; the iPhone app has no photos yet.
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .center, spacing: VoltMetrics.scooterPictureGap) {
+                            // Android shows the model's photo (28 dp fallback glyph); the iPhone app has no photos yet.
                             Image(systemName: "scooter")
-                                .font(.system(size: picture * 0.5))
+                                .voltSymbol(28, relativeTo: .title3)
                                 .foregroundStyle(VoltPalette.muted)
-                                .frame(width: picture, height: picture)
+                                .frame(width: pictureWidth, height: pictureHeight)
                                 .accessibilityHidden(true)
                             Text(row.title)
-                                .font(Saira.font(.bold, 24, relativeTo: .title2))
+                                .font(VoltType.scooterName.font)
                                 .foregroundStyle(VoltPalette.text)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.trailing, 40)
+                                .padding(.trailing, VoltMetrics.scooterMenu)
                         }
                         ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 10) { pill; status }
+                            HStack(spacing: 8) { pill; status }
                             VStack(alignment: .leading, spacing: 6) { pill; status }
                         }
                         Text(row.model)
-                            .font(Saira.font(.regular, 17, relativeTo: .body))
+                            .font(VoltType.caption.font)
                             .foregroundStyle(VoltPalette.muted)
                     }
                     .contentShape(Rectangle())
@@ -139,11 +141,12 @@ struct ScooterCard: View {
                 Menu {
                     Button(L.forgetThis, systemImage: "trash", role: .destructive, action: forget)
                 } label: {
+                    // Android's pencil button (MoreScreen.java:1000-1004): an 18 dp glyph on a raised 48 dp square, 14 dp corners.
                     Image(systemName: "ellipsis")
-                        .font(.body.weight(.semibold))
+                        .voltSymbol(18, weight: .semibold)
                         .foregroundStyle(VoltPalette.muted)
-                        .frame(width: 44, height: 44)
-                        .background(Circle().fill(VoltPalette.raised))
+                        .frame(width: VoltMetrics.scooterMenu, height: VoltMetrics.scooterMenu)
+                        .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.raised))
                 }
                 .accessibilityLabel(L.forgetThis)
             }
@@ -162,7 +165,7 @@ struct ScooterCard: View {
             Circle().fill(row.live ? VoltPalette.ok : VoltPalette.muted.opacity(0.6)).frame(width: 8, height: 8)
                 .accessibilityHidden(true)
             Text(row.status)
-                .font(Saira.font(.regular, 17, relativeTo: .body))
+                .font(VoltType.caption.font)
                 .foregroundStyle(VoltPalette.muted)
         }
     }
@@ -210,20 +213,20 @@ struct KeySaveSheet: View {
                     VoltCard(outlined: true) {
                         VStack(alignment: .leading, spacing: 12) {
                             Text(saveTitle)
-                                .font(Saira.font(.bold, 20, relativeTo: .title3))
+                                .font(VoltType.body.weight(.bold).font)
                                 .foregroundStyle(VoltPalette.text)
                             Text(saveBody)
-                                .font(Saira.font(.regular, 16, relativeTo: .subheadline))
+                                .font(VoltType.rowValue.font)
                                 .foregroundStyle(VoltPalette.muted)
                             ForEach(keys, id: \.key) { item in keyBlock(item.key, pending: item.pending) }
                             Button { revealed.toggle() } label: {
                                 Label(revealed ? L.hideKey : L.showKey, systemImage: revealed ? "eye.slash" : "eye")
                             }
-                            .font(Saira.font(.semibold, 17, relativeTo: .body))
+                            .font(VoltType.body.weight(.semibold).font)
                             .foregroundStyle(VoltPalette.accentText)
                             Toggle(isOn: $confirmed) {
                                 Text(keys.count > 1 ? L.savedKeysConfirm : L.savedKeyConfirm)
-                                    .font(Saira.font(.semibold, 17, relativeTo: .body))
+                                    .font(VoltType.body.weight(.semibold).font)
                                     .foregroundStyle(VoltPalette.text)
                             }
                             .tint(VoltPalette.accent)
@@ -234,7 +237,7 @@ struct KeySaveSheet: View {
                 VStack(spacing: 10) {
                     if failed, let failure {
                         Text(failure)
-                            .font(Saira.font(.semibold, 16, relativeTo: .body))
+                            .font(VoltType.body.weight(.semibold).font)
                             .foregroundStyle(VoltPalette.accentText)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .fixedSize(horizontal: false, vertical: true)
@@ -245,7 +248,7 @@ struct KeySaveSheet: View {
                         .buttonStyle(VoltPrimaryButtonStyle())
                         .disabled(!ForgetGate.mayForget(hasKey: !keys.isEmpty, ownerConfirmedSaved: confirmed))
                     Button(L.cancel) { dismiss() }
-                        .font(Saira.font(.semibold, 17, relativeTo: .body))
+                        .font(VoltType.body.weight(.semibold).font)
                         .foregroundStyle(VoltPalette.accentText)
                         .frame(minHeight: 44)
                 }
@@ -256,7 +259,7 @@ struct KeySaveSheet: View {
     private func keyBlock(_ key: String, pending: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(pending ? L.pendingKeyLabel : L.savedKeyLabel)
-                .font(Saira.font(.regular, 15, relativeTo: .subheadline))
+                .font(VoltType.rowValue.font)
                 .foregroundStyle(VoltPalette.muted)
             Text(revealed ? KeySaveSheet.grouped(key) : "•••• •••• ••••")
                 .font(Saira.font(.semibold, 26, relativeTo: .title2))
@@ -273,7 +276,7 @@ struct KeySaveSheet: View {
             } label: {
                 Label(copied == key ? L.copied : L.copyKey, systemImage: copied == key ? "checkmark" : "doc.on.doc")
             }
-            .font(Saira.font(.semibold, 17, relativeTo: .body))
+            .font(VoltType.body.weight(.semibold).font)
             .foregroundStyle(VoltPalette.accentText)
         }
         .padding(.vertical, 4)

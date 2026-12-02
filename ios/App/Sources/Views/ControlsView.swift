@@ -19,7 +19,7 @@ struct ControlsView: View {
                 ControlsList(connection: c, exitSimulation: { model.disconnect(); router.path = [] })
             } else {
                 Text(ControlsText.controlsNotConnected)
-                    .font(Saira.font(.regular, 17, relativeTo: .body))
+                    .font(VoltType.body.font)
                     .foregroundStyle(VoltPalette.muted)
             }
         }
@@ -39,18 +39,17 @@ private struct ControlsList: View {
     var body: some View {
         let snapshot = connection.controls.shown(units: units)
         ScrollViewReader { proxy in
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
         if connection.isSimulated { SimulationBanner(exit: exitSimulation) }
         if !snapshot.live {
             Text(ControlsText.controlsNotConnected)
-                .font(Saira.font(.regular, 17, relativeTo: .body))
+                .font(VoltType.body.font)
                 .foregroundStyle(VoltPalette.muted)
-                .padding(.horizontal, 4)
         }
         if !snapshot.hasControls && snapshot.live {
             VoltCard {
                 Text(ControlsText.noControlsForModel)
-                    .font(Saira.font(.regular, 17, relativeTo: .body))
+                    .font(VoltType.body.font)
                     .foregroundStyle(VoltPalette.text)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -60,13 +59,16 @@ private struct ControlsList: View {
             ForEach(section.rows.filter { $0.kind == .topSpeed }) { row in TopSpeedCard(row: row, live: snapshot.live, units: units, pick: pick) }
             let rows = section.rows.filter { $0.kind != .topSpeed }
             if !rows.isEmpty {
-                VoltCard(padding: 8) {
+                // Ui.groupCard (Ui.java:307-310): 12 dp sides, 2 dp above and below, a full-width rule between rows.
+                VoltCard(padding: 0) {
                     VStack(spacing: 0) {
                         ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                            if index > 0 { Divider().overlay(VoltPalette.outline).padding(.leading, 70) }
+                            if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
                             ControlRowView(row: row, pick: pick)
                         }
                     }
+                    .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+                    .padding(.vertical, VoltMetrics.groupCardPaddingVertical)
                 }
             }
         }
@@ -107,35 +109,43 @@ private struct TopSpeedCard: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             Text(row.label)
-                .font(Saira.font(.medium, 17, relativeTo: .headline))
+                .font(VoltType.speedTitle.font)
                 .foregroundStyle(vivid ? .white.opacity(0.9) : VoltPalette.muted)
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(row.current.map { DisplayUnits.topSpeedNumber($0, units: units) } ?? L.noReading)
-                    .font(Saira.font(.bold, 56, relativeTo: .largeTitle))
+                    .font(VoltType.speedNumber.font)
                     .monospacedDigit()
-                if row.current != nil { Text(DisplayUnits.topSpeedUnit(row.current, units: units)).font(Saira.font(.medium, 20, relativeTo: .title3)) }
+                if row.current != nil { Text(DisplayUnits.topSpeedUnit(row.current, units: units)).font(VoltType.speedUnit.font) }
             }
+            // MainActivity.java:4846: 8 dp above the number, 14 dp below it.
+            .padding(.top, 8)
+            .padding(.bottom, 14)
             .foregroundStyle(vivid ? .white : VoltPalette.text)
             .accessibilityElement(children: .combine)
             .accessibilityValue(row.lastKnown ? ControlsText.lastKnownValue(row.current.map {
                 DisplayUnits.topSpeedNumber($0, units: units) + " " + DisplayUnits.topSpeedUnit($0, units: units)
             } ?? L.noReading) : "")
             let columns = typeSize.isAccessibilitySize ? 2 : 4
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: 10) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: VoltMetrics.speedChoiceGap), count: columns),
+                      spacing: VoltMetrics.speedChoiceGap) {
                 ForEach(row.options) { option in speedButton(option) }
             }
             if let note = row.note {
+                // MainActivity.java:4859: the status line, 12 sp, 10 dp under the choices.
                 Text(note)
-                    .font(Saira.font(.semibold, 15, relativeTo: .subheadline))
+                    .font(VoltType.caption.weight(.semibold).font)
                     .foregroundStyle(vivid ? .white : VoltPalette.text)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 10)
             }
         }
-        .padding(20)
+        .padding(.horizontal, VoltMetrics.speedCardPaddingHorizontal)
+        .padding(.top, VoltMetrics.speedCardPaddingTop)
+        .padding(.bottom, VoltMetrics.speedCardPaddingBottom)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(cardFill))
+        .background(RoundedRectangle(cornerRadius: VoltMetrics.cardRadius, style: .continuous).fill(cardFill))
         .sensoryFeedback(.selection, trigger: row.current)
     }
 
@@ -158,17 +168,20 @@ private struct TopSpeedCard: View {
         // Unselected speeds: white on the red card, the page's text on the grey one.
         let plain: Color = vivid ? .white : VoltPalette.text
         return Button { if !on { pick(row.key, option.value) } } label: {
-            VStack(spacing: 4) {
-                if waiting { ProgressView().tint(plain).frame(height: 18) }
-                else { Image(systemName: "cellularbars").font(.body).foregroundStyle(on ? VoltPalette.accent : plain) }
+            // MainActivity.java:4852-4854: 18 x 12 dp bars, 6 dp to the 16 sp number, 8 / 10 dp padding, 60 dp tall.
+            VStack(spacing: 6) {
+                if waiting { ProgressView().controlSize(.small).tint(plain).frame(height: 12) }
+                else { Image(systemName: "cellularbars").voltSymbol(13, relativeTo: .title3).foregroundStyle(on ? VoltPalette.accent : plain) }
                 Text(DisplayUnits.topSpeedNumber(option.value, units: units))
-                    .font(Saira.font(.bold, 22, relativeTo: .title3))
+                    .font(VoltType.speedChoice.font)
                     .monospacedDigit()
                     .foregroundStyle(on ? ink : plain)
             }
-            .frame(maxWidth: .infinity, minHeight: 64)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(on ? fill : Color.black.opacity(0.16)))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .padding(.top, 8)
+            .padding(.bottom, 10)
+            .frame(maxWidth: .infinity, minHeight: VoltMetrics.speedChoiceMinHeight)
+            .background(RoundedRectangle(cornerRadius: VoltMetrics.speedChoiceRadius, style: .continuous).fill(on ? fill : Color.black.opacity(0.16)))
+            .overlay(RoundedRectangle(cornerRadius: VoltMetrics.speedChoiceRadius, style: .continuous)
                 .strokeBorder(on ? plain.opacity(0.6) : plain.opacity(0.25), lineWidth: on ? 2 : 1))
         }
         .buttonStyle(.plain)
@@ -186,10 +199,11 @@ private struct ControlRowView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        // Ui.settingRow (Ui.java:666-667): 2 dp sides, 10 dp above and below, 56 dp at least.
         layout
-            .padding(.horizontal, 8)
-            .padding(.vertical, 10)
-            .frame(minHeight: 60)
+            .padding(.horizontal, 2)
+            .padding(.vertical, VoltMetrics.rowPaddingVertical)
+            .frame(minHeight: VoltMetrics.rowMinHeight)
             // The confirmation counter, as the lock bar's: success says nothing in the note (Android's resultChip).
             .sensoryFeedback(.success, trigger: row.confirmations)
             .sensoryFeedback(.warning, trigger: row.note, condition: ControlRowView.warns)
@@ -204,7 +218,7 @@ private struct ControlRowView: View {
                 control
             }
         } else {
-            HStack(spacing: 12) {
+            HStack(spacing: VoltMetrics.rowIconGap) {
                 VoltIconSquare(symbol: ControlIcons.symbol(row.key))
                 title
                 Spacer(minLength: 8)
@@ -222,28 +236,28 @@ private struct ControlRowView: View {
     private var title: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(row.label)
-                .font(Saira.font(.medium, 19, relativeTo: .body))
+                .font(VoltType.rowTitle.font)
                 // Android greys the name of a row it can't change from a live value (its last known value).
                 .foregroundStyle(row.lastKnown ? VoltPalette.muted : VoltPalette.text)
                 .fixedSize(horizontal: false, vertical: true)
             if row.kind == .experimental {
                 Text(ControlsText.experimentalBadge.uppercased())
-                    .font(Saira.font(.bold, 13, relativeTo: .caption))
-                    .tracking(1.2)
+                    .font(VoltType.tag.font)
+                    .tracking(0.04 * VoltType.tag.size)
                     .foregroundStyle(VoltPalette.lab)
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(VoltPalette.lab.opacity(0.16)))
+                    .padding(.horizontal, VoltMetrics.tagPaddingHorizontal).padding(.vertical, VoltMetrics.tagPaddingVertical)
+                    .background(RoundedRectangle(cornerRadius: VoltMetrics.tagRadius, style: .continuous).fill(VoltPalette.lab.opacity(0.16)))
             }
             // The description always shows (Lock duration's PIN warning among them); a note goes beside it, never instead.
             if !row.about.isEmpty {
                 Text(row.about)
-                    .font(Saira.font(.regular, 14, relativeTo: .footnote))
+                    .font(VoltType.caption.font)
                     .foregroundStyle(VoltPalette.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let note = row.note {
                 Text(note)
-                    .font(Saira.font(.semibold, 14, relativeTo: .footnote))
+                    .font(VoltType.caption.weight(.semibold).font)
                     .foregroundStyle(noteColor(note))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -269,7 +283,7 @@ private struct ControlRowView: View {
         case .toggle where row.current == nil && !row.pending:
             // Not reported: unknown, never drawn as Off, and nothing to tap.
             Text(L.noReading)
-                .font(Saira.font(.regular, 17, relativeTo: .body))
+                .font(VoltType.rowValue.font)
                 .foregroundStyle(VoltPalette.muted)
                 .accessibilityLabel(row.label)
                 .accessibilityValue(ControlsText.reasonFieldAbsent)
@@ -300,11 +314,11 @@ private struct ControlRowView: View {
                 HStack(spacing: 6) {
                     if row.pending { ProgressView() }
                     Text(row.currentText ?? L.noReading)
-                        .font(Saira.font(.regular, 17, relativeTo: .body))
+                        .font(VoltType.rowValue.font)
                         .foregroundStyle(VoltPalette.muted)
                         .multilineTextAlignment(.trailing)
                     Image(systemName: "chevron.up.chevron.down")
-                        .font(.footnote.weight(.semibold))
+                        .voltSymbol(12, relativeTo: .footnote, weight: .semibold)
                         .foregroundStyle(VoltPalette.muted)
                         .accessibilityHidden(true)
                 }

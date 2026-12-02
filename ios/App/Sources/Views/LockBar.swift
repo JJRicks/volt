@@ -14,7 +14,8 @@ struct LockBarView: View {
     /// Connect, shown with an unknown or last-known state when the connection is idle or stopped; nil hides it.
     let connect: (() -> Void)?
     let toggle: (_ lock: Bool) -> Void
-    @ScaledMetric(relativeTo: .title3) private var scaledKnob: CGFloat = 52
+    /// Android's knob: the bar's 58 dp less 5 dp each side (MainActivity.java:2410).
+    @ScaledMetric(relativeTo: .title3) private var scaledKnob: CGFloat = VoltMetrics.lockBarHeight - 2 * VoltMetrics.lockKnobInset
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
     @State private var taps = 0
@@ -34,7 +35,7 @@ struct LockBarView: View {
             if bar.live || bar.pending { liveBar } else { offline }
             if let note = bar.note {
                 Text(note)
-                    .font(Saira.font(.semibold, 15, relativeTo: .subheadline))
+                    .font(VoltType.caption.weight(.semibold).font)
                     .foregroundStyle(VoltPalette.accentText)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 12)
@@ -55,7 +56,8 @@ struct LockBarView: View {
     private var liveBar: some View {
         GeometryReader { proxy in
             let width = Float(proxy.size.width)
-            let geometry = LockSliderGeometry(width: width, height: Float(proxy.size.height), maximumDiameter: Float(knob + 12), inset: 6)
+            let geometry = LockSliderGeometry(width: width, height: Float(proxy.size.height), maximumDiameter: Float(knob + 2 * VoltMetrics.lockKnobInset),
+                                                inset: Float(VoltMetrics.lockKnobInset))
             let position = dragPosition ?? restingPosition
             ZStack(alignment: .leading) {
                 Capsule().fill(trackFill)
@@ -72,7 +74,7 @@ struct LockBarView: View {
             // A haptic tick as a slide crosses the middle, as Android's.
             .onChange(of: drag.position.map { $0 > 0.5 }) { old, new in if old != nil, new != nil, old != new { ticks += 1 } }
         }
-        .frame(height: knob + 12)
+        .frame(height: knob + 2 * VoltMetrics.lockKnobInset)
         // VoiceOver: a button whose label is the state and whose hint is the action (Lock / Unlock), as TalkBack's
         // double-tap does performClick; the custom actions stay. While a change waits: the state and Updating only.
         .accessibilityElement(children: .ignore)
@@ -103,19 +105,19 @@ struct LockBarView: View {
         return HStack(spacing: 6) {
             // One line, never broken mid-word: the word shrinks a little at the largest sizes instead.
             Text(bar.word)
-                .font(Saira.font(.bold, 22, relativeTo: .title3))
+                .font(VoltType.lockWord.font)
                 .foregroundStyle(bar.state == .unlocked && !bar.pending ? VoltPalette.accentText : VoltPalette.text)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
                 .frame(maxWidth: .infinity)
             if !bar.pending && dragPosition == nil && !typeSize.isAccessibilitySize {
                 Image(systemName: locked ? "chevron.left" : "chevron.right")
-                    .font(.body.weight(.semibold))
+                    .voltSymbol(13, weight: .semibold)
                     .foregroundStyle(VoltPalette.muted)
             }
         }
-        .padding(.leading, locked ? 18 : diameter + 4)
-        .padding(.trailing, locked ? diameter + 4 : 18)
+        .padding(.leading, locked ? VoltMetrics.lockLane : diameter + 4)
+        .padding(.trailing, locked ? diameter + 4 : VoltMetrics.lockLane)
         .frame(width: width)
         .opacity(dragPosition == nil ? 1 : 0.5)
     }
@@ -169,7 +171,7 @@ struct LockBarView: View {
                 ProgressView().tint(ink)
             } else {
                 Image(systemName: locked ? "lock.fill" : "lock.open.fill")
-                    .font(.title3.weight(.semibold))
+                    .voltSymbol(18, relativeTo: .title3, weight: .semibold)
                     .foregroundStyle(ink)
             }
         }
@@ -177,9 +179,9 @@ struct LockBarView: View {
     }
 
     private var offline: some View {
-        VoltTile(padding: 12) {
+        VoltTile(padding: VoltMetrics.cardPadding) {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 14) {
+                HStack(spacing: VoltMetrics.rowIconGap) {
                     offlineIcon
                     offlineWord
                     Spacer(minLength: 0)
@@ -196,16 +198,16 @@ struct LockBarView: View {
 
     private var offlineIcon: some View {
         Image(systemName: "lock")
-            .font(.title3)
+            .voltSymbol(17)
             .foregroundStyle(VoltPalette.muted)
-            .frame(width: 48, height: 48)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.raised))
+            .frame(width: VoltMetrics.rowIcon, height: VoltMetrics.rowIcon)
+            .background(RoundedRectangle(cornerRadius: VoltMetrics.rowIconRadius, style: .continuous).fill(VoltPalette.raised))
             .accessibilityHidden(true)
     }
 
     private var offlineWord: some View {
         Text(bar.word)
-            .font(Saira.font(.semibold, 18, relativeTo: .title3))
+            .font(VoltType.lockOffline.font)
             .foregroundStyle(VoltPalette.muted)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -214,8 +216,9 @@ struct LockBarView: View {
         if let connect {
             Button(action: connect) {
                 Text(L.connect)
-                    .font(Saira.font(.semibold, 18, relativeTo: .body))
-                    .padding(.horizontal, 18).padding(.vertical, 10)
+                    .font(VoltType.button.font)
+                    .padding(.horizontal, VoltMetrics.buttonPaddingHorizontal).padding(.vertical, VoltMetrics.buttonPaddingVertical)
+                    .frame(minHeight: VoltMetrics.minTap)
                     .background(Capsule().fill(VoltPalette.accent))
                     .foregroundStyle(.white)
             }
