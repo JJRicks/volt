@@ -13,7 +13,11 @@ struct LockBarView: View {
     let bar: ControlPanel.LockBar
     /// Connect, shown with an unknown or last-known state when the connection is idle or stopped; nil hides it.
     let connect: (() -> Void)?
+    /// The Connect button's words (Allow Bluetooth while the permission is missing, as Android's Allow Nearby devices).
+    var connectTitle: String = L.connect
     let toggle: (_ lock: Bool) -> Void
+    /// Android's Cancel in the same place while connecting (MainActivity.updateConnectionAction: busy); nil hides it.
+    var cancel: (() -> Void)? = nil
     @ScaledMetric(relativeTo: .title3) private var scaledKnob: CGFloat = 52
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
@@ -211,9 +215,22 @@ struct LockBarView: View {
     }
 
     @ViewBuilder private var connectButton: some View {
-        if let connect {
+        if let cancel, connect == nil {
+            // Android's busy style: raised with an outline, in the text colour.
+            Button(action: cancel) {
+                Text(L.cancel)
+                    .font(Saira.font(.semibold, 18, relativeTo: .body))
+                    .padding(.horizontal, 18).padding(.vertical, 10)
+                    .background(Capsule().fill(VoltPalette.raised))
+                    .overlay(Capsule().strokeBorder(VoltPalette.outline, lineWidth: 1))
+                    .foregroundStyle(VoltPalette.text)
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .accessibilityLabel(L.cancelConnection)
+        } else if let connect {
             Button(action: connect) {
-                Text(L.connect)
+                Text(connectTitle)
                     .font(Saira.font(.semibold, 18, relativeTo: .body))
                     .padding(.horizontal, 18).padding(.vertical, 10)
                     .background(Capsule().fill(VoltPalette.accent))
