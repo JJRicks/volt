@@ -33,11 +33,13 @@ final class HubSearchTables {
     static final String ROW_MAINTENANCE = "maintenance_reminders";
     /** The "Done by" row below scheduled charging: no menu layout id (it follows its parent row), so its view tag. */
     static final String ROW_CHARGE_DONE_BY = "charge-done-by";
+    /** Keep the scooter on while charging (KeepOnCharging): its view tag, MainActivity.KEEP_ON_ROW; found by its name alone. */
+    static final String ROW_KEEP_ON = "keep_on_charging_row";
 
     /** Every hand-built row search lists, in the menu's order. */
     static final String[] ROWS = {
             ROW_HEADLIGHT_INFO, ROW_CLOCK_SYNC, ROW_SCHEDULE_TEST, ROW_CHARGE_DONE_BY, ROW_CHARGER,
-            ROW_CHARGE_ALERT, ROW_LOW_ALERT, ROW_CHARGE_LIVE, ROW_SECURITY_LINK, ROW_SCOOTER_NAME, ROW_MAINTENANCE, ROW_TOP_SPEED,
+            ROW_CHARGE_ALERT, ROW_LOW_ALERT, ROW_KEEP_ON, ROW_CHARGE_LIVE, ROW_SECURITY_LINK, ROW_SCOOTER_NAME, ROW_MAINTENANCE, ROW_TOP_SPEED,
     };
 
     // Settings rows, by the view tag each already carries: rows of MoreScreen's sections (on Settings and its pages, and
@@ -129,6 +131,8 @@ final class HubSearchTables {
             case ROW_SCOOTER_NAME: return HubPages.SETTINGS_SCOOTERS;
             case ROW_MAINTENANCE: return HubPages.SERVICE_MAINTENANCE;
             case ROW_CHARGE_DONE_BY: return HubPages.BATTERY;
+            // Below the low battery alert on Battery & charging (MainActivity's KeepOnRow), not a ControlsPages row.
+            case ROW_KEEP_ON: return HubPages.BATTERY;
             // The UT5 MAX top speed card leads Controls (ControlsPages.Spec.topSpeed), outside its rows.
             case ROW_TOP_SPEED: return HubPages.CONTROLS;
             default: return ControlsPages.pageOf(row);
@@ -160,6 +164,8 @@ final class HubSearchTables {
             case ROW_SCOOTER_NAME: return "scooter name rename profile";
             case ROW_MAINTENANCE: return "maintenance reminders service check tyre tire brakes";
             case ROW_TOP_SPEED: return "top speed maximum speed sport mode limit mph km/h";
+            // Its name is its only words (no English of its own beyond the catalog's title).
+            case ROW_KEEP_ON: return "";
             default: return null;
         }
     }

@@ -36,8 +36,9 @@ import java.util.function.BooleanSupplier;
  *   <li>Battery &amp; charging shows the switch row, named, with its one-line summary, off to start; a tap turns it on
  *   (saved) and off;</li>
  *   <li>a locked charge with 6 h raises the simulated scooter's lock duration to 24 h, and Home's charging view shows
- *   "Lock duration 24 h while charging · back to 6 h after" (or its short rung), whole, never a broken word; unplugged,
- *   6 h is back and the line goes;</li>
+ *   "Lock duration 24 h while charging · back to 6 h after" (or its short rung), whole, never a broken word; a charger
+ *   pause of 20 s below the target keeps 24 h; the charge complete (not charging at 100%), 6 h is back at
+ *   once and the line goes;</li>
  *   <li>the rider's own change in Volt mid-charge wins: no restore at the end;</li>
  *   <li>the switch turned off mid-charge restores at once;</li>
  *   <li>an unlocked scooter, or one already at 24 h, gets nothing;</li>
@@ -137,7 +138,10 @@ public final class KeepOnChargingValidation extends ValidationInstrumentation {
         main(() -> HubTestPages.open(activity, HubPages.HOME)); settle();
     }
 
-    /** Happy path: a locked charge with 6 h is raised to 24 h, the line shows; unplugged, 6 h is back and the line goes. */
+    /**
+     * Happy path: a locked charge with 6 h is raised to 24 h, the line shows; a short charger pause keeps it; the charge
+     * complete, 6 h is back at once and the line goes.
+     */
     private void raiseAndRestore() throws Exception {
         fresh(1, true, true);
         charging(true);
@@ -147,10 +151,20 @@ public final class KeepOnChargingValidation extends ValidationInstrumentation {
         lineWords("6");
         shot("line-" + label);
         checks.add("A locked charge with 6 h: raised to 24 h, and the line says so with the rider's 6 h (rung " + lineRung() + ")");
+        // A charger pause below the target (longer than 2.0.7's first 15 s rule) is not the charge's end.
         charging(false);
-        awaitValue(1, 30000, "Unplugged: the rider's 6 h was not put back");
+        hold(20000);
+        main(() -> require(Integer.valueOf(3).equals(service.ble.featureValue(FEATURE)) && Integer.valueOf(6).equals(service.keepOnBackToHours()),
+                "A 20 s charger pause below the target put the rider's value back: " + service.ble.featureValue(FEATURE)));
+        charging(true);
+        redrawUntil(this::lineShown, "The line didn't come back after a 20 s charger pause");
+        checks.add("A 20 s charger pause below the target: still 24 h and pending, the line back with the charge");
+        long started = SystemClock.uptimeMillis();
+        complete();
+        awaitValue(1, 15000, "The charge complete: the rider's 6 h was not put back");
+        long took = SystemClock.uptimeMillis() - started;
         main(() -> require(service.keepOnBackToHours() == null, "The pending restore stayed after the restore"));
-        checks.add("Unplugged: 6 h is back within about 15 s, and nothing is pending");
+        checks.add("The charge complete (not charging at 100%): 6 h is back in " + took + " ms, and nothing is pending");
     }
 
     /** The rider's change in Volt mid-charge wins: no restore at the end. */
@@ -253,10 +267,11 @@ public final class KeepOnChargingValidation extends ValidationInstrumentation {
         awaitValue(3, "Turn on did not act on this charge");
         redrawUntil(() -> !tipShown() && lineShown(), "After Turn on the suggestion stayed or the line didn't show");
         checks.add("The suggestion shows on a locked charge outlasting 6 h (" + minutesLeft() + " min left); Turn on switches it on and raises this charge");
-        charging(false);
-        awaitValue(1, 30000, "Not restored after the suggestion's charge");
+        complete();
+        awaitValue(1, 15000, "Not restored after the suggestion's charge");
         // Never again: the switch off, the same conditions, another charge.
         fresh(1, true, false);
+        lowBattery();
         charging(true);
         home();
         for (int i = 0; i < 6; i++) { main(() -> activity.redraw()); settle(); SystemClock.sleep(300); }
@@ -321,6 +336,9 @@ public final class KeepOnChargingValidation extends ValidationInstrumentation {
             Object keep = invoke(service, "keepOn");
             ((Map<?, ?>) field(keep, "endedAt")).clear();
             ((Map<?, ?>) field(keep, "offSince")).clear();
+            ((Map<?, ?>) field(keep, "finishedAt")).clear();
+            // The battery as the simulator runs it, not a level an earlier case held.
+            ((Map<?, ?>) field(simulation, "held")).remove("battery_percent");
             ((Set<?>) field(keep, "chargingSeen")).clear();
             invoke(keep, "forget", new Class<?>[]{String.class}, "simulation");
             service.setKeepOnEnabled(on);
@@ -333,6 +351,11 @@ public final class KeepOnChargingValidation extends ValidationInstrumentation {
     /** A low battery, so a charge outlasts a 6 h lock duration (the suggestion's condition). */
     private void lowBattery() {
         main(() -> invoke(field(service.ble, "simulation"), "hold", new Class<?>[]{String.class, String.class, double.class}, "battery_percent", "5 %", 5d));
+    }
+    /** The charge complete: the simulated battery at 100% (at or above any limit's target), then not charging. */
+    private void complete() {
+        main(() -> invoke(field(service.ble, "simulation"), "hold", new Class<?>[]{String.class, String.class, double.class}, "battery_percent", "100 %", 100d));
+        charging(false);
     }
     private void charging(boolean on) {
         main(() -> { service.ble.setSimulationCharging(on); service.ble.tickSimulation(); });

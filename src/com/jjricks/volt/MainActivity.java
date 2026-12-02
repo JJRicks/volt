@@ -1318,6 +1318,7 @@ public final class MainActivity extends Activity implements ScreenHost {
         if(id.equals(ScooterMenuLayout.TOP_SPEED))return topSpeedCard();
         if(id.equals(ScooterMenuLayout.CHARGE_ALERT)||id.equals(ScooterMenuLayout.LOW_ALERT))return chargeAlertsOffered();
         if(id.equals(HubSearchTables.ROW_CHARGE_DONE_BY))return chargeDoneOffered();
+        if(id.equals(HubSearchTables.ROW_KEEP_ON))return keepOnOffered();
         if(HubSearchTables.rowWords(id)!=null)return true;
         // The lock bar always shows; the handlebar PIN and proximity unlock where the model has them.
         if(ControlsPages.NEVER.contains(id))return id.equals("lock")||offered(id);
@@ -4037,7 +4038,7 @@ public final class MainActivity extends Activity implements ScreenHost {
         }
     }
     /** View tags of the keep-on row and its switch (validations find them by these). */
-    static final String KEEP_ON_ROW="keep_on_charging_row",KEEP_ON_SWITCH="keep_on_charging_switch";
+    static final String KEEP_ON_ROW=HubSearchTables.ROW_KEEP_ON,KEEP_ON_SWITCH="keep_on_charging_switch";
     /** Why an alert can't reach the owner now, or null; shared by the rows and the sheet. */
     private String chargeAlertBlocked(ChargeAlertPolicy.Settings a){
         if(!a.charge&&!a.low)return null;

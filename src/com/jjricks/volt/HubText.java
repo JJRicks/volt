@@ -718,6 +718,7 @@ public final class HubText {
             case HubSearchTables.ROW_CHARGE_ALERT: return M.mainAlertCharge();
             case HubSearchTables.ROW_LOW_ALERT: return M.mainAlertLow();
             case HubSearchTables.ROW_CHARGE_LIVE: return M.chargeLiveRow();
+            case HubSearchTables.ROW_KEEP_ON: return M.chargingKeepOnRow();
             case HubSearchTables.ROW_SECURITY_LINK: return M.mainRowSecurity();
             case HubSearchTables.ROW_SCOOTER_NAME: return M.mainRenameTitle();
             case HubSearchTables.ROW_MAINTENANCE: return M.maintenanceRow();

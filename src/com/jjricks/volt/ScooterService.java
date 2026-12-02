@@ -248,7 +248,7 @@ public final class ScooterService extends Service {
         odometerRecords = new OdometerCarry.Keeper(maintenanceStorage());
         profiles=new ScooterProfiles(this);ble=new BleController(this,profiles);ble.setListener(this::changed);
         // The rider's own lock duration change wins over keep-on (KeepOnCharging.riderChanged).
-        ble.onUserChange(key->{if(KeepOnCharging.FEATURE.equals(key)){String scope=keepOnScope();if(!scope.isEmpty())keepOn().riderChanged(scope,System.currentTimeMillis());}});
+        ble.onUserChange(key->{if(KeepOnCharging.FEATURE.equals(key)){String scope=keepOnScope();if(!scope.isEmpty())keepOn().riderChanged(scope,keepOnCharging(),System.currentTimeMillis());}});
         startEvidence();
         maintenanceNotices = new MaintenanceNotices(this, profiles);
         maintenance.listen(this::maintenanceChanged);
@@ -1612,6 +1612,23 @@ public final class ScooterService extends Service {
         Double state=ble==null?null:ble.liveNumber("charging_state");
         return state==null?null:state==1d?Boolean.TRUE:state==0d?Boolean.FALSE:null;
     }
+    /** The battery level from a fresh reading, or null (the charge end's level, as Live charging reads it). */
+    private Integer keepOnPercent(){
+        Double level=ble==null?null:ble.liveNumber("battery_percent");
+        return level==null||!Double.isFinite(level)||level<0||level>100?null:(int)Math.round(level);
+    }
+    /** The charge limit the charge stops at, from a fresh reading; null without a native one (as chargeLiveFacts). */
+    private Integer keepOnLimit(){
+        Double limit=ble==null?null:ble.liveNumber("charge_limit_percent");
+        if(limit==null||!Double.isFinite(limit)||limit<1||limit>100||ChargeAlertPolicy.offered(ble.descriptor()))return null;
+        return (int)Math.round(limit);
+    }
+    /** After a complete charge, sleep waits for the connected scooter's restore (KeepOnCharging.holdsSleep). */
+    private boolean keepOnHoldsSleep(){
+        if(destroyed||settings==null||profiles==null||ble==null)return false;
+        String scope=keepOnScope();
+        return !scope.isEmpty()&&keepOn().holdsSleep(scope,ble.connectionGeneration(),SystemClock.elapsedRealtime());
+    }
     /** The lock duration from a fresh status, or null. */
     private Integer keepOnValue(){
         if(ble==null)return null;
@@ -1632,6 +1649,7 @@ public final class ScooterService extends Service {
                 f.confirmed=keepOnConfirmed();
                 f.writable=ble.pending()==null&&ble.decision(KeepOnCharging.FEATURE,KeepOnCharging.RAISED).available();
                 f.charging=keepOnCharging();f.locked=ble.locked();f.value=keepOnValue();
+                f.finished=KeepOnCharging.finished(f.charging,keepOnPercent(),keepOnLimit());
             }
             KeepOnCharging.Step step=keepOn().step(f,SystemClock.elapsedRealtime(),System.currentTimeMillis());
             keepOnLog(step.event);
@@ -2789,6 +2807,14 @@ public final class ScooterService extends Service {
                     }
                     // An automatic ride copy finishes first; the deadline itself is neither moved nor cancelled.
                     if (rideAutoExportBusy()) {
+                        handler.postDelayed(this, 1000);
+                        return;
+                    }
+                    // So does keep-on's restore after a complete charge, due or in flight (KeepOnCharging.holdsSleep, 30 s
+                    // at most): the deadline moves a second at a time, so the link stays allowed to write meanwhile.
+                    if (keepOnHoldsSleep()) {
+                        backgroundDeadlineMs = SystemClock.elapsedRealtime() + 1000;
+                        ble.visibility(visible, isRecording() || isChargeRecording() || holding(), backgroundDeadlineMs);
                         handler.postDelayed(this, 1000);
                         return;
                     }
