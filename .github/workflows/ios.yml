@@ -32,6 +32,8 @@ on:
       - 'src/com/jjricks/volt/RideTotals.java'
       - 'src/com/jjricks/volt/RideTotalsLadder.java'
       - 'src/com/jjricks/volt/RideAverages.java'
+      - 'src/com/jjricks/volt/ChartScale.java'
+      - 'src/com/jjricks/volt/RideChartData.java'
       - '.github/workflows/ios.yml'
   pull_request:
     paths: *ios-paths
