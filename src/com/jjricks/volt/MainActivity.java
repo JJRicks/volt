@@ -495,7 +495,7 @@ public final class MainActivity extends Activity implements ScreenHost {
         if(owedKeyPrompt!=null){owedKeyPrompt.dialog.dismiss();owedKeyPrompt=null;}
         // Riding mode ends with a finished activity (a recreation restores it): its banner's alarm keeps a way to stop.
         if(scooterService!=null&&riding!=null&&!isChangingConfigurations())scooterService.ridingModeClosed();
-        if(screen!=null)screen.close();closeHomePane();if(scanDialog!=null)scanDialog.dismiss();
+        if(screen!=null)screen.close();closeHomePane();if(scanDialog!=null)scanDialog.dismiss();KeptPlace.drop(heldPlace);heldPlace=null;
         if(scooterService!=null&&isFinishing())scooterService.ble.telemetry.followSpeed(null);
         if(scooterService!=null)scooterService.unlisten(serviceChanged);
         ChargeSend.MAILBOX.unregister(chargeMail,isChangingConfigurations());
@@ -920,6 +920,8 @@ public final class MainActivity extends Activity implements ScreenHost {
         KeptPlace held=heldPlace;heldPlace=null;
         boolean page=screen!=null&&!(screen instanceof LoadingScreen);
         KeptPlace now=page?KeptPlace.of(screenPage,screen.keepPlace(),openSheet()):null;
+        // The held one is replaced: a window it still holds open closes (KeptPlace.drop).
+        if(now!=null&&held!=null&&held!=now)KeptPlace.drop(held);
         return now!=null?now:held;
     }
     /**
@@ -929,7 +931,8 @@ public final class MainActivity extends Activity implements ScreenHost {
      */
     private void restorePlace(KeptPlace kept){
         KeptPlace same=KeptPlace.forPage(kept,screenPage);
-        if(same==null||screen==null)return;
+        // Another page (a notification's tap, Back): what the old page held open over it closes (Map settings, #677 F01).
+        if(same==null||screen==null){KeptPlace.drop(kept);return;}
         heldPlace=same;
         if(screen instanceof LoadingScreen||builtBeforeService())return;
         AppScreen target=screen;
@@ -938,7 +941,7 @@ public final class MainActivity extends Activity implements ScreenHost {
             // A newer rebuild posted its own restore of this place (council round 1, F03): leave the place held for it.
             if(!restoreTurns.newest(turn)||heldPlace!=same)return;
             heldPlace=null;
-            if(destroyed||rebuilding||screen!=target)return;
+            if(destroyed||rebuilding||screen!=target){KeptPlace.drop(same);return;}
             openingInPlace=true;
             try{
                 if(same.place!=null)target.restorePlace(same.place);
@@ -1110,7 +1113,7 @@ public final class MainActivity extends Activity implements ScreenHost {
      */
     private void swapPagePane(int direction){
         // Another page: a place still held for the old one is dropped, as a rebuild onto another page drops it.
-        heldPlace=null;
+        KeptPlace.drop(heldPlace);heldPlace=null;
         if(controlDialog!=null){controlDialog.dismiss();controlDialog=null;}
         // As rebuild: Readings let a search result's reading go once the owner typed a search of their own there.
         boolean readingDropped=readingLetGo();

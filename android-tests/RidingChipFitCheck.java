@@ -96,8 +96,16 @@ final class RidingChipFitCheck {
                     "the voltage chip shows the held 12,345.6 V");
             settle(); SystemClock.sleep(600); settle();
             shot(part);
-            if ("focus".equals(part)) main(this::focus);
-            else main(this::trace);
+            if ("focus".equals(part)) {
+                main(this::focus);
+                // #667 review, F03: the value drops back to an ordinary one (as a ±20 ft fix follows a ±1000 ft one). The chip
+                // keeps the value it kept, but where it stepped aside it must show again wherever the value now fits.
+                main(() -> hold(field(activity.service().ble, "simulation"), "voltage_v", "52.1 V", 52.1));
+                await(() -> { Object[] t = new Object[1]; main(() -> { activity.service().ble.tickSimulation(); activity.redraw(); t[0] = text(chip("voltage")); }); return String.valueOf(t[0]).startsWith("52.1"); },
+                        "the voltage chip shows the held 52.1 V");
+                settle();
+                main(this::focusBack);
+            } else main(this::trace);
             main(() -> ((View) chip("voltage").getParent()).requestLayout());
             settle();
             result.putString("result", "PASS");
@@ -123,6 +131,7 @@ final class RidingChipFitCheck {
         float density = activity.getResources().getDisplayMetrics().density;
         int tall = View.MeasureSpec.makeMeasureSpec(Math.round(400 * density), View.MeasureSpec.AT_MOST);
         int narrowed = 0, stepped = 0, widths = 0;
+        steppedAt.clear(); shownWidth.clear();
         for (int width = Math.round(420 * density); width >= Math.round(60 * density); width--) {
             rows.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), tall);
             rows.layout(0, 0, rows.getMeasuredWidth(), rows.getMeasuredHeight());
@@ -134,15 +143,59 @@ final class RidingChipFitCheck {
                 require(chip.getMeasuredWidth() <= width, "Focus at " + width + " px: a chip of " + chip.getMeasuredWidth() + " px is wider than its row");
                 if (chip == voltage && (Integer) field(chip, "rung") > splitRung) narrowed++;
             }
+            if (voltage.getVisibility() == View.VISIBLE) shownWidth.put(width, voltage.getMeasuredWidth());
             if (voltage.getVisibility() != View.VISIBLE && (Integer) field(field(rows, "split"), "rows") > 0) {
                 int[] row = (int[]) field(field(rows, "split"), "row");
-                if (row[0] >= 0) stepped++;
+                if (row[0] >= 0) { stepped++; steppedAt.add(width); }
             }
             widths++;
         }
         require(narrowed > 0, "the sweep never reached a width where the widened voltage chip is wider than its row (" + widths + " widths)");
         note("Focus: " + widths + " widths, every chip shown whole; the widened voltage chip took a tighter rung than its rows' at " + narrowed
                 + " and, too wide for its row in every form, stepped aside at " + stepped);
+    }
+
+    /** Focus's widths where the widened voltage chip stepped aside, and its width at each width where it showed. */
+    private final List<Integer> steppedAt = new ArrayList<>();
+    private final java.util.Map<Integer, Integer> shownWidth = new java.util.HashMap<>();
+
+    /**
+     * Focus again with an ordinary value on show (#667 review, F03): the chip still holds the 12,345.6 V it kept, so it is
+     * never narrower than it was, but at a width where that made it step aside it shows again, whole and no wider than
+     * its row, wherever the value now on show fits. It used to stay hidden for the rest of riding mode (a GPS chip after
+     * one ±1000 ft fix in a ~117-132 dp row).
+     */
+    private void focusBack() {
+        View voltage = chip("voltage");
+        ViewGroup rows = (ViewGroup) voltage.getParent();
+        float density = activity.getResources().getDisplayMetrics().density;
+        int tall = View.MeasureSpec.makeMeasureSpec(Math.round(400 * density), View.MeasureSpec.AT_MOST);
+        require(!steppedAt.isEmpty(), "the sweep never reached a width where the widened voltage chip stepped aside");
+        int back = 0, still = 0;
+        for (int width = Math.round(420 * density); width >= Math.round(60 * density); width--) {
+            rows.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), tall);
+            rows.layout(0, 0, rows.getMeasuredWidth(), rows.getMeasuredHeight());
+            for (int i = 0; i < rows.getChildCount(); i++) {
+                View chip = rows.getChildAt(i);
+                if (chip.getVisibility() != View.VISIBLE) continue;
+                requireWhole(chip, "Focus at " + width + " px with 52.1 V");
+                require(chip.getMeasuredWidth() <= width, "Focus at " + width + " px with 52.1 V: a chip of " + chip.getMeasuredWidth() + " px is wider than its row");
+            }
+            Integer before = shownWidth.get(width);
+            boolean shown = voltage.getVisibility() == View.VISIBLE;
+            if (before != null) require(shown && voltage.getMeasuredWidth() >= before, "Focus at " + width + " px: the widened voltage chip, " + before
+                    + " px with 12,345.6 V, is " + (shown ? voltage.getMeasuredWidth() + " px" : "hidden") + " with 52.1 V: it narrowed");
+            if (steppedAt.contains(width)) {
+                if (shown) {
+                    back++;
+                    // Held at its row's width (what it kept is wider still), so it can't shrink while it shows.
+                    require(voltage.getMeasuredWidth() == width, "Focus at " + width + " px: back at " + voltage.getMeasuredWidth() + " px, not its row's width");
+                } else still++;
+            }
+        }
+        require(back > 0, "at none of the " + steppedAt.size() + " widths where the widened voltage chip stepped aside does it come back once 52.1 V fits");
+        note("Focus with 52.1 V after 12,345.6 V: the chip stepped aside at " + steppedAt.size() + " widths; back, whole, at " + back
+                + " (still aside where even 52.1 V doesn't fit: " + still + "); never narrower where it showed");
     }
 
     /** Trace: where the odometer follows its value, its growing value never narrows the widened voltage pill. */

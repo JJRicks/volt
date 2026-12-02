@@ -26,6 +26,7 @@ public final class RecordingClockTest {
             problemRungs();
             lastSeen();
             saved();
+            errorInTodaysLanguage();
         } finally {
             T.install(null);
             Locale.setDefault(saved);
@@ -153,6 +154,41 @@ public final class RecordingClockTest {
         equal("Ride saved", HubText.recordingSaved(), "the head row's word, riding mode's");
         equal("Ride saved. Opens the Ride page.", HubText.recordingSavedSpoken(), "the description while held");
         check(!RecordingPill.pulses(RecordingPill.Look.SAVED, true), "the saved dot holds still");
+    }
+
+    /**
+     * #676 review, F01: the service stored its recording error as words rendered when the save failed or paused, so a
+     * language change meanwhile kept the old language on the Ride page's live card and in the notification. The words
+     * are now rendered from the pause when read: every pause kind, set and cleared, before and after a language change.
+     */
+    private static void errorInTodaysLanguage() {
+        String failed = T.hubRecordingSaveFailed(), paused = T.hubRecordingPausedStorage();
+        check(HubText.recordingError(RecordingFit.Pause.NONE, null) == null && HubText.recordingError(RecordingFit.Pause.SAVE_FAILED, null) == null,
+                "nothing set: no words, whatever the pause last was");
+        equal(failed, HubText.recordingError(RecordingFit.Pause.SAVE_FAILED, failed), "a failed save, as set");
+        equal(paused, HubText.recordingError(RecordingFit.Pause.STORAGE_FULL, paused), "storage full while recording, as set");
+        equal("kept", HubText.recordingError(RecordingFit.Pause.NONE, "kept"), "a pause without words of its own keeps the words set");
+        // The words set in English, then the language changes: they read in the new language.
+        T.install(new T.Source() {
+            public String string(int id) { return "[xx] " + EnglishText.INSTANCE.string(id); }
+            public String plural(int id, long quantity) { return EnglishText.INSTANCE.plural(id, quantity); }
+            public String language() { return "xx"; }
+        });
+        try {
+            equal("[xx] " + failed, HubText.recordingError(RecordingFit.Pause.SAVE_FAILED, failed), "a failed save set in English reads in the new language");
+            equal("[xx] " + paused, HubText.recordingError(RecordingFit.Pause.STORAGE_FULL, paused), "a paused save set in English reads in the new language");
+        } finally {
+            T.install(null);
+        }
+        // Where the service shows them: its getter and the recording notification read the words through HubText.
+        String service;
+        try {
+            service = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("src/com/jjricks/volt/ScooterService.java")), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (java.io.IOException e) { throw new AssertionError(e); }
+        check(service.contains("public String recordingError(){return HubText.recordingError(recordingPause,recordingError);}"),
+                "ScooterService.recordingError() renders from the pause");
+        check(service.contains("? (recordingError == null ? rideDistanceText(ride) : recordingError())"),
+                "the recording notification's text reads the getter, not the stored words");
     }
 
     private static void equal(String expected, Object actual, String message) {
