@@ -90,6 +90,16 @@ final class ParityExportUnits {
         for (String value : new String[] {"24 °C", "75 °F", "100.00 mi", "62.14 mi / 100.00 km", "25.0 km/h", "15.5 mph", "31 mi",
                 "930 W", "98 %", "SPORT", "—", "12", "3 (raw)", "4 abcdef", "12 μs", "1 2", " mi"})
             out.open('{').key("kind").str("split").key("text").str(value).key("small").str(small(value)).close('}');
+        // The tiles' parts (ReadingUnits.gaugeParts), with the screens' Formatted parts where they have them and without.
+        for (double v : SPEEDS)
+            for (String u : UNITS) {
+                gauge(out, DisplayUnits.speed(v, u), DisplayUnits.speedQuantity(v, u));
+                gauge(out, dashboard("odometer_km", Math.abs(v) * 7, u, "c"), null);
+                gauge(out, RangeFigure.of(Math.abs(v), u).toString(), RangeFigure.of(Math.abs(v), u));
+            }
+        for (double v : TEMPERATURES)
+            for (String t : TEMPS) if (Double.isFinite(v)) gauge(out, DisplayTemperature.format(v, t, 0), DisplayTemperature.quantity(v, t, 0));
+        for (String text : new String[] {"SPORT", "3 (raw)", "—", "12", "1 2 / 3 4", "x 5 km"}) gauge(out, text, null);
         out.close(']');
         out.close('}');
         return out.toString();
@@ -172,6 +182,15 @@ final class ParityExportUnits {
     /** MoreScreen.unitsSummary's units part (the time format is not on the iPhone yet). */
     private static String summary(String units, String temperature) {
         return ("km".equals(units) ? "km" : "dual".equals(units) ? "mi + km" : "mi") + " · " + ("f".equals(temperature) ? "°F" : "°C");
+    }
+
+    /** ReadingUnits.gaugeParts with and without the Formatted parts: both must give the same three parts. */
+    private static void gauge(ParityExport.Json out, String text, Formatted parts) {
+        String[] plain = ReadingUnits.gaugeParts(text, null);
+        String[] withParts = parts == null ? plain : ReadingUnits.gaugeParts(text, parts);
+        out.open('{').key("kind").str("gauge").key("text").str(text)
+                .key("expect").open('[').str(withParts[0]).str(withParts[1]).str(withParts[2]).close(']')
+                .key("plain").open('[').str(plain[0]).str(plain[1]).str(plain[2]).close(']').close('}');
     }
 
     /** ReadingUnits.smallPart's plain split: the unit part, or "" for none. */

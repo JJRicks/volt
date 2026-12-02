@@ -168,6 +168,8 @@ struct DashboardContent: View {
 struct ValueText {
     let number: String
     let unit: String
+    /// With both units, the metric reading as its own line, split for drawing ("25.0", "km/h"); nil otherwise.
+    var secondary: ShownValue? = nil
     /// Live by the reading's own rule; a last-known value is drawn muted, as Android greys it.
     let live: Bool
     /// False for the dash: no value has arrived, so there's nothing "last known" to read.
@@ -177,8 +179,12 @@ struct ValueText {
         unit = v.number == nil ? "" : v.unit
         live = v.live
         hasValue = v.number != nil
+        secondary = v.number == nil ? nil : v.secondary.map { ShownValue.gauge($0) }
     }
-    var joined: String { unit.isEmpty ? number : number + " " + unit }
+    var joined: String {
+        let first = unit.isEmpty ? number : number + " " + unit
+        return secondary.map { first + " / " + $0.text } ?? first
+    }
     init(text: String, live: Bool) { number = text; unit = ""; self.live = live; hasValue = text != L.noReading }
     /// VoiceOver's value for a muted reading: it's read as last known, never as current. The dash adds nothing.
     var accessibilityValue: String? { live || !hasValue ? nil : L.lastKnown }

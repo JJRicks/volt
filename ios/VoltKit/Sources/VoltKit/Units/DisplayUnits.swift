@@ -61,14 +61,24 @@ public enum UnitPreferences {
     public static let temperatureOptions: [(label: String, value: String)] =
         [(UnitWords.celsiusOption, "c"), (UnitWords.fahrenheitOption, "f")]
 
-    /// The stored distance setting, Android's default when there's none.
+    /// The stored distance setting, Android's default when there's none or it isn't one Android knows.
     public static func units(_ defaults: UserDefaults = .standard) -> String {
-        defaults.string(forKey: unitsKey) ?? unitsDefault
+        normalizedUnits(defaults.string(forKey: unitsKey))
     }
 
-    /// The stored temperature setting, Android's default when there's none.
+    /// The stored temperature setting, Android's default when there's none or it isn't one Android knows.
     public static func temperature(_ defaults: UserDefaults = .standard) -> String {
-        defaults.string(forKey: temperatureKey) ?? temperatureDefault
+        normalizedTemperature(defaults.string(forKey: temperatureKey))
+    }
+
+    /// A stored value as one of Android's ("mi", "km", "dual"), else Android's default, so a choice always shows.
+    public static func normalizedUnits(_ value: String?) -> String {
+        value.flatMap { unitsValues.contains($0) ? $0 : nil } ?? unitsDefault
+    }
+
+    /// A stored value as one of Android's ("c", "f"), else Android's default.
+    public static func normalizedTemperature(_ value: String?) -> String {
+        value.flatMap { temperatureValues.contains($0) ? $0 : nil } ?? temperatureDefault
     }
 
     /// MoreScreen.unitsSummary's units part: "mi", "km" or "mi + km", then "°C" or "°F".
@@ -77,12 +87,40 @@ public enum UnitPreferences {
     }
 }
 
-/// A shown value and where its unit sits, for the big tiles: the number drawn large and the unit small. A value whose
-/// text has a slash (km/h, both units) keeps one size, as Android's ReadingUnits.smallPart: then `unit` is "".
+/// A shown value and where its unit sits, for the tiles: the number drawn large and the unit small, and with both
+/// units the metric reading as a second line (ReadingUnits.gaugeParts: amount, unit, secondary).
 public struct ShownValue: Equatable, Sendable {
     public let number: String
     public let unit: String
-    public var text: String { unit.isEmpty ? number : UnitWords.quantity(number, unit) }
+    /// With both units, the metric reading ("25.0 km/h"), else "".
+    public let secondary: String
+
+    public init(number: String, unit: String, secondary: String = "") {
+        self.number = number; self.unit = unit; self.secondary = secondary
+    }
+
+    public var text: String {
+        let first = unit.isEmpty ? number : UnitWords.quantity(number, unit)
+        return secondary.isEmpty ? first : UnitWords.dual(first, secondary)
+    }
+
+    /// ReadingUnits.gaugeParts (English: its Formatted and plain paths agree): split at the first space after a digit;
+    /// the unit, then a " / " starts the secondary reading. "15.5 mph / 25.0 km/h" is {"15.5", "mph", "25.0 km/h"},
+    /// "25.0 km/h" is {"25.0", "km/h", ""}; a value with no such space is its own amount.
+    public static func gauge(_ text: String) -> ShownValue {
+        guard let space = text.firstIndex(of: " "), space > text.startIndex,
+              text[text.index(before: space)].isASCII, text[text.index(before: space)].isNumber else {
+            return ShownValue(number: text, unit: "")
+        }
+        let amount = String(text[..<space])
+        var unit = String(text[text.index(after: space)...]).trimmingCharacters(in: .whitespaces)
+        var secondary = ""
+        if let dual = unit.range(of: " / ") {
+            secondary = String(unit[dual.upperBound...])
+            unit = String(unit[..<dual.lowerBound])
+        }
+        return ShownValue(number: amount, unit: unit, secondary: secondary)
+    }
 
     /// Splits "number unit" text at its last space, as ReadingUnits.smallPart: no slash, a unit of at most five
     /// characters starting with a letter, % or °, and a digit before the space; otherwise the whole text is one size.
@@ -93,6 +131,9 @@ public struct ShownValue: Equatable, Sendable {
               number.last?.isNumber == true else { return ShownValue(number: text, unit: "") }
         return ShownValue(number: number, unit: unit)
     }
+
+    /// The secondary reading split for drawing: its number and its unit ("25.0", "km/h").
+    public var secondaryParts: ShownValue { ShownValue.gauge(secondary) }
 }
 
 /// DisplayUnits.java: speeds and distances in the rider's units. `units` is the preference: "mi", "km" or "dual".

@@ -17,6 +17,14 @@ struct UnitsSettingsView: View {
             UnitsField(title: L.unitsTemperature, options: UnitPreferences.temperatureOptions, selection: $temperature)
         }
         .navigationTitle("")
+        // A stored value Android doesn't know (none of its options) becomes Android's default, so a choice always shows.
+        .onAppear { normalize() }
+    }
+
+    private func normalize() {
+        let u = UnitPreferences.normalizedUnits(units), t = UnitPreferences.normalizedTemperature(temperature)
+        if u != units { units = u }
+        if t != temperature { temperature = t }
     }
 }
 

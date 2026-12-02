@@ -352,6 +352,14 @@ final class ScooterConnectionTests: XCTestCase {
         XCTAssertEqual(miles.r.odometer.number, "439.37")
         XCTAssertEqual(miles.r.odometer.unit, "mi")
         XCTAssertEqual(DashboardState(c, units: "dual", temperature: "f").rangeLine, "about 19 mi / 31 km left")
+        // Both units: the tiles get the imperial reading with its small unit and the metric one as a second line.
+        let both = DashboardState(c, units: "dual", temperature: "f")
+        XCTAssertEqual(both.r.speed.unit, "mph")
+        XCTAssertEqual(both.r.speed.secondary?.hasSuffix(" km/h"), true)
+        XCTAssertEqual(ValueText(both.r.odometer).joined, "439.37 mi / 707.10 km")
+        XCTAssertEqual(ValueText(both.r.odometer).secondary, ShownValue(number: "707.10", unit: "km"))
+        // km: the unit is drawn small again, km/h included.
+        XCTAssertEqual(DashboardState(c, units: "km", temperature: "c").r.speed.unit, "km/h")
         XCTAssertTrue(state.live)
     }
 }

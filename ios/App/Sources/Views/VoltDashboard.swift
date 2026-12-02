@@ -41,6 +41,7 @@ struct VoltDashboard: View {
                     SmallTile(symbol: state.r.charging == true ? "bolt.batteryblock.fill" : "bolt.batteryblock",
                               label: L.charging, value: ValueText(text: state.chargingText, live: state.r.charging != nil), isText: true)
                 }
+                .id("reading-tiles") // renders: -voltScroll reading-tiles
                 linkTile(L.controlsTitle, symbol: "cellularbars", route: .controls)
                 moreReadings
             }
@@ -239,9 +240,30 @@ private struct Pair: View {
                              : accent && value.number != L.noReading ? VoltPalette.accentText : VoltPalette.text)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
+            // Both units: the metric reading on its own line under the imperial one, its unit small too.
+            if let second = value.secondary {
+                SecondaryReading(value: second, size: 20, unitSize: 13)
+                    .foregroundStyle(value.live ? VoltPalette.text : VoltPalette.muted)
+            }
         }
         .accessibilityElement(children: .combine)
         .accessibilityValue(value.accessibilityValue ?? "")
+    }
+}
+
+/// With both units, the metric reading under the imperial one: its number, and its unit drawn small.
+private struct SecondaryReading: View {
+    let value: ShownValue
+    let size: CGFloat
+    let unitSize: CGFloat
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 3) {
+            Text(value.number).font(Saira.font(.bold, size, relativeTo: .title3)).monospacedDigit()
+            if !value.unit.isEmpty { Text(value.unit).font(Saira.font(.semibold, unitSize, relativeTo: .caption)) }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.6)
     }
 }
 
@@ -280,6 +302,11 @@ private struct SmallTile: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .foregroundStyle(value.live ? VoltPalette.text : VoltPalette.muted)
+                // Both units: imperial, then metric on a second line, each with its unit small (never cut to one line).
+                if let second = value.secondary {
+                    SecondaryReading(value: second, size: 18, unitSize: 12)
+                        .foregroundStyle(value.live ? VoltPalette.text : VoltPalette.muted)
+                }
             }
             if let note {
                 Text(note)

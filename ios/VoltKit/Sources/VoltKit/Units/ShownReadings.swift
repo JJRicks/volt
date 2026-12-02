@@ -8,8 +8,9 @@ extension DashboardReadings {
         var out = self
         func with(_ v: ReadingValue, _ text: String?) -> ReadingValue {
             guard let text, v.raw != nil else { return v }
-            let split = ShownValue.split(text)
-            return ReadingValue(number: split.number, unit: split.unit, raw: v.raw, live: v.live)
+            let parts = ShownValue.gauge(text)
+            return ReadingValue(number: parts.number, unit: parts.unit, raw: v.raw, live: v.live,
+                                secondary: parts.secondary.isEmpty ? nil : parts.secondary)
         }
         out.speed = with(speed, speed.raw.map { DisplayUnits.speed($0, units: units) })
         out.odometer = with(odometer, odometer.raw.flatMap {
@@ -21,8 +22,6 @@ extension DashboardReadings {
 
     /// The battery card's range line, "about 22 mi left" (dashboard_about inside dashboard_range_left), or nil.
     public var rangeLeftText: String? {
-        guard range.number != nil else { return nil }
-        let figure = range.unit.isEmpty ? range.number! : UnitWords.quantity(range.number!, range.unit)
-        return UnitWords.rangeLeft(UnitWords.about(figure))
+        range.text.map { UnitWords.rangeLeft(UnitWords.about($0)) }
     }
 }

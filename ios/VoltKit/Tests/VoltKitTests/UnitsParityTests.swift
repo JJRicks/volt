@@ -110,13 +110,19 @@ final class UnitsParityTests: XCTestCase {
                 XCTAssertEqual(split.unit, c["small"] as? String, "\(c)")
                 if !split.unit.isEmpty { XCTAssertEqual(split.text, c["text"] as? String) }
                 got = nil
+            case "gauge":
+                let g = ShownValue.gauge(c["text"] as! String)
+                XCTAssertEqual([g.number, g.unit, g.secondary], c["expect"] as? [String], "\(c)")
+                XCTAssertEqual([g.number, g.unit, g.secondary], c["plain"] as? [String], "\(c)")
+                if !g.unit.isEmpty { XCTAssertEqual(g.text, c["text"] as? String, "\(c)") }
+                got = nil
             default: XCTFail("unknown kind \(kind)"); got = nil
             }
             if let expect, kind != "isTemperature" { XCTAssertEqual(got, expect, "\(c)") }
             counts[kind, default: 0] += 1
         }
         XCTAssertGreaterThanOrEqual(cases.count, 900)
-        XCTAssertEqual(Set(counts.keys).count, 17, "\(counts)")
+        XCTAssertEqual(Set(counts.keys).count, 18, "\(counts)")
     }
 
     func testPreferencesUseAndroidsNamesAndDefaults() throws {
@@ -129,6 +135,14 @@ final class UnitsParityTests: XCTestCase {
         defaults.set("f", forKey: "temperature_unit")
         XCTAssertEqual(UnitPreferences.units(defaults), "dual")
         XCTAssertEqual(UnitPreferences.temperature(defaults), "f")
+        // A value Android doesn't know reads as Android's default, so the Units page always shows a choice.
+        defaults.set("furlongs", forKey: "units")
+        defaults.set("k", forKey: "temperature_unit")
+        XCTAssertEqual(UnitPreferences.units(defaults), "mi")
+        XCTAssertEqual(UnitPreferences.temperature(defaults), "c")
+        XCTAssertEqual(UnitPreferences.normalizedUnits(nil), "mi")
+        XCTAssertEqual(UnitPreferences.normalizedUnits("km"), "km")
+        XCTAssertEqual(UnitPreferences.normalizedTemperature("F"), "c", "Android compares exactly")
     }
 
     private func readings(range km: Double) -> DashboardReadings {

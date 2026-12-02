@@ -89,10 +89,14 @@ final class UnitsWriteTests: XCTestCase {
         XCTAssertNil(mi.rangeLeftText)
         XCTAssertEqual([mi.speed.raw, mi.odometer.raw, mi.temperature.raw], [25, 707.1, 24], "raw stays metric")
         let km = r.shown(units: "km", temperature: "c")
-        XCTAssertEqual([km.speed.number, km.speed.unit], ["25.0 km/h", ""], "a slashed unit keeps one size, as Android's smallPart")
+        XCTAssertEqual([km.speed.number, km.speed.unit], ["25.0", "km/h"], "km/h is drawn small, as Android's gaugeParts")
+        XCTAssertNil(km.speed.secondary)
         XCTAssertEqual([km.odometer.number, km.odometer.unit], ["707.10", "km"])
+        // Both units: the imperial reading first, the metric one as its own line (never cut off on one line).
         let dual = r.shown(units: "dual", temperature: "c")
-        XCTAssertEqual(dual.odometer.number, "439.37 mi / 707.10 km")
-        XCTAssertEqual(dual.odometer.unit, "")
+        XCTAssertEqual([dual.speed.number, dual.speed.unit, dual.speed.secondary], ["15.5", "mph", "25.0 km/h"])
+        XCTAssertEqual([dual.odometer.number, dual.odometer.unit, dual.odometer.secondary], ["439.37", "mi", "707.10 km"])
+        XCTAssertEqual(dual.speed.text, "15.5 mph / 25.0 km/h")
+        XCTAssertEqual(ShownValue.gauge("15.5 mph / 25.0 km/h").secondaryParts, ShownValue(number: "25.0", unit: "km/h"))
     }
 }
