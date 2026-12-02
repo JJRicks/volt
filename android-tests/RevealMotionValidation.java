@@ -1280,9 +1280,10 @@ public final class RevealMotionValidation extends ValidationInstrumentation {
             site.show.run(); SystemClock.sleep(500);
             float mid = onMain(() -> opacity(site.subject.get()));
             require(mid > .05f && mid < .95f, site.name + ": not mid-fade half a second in at scale 10 (opacity " + mid + ")");
-            // Marked on the main thread as it closes, so no frame drawn before the close counts as after it.
+            // Marked on the main thread as it closes, so no frame drawn before the close counts as after it; by sample index,
+            // since a frame drawn in the same millisecond before the close has the mark's time.
             main(() -> {
-                frames.mark();
+                frames.markOnMain();
                 View close = root().findViewWithTag("riding_alert_close");
                 require(close != null && close.isShown(), site.name + " has no close button mid-fade");
                 close.performClick();
@@ -1292,8 +1293,7 @@ public final class RevealMotionValidation extends ValidationInstrumentation {
             site.show.run(); SystemClock.sleep(2500);
             frames.stop();
             requireRest(site, true, "fired again at scale 10");
-            int after = -1;
-            for (int i = 0; i < frames.samples.size(); i++) if (frames.samples.get(i)[0] >= frames.changedAt) { after = i; break; }
+            int after = frames.changedIndex < frames.stopIndex ? frames.changedIndex : -1;
             require(after >= 0 && frames.samples.get(after)[1] == 0, site.name + " was still drawn in the frame after it was closed mid-fade");
             // From the second arrival on: rising continuously from nothing.
             int again = -1;
@@ -2317,7 +2317,7 @@ public final class RevealMotionValidation extends ValidationInstrumentation {
         /** Just before the change is asked. */
         void mark() { changedAt = SystemClock.uptimeMillis() - started; }
         /**
-         * The first sample drawn after a change made by {@link #recordOnMain}, or -1. Samples are taken on the main thread as
+         * The first sample drawn after a change marked by {@link #markOnMain} (recordOnMain, alertTurns), or -1. Samples are taken on the main thread as
          * frames draw, so this is exact where a time is not: a frame can still draw between an instrumentation-thread mark
          * and the change reaching the main thread, and in the same millisecond as a mark on it.
          */
