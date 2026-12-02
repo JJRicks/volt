@@ -144,13 +144,15 @@ final class BluetoothTransport: ConnectionTransport {
     weak var events: TransportEvents?
     private let hub: BluetoothHub
     private let saved: () -> SavedScooter?
+    private let allSaved: () -> [SavedScooter]
     private var peripheral: CBPeripheral?
     private var wantOpen = false
     private(set) var isSearching = false
 
-    init(hub: BluetoothHub, saved: @escaping () -> SavedScooter?) {
+    init(hub: BluetoothHub, saved: @escaping () -> SavedScooter?, allSaved: @escaping () -> [SavedScooter]) {
         self.hub = hub
         self.saved = saved
+        self.allSaved = allSaved
     }
 
     var link: ScooterLink {
@@ -204,7 +206,7 @@ final class BluetoothTransport: ConnectionTransport {
     func bluetoothReady() { if wantOpen { open() } }
 
     func sighted(_ s: ScanSighting) {
-        guard isSearching, let mine = saved(), ScooterMatcher.basis(s.candidate, mine) != nil,
+        guard isSearching, let mine = saved(), ScooterMatcher.mayOfferKey(of: mine, to: s.candidate, among: allSaved()),
               let p = hub.peripheral(s.id) else { return }
         isSearching = false
         hub.stopSearchUnlessScanning()

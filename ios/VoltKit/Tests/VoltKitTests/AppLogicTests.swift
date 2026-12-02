@@ -59,7 +59,7 @@ final class ScooterMatcherTests: XCTestCase {
     func testDisagreeingAddressRulesOutEvenWithTheIdentifier() {
         let s = saved(peripheral: mine, address: address)
         XCTAssertNil(ScooterMatcher.basis(ScooterCandidate(peripheralID: mine, hardwareAddress: elsewhere), s))
-        XCTAssertFalse(ScooterMatcher.mayOfferKey(of: s, to: ScooterCandidate(peripheralID: mine, hardwareAddress: elsewhere)))
+        XCTAssertFalse(ScooterMatcher.mayOfferKey(of: s, to: ScooterCandidate(peripheralID: mine, hardwareAddress: elsewhere), among: [s]))
     }
 
     func testAddressOnlySavedScooter() {
@@ -80,6 +80,22 @@ final class ScooterMatcherTests: XCTestCase {
         XCTAssertEqual(ScooterMatcher.keyOffer(stranger, saved: list, addPick: other), .addPick)
         XCTAssertEqual(ScooterMatcher.keyOffer(stranger, saved: list, addPick: UUID()), .refuse)
         XCTAssertEqual(ScooterMatcher.keyOffer(ScooterCandidate(peripheralID: mine), saved: list, addPick: nil), .saved(a, .identifier))
+    }
+
+    func testAmbiguousMatchOffersNoKey() {
+        // Two saved scooters at the same address (e.g. the byte order read both ways): never guess.
+        let a = saved(address: address), b = saved(address: HardwareAddress(bytes: address.bytes.reversed())!)
+        let c = ScooterCandidate(peripheralID: other, hardwareAddress: address)
+        XCTAssertNil(ScooterMatcher.match(c, among: [a, b]))
+        XCTAssertTrue(ScooterMatcher.isAmbiguous(c, among: [a, b]))
+        XCTAssertEqual(ScooterMatcher.keyOffer(c, saved: [a, b], addPick: other), .refuse)
+        XCTAssertFalse(ScooterMatcher.mayOfferKey(of: a, to: c, among: [a, b]))
+        XCTAssertTrue(ScooterMatcher.mayOfferKey(of: a, to: c, among: [a]))
+        // A stronger match settles it: the identifier and address together beat the address alone.
+        let d = saved(peripheral: other, address: address)
+        XCTAssertEqual(ScooterMatcher.match(c, among: [a, d])?.scooter, d)
+        XCTAssertTrue(ScooterMatcher.mayOfferKey(of: d, to: c, among: [a, d]))
+        XCTAssertFalse(ScooterMatcher.mayOfferKey(of: a, to: c, among: [a, d]))
     }
 
     func testStrongestMatchWins() {

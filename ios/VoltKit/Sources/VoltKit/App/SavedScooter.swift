@@ -85,28 +85,42 @@ public enum ScooterMatcher {
         }
     }
 
-    /// The saved scooter this candidate is, by the strongest match (the first saved on a tie).
+    /// The saved scooter this candidate is, by the strongest match. nil when nothing matches, or when two saved
+    /// scooters match equally well (ambiguous: never guess whose key to offer).
     public static func match(_ candidate: ScooterCandidate, among saved: [SavedScooter]) -> (scooter: SavedScooter, basis: Basis)? {
         var best: (scooter: SavedScooter, basis: Basis)?
+        var tied = false
         for scooter in saved {
             guard let b = basis(candidate, scooter) else { continue }
-            if best == nil || b > best!.basis { best = (scooter, b) }
+            if best == nil || b > best!.basis { best = (scooter, b); tied = false }
+            else if b == best!.basis && scooter.id != best!.scooter.id { tied = true }
         }
-        return best
+        return tied ? nil : best
+    }
+
+    /// Whether more than one saved scooter matches this candidate at the strongest basis.
+    public static func isAmbiguous(_ candidate: ScooterCandidate, among saved: [SavedScooter]) -> Bool {
+        let bases = saved.compactMap { basis(candidate, $0) }
+        guard let top = bases.max() else { return false }
+        return bases.filter { $0 == top }.count > 1
     }
 
     /// Whether a key may go to this candidate, and whose. `addPick` is the peripheral the owner picked in Add a scooter
     /// (nil outside Add).
     public static func keyOffer(_ candidate: ScooterCandidate, saved: [SavedScooter], addPick: UUID?) -> KeyOffer {
+        if isAmbiguous(candidate, among: saved) { return .refuse }
         if let found = match(candidate, among: saved) { return .saved(found.scooter, found.basis) }
         if let addPick, addPick == candidate.peripheralID { return .addPick }
         return .refuse
     }
 
     /// Whether this saved scooter may receive its key on this candidate: the connection's last check before the owner
-    /// check is sent.
-    public static func mayOfferKey(of saved: SavedScooter, to candidate: ScooterCandidate) -> Bool {
-        basis(candidate, saved) != nil
+    /// check is sent. The candidate must match it, and no other saved scooter as well or better.
+    public static func mayOfferKey(of saved: SavedScooter, to candidate: ScooterCandidate, among all: [SavedScooter]) -> Bool {
+        guard basis(candidate, saved) != nil else { return false }
+        let list = all.contains { $0.id == saved.id } ? all : all + [saved]
+        guard case .saved(let found, _) = keyOffer(candidate, saved: list, addPick: nil) else { return false }
+        return found.id == saved.id
     }
 }
 

@@ -74,6 +74,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private let scheduler: SessionScheduler
     private let keyFor: () -> OwnerIdentity?
     private let saved: () -> SavedScooter?
+    private let allSaved: () -> [SavedScooter]
     private let addPick: UUID?
     private let log = Logger(subsystem: "com.jjricks.volt", category: "connection")
     private(set) var session: Session?
@@ -84,13 +85,16 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     ///   - saved: the saved scooter as it is now (nil for the simulation).
     ///   - keyFor: reads the owner key from the Keychain at the moment the owner check needs it.
     ///   - addPick: the peripheral picked in Add a scooter, if this connection comes straight from Add.
+    ///   - allSaved: every saved scooter, so an ambiguous match (two saved scooters fit equally) gets no key.
     init(scooterID: UUID?, title: String, transport: ConnectionTransport, scheduler: SessionScheduler,
-         saved: @escaping () -> SavedScooter?, keyFor: @escaping () -> OwnerIdentity?, addPick: UUID? = nil) {
+         saved: @escaping () -> SavedScooter?, allSaved: @escaping () -> [SavedScooter] = { [] },
+         keyFor: @escaping () -> OwnerIdentity?, addPick: UUID? = nil) {
         self.scooterID = scooterID
         self.title = title
         self.transport = transport
         self.scheduler = scheduler
         self.saved = saved
+        self.allSaved = allSaved
         self.keyFor = keyFor
         self.addPick = addPick
         transport.events = self
@@ -128,10 +132,14 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         // The key boundary.
         if !transport.isSimulated {
             guard let candidate = transport.candidate else { return stop(L.notThisScooter) }
-            let list = saved().map { [$0] } ?? []
-            switch ScooterMatcher.keyOffer(candidate, saved: list, addPick: addPick) {
-            case .saved, .addPick: break
-            case .refuse: return stop(L.notThisScooter)
+            if let mine = saved() {
+                // This saved scooter's key goes only to a scooter that is unambiguously this one.
+                guard ScooterMatcher.mayOfferKey(of: mine, to: candidate, among: allSaved()) else { return stop(L.notThisScooter) }
+            } else {
+                // Not saved: only the one the owner picked in Add a scooter, and only if no saved scooter claims it.
+                guard ScooterMatcher.keyOffer(candidate, saved: allSaved(), addPick: addPick) == .addPick else {
+                    return stop(L.notThisScooter)
+                }
             }
         }
         guard let owner = keyFor() else { return stop(L.noKey) }

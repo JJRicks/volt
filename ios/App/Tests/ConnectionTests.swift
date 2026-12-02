@@ -50,12 +50,15 @@ final class ScooterConnectionTests: XCTestCase {
     let peripheral = UUID()
     let address = HardwareAddress(text: "11:22:33:44:55:66")!
 
-    private func connection(saved: SavedScooter?, candidate: ScooterCandidate?, key: String? = testKey, addPick: UUID? = nil)
+    private func connection(saved: SavedScooter?, candidate: ScooterCandidate?, key: String? = testKey, addPick: UUID? = nil,
+                            others: [SavedScooter] = [])
         -> (ScooterConnection, FakeTransport, ManualScheduler) {
         let clock = ManualScheduler()
         let transport = FakeTransport(scheduler: clock, candidate: candidate)
+        let all = (saved.map { [$0] } ?? []) + others
         let c = ScooterConnection(scooterID: saved?.id, title: "Test", transport: transport, scheduler: clock,
-                                  saved: { saved }, keyFor: { key.flatMap { OwnerIdentity(hex: $0) } }, addPick: addPick)
+                                  saved: { saved }, allSaved: { all },
+                                  keyFor: { key.flatMap { OwnerIdentity(hex: $0) } }, addPick: addPick)
         return (c, transport, clock)
     }
 
@@ -68,7 +71,7 @@ final class ScooterConnectionTests: XCTestCase {
         XCTAssertEqual(c.phase, .connecting)
         clock.advance(3_000)
         XCTAssertEqual(c.phase, .ready)
-        XCTAssertEqual(c.ownerCheckVariant, "aes")
+        XCTAssertEqual(c.ownerCheckVariant, "aes_extended")
         XCTAssertEqual(c.serial, testSerial)
         XCTAssertEqual(opened, testSerial)
         XCTAssertEqual(c.readings.batteryPercent, 67)
@@ -91,6 +94,26 @@ final class ScooterConnectionTests: XCTestCase {
         XCTAssertEqual(c.phase, .stopped(L.notThisScooter))
         XCTAssertTrue(transport.written.isEmpty, "no owner check was sent")
         XCTAssertEqual(transport.shutdowns, 1)
+    }
+
+    func testAmbiguousMatchGetsNoKey() {
+        // Two saved scooters fit the scooter in range equally (by address): never guess whose key to offer.
+        let mine = SavedScooter(hardwareAddress: address.text)
+        let twin = SavedScooter(hardwareAddress: address.text)
+        let (c, transport, clock) = connection(saved: mine, candidate: ScooterCandidate(peripheralID: UUID(), hardwareAddress: address),
+                                               others: [twin])
+        c.start()
+        clock.advance(3_000)
+        XCTAssertEqual(c.phase, .stopped(L.notThisScooter))
+        XCTAssertTrue(transport.written.isEmpty)
+        // An Add pick that a saved scooter already claims is refused too.
+        let pick = UUID()
+        let claimed = SavedScooter(peripheralID: pick)
+        let (c2, t2, clock2) = connection(saved: nil, candidate: ScooterCandidate(peripheralID: pick), addPick: pick, others: [claimed])
+        c2.start()
+        clock2.advance(3_000)
+        XCTAssertEqual(c2.phase, .stopped(L.notThisScooter))
+        XCTAssertTrue(t2.written.isEmpty)
     }
 
     func testMatchesByAddressAloneAfterTheDevImport() {
@@ -272,8 +295,13 @@ final class OwnerKeyEntryTests: XCTestCase {
         e.keyText = "8600 1234"
         XCTAssertEqual(e.countText, L.ownerKeyCount(8))
         XCTAssertFalse(e.showsInvalid, "not judged while typing")
+        e.keyText = "8600 12X"
+        XCTAssertTrue(e.showsInvalid, "a non-hex character shows at once")
+        e.keyText = "8600 1234 5678 9"
+        XCTAssertTrue(e.showsInvalid, "too long")
         e.keyText = "8600 1234 567X"
         XCTAssertTrue(e.showsInvalid)
+        XCTAssertEqual(String(e.digits), "8600123456" + "7X")
         XCTAssertFalse(e.canSave)
         e.keyText = "8600 1234 5678"
         XCTAssertTrue(e.canSave)

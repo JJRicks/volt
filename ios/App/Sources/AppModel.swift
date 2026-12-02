@@ -78,9 +78,10 @@ final class AppModel: ObservableObject {
         guard let scooter = store.scooter(id) else { return nil }
         disconnect()
         let store = self.store, keys = self.keys
-        let transport = BluetoothTransport(hub: bluetooth) { store.scooter(id) }
+        let transport = BluetoothTransport(hub: bluetooth, saved: { store.scooter(id) }, allSaved: { store.scooters })
         let c = ScooterConnection(scooterID: id, title: displayName(scooter), transport: transport, scheduler: makeScheduler(),
-                                  saved: { store.scooter(id) }, keyFor: { keys.ownerIdentity(for: id) }, addPick: addPick)
+                                  saved: { store.scooter(id) }, allSaved: { store.scooters },
+                                  keyFor: { keys.ownerIdentity(for: id) }, addPick: addPick)
         c.onOpened = { serial, candidate, pid in
             store.record(id, peripheralID: candidate?.peripheralID, address: candidate?.hardwareAddress, advertisedPid: pid, serial: serial)
         }

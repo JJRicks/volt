@@ -64,7 +64,7 @@ enum L {
 
     static func ownerCheck(_ variant: String) -> String {
         switch variant {
-        case "aes": return "Owner check passed (challenge)"
+        case "aes", "aes_extended": return "Owner check passed (challenge)"
         case "xor": return "Owner check passed (simple challenge)"
         case "challenge_free": return "Owner check passed (no challenge)"
         default: return "Owner check not done yet"
