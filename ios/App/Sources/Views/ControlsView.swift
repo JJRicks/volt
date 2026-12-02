@@ -79,8 +79,8 @@ private struct ControlsList: View {
         #if DEBUG
         .onAppear {
             // Renders of the page's lower sections: -voltRender controls@<page id>.
-            if let screen = RenderSetup.current?.screen, screen.hasPrefix("controls@") {
-                let page = String(screen.dropFirst("controls@".count))
+            if let screen = RenderSetup.current?.screen, let at = screen.firstIndex(of: "@"), screen.hasPrefix("controls") {
+                let page = String(screen[screen.index(after: at)...])
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { proxy.scrollTo(page, anchor: .top) }
             }
         }

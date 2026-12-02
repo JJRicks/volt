@@ -128,13 +128,19 @@ struct ChargingHero: View {
         // Android's tooltip: a long press shows the time in full words, its state pill and the estimate's status.
         .onLongPressGesture { showingTimeNote = true }
         .popover(isPresented: $showingTimeNote, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-            Text(ChargingText.heroTime(reading.labels[0], reading.value, tag: reading.tag, status: reading.status))
-                .font(.subheadline)
-                .foregroundStyle(VoltPalette.text)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 320, alignment: .leading)
-                .padding(14)
-                .presentationCompactAdaptation(.popover)
+            // A fixed width so the popover sizes to the wrapped text's height; long words at the largest sizes scroll.
+            ScrollView {
+                Text(ChargingText.heroTime(reading.labels[0], reading.value, tag: reading.tag, status: reading.status))
+                    .font(.subheadline)
+                    .foregroundStyle(VoltPalette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: 290, alignment: .leading)
+                    .padding(16)
+            }
+            .clipped()
+            .frame(idealWidth: 322, idealHeight: noteHeight(ChargingText.heroTime(reading.labels[0], reading.value, tag: reading.tag,
+                                                                                    status: reading.status)))
+            .presentationCompactAdaptation(.popover)
                 .accessibilityIdentifier("charging-time-note")
         }
         .accessibilityElement(children: .ignore)
@@ -146,6 +152,22 @@ struct ChargingHero: View {
             if display.two { Button(ChargingText.timeSwitch) { switchTime() } }
         }
         .accessibilityIdentifier("charging-time-tile")
+        #if DEBUG
+        .onAppear {
+            // The render of the long-press note: -voltRender charging-mid-note.
+            if RenderSetup.current?.screen == "charging-mid-note" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6) { showingTimeNote = true }
+            }
+        }
+        #endif
+    }
+
+    /// The note's height: its wrapped text at 290 points, capped so it never covers the whole screen (it scrolls past that).
+    private func noteHeight(_ text: String) -> CGFloat {
+        let font = UIFont.preferredFont(forTextStyle: .subheadline)
+        let box = (text as NSString).boundingRect(with: CGSize(width: 290, height: CGFloat.greatestFiniteMagnitude),
+                                                  options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font], context: nil)
+        return min(ceil(box.height) + 34, 260)
     }
 
     private func value(_ text: String, muted: Bool) -> some View {

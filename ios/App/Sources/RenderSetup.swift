@@ -7,6 +7,9 @@
 //               lock-disconnected                             the Controls page (scrolled to a page's section), the lock bar
 //   -voltRender charging-early | charging-mid | charging-top    the dashboard while charging: 22% to 100%, 55% to an
 //                                                               80% limit, 96.5% to 100% in the tapering finish
+//   -voltRender charging-mid-note                              charging-mid with the time tile's long-press note open
+//   -voltRender controls-lastknown@<page>                      Controls after a status that lacks Low Battery Mode's
+//                                                               field (from ~2 s; the next status read shows it)
 //   -dashboardLook volt | ios                                 the dashboard's look (also the DEBUG switch's setting)
 
 #if DEBUG
@@ -59,9 +62,9 @@ struct RenderSetup {
         case "dashboard", "lock-locked":
             model.startSimulation()
             router.path = [.simulation]
-        case "charging-early", "charging-mid", "charging-top":
+        case "charging-early", "charging-mid", "charging-top", "charging-mid-note":
             let charge = screen == "charging-early" ? SimulationScene.Charge(startPercent: 22.3, limit: 100)
-                : screen == "charging-mid" ? SimulationScene.Charge(startPercent: 55.4, limit: 80)
+                : screen.hasPrefix("charging-mid") ? SimulationScene.Charge(startPercent: 55.4, limit: 80)
                 : SimulationScene.Charge(startPercent: 96.5, limit: 100)
             model.startSimulation(charge: charge)
             router.path = [.simulation]
@@ -76,6 +79,15 @@ struct RenderSetup {
         case let s where s == "controls" || s.hasPrefix("controls@"):
             model.startSimulation()
             router.path = [.simulation, .controls]
+        case let s where s.hasPrefix("controls-lastknown@"):
+            // A status too short for Low Battery Mode's field (offset 32), after one that had it: its last known value.
+            let c = model.startSimulation()
+            router.path = [.simulation, .controls]
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                if let scene = c.simulationScene, let status = scene.scooter.replies[.vehicle] {
+                    scene.scooter.replies[.vehicle] = Array(status.prefix(33))
+                }
+            }
         case "lock-unlocked", "lock-pending", "lock-refused", "lock-notconfirmed":
             // The lock bar's states, through the real gated path on the simulated scooter.
             let c = model.startSimulation()
