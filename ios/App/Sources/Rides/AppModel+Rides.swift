@@ -18,7 +18,7 @@ extension AppModel {
         if f.simulating { return f }
         let bound = c.scooterID?.uuidString
         if let s = c.session, AppModel.linkUp(c.phase) {
-            let number = Int(bitPattern: UInt(bitPattern: ObjectIdentifier(s).hashValue))
+            let number = rides.connectionNumber(s)
             f.link = s.rideLink(profile: bound, transport: number)
             f.generation = number
             f.transport = s

@@ -1,0 +1,444 @@
+// Recording a ride in the app (ScooterService's ride paths through RideController) against a simulated scooter on a
+// ManualScheduler: a whole ride with a Bluetooth gap, the short-ride rule and Undo, the automatic end, a charge
+// ending the ride, recovery at launch, the recording reason, every refusal, the switches' names and defaults, and the
+// Ride page's loading (placeholder, progress line, warm open, a failed load). Synthetic data only.
+
+import XCTest
+import VoltKit
+@testable import Volt
+
+/// ProtocolTest's identity (tests/ProtocolTest.java); no other key material appears in these tests.
+private let testKey = "860012345678"
+
+private final class RideScooterTransport: ConnectionTransport {
+    weak var events: TransportEvents?
+    let scheduler: ManualScheduler
+    var candidate: ScooterCandidate?
+    var advertisedPid: String? = "25382"
+    var bluetoothOff = false
+    var charging = false
+    private(set) var scooter: SimulatedScooter?
+
+    init(scheduler: ManualScheduler, candidate: ScooterCandidate?) {
+        self.scheduler = scheduler
+        self.candidate = candidate
+    }
+
+    var link: ScooterLink { scooter! }
+    var isSimulated: Bool { false }
+
+    func open() {
+        if bluetoothOff { events?.transportUnavailable(.off); return }
+        scooter = SimulatedScooter(owner: testKey, style: .aes, serial: "N2538000US0000001", scheduler: scheduler)
+        applyCharging()
+        events?.transportConnecting()
+        scheduler.after(100) { [weak self] in self?.events?.transportReady() }
+    }
+
+    func attach(_ session: Session) { scooter?.session = session }
+    func shutdown() { scooter?.close() }
+
+    /// The battery read's charging state byte (data 12, after the status byte).
+    func applyCharging() {
+        guard let scooter, var battery = scooter.replies[.battery], battery.count > 13 else { return }
+        battery[13] = charging ? 1 : 0
+        scooter.replies[.battery] = battery
+    }
+
+    /// A 0x92 ride report: speed (0.1 km/h) and odometer (0.1 km).
+    func ride(speedTenths: Int, odometerTenths: Int) {
+        var d = [UInt8](repeating: 0, count: 19)
+        d[1] = 67
+        d[2] = speedTenths > 0 ? 1 : 0
+        d[3] = UInt8(speedTenths & 255); d[4] = UInt8((speedTenths >> 8) & 255)
+        d[13] = UInt8(odometerTenths & 255); d[14] = UInt8((odometerTenths >> 8) & 255)
+        for i in 0..<4 { d[15 + i] = UInt8((UInt32(odometerTenths) >> (8 * UInt32(i))) & 255) }
+        scooter?.push(0x92, d)
+    }
+
+    /// The link drops with the phone's Bluetooth off.
+    func dropWithBluetoothOff() {
+        bluetoothOff = true
+        events?.transportLost()
+    }
+}
+
+final class RideRecordingTests: XCTestCase {
+    private var suite: String!
+    private var settings: UserDefaults!
+    private var clock: ManualScheduler!
+    private var transport: RideScooterTransport!
+    private var model: AppModel!
+    private var scooter: SavedScooter!
+    private var storage: InMemoryScooterListStorage!
+    private var secrets: InMemorySecretBackend!
+    private var root: URL!
+    private var odometer = 12_000
+
+    override func setUp() {
+        suite = "volt-ride-tests-\(UUID().uuidString)"
+        settings = UserDefaults(suiteName: suite)!
+        clock = ManualScheduler()
+        storage = InMemoryScooterListStorage()
+        secrets = InMemorySecretBackend()
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("volt-ride-tests-\(UUID().uuidString)", isDirectory: true)
+        model = makeModel()
+        scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+        model.store.put(scooter)
+        try? model.keys.save(testKey, for: scooter.id)
+    }
+
+    override func tearDown() {
+        settings.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    private func makeModel() -> AppModel {
+        let m = AppModel(storage: storage, secrets: secrets, settings: settings,
+                         makeScheduler: { [unowned self] in self.clock }, policyClock: clock, ridesRoot: root)
+        m.rides.timerTicks = false
+        m.rides.autoStartPolicy = AutoStartPolicy()
+        m.makeTransport = { [unowned self] _, _ in
+            let t = RideScooterTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
+            self.transport = t
+            return t
+        }
+        return m
+    }
+
+    /// Lets the rides queue finish and the main thread take its hand-backs.
+    private func settle(_ until: () -> Bool = { true }, timeout: TimeInterval = 10) {
+        let end = Date().addingTimeInterval(timeout)
+        repeat {
+            model.rides.drain()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        } while !until() && Date() < end
+        model.rides.drain()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    }
+
+    private func openAndConnect() throws {
+        model.appVisible(true)
+        clock.advance(3_000)
+        settle { self.model.rides.storageReady && self.model.rides.history == .loaded }
+        XCTAssertEqual(model.connection?.phase, .ready)
+        XCTAssertTrue(model.rides.storageReady)
+    }
+
+    /// One second of riding: the scooter pushes its speed and odometer, then the tick records.
+    private func ride(seconds: Int, speedTenths: Int = 180, metresPerSecond: Int = 5) {
+        for i in 0..<seconds {
+            if speedTenths > 0 && i % 20 == 0 { odometer += 1 }
+            transport.ride(speedTenths: speedTenths, odometerTenths: odometer)
+            clock.advance(1_000)
+            model.rides.tick()
+        }
+        settle()
+    }
+
+    private func savedRides() throws -> [RideStore.Summary] {
+        try RideLibrary(directory: root.appendingPathComponent("rides"), heldDirectory: root.appendingPathComponent("rides-held")).list()
+    }
+
+    // MARK: a whole ride
+
+    func testAWholeRideWithAGapLeavesAJournalTheLibraryLists() throws {
+        // The journal is also the replay kit's fixture (tests/fixtures/ios-app-ride): a fixed zone in its START row.
+        model.rides.timeZone = { TimeZone(identifier: "UTC")! }
+        try openAndConnect()
+        XCTAssertFalse(model.workReasons.recording)
+        XCTAssertEqual(model.rides.start(), .started)
+        XCTAssertTrue(model.rides.recording)
+        XCTAssertTrue(model.workReasons.recording, "WorkReasons' recording reason while a ride records")
+        ride(seconds: 25)
+        // A Bluetooth gap: the phone's Bluetooth goes off, the tick writes one GAP and heartbeats.
+        transport.dropWithBluetoothOff()
+        for _ in 0..<5 { clock.advance(1_000); model.rides.tick() }
+        settle()
+        XCTAssertEqual(model.rides.active?.gapCount, 1)
+        transport.bluetoothOff = false
+        model.connection?.retryWaiting()
+        clock.advance(3_000)
+        settle()
+        XCTAssertEqual(model.connection?.phase, .ready)
+        ride(seconds: 10)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        XCTAssertEqual(model.rides.stop(), .notRecording, "Stop twice: one STOP, one outcome")
+        settle { self.model.rides.history == .loaded && !self.model.rides.rides.isEmpty }
+        XCTAssertFalse(model.rides.recording)
+        XCTAssertFalse(model.workReasons.recording)
+        let saved = try savedRides()
+        XCTAssertEqual(saved.count, 1)
+        let s = try XCTUnwrap(saved.first)
+        XCTAssertFalse(s.active)
+        XCTAssertEqual(s.scooterId, scooter.id.uuidString)
+        XCTAssertEqual(s.gapCount, 1)
+        XCTAssertGreaterThan(s.sampleCount, 30)
+        XCTAssertEqual(s.stopReason, "", "the rider's stop")
+        XCTAssertNotNil(s.distanceKm)
+        XCTAssertFalse(s.label.isEmpty, "named as Android names a new ride")
+        XCTAssertEqual(model.rides.rides.map(\.id), [s.id], "the Ride page's list")
+        // Leave a copy for the replay kit's digests (tools/ios/replay-compare.sh rides), as the PR describes.
+        let journal = root.appendingPathComponent("rides/\(s.id).csv")
+        let keep = FileManager.default.temporaryDirectory.appendingPathComponent("volt-ride-screens-journal", isDirectory: true)
+        try? FileManager.default.createDirectory(at: keep, withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: keep)
+        try FileManager.default.createDirectory(at: keep, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: journal, to: keep.appendingPathComponent("\(s.id).csv"))
+        // The journal's rows are Android's: START, samples, one GAP, heartbeats, STOP.
+        let text = try String(contentsOf: journal, encoding: .utf8)
+        XCTAssertEqual(text.components(separatedBy: "\n").filter { $0.contains(",GAP,") }.count, 1)
+        XCTAssertTrue(text.contains("Bluetooth disconnected"))
+        XCTAssertTrue(text.contains("time_zone=UTC"))
+        // The saved summary goes in rides-index, kept out of device backups.
+        let index = root.appendingPathComponent("rides-index")
+        XCTAssertEqual(try index.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+    }
+
+    // MARK: short ride and Undo
+
+    func testAShortRideIsHeldAndUndoBringsItBack() throws {
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 5, speedTenths: 0)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        settle()
+        let offer = try XCTUnwrap(model.rides.undoOffer, "too short to keep: held, with Undo")
+        XCTAssertEqual(L.rideNotSavedShort, "Ride not saved, too short")
+        XCTAssertEqual(L.undo, "Undo")
+        XCTAssertTrue(try savedRides().isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("rides-held").path))
+        model.rides.undo(offer.rideId)
+        settle { !self.model.rides.rides.isEmpty }
+        XCTAssertNil(model.rides.undoOffer)
+        XCTAssertEqual(try savedRides().map(\.id), [offer.rideId])
+        XCTAssertEqual(model.rides.rides.map(\.id), [offer.rideId])
+    }
+
+    // MARK: automatic ends
+
+    func testNoMotionForTenMinutesEndsTheRide() throws {
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 60)
+        ride(seconds: 11 * 60, speedTenths: 0)
+        XCTAssertFalse(model.rides.recording, "RideAutoStopPolicy's rule 3")
+        let s = try XCTUnwrap(try savedRides().first)
+        XCTAssertEqual(s.stopReason, RideStore.stopAutoNoMotion)
+    }
+
+    func testTheSwitchOffKeepsTheRideRecording() throws {
+        settings.set(false, forKey: "ride_auto_stop")
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 60)
+        ride(seconds: 11 * 60, speedTenths: 0)
+        XCTAssertTrue(model.rides.recording, "End rides automatically off")
+        XCTAssertEqual(model.rides.stop(), .stopped)
+    }
+
+    func testChargingEndsTheRide() throws {
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 60)
+        transport.charging = true
+        transport.applyCharging()
+        for _ in 0..<120 where model.rides.recording {
+            transport.ride(speedTenths: 0, odometerTenths: odometer)
+            clock.advance(1_000)
+            model.rides.tick()
+            model.rides.linkChanged()
+            settle()
+        }
+        XCTAssertFalse(model.rides.recording, "RideChargeRule: a charge ends the ride")
+        XCTAssertEqual(try XCTUnwrap(try savedRides().first).stopReason, RideStore.stopCharging)
+    }
+
+    // MARK: recovery
+
+    func testAnUnfinishedRideIsRecoveredAtLaunch() throws {
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 30)
+        let id = try XCTUnwrap(model.rides.active?.id)
+        // Volt is ended mid-ride (no STOP written); the next launch opens the same folder.
+        let relaunched = makeModel()
+        relaunched.rides.open()
+        let end = Date().addingTimeInterval(5)
+        while !relaunched.rides.storageReady && Date() < end { relaunched.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertEqual(relaunched.rides.active?.id, id, "the unfinished ride records again, as Android's RideStore recovers it")
+        XCTAssertEqual(relaunched.rides.active?.recovered, true)
+        XCTAssertTrue(relaunched.workReasons.recording)
+        let text = try String(contentsOf: root.appendingPathComponent("rides/\(id).csv"), encoding: .utf8)
+        XCTAssertTrue(text.contains("Recorder process restarted"))
+    }
+
+    // MARK: refusals
+
+    func testEachRefusalSaysWhyInAndroidsWords() throws {
+        XCTAssertEqual(model.rides.start(), .noStorage)
+        XCTAssertEqual(model.rides.message?.text, "Ride storage is unavailable.")
+        model.rides.open()
+        settle { self.model.rides.storageReady }
+        XCTAssertEqual(model.rides.start(), .notConnected)
+        XCTAssertEqual(model.rides.message?.text, "Connect first")
+        model.startSimulation()
+        XCTAssertEqual(model.rides.start(), .simulating)
+        XCTAssertEqual(model.rides.message?.text, "Exit simulation first")
+        XCTAssertFalse(model.rides.recording, "a simulated ride is never written")
+        model.exitSimulation()
+        clock.advance(3_000)
+        settle()
+        XCTAssertEqual(model.rides.start(), .started)
+        XCTAssertEqual(model.rides.start(), .alreadyRecording, "one recording at a time")
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        XCTAssertEqual(model.rides.stop(), .notRecording)
+    }
+
+    func testChangingScooterWhileRecordingIsRefused() throws {
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        let other = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "25382")
+        model.store.put(other)
+        XCTAssertNil(model.connect(other.id))
+        XCTAssertEqual(model.rides.message?.text, "Stop the current recording first")
+        XCTAssertFalse(model.forget(scooter.id, ownerConfirmedSaved: true))
+        XCTAssertFalse(model.startSimulation().isSimulated)
+        XCTAssertEqual(model.activeScooter?.id, scooter.id)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+    }
+
+    // MARK: the switches
+
+    func testTheSwitchesUseAndroidsNamesAndDefaults() {
+        XCTAssertEqual(PrefsRegistry.App.rideAutoStop.name, "ride_auto_stop")
+        XCTAssertEqual(PrefsRegistry.App.rideAutoStop.defaultValue, true)
+        XCTAssertEqual(PrefsRegistry.App.autoRecordRides.name, "auto_record_rides")
+        XCTAssertEqual(PrefsRegistry.App.autoRecordRides.defaultValue, false)
+        XCTAssertEqual(PrefsRegistry.App.autoRecordBackground.name, "auto_record_background")
+        XCTAssertEqual(L.rideAutoStop, "End rides automatically")
+        XCTAssertEqual(L.rideAutoRecord, "Record rides automatically")
+    }
+
+    func testRecordRidesAutomaticallyStartsARideWhenTheScooterMoves() throws {
+        settings.set(true, forKey: "auto_record_rides")
+        try openAndConnect()
+        for _ in 0..<20 where !model.rides.recording {
+            transport.ride(speedTenths: 150, odometerTenths: odometer)
+            clock.advance(1_000)
+            model.rides.linkChanged()
+            settle()
+        }
+        XCTAssertTrue(model.rides.recording, "AutoStartPolicy: the connected scooter moves")
+        XCTAssertEqual(model.rides.stop(), .stopped)
+    }
+
+    // MARK: the Ride page's loading
+
+    /// A library of `count` finished synthetic rides in this test's folder.
+    private func seedRides(_ count: Int) throws {
+        let library = try RideLibrary(directory: root.appendingPathComponent("rides"), heldDirectory: root.appendingPathComponent("rides-held"))
+        for i in 0..<count {
+            let wall: Int64 = 1_791_806_400_000 + Int64(i) * 86_400_000
+            _ = try library.start(scooterId: "UT5", label: "Ride \(i)", wallMs: wall, monoMs: 0)
+            for s in 0..<60 {
+                let ms = Int64(s) * 1000
+                try library.sample(wallMs: wall + ms, monoMs: ms, readings: [
+                    ("speed_kmh", RideJournal.Reading(number: 18, text: "18", unit: "", sourceCmd: 0x92, updatedMonoMs: ms)),
+                    ("odometer_km", RideJournal.Reading(number: 100 + Double(s) * 0.01, text: "", unit: "", sourceCmd: 0x92, updatedMonoMs: ms))])
+            }
+            _ = try library.stop(wallMs: wall + 60_000, monoMs: 60_000)
+        }
+    }
+
+    func testASlowLoadShowsThePlaceholderThenTheRows() throws {
+        try seedRides(6)
+        model.rides.beforeEachRead = { Thread.sleep(forTimeInterval: 0.05) }
+        model.rides.open()
+        // The page draws at once: the library opens and reads off the main thread.
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        XCTAssertEqual(model.rides.history, .loading)
+        var seen: [Int] = []
+        let end = Date().addingTimeInterval(10)
+        while model.rides.history == .loading && Date() < end {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+            let read = model.rides.loadProgress.read
+            if seen.last != read { seen.append(read) }
+        }
+        XCTAssertEqual(model.rides.history, .loaded)
+        XCTAssertEqual(model.rides.rides.count, 6)
+        XCTAssertEqual(seen, seen.sorted(), "the count never goes back")
+        XCTAssertGreaterThan(seen.count, 2, "the count rises as rides are read")
+        XCTAssertEqual(model.rides.loadStartedMs, -1, "the line goes with the placeholder")
+        // A warm open (and a reload) keeps the rows: no placeholder.
+        model.rides.loadRecent()
+        XCTAssertEqual(model.rides.history, .loaded)
+        settle()
+        XCTAssertEqual(model.rides.history, .loaded)
+    }
+
+    func testTheProgressLineWaitsOneAndAHalfSeconds() {
+        let progress = RideController.LoadProgress(read: 42, total: 135)
+        XCTAssertNil(RideLoadingLine.text(progress: progress, startedMs: 10_000, nowMs: 10_000))
+        XCTAssertNil(RideLoadingLine.text(progress: progress, startedMs: 10_000, nowMs: 11_499), "a quick load never shows it")
+        XCTAssertEqual(RideLoadingLine.text(progress: progress, startedMs: 10_000, nowMs: 11_500), "Reading rides… 42 of 135")
+        XCTAssertNil(RideLoadingLine.text(progress: progress, startedMs: -1, nowMs: 20_000), "no load, no line")
+        XCTAssertEqual(L.ridesLoadingProgress(1234, 5678), "Reading rides… 1234 of 5678", "whole numbers as Fmt.integer")
+        XCTAssertEqual(L.ridesLoading, "Loading rides…")
+    }
+
+    func testASlowLoadShowsTheLineAfterOneAndAHalfSeconds() throws {
+        try seedRides(4)
+        model.rides.beforeEachRead = { Thread.sleep(forTimeInterval: 0.05) }
+        model.rides.open()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(model.rides.history, .loading)
+        let started = model.rides.loadStartedMs
+        XCTAssertGreaterThanOrEqual(started, 0)
+        XCTAssertNil(RideLoadingLine.text(progress: model.rides.loadProgress, startedMs: started, nowMs: clock.nowMs))
+        clock.advance(1_500)
+        let end = Date().addingTimeInterval(5)
+        while model.rides.loadProgress.total == 0 && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
+        XCTAssertNotNil(RideLoadingLine.text(progress: model.rides.loadProgress, startedMs: model.rides.loadStartedMs, nowMs: clock.nowMs))
+        settle { self.model.rides.history == .loaded }
+        XCTAssertNil(RideLoadingLine.text(progress: model.rides.loadProgress, startedMs: model.rides.loadStartedMs, nowMs: clock.nowMs),
+                     "it goes with the placeholder rows")
+    }
+
+    func testAFailedLoadSaysWhatAndroidSays() throws {
+        try openAndConnect()
+        // The ride folder can't be listed any more (removed and replaced by a file).
+        let rides = root.appendingPathComponent("rides")
+        try FileManager.default.removeItem(at: rides)
+        try Data([0]).write(to: rides)
+        model.rides.loadRecent()
+        settle { self.model.rides.history == .unreadable }
+        XCTAssertEqual(model.rides.history, .unreadable)
+        XCTAssertEqual(L.ridesUnreadable, "Could not read saved rides")
+        XCTAssertNil(RideLoadingLine.text(progress: model.rides.loadProgress, startedMs: model.rides.loadStartedMs, nowMs: clock.nowMs + 10_000))
+    }
+
+    func testStorageThatWontOpenSaysSo() {
+        let failing = RideController(root: root, settings: settings, clock: clock, makeLibrary: { _ in throw RideLibraryError.cannotList })
+        failing.open()
+        let end = Date().addingTimeInterval(5)
+        while !failing.storageFailed && Date() < end { failing.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertTrue(failing.storageFailed)
+        XCTAssertEqual(failing.history, .unreadable)
+        XCTAssertEqual(failing.start(), .noStorage)
+    }
+
+    func testLoadingAgainMidLoadRunsOneLoadAtATime() throws {
+        try seedRides(5)
+        var reads = 0
+        model.rides.beforeEachRead = { reads += 1; Thread.sleep(forTimeInterval: 0.02) }
+        model.rides.open()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+        // Leaving the page and opening it again mid-load: the running load takes the request with it.
+        model.rides.loadRecent(); model.rides.loadRecent(); model.rides.loadRecent()
+        settle({ self.model.rides.history == .loaded }, timeout: 10)
+        settle()
+        XCTAssertEqual(model.rides.rides.count, 5)
+        XCTAssertLessThanOrEqual(reads, 10, "at most the running load and one more pass")
+    }
+}

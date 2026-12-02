@@ -119,7 +119,7 @@ final class RideController: ObservableObject {
             do {
                 let lib = try makeLibrary(root)
                 library = lib
-                recorder = RideRecorder(library: lib)
+                recorder = RideRecorder(library: lib, autoStart: autoStartPolicy)
                 let summary = lib.activeSummary
                 DispatchQueue.main.async { [self] in
                     storageReady = true; opening = false
@@ -271,19 +271,22 @@ final class RideController: ObservableObject {
                                               movingFast: f.movingFast, enabled: enabled, canStart: f.ready && f.profile != nil,
                                               simulating: f.simulating)
         let label = defaultName(f)
-        let started = queue.sync { recorder?.observeAutoStart(look, monoMs: now, wallMs: RideController.wallMs(), label: { label }) }
+        let zone = timeZone().identifier
+        let started = queue.sync { recorder?.observeAutoStart(look, monoMs: now, wallMs: RideController.wallMs(), label: { label }, timeZone: zone) }
         if started != nil { afterStart() }
     }
 
     /// beginRide + noteRideStart: the ride for the selected scooter, named now.
     private func begin(_ f: Facts, byHand: Bool) -> Bool {
         let now = clock.nowMs, wall = RideController.wallMs(), label = defaultName(f)
+        let zone = timeZone()
         var failure: Error?
         let id = queue.sync { () -> String? in
             guard let recorder, let profile = f.profile else { return nil }
             do {
                 queueError = nil
-                return try recorder.start(scooterId: profile, label: label, wallMs: wall, monoMs: now, byHand: byHand, liveCharging: f.liveCharging)
+                return try recorder.start(scooterId: profile, label: label, wallMs: wall, monoMs: now, timeZone: zone.identifier,
+                                          byHand: byHand, liveCharging: f.liveCharging)
             } catch { failure = error; return nil }
         }
         if failure != nil { say(L.rideSaveFailed, long: true) }
@@ -305,8 +308,26 @@ final class RideController: ObservableObject {
 
     // MARK: the tick (ScooterService.tick's record step)
 
+    /// The phone's time zone, kept in a new ride's START row (TimeZone.getDefault). Tests fix it.
+    var timeZone: () -> TimeZone = { TimeZone.current }
+
+    /// The process's auto-record holds (AutoStartPolicy.shared; tests give each model its own).
+    var autoStartPolicy: AutoStartPolicy = .shared
+
+    /// A number for each new Session (BleController.connectionGeneration): a new object is a new connection, even at
+    /// an address an ended one used.
+    func connectionNumber(_ session: Session) -> Int {
+        if session !== lastSession { lastSession = session; sessionCount += 1 }
+        return sessionCount
+    }
+    private weak var lastSession: Session?
+    private var sessionCount = 0
+
+    /// Tests: the once-a-second timer off (they call tick() on their own clock).
+    var timerTicks = true
+
     private func startTicking() {
-        guard tickTimer == nil else { return }
+        guard timerTicks, tickTimer == nil else { return }
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(timer, forMode: .common)
         tickTimer = timer
@@ -438,7 +459,7 @@ final class RideController: ObservableObject {
     private func defaultName(_ f: Facts) -> String {
         let phone24 = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("H") ?? false
         let use24 = RideNames.is24Hour(timeFormat: settings.string(forKey: RideNames.timeFormatKey), phone24Hour: phone24)
-        return RideNames.defaultName(wallMs: RideController.wallMs(), zone: .current, locale: .current, use24Hour: use24,
+        return RideNames.defaultName(wallMs: RideController.wallMs(), zone: timeZone(), locale: .current, use24Hour: use24,
                                      mode: f.mode.isEmpty ? nil : f.mode)
     }
 
