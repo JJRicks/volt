@@ -41,7 +41,7 @@ struct RenderSetup {
         let settings = UserDefaults(suiteName: "volt-render")!
         settings.removePersistentDomain(forName: "volt-render")
         let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings)
-        if ["scooters", "forget", "home-offline", "home-connecting", "settings"].contains(screen) {
+        if ["scooters", "forget", "home-offline", "home-connecting", "settings", "settings-sim"].contains(screen) {
             model.store.put(SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01",
                                          advertisedPid: "25382", serial: "N2538000US0000001"))
             model.store.put(SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "23452"))

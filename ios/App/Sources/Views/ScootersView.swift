@@ -68,7 +68,7 @@ struct ScootersView: View {
                 SettingsToggleRow(title: L.autoConnect, isOn: Binding(get: { model.autoConnect }, set: { model.autoConnect = $0 }))
             }
         }
-        .navigationTitle(L.scooters)
+        .navigationTitle("")
         #if DEBUG
         .onReceive(router.$renderForget) { id in
             guard let id, let row = model.rows().first(where: { $0.id == id }) else { return }

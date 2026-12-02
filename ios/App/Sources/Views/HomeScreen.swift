@@ -66,7 +66,7 @@ struct SettingsView: View {
                                 route: .developer)
             }
         }
-        .navigationTitle(L.settings)
+        .navigationTitle("")
     }
 
     private var simulating: Bool { model.connection?.isSimulated == true && model.connection?.phase != .closed }
@@ -97,7 +97,7 @@ struct DeveloperOptionsView: View {
                     .padding(.horizontal, 4)
             }
         }
-        .navigationTitle(L.developerOptions)
+        .navigationTitle("")
     }
 }
 
@@ -131,6 +131,7 @@ struct SettingsLinkRow: View {
     var value: String? = nil
     var valueColor: Color = VoltPalette.muted
     let route: Route
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         NavigationLink(value: route) {
@@ -144,9 +145,14 @@ struct SettingsLinkRow: View {
                             .font(Saira.font(.regular, 15, relativeTo: .subheadline))
                             .foregroundStyle(VoltPalette.muted)
                     }
+                    if let value, typeSize.isAccessibilitySize {
+                        Text(value)
+                            .font(Saira.font(.regular, 17, relativeTo: .body))
+                            .foregroundStyle(valueColor)
+                    }
                 }
                 Spacer(minLength: 8)
-                if let value {
+                if let value, !typeSize.isAccessibilitySize {
                     Text(value)
                         .font(Saira.font(.regular, 17, relativeTo: .body))
                         .foregroundStyle(valueColor)
@@ -169,16 +175,32 @@ struct SettingsLinkRow: View {
 struct SettingsToggleRow: View {
     let title: String
     @Binding var isOn: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        Toggle(isOn: $isOn) {
-            Text(title)
-                .font(Saira.font(.regular, 19, relativeTo: .body))
-                .foregroundStyle(VoltPalette.text)
+        Group {
+            if typeSize.isAccessibilitySize {
+                // The largest text: the words get the row's whole width (never a break mid-word), the switch under them.
+                VStack(alignment: .leading, spacing: 8) {
+                    label
+                    Toggle(title, isOn: $isOn).labelsHidden()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+            } else {
+                Toggle(isOn: $isOn) { label }
+            }
         }
         .tint(VoltPalette.accent)
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
         .frame(minHeight: 56)
+    }
+
+    private var label: some View {
+        Text(title)
+            .font(Saira.font(.regular, 19, relativeTo: .body))
+            .foregroundStyle(VoltPalette.text)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }

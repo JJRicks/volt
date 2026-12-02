@@ -97,8 +97,9 @@ struct VoltDashboard: View {
                 // Android's search button sits before the gear; the iPhone has no Search page yet (nav-STATE.md).
                 if let openSettings {
                     Button(action: openSettings) {
+                        // A fixed-size icon in its 48 pt target, as Android's header buttons (they don't grow with text).
                         Image(systemName: "gearshape")
-                            .font(.title3)
+                            .font(.system(size: 20, weight: .regular))
                             .foregroundStyle(VoltPalette.text)
                             .frame(width: 44, height: 44)
                             .background(Circle().fill(VoltPalette.surface))
