@@ -2707,6 +2707,13 @@ public final class MoreScreen implements AppScreen {
                 if (!language.isEmpty()) { TextView english = ui.caption(language); english.setPadding(0, ui.dp(10), 0, 0); box.addView(english); }
                 LinearLayout.LayoutParams card = new LinearLayout.LayoutParams(-1, -2); card.topMargin = ui.dp(12); card.bottomMargin = ui.dp(4);
                 notes.setTag("update-notes"); box.addView(notes, card);
+                // Notes past UpdateCheck.MAX_NOTES end in "…": say plainly that only the first ones show.
+                if (r.cut) {
+                    TextView cut = ui.caption(T.moreUpdateNotesCut());
+                    cut.setPadding(0, ui.dp(6), 0, 0);
+                    cut.setTag(UpdateCheck.NOTES_CUT_TAG);
+                    box.addView(cut);
+                }
             }
         } else if (r != null && r.outcome == UpdateCheck.Outcome.CURRENT) {
             box = dialogBox(T.moreUpdateCurrent(), VersionName.dev(installed)

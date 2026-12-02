@@ -45,6 +45,14 @@ public final class UpdateCheckTest {
         StringBuilder longNotes = new StringBuilder(); for (int i = 0; i < 400; i++) longNotes.append("0123456789");
         UpdateCheck.Result trimmed = UpdateCheck.evaluate("1.5.0", reply("v1.5.1", page, longNotes.toString(), false, false));
         check(trimmed.notes.length() <= UpdateCheck.MAX_NOTES + 1 && trimmed.notes.endsWith("…"), "Long notes are cut");
+        // The dialog says so under cut notes (Result.cut), never under whole ones (Nov 12 note: 1.13.1's 4,480 characters).
+        check(trimmed.cut && trimmed.markdown.endsWith("…"), "Cut notes are marked cut");
+        check(!newer.cut && !UpdateCheck.evaluate("1.5.0", reply("v1.5.1", page, "", false, false)).cut, "Short or empty notes are not");
+        String exact = longNotes.substring(0, UpdateCheck.MAX_NOTES), over = longNotes.substring(0, UpdateCheck.MAX_NOTES + 1);
+        check(!UpdateCheck.evaluate("1.5.0", reply("v1.5.1", page, exact, false, false)).cut && UpdateCheck.evaluate("1.5.0", reply("v1.5.1", page, over, false, false)).cut,
+                "Exactly the limit is whole; one more character is cut");
+        check(!UpdateCheck.evaluate("1.5.0", reply("v1.5.1", page, "  " + exact + "\r\n\n  ", false, false)).cut, "Blank lines and spaces around the notes don't count");
+        check(UpdateCheck.evaluate("1.5.1", reply("v1.5.1", page, over, false, false)).cut, "The flag follows the notes, whatever the outcome");
         for (String broken : new String[]{"", "[]", "{", "{\"tag_name\":1,\"html_url\":\"" + page + "\"}", "{\"html_url\":\"" + page + "\"}",
                 reply("latest", page, "", false, false), reply("v1.5.1", "https://example.com/volt", "", false, false)})
             check(UpdateCheck.evaluate("1.5.0", broken).outcome == UpdateCheck.Outcome.UNREADABLE, "Unreadable reply: " + broken.length() + " chars");

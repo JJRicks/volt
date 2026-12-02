@@ -164,6 +164,7 @@ public final class UpdateCheckValidation extends ValidationInstrumentation {
             reply.set(releaseWithApk("v9.9.9", APK)); opened.set(null);
             tap(); await(() -> showing("Volt 9.9.9 is available"), "A newer release with its APK was not offered");
             require(text(dialogView(), "Download") != null && text(dialogView(), "Open release page") == null, "Download replaces Open release page");
+            main(() -> require(tag(NOTES_CUT) == null, "Short notes say nothing about being cut"));
             require(text(dialogView(), "You have " + installed() + ". Download the new version and install it over this one; your data stays.") != null, "Download wording");
             settle(); SystemClock.sleep(600); screenshot("available-download");
             press("Download"); settle();
@@ -176,6 +177,18 @@ public final class UpdateCheckValidation extends ValidationInstrumentation {
             press("Open release page"); settle();
             require(PAGE.equals(opened.get()) && showingCount() == 0, "A foreign APK did not fall back to the release page");
 
+            // Notes longer than the dialog shows (1.13.1's ran to 4,480 characters, the cut is 3,000): they end in "…"
+            // and a line under them says only the first ones fit, with the APK's Download and with the release page.
+            for (boolean apk : new boolean[]{true, false}) {
+                String fixture = apk ? releaseWithApk("v9.9.9", APK) : release("v9.9.9", PAGE);
+                reply.set(fixture.replace("\"body\":\"Shorter range estimate, longer rides.\"", "\"body\":\"" + longNotes() + "\""));
+                opened.set(null);
+                tap(); await(() -> showing("Volt 9.9.9 is available"), "A release with long notes was not offered");
+                cutLine(apk ? "available-cut-download" : "available-cut");
+                press(apk ? "Download" : "Open release page"); settle();
+                require((apk ? APK : PAGE).equals(opened.get()) && showingCount() == 0, "The long-notes dialog's button did not open its target");
+            }
+
             noticeColdStart(true);
             result.putString("result", "PASS");
         } catch (Throwable error) {
@@ -186,6 +199,44 @@ public final class UpdateCheckValidation extends ValidationInstrumentation {
             try { if (activity != null) main(() -> activity.finish()); } catch (Throwable ignored) { }
             finish("PASS".equals(result.getString("result")) ? 0 : 1, result);
         }
+    }
+
+    /** UpdateCheck.NOTES_CUT_TAG: the line under release notes that were cut. */
+    private static final String NOTES_CUT = "update_notes_cut";
+
+    /** Release notes of about 5,000 characters (JSON-escaped): a heading and 90 list items, numbered so the cut shows where it fell. */
+    private static String longNotes() {
+        StringBuilder notes = new StringBuilder("## Volt 9.9.9\\n\\n");
+        for (int i = 1; i <= 90; i++) notes.append("- Note ").append(i).append(": rides, charging and maps work as before, a little better.\\n");
+        return notes.toString();
+    }
+
+    /**
+     * The open dialog's notes were cut: they end in "…", and right under their card the line says only the first notes fit,
+     * whole (no ellipsis), inside the dialog's width. Scrolled into view for the screenshot.
+     */
+    private void cutLine(String shot) throws Exception {
+        View[] line = {null}, card = {null};
+        main(() -> { line[0] = tag(NOTES_CUT); card[0] = tag("update-notes"); });
+        require(line[0] instanceof TextView && card[0] instanceof TextView, "Cut notes have no line saying so");
+        main(() -> {
+            TextView cut = (TextView) line[0], notes = (TextView) card[0];
+            require("Only the first notes fit here.".contentEquals(cut.getText()), "The cut line reads \"" + cut.getText() + "\"");
+            String shown = notes.getText().toString().trim();
+            require(shown.endsWith("…") && !shown.contains("Note 90"), "The notes are not cut: " + shown.substring(Math.max(0, shown.length() - 40)));
+            require(cut.getParent() == notes.getParent() && ((ViewGroup) cut.getParent()).indexOfChild(cut) == ((ViewGroup) notes.getParent()).indexOfChild(notes) + 1,
+                    "The cut line is not right under the notes");
+            cut.requestRectangleOnScreen(new android.graphics.Rect(0, 0, cut.getWidth(), cut.getHeight()), true);
+        });
+        settle(); SystemClock.sleep(400);
+        main(() -> {
+            TextView cut = (TextView) line[0];
+            android.graphics.Rect visible = new android.graphics.Rect();
+            require(cut.isShown() && cut.getGlobalVisibleRect(visible) && visible.height() == cut.getHeight() && visible.width() == cut.getWidth(), "The cut line is not fully on screen once scrolled to");
+            android.text.Layout layout = cut.getLayout();
+            require(layout != null && layout.getEllipsisCount(layout.getLineCount() - 1) == 0 && layout.getLineCount() <= 2, "The cut line is cut itself: " + (layout == null ? "no layout" : layout.getLineCount() + " lines"));
+        });
+        screenshot(shot);
     }
 
     /** The browser's views (Open release page, Download) are intercepted: what they would open is kept in opened. */
