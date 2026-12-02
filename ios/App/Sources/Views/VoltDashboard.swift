@@ -8,6 +8,8 @@ struct VoltDashboard: View {
     let state: DashboardState
     let retry: () -> Void
     let exitSimulation: () -> Void
+    /// Lock (true) or unlock (false), through ScooterConnection.lock.
+    var lock: (Bool) -> Void = { _ in }
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var columns: Int { typeSize.isAccessibilitySize ? 1 : typeSize >= .xxLarge ? 2 : 3 }
@@ -19,7 +21,7 @@ struct VoltDashboard: View {
                 header
                 if state.busy || state.stoppedReason != nil { statusTile }
                 batteryTile
-                lockTile
+                LockBarView(bar: state.controls.lock, connect: state.canConnect ? retry : nil, toggle: lock)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: columns),
                           alignment: .leading, spacing: 12) {
                     SmallTile(symbol: "bolt", label: L.voltageShort, value: ValueText(state.r.voltage))
@@ -32,12 +34,8 @@ struct VoltDashboard: View {
                     SmallTile(symbol: state.r.charging == true ? "bolt.batteryblock.fill" : "bolt.batteryblock",
                               label: L.charging, value: ValueText(text: state.chargingText, live: state.r.charging != nil), isText: true)
                 }
+                linkTile(L.controlsTitle, symbol: "cellularbars", route: .controls)
                 moreReadings
-                Text(L.readOnlyNote)
-                    .font(Saira.font(.regular, 14, relativeTo: .footnote))
-                    .foregroundStyle(VoltPalette.muted)
-                    .padding(.horizontal, 4)
-                    .padding(.top, 4)
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
@@ -159,42 +157,19 @@ struct VoltDashboard: View {
         }
     }
 
-    private var lockTile: some View {
-        VoltTile(padding: 12) {
-            HStack(spacing: 14) {
-                Image(systemName: state.lockSymbol)
-                    .font(.title3)
-                    .foregroundStyle(VoltPalette.text)
-                    .frame(width: 48, height: 48)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.raised))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(L.lock)
-                        .font(Saira.font(.regular, 14, relativeTo: .footnote))
-                        .foregroundStyle(VoltPalette.muted)
-                    // The last lock state stays visible but muted once it isn't live: never shown as current.
-                    Text(state.lockText)
-                        .font(Saira.font(.semibold, 22, relativeTo: .title3))
-                        .foregroundStyle(state.r.lockLive ? VoltPalette.text : VoltPalette.muted)
-                }
-                Spacer(minLength: 0)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityValue(L.staleAccessibility(live: state.r.lockLive, hasValue: state.r.lock != .unknown))
-        }
-    }
+    private var moreReadings: some View { linkTile(L.moreReadings, symbol: "list.bullet", route: .moreReadings) }
 
-    private var moreReadings: some View {
-        NavigationLink(value: Route.moreReadings) {
+    private func linkTile(_ title: String, symbol: String, route: Route) -> some View {
+        NavigationLink(value: route) {
             VoltTile(padding: 12) {
                 HStack(spacing: 14) {
-                    Image(systemName: "list.bullet")
+                    Image(systemName: symbol)
                         .font(.title3)
                         .foregroundStyle(VoltPalette.accentText)
                         .frame(width: 48, height: 48)
                         .background(Circle().fill(VoltPalette.raised))
                         .accessibilityHidden(true)
-                    Text(L.moreReadings)
+                    Text(title)
                         .font(Saira.font(.semibold, 20, relativeTo: .title3))
                         .foregroundStyle(VoltPalette.text)
                     Spacer(minLength: 0)

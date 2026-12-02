@@ -150,7 +150,9 @@ enum L {
     /// at all (the dash), adds nothing.
     static func staleAccessibility(live: Bool, hasValue: Bool) -> String { live || !hasValue ? "" : lastKnown }
     static let directionUnknown = "direction unknown"
-    static let readOnlyNote = "Lock and unlock arrive in a later version. Volt only reads from the scooter for now."
+    /// The dashboard's way to the Controls page (Android's dock "Controls") and the page's title (hub_subject_controls).
+    static let controlsTitle = "Controls"
+    static let continueWord = "Continue"
     static let look = "Look"
     static let lookVolt = "Volt"
     static let lookIOS = "iOS"

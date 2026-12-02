@@ -31,6 +31,8 @@ enum VoltPalette {
     /// Secondary text that is no longer current (a stale range line, 20 pt so large text): fainter than muted (about
     /// 5.9:1) but still readable, at least 3:1 on the card in both themes: 3.54:1 light, 3.60:1 dark (WCAG contrast;
     /// VoltThemeTests checks the numbers).
+    /// Android's Experimental badge (amber): 5.6:1 light, 8.9:1 dark on the card.
+    static let lab = dynamic(0x8F5600, 0xF0A845)
     static let staleHex: (light: UInt32, dark: UInt32) = (0x878983, 0x75776F)
     static let stale = dynamic(staleHex.light, staleHex.dark)
     /// The same line below the default Dynamic Type size, where it is no longer large text: at least 4.5:1 on the card

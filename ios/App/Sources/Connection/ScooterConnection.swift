@@ -74,6 +74,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     @Published private(set) var lastSeen: Date?
     @Published private(set) var ownerCheckVariant = ""
     @Published private(set) var serial: String?
+    /// The lock bar and the Controls page (ControlPanel over this connection's session).
+    @Published private(set) var controls = ControlPanel.Snapshot.empty
     var isSimulated: Bool { transport.isSimulated }
 
     /// Called once per session when it opens (serial read), to update the saved scooter.
@@ -101,6 +103,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private var driveModeProduct = 0
     private var powerSign = PowerSign()
     private var deadlineToken = 0
+    /// Every lock and control change goes through here, to Session.lock and Session.change (the gate and readback).
+    let panel = ControlPanel()
 
     /// - Parameters:
     ///   - saved: the saved scooter as it is now (nil for the simulation).
@@ -168,6 +172,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                         link: transport.link, scheduler: scheduler)
         s.delegate = self
         session = s
+        panel.attach(s)
         // The last readings stay (dimmed) until this session opens and publishes its own: see adopt(_:).
         transport.attach(s)
         s.linkReady()
@@ -223,9 +228,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         case .failed(let failure):
             log.info("session ended: \(String(describing: failure), privacy: .public)")
             switch failure {
-            case .linkLost, .signalLost, .writeTimedOut, .writeFailed:
+            case .linkLost, .signalLost, .writeTimedOut, .writeFailed, .changeNotConfirmed:
                 // Reconnect: the transport reports the drop (transportLost) and reopens. The session already closed a
-                // link it gave up on.
+                // link it gave up on. A change with no readback in time restarts the connection too, as Android's
+                // does; the lock bar or the row says the change wasn't confirmed.
                 if !userClosed { phase = .reconnecting }
                 if transport.isSimulated { session = nil; transport.open() }
             default:
@@ -244,10 +250,51 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         log.info("\(text, privacy: .public)")
     }
 
+    func sessionChangeFinished(_ s: Session, _ outcome: ChangeOutcome) {
+        // The panel's session, even when this connection already let it go (a change ends with its session).
+        guard s === panel.session else { return }
+        panel.finished(outcome, session: s)
+        publishControls()
+    }
+
+    // MARK: changes (the gated write path only)
+
+    /// Lock (true) or unlock (false): Session.lock, so the gate decides and the readback confirms.
+    @discardableResult
+    func lock(_ locked: Bool) -> ChangeRequest {
+        let request = panel.lock(locked)
+        publishControls()
+        catchUp()
+        return request
+    }
+
+    /// One control to one value the Controls page offers: Session.change, through the gate.
+    @discardableResult
+    func change(_ feature: String, to value: Int) -> ChangeRequest {
+        let request = panel.change(feature, to: value)
+        publishControls()
+        catchUp()
+        return request
+    }
+
+    /// The confirmation to ask before this change (official-mapped models only), or nil.
+    func caution(_ feature: String, _ value: Int) -> String? { panel.caution(feature, value) }
+
+    private func publishControls() {
+        let next = panel.snapshot()
+        if next != controls { controls = next }
+    }
+
+    #if DEBUG
+    /// Renders and tests: the simulated scooter behind this connection, if it is one.
+    var simulationScene: SimulationScene? { (transport as? SimulatedTransport)?.scene }
+    #endif
+
     // MARK: helpers
 
     /// Re-reads the readings: each one ages by its own rule, so they're re-judged even when nothing arrives.
     func refresh() {
+        publishControls()
         guard let telemetry else { return }
         let next = DashboardReadings(telemetry: telemetry, nowMs: scheduler.nowMs, linkUp: phase == .ready,
                                      driveModeProduct: driveModeProduct, currentSigned: powerSign.signedNow)
