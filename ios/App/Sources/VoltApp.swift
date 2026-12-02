@@ -80,6 +80,8 @@ final class Router: ObservableObject {
     /// The owner-key forms' entries (what's typed), kept here rather than in the page, so a rebuild of the page stack
     /// (Settings › Text size or Language) never clears a half-typed key or name.
     private var ownerKeyEntries: [UUID: OwnerKeyEntry] = [:]
+    /// Settings' open sheet, presented from the root (SettingsSheetView), so a rebuilt page stack never closes it.
+    @Published var settingsSheet: SettingsSheet?
 
     func ownerKeyEntry(_ sighting: UUID) -> OwnerKeyEntry {
         if let entry = ownerKeyEntries[sighting] { return entry }
@@ -117,6 +119,7 @@ struct RootView: View {
                 }
         }
         .modifier(AppSettingsRoot())
+        .sheet(item: $router.settingsSheet) { SettingsSheetView(which: $0) }
         .environmentObject(router)
         // Volt in front or not (Android's onResume/onPause: ScooterService.applyVisibility). Opening the app connects to
         // the active scooter when auto_connect is on (connectLast while visible and disconnected); leaving it with no

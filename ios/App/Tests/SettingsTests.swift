@@ -118,6 +118,18 @@ final class SettingsTests: XCTestCase {
         XCTAssertFalse(router.ownerKeyEntry(id) === entry, "leaving the page drops its entry")
     }
 
+    /// Above 100%, the iPhone's text size rebuilds the page stack, but Settings' sheets hang off the root: the Router
+    /// keeps the open one, and the text-size sheet itself (and its pending step) is never rebuilt.
+    func testOpenSettingsSheetSurvivesARebuild() {
+        let router = Router()
+        router.path = [.settings]
+        router.settingsSheet = .textSize
+        XCTAssertNotEqual(AppSettingsRoot.rebuildKey(scale: 1.4, language: "en", timeFormat: "", typeSize: .large),
+                          AppSettingsRoot.rebuildKey(scale: 1.4, language: "en", timeFormat: "", typeSize: .xxxLarge))
+        router.path = [.settings] // the stack rebuilt under the same path
+        XCTAssertEqual(router.settingsSheet, .textSize)
+    }
+
     /// The text-size sample is capped as the app is, and the stale colour follows the size actually drawn.
     func testSampleAndStaleColourFollowTheDrawnSize() {
         XCTAssertEqual(VoltTextScale.capped(1.4, for: .body, at: .accessibilityExtraExtraExtraLarge), 1, accuracy: 1e-6)
