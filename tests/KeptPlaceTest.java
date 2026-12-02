@@ -17,6 +17,7 @@ public final class KeptPlaceTest {
         rideRules();
         chargeRules();
         roundOneRules();
+        openWindowRules();
         System.out.println("KeptPlace: " + checks + " checks passed");
     }
 
@@ -128,6 +129,39 @@ public final class KeptPlaceTest {
                 && compareOnly.show(false) == KeptPlace.RidePlace.Show.NOTHING && compareOnly.show(true) == KeptPlace.RidePlace.Show.NOTHING,
                 "The comparison alone: it comes back with its scroll, no ride's details with it");
         require(!KeptPlace.RidePlace.details("ride-1", null, 0, false, null, false, null, null).comparison, "No comparison: none kept");
+    }
+
+    /**
+     * #677 review, F01: a place that holds a window open through the rebuild (Map settings, MoreScreen.MapPlace) closes it
+     * when no page takes it back: a rebuild onto another page (a notification's tap), another page in the wide pane, or a
+     * newer place replacing a held one. The same page takes it over and nothing closes. A Hub page hands its parts' places
+     * on in an array, so an open window inside one closes too; any other place is left alone.
+     */
+    private static void openWindowRules() {
+        int[] closed = {0};
+        KeptPlace.Open map = () -> closed[0]++;
+        KeptPlace settings = KeptPlace.of(HubPages.SETTINGS, map, null);
+        require(KeptPlace.forPage(settings, HubPages.SETTINGS) == settings && closed[0] == 0, "The same page built again takes Map settings over: nothing closes");
+        KeptPlace.drop(KeptPlace.forPage(settings, HubPages.SETTINGS) == null ? settings : null);
+        require(closed[0] == 0, "Nothing is dropped when the page takes its place back");
+        require(KeptPlace.forPage(settings, HubPages.SERVICE_MAINTENANCE) == null, "A notification's page doesn't take it");
+        KeptPlace.drop(settings);
+        require(closed[0] == 1, "Dropped (another page): Map settings closes");
+        KeptPlace.drop(KeptPlace.of(HubPages.SETTINGS, new Object[]{null, new Object(), map}, null));
+        require(closed[0] == 2, "Inside a Hub page's parts (HubPageScreen's array) it closes too");
+        KeptPlace.drop(KeptPlace.of(HubPages.RIDE_RIDES, new Object(), null));
+        KeptPlace.drop((KeptPlace) null);
+        KeptPlace.drop((Object) null);
+        require(closed[0] == 2, "A place holding no window, or none at all, closes nothing");
+        // Where the activity drops a place: a rebuild onto another page, its posted restore finding another screen, a
+        // replaced held place, another page in the wide pane and the activity's end.
+        String main;
+        try { main = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("src/com/jjricks/volt/MainActivity.java")), java.nio.charset.StandardCharsets.UTF_8); }
+        catch (java.io.IOException e) { throw new AssertionError(e); }
+        require(main.contains("if(same==null||screen==null){KeptPlace.drop(kept);return;}"), "restorePlace drops a place for another page");
+        require(main.contains("if(destroyed||rebuilding||screen!=target){KeptPlace.drop(same);return;}"), "its posted restore drops one no screen takes");
+        require(main.contains("if(now!=null&&held!=null&&held!=now)KeptPlace.drop(held);"), "keepPlace drops a held place it replaces");
+        require(main.contains("KeptPlace.drop(heldPlace);heldPlace=null;"), "the wide pane's page swap and the activity's end drop a held place");
     }
 
     private static void require(boolean ok, String message) { checks++; if (!ok) throw new AssertionError(message); }

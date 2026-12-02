@@ -28,11 +28,37 @@ public final class RidingChipRowsTest {
         wordsBeforeDash();
         hiddenRangeFreesName();
         narrowed();
+        backOnceItFits();
         System.out.println("RidingChipRowsTest: " + checks + " checks passed (one row, a spill to a second row, a row each, "
                 + "a chip too wide, the most rows, names shortening before a spill, one name style for every row, the earlier chip kept, a GPS chip in its compact form, "
                 + "the last row stops at the first chip that misses, the earlier chip over more chips, GPS compact before a later chip hides, "
                 + "two range chips, a drive-mode chip waiting for its mode, a GPS state's words at a tighter rung before its dash, "
-                + "a hidden range chip frees the name the one before it kept, a chip wider than its row narrowed)");
+                + "a hidden range chip frees the name the one before it kept, a chip wider than its row narrowed, a chip held wide back once its value fits)");
+    }
+
+    /**
+     * #667 review, F03: one ±1000 ft fix kept the GPS chip wider than its ~117-132 dp row in every form, and it stepped
+     * aside for the rest of riding mode, however good the fixes after it. It now steps aside only while the value on show
+     * doesn't fit either: every way in and out at the edges (wider, equal, narrower; kept and now each side of the row).
+     */
+    private static void backOnceItFits() {
+        int row = 124;
+        check(!RidingChipRows.stepsAside(110, 90, row), "a chip that fits its row shows");
+        check(!RidingChipRows.stepsAside(row, row, row), "exactly the row's width, kept and now: shows");
+        check(RidingChipRows.stepsAside(150, 150, row), "the ±1000 ft fix on show, wider than the row in every form: steps aside, as before");
+        check(RidingChipRows.stepsAside(150, row + 1, row), "a value one pixel too wide still steps aside");
+        check(!RidingChipRows.stepsAside(150, 96, row), "a ±20 ft fix after it: back, at the row's width (ChipRows clamps it)");
+        check(!RidingChipRows.stepsAside(150, row, row), "a value exactly as wide as the row: back");
+        check(RidingChipRows.stepsAside(150, 150, row) && !RidingChipRows.stepsAside(150, 96, row) && RidingChipRows.stepsAside(150, 150, row),
+                "a wide fix again later steps aside again, and the next good one brings it back (whole or not at all, never cut)");
+        // Where riding mode uses it: Focus's rows judge the value on show, and a chip held at its row's width fits again
+        // at each new value (it is steady otherwise, so nothing else would measure it again).
+        String screen;
+        try { screen = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("src/com/jjricks/volt/RidingScreen.java")), java.nio.charset.StandardCharsets.UTF_8); }
+        catch (java.io.IOException e) { throw new AssertionError(e); }
+        check(screen.contains("tooWide = RidingChipRows.stepsAside(chip.widthAt(normal, rung, step, small), chip.nowWidthAt(normal, rung, step, small), room);"),
+                "ChipRows steps a chip aside by stepsAside, with the value on show");
+        check(screen.contains("(followsValue || overRow) && !TextUtils.equals(was, full)) requestLayout();"), "a chip held at its row's width fits again at each new value");
     }
 
     /** Widths that don't change with the rung or name step. */

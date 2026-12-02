@@ -51,6 +51,7 @@ public final class OdometerCarryTest {
         roundThreeShortReportOnWholeKm();
         roundThreeResetAtSwitch();
         leftOutWhileCached();
+        leftOutDatedAndWrittenAtMaintenance();
         System.out.println("OdometerCarryTest: " + checks + " checks passed");
     }
 
@@ -850,7 +851,7 @@ public final class OdometerCarryTest {
         check(restored.shownWallMs(WALL + 12 * MIN, false) == WALL + 12 * MIN && restored.shownWallMs(WALL, true) == WALL, "a newer cached or a live reading keeps its own time");
         String service = read("src/com/jjricks/volt/ScooterService.java");
         String with = between(service, "private Map<String, TelemetryHistory.Reading> withShownOdometer(", "private LearnedRangeEstimate.Result currentRangeCache");
-        check(with.contains("long seen = record.shownWallMs(odometer.capturedWallMs, odometer.live);") && with.contains("odometer.unit, shown, seen, odometer.live)")
+        check(with.contains("long seen = record.shownWallMs(odometer.number, odometer.capturedWallMs, odometer.live);") && with.contains("odometer.unit, shown, seen, odometer.live)")
                         && with.contains("if (shown == odometer.number && seen == odometer.capturedWallMs) return readings;"),
                 "Home's odometer reading carries that time");
     }
@@ -1008,6 +1009,36 @@ public final class OdometerCarryTest {
         keeper.flush(P);
         check(near(OdometerCarry.decode(stored.get(OdometerCarry.key(P))).leftOutKm, 0) && near(OdometerCarry.decode(stored.get(OdometerCarry.key(P))).shownKm(0, WALL + 20, false), 1234.5),
                 "written at the connection's end: a restart still holds 1,234.5");
+    }
+
+    // #674 review, F06: offline, Home shows the record's own last reading for the short report it left out, and dates it
+    // by that reading, not by the ignored report (the last-seen text said it was newer than it was). F07: a backup or a
+    // restore started mid-connection ends it without observeMaintenance's end-of-connection writes, so the left-out
+    // reading (and maintenance distance not yet written) was lost from the backup: prepareDataMaintenance writes them.
+    private static void leftOutDatedAndWrittenAtMaintenance() {
+        Telemetry model = new Telemetry();
+        OdometerCarry c = new OdometerCarry();
+        feed(model, c, 0x92, ride(0, 12345), 10);
+        check(feed(model, c, 0x92, rideShort(0), 50 * MIN) == OdometerCarry.Step.IGNORED, "the short report is left out");
+        long reportWall = WALL + 50 * MIN, recordWall = WALL + 10;
+        check(near(c.shownKm(0, reportWall, false), 1234.5) && c.shownWallMs(0, reportWall, false) == recordWall,
+                "offline, the held 1,234.5 km is dated by the record's reading, not the ignored report 50 minutes later");
+        check(c.shownWallMs(0, reportWall, true) == reportWall, "a live reading keeps its own time");
+        check(c.shownWallMs(1240.0, reportWall, false) == reportWall && near(c.shownKm(1240.0, reportWall, false), 1240.0),
+                "a cached reading the record didn't leave out keeps its own time");
+        check(c.shownWallMs(0, WALL, false) == recordWall, "an older cached reading is still dated by the record (as before)");
+        OdometerCarry none = at(1000);
+        check(none.shownWallMs(0, reportWall, false) == reportWall, "without a left-out reading nothing changes");
+        // F07: the writes happen before maintenance closes anything, and the service's end writes the record too.
+        String service = read("src/com/jjricks/volt/ScooterService.java");
+        String prepare = between(service, "public void prepareDataMaintenance(", "new Thread(() -> {");
+        int flush = prepare.indexOf("flushMaintenance();"), enter = prepare.indexOf("DataMaintenance.enter();");
+        check(flush >= 0 && enter > flush, "prepareDataMaintenance writes what the connection counted before maintenance starts");
+        String helper = between(service, "private void flushMaintenance() {", "/**");
+        check(helper.contains("maintenance.flush(maintenanceFed);") && helper.contains("odometerRecords.flush(maintenanceFed);"),
+                "both the maintenance distance and the odometer record");
+        String destroy = between(service, "@Override public void onDestroy(){", "super.onDestroy();}");
+        check(destroy.contains("if(!dataMaintenance)flushMaintenance();"), "the service's end writes the odometer record too");
     }
 
     private static int count(String text, String part) { int n = 0; for (int i = text.indexOf(part); i >= 0; i = text.indexOf(part, i + 1)) n++; return n; }

@@ -65,6 +65,26 @@ final class KeptPlace {
     static KeptPlace forPage(KeptPlace kept, String page) { return kept != null && kept.page.equals(page) ? kept : null; }
 
     /**
+     * A screen's place that holds one of its windows open through the rebuild, for the page built again to take over
+     * (Map settings: MoreScreen.MapPlace). The old screen leaves that window open when it hands it over; a place nobody
+     * takes back (the rebuild went to another page, as a notification's tap does) closes it here, so it never stays over
+     * a page the owner didn't open it on (#677 review, F01).
+     */
+    interface Open {
+        /** Closes the window this place held open. */
+        void drop();
+    }
+
+    /** Drops a kept place no page takes back: closes any window it holds open (Open), in a page's parts too (Object[]). */
+    static void drop(KeptPlace kept) { if (kept != null) drop(kept.place); }
+
+    /** The same for a screen's own place: an Open, or a Hub page's parts' places (HubPageScreen.keepPlace's array). */
+    static void drop(Object place) {
+        if (place instanceof Open) ((Open) place).drop();
+        else if (place instanceof Object[]) for (Object part : (Object[]) place) drop(part);
+    }
+
+    /**
      * A ride on All rides or the Ride page (RidesScreen). On one column a ride shows in its details page, a window over
      * the list; on a wide window All rides shows the picked ride in a pane beside the list (RidesScreen.wide), so the same
      * place shows one way or the other after a fold. Its expanded map and expanded readings chart open again over it,

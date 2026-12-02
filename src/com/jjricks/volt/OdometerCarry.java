@@ -164,6 +164,15 @@ final class OdometerCarry {
     /** When the {@link #shownKm} was read: the record's own last reading when it stands in for an older cached one. */
     long shownWallMs(long capturedWallMs, boolean live) { return showsOwnReading(capturedWallMs, live) ? lastWall : capturedWallMs; }
 
+    /**
+     * The same for a cached reading of rawKm: the record's own last reading also when it stands in for the reading it
+     * left out ({@link #leftOut}), so the last-seen text never dates the record's total by a short report it ignored
+     * (#674 review, F06). A live reading keeps its own time.
+     */
+    long shownWallMs(double rawKm, long capturedWallMs, boolean live) {
+        return !live && leftOut(rawKm) ? lastWall : shownWallMs(capturedWallMs, live);
+    }
+
     /** Whether rawKm is the reading the record last left out ({@link #leftOutKm}), within 0.05 km. */
     boolean leftOut(double rawKm) { return hasBaseline() && !Double.isNaN(leftOutKm) && Math.abs(rawKm - leftOutKm) < 0.05; }
 

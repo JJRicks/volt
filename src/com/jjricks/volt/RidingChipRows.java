@@ -220,6 +220,15 @@ final class RidingChipRows {
     }
 
     /**
+     * Whether a chip in its row steps aside (ChipRows): only while the value on show doesn't fit the row either. A chip
+     * wider than its row in every form (keptWidth, its width from the values it kept: a ±1000 ft fix) whose value now
+     * fits (nowWidth, at the same form) shows at the row's width, so it never gets narrower than that while it shows. It
+     * used to stay hidden for the rest of riding mode after one wide fix, however good the fixes after it (#667 review,
+     * F03). Widths in px at the chip's narrowed form ({@link #narrowed}).
+     */
+    static boolean stepsAside(int keptWidth, int nowWidth, int room) { return keptWidth > room && nowWidth > room; }
+
+    /**
      * A chip's form once it draws wider than its row (Focus, a very narrow window, a value kept past its widest: a ±1000 ft
      * fix in a 220 dp split screen): the first of the shared rung and every tighter one, in full and then (for a chip with
      * one) in its compact form, that fits room, with the name step it takes there among the chips shown. Without one that

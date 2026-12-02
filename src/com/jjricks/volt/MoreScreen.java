@@ -130,6 +130,12 @@ public final class MoreScreen implements AppScreen {
     private final List<AlertDialog> dialogs = new ArrayList<>();
     /** Map settings while it shows over this page (mapSettings), or null; never in dialogs, so a rebuild leaves it open. */
     private AlertDialog mapDialog;
+    /**
+     * True once keepPlace handed Map settings to the rebuild (MapPlace): close() then leaves it open for the page built
+     * again, which takes it over, or for KeptPlace.drop to close when the rebuild goes to another page. Any other close
+     * (another page in the wide Home's pane, the activity's end) closes it with the page (#677 review, F01).
+     */
+    private boolean mapHanded;
     private final List<Row> profileEditActions = new ArrayList<>();
     private LinearLayout scooterList;
     private TextView addScooterButton, scooterListNotice;
@@ -315,11 +321,35 @@ public final class MoreScreen implements AppScreen {
         for (SegmentedSelector selector : preferenceSelectors) selector.finishMotion();
         for (AlertDialog dialog : new ArrayList<>(dialogs)) if (dialog.isShowing()) dialog.dismiss();
         dialogs.clear();
+        if (mapDialog != null && !mapHanded && mapDialog.isShowing()) mapDialog.dismiss();
+    }
+
+    /**
+     * Map settings open over the page, handed to the rebuild (keepPlace) with Charge history's place: the page built again
+     * takes it over as it is (a custom map's setup open over it keeps its consent step), and a rebuild onto another page
+     * closes it (KeptPlace.drop), so it never stays over a page a notification opened (#677 review, F01).
+     */
+    static final class MapPlace implements KeptPlace.Open {
+        final AlertDialog dialog;
+        /** Charge history's place beside it, or null. */
+        final KeptPlace.ChargePlace charge;
+        MapPlace(AlertDialog dialog, KeptPlace.ChargePlace charge) { this.dialog = dialog; this.charge = charge; }
+        @Override public void drop() { if (dialog.isShowing()) dialog.dismiss(); }
     }
 
     /** Charge history & recordings open over the page: it opens again where it was after a fold or a rotation (KeptPlace). */
-    @Override public Object keepPlace() { return chargeHistoryDialog == null ? null : chargeHistoryDialog.place(); }
+    @Override public Object keepPlace() {
+        KeptPlace.ChargePlace charge = chargeHistoryDialog == null ? null : chargeHistoryDialog.place();
+        mapHanded = mapDialog != null && mapDialog.isShowing();
+        return mapHanded ? new MapPlace(mapDialog, charge) : charge;
+    }
     @Override public void restorePlace(Object place) {
+        if (place instanceof MapPlace) {
+            MapPlace map = (MapPlace) place;
+            if (closed) { map.drop(); return; }
+            if (map.dialog.isShowing()) heldMap(map.dialog);
+            place = map.charge;
+        }
         if (closed || !(place instanceof KeptPlace.ChargePlace)) return;
         if (chargeHistoryDialog != null) chargeHistoryDialog.close();
         chargeHistoryDialog = new ChargeHistoryDialog(host); chargeHistoryDialog.show((KeptPlace.ChargePlace) place);
@@ -1442,9 +1472,14 @@ public final class MoreScreen implements AppScreen {
         // Kept apart from this page's dialogs, which close() dismisses: Map settings stays open through a rebuild (a
         // rotation, a fold, a service rebind), as it did before #674, so a custom map's setup open over it still ends in
         // its consent step (ProviderControl.enable needs the control attached; #674 review, F04). Search's checks read it here.
-        mapDialog = dialog;
-        dialog.setOnDismissListener(d -> { if (mapDialog == dialog) mapDialog = null; if (!closed) refresh(); });
+        heldMap(dialog);
         return dialog;
+    }
+    /** This page holds Map settings: opened here, or taken over from the page before a rebuild (restorePlace). */
+    private void heldMap(AlertDialog dialog) {
+        mapDialog = dialog;
+        mapHanded = false;
+        dialog.setOnDismissListener(d -> { if (mapDialog == dialog) mapDialog = null; if (!closed) refresh(); });
     }
     /** Android 16's per-app Live Updates setting; Volt's notification settings where that page is missing. */
     private void openLiveUpdateSettings() {
