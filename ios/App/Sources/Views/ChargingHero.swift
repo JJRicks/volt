@@ -13,6 +13,8 @@ struct ChargingHero: View {
     let switchTime: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
+    /// The time tile's long-press note is showing (Android's tooltip on ChargeTimeTile: what TalkBack says for the time).
+    @State private var showingTimeNote = false
 
     var body: some View {
         VStack(spacing: 14) {
@@ -123,11 +125,27 @@ struct ChargingHero: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { if display.two { withAnimation(.easeInOut(duration: 0.2)) { switchTime() } } }
+        // Android's tooltip: a long press shows the time in full words, its state pill and the estimate's status.
+        .onLongPressGesture { showingTimeNote = true }
+        .popover(isPresented: $showingTimeNote, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+            Text(ChargingText.heroTime(reading.labels[0], reading.value, tag: reading.tag, status: reading.status))
+                .font(.subheadline)
+                .foregroundStyle(VoltPalette.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 320, alignment: .leading)
+                .padding(14)
+                .presentationCompactAdaptation(.popover)
+                .accessibilityIdentifier("charging-time-note")
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(ChargingText.heroTime(reading.labels[0], reading.value, tag: reading.tag, status: reading.status))
         .accessibilityHint(display.two ? ChargingText.timeOther(display.readings[1 - min(shown, 1)].labels[0]) : "")
         .accessibilityAddTraits(display.two ? .isButton : [])
-        .accessibilityAction(named: ChargingText.timeSwitch) { if display.two { switchTime() } }
+        // The Switch time action only where there are two readings to switch (Android adds it only when switchable()).
+        .accessibilityActions {
+            if display.two { Button(ChargingText.timeSwitch) { switchTime() } }
+        }
+        .accessibilityIdentifier("charging-time-tile")
     }
 
     private func value(_ text: String, muted: Bool) -> some View {
