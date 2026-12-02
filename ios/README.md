@@ -43,7 +43,7 @@ changes.
 | `Session.swift` | `BleController`'s owner check, read bundle and status poll |
 | `App/ModelNames.swift` | `ModelRegistry.modelName` (with its KNOWN names) and `driveModeLabelProduct` |
 | `App/OwnerKeyText.swift` | `KeyRoute.ofIdentityInput`'s typed-key shape |
-| `App/ChargingRule.swift` | `ScooterPowerState.charging` |
+| `App/ChargingRule.swift` | `ScooterPowerState.charging` (as `ChargingRule`, until the controls port's `ScooterPowerState` lands) |
 
 ### Not ported yet
 

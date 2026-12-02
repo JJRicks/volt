@@ -46,7 +46,7 @@ final class AppParityTests: XCTestCase {
         let cases = json["charging"] as! [[String: Any]]
         XCTAssertEqual(cases.count, 750)
         for item in cases {
-            let result = ScooterPowerState.charging(chargingState: Parity.double(item["state"]),
+            let result = ChargingRule.charging(chargingState: Parity.double(item["state"]),
                                                     stateAgeMs: Int64(item["stateAgeMs"] as! Int),
                                                     currentA: Parity.double(item["current"]),
                                                     currentAgeMs: Int64(item["currentAgeMs"] as! Int))

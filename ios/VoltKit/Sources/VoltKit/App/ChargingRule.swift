@@ -1,7 +1,9 @@
 // Whether the scooter is charging, as Volt's dashboard decides it: ScooterPowerState.charging (Java), with the
 // status window from CapabilityResolver.STATUS_MAX_AGE_MS. Parity: ios/Parity/app-v1.json ("charging").
+// Named ChargingRule, not ScooterPowerState, so it doesn't collide with the controls port's full ScooterPowerState;
+// the app switches to that one once it lands, and this file goes.
 
-public enum ScooterPowerState {
+public enum ChargingRule {
     /// A current at least this large (either sign) counts as charging.
     public static let chargingCurrentA = 0.2
     /// CapabilityResolver.STATUS_MAX_AGE_MS: a reading older than this isn't fresh.

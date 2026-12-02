@@ -26,7 +26,7 @@ public struct DashboardReadings: Equatable, Sendable {
     public var lock: LockReading
     /// Telemetry.drivingModeLabel with the model's names ("SPORT"), or a raw code; nil before any mode arrived.
     public var driveMode: String?
-    /// ScooterPowerState.charging over fresh readings; nil before any charging state or current arrived.
+    /// ChargingRule.charging (Java's ScooterPowerState.charging) over fresh readings; nil before any charging state or current arrived.
     public var charging: Bool?
     /// Telemetry's catalogue, grouped in its own order; readings not supplied yet are left out.
     public var groups: [(name: String, metrics: [Metric])]
@@ -69,7 +69,7 @@ public struct DashboardReadings: Equatable, Sendable {
             charging = nil
         } else {
             func age(_ m: Metric?) -> Int64 { guard let m, m.updatedMs >= 0 else { return -1 }; return nowMs - m.updatedMs }
-            charging = ScooterPowerState.charging(chargingState: state?.numericValue, stateAgeMs: age(state),
+            charging = ChargingRule.charging(chargingState: state?.numericValue, stateAgeMs: age(state),
                                                   currentA: current?.numericValue, currentAgeMs: age(current))
         }
         var grouped: [(name: String, metrics: [Metric])] = []
