@@ -119,6 +119,8 @@ final class RideRecorderParityTests: XCTestCase {
 
     /// Every script through RideLibrary: the same journal bytes, stop outcomes, summaries and list order as Java's.
     func testScriptsWriteJavasBytes() throws {
+        var learnedChecked = 0
+        defer { XCTAssertGreaterThan(learnedChecked, 8) }
         for script in try RecorderParity.json()["scripts"] as! [[String: Any]] {
             let name = script["name"] as! String
             let root = try RecorderParity.temporaryFolder()
@@ -191,6 +193,16 @@ final class RideRecorderParityTests: XCTestCase {
             }
             XCTAssertEqual(try library.list().map { ids.firstIndex(of: $0.id)! }, script["list"] as! [Int], "\(name): list order")
             XCTAssertEqual(library.activeId.flatMap { ids.firstIndex(of: $0) } ?? -1, script["active"] as? Int, "\(name): active")
+            if let learned = script["learned"] as? [String: Any] {
+                let r = try library.learnedRange(profile: learned["profile"] as! String, now: 1_766_000_000_000)
+                let e = learned["expect"] as! [Any]
+                XCTAssertEqual([r.status.rawValue, r.model.rawValue], [e[0] as! String, e[1] as! String], "\(name): learned status")
+                XCTAssertEqual([r.rides, r.rejectedRides, r.unreadableRides, r.energyRides, r.gaugePoints], e[2...6].map { ($0 as! NSNumber).intValue },
+                               "\(name): learned counts")
+                XCTAssertTrue(RecorderParity.same(r.distanceKm, RecorderParity.double(e[7])) && RecorderParity.same(r.fullRangeKm, RecorderParity.double(e[8]))
+                              && RecorderParity.same(r.whPerKm, RecorderParity.double(e[9])), "\(name): learned numbers")
+                learnedChecked += 1
+            }
         }
     }
 

@@ -279,7 +279,29 @@ final class ParityExportRideRecorder {
         out.close(']').key("list").open('[');
         for (RideStore.Summary summary : s.store.list()) out.num(s.ids.indexOf(summary.id));
         out.close(']').key("active").num(s.active());
+        // The learned range from the folder (RideStore.learnedRange) for the first ride's scooter.
+        if (!s.ids.isEmpty()) {
+            String profile = firstScooter(s);
+            if (profile != null) {
+                LearnedRangeEstimate.Result learned = s.store.learnedRange(profile, LEARNED_NOW);
+                out.key("learned").open('{').key("profile").str(profile).key("expect").open('[').str(learned.status.name()).str(learned.model.name())
+                        .num(learned.rides).num(learned.rejectedRides).num(learned.unreadableRides).num(learned.energyRides).num(learned.gaugePoints)
+                        .dbl(learned.distanceKm);
+                if (learned.fullRangeKm == null) out.nul(); else out.dbl(learned.fullRangeKm);
+                if (learned.whPerKm == null) out.nul(); else out.dbl(learned.whPerKm);
+                out.close(']').close('}');
+            }
+        }
         out.close('}');
+    }
+
+    static final long LEARNED_NOW = 1_766_000_000_000L;
+    private static String firstScooter(Script s) throws Exception {
+        for (int i = 0; i < s.ids.size(); i++) {
+            File journal = s.journal(i);
+            if (journal.isFile()) { RideStore.Summary summary = s.store.get(s.ids.get(i)); if (summary != null) return summary.scooterId; }
+        }
+        return null;
     }
 
     private static List<Object[]> readings(Random random, long mono, int step) {

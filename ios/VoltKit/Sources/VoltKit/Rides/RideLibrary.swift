@@ -220,6 +220,24 @@ public final class RideLibrary {
         RideTotals.of(RideTotals.saved(try list()), now: now, zone: zone, firstDayOfWeek: firstDayOfWeek)
     }
 
+    /// The learned range from this folder's finished rides of one scooter in the last 90 days (RideStore.learnedRange):
+    /// each journal replayed once with LearnedRangeEstimate's inspector; the recording is left out, and an unfinished or
+    /// unreadable journal counts as unreadable.
+    public func learnedRange(profile: String, now: Int64) throws -> LearnedRangeEstimate.Result {
+        var evidence: [LearnedRangeEstimate.Evidence] = []
+        var unreadable = 0
+        for (id, url) in try journals() where id != active?.id {
+            let inspector = LearnedRangeEstimate.Inspector()
+            guard stat(url) != nil, let parsed = try? RideStore.replay(RideJournal.rows(text(url)), id: id, inspector: inspector) else {
+                unreadable += 1; continue
+            }
+            if profile != parsed.scooterId || parsed.lastWall < now - Int64(LearnedRangeEstimate.windowDays) * 86_400_000 { continue }
+            if !parsed.stopped { unreadable += 1; continue }
+            evidence.append(inspector.finish(RideStore.Summary(parsed)))
+        }
+        return LearnedRangeEstimate.calculate(profile: profile, evidence: evidence, now: now, unreadable: unreadable)
+    }
+
     /// Deletes a saved ride's journal; false when there was none. The recording can't be deleted.
     @discardableResult public func delete(_ id: String) throws -> Bool {
         if let active, active.id == id { throw RideLibraryError.recording }
