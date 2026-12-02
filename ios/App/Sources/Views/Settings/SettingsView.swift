@@ -37,6 +37,24 @@ struct SettingsView: View {
 
     var body: some View {
         VoltPage(title: L.settings) {
+            appGroup
+            SettingsLabel(text: L.settingsSectionScooters)
+            SettingsGroup {
+                SettingsLinkRow(title: L.scooters, subtitle: scootersSubtitle, route: .scooters)
+            }
+            SettingsLabel(text: L.settingsSectionAbout)
+            aboutGroup
+            footer
+        }
+        .navigationTitle("")
+        #if DEBUG
+        .onAppear { openRenderSheet() }
+        #endif
+        .sheet(item: $sheet) { which in sheetView(which) }
+    }
+
+    /// The card of app-wide choices (MoreScreen.preferences).
+    private var appGroup: some View {
             SettingsGroup {
                 SettingsActionRow(title: L.appearance, value: Appearance.value(theme), identifier: "preference-appearance") { sheet = .appearance }
                 SettingsDivider()
@@ -49,17 +67,19 @@ struct SettingsView: View {
                 SettingsToggleRow(title: L.hapticFeedback, isOn: $haptics)
                     .accessibilityIdentifier("setting-haptics")
             }
-            SettingsLabel(text: L.settingsSectionScooters)
-            SettingsGroup {
-                SettingsLinkRow(title: L.scooters, subtitle: scootersSubtitle, route: .scooters)
-            }
-            SettingsLabel(text: L.settingsSectionAbout)
+    }
+
+    private var developerValue: String? { simulating ? L.simulating : nil }
+
+    private var aboutGroup: some View {
             SettingsGroup {
                 SettingsLinkRow(title: L.aboutSection, route: .about)
                 SettingsDivider()
-                SettingsLinkRow(title: L.developerOptions, value: simulating ? L.simulating : nil, valueColor: VoltPalette.lab,
-                                route: .developer)
+                SettingsLinkRow(title: L.developerOptions, value: developerValue, valueColor: VoltPalette.lab, route: .developer)
             }
+    }
+
+    private var footer: some View {
             Text(L.settingsFooter(AppVersionName.name))
                 .font(VoltType.settingsFooter.font)
                 .foregroundStyle(VoltPalette.muted)
@@ -67,27 +87,27 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
-        }
-        .navigationTitle("")
-        #if DEBUG
-        .onAppear {
-            if RenderSetup.current != nil, let name = UserDefaults.standard.string(forKey: "voltSettingsSheet") {
-                sheet = SettingsSheet(rawValue: name)
-            }
-        }
-        #endif
-        .sheet(item: $sheet) { which in
-            switch which {
-            case .appearance: AppearanceSheet()
-            case .textSize: TextSizeSheet(stored: Float(textScale))
-            case .language: LanguageSheet()
-            }
+    }
+
+    @ViewBuilder
+    private func sheetView(_ which: SettingsSheet) -> some View {
+        switch which {
+        case .appearance: AppearanceSheet()
+        case .textSize: TextSizeSheet(stored: Float(textScale))
+        case .language: LanguageSheet()
         }
     }
 
+    #if DEBUG
+    private func openRenderSheet() {
+        guard RenderSetup.current != nil, let name = UserDefaults.standard.string(forKey: "voltSettingsSheet") else { return }
+        sheet = SettingsSheet(rawValue: name)
+    }
+    #endif
+
     private var unitsValue: String {
-        UnitPreferences.summary(units: units, temperature: temperature,
-                                hours24: DisplayTime.is24Hour(timeFormat, phone24Hour: DisplayTime.phone24Hour()))
+        let hours24: Bool = DisplayTime.is24Hour(timeFormat, phone24Hour: DisplayTime.phone24Hour())
+        return UnitPreferences.summary(units: units, temperature: temperature, hours24: hours24)
     }
 
     private var languageValue: String {
@@ -202,7 +222,10 @@ struct AppearanceSheet: View {
             ChoiceList(options: Array(zip(Appearance.names, Appearance.themes)),
                        // An unknown stored value shows Dark selected (themeIndex) and is not rewritten until a pick.
                        selected: Appearance.themes[Appearance.index(theme)],
-                       identifier: "appearance-option") { theme = $0 }
+                       identifier: "appearance-option") { picked in
+                // A pick writes unless it is already the stored value, so Dark (shown for an unknown value) replaces it.
+                if picked != theme { theme = picked }
+            }
         } actions: {
             ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } }
         }
@@ -221,27 +244,39 @@ struct ChoiceList: View {
         SettingsGroup {
             ForEach(Array(options.enumerated()), id: \.element.1) { index, option in
                 if index > 0 { Rectangle().fill(VoltPalette.raised).frame(height: 1) }
-                Button { if option.1 != selected { pick(option.1) } } label: {
-                    HStack {
-                        Text(option.0)
-                            .font(option.1 == selected ? VoltType.body.weight(.semibold).font : VoltType.body.font)
-                            .foregroundStyle(option.1 == selected ? VoltPalette.accentText : VoltPalette.text)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 8)
-                        if option.1 == selected {
-                            Image(systemName: "checkmark").foregroundStyle(VoltPalette.accentText).accessibilityHidden(true)
-                        }
-                    }
-                    .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
-                    .padding(.vertical, 8)
-                    .frame(minHeight: 52)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(option.1 == selected ? .isSelected : [])
-                .accessibilityIdentifier(identifier + "-" + option.1)
+                // The caller decides what a tap on the shown choice does (Appearance writes it over an unknown value).
+                Button { pick(option.1) } label: { ChoiceLine(title: option.0, chosen: option.1 == selected) }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(option.1 == selected ? .isSelected : [])
+                    .accessibilityIdentifier(identifier + "-" + option.1)
             }
         }
+    }
+}
+
+/// One choice's line: its name, accented and checked when chosen.
+private struct ChoiceLine: View {
+    let title: String
+    let chosen: Bool
+
+    private var font: Font { chosen ? VoltType.body.weight(.semibold).font : VoltType.body.font }
+    private var colour: Color { chosen ? VoltPalette.accentText : VoltPalette.text }
+
+    var body: some View {
+        HStack {
+            Text(title)
+                .font(font)
+                .foregroundStyle(colour)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            if chosen {
+                Image(systemName: "checkmark").foregroundStyle(VoltPalette.accentText).accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+        .padding(.vertical, 8)
+        .frame(minHeight: 52)
+        .contentShape(Rectangle())
     }
 }
 
@@ -257,13 +292,22 @@ struct TextSizeSheet: View {
 
     private var scale: Float { TextSize.scale(progress: Int(progress)) }
 
+    /// The sample at the chosen size, capped exactly as the app will draw it (VoltTextScale.capped), so the preview never
+    /// shows growth Apply can't give.
+    private var sampleFont: Font {
+        let spec = VoltType.textSample
+        let applied = CGFloat(TextSize.applied(scale))
+        let factor: CGFloat = VoltTextScale.capped(applied, for: spec.style)
+        return Saira.font(spec.weight, spec.size * factor, relativeTo: spec.style)
+    }
+
     var body: some View {
         SettingsSheetFrame(title: L.textSize) {
             VoltCard {
                 VStack(alignment: .leading, spacing: 14) {
                     // The sample previews the size on its own: Volt's current size isn't applied on top of it.
                     Text(L.textSizeSample)
-                        .font(Saira.font(.bold, VoltType.textSample.size * CGFloat(scale), relativeTo: VoltType.textSample.style))
+                        .font(sampleFont)
                         .foregroundStyle(VoltPalette.text)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("text-size-sample")
@@ -318,7 +362,8 @@ struct LanguageSheet: View {
         return SettingsSheetFrame(title: L.language) {
             ChoiceList(options: options, selected: current, identifier: "language_option") { tag in
                 dismiss()
-                AppSettingsState.prefs.set(PrefsRegistry.App.appLanguage, tag)
+                // LanguageSheet: the current choice only closes the sheet.
+                if tag != current { AppSettingsState.prefs.set(PrefsRegistry.App.appLanguage, tag) }
             }
             let drafts = AppLanguages.inProgress(statuses)
             if !drafts.isEmpty {

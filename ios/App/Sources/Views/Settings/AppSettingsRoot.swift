@@ -19,16 +19,39 @@ enum VoltTextScale {
     /// The factor for one text style at the iPhone's current text size. Below 100% it always applies; above, it grows
     /// text only up to the iPhone's own largest size for that style, so the two sizes together never draw text past
     /// Dynamic Type's largest (where words would break mid-word): at Accessibility XXXL it adds nothing.
-    static func factor(for style: Font.TextStyle) -> CGFloat {
-        guard factor > 1 else { return factor }
+    static func factor(for style: Font.TextStyle) -> CGFloat { capped(factor, for: style) }
+
+    /// Any scale (the text-size sheet's preview too) capped the same way, at a given iPhone text size.
+    static func capped(_ scale: CGFloat, for style: Font.TextStyle, at category: UIContentSizeCategory? = nil) -> CGFloat {
+        guard scale > 1 else { return scale }
         let metrics = UIFontMetrics(forTextStyle: style.uiStyle)
-        let now = metrics.scaledValue(for: 100, compatibleWith: UITraitCollection(preferredContentSizeCategory: contentSize))
-        let largest = metrics.scaledValue(for: 100, compatibleWith: UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge))
-        return min(factor, max(1, largest / now))
+        let current = UITraitCollection(preferredContentSizeCategory: category ?? contentSize)
+        let largestTraits = UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge)
+        let now: CGFloat = metrics.scaledValue(for: 100, compatibleWith: current)
+        let largest: CGFloat = metrics.scaledValue(for: 100, compatibleWith: largestTraits)
+        let room: CGFloat = max(1, largest / now)
+        return min(scale, room)
+    }
+
+    /// The size in points a Volt text role is drawn at, at an iPhone text size: Android's size, Volt's capped scale,
+    /// then Dynamic Type.
+    static func drawnSize(_ spec: VoltTypeSpec, at size: DynamicTypeSize) -> CGFloat {
+        let category = UIContentSizeCategory(size)
+        let scaled: CGFloat = spec.size * capped(factor, for: spec.style, at: category)
+        let traits = UITraitCollection(preferredContentSizeCategory: category)
+        return UIFontMetrics(forTextStyle: spec.style.uiStyle).scaledValue(for: scaled, compatibleWith: traits)
     }
 
     /// The iPhone's text size, set by AppSettingsRoot from the environment (UIApplication's while it isn't).
     static var contentSize: UIContentSizeCategory = .large
+}
+
+extension VoltPalette {
+    /// The stale colour for the size a text is actually drawn at (Volt's text size included): the 4.5:1 one until it is
+    /// large text (above 18 pt), the fainter 3:1 one from there.
+    static func stale(drawing spec: VoltTypeSpec, at size: DynamicTypeSize) -> Color {
+        VoltTextScale.drawnSize(spec, at: size) >= 18.5 ? stale : staleSmall
+    }
 }
 
 private extension Font.TextStyle {
@@ -92,20 +115,28 @@ struct AppSettingsRoot: ViewModifier {
     func body(content: Content) -> some View {
         let _ = AppSettingsState.applyScaleAndLanguage()
         let _ = VoltTextScale.contentSize = UIContentSizeCategory(typeSize)
+        let key = Self.rebuildKey(scale: textScale, language: TextCatalog.language, timeFormat: timeFormat ?? "", typeSize: typeSize)
         content
             // A new text size, language or time format builds the pages again (Android's rebuild); the path is the
             // Router's, so the same pages come back.
-            .id(RebuildKey(scale: textScale, language: TextCatalog.language, timeFormat: timeFormat ?? "", typeSize: typeSize))
+            .id(key)
             .environment(\.locale, AppSettingsState.displayLocale)
             .onAppear { AppSettingsState.applyAppearance(theme) }
             .onChange(of: theme) { _, new in AppSettingsState.applyAppearance(new) }
     }
 
-    private struct RebuildKey: Hashable {
+    struct RebuildKey: Hashable {
         let scale: Double
         let language: String
         let timeFormat: String
-        let typeSize: DynamicTypeSize
+        /// The iPhone's text size, only while Volt's own size is above 100% (the only time it changes Volt's factor):
+        /// otherwise Dynamic Type applies live and every page keeps what's typed and open.
+        let typeSize: DynamicTypeSize?
+    }
+
+    static func rebuildKey(scale: Double, language: String, timeFormat: String, typeSize: DynamicTypeSize) -> RebuildKey {
+        let applied = TextSize.applied(Float(scale))
+        return RebuildKey(scale: scale, language: language, timeFormat: timeFormat, typeSize: applied > 1 ? typeSize : nil)
     }
 }
 
@@ -185,13 +216,16 @@ final class ConnectionCues: ObservableObject {
 
     private func cancel() { generation += 1 }
 
+    /// One impact: its style, intensity and delay in ms from the cue's start.
+    private typealias Pulse = (UIImpactFeedbackGenerator.FeedbackStyle, CGFloat, Int)
+    private static let connectedPulses: [Pulse] = [(.rigid, 0.25, 0), (.heavy, 0.85, 57)]
+    private static let lostPulses: [Pulse] = [(.light, 0.35, 0), (.light, 0.18, 40), (.light, 0.08, 80)]
+
     private func play(connected: Bool) {
         cancel()
         guard focused, VoltHaptics.enabled else { return }
         played.append(connected ? "connected" : "disconnected")
-        let pulses: [(UIImpactFeedbackGenerator.FeedbackStyle, CGFloat, Int)] = connected
-            ? [(.rigid, 0.25, 0), (.heavy, 0.85, 57)]
-            : [(.light, 0.35, 0), (.light, 0.18, 40), (.light, 0.08, 80)]
+        let pulses: [Pulse] = connected ? Self.connectedPulses : Self.lostPulses
         let token = generation
         for (style, intensity, delay) in pulses {
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self] in

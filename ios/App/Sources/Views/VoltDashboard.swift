@@ -205,7 +205,7 @@ struct VoltDashboard: View {
                     // The range estimate ages by its own rule too: a stale one is fainter and read as last known.
                     Text(line)
                         .font(VoltType.rangeLine.font)
-                        .foregroundStyle(state.r.range.live ? VoltPalette.muted : VoltPalette.stale(for: typeSize))
+                        .foregroundStyle(state.r.range.live ? VoltPalette.muted : VoltPalette.stale(drawing: VoltType.rangeLine, at: typeSize))
                         .accessibilityValue(state.r.range.live ? "" : L.lastKnown)
                 }
                 ChargeBar(fraction: Double(state.r.batteryPercent ?? 0) / 100, charging: state.r.charging == true)
@@ -321,8 +321,9 @@ private struct SecondaryReading: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 3) {
-            Text(value.number).font(Saira.font(.bold, size, relativeTo: .title3)).monospacedDigit()
-            if !value.unit.isEmpty { Text(value.unit).font(Saira.font(.semibold, unitSize, relativeTo: .caption)) }
+            // Through VoltTypeSpec, so Volt's own text size reaches the second line as it does the first.
+            Text(value.number).font(VoltTypeSpec(.bold, size, .title3).font).monospacedDigit()
+            if !value.unit.isEmpty { Text(value.unit).font(VoltTypeSpec(.semibold, unitSize, .caption).font) }
         }
         .lineLimit(1)
         .minimumScaleFactor(0.6)

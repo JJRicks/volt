@@ -19,10 +19,19 @@ struct UnitsSettingsView: View {
             UnitsField(title: L.unitsTemperature, options: UnitPreferences.temperatureOptions,
                        selection: shown($temperature, UnitPreferences.normalizedTemperature))
             // Android's third field (MoreScreen.units): Follow system, 12 hour, 24 hour.
-            UnitsField(title: L.unitsTime, options: Array(zip(TimeFormat.names, TimeFormat.values)).map { (label: $0.0, value: $0.1) },
-                       selection: shown($timeFormat) { TimeFormat.values.contains($0) ? $0 : TimeFormat.fallback })
+            UnitsField(title: L.unitsTime, options: timeOptions, selection: shown($timeFormat, Self.knownTime))
         }
         .navigationTitle("")
+    }
+
+    private var timeOptions: [(label: String, value: String)] {
+        var out: [(label: String, value: String)] = []
+        for (label, value) in zip(TimeFormat.names, TimeFormat.values) { out.append((label: label, value: value)) }
+        return out
+    }
+
+    private static func knownTime(_ stored: String) -> String {
+        TimeFormat.values.contains(stored) ? stored : TimeFormat.fallback
     }
 
     /// A stored value Android doesn't know (none of its options) shows as Android's default, as segmentedField's restyle

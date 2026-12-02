@@ -165,7 +165,8 @@ struct DashboardState {
     var rangeLine: String? { r.rangeLeftText }
     /// Android's connection line when the link isn't live: "Disconnected · last seen 2:49 AM" (or Reconnecting…).
     var statusLine: String {
-        guard !live, let lastSeen else { return status }
+        // A last-seen time out of range (a damaged record) is unknown: the status alone.
+        guard !live, let lastSeen, !DashboardState.lastSeenText(lastSeen).isEmpty else { return status }
         return L.lastSeen(status == L.notConnected ? L.disconnectedWord : status, DashboardState.lastSeenText(lastSeen))
     }
 
@@ -173,8 +174,9 @@ struct DashboardState {
     /// never look like today's; the clock in Settings' time format (Units › Time format).
     static func lastSeenText(_ date: Date, now: Date = Date(), zone: TimeZone = .current,
                              use24Hour: Bool = AppSettingsState.use24Hour, locale: Locale = AppSettingsState.displayLocale) -> String {
-        DisplayTime.recent(wallMs: Int64((date.timeIntervalSince1970 * 1000).rounded()), nowMs: Int64((now.timeIntervalSince1970 * 1000).rounded()),
-                           use24Hour: use24Hour, zone: zone, locale: locale)
+        guard let wall = DisplayTime.wallMs(date) else { return "" }
+        let nowMs: Int64 = DisplayTime.wallMs(now) ?? wall
+        return DisplayTime.recent(wallMs: wall, nowMs: nowMs, use24Hour: use24Hour, zone: zone, locale: locale)
     }
 
     /// When this scooter's current carries no direction (PowerSign), the Current and Power tiles say so.

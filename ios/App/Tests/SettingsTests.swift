@@ -87,6 +87,52 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(VoltTextScale.factor(for: .body), 0.8, accuracy: 1e-6)
     }
 
+    /// A damaged last-known record (a capture time at Int64's end) is no last-seen time, and never traps.
+    func testDamagedLastSeenTimeIsUnknown() {
+        let record = LastKnownReadings(capturedWallMs: Int64.max, entries: [])
+        XCTAssertFalse(DisplayTime.shows(record.capturedWallMs))
+        XCTAssertEqual(DashboardState.lastSeenText(record.capturedDate), "")
+        XCTAssertEqual(DashboardState.lastSeenText(Date(timeIntervalSince1970: .infinity)), "")
+        XCTAssertFalse(DashboardState.lastSeenText(Date()).isEmpty)
+    }
+
+    /// The iPhone's text size rebuilds the pages only while Volt's own size is above 100%; at 100% a half-typed key
+    /// (kept by the Router, not the page) and an open sheet stay.
+    func testTextSizeChangeAt100KeepsTheStack() {
+        let a = AppSettingsRoot.rebuildKey(scale: 1, language: "en", timeFormat: "", typeSize: .large)
+        let b = AppSettingsRoot.rebuildKey(scale: 1, language: "en", timeFormat: "", typeSize: .accessibility5)
+        XCTAssertEqual(a, b)
+        XCTAssertEqual(AppSettingsRoot.rebuildKey(scale: 0.8, language: "en", timeFormat: "", typeSize: .large),
+                       AppSettingsRoot.rebuildKey(scale: 0.8, language: "en", timeFormat: "", typeSize: .xxxLarge))
+        XCTAssertNotEqual(AppSettingsRoot.rebuildKey(scale: 1.4, language: "en", timeFormat: "", typeSize: .large),
+                          AppSettingsRoot.rebuildKey(scale: 1.4, language: "en", timeFormat: "", typeSize: .accessibility5))
+        let router = Router()
+        let id = UUID()
+        router.path = [.add, .addKey(id)]
+        let entry = router.ownerKeyEntry(id)
+        entry.keyText = "8600 12"
+        entry.name = "Commuter"
+        XCTAssertTrue(router.ownerKeyEntry(id) === entry, "a rebuilt page gets the same entry back")
+        XCTAssertEqual(router.ownerKeyEntry(id).keyText, "8600 12")
+        router.path = [.add]
+        XCTAssertFalse(router.ownerKeyEntry(id) === entry, "leaving the page drops its entry")
+    }
+
+    /// The text-size sample is capped as the app is, and the stale colour follows the size actually drawn.
+    func testSampleAndStaleColourFollowTheDrawnSize() {
+        XCTAssertEqual(VoltTextScale.capped(1.4, for: .body, at: .accessibilityExtraExtraExtraLarge), 1, accuracy: 1e-6)
+        XCTAssertEqual(VoltTextScale.capped(1.4, for: .body, at: .large), 1.4, accuracy: 1e-6)
+        let saved = VoltTextScale.factor
+        defer { VoltTextScale.factor = saved }
+        VoltTextScale.factor = 1
+        XCTAssertEqual(VoltPalette.stale(drawing: VoltType.rangeLine, at: .xxLarge), VoltPalette.staleSmall)
+        XCTAssertEqual(VoltPalette.stale(drawing: VoltType.rangeLine, at: .xxxLarge), VoltPalette.stale)
+        VoltTextScale.factor = 0.8 // 15 × 0.8 × 1.3 = 15.6 pt: not large text, so the 4.5:1 colour
+        XCTAssertEqual(VoltPalette.stale(drawing: VoltType.rangeLine, at: .xxxLarge), VoltPalette.staleSmall)
+        VoltTextScale.factor = 1.4
+        XCTAssertEqual(VoltPalette.stale(drawing: VoltType.rangeLine, at: .xLarge), VoltPalette.stale)
+    }
+
     /// Opening Settings, its Units page and the sheets never rewrites a value the app doesn't know.
     func testUnknownValuesAreShownAsAndroidButNeverWrittenBack() {
         let d = UserDefaults.standard

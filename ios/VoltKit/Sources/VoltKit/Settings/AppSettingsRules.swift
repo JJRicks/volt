@@ -87,6 +87,19 @@ public enum TimeFormat {
 
 /// Android's DisplayTime: every clock Volt shows follows the phone unless the rider picks 12 or 24 hours.
 public enum DisplayTime {
+    /// The last wall time the clocks show (the end of year 9999): a damaged or out-of-range time reads as unknown ("").
+    public static let maxWallMs: Int64 = 253_402_300_799_999
+
+    /// Whether a wall time can be shown: after 1970 and no later than maxWallMs.
+    public static func shows(_ wallMs: Int64) -> Bool { wallMs > 0 && wallMs <= maxWallMs }
+
+    /// A Date's wall time, or nil when it is out of range (not a number, or beyond what Int64 milliseconds can hold).
+    public static func wallMs(_ date: Date) -> Int64? {
+        let ms = date.timeIntervalSince1970 * 1000
+        guard ms.isFinite, ms > 0, ms <= Double(maxWallMs) else { return nil }
+        return Int64(ms.rounded())
+    }
+
     /// DisplayTime.is24Hour: "24h", or anything but "12h" when the phone shows 24 hours.
     public static func is24Hour(_ choice: String?, phone24Hour: Bool) -> Bool {
         RideNames.is24Hour(timeFormat: choice ?? TimeFormat.fallback, phone24Hour: phone24Hour)
@@ -101,20 +114,20 @@ public enum DisplayTime {
 
     /// DisplayTime.clock: the locale's "hm" or "Hm" pattern; "" for no time.
     public static func clock(wallMs: Int64, use24Hour: Bool, zone: TimeZone = .current, locale: Locale) -> String {
-        guard wallMs > 0 else { return "" }
+        guard shows(wallMs) else { return "" }
         return RideNames.format(use24Hour ? "Hm" : "hm", date(wallMs), zone, locale, hourCycle: use24Hour ? "h23" : "h12")
     }
 
     /// DisplayTime.dateTime: "Dec 2, 2026 · 3:05 PM".
     public static func dateTime(wallMs: Int64, use24Hour: Bool, zone: TimeZone = .current, locale: Locale) -> String {
-        guard wallMs > 0 else { return "" }
+        guard shows(wallMs) else { return "" }
         return RideNames.format("yMMMd", date(wallMs), zone, locale) + " · "
             + clock(wallMs: wallMs, use24Hour: use24Hour, zone: zone, locale: locale)
     }
 
     /// DisplayTime.recent: today needs only a clock; another day gets a compact English "05 MAR · " first.
     public static func recent(wallMs: Int64, nowMs: Int64, use24Hour: Bool, zone: TimeZone = .current, locale: Locale) -> String {
-        guard wallMs > 0 else { return "" }
+        guard shows(wallMs) else { return "" }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
         let then = date(wallMs), now = date(nowMs)
@@ -146,8 +159,13 @@ public enum DisplayLocale {
         return lang + (region.isEmpty ? "" : "-" + region) + "-u-nu-latn"
     }
 
+    /// The same locale as a Locale, built from its parts (an identifier with "-u-nu-latn" isn't read whole everywhere).
     public static func locale(language: String, current: Locale) -> Locale {
-        Locale(identifier: tag(language: language, current: current))
+        let parts = tag(language: language, current: current).split(separator: "-").map(String.init)
+        var components = Locale.Components(languageCode: Locale.LanguageCode(parts[0]),
+                                           languageRegion: parts.count > 1 && parts[1] != "u" ? Locale.Region(parts[1]) : nil)
+        components.numberingSystem = Locale.NumberingSystem("latn")
+        return Locale(components: components)
     }
 }
 

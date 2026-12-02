@@ -135,11 +135,25 @@ final class SettingsParityTests: XCTestCase {
                                                       ("12h", true, "3:05 PM", "3:05 pm"), ("24h", false, "15:05", "15:05")] {
             let use24 = DisplayTime.is24Hour(choice, phone24Hour: phone24)
             XCTAssertEqual(clean(DisplayTime.clock(wallMs: wall, use24Hour: use24, zone: zone, locale: us)), expectUS, choice)
+            // Linux's Foundation carries older CLDR day periods for English regions outside the US: en_GB and en_AU
+            // print "PM" where Apple's ICU (and Android's) print "pm" from the same "h:mm a" pattern. DisplayTime asks
+            // the platform for the locale's day-period words, as Android asks ICU, so only these region cases are
+            // skipped on Linux; the 24-hour ones match everywhere.
+            #if os(Linux)
+            if !use24 { continue }
+            #endif
             XCTAssertEqual(clean(DisplayTime.clock(wallMs: wall, use24Hour: use24, zone: zone, locale: gb)), expectGB, choice)
         }
         XCTAssertFalse(DisplayTime.phone24Hour(us))
         XCTAssertTrue(DisplayTime.phone24Hour(Locale(identifier: "de_DE")))
         XCTAssertEqual(DisplayTime.clock(wallMs: 0, use24Hour: true, locale: us), "")
+        // A damaged time (beyond year 9999, or Int64's end) reads as unknown, never a trap.
+        XCTAssertEqual(DisplayTime.clock(wallMs: Int64.max, use24Hour: true, locale: us), "")
+        XCTAssertEqual(DisplayTime.recent(wallMs: Int64.max, nowMs: wall, use24Hour: true, locale: us), "")
+        XCTAssertEqual(DisplayTime.dateTime(wallMs: DisplayTime.maxWallMs + 1, use24Hour: true, locale: us), "")
+        XCTAssertNil(DisplayTime.wallMs(Date(timeIntervalSince1970: Double(Int64.max))))
+        XCTAssertNil(DisplayTime.wallMs(Date(timeIntervalSince1970: .infinity)))
+        XCTAssertEqual(DisplayTime.wallMs(Date(timeIntervalSince1970: 1.5)), 1500)
         // DisplayTime.recent: the same day is the clock alone; another day has the English "01 DEC · " first.
         XCTAssertEqual(clean(DisplayTime.recent(wallMs: wall, nowMs: wall + 3_600_000, use24Hour: false, zone: zone, locale: us)), "3:05 PM")
         XCTAssertEqual(DisplayTime.recent(wallMs: wall - 86_400_000, nowMs: wall, use24Hour: true, zone: zone, locale: us), "01 DEC · 15:05")
