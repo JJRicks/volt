@@ -10,7 +10,7 @@ import Foundation
 /// waits while the scooter charges and for 30 s after, so an unplug and replug never starts a ride.
 public final class RideChargeRule {
     public static let settleMs: Int64 = 30_000
-    public static let waitKey = "ride_charge_wait"
+    public static let waitKey = PrefsRegistry.App.rideChargeWait.name
     public static let saveEveryMs: Int64 = 5_000
 
     /// A ride's standing against the charge, kept in its journal by these names.
