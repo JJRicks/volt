@@ -97,6 +97,7 @@ public final class KeepOnChargingTest {
         alertHoldEndsOnFinish();
         recordingCompletesStillCharging();
         tipEndsWithItsCharge();
+        tipCountsOnlyInView();
         linkLostThenUnplugged();
         linkLostRiderChangedInNavee();
         riderChangesInVolt();
@@ -520,6 +521,19 @@ public final class KeepOnChargingTest {
         // A forgotten scooter's wait goes with it.
         rider.policy.forget(A);
         check(!rider.holds() && rider.policy.holdEnd(A) == 0, "Forgotten: no wait");
+    }
+
+    /** The suggestion counts as seen only with part of it inside the visible window, and Home asks it that way. */
+    private static void tipCountsOnlyInView() {
+        check(KeepOnCharging.tipOnScreen(true, true, 40), "Laid out and partly in view: on screen");
+        check(!KeepOnCharging.tipOnScreen(true, false, 0), "Scrolled out of view: not seen");
+        check(!KeepOnCharging.tipOnScreen(true, true, 0), "A zero-height sliver: not seen");
+        check(!KeepOnCharging.tipOnScreen(false, true, 40), "Not shown, or no room in Clean's slot: not seen");
+        String home;
+        try { home = new String(Files.readAllBytes(new File("src/com/jjricks/volt/DashboardScreen.java").toPath()), java.nio.charset.StandardCharsets.UTF_8); }
+        catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+        check(home.contains("KeepOnCharging.tipOnScreen(tipSlot.fits && tipSlot.isShown(), tipSlot.getGlobalVisibleRect(tipVisible), tipVisible.height())) s.keepOnTipOnScreen();"),
+                "Home counts the suggestion through its visible part");
     }
 
     /** The suggestion shown for one charge doesn't outlive it: a later charge goes through suggest() again. */

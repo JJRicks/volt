@@ -2965,6 +2965,8 @@ public final class DashboardScreen implements AppScreen {
         final EstimateTipSlot tipSlot;
         /** Keep the scooter on while charging's line under the readings (KeepOnCharging), gone while it isn't active. */
         final KeepOnLine keepOnLine;
+        /** The part of the suggestion's slot inside the visible window, for its once-ever count (KeepOnCharging.tipOnScreen). */
+        private final Rect tipVisible = new Rect();
         /** The charge's time left as the time tile shows it (to the limit, or to full), minutes; null while unknown. */
         Double minutesLeft;
         final ImageView photo;
@@ -3194,8 +3196,10 @@ public final class DashboardScreen implements AppScreen {
             boolean steady = shown && getVisibility() == View.VISIBLE && isLaidOut() && (clean ? !holdPulse : reveal == null);
             ViewGroup root = !steady ? null : clean ? this : getParent() instanceof ViewGroup ? (ViewGroup) getParent() : null;
             Motion.reveal(root, tipSlot, next != null);
-            // It has shown (once ever) only once it is really on screen: Clean's slot may have no room for it yet.
-            if (s != null && next == ChargeEstimateTip.Tip.KEEP_ON && tipSlot.fits && tipSlot.isShown() && tipSlot.getHeight() > 0) s.keepOnTipOnScreen();
+            // It has shown (once ever) only once it is really on screen: Clean's slot may have no room for it yet, and Home
+            // may be scrolled so that it sits outside the visible part (KeepOnCharging.tipOnScreen).
+            if (s != null && next == ChargeEstimateTip.Tip.KEEP_ON
+                    && KeepOnCharging.tipOnScreen(tipSlot.fits && tipSlot.isShown(), tipSlot.getGlobalVisibleRect(tipVisible), tipVisible.height())) s.keepOnTipOnScreen();
         }
 
         private ChargeBar.Host barHost() {

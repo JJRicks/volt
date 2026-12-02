@@ -268,6 +268,15 @@ final class KeepOnCharging {
         return tipScope != null && !tipScope.isEmpty() && tipScope.equals(scope) && tipConnection == connection && !chargeEnded;
     }
 
+    /**
+     * Whether the suggestion counts as on screen (its once-ever "shown"): laid out, shown and with room (shown), and part
+     * of it inside the visible window (partVisible, View.getGlobalVisibleRect) with a positive visible height. Scrolled
+     * out of view, it hasn't been seen.
+     */
+    static boolean tipOnScreen(boolean shown, boolean partVisible, int visibleHeight) {
+        return shown && partVisible && visibleHeight > 0;
+    }
+
     /** Whether this scooter's charge is over by the end rule ({@link #step}): charging off at the target, or off for {@link #END_MS}. */
     boolean chargeEnded(String profile, long mono) {
         Long since = profile == null ? null : offSince.get(profile);
