@@ -1,0 +1,47 @@
+name: iPhone core (ios/)
+
+# Builds and tests the Swift package in ios/ (VoltKit, VoltBLE, volt-probe) and replays the parity cases. Only when
+# ios/ or what the parity cases come from changes; tests/run.sh (core-tests) checks the Java side of the same cases.
+on:
+  push:
+    branches: [main]
+    paths: &ios-paths
+      - 'ios/**'
+      - 'tests/ParityExport.java'
+      - 'tests/parity-export.sh'
+      - 'src/com/jjricks/volt/Protocol.java'
+      - 'src/com/jjricks/volt/Telemetry.java'
+      - 'src/com/jjricks/volt/AdvertisedIdentity.java'
+      - 'src/com/jjricks/volt/DeviceDescriptor.java'
+      - 'src/com/jjricks/volt/ModelRegistry.java'
+      - 'src/com/jjricks/volt/ReadPolicy.java'
+      - '.github/workflows/ios.yml'
+  pull_request:
+    paths: *ios-paths
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  swift:
+    # GitHub's macOS runner (CoreBluetooth and CommonCrypto need macOS). No secrets, no signing: a package build only.
+    runs-on: macos-15
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: swift --version
+      - name: Build (VoltKit, VoltBLE, volt-probe)
+        run: swift build
+      - name: Test (unit tests and the parity cases in ios/Parity)
+        run: swift test

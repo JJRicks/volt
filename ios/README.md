@@ -1,0 +1,102 @@
+# Volt for iPhone
+
+**Status: phase 0. This is not an app yet.** It's the scooter core in Swift, a Mac tool for hardware checks, and the
+tests that keep the Swift and the Android Java giving the same answers. Nothing here is in any store. The first
+public version waits for feature parity with the Android app.
+
+Works with NAVEE scooters. Volt is an independent community project, not affiliated with, endorsed by or sponsored by
+NAVEE.
+
+## Build and test
+
+You need a Mac with Xcode 16 or later (Swift 5.9 or later). From this folder:
+
+```sh
+swift build      # VoltKit, VoltBLE and volt-probe
+swift test       # unit tests, plus the parity cases in Parity/
+```
+
+CI runs both on a macOS runner (`.github/workflows/ios.yml`) whenever `ios/` or the Java behind the parity cases
+changes.
+
+## What's here
+
+| Folder | What it is |
+| --- | --- |
+| `VoltKit/Sources/VoltKit` | Pure Swift, no Bluetooth. Frames, parsing and the stream decoder; the owner check and its AES; readings; model IDs and layers; the read policy; the session state machine; a simulated scooter. |
+| `VoltKit/Sources/VoltBLE` | The CoreBluetooth transport behind the session (iPhone and Mac). |
+| `Tools/volt-probe` | A read-only Mac command-line session for hardware checks (below). |
+| `Parity` | Golden cases written from Volt's Java, which the Swift tests replay. |
+
+### Ported from Volt's Java
+
+| Swift | Java (src/com/jjricks/volt) |
+| --- | --- |
+| `Frame.swift`: `Wire`, `Frame`, `FrameDecoder` | `Protocol` (frames, parse, Decoder) |
+| `Crypto.swift` | `Protocol.challengeResponse` (AES-128-ECB through CommonCrypto; XOR form) |
+| `Telemetry.swift` | `Telemetry` (the readings; not riding mode's speed follower or the diagnostics tally) |
+| `Models.swift` | `AdvertisedIdentity`, `DeviceDescriptor` (identity fields), `ModelRegistry.resolve` |
+| `ReadPolicy.swift` | `ReadPolicy` |
+| `Session.swift` | `BleController`'s owner check, read bundle and status poll |
+
+### Not ported yet
+
+Everything else: setting writes, lock and unlock (the frame is built for parity, but no session can send it),
+`ScooterCommands`, `CapabilityResolver`, the rest of `ModelRegistry`, the PIN, ride and charge recording, every
+estimate, backups, the text catalog, and every screen.
+
+**Controls are gated per model from the start.** Phase 0 names one control, lock, and only for a standard-transport
+scooter (`ControlGate`). A model Volt hasn't identified gets readings and lock only, never another model's controls.
+When settings are ported they come from `ModelRegistry`'s per-model rules and `FEATURES.txt`'s evidence, with no
+fallback to the UT5 MAX's list.
+
+### Differences from Android
+
+- **No MAC address.** iOS gives each app its own identifier for a scooter. A saved scooter is recognised by that
+  identifier plus its serial after the owner check.
+- **No service UUID in the advertisement.** The scooter doesn't advertise its service, so a background scan can't find
+  it. Reconnect by the saved identifier, or scan in the foreground by name.
+- **The poll follows the scooter's replies** as well as a timer, because iOS suspends timers in the background and wakes
+  the app only when the scooter sends something.
+- **The advertised model ID comes from the manufacturer data**, which iOS hands over already parsed. Android's fallback
+  to raw scan-record bytes has no counterpart.
+
+## Parity kit
+
+`tests/ParityExport.java` runs Volt's Java over the repository's own fixtures and vectors (ProtocolTest's frames,
+TelemetryTest's battery fixture, the test owner identity) and seeded random inputs, and writes what the Java computes
+to `Parity/*.json`. Numbers are stored as the hex of their IEEE 754 bits, so the comparison is exact.
+
+| File | Cases |
+| --- | --- |
+| `frames-v1.json` | Outbound frames (reads, lock, owner check), frames Java refuses, owner-check challenge replies (AES and XOR, all five keys), inbound parsing, the stream decoder chunk by chunk |
+| `readings-v1.json` | The readings catalogue, the readings that change after every reply in 13 scenarios (477 replies, 360 of them seeded random), driving-mode names, number formatting |
+| `models-v1.json` | The advertised model ID, and the model layer for serial and model ID combinations |
+
+`tests/run.sh` checks that the files still match the Java and fails if they don't. After a deliberate change to the
+Java behind them, run `bash tests/parity-export.sh`, port the change to VoltKit, and commit both together.
+
+## volt-probe
+
+A Mac command-line tool that opens a read-only session with a scooter and prints its readings, to prove the port on
+Apple's Bluetooth stack before there is an app.
+
+```sh
+swift build -c release --product volt-probe
+"$(swift build -c release --show-bin-path)/volt-probe" --name "<your scooter's Bluetooth name>" --seconds 60
+```
+
+- **The owner key** is read as one line from standard input, or from a hidden prompt when standard input is a terminal:
+  exactly 12 hex characters, as Volt stores it. It is never an argument, and it is never printed, logged or written to
+  disk.
+- **Read-only by construction.** The session can only build three kinds of frame: the owner check, its challenge reply
+  and read requests. Every write is also checked twice at the radio boundary against an allow-list of exactly those:
+  0x30, 0x31 and the reads 0x70–0x76, 0x79 and 0x7B. No lock or unlock, no setting, speed or riding-mode command, no
+  PIN read, no release.
+- **Only the scooter you name gets the key.** The owner check binds a reset scooter to whatever key it is offered, so
+  the key goes only to the scooter named by `--name` or `--peripheral`, or to the strongest one after you confirm it.
+- `--serial` stops the session unless the scooter's serial matches. `--help` lists every option.
+
+## Credits
+
+No code has been copied into `ios/` from another project.
