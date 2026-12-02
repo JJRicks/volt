@@ -159,6 +159,12 @@ public final class RealDataFixtures {
     static void rides(File dir) throws Exception {
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Cannot make " + dir);
         RideStore store = new RideStore(dir);
+        // A ride a process death interrupted: the next store resumes it with a RECOVER row, then it stops.
+        ride(store, WALL - 3_600_000, 16, 90, false, null);
+        store = new RideStore(dir);
+        store.stop(WALL - 3_600_000 + 120_000, MONO + 120_000, "", false);
+        // A two-hour ride (a journal of several MB) for the Swift side's time and memory.
+        ride(store, WALL - 14_400_000, 20, 7200, true, "");
         ride(store, WALL, 18, 600, false, "");
         ride(store, WALL + 3_600_000, 22, 900, true, RideStore.STOP_AUTO_NO_MOTION);
         ride(store, WALL + 7_200_000, 15, 12, false, "");

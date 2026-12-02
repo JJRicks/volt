@@ -2,13 +2,13 @@
 # The replay kit: does the iPhone read a folder of Android files the way Volt's Java does?
 #
 #   tools/ios/replay-compare.sh charges <folder> <scratch>   charge recordings (charge-recordings/*.csv, .active, gzip)
-#   tools/ios/replay-compare.sh rides   <folder> <scratch>   ride journals (rides/*.csv): Java side only until #702
+#   tools/ios/replay-compare.sh rides   <folder> <scratch>   ride journals (rides/*.csv)
 #
 # Runs tests/RealDataDigest.java and ios volt-digest over every file in <folder>, one file at a time, and compares their
 # JSON lines (<scratch>/java.jsonl, <scratch>/swift.jsonl; the Swift side's per-file time and memory in
 # <scratch>/swift-timing.txt). Prints how many files match, and for each one that differs its name, the first differing
 # field and the two values. It never prints file contents, and the digests hold none (RealDataDigest.java's notes).
-# Exits 0 when every file matches, 1 on any difference, 3 when the Swift side for the kind doesn't exist yet, 2 on misuse.
+# Exits 0 when every file matches, 1 on any difference or any file that raised an exception on either side, 2 on misuse.
 #
 # <scratch> must be outside the repository: nothing from a replayed folder is ever written inside it.
 # VOLT_REPLAY_SKIP_BUILD=1 reuses the last build (tests/run.sh's classes and ios/.build's release volt-digest).
@@ -25,6 +25,15 @@ mkdir -p -- "$scratch"
 scratch="$(cd -- "$scratch" && pwd -P)"
 folder="$(cd -- "$folder" && pwd -P)"
 case "$scratch/" in "$REPO"/*) echo "The scratch folder must be outside the repository ($REPO)." >&2; exit 2 ;; esac
+case "$scratch/" in "$folder"/*) echo "The scratch folder must be outside the replayed folder." >&2; exit 2 ;; esac
+case "$folder/" in "$scratch"/*) echo "The replayed folder must be outside the scratch folder." >&2; exit 2 ;; esac
+# The digests' raw work copies: removed on any exit, Ctrl-C included (the tools' own clean-up doesn't run when killed).
+remove_work() { rm -rf -- "$scratch/java.jsonl.work" "$scratch/swift.jsonl.swift-work"; }
+trap remove_work EXIT
+trap 'remove_work; trap - EXIT; exit 130' INT TERM HUP
+for work in "$scratch/java.jsonl.work" "$scratch/swift.jsonl.swift-work"; do
+    [[ ! -e "$work" ]] || { echo "A work folder is left from an earlier run: $work (remove it first)." >&2; trap - EXIT; exit 2; }
+done
 
 if [[ "${VOLT_REPLAY_COMPARE_ONLY:-}" != 1 ]]; then
 source "$REPO/build.sh"
@@ -44,15 +53,6 @@ set +e
 "$DIGEST" "$kind" "$folder" "$scratch/swift.jsonl" 2>"$scratch/swift-timing.txt"
 swift_status=$?
 set -e
-if [[ $swift_status -eq 3 ]]; then
-    python3 -I - "$scratch/java.jsonl" <<'PY'
-import json, sys
-rows = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8")]
-print(f"{len(rows)} files digested by Java, {sum(r['readable'] for r in rows)} readable. "
-      "The Swift side for ride journals arrives with RideLibrary (#702); nothing compared.")
-PY
-    exit 3
-fi
 [[ $swift_status -eq 0 ]] || { echo "volt-digest failed ($swift_status); see $scratch/swift-timing.txt" >&2; exit 2; }
 cat "$scratch/swift-timing.txt" >&2
 fi
@@ -78,9 +78,14 @@ def shown(value, other):
 
 java, swift = load(sys.argv[1]), load(sys.argv[2])
 names = sorted(set(java) | set(swift))
-same, differ = 0, []
+same, differ, errors = 0, [], []
 for name in names:
     a, b = java.get(name), swift.get(name)
+    # An exception while processing is never a match, even on both sides ("unreadable" is a verdict; this isn't).
+    failed = [side for side, row in (("java", a), ("swift", b)) if row is not None and "error" in row["digest"]]
+    if failed:
+        errors.append((name, " and ".join(failed)))
+        continue
     if a is None or b is None:
         differ.append((name, "(file)", "present" if a else "missing", "present" if b else "missing"))
         continue
@@ -100,8 +105,10 @@ for name in names:
     else:
         differ.append((name,) + found)
 readable = sum(1 for n in names if n in java and java[n]["readable"])
-print(f"{same} of {len(names)} files match ({readable} readable by Java).")
+print(f"{same} of {len(names)} files match ({readable} readable by Java); {len(differ)} differ; {len(errors)} errored.")
 for name, field, x, y in differ:
     print(f"DIFFERS {name}: {field}\n  java:  {shown(x, y)}\n  swift: {shown(y, x)}")
-sys.exit(1 if differ else 0)
+for name, sides in errors:
+    print(f"ERROR {name}: an exception while processing it ({sides})")
+sys.exit(1 if differ or errors else 0)
 PY

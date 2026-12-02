@@ -46,6 +46,12 @@ public final class RealDataDigest {
         if (names == null) { System.err.println("Not a folder: " + folder); System.exit(2); }
         Arrays.sort(names);
         File work = new File(out.getPath() + ".work");
+        // The work folder is removed recursively, so it must be new and apart from the folder being replayed.
+        String w = work.getCanonicalPath() + File.separator, f = folder.getCanonicalPath() + File.separator;
+        if (work.exists() || w.startsWith(f) || f.startsWith(w)) {
+            System.err.println("The work folder exists or overlaps the input folder: " + work);
+            System.exit(2);
+        }
         try (Writer writer = new OutputStreamWriter(new FileOutputStream(out), StandardCharsets.UTF_8)) {
             for (String name : names) {
                 File file = new File(folder, name);
@@ -53,6 +59,7 @@ public final class RealDataDigest {
                 Map<String, String> digest = new LinkedHashMap<String, String>();
                 boolean readable;
                 try { readable = args[0].equals("charges") ? charge(file, work, digest) : ride(file, digest); }
+                // An exception is never a verdict: the compare reports it as an error, never as a match.
                 catch (Throwable t) { readable = false; digest.clear(); digest.put("error", "exception"); }
                 StringBuilder line = new StringBuilder("{");
                 string(line, "name").append(':'); string(line, name).append(',');
@@ -80,6 +87,7 @@ public final class RealDataDigest {
 
     /** ChargeSessionStore's reading of one charge recording, then what a library holding only it shows and learns. */
     static boolean charge(File file, File work, Map<String, String> d) throws Exception {
+        if (!file.canRead()) throw new IOException("Cannot read the file");
         Object session = method(ChargeSessionStore.class, "read", File.class).invoke(null, file);
         if (session != null) {
             String profile = (String) field(session, "profile");
@@ -94,6 +102,16 @@ public final class RealDataDigest {
             d.put("pauses", String.valueOf(((List<?>) field(session, "pauses")).size()));
             d.put("firstReading", points.isEmpty() ? "none" : reading(points.get(0)));
             d.put("lastReading", points.isEmpty() ? "none" : reading(points.get(points.size() - 1)));
+            // Each reading's parsed estimate: how many have one, and a SHA-256 of them all (one line each, "-" for none).
+            java.security.MessageDigest sha = java.security.MessageDigest.getInstance("SHA-256");
+            int estimates = 0;
+            for (Object p : points) {
+                ChargeSessionStore.Estimate e = (ChargeSessionStore.Estimate) field(p, "estimate");
+                if (e != null) estimates++;
+                sha.update((estimate(e) + "\n").getBytes(StandardCharsets.UTF_8));
+            }
+            d.put("estimates", String.valueOf(estimates));
+            d.put("estimatesSha256", hex(sha.digest()));
             String facts = (String) method(FACTS, "line").invoke(method(FACTS, "of", SESSION).invoke(null, session));
             String[] parts = facts.split(",", -1);
             parts[1] = hash(parts[1]);
@@ -131,7 +149,14 @@ public final class RealDataDigest {
     private static String reading(Object p) throws Exception {
         Object t = field(p, "temperature");
         return field(p, "wall") + "|" + field(p, "mono") + "|" + field(p, "soc") + "|" + field(p, "voltage") + "|" + field(p, "current")
-                + "|" + field(p, "signedPower") + "|" + (t == null ? "" : t.toString()) + "|" + ((Boolean) field(p, "gap") ? "1" : "0");
+                + "|" + field(p, "signedPower") + "|" + (t == null ? "" : t.toString()) + "|" + ((Boolean) field(p, "gap") ? "1" : "0")
+                + "|" + estimate((ChargeSessionStore.Estimate) field(p, "estimate"));
+    }
+    /** A reading's parsed estimate: version, the three numbers, the two sources and the learned sessions; "-" for none. */
+    private static String estimate(ChargeSessionStore.Estimate e) {
+        if (e == null) return "-";
+        return e.version + "/" + e.remainingMinutesToFull + "/" + e.remainingMinutesToLimit + "/" + e.targetPercent + "/" + e.fullSource
+                + "/" + e.limitSource + "/" + e.learnedSessions;
     }
 
     private static void library(File source, File work, String profile, Map<String, String> d) throws Exception {
@@ -139,6 +164,8 @@ public final class RealDataDigest {
         if (!work.mkdirs()) throw new IOException("Cannot make the scratch folder");
         File copy = new File(work, source.getName());
         Files.copy(source.toPath(), copy.toPath(), StandardCopyOption.COPY_ATTRIBUTES);
+        // Writable whatever the source's permissions, so a running journal can take its recovery append.
+        if (!copy.setWritable(true, true)) throw new IOException("Cannot make the copy writable");
         if (!copy.setLastModified(source.lastModified())) throw new IOException("Cannot set the copy's time");
         ChargeSessionStore store = new ChargeSessionStore(work, ChargeAutoRecordPolicy.RULES);
         String[] listing = work.list();
@@ -215,6 +242,7 @@ public final class RealDataDigest {
     /** RideStore's replay of one ride journal: the summary, the keep verdict (as stop() judges it, no phone track), totals. */
     static boolean ride(File file, Map<String, String> d) throws Exception {
         if (!file.getName().endsWith(".csv")) { d.put("skipped", "not a ride journal name"); return false; }
+        if (!file.canRead()) throw new IOException("Cannot read the file");
         Object a = method(RideStore.class, "read", File.class).invoke(null, file);
         if (a == null) return false;
         Class<?> acc = rideInner("Accumulator");
@@ -256,6 +284,11 @@ public final class RealDataDigest {
 
     // ---------------------------------------------------------------------------------------------- helpers
 
+    private static String hex(byte[] bytes) {
+        StringBuilder b = new StringBuilder();
+        for (byte x : bytes) b.append(String.format("%02x", x));
+        return b.toString();
+    }
     static String hash(String value) {
         try {
             java.security.MessageDigest sha = java.security.MessageDigest.getInstance("SHA-256");

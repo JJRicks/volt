@@ -118,7 +118,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Replay kit on synthetic files (Java and Swift read every charge file the same way)
+      - name: Replay kit on synthetic files (Java and Swift read every charge and ride file the same way)
         working-directory: .
         run: bash tools/ios/replay-check.sh
 

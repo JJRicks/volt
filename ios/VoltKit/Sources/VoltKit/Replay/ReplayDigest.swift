@@ -12,12 +12,16 @@ import CryptoKit
 public enum ReplayDigest {
     public typealias Fields = [(key: String, value: String)]
 
+    /// A file the process cannot open: an error for the compare to report, never a verdict.
+    public struct Unreadable: Error {}
+
     /// ChargeSessionStore's reading of one charge recording, then what a library holding only it shows and learns. The
     /// library half copies the file into `work` (created, then removed). Returns whether Volt could read the file.
     public static func charge(file: URL, work: URL) throws -> (readable: Bool, fields: Fields) {
         var d: Fields = []
         func put(_ key: String, _ value: String) { d.append((key, value)) }
         let D = ChargeJava.double
+        guard FileManager.default.isReadableFile(atPath: file.path) else { throw Unreadable() }
         guard let session = ChargeLibrary.read(file) else {
             try library(file, work, nil, &d)
             return (false, d)
@@ -31,11 +35,19 @@ public enum ReplayDigest {
         put("readings", String(session.points.count))
         put("pauses", String(session.pauses.count))
         func reading(_ p: ChargeSessionStore.Point) -> String {
-            [String(p.wall), String(p.mono), D(p.soc), D(p.voltage), D(p.current), D(p.signedPower), p.temperature.map(D) ?? "", p.gap ? "1" : "0"]
-                .joined(separator: "|")
+            var parts: [String] = [String(p.wall), String(p.mono), D(p.soc), D(p.voltage), D(p.current), D(p.signedPower)]
+            parts.append(p.temperature.map(D) ?? "")
+            parts.append(p.gap ? "1" : "0")
+            parts.append(estimate(p.estimate))
+            return parts.joined(separator: "|")
         }
         put("firstReading", session.points.first.map(reading) ?? "none")
         put("lastReading", session.points.last.map(reading) ?? "none")
+        // Each reading's parsed estimate: how many have one, and a SHA-256 of them all (one line each, "-" for none).
+        var sha = SHA256()
+        for point in session.points { sha.update(data: Data((estimate(point.estimate) + "\n").utf8)) }
+        put("estimates", String(session.points.filter { $0.estimate != nil }.count))
+        put("estimatesSha256", sha.finalize().map { String(format: "%02x", $0) }.joined())
         var facts = ChargeSessionStore.Facts.of(session).line().components(separatedBy: ",")
         facts[1] = hash(facts[1])
         put("facts", facts.joined(separator: ","))
@@ -56,6 +68,17 @@ public enum ReplayDigest {
         return (true, d)
     }
 
+    /// A reading's parsed estimate (RealDataDigest.estimate): "-" for none.
+    static func estimate(_ e: ChargeSessionStore.Estimate?) -> String {
+        guard let e else { return "-" }
+        func n(_ v: Double?) -> String { v.map(ChargeJava.double) ?? "null" }
+        var parts: [String] = [e.version, n(e.remainingMinutesToFull), n(e.remainingMinutesToLimit), n(e.targetPercent)]
+        parts.append(e.fullSource?.rawValue ?? "null")
+        parts.append(e.limitSource?.rawValue ?? "null")
+        parts.append(String(e.learnedSessions))
+        return parts.joined(separator: "/")
+    }
+
     private static func library(_ source: URL, _ work: URL, _ knownProfile: String?, _ d: inout Fields) throws {
         func put(_ key: String, _ value: String) { d.append((key, value)) }
         let D = ChargeJava.double
@@ -65,6 +88,9 @@ public enum ReplayDigest {
         defer { try? manager.removeItem(at: work) }
         let copy = work.appendingPathComponent(source.lastPathComponent)
         try manager.copyItem(at: source, to: copy)
+        // Writable whatever the source's permissions, so a running journal can take its recovery append.
+        let mode = ((try? manager.attributesOfItem(atPath: copy.path)[.posixPermissions]) as? NSNumber)?.intValue ?? 0o600
+        try manager.setAttributes([.posixPermissions: mode | 0o200], ofItemAtPath: copy.path)
         ChargeLibrary.setModified(copy, ChargeLibrary.modified(source))
         let store = try ChargeLibrary(directory: work, rules: ChargeAutoRecordPolicy.keep)
         let listing = sortedNames(work)
