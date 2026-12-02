@@ -299,6 +299,31 @@ final class RideSummaryStoreTests: XCTestCase {
         let pruned = try RideLibrary(directory: ridesDir, heldDirectory: held, summaryDirectory: index)
         pruned.flushIndex()
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: index.path).sorted(), [kept + ".sum", short + ".sum"].sorted())
+        // Prune deletes only its own regular files (a deliberate difference from Java, which deletes any file there):
+        // a stray file, a non-empty folder, a folder named like an entry and a link to a journal all survive an open.
+        let fm = FileManager.default
+        try Data([3]).write(to: index.appendingPathComponent("notes.txt"))
+        let nested = index.appendingPathComponent("rides"); try fm.createDirectory(at: nested, withIntermediateDirectories: true)
+        try Data([4]).write(to: nested.appendingPathComponent(kept + ".csv"))
+        let lookalike = index.appendingPathComponent(UUID().uuidString.lowercased() + ".sum")
+        try fm.createDirectory(at: lookalike, withIntermediateDirectories: true)
+        try Data([5]).write(to: lookalike.appendingPathComponent("inside.csv"))
+        let tmpFolder = index.appendingPathComponent("x.sum.tmp"); try fm.createDirectory(at: tmpFolder, withIntermediateDirectories: true)
+        try Data([6]).write(to: tmpFolder.appendingPathComponent("inside"))
+        let link = index.appendingPathComponent(UUID().uuidString.lowercased() + ".sum")
+        try fm.createSymbolicLink(at: link, withDestinationURL: ridesDir.appendingPathComponent(kept + ".csv"))
+        let strayed = try RideLibrary(directory: ridesDir, heldDirectory: held, summaryDirectory: index)
+        strayed.flushIndex()
+        XCTAssertTrue(fm.fileExists(atPath: index.appendingPathComponent("notes.txt").path), "a stray file survives")
+        XCTAssertTrue(fm.fileExists(atPath: nested.appendingPathComponent(kept + ".csv").path), "a non-empty folder survives")
+        XCTAssertTrue(fm.fileExists(atPath: lookalike.appendingPathComponent("inside.csv").path), "a folder named *.sum survives")
+        XCTAssertTrue(fm.fileExists(atPath: tmpFolder.appendingPathComponent("inside").path), "a folder named *.sum.tmp survives")
+        XCTAssertNotNil(try? fm.destinationOfSymbolicLink(atPath: link.path), "a link is not followed or removed")
+        XCTAssertTrue(fm.fileExists(atPath: ridesDir.appendingPathComponent(kept + ".csv").path), "the journal is untouched")
+        XCTAssertEqual(try strayed.list().count, 2)
+        for junk in ["notes.txt", "rides", lookalike.lastPathComponent, "x.sum.tmp", link.lastPathComponent] {
+            try fm.removeItem(at: index.appendingPathComponent(junk))
+        }
         // An index path that is a file only costs replays; a missing one is created on the first save.
         let blocked = try folder("blocked").appendingPathComponent("rides-index")
         try Data([0]).write(to: blocked)

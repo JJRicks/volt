@@ -56,6 +56,12 @@ if summaries != nil && kind != "rides" { fail("VOLT_DIGEST_SUMMARIES applies to 
 if let summaries {
     let s = summaries.standardizedFileURL.resolvingSymlinksInPath().path + "/", f = folder.standardizedFileURL.resolvingSymlinksInPath().path + "/"
     if s.hasPrefix(f) || f.hasPrefix(s) { fail("The summaries folder overlaps the input folder: \(summaries.path)", 2) }
+    // Its prune would otherwise see the output and the work folder's copies as strays.
+    let o = output.standardizedFileURL.resolvingSymlinksInPath().path
+    let w = work.standardizedFileURL.resolvingSymlinksInPath().path + "/"
+    if o.hasPrefix(s) || w.hasPrefix(s) || s.hasPrefix(w) {
+        fail("The summaries folder holds the output or the work folder: \(summaries.path)", 2)
+    }
 }
 let saved: ReplayDigest.SavedRides?
 do { saved = try summaries.map { try ReplayDigest.SavedRides(folder: folder, work: work, summaries: $0) } }
