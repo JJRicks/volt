@@ -35,6 +35,8 @@ final class HubSearchTables {
     static final String ROW_CHARGE_DONE_BY = "charge-done-by";
     /** Keep the scooter on while charging (KeepOnCharging): its view tag, MainActivity.KEEP_ON_ROW; found by its name alone. */
     static final String ROW_KEEP_ON = "keep_on_charging_row";
+    /** Keep-on's row has no search words of its own: its name (the catalog's title) is all search matches. */
+    static final String KEEP_ON_WORDS = "";
 
     /** Every hand-built row search lists, in the menu's order. */
     static final String[] ROWS = {
@@ -164,8 +166,7 @@ final class HubSearchTables {
             case ROW_SCOOTER_NAME: return "scooter name rename profile";
             case ROW_MAINTENANCE: return "maintenance reminders service check tyre tire brakes";
             case ROW_TOP_SPEED: return "top speed maximum speed sport mode limit mph km/h";
-            // Its name is its only words (no English of its own beyond the catalog's title).
-            case ROW_KEEP_ON: return "";
+            case ROW_KEEP_ON: return KEEP_ON_WORDS;
             default: return null;
         }
     }
