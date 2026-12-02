@@ -1,6 +1,8 @@
 // Ports of RideChargeRule.java (a ride recording and a charge never overlap) and RideAutoEnds.java (the count of
 // recordings that ended by themselves, kept with a fixed-size Bloom filter of the rides counted).
+#if canImport(CommonCrypto)
 import CommonCrypto
+#endif
 import Foundation
 
 /// A ride ends at once when its scooter reports charging in a reading taken after the ride started, unless the rider
@@ -171,8 +173,12 @@ public final class RideAutoEnds {
     /// The filter positions for an id, from its SHA-256.
     static func probeBits(_ rideId: String) -> [Int] {
         let input = Array(rideId.utf8)
+        #if canImport(CommonCrypto)
         var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
         _ = CC_SHA256(input, CC_LONG(input.count), &digest)
+        #else
+        let digest = LinuxTestSHA256.hash(input)   // Linux CI only (LinuxTestCrypto.swift)
+        #endif
         return (0..<probes).map { i in ((Int(digest[2 * i]) << 8) | Int(digest[2 * i + 1])) & (bits - 1) }
     }
 }
