@@ -62,7 +62,8 @@ NEW IN 2.0.6
   (default importance, no sound, vibration or badge) carries the card, the
   ride's notice and the short-ride Undo notice, falling back to Scooter
   connection & recording when only it is off.
-- Clean Home: the Ride clock while a ride records, after charging (time, this ride's speed,
+- Clean Home: the Ride clock while a ride records, after charging when Show
+  charging automatically is on (time, this ride's speed,
   Trip, Battery, Range (est.), Open riding mode), with Show the ride while
   recording in Home style (on by default, backed up); the Ride row's time
   follows riding mode's REC pill. All new and changed text is translated
