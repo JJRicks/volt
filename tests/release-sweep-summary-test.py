@@ -17,6 +17,8 @@ FAKE = r'''#!/usr/bin/env python3
 import os, sys
 argv = sys.argv[3:]
 line = ' '.join(argv)
+if os.environ.get('FAKE_LOG'):
+    with open(os.environ['FAKE_LOG'], 'a') as log: log.write(line + '\n')
 if argv[:2] == ['shell', 'getprop']: print({'ro.kernel.qemu': '1', 'sys.boot_completed': '1', 'persist.sys.locale': 'en-US', 'ro.build.version.sdk': '36'}.get(argv[2], ''))
 elif argv[:2] == ['shell', 'date']: print('1000000')
 elif argv[:2] == ['shell', 'pidof']: print('123')
@@ -98,6 +100,20 @@ class Summary(unittest.TestCase):
         self.assertEqual(rows[PSEUDO]['status'], 'reported', 'the pseudo step ran')
         for row in rows.values():
             self.assertEqual((row['app_sha256'], row['runner_sha256'], row['pseudo_app_sha256']), (original['app'], original['runner'], original['pseudo']))
+
+    def test_every_step_starts_at_font_scale_1_and_the_found_scale_returns(self):
+        # A runner stopped at its timeout skips its own restore: the next step must not inherit its font scale (#666 F04).
+        log = self.root / 'adb.log'
+        self.sweep(GATING, OTHER_GATING, FAKE_LOG=str(log))
+        commands = log.read_text().splitlines()
+        instruments = [n for n, c in enumerate(commands) if c.startswith('shell am instrument')]
+        self.assertEqual(len(instruments), 2, commands)
+        previous = 0
+        for at in instruments:
+            self.assertTrue('shell settings put system font_scale 1.0' in commands[previous:at], f'no font scale 1 before the step at command {at}')
+            previous = at + 1
+        # The fake answers null to every get: found unset, it is deleted again at the end (not left at 1.0).
+        self.assertEqual([c for c in commands if 'font_scale' in c][-1], 'shell settings delete system font_scale')
 
     def test_gating_failure_fails_the_run_and_is_named(self):
         code, lines, rows = self.sweep(GATING, OTHER_GATING, REPORT, fail=GATING_FAILS)

@@ -45,6 +45,9 @@ for package in ('com.jjricks.volt.tests', PACKAGE):
 run('install', '--no-incremental', str(args.app.resolve()))
 run('install', '--no-incremental', str(args.runner.resolve()))
 run('shell', 'cmd', 'bluetooth_manager', 'disable')
+# The font scale goes back to what this run found (as run-backups.py does), not to a fixed default; read with the
+# other settings, before any of them changes.
+found_font = run('shell', 'settings', 'get', 'system', 'font_scale').strip()
 previous_policy = run('shell', 'settings', 'get', 'global', 'hidden_api_policy').strip()
 previous_demo = run('shell', 'settings', 'get', 'global', 'sysui_demo_allowed').strip()
 run('shell', 'settings', 'put', 'global', 'hidden_api_policy', '1')
@@ -63,8 +66,6 @@ def instrument(mode, theme, text, variant):
     return run('shell', 'am', 'instrument', '-w', '-e', 'theme', theme, '-e', 'text_scale', text,
                '-e', 'variant', variant, '-e', 'mode', mode, RUNNER, timeout=900, check=False)
 
-# The font scale goes back to what this run found (as run-backups.py does), not to a fixed default.
-found_font = run('shell', 'settings', 'get', 'system', 'font_scale').strip()
 results = []
 try:
     # 725x604 at 1x keeps the wide layout (rail, two columns); at 1.4x it is the phone layout (WideLayout: width over text scale).

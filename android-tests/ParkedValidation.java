@@ -39,8 +39,12 @@ public final class ParkedValidation extends ValidationInstrumentation {
         Activity activity=startActivitySync(new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));launchedActivity=activity;
         // Without Nearby devices, Rides, Data and Security show only the permission card (HubPages.WITHOUT_SERVICE): the walk
         // would wait out the Rides timing and then fail on a field that card doesn't have. Asked with Volt's own rule, before the walk.
+        // Below Android 12 that permission is Location. With -e fixture the step has already planted its fixture, which a
+        // rerun refuses, so the advice says to clear Volt's data too.
         if(mode.equals("navigation")&&!Boolean.TRUE.equals(call(activity,"hasBluetoothPermission",new Class<?>[0])))
-            throw new IllegalStateException("Nearby devices isn't allowed for Volt, so its pages show only the permission card. Allow it (Android Settings › Apps › Volt › Permissions › Nearby devices), then run the navigation step again.");
+            throw new IllegalStateException((Build.VERSION.SDK_INT>=31?"Nearby devices isn't allowed for Volt":"Location isn't allowed for Volt (Android 11 and earlier need it to find the scooter)")
+                    +", so its pages show only the permission card. "+(args.containsKey("fixture")?"Clear Volt's data, grant "+(Build.VERSION.SDK_INT>=31?"android.permission.BLUETOOTH_SCAN and BLUETOOTH_CONNECT":"android.permission.ACCESS_FINE_LOCATION")+" (adb shell pm grant com.jjricks.volt …), then run the step again."
+                    :"Allow it (Android Settings › Apps › Volt › Permissions › "+(Build.VERSION.SDK_INT>=31?"Nearby devices":"Location")+"), then run the navigation step again."));
         runMain(()->bound=getTargetContext().bindService(new Intent(getTargetContext(),ScooterService.class),connection,Context.BIND_AUTO_CREATE));
         awaitReadOnly(()->service!=null,8000,"Local service unavailable");
         // Before any mode's own work: a charge recording is never ended by a step (chargeRecordingAtStart).

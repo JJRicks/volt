@@ -951,6 +951,12 @@ def animations_on():
     adb('shell', 'settings', 'put', 'global', 'animator_duration_scale', '1', check=False)
 
 
+def font_default():
+    """Every step starts at font scale 1. Runners put back the scale they found, so a runner stopped at its timeout
+    (its finally never ran) would otherwise hand its last case's scale to every later step."""
+    adb('shell', 'settings', 'put', 'system', 'font_scale', '1.0', check=False)
+
+
 results = []
 try:
     # Android then kills an app that stops responding instead of showing a focus-taking dialog.
@@ -963,7 +969,7 @@ try:
         if args.only and step['name'] not in args.only: continue
         started = time.monotonic()
         mark = adb('shell', "date '+%m-%d %H:%M:%S.000'").strip()
-        try: await_settled(); clear_error_dialogs(); animations_on(); passed, output = run_step(step)
+        try: await_settled(); clear_error_dialogs(); animations_on(); font_default(); passed, output = run_step(step)
         except Exception as error: passed, output = False, f'{type(error).__name__}: {error}'
         if not passed:
             try: output += ''.join(f'\nANR during step: {anr}' for anr in anrs_since(mark))
