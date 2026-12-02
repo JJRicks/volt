@@ -188,29 +188,65 @@ public enum RideJournal {
 
     // ---------------------------------------------------------------- reading records
 
-    /// RideStore.csvRecord over a whole journal: RFC 4180, a carriage return outside quotes ignored, and a final record
-    /// without its line feed dropped. Throws when one record is longer than 65,536 UTF-16 units, as Java does.
+    /// RideStore.csvRecord, one record at a time: RFC 4180, a carriage return outside quotes ignored, and a final record
+    /// without its line feed never emitted. Throws when one record is longer than 65,536 UTF-16 units, as Java does. The
+    /// state carries across fed chunks, so a file is read in pieces.
+    struct RecordReader {
+        private var record: [String] = []
+        private var field: [UInt16] = []
+        private var quoted = false, afterQuote = false
+        private var size = 0
+        mutating func feed<S: Sequence>(_ units: S, _ emit: ([String]) throws -> Void) throws where S.Element == UInt16 {
+            for c in units {
+                size += 1
+                if size > maxRecordUnits { throw Failure.recordTooLarge }
+                if quoted {
+                    if c == 0x22 { quoted = false; afterQuote = true } else { field.append(c) }
+                } else if afterQuote && c == 0x22 { field.append(c); quoted = true; afterQuote = false }
+                else if c == 0x2C { record.append(String(decoding: field, as: UTF16.self)); field.removeAll(keepingCapacity: true); afterQuote = false }
+                else if c == 0x0A {
+                    record.append(String(decoding: field, as: UTF16.self))
+                    let done = record
+                    record = []; field.removeAll(keepingCapacity: true); quoted = false; afterQuote = false; size = 0
+                    try emit(done)
+                } else if c == 0x0D { /* CRLF; a CR inside quotes was kept above. */ }
+                else if c == 0x22 && field.isEmpty && !afterQuote { quoted = true }
+                else { field.append(c); afterQuote = false }
+            }
+        }
+    }
+
+    /// Every record of a text, in order.
+    static func forEachRecord(in text: String, _ body: ([String]) throws -> Void) throws {
+        var reader = RecordReader()
+        try reader.feed(text.utf16, body)
+    }
+
+    /// Every record of a journal file, read in 1 MiB pieces (never the whole file at once). Each piece is decoded up to its
+    /// last line feed, which is never inside a UTF-8 sequence, so the text is what decoding the whole file gives.
+    static func forEachRecord(in file: URL, _ body: ([String]) throws -> Void) throws {
+        let handle: FileHandle
+        do { handle = try FileHandle(forReadingFrom: file) } catch { throw Failure.unreadable(file.lastPathComponent) }
+        defer { try? handle.close() }
+        var reader = RecordReader()
+        var carry = Data()
+        while true {
+            let piece: Data
+            do { piece = try handle.read(upToCount: 1 << 20) ?? Data() } catch { throw Failure.unreadable(file.lastPathComponent) }
+            if piece.isEmpty { break }
+            carry.append(piece)
+            guard let last = carry.lastIndex(of: 0x0A) else { continue }
+            let whole = carry[carry.startIndex...last]
+            try reader.feed(decode(Data(whole)).utf16, body)
+            carry = Data(carry[carry.index(after: last)...])
+        }
+        if !carry.isEmpty { try reader.feed(decode(carry).utf16, body) }
+    }
+
+    /// Every record of a text at once (small texts and tests).
     static func records(_ text: String) throws -> [[String]] {
         var result: [[String]] = []
-        var record: [String] = []
-        var field: [UInt16] = []
-        var quoted = false, afterQuote = false
-        var size = 0
-        for c in text.utf16 {
-            size += 1
-            if size > maxRecordUnits { throw Failure.recordTooLarge }
-            if quoted {
-                if c == 0x22 { quoted = false; afterQuote = true } else { field.append(c) }
-            } else if afterQuote && c == 0x22 { field.append(c); quoted = true; afterQuote = false }
-            else if c == 0x2C { record.append(String(decoding: field, as: UTF16.self)); field.removeAll(keepingCapacity: true); afterQuote = false }
-            else if c == 0x0A {
-                record.append(String(decoding: field, as: UTF16.self))
-                result.append(record)
-                record = []; field.removeAll(keepingCapacity: true); quoted = false; afterQuote = false; size = 0
-            } else if c == 0x0D { /* CRLF; a CR inside quotes was kept above. */ }
-            else if c == 0x22 && field.isEmpty && !afterQuote { quoted = true }
-            else { field.append(c); afterQuote = false }
-        }
+        try forEachRecord(in: text) { result.append($0) }
         return result
     }
 
@@ -222,69 +258,129 @@ public enum RideJournal {
         r.count == 15 && r[0] == "1" && r[1] == "START" && javaParseLong(r[3]) != nil && javaParseLong(r[4]) != nil
     }
 
-    /// The journal's events as RideStore.read takes them: rows before the first START are skipped; a sample counts only
-    /// as a whole BEGIN/SENSOR/COMMIT frame with matching frame number, clocks and counts; a row with an unreadable number
-    /// is skipped and drops the frame being read. GAP rows never carry the switch-off mark (Android's replay doesn't
-    /// read it back either). Throws when a record is too large.
-    public static func rows(_ text: String) throws -> [RideStore.Row] {
-        var rows: [RideStore.Row] = []
-        var started = false
-        var pending: [String: Reading]?
-        var pendingFrame = ""
-        var pendingWall: Int64 = 0, pendingMono: Int64 = 0
-        var expectedSensors = -1
-        for r in try records(text) {
-            if r.count != 15 || r[0] != "1" { pending = nil; continue }
+    /// RideStore.read's state machine, one record at a time: rows before the first START are skipped; a sample counts
+    /// only as a whole BEGIN/SENSOR/COMMIT frame with matching frame number, clocks and counts; a row with an unreadable
+    /// number is skipped and drops the frame being read. GAP rows never carry the switch-off mark (Android's replay
+    /// doesn't read it back either).
+    struct RowReader {
+        private var started = false
+        private var pending: [String: Reading]?
+        private var pendingFrame = ""
+        private var pendingWall: Int64 = 0, pendingMono: Int64 = 0
+        private var expectedSensors = -1
+
+        mutating func take(_ r: [String]) -> RideStore.Row? {
+            if r.count != 15 || r[0] != "1" { pending = nil; return nil }
             let event = r[1]
-            guard let wall = javaParseLong(r[3]), let mono = javaParseLong(r[4]) else { pending = nil; continue }
+            guard let wall = javaParseLong(r[3]), let mono = javaParseLong(r[4]) else { pending = nil; return nil }
             if !started {
-                if acceptedStart(r) {
-                    rows.append(.start(wallMs: wall, monoMs: mono, scooterId: r[6], label: r[8], direction: r[13]))
-                    started = true
-                }
-                continue
+                guard acceptedStart(r) else { return nil }
+                started = true
+                return .start(wallMs: wall, monoMs: mono, scooterId: r[6], label: r[8], direction: r[13])
             }
             switch event {
-            case "RENAME": rows.append(.rename(r[14]))
+            case "RENAME": return .rename(r[14])
             case "BEGIN":
                 if r[7].isEmpty { expectedSensors = -1 } else {
-                    guard let n = javaParseInt(r[7]) else { pending = nil; continue }
+                    guard let n = javaParseInt(r[7]) else { pending = nil; return nil }
                     expectedSensors = n
                 }
                 pending = [:]; pendingFrame = r[5]; pendingWall = wall; pendingMono = mono
+                return nil
             case "SENSOR" where pending != nil && pendingFrame == r[5] && pendingWall == wall && pendingMono == mono
                 && pending!.count < maxMetrics:
                 var value: Double?
                 if !r[7].isEmpty {
-                    guard let parsed = javaParseDouble(r[7]) else { pending = nil; continue }
+                    guard let parsed = javaParseDouble(r[7]) else { pending = nil; return nil }
                     value = parsed
                 }
-                guard let cmd = javaParseInt(r[10]), let updated = javaParseLong(r[11]) else { pending = nil; continue }
+                guard let cmd = javaParseInt(r[10]), let updated = javaParseLong(r[11]) else { pending = nil; return nil }
                 pending![r[6]] = Reading(number: value, text: r[8], unit: r[9], sourceCmd: cmd, updatedMonoMs: updated)
+                return nil
             case "COMMIT" where pending != nil && pendingFrame == r[5] && pendingWall == wall && pendingMono == mono
                 && (expectedSensors < 0 || expectedSensors == pending!.count):
                 if !r[7].isEmpty {
-                    guard let n = javaParseInt(r[7]) else { pending = nil; continue }
-                    if n != pending!.count { continue }
+                    guard let n = javaParseInt(r[7]) else { pending = nil; return nil }
+                    if n != pending!.count { return nil }
                 }
-                rows.append(.sample(wallMs: wall, monoMs: mono, values: pending!.mapValues { $0.sample }))
+                let values = pending!.mapValues { $0.sample }
                 pending = nil
-            case "GAP": rows.append(.gap(wallMs: wall, monoMs: mono)); pending = nil
-            case "HEARTBEAT": rows.append(.heartbeat(wallMs: wall, monoMs: mono)); pending = nil
-            case "RECOVER": rows.append(.recover); pending = nil
-            case "STOP": rows.append(.stop(wallMs: wall, monoMs: mono, details: r[14])); pending = nil
-            case "NOTE": rows.append(.note(r[14]))
-            case "CHARGE": rows.append(.charge(r[14]))
-            case "DIRECTION": rows.append(.direction(r[13]))
-            default: break
+                return .sample(wallMs: wall, monoMs: mono, values: values)
+            case "GAP": pending = nil; return .gap(wallMs: wall, monoMs: mono)
+            case "HEARTBEAT": pending = nil; return .heartbeat(wallMs: wall, monoMs: mono)
+            case "RECOVER": pending = nil; return .recover
+            case "STOP": pending = nil; return .stop(wallMs: wall, monoMs: mono, details: r[14])
+            case "NOTE": return .note(r[14])
+            case "CHARGE": return .charge(r[14])
+            case "DIRECTION": return .direction(r[13])
+            default: return nil
             }
         }
+    }
+
+    /// The journal's events as RideStore.read takes them (RowReader over every record). Throws when a record is too large.
+    public static func rows(_ text: String) throws -> [RideStore.Row] {
+        var rows: [RideStore.Row] = []
+        var reader = RowReader()
+        try forEachRecord(in: text) { if let row = reader.take($0) { rows.append(row) } }
         return rows
+    }
+
+    /// Feeds rows to a replay as RideStore.replay does: nothing before START, then every row to the accumulator.
+    private struct Replayer {
+        let id: String, keepAllPoints: Bool, inspector: LearnedRangeEstimate.Inspector?
+        var reader = RowReader()
+        var accumulator: RideStore.Accumulator?
+        mutating func take(_ record: [String]) {
+            guard let row = reader.take(record) else { return }
+            if let accumulator { accumulator.apply(row); return }
+            accumulator = RideStore.replay([row], id: id, keepAllPoints: keepAllPoints, inspector: inspector)
+        }
+    }
+
+    /// RideStore.finishedStop: the STOP row's columns when the journal ends with a STOP followed only by whole RENAME rows
+    /// (the only rows Volt appends after STOP), read from its last 16 KB; nil otherwise (quotes, carriage returns, a
+    /// partial last row or any other event), and then the caller replays.
+    static func finishedStop(_ file: URL) -> [String]? {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        guard let length = try? handle.seekToEnd(), length > 0 else { return nil }
+        let window = Swift.min(length, 16384)
+        guard (try? handle.seek(toOffset: length - window)) != nil, let tail = try? handle.read(upToCount: Int(window)),
+              tail.count == Int(window) else { return nil }
+        let text = decode(tail)
+        guard text.hasSuffix("\n") else { return nil }
+        let lines = text.dropLast().split(separator: "\n", omittingEmptySubsequences: false)
+        // The window's first line may start mid-row; it is never trusted.
+        let first = window < length ? 1 : 0
+        var i = lines.count - 1
+        while i >= first {
+            let line = lines[i]
+            if line.contains("\"") || line.contains("\r") { return nil }
+            let f = line.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+            if f.count != 15 || f[0] != "1" { return nil }
+            if f[1] == "RENAME" { i -= 1; continue }
+            if f[1] != "STOP" { return nil }
+            guard javaParseLong(f[3]) != nil, javaParseLong(f[4]) != nil else { return nil }
+            return f
+        }
+        return nil
     }
 
     /// A journal read and replayed (RideStore.read): nil without a START row.
     static func replay(_ text: String, id: String, keepAllPoints: Bool = false) throws -> RideStore.Accumulator? {
-        RideStore.replay(try rows(text), id: id, keepAllPoints: keepAllPoints)
+        var replayer = Replayer(id: id, keepAllPoints: keepAllPoints, inspector: nil)
+        try forEachRecord(in: text) { replayer.take($0) }
+        return replayer.accumulator
+    }
+
+    /// A journal file read and replayed one record at a time, as RideStore.read streams it: memory stays at one record
+    /// plus the replay's sums and (bounded, unless keepAllPoints) points, whatever the file's size.
+    static func replay(file: URL, id: String, keepAllPoints: Bool = false, inspector: LearnedRangeEstimate.Inspector? = nil) throws
+        -> RideStore.Accumulator? {
+        var replayer = Replayer(id: id, keepAllPoints: keepAllPoints, inspector: inspector)
+        try forEachRecord(in: file) { replayer.take($0) }
+        return replayer.accumulator
     }
 
     /// A journal's scooter and START clocks from its first four records, or nil (RideStore.start): with the scooter, the

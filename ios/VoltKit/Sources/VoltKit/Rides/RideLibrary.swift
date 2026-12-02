@@ -36,6 +36,10 @@ public final class RideLibrary {
         self.makeId = makeId
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
         for (id, url) in try journals() {
+            // A journal whose tail is STOP and then only whole RENAME rows is finished: its last 16 KB say so and how it
+            // ended, and it isn't replayed now (RideStore's deferFinished, as Android's service opens it). get/list
+            // replay it when asked.
+            if let stop = RideJournal.finishedStop(url) { noteStop(id, stop[14]); continue }
             guard let candidate = try? read(url, id: id) else { continue }
             if candidate.stopped {
                 noteStop(id, candidate.stopReason)
@@ -242,7 +246,7 @@ public final class RideLibrary {
         var unreadable = 0
         for (id, url) in try journals() where id != active?.id {
             let inspector = LearnedRangeEstimate.Inspector()
-            guard stat(url) != nil, let parsed = try? RideStore.replay(RideJournal.rows(text(url)), id: id, inspector: inspector) else {
+            guard stat(url) != nil, let parsed = try? RideJournal.replay(file: url, id: id, inspector: inspector) else {
                 unreadable += 1; continue
             }
             if profile != parsed.scooterId || parsed.lastWall < now - Int64(LearnedRangeEstimate.windowDays) * 86_400_000 { continue }
@@ -321,7 +325,7 @@ public final class RideLibrary {
     }
     private func read(_ url: URL, id: String, keepAllPoints: Bool = false) throws -> RideStore.Accumulator? {
         guard stat(url) != nil else { return nil }
-        return try RideJournal.replay(text(url), id: id, keepAllPoints: keepAllPoints)
+        return try RideJournal.replay(file: url, id: id, keepAllPoints: keepAllPoints)
     }
     private func stat(_ url: URL) -> (Int64, Date)? {
         guard let attributes = try? files.attributesOfItem(atPath: url.path), attributes[.type] as? FileAttributeType == .typeRegular,

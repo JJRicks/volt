@@ -294,6 +294,44 @@ final class RideRecorderParityTests: XCTestCase {
         }
     }
 
+    /// Reading a file one record at a time (1 MiB pieces) gives what reading its whole text gives, across piece edges with
+    /// multi-byte characters and quoted line feeds; and the open-time tail check finds each finished Java journal's STOP.
+    func testStreamingReadMatchesWholeTextRead() throws {
+        let folder = try RecorderParity.temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var big = ""
+        var found = 0
+        defer { XCTAssertGreaterThan(found, 20) }
+        for script in try RecorderParity.json()["scripts"] as! [[String: Any]] {
+            for ride in script["rides"] as! [[String: Any]] {
+                guard let text = ride["journal"] as? String else { continue }
+                let url = folder.appendingPathComponent("j.csv")
+                try Data(text.utf8).write(to: url)
+                let whole = try XCTUnwrap(RideJournal.replay(text, id: "x")), streamed = try XCTUnwrap(RideJournal.replay(file: url, id: "x"))
+                XCTAssertEqual(RecorderParity.mismatches(RideStore.Summary(streamed), ride["expect"] as! [String: Any]), [])
+                XCTAssertEqual(whole.points, streamed.points)
+                // The tail check never calls an unfinished journal finished, and finds the plain finished ones.
+                if let stop = RideJournal.finishedStop(url) { XCTAssertTrue(whole.stopped); XCTAssertEqual(stop[14], whole.stopReason); found += 1 }
+                else { XCTAssertTrue(!whole.stopped || String(text.suffix(16384)).contains("\"") || text.contains("\r"), script["name"] as! String) }
+                if big.isEmpty { big = text }
+            }
+        }
+        // Over 3 MiB with a note (quoted line feed, emoji) placed across the piece edges.
+        var text = big
+        let note = RideJournal.row("NOTE", 1, 1, details: "edge \u{1F6F4}\nline, \"two\" é")
+        while text.utf8.count < 3 * (1 << 20) { text += note + RideJournal.row("HEARTBEAT", 1, 1) }
+        let url = folder.appendingPathComponent("big.csv")
+        try Data(text.utf8).write(to: url)
+        var streamed: [[String]] = []
+        try RideJournal.forEachRecord(in: url) { streamed.append($0) }
+        XCTAssertEqual(streamed, try RideJournal.records(text))
+        // A torn tail without its line feed is dropped either way.
+        try Data((text + "1,NOTE,torn").utf8).write(to: url)
+        var count = 0
+        try RideJournal.forEachRecord(in: url) { _ in count += 1 }
+        XCTAssertEqual(count, streamed.count)
+    }
+
     private func firstDifference(_ mine: String, _ java: String, _ name: String) {
         let a = mine.components(separatedBy: "\n"), b = java.components(separatedBy: "\n")
         for i in 0..<max(a.count, b.count) where (i < a.count ? a[i] : "") != (i < b.count ? b[i] : "") {
