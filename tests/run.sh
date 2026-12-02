@@ -27,8 +27,10 @@ java() { command java -Djava.io.tmpdir="$TEST_TMP" "$@"; }
 # its own temporary folders, so it runs beside the Java suites. Its output is printed, and its result checked, where
 # it used to run, near the end; a failure still fails this script.
 SITE_TEST_LOG="$TEST_TMP/site-homepage-test.log"
-python3 -I "$TEST_DIR/site-homepage-test.py" >"$SITE_TEST_LOG" 2>&1 &
-SITE_TEST_PID=$!
+if [[ "${VOLT_COMPILE_ONLY:-}" != 1 ]]; then
+    python3 -I "$TEST_DIR/site-homepage-test.py" >"$SITE_TEST_LOG" 2>&1 &
+    SITE_TEST_PID=$!
+fi
 rm -rf -- "$TEST_BUILD_DIR/classes"
 mkdir -p "$TEST_BUILD_DIR/classes"
 sources=()
@@ -166,6 +168,8 @@ done < <(grep -v '^#' "$TEST_DIR/parity-exports.tsv")
 sources+=("$APP_DIR/src/com/jjricks/volt/WorkReasons.java")
 # Its range and rides cases (tests/ParityExportRides.java; LiveRangeScenarios, RideText and RangeFigure come from the lists above and below).
 sources+=("$TEST_DIR/ParityExportRides.java" "$APP_DIR/src/com/jjricks/volt/RangeSource.java" "$APP_DIR/src/com/jjricks/volt/RideChargeRule.java")
+# The replay kit's Java side and its synthetic folders (tools/ios/replay-compare.sh).
+sources+=("$TEST_DIR/RealDataDigest.java" "$TEST_DIR/RealDataFixtures.java")
 # Model compatibility suites (separate block to limit merge conflicts with sibling branches).
 COMPAT_TESTS=(DeviceDescriptor AdvertisedIdentity StatusFields WireCommands ModelRegistry ScooterPowerState CapabilityResolver MutationGate ReadPolicy DiscoveryCoordinator CompatibilityReport TestJournal GuidedTest ReportInvite ConnectionReport UpdateCheck VersionName DriveModeSurvey NaveeModels IssueReport ModelTiles CommandLog DiagnosticsBundle CrashRecord ProximityFollowUp)
 for name in "${COMPAT_TESTS[@]}"; do sources+=("$APP_DIR/src/com/jjricks/volt/$name.java" "$TEST_DIR/${name}Test.java"); done
@@ -226,6 +230,8 @@ done
 javac --release 8 -encoding UTF-8 -d "$TEST_BUILD_DIR/classes" "${unique_sources[@]}"
 # The iPhone parity kit (ios/README.md): Volt's Java output for the frame, reading and model cases that ios/VoltKit
 # replays. tests/parity-export.sh rewrites them after a deliberate change (VOLT_PARITY_WRITE=1 stops here).
+# VOLT_COMPILE_ONLY=1 stops here: tools/ios/replay-compare.sh needs only the classes.
+if [[ "${VOLT_COMPILE_ONLY:-}" == 1 ]]; then exit 0; fi
 # The iPhone's text catalog (ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings.json) is generated from res/values*/strings*.xml and
 # ios/Text/strings_ios.xml by tools/l10n/gen_ios_catalog.py; it must match them, as the parity cases must match the Java.
 if [[ "${VOLT_PARITY_WRITE:-}" == 1 ]]; then

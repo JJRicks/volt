@@ -78,6 +78,11 @@ on:
       - 'src/com/jjricks/volt/LearnedChargerMatch.java'
       - 'src/com/jjricks/volt/ChargeTaperMatcher.java'
       - '.github/workflows/ios.yml'
+      # The replay kit (tools/ios/replay-compare.sh) and its synthetic check.
+      - 'tools/ios/**'
+      - 'tests/RealDataDigest.java'
+      - 'tests/RealDataFixtures.java'
+      - 'src/com/jjricks/volt/ChargeAutoRecordPolicy.java'
       # The text catalog (ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings.json) and its cases come from Android's strings.
       - 'res/values*/strings*.xml'
       - 'l10n/lang/**'
@@ -121,6 +126,13 @@ jobs:
         run: swift build
       - name: Test (unit tests and the parity cases in ios/Parity)
         run: swift test
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Replay kit on synthetic files (Java and Swift read every charge and ride file the same way)
+        working-directory: .
+        run: bash tools/ios/replay-check.sh
 
   app:
     # The iPhone app shell: generate the Xcode project (XcodeGen), build it for the iOS Simulator with signing off,
