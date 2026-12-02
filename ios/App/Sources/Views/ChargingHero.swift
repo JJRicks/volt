@@ -17,7 +17,7 @@ struct ChargingHero: View {
     @State private var showingTimeNote = false
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: VoltMetrics.cardGap) {
             pill
             percent
             ChargeTrack(level: display.level, limit: display.limit)
@@ -48,9 +48,10 @@ struct ChargingHero: View {
         } icon: {
             Image(systemName: PillStyle.symbol(display.pill))
         }
-        .font(Saira.font(.semibold, 17, relativeTo: .subheadline))
+        .font(VoltType.chargePill.font)
         .foregroundStyle(PillStyle.ink(display.pill, dark: scheme == .dark))
-        .padding(.horizontal, 14).padding(.vertical, 6)
+        .padding(.leading, VoltMetrics.chargePillPaddingStart).padding(.trailing, VoltMetrics.chargePillPaddingEnd)
+        .padding(.vertical, VoltMetrics.chargePillPaddingVertical)
         .background(Capsule().fill(PillStyle.tint(display.pill, dark: scheme == .dark)))
     }
 
@@ -59,10 +60,10 @@ struct ChargingHero: View {
     private var percent: some View {
         HStack(alignment: .firstTextBaseline, spacing: 2) {
             Text(display.level.map { String(Int64(($0 + 0.5).rounded(.down))) } ?? L.noReading)
-                .font(Saira.font(.bold, 84, relativeTo: .largeTitle))
+                .font(VoltType.chargePercent.font)
                 .monospacedDigit()
-                .padding(.vertical, -8)
-            if display.level != nil { Text("%").font(Saira.font(.semibold, 34, relativeTo: .title)) }
+                .padding(.vertical, -6)
+            if display.level != nil { Text("%").font(VoltType.chargePercentSign.font) }
         }
         .foregroundStyle(VoltPalette.text)
         .lineLimit(1)
@@ -76,9 +77,9 @@ struct ChargingHero: View {
 
     @ViewBuilder private var tiles: some View {
         if typeSize.isAccessibilitySize {
-            VStack(spacing: 12) { powerTile; timeTile }
+            VStack(spacing: VoltMetrics.cardGap) { powerTile; timeTile }
         } else {
-            HStack(alignment: .top, spacing: 12) { powerTile; timeTile }
+            HStack(alignment: .top, spacing: VoltMetrics.cardGap) { powerTile; timeTile }
         }
     }
 
@@ -86,7 +87,7 @@ struct ChargingHero: View {
         HeroTile {
             Caption(full: ChargingText.chargingPower, compact: ChargingText.chargingPowerCompact)
             Text(display.watts ?? L.noReading)
-                .font(Saira.font(.bold, 30, relativeTo: .title))
+                .font(VoltType.chargeTileValue.font)
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
@@ -116,8 +117,8 @@ struct ChargingHero: View {
                 }
                 if let tag = reading.tag {
                     Text(tag)
-                        .font(Saira.font(.semibold, 14, relativeTo: .footnote))
-                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .font(VoltType.tag.font)
+                        .padding(.horizontal, VoltMetrics.tagPaddingHorizontal).padding(.vertical, VoltMetrics.tagPaddingVertical)
                         .background(Capsule().fill(PillStyle.tint(.slowed, dark: scheme == .dark)))
                         .foregroundStyle(PillStyle.ink(.slowed, dark: scheme == .dark))
                 }
@@ -172,7 +173,7 @@ struct ChargingHero: View {
 
     private func value(_ text: String, muted: Bool) -> some View {
         Text(text)
-            .font(Saira.font(.bold, muted ? 22 : 30, relativeTo: .title))
+            .font((muted ? VoltType.chargeTileValueMuted : VoltType.chargeTileValue).font)
             .monospacedDigit()
             .foregroundStyle(muted ? VoltPalette.muted : VoltPalette.text)
     }
@@ -183,9 +184,9 @@ private struct HeroTile<Content: View>: View {
     @ViewBuilder let content: Content
     var body: some View {
         VStack(alignment: .leading, spacing: 4) { content }
-            .padding(.horizontal, 16).padding(.vertical, 14)
+            .padding(.horizontal, VoltMetrics.chargeTilePaddingHorizontal).padding(.vertical, VoltMetrics.chargeTilePaddingVertical)
             .frame(maxWidth: .infinity, minHeight: 0, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(VoltPalette.surface))
+            .background(RoundedRectangle(cornerRadius: VoltMetrics.chargeTileRadius, style: .continuous).fill(VoltPalette.surface))
     }
 }
 
@@ -201,7 +202,7 @@ private struct Caption: View {
             line(compact)
             Text(compact).fixedSize(horizontal: false, vertical: true)
         }
-        .font(Saira.font(.regular, 16, relativeTo: .subheadline))
+        .font(VoltType.chargeTileLabel.font)
         .foregroundStyle(VoltPalette.muted)
     }
     private func line(_ s: String) -> some View { Text(s).lineLimit(1).fixedSize() }
@@ -229,18 +230,18 @@ struct ChargeTrack: View {
         GeometryReader { g in
             let w = g.size.width
             ZStack(alignment: .leading) {
-                Capsule().fill(VoltPalette.track).frame(height: 5)
-                Capsule().fill(VoltPalette.accent).frame(width: max(0, min(1, (level ?? 0) / 100)) * w, height: 5)
+                Capsule().fill(VoltPalette.track).frame(height: VoltMetrics.chargeTrack)
+                Capsule().fill(VoltPalette.accent).frame(width: max(0, min(1, (level ?? 0) / 100)) * w, height: VoltMetrics.chargeTrack)
                 if let limit {
                     RoundedRectangle(cornerRadius: 2)
                         .fill(VoltPalette.text)
-                        .frame(width: 4, height: 18)
-                        .offset(x: max(0, min(1, limit / 100)) * w - 2)
+                        .frame(width: VoltMetrics.chargeMarkWidth, height: VoltMetrics.chargeMarkHeight)
+                        .offset(x: max(0, min(1, limit / 100)) * w - VoltMetrics.chargeMarkWidth / 2)
                 }
             }
-            .frame(height: 18)
+            .frame(height: VoltMetrics.chargeMarkHeight)
         }
-        .frame(height: 18)
+        .frame(height: VoltMetrics.chargeMarkHeight)
         .accessibilityHidden(true)
     }
 }

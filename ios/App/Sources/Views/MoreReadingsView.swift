@@ -16,7 +16,7 @@ struct MoreReadingsView: View {
                 ReadingsList(connection: c, exitSimulation: { model.exitSimulation(); router.path = [] })
             } else {
                 Text(L.noReadingsYet)
-                    .font(Saira.font(.regular, 17, relativeTo: .body))
+                    .font(VoltType.body.font)
                     .foregroundStyle(VoltPalette.muted)
             }
         }
@@ -29,11 +29,13 @@ struct VoltSectionLabel: View {
     let text: String
     var body: some View {
         Text(text.uppercased())
-            .font(Saira.font(.semibold, 15, relativeTo: .footnote))
-            .tracking(1.6)
+            // Ui.sectionLabel (Ui.java:289-292): 11 sp semibold capitals, 0.08 em apart, 4 dp in, 14 dp above, 6 below.
+            .font(VoltType.sectionLabel.font)
+            .tracking(VoltType.sectionTracking)
             .foregroundStyle(VoltPalette.muted)
-            .padding(.horizontal, 8)
-            .padding(.top, 12)
+            .padding(.horizontal, 4)
+            .padding(.top, 14 - VoltMetrics.cardGap)
+            .padding(.bottom, 6 - VoltMetrics.cardGap)
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -51,13 +53,12 @@ private struct ReadingsList: View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Circle().fill(state.live ? VoltPalette.ok : VoltPalette.muted).frame(width: 8, height: 8).accessibilityHidden(true)
             Text(state.live ? state.status : state.statusLine)
-                .font(Saira.font(.regular, 15, relativeTo: .subheadline))
+                .font(VoltType.homeStatus.font)
                 .foregroundStyle(VoltPalette.muted)
         }
-        .padding(.horizontal, 4)
         if groups.isEmpty {
             Text(L.noReadingsYet)
-                .font(Saira.font(.regular, 17, relativeTo: .body))
+                .font(VoltType.body.font)
                 .foregroundStyle(VoltPalette.muted)
         }
         ForEach(groups, id: \.name) { group in
@@ -65,7 +66,7 @@ private struct ReadingsList: View {
             VoltCard(padding: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(group.metrics.enumerated()), id: \.element.key) { index, metric in
-                        if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1).padding(.leading, 18) }
+                        if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1).padding(.leading, VoltMetrics.cardPadding) }
                         row(metric, live: connection.readings.liveKeys.contains(metric.key),
                             signed: connection.readings.currentSigned, units: units, temperature: temperature)
                     }
@@ -77,17 +78,17 @@ private struct ReadingsList: View {
     private func row(_ metric: Metric, live: Bool, signed: Bool, units: String, temperature: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(ReadingsList.label(metric, signed: signed))
-                .font(Saira.font(.regular, 15, relativeTo: .subheadline))
+                .font(VoltType.readingLabel.font)
                 .foregroundStyle(VoltPalette.muted)
             Text(ReadingsList.value(metric, signed: signed, units: units, temperature: temperature))
-                .font(Saira.font(.semibold, 18, relativeTo: .body))
+                .font(VoltType.body.weight(.semibold).font)
                 .foregroundStyle(live ? VoltPalette.text : VoltPalette.muted)
                 .monospacedDigit()
                 .textSelection(.enabled)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
+        .padding(.horizontal, VoltMetrics.cardPadding)
+        .padding(.vertical, VoltMetrics.rowPaddingVertical)
         .accessibilityElement(children: .combine)
         .accessibilityValue(L.staleAccessibility(live: live, hasValue: metric.value != nil))
     }
