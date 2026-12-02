@@ -44,6 +44,7 @@ public final class MapStoreTest {
             migration();
             halfFinishedMigration();
             migrationThatCannotMove();
+            clearTakesStuckOldTiles();
             processDeathMidEviction();
             registry();
             backups();
@@ -462,6 +463,30 @@ public final class MapStoreTest {
         }
         MapStore.migrate(legacy, root);
         check(!legacy.exists() && new File(aaa, "6-0-0.png").isFile(), "the next try finishes the move");
+    }
+
+    /** #664 F01: tiles the move left in the old cache (a provider folder it couldn't write) go with Map settings' Clear. */
+    private static void clearTakesStuckOldTiles() throws Exception {
+        File cache = folder("clear-old-cache"), legacy = new File(cache, "map-tiles"), root = new File(folder("clear-old-files"), MapStore.DIRECTORY);
+        tile(new File(legacy, "aaa"), "7-0-0", 1000, T0);
+        tile(new File(legacy, "bbb"), "7-1-0", 2000, T0);
+        File aaa = new File(root, "aaa");
+        check(aaa.mkdirs() && aaa.setWritable(false), "cannot make a read-only provider folder");
+        try {
+            MapStore.migrate(legacy, root);
+            check(new File(legacy, "aaa/7-0-0.png").isFile(), "the stuck tile stays in the old cache before Clear");
+        } finally {
+            aaa.setWritable(true);
+        }
+        MapStore store = MapStore.at(root);
+        store.clear();
+        check(new File(legacy, "aaa/7-0-0.png").isFile(), "the store's own Clear doesn't reach the old cache");
+        check(MapStore.clearLegacy(legacy) == 1100 && !legacy.exists(), "Clear removes the stuck old tiles and their folder");
+        check(MapStore.clearLegacy(legacy) == 0 && !legacy.exists(), "a second Clear with no old cache does nothing");
+        check(store.size() == 0 && cache.isDirectory(), "the store stays empty; only the old cache's folder goes");
+        File file = new File(cache, "map-tiles");
+        write(file, 10, T0);
+        check(MapStore.clearLegacy(file) == 10 && !file.exists(), "a stray file in the old cache's place goes too");
     }
 
     /**

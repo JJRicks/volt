@@ -230,6 +230,28 @@ final class MapStore {
         }
     }
 
+    /**
+     * Map settings' Clear for the old cache: deletes whatever migrate left in it (tiles it couldn't move: a store folder
+     * that couldn't be made, a rename that failed), so Clear empties both (#664 F01). Returns the bytes freed.
+     */
+    static long clearLegacy(File legacy) {
+        synchronized (MIGRATION) {
+            if (!legacy.exists()) return 0;
+            long freed = held(legacy);
+            remove(legacy);
+            return freed - held(legacy);
+        }
+    }
+
+    /** The bytes in a file, or in every file under a folder. */
+    private static long held(File file) {
+        File[] children = file.isDirectory() ? file.listFiles() : null;
+        if (children == null) return file.isFile() ? file.length() : 0;
+        long sum = 0;
+        for (File child : children) sum += held(child);
+        return sum;
+    }
+
     private static void remove(File file) {
         File[] children = file.isDirectory() ? file.listFiles() : null;
         if (children != null) for (File child : children) remove(child);
