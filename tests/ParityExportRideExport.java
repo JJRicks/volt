@@ -101,12 +101,13 @@ final class ParityExportRideExport {
                         RideExportFiles.Payload payload = RideExportFiles.payload(f, c.id, rides, summary, phones, track, cache, VERSION);
                         try {
                             byte[] bytes = payload.bytes();
-                            out.key("sha256").str(sha256(bytes)).key("length").num(bytes.length);
                             String made = new String(bytes, StandardCharsets.UTF_8);
                             // A file that is a source's bytes as they are names that source rather than repeating it.
                             String source = made.equals(journal) ? "journal" : made.equals(c.phone) ? "phone" : made.equals(c.motion) ? "motionFile" : null;
                             if (source != null && f != RideExportFiles.Format.ANALYSIS_JSON) out.key("copyOf").str(source);
                             else { out.key("text"); text(out, made); }
+                            // After the text, so the check (matches) can let them follow a number that moved in its last bits.
+                            out.key("sha256").str(sha256(bytes)).key("length").num(bytes.length);
                         } finally { payload.discard(); }
                     } catch (RideExportFiles.Missing missing) {
                         out.key("missing").bool(true);
@@ -289,7 +290,7 @@ final class ParityExportRideExport {
             lat += speed / 111320.0 * 0.8; lon += speed / 111320.0 * 0.6;
             double accuracy = s == 30 ? 50 : 3.5 + (s % 5) * 0.25;           // one rejected for accuracy
             double drawnLat = s == 60 ? lat + 0.01 : lat;                     // one impossible jump
-            Double alt = s % 13 == 0 ? null : 12.5 + Math.sin(s / 9.0) * 3;
+            Double alt = s % 13 == 0 ? null : 12.5 + StrictMath.sin(s / 9.0) * 3;
             Double vAcc = s % 17 == 0 ? 15.0 : 2.5;
             Double speedAcc = s % 19 == 0 ? 2.0 : 0.4;
             b.append(PhoneRideStore.row("GPS", wall, mono, drawnLat, lon, accuracy, s == 45 ? 40.0 : speed, speedAcc, alt, vAcc));
@@ -369,7 +370,7 @@ final class ParityExportRideExport {
             store.start("hill", 1700000000000L, 1000);
             for (int i = 0; i <= 40; i++) {
                 long mono = 1000 + i * 1000;
-                double height = i * .25, p = 900 * Math.pow(1 - height / 44330, 1 / 0.190294957);
+                double height = i * .25, p = 900 * StrictMath.pow(1 - height / 44330, 1 / 0.190294957);
                 b.append(PhoneRideStore.row("PRESSURE", 1700000000000L + mono, mono, p));
                 b.append(PhoneRideStore.row("TELEMETRY", 1700000000000L + mono, mono, 18, 1500, 90, mono, mono, mono));
                 b.append(gps(mono, 43.82 + i * 5 / 111194.9266, 3, 5, .2, 1500 + height, 4.0));
@@ -388,7 +389,7 @@ final class ParityExportRideExport {
             b.setLength(0);
             for (int i = 0; i <= 60; i++) {
                 double altitude = i >= 5 && i <= 45 ? 76.2 * (1 - Math.abs(i - 25) / 20.0) : 0;
-                double pressure = 900 * Math.pow(1 - altitude / 44330, 1 / 0.190294957);
+                double pressure = 900 * StrictMath.pow(1 - altitude / 44330, 1 / 0.190294957);
                 b.append(PhoneRideStore.row("PRESSURE", 1700000000000L + i * 1000, 1000 + i * 1000, pressure));
                 b.append(gps(1000 + i * 1000, 43.82 + i * 5 / 111194.9266, 3, 5, .2, 1500d, 4d));
             }
@@ -424,7 +425,7 @@ final class ParityExportRideExport {
                 for (int i = 0; i <= 60; i++) {
                     long mono = 1000 + i * 1000;
                     double height = i * .1;
-                    if (barometer) b.append(PhoneRideStore.row("PRESSURE", 1700000000000L + mono, mono, 900 * Math.pow(1 - height / 44330, 1 / 0.190294957)));
+                    if (barometer) b.append(PhoneRideStore.row("PRESSURE", 1700000000000L + mono, mono, 900 * StrictMath.pow(1 - height / 44330, 1 / 0.190294957)));
                     if (i < 20 || i >= 35) b.append(gps(mono, 43.82 + i * 5 / 111194.9266, 3, 5, .2, 1500 + height, 2.0));
                 }
                 store.appendBatch(id, b.toString(), "");
@@ -448,4 +449,69 @@ final class ParityExportRideExport {
             remove(dir);
         }
     }
+
+    // ---- The check on another machine ------------------------------------------------------------------------------
+
+    /** A decimal Double.toString number (always with a point), anywhere in the file, strings included. */
+    private static final java.util.regex.Pattern DECIMAL = java.util.regex.Pattern.compile("-?[0-9]+\\.[0-9]+(?:E-?[0-9]+)?");
+    /** A file entry's hash and length (written after its text). */
+    private static final java.util.regex.Pattern HASH = java.util.regex.Pattern.compile("\"sha256\":\"[0-9a-f]{64}\",\"length\":[0-9]+");
+
+    /**
+     * Whether the committed file still matches this JDK's output where the bytes differ. PhoneRideStore uses Math.sin,
+     * cos, atan2 and pow, which differ in the last bits between JDKs and platforms (written on this Mac's arm64, checked
+     * on CI's x64). So every decimal number, inside the files' text too (CSV, GPX and JSON split at their separators by
+     * the pattern), may be within 1e-9 relative of the committed one; and only after such a number, the same file's
+     * sha256 and length may differ. Everything else (text between numbers, integers, names, labels) is exact.
+     */
+    static boolean matches(byte[] committed, byte[] wanted) {
+        String a = new String(committed, StandardCharsets.UTF_8), b = new String(wanted, StandardCharsets.UTF_8);
+        java.util.regex.Matcher x = DECIMAL.matcher(a), y = DECIMAL.matcher(b);
+        int ax = 0, by = 0, close = 0;
+        boolean loose = false;
+        while (true) {
+            boolean fx = x.find(), fy = y.find();
+            String sa = a.substring(ax, fx ? x.start() : a.length()), sb = b.substring(by, fy ? y.start() : b.length());
+            if (loose) { sa = HASH.matcher(sa).replaceFirst("#"); sb = HASH.matcher(sb).replaceFirst("#"); }
+            if (!sa.equals(sb)) { if (!quiet) System.err.println("ride-export-v1.json: differs at committed offset " + ax + ": " + clip(sa) + " / now " + clip(sb)); return false; }
+            if (sa.contains("\"length\":") || sa.contains("#")) loose = false;
+            if (fx != fy) return false;
+            if (!fx) break;
+            String nx = x.group(), ny = y.group();
+            if (!nx.equals(ny)) {
+                double u = Double.parseDouble(nx), v = Double.parseDouble(ny);
+                if (!(Double.isFinite(u) && Double.isFinite(v) && Math.abs(u - v) <= 1e-9 * Math.max(Math.abs(u), Math.abs(v)))) {
+                    if (!quiet) System.err.println("ride-export-v1.json: committed " + nx + ", now " + ny + " at offset " + x.start());
+                    return false;
+                }
+                close++; loose = true;
+            }
+            ax = x.end(); by = y.end();
+        }
+        if (!quiet) System.out.println("ride-export-v1.json: " + close + " numbers differ from this JDK's in the last bits only (within 1e-9)");
+        return true;
+    }
+    private static String clip(String s) { return s.length() > 160 ? s.substring(0, 160) + "..." : s; }
+
+    /** The check's own proof, run before every --check: a last-bit change passes, a 1e-6 change and any other change fail. */
+    static void selfTest() {
+        quiet = true;
+        try { selfTestCases(); } finally { quiet = false; }
+    }
+    /** Messages off while the self-test runs its failing cases on purpose. */
+    private static boolean quiet;
+    private static void selfTestCases() {
+        String hash = "\"sha256\":\"" + new String(new char[64]).replace((char) 0, (char) 48) + "\",\"length\":24", other = "\"sha256\":\"" + new String(new char[64]).replace((char) 0, (char) 49) + "\",\"length\":23";
+        String base = "{\"route_csv\":{\"why\":\"NONE\",\"text\":\"GPS,1700,0.5,9.722891778277909,2.5\\n\"," + hash + "},\"gpx\":{\"why\":\"NONE\"," + hash + "}}";
+        String lastBit = base.replaceFirst("9\\.722891778277909", Double.toString(Math.nextUp(9.722891778277909))).replaceFirst(hash, other);
+        check(matches(utf8(base), utf8(base)), "the same file");
+        check(matches(utf8(base), utf8(lastBit)), "a number one ulp away, its hash and length following");
+        check(!matches(utf8(base), utf8(base.replace("9.722891778277909", Double.toString(9.722891778277909 * (1 + 1e-6))))), "a 1e-6 change");
+        check(!matches(utf8(base), utf8(base.replaceFirst(hash, other))), "a hash with no number moved before it");
+        check(!matches(utf8(base), utf8(lastBit.replace("\"gpx\":{\"why\":\"NONE\"," + hash, "\"gpx\":{\"why\":\"NONE\"," + other))), "the next file's hash");
+        check(!matches(utf8(base), utf8(base.replace("GPS,1700", "GPS,1701"))), "an integer");
+        check(!matches(utf8(base), utf8(base.replace("NONE", "NO_PHONE"))), "a word");
+    }
+    private static byte[] utf8(String s) { return s.getBytes(StandardCharsets.UTF_8); }
+    private static void check(boolean ok, String what) { if (!ok) throw new AssertionError("ParityExportRideExport.matches: " + what); }
 }
