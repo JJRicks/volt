@@ -195,7 +195,9 @@ private struct MaintenanceDetail: View {
     }
 
     @ViewBuilder private func buttons(_ r: MaintenancePolicy.Reminder, _ snoozable: Bool) -> some View {
-        MaintenanceAction(title: L.maintenanceMarkDone, symbol: "checkmark", primary: true) { router.maintenanceSheet = .markDone(r.id) }
+        MaintenanceAction(title: L.maintenanceMarkDone, symbol: "checkmark", primary: true, shortTitle: L.maintenanceMarkDoneShort) {
+            router.maintenanceSheet = .markDone(r.id)
+        }
             .accessibilityIdentifier("maintenance_done")
         if snoozable {
             MaintenanceAction(title: L.maintenanceSnooze, symbol: "clock", primary: false) { router.maintenanceSheet = .snooze(r.id) }
@@ -228,6 +230,7 @@ private struct MaintenanceDetail: View {
                     Text(value).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
         .padding(.vertical, 12)

@@ -107,7 +107,7 @@ private struct ServiceHomeTileBody: View {
                         Text(L.service)
                             .font(VoltType.rowTitle.font)
                             .foregroundStyle(VoltPalette.text)
-                        if let line = summary.map(ServiceHomeTileBody.line) {
+                        if let line = summary.map(ServiceHomeTileSummary.line) {
                             Text(line)
                                 .font(VoltType.caption.font)
                                 .foregroundStyle(VoltPalette.muted)
@@ -132,6 +132,9 @@ private struct ServiceHomeTileBody: View {
         .accessibilityIdentifier("home-service")
     }
 
+}
+
+enum ServiceHomeTileSummary {
     /// HubSubjects.summary(SERVICE): off, due or soon show the Service row's value; none due "No checks due".
     static func line(_ s: MaintenanceView.Summary) -> String {
         s.on && s.due == 0 && s.soon == 0 ? TextCatalog.string("hub_summary_service_clear") : MaintenanceView.rowValue(s)

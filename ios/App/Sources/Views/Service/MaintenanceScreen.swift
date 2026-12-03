@@ -248,7 +248,7 @@ private struct DueCard: View {
             let layout: AnyLayout = typeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
             layout {
-                MaintenanceAction(title: L.maintenanceMarkDone, symbol: "checkmark", primary: true) {
+                MaintenanceAction(title: L.maintenanceMarkDone, symbol: "checkmark", primary: true, shortTitle: L.maintenanceMarkDoneShort) {
                     router.maintenanceSheet = .markDone(reminder.id)
                 }
                 .accessibilityIdentifier("maintenance_done")
@@ -273,14 +273,18 @@ struct MaintenanceAction: View {
     let title: String
     let symbol: String?
     let primary: Bool
+    /// Android's short label (Mark done's "Done"), used when the whole one doesn't fit on one line.
+    var shortTitle: String? = nil
     let run: () -> Void
 
     var body: some View {
         Button(action: run) {
-            HStack(spacing: 6) {
-                if let symbol { Image(systemName: symbol).voltSymbol(14, weight: .semibold).accessibilityHidden(true) }
-                Text(title).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            ViewThatFits(in: .horizontal) {
+                label(title).fixedSize()
+                if let shortTitle { label(shortTitle).fixedSize() }
+                label(shortTitle ?? title)
             }
+            .accessibilityLabel(title)
             .font(VoltType.button.font)
             .foregroundStyle(primary ? Color.white : VoltPalette.text)
             .frame(maxWidth: .infinity, minHeight: VoltMetrics.buttonMinHeight)
@@ -292,6 +296,15 @@ struct MaintenanceAction: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+extension MaintenanceAction {
+    fileprivate func label(_ text: String) -> some View {
+        HStack(spacing: 6) {
+            if let symbol { Image(systemName: symbol).voltSymbol(14, weight: .semibold).accessibilityHidden(true) }
+            Text(text).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
@@ -323,7 +336,7 @@ private struct ReminderRow: View {
                 MaintenanceProgress(status: status).frame(height: 6).padding(.top, 8).padding(.bottom, 6)
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .firstTextBaseline) { interval; Spacer(minLength: 8); left }
-                    VStack(alignment: .leading, spacing: 2) { interval; left }
+                    VStack(alignment: .leading, spacing: 2) { interval; left }.frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if MaintenancePolicy.pending(reminder) {
                     Text(L.maintenanceDistanceNext)

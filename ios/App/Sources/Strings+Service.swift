@@ -34,6 +34,7 @@ extension L {
     static var maintenanceBadgeSnoozed: String { TextCatalog.string("maintenance_badge_snoozed") }
     static func maintenancePair(_ a: String, _ b: String) -> String { TextCatalog.string("maintenance_pair", a, b) }
     static var maintenanceMarkDone: String { TextCatalog.string("maintenance_mark_done") }
+    static var maintenanceMarkDoneShort: String { TextCatalog.string("maintenance_mark_done_short") }
     static var maintenanceSnooze: String { TextCatalog.string("maintenance_snooze") }
     static var maintenanceEdit: String { TextCatalog.string("maintenance_edit") }
     static var maintenanceDelete: String { TextCatalog.string("maintenance_delete") }
