@@ -85,6 +85,8 @@ enum Route: Hashable {
     /// Service (HubPages.SERVICE) and its Maintenance reminders (HubPages.SERVICE_MAINTENANCE).
     case service
     case maintenance
+    /// First-run setup's pages (Views/Setup: OnboardingScreen's steps).
+    case setup(SetupStep)
 }
 
 final class Router: ObservableObject {
@@ -138,6 +140,7 @@ struct RootView: View {
                     case .about: AboutView()
                     case .service: ServiceView()
                     case .maintenance: MaintenanceScreenView()
+                    case .setup(let step): SetupScreen(step: step)
                     }
                 }
         }
@@ -150,6 +153,7 @@ struct RootView: View {
         // A missed scheduled start, on whichever page Volt is showing (MainActivity.maybeShowMissedStart).
         .modifier(MissedStartAlert(hub: model.chargeSchedule))
         .modifier(NoticeTaps(notices: model.notices, model: model, router: router)) // a tapped notice's page
+        .modifier(MadeKeyPromptHost()) // the made-key popup, once its scooter accepted the key (Views/Setup)
         // Volt in front or not (Android's onResume/onPause: ScooterService.applyVisibility). Opening the app connects to
         // the active scooter when auto_connect is on (connectLast while visible and disconnected); leaving it with no
         // work and Background connection off ends the connection after ten seconds. Renders never connect on their own.

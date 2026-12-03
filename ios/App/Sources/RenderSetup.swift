@@ -40,6 +40,7 @@
 //   -voltRender battery[-idle|-disconnected|-scheduled|-doneby|-doneby-sheet|-measuring|-result]   Battery & charging
 //                                                               (BatteryRenders)
 //   -dashboardLook volt | ios                                 the dashboard's look (also the DEBUG switch's setting)
+//   -voltRender setup-…                                       first-run setup's pages (Views/Setup/SetupRenders.swift)
 
 #if DEBUG
 import Foundation
@@ -232,6 +233,8 @@ struct RenderSetup {
             #endif
         case let s where s.hasPrefix("battery"):
             BatteryRenders.prepare(s, model: model, router: router)
+        case let s where s.hasPrefix("setup-"):
+            SetupRenders.prepare(s, model: model, router: router) // first-run setup (Views/Setup/SetupRenders.swift)
         default:
             break
         }
