@@ -63,10 +63,11 @@ struct RenderSetup {
         let settings = UserDefaults(suiteName: "volt-render")!
         settings.removePersistentDomain(forName: "volt-render")
         let rides = screen.hasPrefix("rides-") || screen.hasPrefix("ride-") || ["home-recording", "home-undo"].contains(screen)
+        let charging = ChargeRenders.handles(screen) // charges in the same temporary root, never the app's own folder
         let ridesRoot = FileManager.default.temporaryDirectory.appendingPathComponent("volt-render-rides", isDirectory: true)
-        if rides { try? FileManager.default.removeItem(at: ridesRoot) }
+        if rides || charging { try? FileManager.default.removeItem(at: ridesRoot) }
         let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
-                             ridesRoot: rides ? ridesRoot : nil)
+                             ridesRoot: rides || charging ? ridesRoot : nil)
         if rides {
             if screen == "rides-three" || screen == "rides-loading" { RenderRides.seed(ridesRoot) }
             if screen == "rides-all" || screen.hasPrefix("ride-") { RenderRides.seedHistory(ridesRoot) }

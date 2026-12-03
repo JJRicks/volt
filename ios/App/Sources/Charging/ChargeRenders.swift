@@ -36,6 +36,8 @@ enum ChargeRenders {
         model.store.put(scooter)
         try? model.keys.save(RenderSetup.demoKey, for: scooter.id)
         let profile = scooter.id.uuidString
+        // Only ever the renders' temporary root (RenderSetup.makeModel), never the app's own charge recordings.
+        guard model.charges.root.standardizedFileURL.path.hasPrefix(FileManager.default.temporaryDirectory.standardizedFileURL.path) else { return }
         let folder = model.charges.root.appendingPathComponent("charge-recordings", isDirectory: true)
         try? FileManager.default.removeItem(at: folder)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

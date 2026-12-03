@@ -12,6 +12,7 @@ extension AppModel {
         f.serial = selected?.serial
         f.visible = backgroundStop.visible
         f.riderDisconnects = riderDisconnects
+        f.chargeRecording = charges.recording
         guard let c = connection else { return f }
         let now = rides.clock.nowMs
         f.simulating = c.isSimulated && c.phase != .closed

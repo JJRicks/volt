@@ -95,6 +95,7 @@ extension AppModel {
         controller.onRecordingChanged = { [weak self] in self?.objectWillChange.send(); self?.applyWorkPolicy() }
         controller.onSnapshot = { [weak self] _ in self?.syncLearned() }
         controller.onReferenceReset = { [weak self] in self?.connection?.chargeEstimator?.resetReference() }
+        rides.chargeGate = { [weak self] in self?.chargeRideGate() }
         return controller
     }
 
@@ -103,5 +104,18 @@ extension AppModel {
         guard let c = connection, !c.isSimulated, c.learnedRevision != charges.snapshotRevision else { return }
         c.learnedRevision = charges.snapshotRevision
         c.learned = charges.snapshot
+    }
+}
+
+extension AppModel {
+    /// ScooterService.startRide's charge step: an automatic recording (ChargeAutoRecordPolicy.rideEndsRecording) is
+    /// stopped as the rider's Stop (held) when the ride can then start; any recording still running refuses the ride.
+    func chargeRideGate() -> String? {
+        guard let active = charges.active else { return nil }
+        let f = rideFacts()
+        if ChargeAutoRecordPolicy.rideEndsRecording(active.automatic) && !f.simulating && rides.storageReady && f.ready && !rides.recording {
+            charges.stop()
+        }
+        return charges.recording ? L.rideChargeRecording : nil
     }
 }

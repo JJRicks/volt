@@ -85,6 +85,8 @@ final class RideController: ObservableObject {
     var beforeEachRead: (() -> Void)?
     /// The link's facts, gathered on the main thread (AppModel gives them).
     var facts: () -> Facts = { Facts() }
+    /// A charge recording's say on a ride started by hand (AppModel+Charging): nil lets it start, else the refusal's words.
+    var chargeGate: (() -> String?)?
 
     /// `root` holds rides, rides-held and rides-index (the app passes Application Support).
     init(root: URL, settings: UserDefaults, clock: SessionScheduler,
@@ -182,6 +184,9 @@ final class RideController: ObservableObject {
     /// named as it starts. A refusal says why in Android's words (recordingMessage), except "already recording".
     @discardableResult
     func start() -> Outcome {
+        // ScooterService.startRide's first step: an automatic charge recording ends (held, as a Stop) when the ride can
+        // start; a manual one refuses the ride ("Stop charge recording before starting a ride").
+        if let refusal = chargeGate?() { say(refusal); return .notStarted }
         let f = facts()
         let outcome: Outcome
         if recording { outcome = .alreadyRecording }
@@ -282,6 +287,8 @@ final class RideController: ObservableObject {
         /// The selected scooter's charging state reading (ChargeAutoRecordPolicy.liveCharging), nil when stale or none.
         var liveCharging: Bool?
         var chargingMono: Int64 = -1
+        /// A charge is being recorded (isChargeRecording): auto-record rides doesn't start (AutoStartPolicy.shouldRecord).
+        var chargeRecording = false
         var movingFast = false
         var speedRaw = -1, speedMs: Int64 = 0
         var generation = 0
@@ -351,7 +358,7 @@ final class RideController: ObservableObject {
                                               transport: f.transport, riderDisconnects: f.riderDisconnects, ownPause: f.ownPause,
                                               speedRaw: f.speedRaw, speedSampleMs: f.speedMs, profile: f.profile, liveCharging: f.liveCharging,
                                               movingFast: f.movingFast, enabled: enabled, canStart: f.ready && f.profile != nil,
-                                              simulating: f.simulating)
+                                              chargeRecording: f.chargeRecording, simulating: f.simulating)
         let label = defaultName(f)
         let zone = timeZone().identifier
         let wall = wallClock()

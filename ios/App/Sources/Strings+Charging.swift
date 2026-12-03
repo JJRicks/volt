@@ -7,6 +7,7 @@ import VoltKit
 
 extension L {
     // MARK: The recording's status (ScooterService.chargeCaptureBlocked, chargeCaptureStatus, finishChargeCapture)
+    static var rideChargeRecording: String { TextCatalog.string("service_ride_charge_recording") }
     static var chargeNone: String { TextCatalog.string("service_charge_none") }
     static var chargeStorageUnavailable: String { TextCatalog.string("service_charge_storage_unavailable") }
     static var chargeSimulation: String { TextCatalog.string("service_charge_simulation") }

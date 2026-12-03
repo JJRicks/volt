@@ -71,8 +71,20 @@ enum ChargeHistoryText {
 // MARK: renders (DEBUG: a page opens by itself when the render asks)
 
 enum ChargeRenderFlags {
-    static var page: Bool { flag { ChargeRenders.opensPage } }
-    static var list: Bool { flag { ChargeRenders.opensList } }
+    static var page: Bool {
+        #if DEBUG
+        return ChargeRenders.opensPage
+        #else
+        return false
+        #endif
+    }
+    static var list: Bool {
+        #if DEBUG
+        return ChargeRenders.opensList
+        #else
+        return false
+        #endif
+    }
     static var detail: Int? {
         #if DEBUG
         return ChargeRenders.detailIndex
@@ -80,10 +92,9 @@ enum ChargeRenderFlags {
         return nil
         #endif
     }
-    static var recordSheet: Bool { flag { ChargeRenders.opensRecordSheet } }
-    private static func flag(_ read: () -> Bool) -> Bool {
+    static var recordSheet: Bool {
         #if DEBUG
-        return read()
+        return ChargeRenders.opensRecordSheet
         #else
         return false
         #endif
