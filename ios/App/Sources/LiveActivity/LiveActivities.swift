@@ -34,6 +34,9 @@ final class LiveActivities {
     var visible: () -> Bool = { UIApplication.shared.applicationState == .active }
     /// The running automatic end's deadline (wall ms) of the ride being recorded, nil with none (RideNotices).
     lazy var plannedEndWall: () -> Int64? = { [weak self] in self?.model?.notices.rides?.deadlineWall }
+    /// The recorded ride's last journal row (wall ms), nil with none: when the scooter was last heard after a relaunch
+    /// that recovered a ride with the link still down.
+    lazy var lastRideRowWall: () -> Int64? = { [weak self] in self?.model?.rides.active.map { $0.endWallMs }.flatMap { $0 > 0 ? $0 : nil } }
     /// Tests: every call that reached the center.
     private(set) var log: [String] = []
     private var watches: [AnyCancellable] = []
@@ -87,7 +90,9 @@ final class LiveActivities {
         let changedState = next.kind != cur.state.kind || next.title != cur.state.title || next.actionLabel != cur.state.actionLabel
             || next.action != cur.state.action || next.saving != cur.state.saving || next.text != cur.state.text && cur.state.reading == nil
             || next.linkDown != cur.state.linkDown || next.endedTitle != cur.state.endedTitle
-            || abs((next.plannedEnd?.timeIntervalSince1970 ?? 0) - (cur.state.plannedEnd?.timeIntervalSince1970 ?? 0)) > 1
+            || (next.plannedEnd == nil) != (cur.state.plannedEnd == nil)
+            // With the link down nothing else renews it, so a planned end that moved goes out; linked, with the readings.
+            || next.linkDown && abs((next.plannedEnd?.timeIntervalSince1970 ?? 0) - (cur.state.plannedEnd?.timeIntervalSince1970 ?? 0)) > 1
         if next.kind != cur.state.kind || next.actionLabel != cur.state.actionLabel { actionInFlight = nil }
         current = (cur.key, next)
         // The link dropping is a change of state, sent at once (the stale form, a ride's clock and Stop kept). With the
@@ -120,8 +125,11 @@ final class LiveActivities {
     /// 30 s ahead; for a ride whose link is down with its automatic end planned, that end: the card keeps the ride
     /// (clock, Stop) until then, and then shows it ended, whether or not Volt runs again.
     static func staleDate(_ s: VoltLiveAttributes.ContentState, _ t: Int64) -> Date {
-        if s.endedTitle != nil, let end = s.plannedEnd { return end }
-        return Date(timeIntervalSince1970: Double(t + LiveActivities.staleMs) / 1000)
+        let soon = Date(timeIntervalSince1970: Double(t + LiveActivities.staleMs) / 1000)
+        guard s.endedTitle != nil, let end = s.plannedEnd else { return soon }
+        // Link down: nothing renews it, so the planned end is when the card turns. Linked: renewed as usual, and turned
+        // at the end if that comes first.
+        return s.linkDown ? end : Swift.min(soon, end)
     }
 
     private func end(_ key: String) {
@@ -188,30 +196,44 @@ final class LiveActivities {
         // asleep), "Disconnected" once the link really dropped. A ride's distance is always the last seen one: its
         // recording goes on whatever the link does.
         let t = now()
-        if f.linked || lastHeardMs == 0 { lastHeardMs = t }
+        if f.linked { lastHeardMs = t }
+        else if lastHeardMs == 0 { lastHeardMs = Swift.min(lastRideRowWall() ?? t, t) }
         let heard = L.clock(lastHeardMs)
+        var staleTextShort: String?
         let keeps = f.recording
         let staleText: String
         if !f.linked && !keeps { staleText = TextCatalog.string("ble_status_disconnected") }
         else if keeps && c.kind != .rideActive, let text = c.text { staleText = text }
-        else if let text = c.text { staleText = TextCatalog.string("main_status_last_seen", text, heard) }
+        else if let text = c.text {
+            staleText = TextCatalog.string("main_status_last_seen", text, heard)
+            staleTextShort = TextCatalog.string("main_status_last_seen_short", text, heard)
+        }
         else { staleText = TextCatalog.string("dashboard_last_seen", heard) }
         // VoiceOver: the ride's elapsed time as the Ride page says it, after the title.
         let elapsed = c.clockStartWallMs.map { L.rideElapsedSpoken(RideFormat.duration(t - $0)) }
         let spoken = [c.title, elapsed, c.text].compactMap { $0 }.joined(separator: ", ")
         let staleSpoken = [c.title, keeps ? elapsed : nil, staleText].compactMap { $0 }.joined(separator: ", ")
-        // The link down with an automatic end counting down: the card shows that end once it comes (Volt may be
-        // suspended by then, and the "Ride ended automatically" notice fires on its own).
-        let plannedEnd: Date? = keeps && !f.linked && c.clockStartWallMs != nil
+        // The same around the running time, for the view's timer text: the Ride page's "Elapsed %1$s" split at the time.
+        let marker = "\u{1}"
+        let elapsedParts = L.rideElapsedSpoken(marker).components(separatedBy: marker)
+        let split = c.clockStartWallMs != nil && elapsedParts.count == 2
+        let spokenBefore = split ? c.title + ", " + elapsedParts[0] : nil
+        let spokenAfter = split ? elapsedParts[1] + (c.text.map { ", " + $0 } ?? "") : nil
+        let staleSpokenAfter = split ? elapsedParts[1] + ", " + staleText : nil
+        // An automatic end counting down (the link lost, no motion, a switch-off): the clock stops there and the card
+        // shows the ride ended once it comes (Volt may be suspended by then; the notice fires on its own). #731 r3 F04:
+        // whatever the link, as RideAutoStopPolicy.nextDeadline has one.
+        let plannedEnd: Date? = keeps && c.clockStartWallMs != nil
             ? plannedEndWall().map { Date(timeIntervalSince1970: Double($0) / 1000) } : nil
         return VoltLiveAttributes.ContentState(
             kind: c.kind.rawValue, symbol: symbol, title: c.title, text: c.text,
             clockStart: c.clockStartWallMs.map { Date(timeIntervalSince1970: Double($0) / 1000) },
             saving: c.progressIndeterminate, reading: reading, action: c.action.rawValue, actionLabel: c.actionLabel,
             actionAccessibility: c.actionLabel.map { $0 + ", " + c.title },
-            staleTitle: c.title, staleText: staleText, staleKeeps: keeps, linkDown: !f.linked, plannedEnd: plannedEnd,
+            staleTitle: c.title, staleText: staleText, staleTextShort: staleTextShort, staleKeeps: keeps, linkDown: !f.linked, plannedEnd: plannedEnd,
             endedTitle: plannedEnd == nil ? nil : L.rideEndedAutoTitle, scooterName: f.scooterName,
-            accessibility: spoken, staleAccessibility: staleSpoken)
+            accessibility: spoken, staleAccessibility: staleSpoken, spokenBefore: spokenBefore, spokenAfter: spokenAfter,
+            staleSpokenAfter: staleSpokenAfter)
     }
 
     // MARK: the button (VoltLiveActionIntent)
@@ -223,9 +245,8 @@ final class LiveActivities {
     @MainActor
     func run(action raw: String, key: String) async -> String? {
         if raw == OngoingNotice.Action.stopRecording.rawValue, let rides = model?.rides, !rides.storageReady {
+            // An open already under way answers when it completes (RideController.open's waiters).
             await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in rides.open { done.resume() } }
-            // An open already under way answers at once: wait for it (a few seconds at most).
-            for _ in 0..<100 where !rides.storageReady && rides.opening_ { try? await Task.sleep(nanoseconds: 50_000_000) }
         }
         return perform(action: raw, key: key)
     }
@@ -272,15 +293,24 @@ final class LiveActivities {
         if var cur = current, cur.key == key {
             cur.state.text = words
             cur.state.staleText = words
+            cur.state.staleTextShort = nil
             cur.state.accessibility = [cur.state.title, words].joined(separator: ", ")
             cur.state.staleAccessibility = cur.state.accessibility
+            cur.state.spokenBefore = nil
             current = cur
             send(force: true)
             return
         }
+        // Its reading is no longer vouched for either (r2 F07): drawn lost at once, with no reading and no planned end.
         guard var shown = center.shown(key: key) else { return }
         shown.text = words
         shown.staleText = words
+        shown.staleTextShort = nil
+        shown.reading = nil
+        shown.linkDown = true
+        shown.plannedEnd = nil
+        shown.endedTitle = nil
+        shown.spokenBefore = nil
         shown.staleKeeps = false
         shown.actionLabel = nil
         shown.actionAccessibility = nil

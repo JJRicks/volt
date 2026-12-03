@@ -33,14 +33,45 @@ final class LiveActivityRenderTests: XCTestCase {
         return out
     }
 
+    /// The AX5 lock-screen card: iOS gives a Live Activity about 160 pt on the lock screen. Every state, at the default
+    /// size and at the largest accessibility size, at the narrowest lock-screen width (an iPhone SE's, about 343 pt),
+    /// fits; the default size isn't capped.
+    @MainActor
+    func testTheLockScreenCardFitsAtEveryTextSize() throws {
+        XCTAssertGreaterThan(VoltLiveStyle.lockLargest, DynamicTypeSize.large, "never below the default size")
+        var report: [String] = []
+        for (name, state, stale) in states() {
+            for size in [DynamicTypeSize.large, .xLarge, .xxLarge, .xxxLarge, .accessibility1, .accessibility5] {
+                func height(_ only: VoltLiveLockScreen.Layout?) throws -> CGFloat {
+                    let card = VoltLiveLockScreen(key: "volt:render", state: state, stale: stale, only: only)
+                        .environment(\.dynamicTypeSize, size)
+                    let renderer = ImageRenderer(content: card)
+                    renderer.proposedSize = ProposedViewSize(width: 343, height: VoltLiveStyle.lockHeight)
+                    renderer.scale = 1
+                    return try XCTUnwrap(renderer.uiImage, name).size.height
+                }
+                // What iOS draws (the first layout that fits), and the last layout alone: the card always fits.
+                let drawn = try height(nil), last = try height(.limited)
+                let whole = try [VoltLiveLockScreen.Layout.beside, .buttonUp, .buttonUpNoName].map { try height($0) }
+                report.append("\(name) \(size): drawn \(Int(drawn)), layouts \(whole.map { Int($0) }), limited \(Int(last))")
+                XCTAssertLessThanOrEqual(drawn, VoltLiveStyle.lockHeight, "\(name) at \(size)")
+                XCTAssertLessThanOrEqual(last, VoltLiveStyle.lockHeight, "\(name) at \(size): the last layout")
+                // At the default size nothing is cut: one of the whole layouts fits.
+                if size == .large { XCTAssertLessThanOrEqual(whole.min() ?? .infinity, VoltLiveStyle.lockHeight, "\(name) at the default size") }
+            }
+        }
+        print(report.joined(separator: "\n"))
+    }
+
     @MainActor
     func testRenders() throws {
         guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
         for (name, state, stale) in states() {
             for scheme in [ColorScheme.light, .dark] {
                 for (tag, size) in [("default", DynamicTypeSize.large), ("ax5", DynamicTypeSize.accessibility5)] {
+                    // The lock screen's box as iOS gives it: 343 pt wide (the narrowest), at most 160 pt tall.
                     let lock = VoltLiveLockScreen(key: "volt:render", state: state, stale: stale)
-                        .frame(width: 370)
+                        .frame(width: 343, height: VoltLiveStyle.lockHeight, alignment: .top)
                         .background(scheme == .dark ? Color(white: 0.12) : Color(white: 0.96))
                     let island = VStack(spacing: 16) {
                         HStack {

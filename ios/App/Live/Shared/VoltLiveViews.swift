@@ -8,6 +8,11 @@ import SwiftUI
 enum VoltLiveStyle {
     /// The island's text stops growing here (as iOS's own island text does), so its narrow regions never cut a word.
     static let islandLargest = DynamicTypeSize.xxxLarge
+    /// The lock-screen card's text stops growing here, so it stays inside iOS's ~160 pt lock-screen height
+    /// (LiveActivityRenderTests measures every state); the default size is unchanged.
+    static let lockLargest = DynamicTypeSize.xxxLarge
+    /// iOS's lock-screen height for a Live Activity (about 160 pt).
+    static let lockHeight: CGFloat = 160
     static let accent = Color(red: 0xD3 / 255, green: 0x25 / 255, blue: 0x2A / 255)
     static func saira(_ size: CGFloat, _ weight: String = "Saira-Medium", relativeTo style: Font.TextStyle = .body) -> Font {
         .custom(weight, size: size, relativeTo: style)
@@ -18,11 +23,24 @@ extension VoltLiveAttributes.ContentState {
     /// What the view draws: the stale form when iOS says stale or the link was down when sent; `bare` when that form
     /// drops the clock and the button (every hold but a ride being recorded).
     func lost(_ stale: Bool) -> Bool { stale || linkDown }
-    func bare(_ stale: Bool) -> Bool { lost(stale) && (!staleKeeps || ended(stale)) }
-    /// Stale with an automatic end planned: its time has come (the stale date is that end), the ride is shown ended.
-    func ended(_ stale: Bool) -> Bool { stale && endedTitle != nil && plannedEnd != nil }
+    func bare(_ stale: Bool, now: Date = Date()) -> Bool { lost(stale) && (!staleKeeps || ended(stale, now: now)) }
+    /// Stale with an automatic end planned whose time has come: the ride is shown ended. Compared with now (#731 r3
+    /// F01): a card turned stale early (a refusal re-stamps it) still shows the ride until its end.
+    func ended(_ stale: Bool, now: Date = Date()) -> Bool {
+        guard stale, endedTitle != nil, let end = plannedEnd else { return false }
+        return now >= end
+    }
     /// The stale form's title: the ride ended, or the hold's own.
-    func lostTitle(_ stale: Bool) -> String { ended(stale) ? endedTitle ?? staleTitle : staleTitle }
+    func lostTitle(_ stale: Bool, now: Date = Date()) -> String { ended(stale, now: now) ? endedTitle ?? staleTitle : staleTitle }
+    /// VoiceOver's reading: with a ride clock, the running time itself (a timer text, so it never freezes between
+    /// updates) between the app's words; otherwise the app's words.
+    func spoken(_ stale: Bool) -> Text {
+        if ended(stale) { return Text(lostTitle(stale) + ", " + staleText) }
+        if let before = spokenBefore, let range = clockRange, let after = lost(stale) ? staleSpokenAfter : spokenAfter {
+            return Text(before) + Text(timerInterval: range, countsDown: false) + Text(after)
+        }
+        return Text(lost(stale) ? staleAccessibility : accessibility)
+    }
     /// The ride clock's range: it stops at a planned automatic end.
     var clockRange: ClosedRange<Date>? {
         guard let start = clockStart else { return nil }
@@ -31,53 +49,67 @@ extension VoltLiveAttributes.ContentState {
     }
 }
 
-/// The lock screen and the expanded island's body.
+/// The lock screen (and the banner). iOS gives it about 160 pt of height (`lockHeight`), so the first of these layouts
+/// that fits there is drawn (ViewThatFits): the details and the button side by side under a full-width title; the
+/// button beside the title and the details full width under it; the same without the scooter's name; and last, at the
+/// largest sizes only, the title and the details limited in lines (ending in "…", never a word broken). The type stops
+/// growing at `lockLargest`; the default size is Android's.
 struct VoltLiveLockScreen: View {
+    enum Layout: CaseIterable { case beside, buttonUp, buttonUpNoName, limited }
     let key: String
     let state: VoltLiveAttributes.ContentState
     let stale: Bool
-    @Environment(\.dynamicTypeSize) private var typeSize
+    /// Tests: one layout alone (nil: the first that fits).
+    var only: Layout?
 
     var body: some View {
-        // At the accessibility sizes the button goes under the words, so no word is ever squeezed or broken.
-        if typeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 12) {
-                row(button: false)
-                if !state.bare(stale) { VoltLiveButton(key: key, state: state) }
+        Group {
+            if let only {
+                card(only)
+            } else {
+                ViewThatFits(in: .vertical) { ForEach(Layout.allCases, id: \.self) { card($0) } }
             }
-            .padding(16)
-        } else {
-            row(button: true).padding(16)
         }
+        .frame(maxHeight: VoltLiveStyle.lockHeight, alignment: .top)
+        .dynamicTypeSize(...VoltLiveStyle.lockLargest)
     }
 
-    private func row(button: Bool) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            Image(systemName: state.bare(stale) ? "exclamationmark.triangle" : state.symbol)
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(state.bare(stale) ? Color.secondary : VoltLiveStyle.accent)
-                .frame(minWidth: 32)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
+    private func card(_ layout: Layout) -> some View {
+        let limit: Int? = layout == .limited ? 2 : nil
+        let up = layout != .beside
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: state.bare(stale) ? "exclamationmark.triangle" : state.symbol)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(state.bare(stale) ? Color.secondary : VoltLiveStyle.accent)
+                    .frame(minWidth: 28)
+                    .accessibilityHidden(true)
                 Text(state.lost(stale) ? state.lostTitle(stale) : state.title)
                     .font(VoltLiveStyle.saira(16, "Saira-SemiBold", relativeTo: .headline))
+                    .lineLimit(limit)
                     .fixedSize(horizontal: false, vertical: true)
-                VoltLiveDetail(state: state, stale: stale)
-                if !state.scooterName.isEmpty {
-                    Text(state.scooterName)
-                        .font(VoltLiveStyle.saira(13, "Saira-Regular", relativeTo: .footnote))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                if state.saving && !state.lost(stale) { ProgressView().progressViewStyle(.linear).tint(VoltLiveStyle.accent) }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityLabel(state.spoken(stale))
+                if up && !state.bare(stale) { VoltLiveButton(key: key, state: state) }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(state.ended(stale) ? state.lostTitle(stale) + ", " + state.staleText
-                                : state.lost(stale) ? state.staleAccessibility : state.accessibility)
-            if button && !state.bare(stale) { VoltLiveButton(key: key, state: state) }
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    VoltLiveDetail(state: state, stale: stale, lineLimit: limit)
+                    if !state.scooterName.isEmpty && (layout == .beside || layout == .buttonUp) {
+                        Text(state.scooterName)
+                            .font(VoltLiveStyle.saira(13, "Saira-Regular", relativeTo: .footnote))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    if state.saving && !state.lost(stale) { ProgressView().progressViewStyle(.linear).tint(VoltLiveStyle.accent) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityHidden(true)
+                if !up && !state.bare(stale) { VoltLiveButton(key: key, state: state) }
+            }
         }
+        .padding(14)
     }
 }
 
@@ -86,6 +118,8 @@ struct VoltLiveLockScreen: View {
 struct VoltLiveDetail: View {
     let state: VoltLiveAttributes.ContentState
     let stale: Bool
+    /// The lock screen's last layout limits the lines (nil: as many as needed).
+    var lineLimit: Int? = nil
 
     var body: some View {
         let text = state.lost(stale) ? state.staleText : state.text
@@ -93,10 +127,15 @@ struct VoltLiveDetail: View {
             if state.bare(stale) {
                 Text(state.staleText)
             } else if let range = state.clockRange, state.lost(stale) {
-                // The ride's clock runs on; the distance, last seen, on its own line.
+                // The ride's clock runs on; the distance, last seen, on its own line (the narrow-label ladder: the full
+                // words when they fit on one line, then the short ones, then the full words wrapped).
                 VStack(alignment: .leading, spacing: 0) {
                     Text(timerInterval: range, countsDown: false).monospacedDigit()
-                    Text(state.staleText)
+                    ViewThatFits(in: .horizontal) {
+                        Text(state.staleText).fixedSize()
+                        if let short = state.staleTextShort { Text(short).fixedSize() }
+                        Text(state.staleText)
+                    }
                 }
             } else if let range = state.clockRange {
                 HStack(spacing: 6) {
@@ -109,6 +148,7 @@ struct VoltLiveDetail: View {
         }
         .font(VoltLiveStyle.saira(15, "Saira-Regular", relativeTo: .subheadline))
         .foregroundStyle(.secondary)
+        .lineLimit(lineLimit)
         .fixedSize(horizontal: false, vertical: true)
     }
 }

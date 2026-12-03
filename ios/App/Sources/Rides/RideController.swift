@@ -128,7 +128,9 @@ final class RideController: ObservableObject {
     /// no recent rides; the next open with it (Volt on screen) warms them.
     func open(warmRecent: Bool = true, then: (() -> Void)? = nil) {
         // A failed open is tried again (the Ride page, the next time Volt comes up).
-        guard !opening, !storageReady else {
+        // An open under way: its completion answers this one too (#731 r3 F05).
+        if opening, !storageReady { if let then { openWaiters.append(then) }; return }
+        guard !storageReady else {
             if warmRecent && storageReady && history == .loading && !loading { loadRecent() }
             then?()
             return
@@ -156,9 +158,10 @@ final class RideController: ObservableObject {
                 }
                 // A ride whose automatic end a notice announced is ended as of that deadline once it has passed (the
                 // notifications lane keeps the deadline with the ride: RideNotices).
+                var failedAnnounced: (deadline: Int64, reason: String?)?
                 if autoEnd, stale == nil, !staleFailed, let id = lib.activeSummary?.id, let end = announced(id) {
                     do { stale = try made.finishAnnouncedEnd(deadlineWallMs: end.deadline, nowWallMs: wall, reason: end.reason) }
-                    catch { made.repairBeforeStop = true; staleFailed = true }
+                    catch { made.repairBeforeStop = true; staleFailed = true; failedAnnounced = end }
                 }
                 let summary = lib.activeSummary
                 DispatchQueue.main.async { [self] in
@@ -166,15 +169,18 @@ final class RideController: ObservableObject {
                     active = summary
                     // A failed save there is handled as every failed stop (Retry save), and the ride isn't resumed over
                     // what that save may have written: no record steps until a stop succeeds.
-                    if staleFailed { stepsHeld = true; staleRetry = true; stopFailed() } else if summary != nil { startTicking() }
+                    if staleFailed {
+                        stepsHeld = true; staleRetry = true; staleRetryAnnounced = failedAnnounced; stopFailed()
+                    } else if summary != nil { startTicking() }
                     if let stale { stopped(stale) }
                     // A failed save holds the ride (not resumed): its announced end is kept for the next launch.
                     onRecovered?(summary?.id, staleFailed)
                     then?()
+                    answerWaiters()
                     if warmRecent { loadRecent() }
                 }
             } catch {
-                DispatchQueue.main.async { [self] in storageFailed = true; opening = false; history = .unreadable; then?() }
+                DispatchQueue.main.async { [self] in storageFailed = true; opening = false; history = .unreadable; then?(); answerWaiters() }
             }
         }
     }
@@ -217,11 +223,18 @@ final class RideController: ObservableObject {
         let now = clock.nowMs, wall = wallClock()
         var failed = false
         // Retry save after a stale recovery's failed save ends the ride where that recovery would have (its last row,
-        // Saved automatically), never now: the hours Volt was closed aren't riding.
-        let asStale = staleRetry
+        // Saved automatically; an announced end at its deadline with its countdown's reason, #731 r2 F11), never now:
+        // the hours Volt was closed aren't riding.
+        let asStale = staleRetry, announced = staleRetryAnnounced
         let outcome = queue.sync { () -> RideRecorder.StopOutcome? in
             guard let recorder else { return nil }
-            do { return asStale ? try recorder.finishRecoveredAsStale() : try recorder.stop(reason: "", wallMs: wall, monoMs: now) }
+            do {
+                if asStale, let announced {
+                    return try recorder.finishAnnouncedEnd(deadlineWallMs: announced.deadline, nowWallMs: Swift.max(wall, announced.deadline),
+                                                           reason: announced.reason)
+                }
+                return asStale ? try recorder.finishRecoveredAsStale() : try recorder.stop(reason: "", wallMs: wall, monoMs: now)
+            }
             catch { recorder.repairBeforeStop = true; failed = true; return nil }
         }
         if failed {
@@ -229,12 +242,16 @@ final class RideController: ObservableObject {
             say(L.rideCouldNotStop)
             return .notStopped
         }
-        staleRetry = false
         stopped(outcome)
         return .stopped
     }
-    /// The recovered ride's stale save failed: the next stop (Retry save) ends it as that recovery would have.
+    /// The recovered ride's stale save failed: the next stop (Retry save) ends it as that recovery would have (an
+    /// announced end: at its deadline, `staleRetryAnnounced`).
     private(set) var staleRetry = false
+    private var staleRetryAnnounced: (deadline: Int64, reason: String?)?
+    /// Opens asked for while one was under way: answered when it completes.
+    private var openWaiters: [() -> Void] = []
+    private func answerWaiters() { let w = openWaiters; openWaiters = []; w.forEach { $0() } }
 
     /// ScooterService.stopRide's IOException, on any stop path: the ride stays, its error says so, and End becomes
     /// Retry save.
@@ -561,6 +578,8 @@ final class RideController: ObservableObject {
     /// After any stop: the live card goes, a short ride offers Undo, and the list reloads.
     private func stopped(_ outcome: RideRecorder.StopOutcome?) {
         stepsHeld = false
+        // Any stop ends the held recovery's retry: a later ride's stop is the rider's own (#731 r3 F11).
+        staleRetry = false; staleRetryAnnounced = nil
         tickTimer?.invalidate(); tickTimer = nil
         holdBackground(false)
         rideEpoch += 1
