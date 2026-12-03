@@ -40,6 +40,20 @@ final class RidesArea: VoltArea {
         }
         // Ride › Recording settings' Phone sensors: the defaults with location allowed, both switches off, location refused,
         // and while a ride records (Next ride). The phone's sensors are a stand-in (RenderPhoneHardware): no real location.
+        // A ride's details with a phone recording (synthetic, open ocean): Phone & route and the chart's GPS speed and
+        // elevation beside wheel speed.
+        r.scene(where: { $0 == "phone-sensors-ride" }, savedScooters: true, options: { _ in
+            try? FileManager.default.removeItem(at: ridesRoot)
+            return AreaRegistry.ModelOptions(ridesRoot: ridesRoot) { model in
+                RenderRides.seedHistory(ridesRoot)
+                RenderPhoneHardware.seedPhoneRide(ridesRoot)
+                RenderPhoneHardware.prepare("phone-sensors-on", model)
+            }
+        }) { _, model, router in
+            model.rides.open()
+            model.rides.settings.set(["speed_kmh", "gps_speed", "elevation"], forKey: "ride_chart_series")
+            router.path = [.ride, .rides, .rideDetail(RenderRides.historyIds.first ?? "")]
+        }
         r.scene(where: { ["phone-sensors-on", "phone-sensors-off", "phone-sensors-refused"].contains($0) }, savedScooters: true, options: { screen in
             try? FileManager.default.removeItem(at: ridesRoot)
             return AreaRegistry.ModelOptions(ridesRoot: ridesRoot) { model in RenderPhoneHardware.prepare(screen, model) }
@@ -96,6 +110,29 @@ final class RenderPhoneHardware: PhoneSensorHardware {
     func askLocation(_ answered: @escaping (Bool) -> Void) { answered(!refused) }
     func start(location: Bool, pressure: Bool, motion: Bool, sink: PhoneSensorSink) {}
     func stop() {}
+
+    /// The newest history ride's phone journal: a fix and a pressure reading every second, heading north-east at about
+    /// 20 km/h over a gentle rise and fall, in the open ocean near 0.5 N, 160 W (no real place).
+    static func seedPhoneRide(_ root: URL) {
+        guard let id = RenderRides.historyIds.first,
+              let library = try? RideLibrary(directory: root.appendingPathComponent("rides", isDirectory: true),
+                                             heldDirectory: root.appendingPathComponent("rides-held", isDirectory: true)),
+              let ride = (try? library.get(id)) ?? nil,
+              let journal = try? PhoneRideJournal(directory: root.appendingPathComponent("phone-rides", isDirectory: true)) else { return }
+        let w0 = ride.startWallMs, m0 = ride.startMonotonicMs, seconds = Int(ride.elapsedMs / 1000)
+        try? journal.start(id, wallMs: w0 + 800, monoMs: m0 + 800)
+        var rows = ""
+        for t in 1..<max(2, seconds) {
+            let wall = w0 + Int64(t) * 1000, mono = m0 + Int64(t) * 1000
+            let step = Double(t) * 5.5 / 111_195.0
+            let speed = 5.5 + 1.5 * sin(Double(t) / 40)
+            rows += PhoneRideJournal.row("GPS", wall, mono, [.double(0.5 + step), .double(-160.0 + step * 0.6), .double(4.0), .double(speed),
+                                                              .double(0.4), .double(12.0 + 6 * sin(Double(t) / 150)), .double(3.0)])
+            rows += PhoneRideJournal.row("PRESSURE", wall + 100, mono + 100, [.double(1013.25 - 0.7 * sin(Double(t) / 150))])
+        }
+        try? journal.appendBatch(id, journal: rows, motion: "")
+        try? journal.stop(id, wallMs: w0 + Int64(seconds) * 1000, monoMs: m0 + Int64(seconds) * 1000)
+    }
 
     /// A phone-sensors scene: the stand-in, and the two switches (the page reads the app's defaults, the recorder the
     /// model's: both).

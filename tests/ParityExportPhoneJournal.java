@@ -83,7 +83,10 @@ final class ParityExportPhoneJournal {
     private static final class Script {
         final String name, id;
         final List<Object[]> ops = new ArrayList<>();
+        /** Also RideChartData.build's phone series for this track against scooter rides (aligned, none, another boot). */
+        boolean charts;
         Script(String name, String id) { this.name = name; this.id = id; }
+        Script charts() { charts = true; return this; }
         Script start(long wall, long mono) { ops.add(new Object[] {"start", wall, mono}); return this; }
         Script stop(long wall, long mono) { ops.add(new Object[] {"stop", wall, mono}); return this; }
         /** A batch: journal rows (each a row(...)) and motion lines (each an Object[] of values); `blankGap` puts the
@@ -168,11 +171,65 @@ final class ParityExportPhoneJournal {
                 for (PhoneRideStore.Point p : t.fullPoints()) out.num(p.segment);
                 out.close(']');
                 out.close('}');
+                if (charts) writeCharts(out, t);
                 out.close('}');
             } finally {
                 for (File f : folder.listFiles()) f.delete();
                 folder.delete();
             }
+        }
+    }
+
+    /**
+     * RideChartData.build's phone series (GPS speed, elevation, GPS acceleration: KEYS 2, 5, 6) for a track against a
+     * scooter ride recorded from W - 2000 / M - 2000 every second for 45 s (aligned by ClockIndex), against no scooter
+     * points (the phone's own elapsed times), and against a ride on another boot (monotonic clocks 10 000 s apart: no
+     * alignment, no values); preview and full detail, km and miles.
+     */
+    private static void writeCharts(ParityExport.Json out, PhoneRideStore.Track t) throws Exception {
+        out.key("charts").open('[');
+        String[] variants = {"aligned", "no scooter", "another boot"};
+        for (int v = 0; v < 3; v++) {
+            List<RideStore.Point> scooter = v == 1 ? new ArrayList<RideStore.Point>() : scooterRide(v == 2 ? 10_000_000L : 0);
+            for (boolean full : new boolean[] {false, true}) for (boolean miles : new boolean[] {false, true}) {
+                out.open('{').key("variant").str(variants[v]).key("full").bool(full).key("miles").bool(miles).key("scooter").open('[');
+                for (RideStore.Point p : scooter) out.open('[').num(p.wallMs).num(p.monotonicMs).num(p.elapsedMs).num(p.segment).close(']');
+                out.close(']').key("series").open('[');
+                List<RideChartData.Series> series = RideChartData.build(scooter, t, miles, full);
+                for (int index : new int[] {2, 5, 6}) {
+                    RideChartData.Series line = series.get(index);
+                    out.open('{').key("key").str(line.key).key("unit").str(line.unit).key("values").open('[');
+                    for (RideChartData.Value value : line.values) {
+                        out.open('[').num(value.time);
+                        if (value.value == null) out.nul(); else out.dbl(value.value);
+                        out.num(value.segment).close(']');
+                    }
+                    out.close(']').close('}');
+                }
+                out.close(']').close('}');
+            }
+        }
+        out.close(']');
+    }
+
+    private static List<RideStore.Point> scooterRide(long monoOffset) throws Exception {
+        File folder = Files.createTempDirectory("volt-phone-chart").toFile();
+        try {
+            RideStore store = new RideStore(folder);
+            long w0 = W - 2000, m0 = M - 2000 + monoOffset;
+            String id = store.start("chart-scooter", "", w0, m0);
+            for (int i = 1; i <= 45; i++) {
+                long mono = m0 + i * 1000L;
+                java.util.Map<String, RideStore.Sample> values = new java.util.LinkedHashMap<>();
+                values.put("speed_kmh", new RideStore.Sample(18.0 + i % 3, "18 km/h", "km/h", 0x92, mono));
+                store.sample(w0 + i * 1000L, mono, values);
+            }
+            store.stop(w0 + 46_000, m0 + 46_000);
+            return store.trend(id, 600);
+        } finally {
+            File[] left = folder.listFiles();
+            if (left != null) for (File f : left) { File[] inner = f.listFiles(); if (inner != null) for (File g : inner) g.delete(); f.delete(); }
+            folder.delete();
         }
     }
 
@@ -215,20 +272,20 @@ final class ParityExportPhoneJournal {
         s.add(new Script("a ride", "ride-a").start(W - 1000, M - 1000)
                 .batch(fixes.subList(0, 60), motion.subList(0, 40), false, 0, 0)
                 .batch(fixes.subList(60, fixes.size()), motion.subList(40, motion.size()), false, 0, 0)
-                .stop(W + 41_000, M + 41_000));
+                .stop(W + 41_000, M + 41_000).charts());
         // A lost fix (the provider off: GAP) and a gap in fixes, then fixes again; raw motion only (no linear).
         s.add(new Script("a lost fix and a gap", "ride-b").start(W, M)
                 .batch(list(gps(1000, 0.5, -160.0, 5.0, 4.0, 10.0), gps(2000, 0.50004, -160.0, 5.0, 4.0, 10.1),
                         row("GAP", W + 2500, M + 2500), gps(30_000, 0.5009, -160.0, 6.0, 4.0, 11.0),
                         gps(31_000, 0.50094, -160.0, 6.0, null, null), row("MOTION", W + 31_000, M + 31_000, 12, null)),
                         list(motionLine(1000, false), motionLine(1050, false)), false, 0, 0)
-                .stop(W + 32_000, M + 32_000));
+                .stop(W + 32_000, M + 32_000).charts());
         // The wall clock jumps an hour forward (a time zone or clock change); monotonic times carry on.
         s.add(new Script("a wall clock jump", "ride-c").start(W, M)
                 .batch(list(gps(1000, 0.5, -160.0, 4.0, 5.0, 12.0), row("PRESSURE", W + 1000, M + 1010, 1013.0),
                         row("GPS", W + 3_600_000 + 2000, M + 2000, 0.50005, -160.0, 4.0, 5.0, 0.4, 12.1, 3.0),
                         row("PRESSURE", W + 3_600_000 + 2000, M + 2010, 1012.98)), list(), false, 0, 0)
-                .stop(W + 3_600_000 + 3000, M + 3000));
+                .stop(W + 3_600_000 + 3000, M + 3000).charts());
         s.add(new Script("a ride of one fix", "ride-d").start(W, M).batch(list(gps(1000, 0.5, -160.0, 3.5, 2.0, 9.0)), list(), false, 0, 0)
                 .stop(W + 2000, M + 2000));
         s.add(new Script("an empty ride", "ride-e").start(W, M).stop(W + 5000, M + 5000));

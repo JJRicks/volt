@@ -91,4 +91,34 @@ final class PhoneJournalFixtureTests: XCTestCase {
         XCTAssertEqual(events.filter { $0 == "GAP" }.count, 2, "the lost location and the relaunch")
         XCTAssertFalse(text.contains("0.50\n") || text.contains(",0.50GAP"), "the torn line was cut")
     }
+
+    /// The iPhone's own reader (PhoneTrack, PhoneRideStore.load's port) gives the fixture what Java's gives it
+    /// (IosPhoneJournalTest), and Ride details' Phone & route reads from it.
+    func testTheIPhoneReadsTheFixtureAsJavaDoes() throws {
+        let raw = Self.fixtures.appendingPathComponent(Self.id + "-phone.csv")
+        let track = try PhoneTrack.load(id: Self.id, raw: raw)
+        XCTAssertNil(track.placement)
+        XCTAssertEqual(track.locationCount, 85)
+        XCTAssertEqual(track.rejectedLocationCount + track.rejectedElevationCount, 0)
+        XCTAssertEqual(track.motionSampleCount, 180)
+        XCTAssertEqual(Set(track.points.map(\.segment)).count, 3)
+        XCTAssertEqual(try XCTUnwrap(track.distanceMeters), 82 * 5.5, accuracy: 1.0)
+        XCTAssertGreaterThan(try XCTUnwrap(track.ascentMeters), 2)
+        XCTAssertGreaterThan(try XCTUnwrap(track.descentMeters), 2)
+        XCTAssertTrue(track.points.contains { $0.powerW != nil && $0.scooterSpeedKmh != nil })
+        let section = PhoneRouteText.section(track, units: "km")
+        XCTAssertEqual(section.title, "Phone & route")
+        XCTAssertEqual(section.caption, "85 fixes")
+        XCTAssertEqual(section.tiles.map(\.label), ["GPS distance", "Ascent / descent"])
+        XCTAssertEqual(section.tiles[0].value, RideHistoryText.distance(track.distanceMeters! / 1000, units: "km"))
+        XCTAssertTrue(section.tiles[1].value.hasPrefix("≈") && section.tiles[1].value.contains(" m / "), section.tiles[1].value)
+        XCTAssertEqual(PhoneRouteText.height(nil, units: "mi"), "—")
+        XCTAssertEqual(PhoneRouteText.height(10, units: "dual"), "33 ft / 10 m")
+        // The chart's phone series on its own clock (no scooter points): GPS speed in km/h, elevation in m.
+        let series = RideChartData.build([], phone: track, miles: false, fullDetail: true)
+        XCTAssertEqual(series[2].values.count, 85)
+        XCTAssertEqual(try XCTUnwrap(series[2].values.first?.value), 5.5 * 3.6, accuracy: 1e-9)
+        XCTAssertEqual(series[5].unit, "m")
+    }
 }
+

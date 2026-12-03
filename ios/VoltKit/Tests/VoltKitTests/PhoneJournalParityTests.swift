@@ -62,6 +62,46 @@ final class PhoneJournalParityTests: XCTestCase {
         }
     }
 
+    /// RideChartData.build's phone series (GPS speed, elevation, GPS acceleration) for the scripts' tracks against a
+    /// scooter ride on the same boot, none, and one on another boot; preview and full detail; km and miles.
+    func testThePhoneChartSeriesMatchJava() throws {
+        let json = try Parity.load("phone-journal-v1.json")
+        var cases = 0
+        for script in json["scripts"] as! [[String: Any]] {
+            guard let charts = script["charts"] as? [[String: Any]], let text = script["phone"] as? String else { continue }
+            let id = script["id"] as! String
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("phone-chart-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let raw = folder.appendingPathComponent(id + "-phone.csv")
+            try Data(text.utf8).write(to: raw)
+            let track = try PhoneTrack.load(id: id, raw: raw)
+            for c in charts {
+                let scooter = (c["scooter"] as! [[Any]]).map { r in
+                    RideStore.Point(wallMs: Int64(r[0] as! Int), monotonicMs: Int64(r[1] as! Int), elapsedMs: Int64(r[2] as! Int), segment: r[3] as! Int,
+                                    speedCoverageMs: 0, voltageV: nil, powerW: nil, speedKmh: nil, batteryPercent: nil, odometerKm: nil, chargingState: nil)
+                }
+                let built = RideChartData.build(scooter, phone: track, miles: c["miles"] as! Bool, fullDetail: c["full"] as! Bool)
+                let name = "\(script["name"]!) \(c["variant"]!) full=\(c["full"]!) miles=\(c["miles"]!)"
+                for (k, expect) in zip([2, 5, 6], c["series"] as! [[String: Any]]) {
+                    let line = built[k]
+                    XCTAssertEqual(line.key, expect["key"] as? String, name)
+                    XCTAssertEqual(line.unit, expect["unit"] as? String, name)
+                    let values = expect["values"] as! [[Any]]
+                    XCTAssertEqual(line.values.count, values.count, "\(name) \(line.key)")
+                    for (v, e) in zip(line.values, values) {
+                        XCTAssertEqual(v.time, Int64(e[0] as! Int), "\(name) \(line.key)")
+                        XCTAssertEqual(v.value.map { String($0.bitPattern, radix: 16) }, (e[1] as? String).map { String(UInt64($0, radix: 16)!, radix: 16) },
+                                       "\(name) \(line.key) at \(v.time)")
+                        XCTAssertEqual(v.segment, e[2] as! Int, "\(name) \(line.key)")
+                    }
+                }
+                cases += 1
+            }
+        }
+        XCTAssertEqual(cases, 36, "three tracks, three scooter rides, preview and full, km and miles")
+    }
+
     func testAnInvalidIdIsRefusedAsAndroidRefusesIt() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("phone-parity-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }

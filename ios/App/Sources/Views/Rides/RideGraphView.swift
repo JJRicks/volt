@@ -1,6 +1,6 @@
 // The ride's readings chart (RidesScreen.ChartPanel with RideChartView): "Readings", the series chips (power, wheel
-// speed, voltage, battery and energy per distance from RideChartData.build; the phone's GPS speed, elevation and GPS
-// acceleration wait for the phone sensors), each chosen series on its own scale with Android's line pattern, no line
+// speed, GPS speed, voltage, battery, elevation, GPS acceleration and energy per distance from RideChartData.build,
+// the phone's three from the ride's phone recording, "no data" without one), each chosen series on its own scale with Android's line pattern, no line
 // across a gap (Series.connects), a cursor that reads the real samples under it, and −, Fit and +. The chosen series
 // persist (ride_chart_series). Expand to full screen and pinch zoom are not on the iPhone yet.
 
@@ -10,6 +10,8 @@ import VoltKit
 struct RideChartPanel: View {
     /// The ride's preview points (RideStore.trend); nil while they're read (the placeholder shows).
     let points: [RideStore.Point]?
+    /// The ride's phone recording, when it has one (GPS speed, elevation, GPS acceleration).
+    var phone: PhoneTrack? = nil
     let ride: RideStore.Summary
     let units: String
     /// Where ride_chart_series lives (the app's settings: a string set, as Android's and the registry's).
@@ -37,14 +39,14 @@ struct RideChartPanel: View {
         return s.directionInferred ? label + " · " + TextCatalog.string("rides_direction_chip_unconfirmed") : label
     }
 
-    /// The series this chart offers: the scooter's (RideChartData.build without the phone's).
-    static let shownKeys: Set<String> = ["power_w", "speed_kmh", "voltage_v", "battery_percent", "wh_per_distance"]
+    /// The series this chart offers: build()'s eight (GPS accuracy and the distance line aren't on the iPhone yet).
+    static let shownKeys: Set<String> = Set(RideChartData.keys)
 
     var body: some View {
         let miles = units != "km"
         // An unsigned-current ride (the GT3 Max) plots inferred braking below zero, and Power says its direction is unconfirmed.
         let series: [RideChartData.Series] = points.map {
-            RideChartData.build($0, miles: miles, inferRegen: ride.unsignedCurrent).filter { Self.shownKeys.contains($0.key) }
+            RideChartData.build($0, phone: phone, miles: miles, inferRegen: ride.unsignedCurrent).filter { Self.shownKeys.contains($0.key) }
         } ?? []
         let selected = series.filter { chosen.contains($0.key) && $0.available }
         let duration = max(1, Double(series.map(\.endTime).max() ?? 1))
