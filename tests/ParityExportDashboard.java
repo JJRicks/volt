@@ -366,7 +366,7 @@ final class ParityExportDashboard {
 
     private static String slotText(DashboardConfig.SavedSlot slot, int index) {
         if (slot == null) return "none";
-        return slot.name + "|" + slot.savedAtMs + "|" + slot.widgetCount + "|" + slot.columns + "|"
+        return slot.name + "|" + (slot.savedAtMs > 1_790_000_000_000L ? SAVED_AT : slot.savedAtMs) + "|" + slot.widgetCount + "|" + slot.columns + "|"
                 + (DashboardConfig.voltSlotName(slot, index) == null ? "owner" : "volt") + "|" + DashboardConfig.displaySlotName(slot, index);
     }
 
