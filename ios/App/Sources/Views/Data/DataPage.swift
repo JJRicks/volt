@@ -82,10 +82,10 @@ struct DataReadings {
     init(_ c: ScooterConnection?) {
         guard let c else { map = OrderedMap(); simulating = false; linkUp = false; profile = nil; return }
         let metrics = c.readings.groups.flatMap(\.metrics)
-        let wall = Int64(Date().timeIntervalSince1970 * 1000)
+        // Dated from the last report's own wall and session times, so a reading's time doesn't move between redraws.
         let seen = c.lastSeen.flatMap { DisplayTime.wallMs($0) } ?? 0
-        map = StatsDisplayReadings.make(metrics: metrics, liveKeys: c.readings.liveKeys, sessionNowMs: c.sessionNowMs,
-                                        wallNow: wall, lastSeenWallMs: seen)
+        map = StatsDisplayReadings.make(metrics: metrics, liveKeys: c.readings.liveKeys, sessionNowMs: c.lastSeenSessionMs,
+                                        wallNow: seen, lastSeenWallMs: seen)
         simulating = c.isSimulated
         linkUp = c.phase == .ready
         profile = c.scooterID?.uuidString

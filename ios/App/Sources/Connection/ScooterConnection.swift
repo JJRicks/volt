@@ -529,6 +529,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     /// The session clock (SessionScheduler.nowMs).
     var sessionNowMs: Int64 { scheduler.nowMs }
+    /// The session clock when lastSeen was taken: with it, each live reading's wall time is fixed (Data's charts add a
+    /// live point once, by its own time).
+    private(set) var lastSeenSessionMs: Int64 = 0
 
     /// Diagnostics' Refresh (BleController.refresh(true)): the whole read bundle again. The asked time, or nil when
     /// nothing was sent (no open session).
@@ -694,6 +697,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         if let state = s.telemetry.metric("current_sign_state"), let n = state.numericValue, n.isFinite { powerSign.signState(n) }
         if let current = s.telemetry.number("current_a"), current.isFinite { powerSign.current(current) }
         lastSeen = Date()
+        lastSeenSessionMs = scheduler.nowMs
         if s.powerJudged { powerJudged = true }
         if s.power.lastPush > 0, s.power.lastPush != lastPushSeen { lastPushSeen = s.power.lastPush; onPush?() }
         keepLastKnown(force: false)
