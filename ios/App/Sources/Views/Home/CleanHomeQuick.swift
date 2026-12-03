@@ -58,9 +58,11 @@ enum CleanHomeQuickLogic {
             let ready = connection.phase == .ready
             let blocked = HomeChargeQuick.blocked(kind, plan: plan, live: ready, measuring: measuring)
             let look = HomeChargeQuick.look(kind, plan: plan, live: ready, measuring: measuring)
-            let armed = plan?.doneByEnabled == true && kind == .doneBy
-            let spoken: String = blocked ?? TextCatalog.string(armed ? "common_on" : "common_off")
-            return CleanQuickItem(id: id, entry: entry, state: look, pending: plan?.busy == true, spokenState: spoken)
+            // QuickAccessGrid's state words (On/Off from the switch, the time), then why it can't act now.
+            let words = HomeChargeQuick.stateWords(kind, plan: plan, measuring: measuring, clock: clockText, minuteClock: minuteText)
+            let spoken = [words, blocked].compactMap { $0 }.joined(separator: ", ")
+            return CleanQuickItem(id: id, entry: entry, state: look, pending: plan?.busy == true, spokenState: spoken.isEmpty ? nil : spoken,
+                                  dimmed: HomeChargeQuick.dimmed(kind, plan: plan, live: ready, measuring: measuring))
         }
         if id == HomeQuickActions.record {
             let on = recording
@@ -74,8 +76,9 @@ enum CleanHomeQuickLogic {
                                   spokenState: bar.word)
         }
         if let r = row(connection, entry.featureKey), r.kind == .toggle || r.kind == .choice {
-            // QuickAccessGrid.offValue: the decision's Off (its English choice), never a translated label.
-            let off: Int? = r.kind == .toggle ? r.options.first?.value : connection.session?.decision(r.key).offValue
+            // QuickAccessGrid.offValue: the decision's Off (its English choice), never a translated label; offline, the
+            // feature's own, so a choice last reported Off still draws as off.
+            let off: Int? = r.kind == .toggle ? r.options.first?.value : CleanHomeQuickLogic.offValue(r.key, decision: connection.session?.decision(r.key))
             let current = live && !r.lastKnown
             let state = QuickActionLayout.setting(r.current, off: off, live: current)
             let label: String? = r.current.flatMap { v in r.options.first { $0.value == v }?.label }
@@ -84,6 +87,25 @@ enum CleanHomeQuickLogic {
             return CleanQuickItem(id: id, entry: entry, state: state, pending: r.pending, spokenState: spoken)
         }
         return CleanQuickItem(id: id, entry: entry, state: nil, pending: false, spokenState: nil)
+    }
+
+    /// A wall time (ms) in Settings' time format (DisplayTime.clock).
+    static func clockText(_ wallMs: Int64) -> String {
+        DisplayTime.clock(wallMs: wallMs, use24Hour: AppSettingsState.use24Hour, locale: AppSettingsState.displayLocale)
+    }
+
+    /// A minute of the day, today, in Settings' time format (Charge done time's deadline, as QuickAccessGrid's Calendar).
+    static func minuteText(_ minute: Int) -> String {
+        let day = Calendar.current.startOfDay(for: Date())
+        let at = Calendar.current.date(bySettingHour: max(0, min(23, minute / 60)), minute: max(0, minute % 60), second: 0, of: day) ?? day
+        return clockText(DisplayTime.wallMs(at) ?? 0)
+    }
+
+    /// QuickAccessGrid.offValue: the mapped variant's Off where there's a live decision with choices (none where the model
+    /// has no Off, as energy recovery's Low, Medium and High), else the catalog feature's own.
+    static func offValue(_ key: String, decision: CapabilityResolver.Decision?) -> Int? {
+        if let decision, decision.variant != nil, !decision.values.isEmpty { return decision.offValue }
+        return ScooterCommands.feature(key)?.offValue
     }
 
     /// The page that holds a control (ControlsPages), for a control that isn't a direct toggle.

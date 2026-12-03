@@ -64,6 +64,29 @@ final class HomeStatusLineTests: XCTestCase {
 }
 
 final class HomeChargeQuickTests: XCTestCase {
+    /// #735 F02/F03: QuickAccessGrid's alpha (65% unless featureLive) and state words for the four charge actions.
+    func testDimmingAndStateWordsAsQuickAccessGrid() {
+        let clock: (Int64) -> String = { "T\($0)" }, minute: (Int) -> String = { "M\($0)" }
+        let plain = HomeChargeQuick.Plan(doneByMinuteOfDay: 450)
+        XCTAssertFalse(HomeChargeQuick.dimmed(.doneTime, plan: plain, live: false, measuring: false), "Charge done time works offline")
+        XCTAssertTrue(HomeChargeQuick.dimmed(.manual, plan: plain, live: false, measuring: false), "Charge on/off needs the link")
+        XCTAssertFalse(HomeChargeQuick.dimmed(.manual, plan: plain, live: true, measuring: false))
+        XCTAssertTrue(HomeChargeQuick.dimmed(.doneTime, plan: nil, live: true, measuring: false), "no schedule")
+        XCTAssertTrue(HomeChargeQuick.dimmed(.doneTime, plan: HomeChargeQuick.Plan(timeBlockedReason: "x"), live: true, measuring: false))
+        XCTAssertEqual(HomeChargeQuick.stateWords(.doneTime, plan: plain, measuring: false, clock: clock, minuteClock: minute), "M450")
+        XCTAssertEqual(HomeChargeQuick.stateWords(.manual, plan: plain, measuring: false, clock: clock, minuteClock: minute), "Off")
+        XCTAssertEqual(HomeChargeQuick.stateWords(.manual, plan: HomeChargeQuick.Plan(manualEnabled: true), measuring: false, clock: clock, minuteClock: minute), "On")
+        XCTAssertEqual(HomeChargeQuick.stateWords(.manual, plan: HomeChargeQuick.Plan(manualEnabled: true, startWallMs: 9), measuring: false,
+                                                  clock: clock, minuteClock: minute), "On • T9")
+        XCTAssertEqual(HomeChargeQuick.stateWords(.doneBy, plan: HomeChargeQuick.Plan(doneByEnabled: true, doneByMinuteOfDay: 450, doneByWallMs: 7),
+                                                  measuring: false, clock: clock, minuteClock: minute), "On • T7")
+        XCTAssertEqual(HomeChargeQuick.stateWords(.doneBy, plan: plain, measuring: true, clock: clock, minuteClock: minute), "Measuring")
+        XCTAssertEqual(HomeChargeQuick.stateWords(.startTime, plan: plain, measuring: false, clock: clock, minuteClock: minute), "Not scheduled")
+        XCTAssertEqual(HomeChargeQuick.stateWords(.manual, plan: HomeChargeQuick.Plan(busy: true), measuring: false, clock: clock, minuteClock: minute), "Updating…")
+        XCTAssertEqual(HomeChargeQuick.stateWords(.doneTime, plan: nil, measuring: false, clock: clock, minuteClock: minute), "—")
+        XCTAssertNil(HomeChargeQuick.stateWords(.manual, plan: nil, measuring: false, clock: clock, minuteClock: minute))
+    }
+
     typealias C = ChargeScheduleController
 
     func testKinds() {

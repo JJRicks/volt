@@ -14,6 +14,7 @@ struct ConnectionDetailsSheet: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var router: Router
     @Environment(\.dismiss) private var dismiss
+    @State private var showingBluetoothHint = false
 
     static func link(_ c: ScooterConnection) -> ConnectionDetails.Link {
         switch c.phase {
@@ -67,18 +68,24 @@ struct ConnectionDetailsSheet: View {
                 .padding(.top, 4)
             }
             .safeAreaInset(edge: .bottom) {
-                HStack(spacing: 12) {
-                    Button(ConnectionDetails.title(action)) { perform(action) }
-                        .buttonStyle(.bordered)
-                        .tint(ConnectionDetails.active(link) ? VoltPalette.text : VoltPalette.accent)
-                    Spacer()
-                    Button(TextCatalog.string("common_close")) { dismiss() }
-                        .buttonStyle(.borderedProminent)
-                        .tint(VoltPalette.accent)
+                // One line per button: side by side where both fit, else stacked, full width (never a word broken).
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        mainButton(action, link: link, full: false)
+                        Spacer()
+                        closeButton(full: false)
+                    }
+                    VStack(spacing: 10) {
+                        mainButton(action, link: link, full: true)
+                        closeButton(full: true)
+                    }
                 }
                 .font(VoltType.button.font)
                 .padding(.horizontal, 24)
                 .padding(.vertical, 12)
+            }
+            .alert(TextCatalog.string("ios_connection_bluetooth_off_hint"), isPresented: $showingBluetoothHint) {
+                Button(TextCatalog.string("common_ok")) {}
             }
             .navigationTitle(TextCatalog.string("main_connection_title"))
             .navigationBarTitleDisplayMode(.inline)
@@ -87,11 +94,32 @@ struct ConnectionDetailsSheet: View {
         .presentationDetents([.medium, .large])
     }
 
+    private func mainButton(_ action: ConnectionDetails.Action, link: ConnectionDetails.Link, full: Bool) -> some View {
+        Button { perform(action) } label: {
+            Text(ConnectionDetails.title(action)).lineLimit(1).fixedSize(horizontal: !full, vertical: false)
+                .frame(maxWidth: full ? .infinity : nil)
+        }
+        .buttonStyle(.bordered)
+        .tint(ConnectionDetails.active(link) ? VoltPalette.text : VoltPalette.accent)
+    }
+
+    private func closeButton(full: Bool) -> some View {
+        Button { dismiss() } label: {
+            Text(TextCatalog.string("common_close")).lineLimit(1).fixedSize(horizontal: !full, vertical: false)
+                .frame(maxWidth: full ? .infinity : nil)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(VoltPalette.accent)
+    }
+
     private func perform(_ action: ConnectionDetails.Action) {
+        // The phone's Bluetooth is off: no app can turn it on, and Volt's own settings page can't either. Say where.
+        if action == .turnOnBluetooth { showingBluetoothHint = true; return }
         dismiss()
         switch action {
         case .disconnect: connection.isSimulated ? model.exitSimulation() : model.disconnect()
-        case .allowBluetooth, .turnOnBluetooth: allowBluetooth()
+        case .allowBluetooth: allowBluetooth()
+        case .turnOnBluetooth: break
         case .addScooter: router.path = [.settings, .scooters]
         case .connect: connect()
         }

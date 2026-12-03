@@ -35,7 +35,11 @@ public protocol BackupRestoreStorage: BackupStorage {
 }
 public extension BackupRestoreStorage {
     func syncDirectory(_ directory: URL) throws { try Durable.syncDirectory(directory) }
-    func usableSpace(_ directory: URL) -> Int64 {
+    func usableSpace(_ directory: URL) -> Int64 { BackupSpace.usable(directory) }
+    func step(_ boundary: String) throws {}
+}
+enum BackupSpace {
+    static func usable(_ directory: URL) -> Int64 {
         // Java's File.getUsableSpace gives 0 when it can't tell, which refuses the restore; so does this.
         #if canImport(Darwin)
         if let important = (try? directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage {
@@ -45,7 +49,6 @@ public extension BackupRestoreStorage {
         let free = (try? FileManager.default.attributesOfFileSystem(forPath: directory.path))?[.systemFreeSize] as? NSNumber
         return free?.int64Value ?? 0
     }
-    func step(_ boundary: String) throws {}
 }
 
 /// BackupArchive.Plan: the effect the rider reviewed. `preferences` holds only the namespaces it changes.

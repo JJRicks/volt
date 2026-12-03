@@ -17,6 +17,8 @@ struct CleanQuickItem: Identifiable {
     let pending: Bool
     /// What VoiceOver says after the name ("On", "Locked"), if anything.
     let spokenState: String?
+    /// Drawn at 65% though it has no state look of its own (a charge action that can't act now: QuickAccessGrid's alpha).
+    var dimmed = false
 }
 
 struct CleanQuickActions: View {
@@ -71,7 +73,7 @@ private struct RoundAction: View {
         let look = item.state?.look ?? .off
         let on = look == .on
         let unknown = look == .unknown
-        let dimmed = item.state?.dimmed == true
+        let dimmed = item.state?.dimmed == true || item.dimmed
         VStack(spacing: CGFloat(QuickActionLayout.nameGapDp)) {
             ZStack {
                 if unknown {
