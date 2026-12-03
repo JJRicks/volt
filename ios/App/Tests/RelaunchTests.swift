@@ -342,4 +342,78 @@ final class RelaunchTests: XCTestCase {
         XCTAssertEqual(RestorationDebug.wakeArguments(["Volt"], background: false, defaults: settings), ["Volt"])
         XCTAssertEqual(RestorationDebug.wakeArguments(["Volt"], background: true, defaults: settings), ["Volt"], "cleared by a plain launch")
     }
+
+    // MARK: #732's review follow-ups
+
+    /// Holds the rides queue (so the relaunch's library open waits) until the returned gate is opened.
+    private func holdLibrary(_ p: Process) -> DispatchSemaphore {
+        let gate = DispatchSemaphore(value: 0)
+        p.model.rides.queue.async { gate.wait() }
+        return gate
+    }
+
+    /// F01: Volt brought to the front while the library opens isn't then treated as out of sight: no ten-second stop.
+    func testTheRiderOpeningVoltDuringTheOpenKeepsTheLinkOnScreen() throws {
+        let first = process()
+        let p = process(startMs: first.clock.nowMs + 20_000)
+        let gate = holdLibrary(p)
+        p.model.restoration.relaunched(restored: [scooter.peripheralID!])
+        p.model.restoration.isBackground = { false } // the rider opens Volt now
+        p.model.appVisible(true)
+        gate.signal()
+        settle(p) { p.model.restoration.lastPlan != nil }
+        p.clock.advance(3_000)
+        XCTAssertEqual(p.model.connection?.phase, .ready)
+        p.clock.advance(15_000)
+        XCTAssertEqual(p.model.connection?.phase, .ready, "on screen: no ten-second stop")
+        XCTAssertNotEqual(p.model.connection?.pausedInBackground, true)
+    }
+
+    /// F03: the rider's Disconnect or Cancel while the library opens wins over the relaunch's connect.
+    func testARiderDisconnectDuringTheOpenSkipsTheRelaunchsConnect() throws {
+        let first = process()
+        let p = process(startMs: first.clock.nowMs + 20_000)
+        let gate = holdLibrary(p)
+        p.model.restoration.relaunched(restored: [scooter.peripheralID!])
+        p.model.restoration.isBackground = { false }
+        p.model.appVisible(true) // auto_connect: the connection starts on screen
+        let c = try XCTUnwrap(p.model.connection)
+        p.model.disconnect() // ...and the rider cancels it
+        XCTAssertEqual(c.phase, .closed)
+        gate.signal()
+        settle(p) { p.model.restoration.lastPlan != nil }
+        p.clock.advance(3_000)
+        XCTAssertEqual(p.model.restoration.lastPlan?.connect, true, "the plan would connect")
+        XCTAssertEqual(c.phase, .closed, "the rider's cancel stands")
+    }
+
+    /// F05: a recent-rides load asked while the relaunch's library open runs (without one) happens when it's done.
+    func testARecentRidesLoadAskedDuringTheOpenIsKept() throws {
+        let p = process()
+        let gate = holdLibrary(p)
+        p.model.restoration.relaunched(restored: [])
+        p.model.rides.open() // the Ride page appears
+        XCTAssertEqual(p.model.rides.history, .loading)
+        gate.signal()
+        settle(p) { p.model.rides.history == .loaded }
+        XCTAssertEqual(p.model.rides.history, .loaded)
+    }
+
+    /// F02: the rider's manual stop holds auto-record; a relaunch that takes back that scooter's connection keeps the
+    /// hold, a relaunch without it (or a plain launch) doesn't.
+    func testTheRidersAutoRecordHoldSurvivesARelaunchOnItsConnection() throws {
+        let first = try recordingProcess()
+        XCTAssertEqual(first.model.rides.stop(), .stopped)
+        settle(first)
+        XCTAssertTrue(first.model.rides.autoStartPolicy.recordHeld)
+        XCTAssertEqual(settings.string(forKey: RideController.riderHoldKey), scooter.id.uuidString, "kept with its scooter")
+        let p = relaunch(after: first, restored: [scooter.peripheralID!])
+        XCTAssertTrue(p.model.rides.autoStartPolicy.recordHeld, "the same connection: still held")
+        // Nothing restored: a new connection, no hold.
+        let q = relaunch(after: p, restored: [])
+        XCTAssertFalse(q.model.rides.autoStartPolicy.recordHeld)
+        // A plain launch forgets it.
+        q.model.rides.forgetRiderHold()
+        XCTAssertNil(settings.string(forKey: RideController.riderHoldKey))
+    }
 }

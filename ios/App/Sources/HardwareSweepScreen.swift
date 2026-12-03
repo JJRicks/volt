@@ -112,7 +112,8 @@ final class HardwareSweepController: ObservableObject, HardwareSweepHost {
                 // The serial's last 4 and the address tag too, so an earlier trail still matches after a forget and re-add.
                 scooter = HardwareSweep.ScooterRef(id: pick.id.uuidString, name: model.displayName(pick),
                                                    serialLast4: String((pick.serial ?? "").suffix(4)),
-                                                   addressTag: pick.address.map { HardwareSweep.addressTag($0, salt: HardwareSweep.addressSalt(model.settings)) } ?? "")
+                                                   addressTag: pick.address.map { HardwareSweep.addressTag($0, salt: HardwareSweep.addressSalt(model.settings)) } ?? "",
+                                                   legacyAddressTag: pick.address.map { HardwareSweep.addressTag($0, salt: []) } ?? "")
                 connection = model.connect(pick.id)
                 line(TextCatalog.string("ios_sweep_connecting", model.displayName(pick)))
             }

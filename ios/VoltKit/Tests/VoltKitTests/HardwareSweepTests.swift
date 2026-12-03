@@ -679,8 +679,10 @@ final class HardwareSweepTests: XCTestCase {
         acked.trail.entries = [old]
         let ran = acked.run(.init(mode: .run, acknowledgeUnfinished: true)).report
         XCTAssertTrue(ran.verdict.hasPrefix("PASS"), HardwareSweep.text(ran))
-        XCTAssertEqual(acked.trail.entries, [old])
-        XCTAssertEqual(acked.run(.init(mode: .run)).report.unfinished, old, "it still asks")
+        // #732 F08: the serial-only entry the owner was shown and acknowledged goes with the acknowledgement (before, it
+        // stayed for good and every later run stopped on it).
+        XCTAssertEqual(acked.trail.entries, [])
+        XCTAssertNil(acked.run(.init(mode: .run)).report.unfinished, "acknowledged once, not asked again")
 
         // By address tag, before connecting (the entry's serial ending differs: the tag decides).
         let address = try XCTUnwrap(HardwareAddress(text: "AA:BB:CC:DD:EE:01"))
@@ -907,6 +909,44 @@ final class HardwareSweepTests: XCTestCase {
         XCTAssertFalse(report.readingsNotReread.contains("remaining_range_km"), "\(report.readingsNotReread)")
         XCTAssertEqual(Set(report.readingsNotReread), Set(report.readingsBefore.keys).subtracting(report.readingsAfter.keys))
         XCTAssertTrue(Set(report.readingsNotReread).isSubset(of: Set(report.readingsBefore.keys)))
+    }
+
+    // MARK: #732 follow-ups
+
+    /// F06: a trail written before the salt (its tag unsalted) still matches the scooter re-added with the same address.
+    func testATrailFromBeforeTheSaltStillMatches() throws {
+        let address = try XCTUnwrap(HardwareAddress(text: "AA:BB:CC:DD:EE:01"))
+        let other = try XCTUnwrap(HardwareAddress(text: "AA:BB:CC:DD:EE:02"))
+        var legacy = HardwareSweep.TrailEntry(scooterID: "scooter-OLD", scooterName: "Commuter", serialLast4: "0000", control: "cruise_control",
+                                              original: 0, originalLabel: "Off", target: 1, targetLabel: "On", startedUTC: "x")
+        legacy.addressTag = HardwareSweep.addressTag(address, salt: [])
+        let me = HardwareSweep.ScooterRef(id: "scooter-NEW", name: "Commuter", addressTag: HardwareSweep.addressTag(address, salt: Self.salt),
+                                          legacyAddressTag: HardwareSweep.addressTag(address, salt: []))
+        XCTAssertEqual(legacy.match(me), .tag)
+        XCTAssertTrue(legacy.surelyBelongs(to: me))
+        let notMe = HardwareSweep.ScooterRef(id: "scooter-NEW", name: "Commuter", addressTag: HardwareSweep.addressTag(other, salt: Self.salt),
+                                             legacyAddressTag: HardwareSweep.addressTag(other, salt: []))
+        XCTAssertNil(legacy.match(notMe), "another address still rules it out")
+        let rig = Rig()
+        rig.ref = me
+        rig.trail.entries = [legacy]
+        let refused = rig.run(.init(mode: .run)).report
+        XCTAssertEqual(refused.unfinished, legacy)
+        XCTAssertTrue(rig.changes.isEmpty)
+    }
+
+    /// F08: a run shows the entry surely its own before one matching only by the serial, so a serial-only entry never
+    /// hides a newer real unfinished step.
+    func testASureEntryIsShownBeforeASerialOnlyOne() {
+        let serialOnly = HardwareSweep.TrailEntry(scooterID: "scooter-OLD", scooterName: "Commuter", serialLast4: "4567", control: "headlight",
+                                                  original: 1, originalLabel: "On", target: 0, targetLabel: "Off", startedUTC: "x")
+        let mine = HardwareSweep.TrailEntry(scooterID: Rig.me.id, scooterName: "Commuter", serialLast4: "4567", control: "cruise_control",
+                                            original: 0, originalLabel: "Off", target: 1, targetLabel: "On", startedUTC: "y")
+        let rig = Rig()
+        rig.trail.entries = [serialOnly, mine]
+        XCTAssertEqual(rig.run(.init(mode: .run)).report.unfinished, mine)
+        XCTAssertEqual(HardwareSweep.firstUnfinished([serialOnly, mine], HardwareSweep.ScooterRef(id: "x", name: "", serialLast4: "4567")), serialOnly,
+                       "with nothing sure, the serial match still asks")
     }
 }
 #endif

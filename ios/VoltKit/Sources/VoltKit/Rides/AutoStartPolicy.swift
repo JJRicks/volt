@@ -32,7 +32,15 @@ public final class AutoStartPolicy {
     public static let rideOnKmh = 10.0
     public static let rideOnMs: Int64 = 3000
 
-    private var linked = false, recordHeldByRider = false, rideModeHeldByRider = false
+    private var linked = false, rideModeHeldByRider = false
+    private var recordHeldByRider = false {
+        didSet { if recordHeldByRider != oldValue { recordHoldChanged?(recordHeldByRider) } }
+    }
+    /// iPhone: each change of the rider's recording hold, so the app keeps it with the connection it belongs to (a
+    /// Bluetooth relaunch is a new process on the same connection; Android's service keeps it in memory).
+    public var recordHoldChanged: ((Bool) -> Void)?
+    /// iPhone: a relaunch that took back the connection the hold was set on restores it.
+    public func restoreRiderRecordHold() { recordHeldByRider = true; recordRelease = false }
     private var startFailed = false, autoOpened = false
     private var sessionEnded = false
     private var generation = 0

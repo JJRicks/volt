@@ -102,6 +102,7 @@ final class RideController: ObservableObject {
         }
         // Swiped away while recording (ScooterService.onDestroy): the "Service ended" gap. iOS ending a suspended Volt
         // sends nothing; the next launch recovers the ride either way.
+        keepRiderHold()
         terminateWatch = NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             self?.serviceEnded()
         }
@@ -130,6 +131,8 @@ final class RideController: ObservableObject {
         // A failed open is tried again (the Ride page, the next time Volt comes up).
         guard !opening, !storageReady else {
             if warmRecent && storageReady && history == .loading && !loading { loadRecent() }
+            // Asked while a background open runs (warmRecent false there): the recent rides load when it's done.
+            if warmRecent && opening { recentAsked = true }
             then?()
             return
         }
@@ -160,7 +163,7 @@ final class RideController: ObservableObject {
                     if staleFailed { stepsHeld = true; stopFailed() } else if summary != nil { startTicking(); phoneStart() }
                     if let stale { stopped(stale) }
                     then?()
-                    if warmRecent { loadRecent() }
+                    if warmRecent || recentAsked { recentAsked = false; loadRecent() }
                 }
             } catch {
                 DispatchQueue.main.async { [self] in storageFailed = true; opening = false; history = .unreadable; then?() }
@@ -174,6 +177,8 @@ final class RideController: ObservableObject {
     /// An open was asked for and none has succeeded yet (still opening, or failed): scooter changes wait.
     var awaitingLibrary: Bool { openAsked && !storageReady }
     private var openAsked = false
+    /// A recent-rides load asked for while the library was opening without one (F05).
+    private var recentAsked = false
 
     /// Waits until every queued task has run (tests; and Back up & restore's pause, off the main thread, so its second
     /// busy check sees a ride start caught midway: AppBackupHost.register).
@@ -416,11 +421,15 @@ final class RideController: ObservableObject {
     /// The phone's sensors in the ride (PhoneSensors; nil in tests that don't ask for them).
     var phone: PhoneSensors?
 
-    /// startPhoneRecording: the recording (new or recovered) records the phone's sensors too.
+    /// Whether Volt is on screen by iOS's own account: a background relaunch (#732) recovers a ride before the scene
+    /// ever says Volt left the screen. Tests set it.
+    var inForeground: () -> Bool = { UIApplication.shared.applicationState != .background }
+
+    /// startPhoneRecording: the recording (new or recovered) records the phone's sensors too; GPS only on screen.
     private func phoneStart() {
         guard let phone, let id = active?.id else { return }
         let f = facts()
-        phone.rideStarted(id, visible: f.visible, simulating: f.simulating)
+        phone.rideStarted(id, visible: f.visible && inForeground(), simulating: f.simulating)
     }
 
     /// AppModel: the recording reason changed (WorkReasons.recording), so the work policy runs again.
@@ -435,7 +444,26 @@ final class RideController: ObservableObject {
     var timeZone: () -> TimeZone = { TimeZone.current }
 
     /// The process's auto-record holds (AutoStartPolicy.shared; tests give each model its own).
-    var autoStartPolicy: AutoStartPolicy = .shared
+    var autoStartPolicy: AutoStartPolicy = .shared { didSet { keepRiderHold() } }
+
+    /// The rider's manual-stop hold on auto-record, kept with the scooter whose connection it belongs to (iPhone: a
+    /// Bluetooth relaunch is a new process on the same connection). This phone only, never backed up.
+    static let riderHoldKey = "ios_auto_record_rider_hold"
+    private func keepRiderHold() {
+        let settings = self.settings
+        autoStartPolicy.recordHoldChanged = { [weak self] held in
+            if !held { settings.removeObject(forKey: RideController.riderHoldKey) }
+            else if let profile = self?.linkNow().profile { settings.set(profile, forKey: RideController.riderHoldKey) }
+        }
+    }
+    /// A relaunch took back this scooter's connection: a hold the rider set on it holds again.
+    func restoreRiderHold(for scooter: String) {
+        guard settings.string(forKey: RideController.riderHoldKey) == scooter else { return }
+        let policy = autoStartPolicy
+        queue.async { policy.restoreRiderRecordHold() }
+    }
+    /// A launch that isn't a Bluetooth relaunch starts a new connection: no hold carries over (as Android's new service).
+    func forgetRiderHold() { settings.removeObject(forKey: RideController.riderHoldKey) }
 
     /// A number for each new Session (BleController.connectionGeneration): a new object is a new connection, even at
     /// an address an ended one used.
