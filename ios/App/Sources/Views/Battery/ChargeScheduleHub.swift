@@ -288,7 +288,7 @@ final class ChargeScheduleHub: ObservableObject {
     func scope() -> String {
         if let c = connection, c.isSimulated {
             let pid = c.session?.descriptor.advertisedPid ?? ""
-            return "simulation:\(simulationRun):" + pid
+            return "simulation:" + String(simulationRun) + ":" + pid
         }
         return model?.activeScooter?.id.uuidString ?? ""
     }
