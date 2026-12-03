@@ -328,10 +328,7 @@ struct VoltDashboard: View {
             let moving = state.r.speed.live && (state.r.speed.raw ?? 0) > 0
             let style = OdometerAttention.style(unacknowledged: record.unacknowledged, opens: true, motion: !reduceMotion, riding: false, moving: moving)
             Button { showingCarry = true } label: {
-                pair
-                    .overlay(alignment: .topTrailing) {
-                        if style != .NONE { OdometerCarryDot(ringing: style == .SONAR).offset(x: 14, y: 6) }
-                    }
+                Pair(label: pair.label, value: pair.value, accent: pair.accent, cue: style)
                     .frame(minHeight: 48, alignment: .topLeading)
                     .contentShape(Rectangle())
             }
@@ -415,6 +412,9 @@ private struct Pair: View {
     let label: String
     let value: ValueText
     var accent = false
+    /// The odometer carry-over's cue (OdometerSonar): just past the number's end, level with the top of its digits.
+    var cue: OdometerAttention.Style = .NONE
+    @ScaledMetric(relativeTo: .title3) private var capHeight: CGFloat = 15
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -424,11 +424,18 @@ private struct Pair: View {
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(value.number).font(VoltType.readingValue.font).monospacedDigit()
                 if !value.unit.isEmpty { Text(value.unit).font(VoltType.unit(of: VoltType.readingValue).font) }
+                if cue != .NONE {
+                    // Just past the number's end, its top level with the digits' top (cap height above the baseline).
+                    OdometerCarryDot(ringing: cue == .SONAR)
+                        .alignmentGuide(.firstTextBaseline) { $0[.top] + capHeight }
+                        .padding(.leading, 1)
+                }
             }
             .foregroundStyle(!value.live ? VoltPalette.muted
                              : accent && value.number != L.noReading ? VoltPalette.accentText : VoltPalette.text)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
+
             // Both units: the metric reading on its own line under the imperial one, its unit small too.
             if let second = value.secondary {
                 SecondaryReading(value: second, size: VoltType.secondaryReading.size, unitSize: VoltType.unit(of: VoltType.secondaryReading).size)

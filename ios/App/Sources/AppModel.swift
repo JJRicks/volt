@@ -409,7 +409,7 @@ final class AppModel: ObservableObject {
         // Android opens its ride store and warms the ride list when its service starts: here when Volt first comes up.
         if visible { rides.open(); rides.cameOnScreen() } else { rides.wentOffScreen() }
         // Volt opened again: every off-reconnect hold ends (BleController.visibility).
-        if visible, offHold.releaseAll() { log.info("Volt opened: reconnects resume") }
+        if visible { offHold.releaseAll() }
         let shown = backgroundStop.setVisible(visible, nowMs: policyClock.nowMs, reasons: workReasons,
                                               backgroundConnection: policyBackgroundConnection)
         switch shown {

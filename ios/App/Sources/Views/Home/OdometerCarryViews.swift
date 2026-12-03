@@ -17,19 +17,20 @@ struct OdometerCarryDot: View {
 
     var body: some View {
         let dot: CGFloat = 4
-        ZStack {
-            if ringing {
-                TimelineView(.animation) { context in
-                    let ms = Int64(context.date.timeIntervalSinceReferenceDate * 1000)
-                    let p = OdometerAttention.ring(ms)
-                    let r = CGFloat(OdometerAttention.ringRadius(dot: Float(dot), reach: Float(dot) * OdometerAttention.ringReach, progress: p))
-                    Circle().stroke(carryOrange, lineWidth: 2).frame(width: r * 2, height: r * 2)
-                        .opacity(Double(OdometerAttention.ringAlpha(p)))
+        // Only the dot takes room; the ring is drawn over the card around it, so nothing moves as it grows.
+        Circle().fill(carryOrange).frame(width: dot * 2, height: dot * 2)
+            .overlay {
+                if ringing {
+                    TimelineView(.animation) { context in
+                        let ms = Int64(context.date.timeIntervalSinceReferenceDate * 1000)
+                        let p = OdometerAttention.ring(ms)
+                        let r = CGFloat(OdometerAttention.ringRadius(dot: Float(dot), reach: Float(dot) * OdometerAttention.ringReach, progress: p))
+                        Circle().stroke(carryOrange, lineWidth: 2).frame(width: r * 2, height: r * 2)
+                            .opacity(Double(OdometerAttention.ringAlpha(p)))
+                    }
+                    .frame(width: dot * 2, height: dot * 2)
                 }
             }
-            Circle().fill(carryOrange).frame(width: dot * 2, height: dot * 2)
-        }
-        .frame(width: dot * 2 * CGFloat(OdometerAttention.ringReach), height: dot * 2 * CGFloat(OdometerAttention.ringReach))
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
