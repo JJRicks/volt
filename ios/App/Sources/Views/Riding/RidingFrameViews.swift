@@ -68,7 +68,7 @@ struct RidingStoppedOver<Content: View>: View {
             content().opacity(s.stoppedShown ? 0 : 1)
             if s.stoppedShown {
                 VStack(spacing: 6) {
-                    if let note = model.lockNote {
+                    if let note = model.lockNote, note != model.app?.connection?.controls.lock.note {
                         RidingLadder(rungs: [note], size: RidingMetrics.labelSize, weight: .medium, color: RidingColors.orange)
                     }
                     HStack(spacing: 16) {
@@ -90,7 +90,9 @@ struct RidingLock: View {
     @ObservedObject var model: RidingModel
     @ObservedObject var connection: ScooterConnection
     var body: some View {
-        LockBarView(bar: connection.controls.lock, connect: nil, toggle: { model.lockTap($0) }, cancel: nil)
+        // A tap the queue holds for a full stop shows on the bar (its side, waiting), and a second tap takes it back.
+        LockBarView(bar: connection.controls.lock.holding(model.lockQueue.requestedTarget), connect: nil,
+                    toggle: { model.lockTap($0) }, cancel: nil)
             .frame(maxWidth: .infinity)
     }
 }
@@ -529,8 +531,35 @@ struct RidingChart: View {
             let zero = plotTop + CGFloat(RidingFrames.TRACE_ZERO) * plotH
             context.fill(Path(CGRect(x: pad, y: zero, width: plotW, height: 1)), with: .color(VoltPalette.outline))
             if showsPower {
+                // Power as areas from the zero line (TraceView.area): draw in the accent above it, regen in the key's
+                // green below it, and a part whose direction isn't confirmed in muted grey; each run split where that changes.
                 let scale = RidingValues.PowerScale(drawW: snapshot.scaleDrawW, regenW: snapshot.scaleRegenW)
-                runs(snapshot.powerTrace, y: { RidingFrames.powerY($0.value, scale) }, color: VoltPalette.accent)
+                for run in RidingFrames.runs(snapshot.powerTrace) where !run.isEmpty {
+                    var from = 0
+                    for i in 1...run.count {
+                        if i < run.count && run[i].directionUnconfirmed == run[from].directionUnconfirmed { continue }
+                        let part = Array(run[(from > 0 ? from - 1 : 0)..<i])
+                        var area = Path()
+                        let firstX = point(part[0], 0).x
+                        area.move(to: CGPoint(x: firstX, y: zero))
+                        var lastX = firstX
+                        for p in part { let q = point(p, RidingFrames.powerY(p.value, scale)); area.addLine(to: q); lastX = q.x }
+                        area.addLine(to: CGPoint(x: lastX, y: zero))
+                        area.closeSubpath()
+                        if run[from].directionUnconfirmed {
+                            context.fill(area, with: .color(VoltPalette.muted.opacity(150.0 / 255)))
+                        } else {
+                            var above = context
+                            above.clip(to: Path(CGRect(x: pad, y: plotTop, width: plotW, height: zero - plotTop)))
+                            above.fill(area, with: .linearGradient(Gradient(colors: [VoltPalette.accent.opacity(220.0 / 255), VoltPalette.accent.opacity(70.0 / 255)]),
+                                                                    startPoint: CGPoint(x: 0, y: plotTop), endPoint: CGPoint(x: 0, y: zero)))
+                            var below = context
+                            below.clip(to: Path(CGRect(x: pad, y: zero, width: plotW, height: plotTop + plotH - zero)))
+                            below.fill(area, with: .color(VoltPalette.ok.opacity(200.0 / 255)))
+                        }
+                        from = i
+                    }
+                }
             }
             if showsSpeed {
                 let units = UnitPreferences.units()

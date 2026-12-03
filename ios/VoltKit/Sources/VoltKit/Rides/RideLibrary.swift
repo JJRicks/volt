@@ -320,11 +320,30 @@ public final class RideLibrary {
     /// each journal replayed once with LearnedRangeEstimate's inspector; the recording is left out, and an unfinished or
     /// unreadable journal counts as unreadable.
     public func learnedRange(profile: String, now: Int64) throws -> LearnedRangeEstimate.Result {
+        try RideLibrary.learnedRange(journals: journals(), excluding: active?.id, profile: profile, now: now)
+    }
+
+    /// The learned range from the rides folder alone, touching no library state: for a reader on its own queue
+    /// (ScooterService's capacityWorker), apart from the recorder's. `excluding`: the recording, if known.
+    public static func learnedRange(directory: URL, excluding: String?, profile: String, now: Int64) throws -> LearnedRangeEstimate.Result {
+        let entries: [URL]
+        do { entries = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) }
+        catch { throw RideLibraryError.cannotList }
+        let found: [(String, URL)] = entries.compactMap { url in
+            let name = url.lastPathComponent
+            guard name.hasSuffix(".csv") else { return nil }
+            let id = String(name.dropLast(4))
+            return RideLibrary.validId(id) ? (id, url) : nil
+        }.sorted { $0.0 < $1.0 }
+        return learnedRange(journals: found, excluding: excluding, profile: profile, now: now)
+    }
+
+    static func learnedRange(journals found: [(String, URL)], excluding: String?, profile: String, now: Int64) -> LearnedRangeEstimate.Result {
         var evidence: [LearnedRangeEstimate.Evidence] = []
         var unreadable = 0
-        for (id, url) in try journals() where id != active?.id {
+        for (id, url) in found where id != excluding {
             let inspector = LearnedRangeEstimate.Inspector()
-            guard stat(url) != nil, let parsed = try? RideJournal.replay(file: url, id: id, inspector: inspector) else {
+            guard RideFileTime.of(url) != nil, let parsed = try? RideJournal.replay(file: url, id: id, inspector: inspector) else {
                 unreadable += 1; continue
             }
             if profile != parsed.scooterId || parsed.lastWall < now - Int64(LearnedRangeEstimate.windowDays) * 86_400_000 { continue }

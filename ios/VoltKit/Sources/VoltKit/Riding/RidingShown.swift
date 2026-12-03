@@ -312,6 +312,12 @@ public enum RidingChipSamples {
             }
         case RidingLayout.CLOCK:
             out.append(contentsOf: clocks)
+        case RidingLayout.EFFICIENCY:
+            // A sign and three figures (RidingScreen.samples: Volt's own gates allow more, nothing justifies fewer).
+            out.append(f.quantity("-888", f.t("riding_unit_wh_per", distance)))
+        case RidingLayout.RIDE_ENERGY:
+            // Four figures: every Wh since riding mode opened.
+            out.append(f.quantity("8888", "Wh"))
         case RidingLayout.POWER:
             out.append("-8888 W")
         case RidingLayout.VOLTAGE:

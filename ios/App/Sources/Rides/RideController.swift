@@ -272,7 +272,7 @@ final class RideController: ObservableObject {
     func undo(_ id: String) {
         if undoOffer?.rideId == id { undoOffer = nil }
         let back = queue.sync { recorder?.undo(id) ?? false }
-        if back { loadRecent() }
+        if back { rangeGeneration += 1; loadRecent() }
     }
 
     /// The bar was shown for its time and went.
@@ -518,15 +518,33 @@ final class RideController: ObservableObject {
     /// it opened and closes when it has grown (MainActivity.dropAutoEndedRiding).
     private(set) var autoEnds: Int64 = 0
 
-    /// The learned range estimate for a scooter (ScooterService.requestLearnedRangeEstimate), worked out on the recorder's
-    /// queue from the saved rides and answered on the main thread; nil when the rides can't be read.
+    /// The learned range estimate for a scooter (ScooterService.requestLearnedRangeEstimate): from the rides folder on a
+    /// queue of its own (Android's capacityWorker), never the recorder's, so a long history never holds a start, a stop
+    /// or a tick, and the main thread never waits on it. Cached per scooter until a ride ends; callers asking while it
+    /// runs share the one replay. Answered on the main thread; nil when the rides can't be read.
     func learnedRangeEstimate(profile: String, _ done: @escaping (LearnedRangeEstimate.Result?) -> Void) {
-        let wall = wallClock()
-        queue.async { [weak self] in
-            let result = try? self?.recorder?.library.learnedRange(profile: profile, now: wall)
-            DispatchQueue.main.async { done(result) }
+        if let cached = rangeCache[profile], cached.generation == rangeGeneration { done(cached.result); return }
+        if rangeWaiting[profile] != nil { rangeWaiting[profile]?.append(done); return }
+        rangeWaiting[profile] = [done]
+        let wall = wallClock(), generation = rangeGeneration
+        let directory = root.appendingPathComponent("rides", isDirectory: true)
+        let recording = active?.id
+        rangeQueue.async { [weak self] in
+            let result = try? RideLibrary.learnedRange(directory: directory, excluding: recording, profile: profile, now: wall)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let result, generation == self.rangeGeneration { self.rangeCache[profile] = (generation, result) }
+                let waiting = self.rangeWaiting.removeValue(forKey: profile) ?? []
+                for answer in waiting { answer(result) }
+            }
         }
     }
+    /// Tests: the range replay's queue, to hold it and prove nothing else waits behind it.
+    let rangeQueue = DispatchQueue(label: "com.jjricks.volt.rides.range", qos: .utility)
+    private var rangeCache: [String: (generation: Int, result: LearnedRangeEstimate.Result)] = [:]
+    private var rangeWaiting: [String: [(LearnedRangeEstimate.Result?) -> Void]] = [:]
+    /// A ride ending (kept, held or removed) makes the cached estimates old (ScooterService's capacityGeneration).
+    var rangeGeneration = 0
     private var releaseBackgroundTime: (() -> Void)?
     private func holdBackground(_ want: Bool) {
         if want, releaseBackgroundTime == nil, let hold = backgroundTime() {
@@ -565,6 +583,7 @@ final class RideController: ObservableObject {
         pause = .none
         active = nil; latestPoint = nil
         queue.sync { queueError = nil; lastLink = nil }
+        rangeGeneration += 1
         if let outcome {
             // Counted kept or not: a riding mode open for it closes either way (ScooterService.stopRide's autoEnds.stopped).
             if outcome.endedByItself { autoEnds += 1 }

@@ -628,4 +628,61 @@ final class RidingScreenTests: XCTestCase {
         XCTAssertTrue(lockFrames().isEmpty)
         XCTAssertEqual(app.connection?.controls.lock.state, before)
     }
+
+    // MARK: the review of #725 (r2)
+
+    /// F01/F02: the learned range's replay runs on a queue of its own, so a start right after opening riding mode is
+    /// never held behind a long history, and the main thread never waits on it.
+    func testAStartIsNotHeldBehindTheRangeReplay() {
+        connect()
+        app.rides.rangeQueue.suspend()
+        let m = RidingModel(app: app, clock: clock, settings: settings, phone: owner)
+        m.start()
+        XCTAssertFalse(m.session.priorSet, "the replay is held")
+        let began = Date()
+        XCTAssertEqual(app.rides.start(), .started, "the recorder's queue is free")
+        settle()
+        XCTAssertLessThan(Date().timeIntervalSince(began), 2, "no wait on the replay")
+        XCTAssertTrue(app.rides.recording)
+        app.rides.rangeQueue.resume()
+        app.rides.drain(); settle()
+        XCTAssertTrue(m.session.priorSet, "and its answer lands afterwards")
+        // A second ask is answered from the cache without another replay.
+        app.rides.rangeQueue.suspend()
+        var answered = false
+        app.rides.learnedRangeEstimate(profile: scooter.id.uuidString) { _ in answered = true }
+        XCTAssertTrue(answered, "cached per scooter")
+        app.rides.rangeQueue.resume()
+        m.close()
+    }
+
+    /// F24: efficiency and ride energy have Android's samples (a sign and three figures; four figures).
+    func testEfficiencyAndEnergyChipsHaveTheirSamples() {
+        connect()
+        let m = open()
+        let efficiency = m.chipSamples(RidingLayout.EFFICIENCY)
+        XCTAssertTrue(efficiency.contains { $0.hasPrefix("-888") }, "\(efficiency)")
+        let energy = m.chipSamples(RidingLayout.RIDE_ENERGY)
+        XCTAssertTrue(energy.contains { $0.hasPrefix("8888") }, "\(energy)")
+        m.close()
+    }
+
+    /// F12/F11: a tap held for a full stop shows on the bar, and a second tap takes it back: nothing goes out.
+    func testASecondTapTakesAHeldLockTapBack() {
+        connect()
+        let m = open()
+        standStill(m)
+        let wasLocked = app.connection?.controls.lock.state == .locked
+        transport.ride(speedTenths: 8); clock.advance(500); settle()
+        m.lockTap(!wasLocked); settle()
+        let shown = app.connection!.controls.lock.holding(m.lockQueue.requestedTarget)
+        XCTAssertTrue(shown.pending, "the bar shows the held tap, waiting")
+        XCTAssertEqual(shown.pendingLocks, !wasLocked)
+        XCTAssertEqual(shown.target, wasLocked, "its next tap goes back")
+        m.lockTap(shown.target!); settle()
+        XCTAssertFalse(m.lockQueue.waiting, "taken back")
+        transport.ride(speedTenths: 0); for _ in 0..<4 { clock.advance(1_000); settle() }
+        XCTAssertTrue(lockFrames().isEmpty, "nothing goes out")
+        m.close()
+    }
 }

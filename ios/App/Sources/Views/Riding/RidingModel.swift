@@ -127,12 +127,14 @@ final class RidingModel: ObservableObject {
         guard !closed else { return }
         lockNote = nil
         guard lockQueue.request(confirmed: lockConfirmed(), target: locked, now: clock.nowMs, stoppedOnly: true) else { return }
+        objectWillChange.send()
         pumpLock()
     }
 
     /// One look at a waiting tap: each refresh, and at once after a tap.
     private func pumpLock() {
         guard !closed, lockQueue.waiting, let app, let c = app.connection else { return }
+        defer { if !lockQueue.waiting { objectWillChange.send() } }
         let now = clock.nowMs
         let ready = c.phase == .ready
         let moving = CapabilityResolver.text(.moving)
@@ -158,7 +160,6 @@ final class RidingModel: ObservableObject {
             case .refused(_, let words), .invalid(let words): lockQueue.refused(); lockNote = words; return
             default: break
             }
-            if !lockQueue.waiting { lockNote = c.controls.lock.note }
         case .revert:
             lockNote = lockQueue.takeFailure()
         default:
@@ -166,8 +167,12 @@ final class RidingModel: ObservableObject {
         }
     }
 
+    private func driveModeProduct() -> Int {
+        app?.connection?.session.map { ModelRegistry.driveModeLabelProduct($0.descriptor) } ?? 0
+    }
+
     func chipSamples(_ content: String) -> [String] {
-        let product = app?.connection?.session.map { ModelRegistry.driveModeLabelProduct($0.descriptor) } ?? 0
+        let product = driveModeProduct()
         let clocks = RidingHighlightSize.CLOCK_SAMPLES.map { hms -> String in
             var day = Calendar(identifier: .gregorian)
             day.timeZone = zone()
@@ -180,7 +185,9 @@ final class RidingModel: ObservableObject {
                                          temperatureUnit: UnitPreferences.temperature(settings), driveModeProduct: product, clocks: clocks)
     }
 
-    func chipFit(key: String, _ make: () -> RidingChipFit) -> RidingChipFit {
+    func chipFit(key view: String, _ make: () -> RidingChipFit) -> RidingChipFit {
+        // What the samples depend on is in the key too: clock seconds and the scooter's drive-mode labels.
+        let key = view + "|" + (clockSeconds ? "s" : "m") + "|" + String(driveModeProduct())
         if let kept = chipFits[key] { return kept }
         let fit = make()
         chipFitsMade += 1
