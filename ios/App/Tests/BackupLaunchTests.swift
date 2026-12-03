@@ -35,11 +35,15 @@ final class BackupLaunchTests: XCTestCase {
         XCTAssertNil(AppBackupHost.busy(model), "idle: nothing recording, no library opening, no charging schedule work")
         // Off the main thread, as every backup and restore runs (the pause drains the recorder's queue there).
         let done = expectation(description: "paused and resumed off the main thread")
+        final class Outcome: @unchecked Sendable { var error: Error?; var pausedInside = false }
+        let outcome = Outcome()
         BackupFlow.queue.async {
-            XCTAssertNoThrow(try storage.writers.whilePaused { XCTAssertTrue(storage.writers.paused) })
+            do { try storage.writers.whilePaused { outcome.pausedInside = storage.writers.paused } } catch { outcome.error = error }
             done.fulfill()
         }
         wait(for: [done], timeout: 30)
+        XCTAssertNil(outcome.error)
+        XCTAssertTrue(outcome.pausedInside)
         XCTAssertFalse(storage.writers.paused)
     }
 
