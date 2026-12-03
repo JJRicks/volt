@@ -24,7 +24,7 @@ final class WakeLogCoreTests: XCTestCase {
         l.received(cmd: 0x70, count: 44)
         now = 500; l.setState(.background)
         now = 900; l.sent("poll"); l.tick()
-        now = 1_600; l.tick(); l.pollTimer()
+        now = 1_600; l.tick(); l.pollStarted(byReply: false); l.pollStarted(byReply: true)
         XCTAssertEqual(sink.lines, [
             "volt wake log · build 0.1.0 (7) · model UT5 MAX · serial …0001",
             "columns: utc, ms since launch, app state, event",
@@ -34,6 +34,7 @@ final class WakeLogCoreTests: XCTestCase {
             "2025-12-03T00:00:00.900Z 900 background tx poll",
             "2025-12-03T00:00:01.600Z 1600 background bg-left 12.3",
             "2025-12-03T00:00:01.600Z 1600 background timer",
+            "2025-12-03T00:00:01.600Z 1600 background poll-on-reply",
         ])
     }
 
@@ -49,6 +50,14 @@ final class WakeLogCoreTests: XCTestCase {
         now = 60_000; XCTAssertFalse(l.withholdPoll(), "once per launch")
         XCTAssertEqual(sink.lines.filter { $0.hasSuffix("quiet begin") || $0.hasSuffix("quiet end") }.count, 2)
         XCTAssertFalse(log(["-VoltWakeLog"], Lines()).withholdPoll(), "no -VoltWakeQuiet: never")
+        // Back in front mid-window: it ends at once, and for good.
+        let back = Lines()
+        let b = log(["-VoltWakeLog", "-VoltWakeQuiet", "60"], back)
+        now = 100_000; b.setState(.background)
+        now = 121_000; XCTAssertTrue(b.withholdPoll())
+        now = 130_000; b.setState(.active)
+        XCTAssertTrue(back.lines.last?.hasSuffix("quiet end") == true)
+        XCTAssertFalse(b.withholdPoll())
     }
 
     func testOptions() {
@@ -82,6 +91,51 @@ final class WakeLogCoreTests: XCTestCase {
         XCTAssertFalse(file.append(big), "5 MB cap")
         let size = try FileManager.default.attributesOfItem(atPath: file.url.path)[.size] as? Int
         XCTAssertLessThanOrEqual(size ?? .max, WakeLog.capBytes)
+    }
+
+    /// #722 review 5: a write that fails (here a handle that can't be written) never raises: append says no, and
+    /// logging stops quietly.
+    func testAFailedWriteStopsLoggingWithoutRaising() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("wake-ro-\(UUID().uuidString).txt")
+        XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: nil))
+        defer { try? FileManager.default.removeItem(at: url) }
+        let file = WakeLogFile(url: url, handle: try XCTUnwrap(FileHandle(forReadingAtPath: url.path)))
+        XCTAssertFalse(file.failed)
+        XCTAssertFalse(file.append("one"))
+        XCTAssertTrue(file.failed)
+        XCTAssertFalse(file.append("two"), "stays stopped")
+        let sink = Lines()
+        let l = WakeLog(options: WakeLogOptions.parse(["-VoltWakeLog"]), sink: file, monoMs: { 0 }, wallMs: { 0 }, backgroundLeft: { 1 })
+        l.received(cmd: 0x70, count: 44) // no throw, no crash
+        XCTAssertTrue(sink.lines.isEmpty)
+        XCTAssertEqual(try Data(contentsOf: url).count, 0)
+    }
+
+    /// #726 F09: Volt back in front ends a quiet window between ticks, after a suspension in which nothing ran (no
+    /// withheld tick, no frame). The silence watchdog counts from that moment, so the next poll goes out and the link
+    /// stays.
+    func testAWindowEndedOnReturnAfterASuspensionKeepsTheLink() throws {
+        let clock = ManualScheduler(startMs: 0)
+        let scooter = SimulatedScooter(owner: testOwner, style: .aes, serial: "N2538000US1234567", scheduler: clock)
+        let session = Session(owner: OwnerIdentity(hex: testOwner)!, expectedSerial: "N2538000US1234567", advertisedPid: "2538",
+                              link: scooter, scheduler: clock)
+        scooter.session = session
+        let sink = Lines()
+        let l = WakeLog(options: WakeLogOptions.parse(["-VoltWakeLog", "-VoltWakeQuiet", "120"]), sink: sink,
+                        monoMs: { clock.nowMs }, wallMs: { clock.nowMs }, backgroundLeft: { 1 })
+        session.wakeTap = l
+        session.linkReady()
+        clock.advance(3_000)
+        XCTAssertEqual(session.state, .ready)
+        l.setState(.background)
+        clock.advance(22_000) // the window begins at a tick after 20 s
+        XCTAssertTrue(sink.lines.contains { $0.hasSuffix(" quiet begin") })
+        clock.suspend(30_000) // suspended: no tick, no frame
+        l.setState(.active)
+        XCTAssertTrue(sink.lines.last?.hasSuffix(" quiet end") == true)
+        clock.advance(2_500)
+        XCTAssertEqual(session.state, .ready, sink.lines.suffix(6).joined(separator: "\n"))
+        XCTAssertTrue(sink.lines.suffix(6).contains { $0.hasSuffix(" tx poll") }, "polls resume")
     }
 }
 #endif

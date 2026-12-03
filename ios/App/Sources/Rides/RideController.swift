@@ -126,9 +126,15 @@ final class RideController: ObservableObject {
 
     /// Opens the library off the main thread (recovering an unfinished ride, as Android's service start does), then
     /// warms the recent rides at low priority. Called when the app becomes active; later calls do nothing.
-    func open(then: (() -> Void)? = nil) {
+    /// `warmRecent` false (a background relaunch for Bluetooth: about ten seconds): only the library and the recovery,
+    /// no recent rides; the next open with it (Volt on screen) warms them.
+    func open(warmRecent: Bool = true, then: (() -> Void)? = nil) {
         // A failed open is tried again (the Ride page, the next time Volt comes up).
-        guard !opening, !storageReady else { then?(); return }
+        guard !opening, !storageReady else {
+            if warmRecent && storageReady && history == .loading && !loading { loadRecent() }
+            then?()
+            return
+        }
         opening = true
         openAsked = true
         let wall = wallClock()
@@ -156,7 +162,7 @@ final class RideController: ObservableObject {
                     if staleFailed { stepsHeld = true; stopFailed() } else if summary != nil { startTicking() }
                     if let stale { stopped(stale) }
                     then?()
-                    loadRecent()
+                    if warmRecent { loadRecent() }
                 }
             } catch {
                 DispatchQueue.main.async { [self] in storageFailed = true; opening = false; history = .unreadable; then?() }
