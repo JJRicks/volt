@@ -909,6 +909,18 @@ extension RideRecordingTests {
         XCTAssertEqual(shown.title, OngoingNotice.content(f).title)
         XCTAssertEqual(shown.clockStart, Date(timeIntervalSince1970: Double(try XCTUnwrap(model.rides.active).startWallMs) / 1000))
         XCTAssertEqual(shown.staleText, TextCatalog.string("ble_status_disconnected"), "the stale form's words: Android's lost link")
+        // The link drops while Volt keeps running: nothing renews the activity, so iOS turns it stale (never a frozen
+        // reading drawn as current).
+        let updatesBeforeDrop = center.updates
+        transport.dropWithBluetoothOff()
+        for _ in 0..<60 { clock.advance(1_000); model.rides.tick(); model.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.001)); live.refresh() }
+        settle()
+        XCTAssertLessThanOrEqual(center.updates - updatesBeforeDrop, 1, "at most the change of state itself")
+        let staleAt = try XCTUnwrap(center.up[key]?.stale)
+        XCTAssertLessThan(staleAt, Date(timeIntervalSince1970: Double(base + clock.nowMs) / 1000), "stale by now")
+        transport.bluetoothOff = false
+        model.connection?.retryWaiting()
+        clock.advance(3_000); settle()
         // Stop from the activity: the Ride page's own stop; the activity ends at once; a second tap refuses.
         let changesBefore = transport.scooter?.changes.count ?? 0
         let refused = live.perform(action: OngoingNotice.Action.stopRecording.rawValue, key: key)

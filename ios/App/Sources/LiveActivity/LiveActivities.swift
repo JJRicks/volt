@@ -72,6 +72,9 @@ final class LiveActivities {
             || next.action != cur.state.action || next.saving != cur.state.saving || next.text != cur.state.text && cur.state.reading == nil
         if next.kind != cur.state.kind || next.actionLabel != cur.state.actionLabel { actionInFlight = nil }
         current = (cur.key, next)
+        // With the link down nothing is renewed but a change of state: the stale date runs out and iOS draws the lost
+        // link's words, so a reading the scooter no longer confirms never stays drawn as current.
+        if !f.linked && !changedState { return }
         send(force: changedState)
     }
 
