@@ -37,7 +37,7 @@ final class HomeFollowups3Tests: XCTestCase {
     }
 
     /// F08: the carry-over's explanation is reachable from Home style whichever readings Home shows; nothing without one.
-    func testTheCarryOverIsOfferedFromHomeStyle() {
+    func testTheCarryOverIsOfferedFromHomeStyle() throws {
         let km: (Double) -> String = { JavaFormat.fixed($0, 1) + " km" }
         XCTAssertNil(HomeStylePage.carryLine(nil, odometer: km))
         let base: Int64 = 1_760_000_000_000
@@ -45,12 +45,12 @@ final class HomeFollowups3Tests: XCTestCase {
         _ = record.observe(90_000, bits: MaintenanceDistance.bits32, frame: 1, wall: base)
         XCTAssertNil(HomeStylePage.carryLine(record, odometer: km), "nothing carried yet")
         _ = record.observe(100, bits: MaintenanceDistance.bits32, frame: 2, wall: base + 1_000)
-        _ = record.observe(101, bits: MaintenanceDistance.bits32, frame: 3, wall: base + 2_000)
+        _ = record.observe(100.1, bits: MaintenanceDistance.bits32, frame: 3, wall: base + 2_000) // within the 0.2 km jitter band
         XCTAssertEqual(record.carries.count, 1)
         let line = HomeStylePage.carryLine(record, odometer: km)
         XCTAssertEqual(line?.title, TextCatalog.string("dashboard_odometer_carry_title"))
         XCTAssertEqual(line?.includes, TextCatalog.string("dashboard_odometer_carry_includes", km(record.carriedKm),
-                                                          OdometerCarrySheet.date(record.last!.wall)))
+                                                          OdometerCarrySheet.date(try XCTUnwrap(record.last).wall)))
     }
 
     /// F09: a carried odometer drawn in both units is spoken in both, with the cue's words until opened.
