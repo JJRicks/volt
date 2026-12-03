@@ -82,7 +82,7 @@ final class RidingModel: ObservableObject {
     private(set) var layout: RidingLayout
     let clock: SessionScheduler
     let settings: UserDefaults
-    private weak var app: AppModel?
+    private(set) weak var app: AppModel?
     let phone: RidingPhone
     let brightness: RidingBrightness
     let picker = RidingFrames.PickerSheet()

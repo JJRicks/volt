@@ -9,15 +9,18 @@ import VoltKit
 
 enum RidingChipMeasure {
     static let gap = 8
-    static let valueSize: CGFloat = 22
-    static let nameSize: CGFloat = 13
+    // Android's Chip: value 17 sp, name 15 sp, 40 dp tall, 14 dp before and 16 after (6 when tight), 18 dp icons 6 dp off.
+    static let valueSize: CGFloat = 17
+    static let nameSize: CGFloat = 15
     static let padding: CGFloat = 14
-    static let tightPadding: CGFloat = 7
+    static let endPadding: CGFloat = 16
+    static let tightPadding: CGFloat = 6
     static let icon: CGFloat = 18
+    static let iconGap: CGFloat = 6
+    static let height: CGFloat = 40
 
-    static func font(_ weight: Saira.Weight, _ size: CGFloat) -> UIFont {
-        let scaled = UIFontMetrics(forTextStyle: .body).scaledValue(for: size)
-        return UIFont(name: weight.rawValue, size: scaled) ?? .systemFont(ofSize: scaled)
+    static func font(_ weight: Saira.Weight, _ size: CGFloat, _ typeSize: DynamicTypeSize) -> UIFont {
+        RidingType.uiFont(weight, size, typeSize)
     }
 
     static func width(_ text: String, _ font: UIFont) -> CGFloat {
@@ -30,8 +33,8 @@ enum RidingChipMeasure {
     }
 
     /// One chip's widths at each rung (RidingChipFit's rows: rung by chip).
-    static func widths(_ chips: [RidingShown]) -> [[Int]] {
-        let valueFont = font(.bold, valueSize), nameFont = font(.medium, nameSize)
+    static func widths(_ chips: [RidingShown], _ typeSize: DynamicTypeSize) -> [[Int]] {
+        let valueFont = font(.bold, valueSize, typeSize), nameFont = font(.medium, nameSize, typeSize)
         return (0..<RidingChipFit.RUNGS).map { rung in
             chips.map { c in
                 let value = width(widest(c.prefix + c.main + c.fraction + c.suffix), valueFont)
@@ -40,9 +43,9 @@ enum RidingChipMeasure {
                 var name: CGFloat = 0
                 if step == RidingChipFit.NAME_ICON, c.icon != nil { name = icon }
                 else if !names.isEmpty { name = width(names[min(step, names.count - 1)], nameFont) }
-                let pad = rung == RidingChipFit.TIGHT ? tightPadding : padding
-                let deco: CGFloat = rung < RidingChipFit.NO_ICONS && c.icon != nil && step != RidingChipFit.NAME_ICON ? icon + 4 : 0
-                return Int(ceil(pad * 2 + deco + name + 6 + value))
+                                let deco: CGFloat = rung < RidingChipFit.NO_ICONS && c.icon != nil && step != RidingChipFit.NAME_ICON ? icon + iconGap : 0
+                let ends = rung == RidingChipFit.TIGHT ? tightPadding * 2 : padding + endPadding
+                return Int(ceil(ends + deco + name + iconGap + value))
             }
         }
     }
@@ -62,7 +65,7 @@ struct RidingChipRow: View {
         if list.isEmpty { EmptyView() } else {
             GeometryReader { g in
                 let fit = model.chipFit(key: "row|\(spots.joined(separator: ","))|\(Int(g.size.width))|\(typeSize)") {
-                    RidingChipFit.choose(RidingChipMeasure.widths(list), gap: RidingChipMeasure.gap, room: Int(g.size.width))
+                    RidingChipFit.choose(RidingChipMeasure.widths(list, typeSize), gap: RidingChipMeasure.gap, room: Int(g.size.width))
                 }
                 HStack(spacing: CGFloat(RidingChipMeasure.gap)) {
                     ForEach(Array(list.enumerated()), id: \.offset) { i, chip in
@@ -70,7 +73,7 @@ struct RidingChipRow: View {
                     }
                 }
             }
-            .frame(height: 52)
+            .frame(height: RidingChipMeasure.height)
         }
     }
 }
@@ -84,7 +87,7 @@ struct RidingChipColumn: View {
         let list = spots.compactMap { model.snapshot.spots[$0] }.filter { RidingLayout.shows($0) }.compactMap { model.snapshot.readings[$0] }
         GeometryReader { g in
             let fit = model.chipFit(key: "column|\(spots.joined(separator: ","))|\(Int(g.size.width))|\(typeSize)") {
-                RidingChipFit.stack(RidingChipMeasure.widths(list), room: Int(g.size.width))
+                RidingChipFit.stack(RidingChipMeasure.widths(list, typeSize), room: Int(g.size.width))
             }
             VStack(alignment: .trailing, spacing: CGFloat(RidingChipMeasure.gap)) {
                 ForEach(Array(list.enumerated()), id: \.offset) { i, chip in
@@ -100,22 +103,23 @@ struct RidingChipColumn: View {
 struct RidingChip: View {
     let shown: RidingShown
     let rung: Int
+    @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
         let step = RidingChipFit.nameStep(rung)
-        let pad = rung == RidingChipFit.TIGHT ? RidingChipMeasure.tightPadding : RidingChipMeasure.padding
-        HStack(spacing: 6) {
+        HStack(spacing: RidingChipMeasure.iconGap) {
             if step == RidingChipFit.NAME_ICON, let icon = shown.icon {
                 Image(systemName: RidingIcons.symbol(icon)).font(.system(size: 15)).foregroundStyle(VoltPalette.muted)
             } else if !shown.rungs.isEmpty {
-                Text(shown.rungs[min(step, shown.rungs.count - 1)]).font(Saira.font(.medium, RidingChipMeasure.nameSize, relativeTo: .body))
+                Text(shown.rungs[min(step, shown.rungs.count - 1)]).font(RidingType.font(.medium, RidingChipMeasure.nameSize, typeSize))
                     .foregroundStyle(VoltPalette.muted).lineLimit(1).fixedSize()
             }
             Text(shown.prefix + shown.main + shown.fraction + shown.suffix)
-                .font(Saira.font(.bold, RidingChipMeasure.valueSize, relativeTo: .body))
-                .foregroundStyle(RidingColors.tone(shown.tone)).lineLimit(1).fixedSize().monospacedDigit()
+                .font(RidingType.font(.bold, RidingChipMeasure.valueSize, typeSize))
+                .foregroundStyle(RidingColors.tone(shown.tone)).lineLimit(1).fixedSize()
         }
-        .padding(.horizontal, pad)
-        .frame(height: 48)
+        .padding(.leading, rung == RidingChipFit.TIGHT ? RidingChipMeasure.tightPadding : RidingChipMeasure.padding)
+        .padding(.trailing, rung == RidingChipFit.TIGHT ? RidingChipMeasure.tightPadding : RidingChipMeasure.endPadding)
+        .frame(height: RidingChipMeasure.height)
         .background(Capsule().fill(VoltPalette.surface))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(shown.spokenReading)

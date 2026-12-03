@@ -148,3 +148,20 @@ struct RidingWeights: Layout {
         }
     }
 }
+
+/// Riding mode's words (labels, the pill, chips): Android's labelSp, the size times the phone's text size and Volt's own,
+/// capped at RidingFocus.LABEL_CAP times the designed size so a label never crowds out the number it names.
+enum RidingType {
+    static func size(_ base: CGFloat, _ typeSize: DynamicTypeSize) -> CGFloat {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
+        let scaled = UIFontMetrics(forTextStyle: .body).scaledValue(for: base, compatibleWith: traits) * VoltTextScale.factor
+        return min(scaled, base * CGFloat(RidingFocus.LABEL_CAP))
+    }
+    static func font(_ weight: Saira.Weight, _ base: CGFloat, _ typeSize: DynamicTypeSize) -> Font {
+        .custom(weight.rawValue, fixedSize: size(base, typeSize))
+    }
+    static func uiFont(_ weight: Saira.Weight, _ base: CGFloat, _ typeSize: DynamicTypeSize) -> UIFont {
+        let points = size(base, typeSize)
+        return UIFont(name: weight.rawValue, size: points) ?? .systemFont(ofSize: points)
+    }
+}

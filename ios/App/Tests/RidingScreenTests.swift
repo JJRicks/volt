@@ -399,4 +399,64 @@ final class RidingScreenTests: XCTestCase {
         XCTAssertEqual(bytes, editor.working.toJson(), "Android's bytes (RidingLayout.toJson)")
         m.close()
     }
+
+    // MARK: auto ride mode
+
+    /// MainActivity.maybeAutoOpenRiding through the host: the switch on, a real link moving, Volt in front with nothing
+    /// over its page; once per connection; backing out holds it; covered, in the background or simulated it never opens.
+    func testAutoRideModeOpensOnceAndBackingOutHoldsIt() {
+        app.rides.autoStartPolicy = AutoStartPolicy()
+        let host = RidingHost()
+        host.phone = owner
+        host.makeControls = { [unowned self] in self.phone }
+        connect()
+        transport.ride(speedTenths: 150); clock.advance(500); settle()
+        XCTAssertFalse(host.maybeAutoOpen(app, active: true, covered: false), "off by default")
+        settings.set(true, forKey: AutoStartPolicy.autoRideModeKey)
+        XCTAssertFalse(host.maybeAutoOpen(app, active: true, covered: true), "never over a sheet, dialog or the keyboard")
+        XCTAssertFalse(host.maybeAutoOpen(app, active: false, covered: false), "only while Volt is in front")
+        transport.ride(speedTenths: 0); clock.advance(500); settle()
+        XCTAssertFalse(host.maybeAutoOpen(app, active: true, covered: false), "only while moving")
+        transport.ride(speedTenths: 150); clock.advance(500); settle()
+        XCTAssertTrue(host.maybeAutoOpen(app, active: true, covered: false), "the switch on, moving, the page clear")
+        XCTAssertNotNil(host.model)
+        XCTAssertTrue(phone.idle, "riding mode as opened by hand")
+        host.riderClosed()
+        XCTAssertNil(host.model)
+        XCTAssertFalse(phone.idle)
+        clock.advance(1_000); transport.ride(speedTenths: 160); clock.advance(500); settle()
+        XCTAssertFalse(host.maybeAutoOpen(app, active: true, covered: false), "backing out holds it")
+        // A short Bluetooth gap and a reconnect: still the same riding session, still held.
+        transport.drop(); clock.advance(5_000); settle()
+        app.appVisible(true); clock.advance(3_000); settle()
+        transport.ride(speedTenths: 160); clock.advance(500); settle()
+        XCTAssertFalse(host.maybeAutoOpen(app, active: true, covered: false), "held across a short gap")
+        XCTAssertTrue(transport.all.allSatisfy { $0.changes.isEmpty }, "auto ride mode sends nothing to the scooter")
+    }
+
+    func testAutoRideModeNeverOpensOnTheSimulation() {
+        app.rides.autoStartPolicy = AutoStartPolicy()
+        settings.set(true, forKey: AutoStartPolicy.autoRideModeKey)
+        let host = RidingHost()
+        host.phone = owner
+        host.makeControls = { [unowned self] in self.phone }
+        let c = app.startSimulation(charge: SimulationScene.Charge(startPercent: 64, limit: 50))
+        c.simulationScene?.speedRaw = 290
+        clock.advance(3_000); settle()
+        XCTAssertFalse(host.maybeAutoOpen(app, active: true, covered: false), "as Android: never on the simulation")
+        XCTAssertNil(host.model)
+    }
+
+    /// The pill after the rider's Disconnect: not connected, in words, with when the scooter was last seen.
+    func testThePillSaysNotConnectedInWords() {
+        connect()
+        let m = open()
+        transport.ride(speedTenths: 120); clock.advance(1_000); settle()
+        XCTAssertTrue(m.snapshot.connectedTone)
+        app.disconnect(); clock.advance(2_000); settle()
+        XCTAssertFalse(m.snapshot.connectedTone)
+        XCTAssertFalse(m.snapshot.statusRungs.first?.isEmpty ?? true, "\(m.snapshot.statusRungs)")
+        print("pill after Disconnect: \(m.snapshot.statusRungs)")
+        m.close()
+    }
 }

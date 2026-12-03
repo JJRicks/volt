@@ -37,8 +37,7 @@ struct RidingCell: View {
             RidingNumber(shown: s, maxSize: maxSize, unitBelow: unitBelow, centered: centered)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             if let below {
-                Text(below).font(Saira.font(.regular, RidingMetrics.labelSize, relativeTo: .body)).foregroundStyle(RidingColors.dim)
-                    .lineLimit(1)
+                RidingLadder(rungs: [below], size: RidingMetrics.labelSize, color: RidingColors.dim)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -323,9 +322,8 @@ struct RidingHalo: View {
                     .frame(width: side * 0.64, height: side * 0.46)
                     .position(x: g.size.width / 2, y: top + side * 0.49)
                 if let caption = s.ringCaption {
-                    Text(caption).font(Saira.font(.medium, RidingMetrics.labelSize, relativeTo: .body))
-                        .foregroundStyle(s.speedLast != nil ? RidingColors.dim : VoltPalette.muted)
-                        .lineLimit(1)
+                    RidingLadder(rungs: [caption], size: RidingMetrics.labelSize, weight: .medium,
+                                 color: s.speedLast != nil ? RidingColors.dim : VoltPalette.muted)
                         .frame(width: side * 0.62)
                         .position(x: g.size.width / 2, y: top + side * 0.86)
                 }
@@ -393,10 +391,10 @@ struct RidingTrace: View {
     private var head: some View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                RidingNumber(shown: shown("big") ?? RidingShown(), maxSize: side ? 120 : 150, unitBelow: !short)
+                RidingNumber(shown: shown("big") ?? RidingShown(), maxSize: side ? 120 : 150, unitBelow: !(side && short))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if let last = s.speedLast {
-                    Text(last).font(Saira.font(.regular, RidingMetrics.labelSize, relativeTo: .body)).foregroundStyle(RidingColors.dim).lineLimit(1)
+                    RidingLadder(rungs: [last], size: RidingMetrics.labelSize, color: RidingColors.dim)
                 }
             }
             .accessibilityElement(children: .ignore)

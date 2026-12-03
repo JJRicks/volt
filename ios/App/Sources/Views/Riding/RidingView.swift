@@ -77,9 +77,10 @@ struct RidingView: View {
 
 /// Riding mode's simulation note, as Home's banner says it.
 struct RidingSimulationBanner: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
         Text(TextCatalog.string("main_simulation_banner"))
-            .font(Saira.font(.bold, 12, relativeTo: .caption))
+            .font(RidingType.font(.bold, 12, typeSize))
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 4)
@@ -148,7 +149,7 @@ struct RidingStatusPill: View {
         HStack(spacing: 10) {
             Circle().fill(dotColor).frame(width: 10, height: 10)
                 .opacity(snapshot.pulses && pulse ? 0.35 : 1)
-            RidingLadder(rungs: snapshot.statusRungs, size: 17, weight: .semibold, color: textColor)
+            RidingLadder(rungs: snapshot.statusRungs, size: 17, weight: .semibold, color: textColor, autoSize: true)
         }
         .padding(.horizontal, 18)
         .frame(maxWidth: .infinity, minHeight: RidingMetrics.touch, maxHeight: RidingMetrics.touch)
@@ -179,14 +180,24 @@ struct RidingLadder: View {
     let size: CGFloat
     var weight: Saira.Weight = .regular
     let color: Color
+    /// Android's fitStatusLine: each rung may settle a point at a time down to Ui.READABLE_FLOOR_SP (12) before the next
+    /// rung is tried. Off for labels, which keep their size.
+    var autoSize = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var sizes: [CGFloat] {
+        let top = RidingType.size(size, typeSize)
+        guard autoSize, top > 12 else { return [top] }
+        return Array(stride(from: top, through: 12, by: -1))
+    }
     var body: some View {
         ViewThatFits(in: .horizontal) {
             ForEach(Array(rungs.enumerated()), id: \.offset) { _, rung in
-                Text(rung).lineLimit(1).fixedSize()
+                ForEach(sizes, id: \.self) { points in
+                    Text(rung).font(.custom(weight.rawValue, fixedSize: points)).lineLimit(1).fixedSize()
+                }
             }
             Text("")
         }
-        .font(Saira.font(weight, size, relativeTo: .body))
         .foregroundStyle(color)
     }
 }

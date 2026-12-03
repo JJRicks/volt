@@ -10,6 +10,17 @@ import VoltKit
 /// (Android's riding mode works sideways; the rest of the iPhone app stays portrait).
 enum RidingOrientation {
     static var allowed: UIInterfaceOrientationMask = .portrait
+
+    /// Tells every view controller of the scene (the page and the cover over it) that the allowed set changed, then asks
+    /// the scene for it.
+    static func apply(_ scene: UIWindowScene?) {
+        guard let scene else { return }
+        for w in scene.windows {
+            var vc = w.rootViewController
+            while let c = vc { c.setNeedsUpdateOfSupportedInterfaceOrientations(); vc = c.presentedViewController }
+        }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: allowed)) { _ in }
+    }
 }
 
 /// The app delegate's one job: the orientations above (UIApplicationDelegate's supportedInterfaceOrientationsFor).
@@ -37,9 +48,7 @@ final class UIKitRidingPhone: RidingPhoneControls, RidingPhoneMemory {
         } else {
             RidingOrientation.allowed = RidingHost.shared.model != nil ? .allButUpsideDown : .portrait
         }
-        guard let scene else { return }
-        scene.windows.first?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: RidingOrientation.allowed)) { _ in }
+        RidingOrientation.apply(scene)
     }
 
     static func mask(_ o: UIInterfaceOrientation) -> UIInterfaceOrientationMask {
@@ -92,9 +101,39 @@ final class RidingHost: ObservableObject {
 
     /// The rider's own exit (Back or the back disc): Android's riderClosedRiding, which also holds auto ride mode.
     func riderClosed() {
-        riderLeftAt = model?.clock.nowMs
+        if let m = model {
+            riderLeftAt = m.clock.nowMs
+            // Backing out holds auto ride mode until the riding session really ends (AutoStartPolicy).
+            m.app?.rides.autoStartPolicy.riderLeftRidingMode()
+        }
         close()
     }
+
+    /// Auto ride mode (MainActivity.maybeAutoOpenRiding): at most once per connection, only while Volt is in front with
+    /// nothing over its page (no sheet, dialog or keyboard), the switch on and the scooter moving on a real link.
+    @discardableResult
+    func maybeAutoOpen(_ app: AppModel, active: Bool, covered: Bool) -> Bool {
+        guard model == nil else { return false }
+        let f = app.rideFacts()
+        let moving = !f.simulating && AutoStartPolicy.moving(connected: f.ready, speedRaw: f.speedRaw, sampleMs: f.speedMs, nowMs: app.rides.clock.nowMs)
+        let clear = AutoStartPolicy.screenClear(resumed: active, windowFocused: !covered, ridingOpen: false, onboarding: false,
+                                                inSetupOrEditor: false, textEntry: false)
+        let policy = app.rides.autoStartPolicy
+        guard policy.shouldOpenRidingMode(enabled: app.settings.bool(forKey: AutoStartPolicy.autoRideModeKey), moving: moving, screenClear: clear) else { return false }
+        policy.rideModeOpened()
+        open(app)
+        return true
+    }
+
+    /// Whether anything of Volt's covers its page: a sheet, a dialog or a full-screen flow presented over it, or the
+    /// keyboard up (Android's window focus and sheetShowing, inSetupOrEditor and a text field in focus).
+    static func pageCovered() -> Bool {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let window = scenes.flatMap(\.windows).first(where: \.isKeyWindow) else { return true }
+        if window.rootViewController?.presentedViewController != nil { return true }
+        return keyboardUp
+    }
+    static var keyboardUp = false
     /// The last time the rider left riding mode (auto ride mode's hold).
     private(set) var riderLeftAt: Int64?
 
@@ -106,10 +145,7 @@ final class RidingHost: ObservableObject {
         m.close()
         model = nil
         RidingOrientation.allowed = .portrait
-        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
-            scene.windows.first?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
-        }
+        RidingOrientation.apply(UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first)
     }
 
     /// The scene is going away (rebuilt, or the app ended): the phone is put back and the session kept for the next scene.
@@ -136,6 +172,13 @@ struct RidingModeHost: ViewModifier {
             .onChange(of: scenePhase) { _, phase in
                 host.model?.setForeground(phase == .active)
             }
+            // Auto ride mode looks at every change of the app's state (ScooterService.changed), as Android's activity does.
+            .onReceive(app.objectWillChange.receive(on: DispatchQueue.main)) { _ in
+                guard scenePhase == .active, host.model == nil else { return }
+                host.maybeAutoOpen(app, active: true, covered: RidingHost.pageCovered())
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in RidingHost.keyboardUp = true }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in RidingHost.keyboardUp = false }
             .onAppear {
                 host.attachPhone()
                 #if DEBUG
@@ -168,7 +211,28 @@ struct RidingScreenCover: View {
 struct RidingModeTile: View {
     @EnvironmentObject private var app: AppModel
     @EnvironmentObject private var host: RidingHost
+    @State private var settingsOpen = false
     var body: some View {
+        VStack(spacing: 8) {
+            tile
+            // Ride › Riding mode, the settings page (RidesScreen's link under the tiles).
+            Button { settingsOpen = true } label: {
+                HStack {
+                    Text(TextCatalog.string("hub_page_ride_riding")).font(Saira.font(.medium, 15, relativeTo: .body))
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(VoltPalette.muted)
+                }
+                .foregroundStyle(VoltPalette.text)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .padding(.horizontal, 14)
+                .background(RoundedRectangle(cornerRadius: 14).fill(VoltPalette.surface))
+            }
+            .buttonStyle(.plain)
+        }
+        .sheet(isPresented: $settingsOpen) { RidingSettingsPage().environmentObject(app) }
+    }
+
+    private var tile: some View {
         Button { host.open(app) } label: {
             VStack(alignment: .leading, spacing: 10) {
                 Image(systemName: "speedometer").font(.system(size: 26, weight: .semibold))

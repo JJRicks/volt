@@ -26,9 +26,17 @@ enum RidingLaunch {
         c.simulationScene?.speedRaw = scene == "moving" ? 290 : 0
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
             let model = host.open(app)
-            if args.string(forKey: "VoltRidingRotate") == "landscape",
-               let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
-                scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { _ in }
+            if args.string(forKey: "VoltRidingRotate") == "landscape" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+                    for w in scene.windows {
+                        w.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+                        w.rootViewController?.presentedViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+                    }
+                    scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { error in
+                        NSLog("riding render rotate: %@", String(describing: error))
+                    }
+                }
             }
             if args.string(forKey: "VoltRidingSheet") == "editor" {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { model?.showEditorForRender() }

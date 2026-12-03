@@ -52,7 +52,7 @@ struct RidingEditorSheet: View {
             }
             .navigationTitle(TextCatalog.string("riding_layout_title"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(TextCatalog.string("riding_alert_close")) { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(TextCatalog.string("common_done")) { dismiss() } } }
         }
         .onAppear { if editor == nil { editor = RidingEditor(model.config.layout()) } }
         .id(version)
@@ -70,7 +70,10 @@ struct RidingEditorSheet: View {
                         Spacer()
                         if editor.frame == frame { Image(systemName: "checkmark").foregroundStyle(VoltPalette.accent) }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .frame(minHeight: 44)
             }
         }
@@ -110,6 +113,8 @@ struct RidingEditorSheet: View {
 struct RidingSettingsSections: View {
     let settings: UserDefaults
     var allowed: () -> Bool = { true }
+    /// Ride › Riding mode leaves Record rides automatically to its one home (RidingSettingsMenu.withoutAutoRecord).
+    var autoRecord = true
     @State private var tick = 0
 
     private func string(_ key: String, _ fallback: String) -> String { settings.string(forKey: key) ?? fallback }
@@ -164,6 +169,39 @@ struct RidingSettingsSections: View {
             }
             Text(TextCatalog.string("riding_night_note")).font(.footnote).foregroundStyle(.secondary)
         }
+        Section {
+            // Auto ride mode (MoreScreen.RidingSettingsMenu: AutoStartPolicy.AUTO_RIDE_MODE_KEY, off by default).
+            Toggle(isOn: Binding(get: { settings.bool(forKey: AutoStartPolicy.autoRideModeKey) },
+                                 set: { set(AutoStartPolicy.autoRideModeKey, $0) })) {
+                VStack(alignment: .leading) {
+                    Text(TextCatalog.string("riding_display_auto_open"))
+                    Text(TextCatalog.string("riding_display_auto_open_sub")).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            // Record rides automatically, kept in riding mode's own menu as on Android (its home is the Ride page's settings).
+            if autoRecord { Toggle(isOn: Binding(get: { settings.bool(forKey: AutoStartPolicy.autoRecordKey) },
+                                 set: { set(AutoStartPolicy.autoRecordKey, $0) })) {
+                VStack(alignment: .leading) {
+                    Text(TextCatalog.string("more_prefs_auto_record"))
+                    Text(TextCatalog.string("more_prefs_auto_record_sub")).font(.footnote).foregroundStyle(.secondary)
+                }
+            } }
+        }
         .id(tick)
+    }
+}
+
+/// Ride › Riding mode (HubRidingSettings): the tune menu's settings as a page outside riding mode, the same keys and
+/// bytes; Record rides automatically left to its own home.
+struct RidingSettingsPage: View {
+    @EnvironmentObject private var app: AppModel
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            Form { RidingSettingsSections(settings: app.settings, autoRecord: false) }
+                .navigationTitle(TextCatalog.string("hub_page_ride_riding"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button(TextCatalog.string("common_done")) { dismiss() } } }
+        }
     }
 }
