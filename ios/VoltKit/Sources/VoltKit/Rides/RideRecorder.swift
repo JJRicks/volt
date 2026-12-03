@@ -216,7 +216,11 @@ public final class RideRecorder {
     /// scooter connecting later must start a new ride rather than extend this one. A recent last row resumes, as on
     /// Android. iPhone-only.
     public func finishStaleRecovery(nowWallMs: Int64) throws -> StopOutcome? {
-        guard let last = library.activeLast, nowWallMs - last.wall > RideAutoStopPolicy.longestCountdownMs else { return nil }
+        guard let last = library.activeLast, let tail = library.recoveredTail else { return nil }
+        let bound: Int64 = RideAutoStopPolicy.recoveryBoundMs(linkDown: tail.linkDown, lastSpeedKmh: tail.lastSpeedKmh)
+        // A nonsense time (one that would overflow) counts as stale.
+        let (age, overflow) = nowWallMs.subtractingReportingOverflow(last.wall)
+        guard overflow || age > bound else { return nil }
         let reason: String = RideStore.quietStopReason(disconnectCode: -1, phoneBluetoothOff: false)
         return try stop(reason: reason, wallMs: last.wall, monoMs: last.mono)
     }
