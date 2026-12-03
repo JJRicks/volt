@@ -1,0 +1,407 @@
+// A ride's details (RidesScreen.showDetails: buildOverview, then detailSections), as a page: the date and the name
+// with Rename; the readings chart; Journey and Battery & energy tiles; Electrical energy with its direction chip,
+// rows and split; Measurement quality; the recovered and Saved automatically pills; the note; Delete. The phone
+// sensors card, the route and map wait for the maps lane; Export waits for its own part (hidden until then).
+
+import SwiftUI
+import VoltKit
+
+struct RideDetailView: View {
+    let id: String
+    @EnvironmentObject private var model: AppModel
+    var body: some View { RideDetailContent(id: id, rides: model.rides) }
+}
+
+private struct RideDetailContent: View {
+    let id: String
+    @ObservedObject var rides: RideController
+    @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
+    @AppStorage(UnitPreferences.temperatureKey) private var temperature = UnitPreferences.temperatureDefault
+    @Environment(\.dismiss) private var dismiss
+    @State private var ride: RideStore.Summary?
+    @State private var missing = false
+    @State private var points: [RideStore.Point]?
+    @State private var trend: RideController.TrendLoad?
+    @State private var renaming = false
+    @State private var deleting = false
+
+    var body: some View {
+        Group {
+            if let ride {
+                page(ride)
+            } else {
+                VoltPage(title: "") {
+                    if missing {
+                        Text(L.rideUnavailable).font(VoltType.body.font).foregroundStyle(VoltPalette.muted)
+                    } else {
+                        RideDetailSkeleton()
+                    }
+                }
+            }
+        }
+        .accessibilityIdentifier("ride-detail")
+        .defaultScrollAnchor(showsTop ? nil : .bottom)
+        .onAppear(perform: load)
+        // Leaving the page drops a chart preview still being read.
+        .onDisappear { trend?.cancel(); trend = nil }
+        // A rename or the list reloading (a delete, a new save) brings the ride's current summary.
+        .onChange(of: rides.rides.first { $0.id == id }?.label) { _, _ in reloadSummary() }
+        .sheet(isPresented: $renaming) {
+            if let ride {
+                RenameRideSheet(name: RideHistoryText.name(ride)) { name, done in
+                    rides.rename(id, to: name) { ok in
+                        if ok { reloadSummary() } else { rides.notify(L.rideRenameFailed) }
+                        done(ok)
+                    }
+                }
+            }
+        }
+        .alert(L.rideDeleteTitle(ride?.label ?? ""), isPresented: $deleting) {
+            Button(L.rideDeleteKeep, role: .cancel) {}
+            Button(L.rideDeleteAction, role: .destructive) {
+                if rides.deleteRide(id) { rides.notify(L.rideDeleted); dismiss() } else { rides.notify(L.rideDeleteFailed) }
+            }
+        } message: {
+            Text(L.rideDeleteMessage)
+        }
+    }
+
+    /// The heading, chart and tiles; a render of the lower sections (-voltScroll bottom, DEBUG only) leaves them out.
+    private var showsTop: Bool {
+        #if DEBUG
+        return UserDefaults.standard.string(forKey: "voltScroll") != "bottom"
+        #else
+        return true
+        #endif
+    }
+
+    private func load() {
+        reloadSummary()
+        guard points == nil, trend == nil else { return }
+        trend = rides.loadTrend(id) { loaded in points = loaded ?? []; trend = nil }
+    }
+
+    private func reloadSummary() {
+        rides.summary(id) { summary in
+            if let summary { ride = summary } else { missing = ride == nil }
+        }
+    }
+
+    private func page(_ s: RideStore.Summary) -> some View {
+        let d = RideHistoryText.details(s, units: units, temperature: temperature)
+        return VoltPage(title: "") {
+            if showsTop {
+                heading(s, d)
+                RideChartPanel(points: points, ride: s, units: units)
+                SettingsLabel(text: L.rideJourney)
+                RideStatTiles(tiles: d.journey, reasons: [d.journeyReason, nil, nil, nil], descriptions: [nil, nil, nil, nil]) { rides.notify($0) }
+                SettingsLabel(text: L.rideBatteryEnergy)
+                RideStatTiles(tiles: d.energyTiles, reasons: [nil, d.efficiencyReason, nil, nil],
+                              descriptions: [d.batteryDescription, nil, nil, nil]) { rides.notify($0) }
+            }
+            HStack(alignment: .center, spacing: 4) {
+                SettingsLabel(text: L.rideElectricalEnergy)
+                Button { rides.notify(d.directionReason) } label: {
+                    RidePill(text: d.directionChip, color: d.directionConfirmed ? VoltPalette.ok : RideColors.orange)
+                        .frame(minHeight: 48)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(d.directionReason)
+            }
+            SettingsGroup { rows(d.energyRows) }
+            if let split = d.split, let ms = d.splitMs { DirectionSplit(words: split, confirmedMs: ms[0], unconfirmedMs: ms[1]) }
+            SettingsLabel(text: L.rideMeasurementQuality)
+            SettingsGroup { rows(d.qualityRows) }
+            if let recovered = d.recoveredPill { RidePill(text: recovered, color: RideColors.orange).padding(.leading, 4) }
+            if let automatic = d.automaticPill {
+                RidePill(text: automatic, color: RideColors.blue).padding(.leading, 4)
+                    .accessibilityLabel(d.automaticDescription ?? automatic)
+            }
+            if let notes = d.notes {
+                SettingsLabel(text: L.rideNotesSection)
+                VoltCard {
+                    Text(notes).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            Button(role: .destructive) { deleting = true } label: {
+                Label(L.rideDelete, systemImage: "trash")
+            }
+            .buttonStyle(RideDangerButtonStyle())
+            .padding(.top, 10)
+            .accessibilityIdentifier("ride-delete")
+        }
+    }
+
+    private func heading(_ s: RideStore.Summary, _ d: RideHistoryText.Details) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(RideFormat.longDate(s.startWallMs, use24: RideFormat.uses24Hour()))
+                .font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+            HStack(alignment: .center, spacing: 8) {
+                Text(d.title).font(VoltType.pageTitle.font).foregroundStyle(VoltPalette.text)
+                    .lineLimit(3).accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("ride-title")
+                Button { renaming = true } label: {
+                    Image(systemName: "pencil").voltSymbol(18).foregroundStyle(VoltPalette.text)
+                        .frame(width: 52, height: 52)
+                        .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.raised))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L.rideRename)
+                .accessibilityIdentifier("ride-rename")
+            }
+            .padding(.top, 4).padding(.bottom, 12)
+        }
+    }
+
+    @ViewBuilder private func rows(_ rows: [RideHistoryText.Row]) -> some View {
+        ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
+            if i > 0 { Divider().padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal) }
+            RideValueRow(row: row) { rides.notify($0) }
+        }
+    }
+}
+
+/// tiles(): two to a row, a row's tiles one height; at the accessibility sizes one to a row, so no word breaks.
+struct RideStatTiles: View {
+    let tiles: [RideHistoryText.Tile]
+    let reasons: [String?]
+    let descriptions: [String?]
+    let tap: (String) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let columns = typeSize.isAccessibilitySize ? 1 : 2
+        VStack(spacing: 8) {
+            ForEach(0..<(tiles.count + columns - 1) / columns, id: \.self) { row in
+                HStack(alignment: .top, spacing: 8) {
+                    ForEach(0..<columns, id: \.self) { c in
+                        let i = row * columns + c
+                        if i < tiles.count { tile(i) } else { Color.clear.frame(maxWidth: .infinity) }
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.bottom, 4)
+    }
+
+    @ViewBuilder private func tile(_ i: Int) -> some View {
+        let t = tiles[i]
+        let body = RideStatTile(tile: t)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(descriptions[i] ?? (t.label + ", " + t.value))
+        if let reason = reasons[i] {
+            Button { tap(reason) } label: { body }.buttonStyle(.plain).accessibilityHint(reason)
+        } else {
+            body
+        }
+    }
+}
+
+/// RidesScreen.tile: the glyph and label, then the value, its number bold and its unit small and muted; words with
+/// no number ("Not measured") read quiet.
+struct RideStatTile: View {
+    let tile: RideHistoryText.Tile
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Image(systemName: Self.symbol(tile.glyph)).voltSymbol(14).foregroundStyle(VoltPalette.muted).accessibilityHidden(true)
+                Text(tile.label).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            value
+        }
+        .padding(.horizontal, 12).padding(.top, 9).padding(.bottom, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.surface))
+    }
+
+    @ViewBuilder private var value: some View {
+        let text = tile.value
+        if !text.contains(where: \.isNumber) && !"+-−≈".contains(text.first ?? " ") {
+            Text(text).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
+        } else {
+            let (number, rest) = RideFormat.numberAndRest(text)
+            (Text(number).font(VoltType.readingValue.font).foregroundStyle(VoltPalette.text)
+             + Text(rest.isEmpty ? "" : " " + rest).font(VoltType.caption.weight(.medium).font).foregroundStyle(VoltPalette.muted))
+        }
+    }
+
+    static func symbol(_ glyph: String) -> String {
+        switch glyph {
+        case "route": return "point.topleft.down.to.point.bottomright.curvepath"
+        case "clock": return "clock"
+        case "speed": return "gauge.with.dots.needle.33percent"
+        case "battery": return "battery.75percent"
+        default: return "bolt"
+        }
+    }
+}
+
+/// valueRow: the label and the value, bold and right-aligned (quiet when not measured); a partial Draw / Input row
+/// carries the half-filled mark; a row with a reason says it on tap.
+private struct RideValueRow: View {
+    let row: RideHistoryText.Row
+    let tap: (String) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 10))
+        let content = layout {
+            HStack(spacing: 6) {
+                Text(row.label).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.text)
+                if row.partialSpoken != nil { HalfMark().frame(width: 12, height: 12).accessibilityHidden(true) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(row.value).font(row.quiet ? VoltType.rowValue.font : VoltType.rowValue.weight(.bold).font)
+                .foregroundStyle(row.quiet ? VoltPalette.muted : VoltPalette.text)
+                .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
+                .frame(maxWidth: .infinity, alignment: typeSize.isAccessibilitySize ? .leading : .trailing)
+        }
+        .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+        .padding(.vertical, 11)
+        .frame(minHeight: 48)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(row.partialSpoken ?? (row.label + ", " + row.value))
+        if let reason = row.reason {
+            Button { tap(reason) } label: { content }.buttonStyle(.plain).accessibilityHint(reason)
+        } else {
+            content
+        }
+    }
+}
+
+/// partialGlyph: a ring with its left half filled, in orange.
+private struct HalfMark: View {
+    var body: some View {
+        ZStack {
+            Circle().strokeBorder(RideColors.orange, lineWidth: 1.5)
+            Circle().inset(by: 1).trim(from: 0.25, to: 0.75).fill(RideColors.orange)
+        }
+    }
+}
+
+/// directionSplit: the confirmed-direction time against the rest, as a two-part bar with its two captions.
+private struct DirectionSplit: View {
+    let words: [String]
+    let confirmedMs, unconfirmedMs: Int64
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            GeometryReader { geo in
+                let a = Double(max(1, confirmedMs)), b = Double(max(1, unconfirmedMs))
+                HStack(spacing: 0) {
+                    Rectangle().fill(VoltPalette.accent).frame(width: geo.size.width * a / (a + b))
+                    Rectangle().fill(VoltPalette.raised)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            }
+            .frame(height: 8)
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    Text(words[0]).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(words[1])
+                }
+                VStack(alignment: .leading, spacing: 2) { Text(words[0]); Text(words[1]) }
+            }
+            .font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+        }
+        .padding(.horizontal, 4).padding(.bottom, 12)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(words[2])
+    }
+}
+
+/// pill(): a small rounded status chip tinted with one colour.
+struct RidePill: View {
+    let text: String
+    let color: Color
+    var body: some View {
+        Text(text).font(VoltType.pill.weight(.semibold).font).foregroundStyle(color)
+            .padding(.horizontal, 9).padding(.vertical, 4)
+            .background(Capsule().fill(color.opacity(0.13)))
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Ui.dangerButton.
+struct RideDangerButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(VoltType.button.font)
+            .padding(.horizontal, VoltMetrics.buttonPaddingHorizontal)
+            .padding(.vertical, VoltMetrics.buttonPaddingVertical)
+            .frame(maxWidth: .infinity, minHeight: VoltMetrics.buttonMinHeight)
+            .foregroundStyle(VoltPalette.accentText)
+            .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.accent.opacity(0.12)))
+            .opacity(configuration.isPressed ? 0.8 : 1)
+    }
+}
+
+/// detailSkeleton: shapes where the heading, chart and tiles will be while the ride is read.
+private struct RideDetailSkeleton: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            RoundedRectangle(cornerRadius: 6).fill(VoltPalette.raised).frame(width: 140, height: 12)
+            RoundedRectangle(cornerRadius: 8).fill(VoltPalette.raised).frame(width: 220, height: 26)
+            RoundedRectangle(cornerRadius: 20).fill(VoltPalette.surface).frame(height: 360)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L.ridesLoading)
+    }
+}
+
+/// renameRide: the name (up to 200 characters), Cancel and Save; an empty name says so; Save waits for the write.
+struct RenameRideSheet: View {
+    @State var name: String
+    let save: (String, @escaping (Bool) -> Void) -> Void
+    @State private var empty = false
+    @State private var saving = false
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+
+    init(name: String, save: @escaping (String, @escaping (Bool) -> Void) -> Void) {
+        _name = State(initialValue: name)
+        self.save = save
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(L.rideRename).font(VoltType.pageTitle.font).foregroundStyle(VoltPalette.text).accessibilityAddTraits(.isHeader)
+                TextField(L.rideRenameHint, text: $name)
+                    .font(VoltType.body.font)
+                    .padding(12)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(VoltPalette.surface))
+                    .focused($focused)
+                    .submitLabel(.done)
+                    .onSubmit(commit)
+                    .onChange(of: name) { _, value in if value.count > 200 { name = String(value.prefix(200)) }; empty = false }
+                    .accessibilityIdentifier("ride-rename-field")
+                if empty { Text(L.rideRenameEmpty).font(VoltType.caption.font).foregroundStyle(VoltPalette.accentText) }
+                Spacer()
+            }
+            .padding(VoltMetrics.pageSide)
+            .background(VoltPalette.background.ignoresSafeArea())
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(L.cancel) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button(L.rideRenameSave, action: commit).disabled(saving) }
+            }
+            .onAppear { focused = true }
+        }
+        .presentationDetents([.medium])
+    }
+
+    private func commit() {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { empty = true; return }
+        saving = true
+        save(clean) { ok in saving = false; if ok { dismiss() } }
+    }
+}
+

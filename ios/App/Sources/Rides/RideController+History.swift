@@ -1,0 +1,74 @@
+// All rides & compare's actions on the ride library (RidesScreen's renameRide, confirmDelete, chooseComparison's saved
+// choice and the details' chart preview), each on the rides queue so the main thread never waits for a journal.
+
+import Foundation
+import VoltKit
+
+extension RideController {
+    /// RideStore.rename (an appended RENAME row, as Android keeps a name, so a backup carries it): of a saved ride or
+    /// the recording. `done` gets true once it's written, on the main thread; the list reloads.
+    func rename(_ id: String, to name: String, done: @escaping (Bool) -> Void) {
+        queue.async { [self] in
+            var ok = false
+            do { try library?.rename(id: id, name: name); ok = library != nil } catch { ok = false }
+            let summary = ok ? (try? library?.get(id)) ?? nil : nil
+            DispatchQueue.main.async { [self] in
+                if ok, let summary, summary.active { activeRenamed(summary) }
+                if ok { loadRecent() }
+                done(ok)
+            }
+        }
+    }
+
+    /// RidesScreen.confirmDelete's action: the saved ride's journal and its saved summary, nothing else; the recording
+    /// is refused. Drops it from the comparison's choice. True when deleted.
+    @discardableResult
+    func deleteRide(_ id: String) -> Bool {
+        let deleted: Bool = queue.sync { () -> Bool in
+            guard let library else { return false }
+            return (try? library.delete(id)) ?? false
+        }
+        if deleted {
+            var chosen = comparisonChoice
+            chosen.removeAll { $0 == id }
+            comparisonChoice = chosen
+            loadRecent()
+        }
+        return deleted
+    }
+
+    /// A ride's summary as the library has it now (nil when it's gone), read on the queue.
+    func summary(_ id: String, done: @escaping (RideStore.Summary?) -> Void) {
+        queue.async { [self] in
+            let summary = (try? library?.get(id)) ?? nil
+            DispatchQueue.main.async { done(summary) }
+        }
+    }
+
+    /// The details' chart preview (RideStore.trend, up to 600 points), read on the queue. The returned token stops
+    /// the answer being delivered once the page has gone (`cancel()`); a replay already running finishes on its own.
+    func loadTrend(_ id: String, done: @escaping ([RideStore.Point]?) -> Void) -> TrendLoad {
+        let load = TrendLoad()
+        queue.async { [self] in
+            guard !load.cancelled else { return }
+            let points: [RideStore.Point]? = try? library?.trend(id)
+            DispatchQueue.main.async { if !load.cancelled { done(points) } }
+        }
+        return load
+    }
+
+    final class TrendLoad {
+        private let lock = NSLock()
+        private var stopped = false
+        var cancelled: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
+        func cancel() { lock.lock(); stopped = true; lock.unlock() }
+    }
+
+    /// RidesScreen's saved comparison choice (ride_comparison), in the order picked; the views keep only rides that
+    /// still exist.
+    var comparisonChoice: [String] {
+        get { (settings.stringArray(forKey: Self.comparisonKey) ?? []) }
+        set { settings.set(Array(newValue.prefix(2)), forKey: Self.comparisonKey) }
+    }
+    static let comparisonKey = "ride_comparison"
+}

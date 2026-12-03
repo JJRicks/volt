@@ -1,0 +1,137 @@
+// The one place Volt talks to iOS's notification center (UNUserNotificationCenter), behind NoticeCenter so tests run every
+// rule on a stand-in (FakeNoticeCenter in the tests). Android's notices (ScooterService.post, MaintenanceNotices) become
+// requests with a stable identifier per notice and scooter: posting again replaces, withdrawing removes it whether it is
+// showing or still waiting for its time. Android's channels are all quiet ones ("scooter" and "maintenance" are
+// IMPORTANCE_LOW: no sound, no pop-up), so every request is passive: it goes to Notification Center and the lock screen
+// without a sound or a banner, and nothing here is time-sensitive. The lock screen shows the text only as the phone's
+// Show Previews setting allows (iOS's default is "When Unlocked", as Android's VISIBILITY_PRIVATE hides the text).
+
+import Foundation
+import UIKit
+import UserNotifications
+
+/// Which notice (Android's notification ids 72 to 75 and 80; the rest are part 2 or not on the iPhone).
+enum NoticeKind: String, CaseIterable {
+    /// 72, AUTO_STOP: a ride ended automatically.
+    case autoStop = "auto_stop"
+    /// 73, CHARGE_DONE: Charge done by's measuring result, or a confirmed start ("Safe to disconnect").
+    case chargeDone = "charge_done"
+    /// 74, MISSED_START.
+    case missedStart = "missed_start"
+    /// 75, SCHEDULE_TEST.
+    case scheduleTest = "schedule_test"
+    /// 80, one per scooter (tag = scope): maintenance due.
+    case maintenance
+}
+
+/// One notice as iOS will hold it.
+struct NoticeRequest: Equatable {
+    let kind: NoticeKind
+    /// The scooter it is about: its saved id (Android's profile scope), never shown.
+    let scope: String
+    let title: String
+    let body: String
+    /// When it should appear: nil now; else the wall time as local date and time fields, so a notice planned for a day
+    /// follows the phone's zone, as Android's daily check does.
+    var at: DateComponents?
+
+    var id: String { NoticeRequest.id(kind, scope) }
+    static func id(_ kind: NoticeKind, _ scope: String) -> String { "volt." + kind.rawValue + "." + scope }
+}
+
+/// The phone's answer for Volt's notifications.
+enum NoticePermission: Equatable {
+    /// iOS hasn't asked yet (it asks once, ever).
+    case notAsked
+    case allowed
+    case denied
+}
+
+protocol NoticeCenter: AnyObject {
+    func permission(_ answer: @escaping (NoticePermission) -> Void)
+    /// Shows iOS's one prompt (alert and list only: no sound, no badge).
+    func ask(_ answer: @escaping (Bool) -> Void)
+    /// Posts now, or plans for `at`; a request with the same id replaces the one waiting.
+    func add(_ request: NoticeRequest)
+    /// Removes what is showing.
+    func removeDelivered(_ ids: [String])
+    /// Removes what is still waiting for its time.
+    func removePending(_ ids: [String])
+    /// The ids showing and waiting (to tidy up after a relaunch).
+    func current(_ answer: @escaping (_ delivered: [String], _ pending: [String]) -> Void)
+    /// A tap on one of Volt's notices: its kind and scope.
+    var tapped: ((NoticeKind, String) -> Void)? { get set }
+}
+
+/// iOS's notification center. The only code that imports UserNotifications' center.
+final class SystemNoticeCenter: NSObject, NoticeCenter, UNUserNotificationCenterDelegate {
+    private let center = UNUserNotificationCenter.current()
+    var tapped: ((NoticeKind, String) -> Void)? {
+        didSet { if let held = heldTap, let tapped { heldTap = nil; tapped(held.0, held.1) } }
+    }
+    /// A tap that launched Volt before anyone listened.
+    private var heldTap: (NoticeKind, String)?
+
+    override init() {
+        super.init()
+        // Set at launch, before the app finishes launching, so a tap that opened Volt is heard.
+        center.delegate = self
+    }
+
+    func permission(_ answer: @escaping (NoticePermission) -> Void) {
+        center.getNotificationSettings { settings in
+            let p: NoticePermission
+            switch settings.authorizationStatus {
+            case .notDetermined: p = .notAsked
+            case .denied: p = .denied
+            default: p = .allowed
+            }
+            DispatchQueue.main.async { answer(p) }
+        }
+    }
+
+    func ask(_ answer: @escaping (Bool) -> Void) {
+        center.requestAuthorization(options: [.alert]) { ok, _ in DispatchQueue.main.async { answer(ok) } }
+    }
+
+    func add(_ request: NoticeRequest) {
+        let content = UNMutableNotificationContent()
+        content.title = request.title
+        content.body = request.body
+        content.interruptionLevel = .passive
+        content.threadIdentifier = request.kind.rawValue
+        content.userInfo = ["kind": request.kind.rawValue, "scope": request.scope]
+        let trigger = request.at.map { UNCalendarNotificationTrigger(dateMatching: $0, repeats: false) }
+        center.add(UNNotificationRequest(identifier: request.id, content: content, trigger: trigger))
+    }
+
+    func removeDelivered(_ ids: [String]) { if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) } }
+    func removePending(_ ids: [String]) { if !ids.isEmpty { center.removePendingNotificationRequests(withIdentifiers: ids) } }
+
+    func current(_ answer: @escaping ([String], [String]) -> Void) {
+        center.getDeliveredNotifications { delivered in
+            self.center.getPendingNotificationRequests { pending in
+                let d = delivered.map(\.request.identifier), p = pending.map(\.identifier)
+                DispatchQueue.main.async { answer(d, p) }
+            }
+        }
+    }
+
+    // Volt in front: a notice that comes then (a planned one) goes to the list quietly, as Android's low channels do.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.list])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        let info = response.notification.request.content.userInfo
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+           let raw = info["kind"] as? String, let kind = NoticeKind(rawValue: raw), let scope = info["scope"] as? String {
+            DispatchQueue.main.async {
+                if let tapped = self.tapped { tapped(kind, scope) } else { self.heldTap = (kind, scope) }
+            }
+        }
+        completionHandler()
+    }
+}

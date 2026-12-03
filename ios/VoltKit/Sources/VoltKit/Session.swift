@@ -654,6 +654,13 @@ public final class Session {
         }
     }
 
+    /// A status read now, outside the poll's rhythm (the app woke with readings that went stale while it slept). Reads
+    /// only; the poll carries on as before.
+    public func readStatusNow() {
+        guard authenticated, !state.isTerminal else { return }
+        send(.read(.vehicle))
+    }
+
     private func pollTick(byReply: Bool = false) {
         guard authenticated, !state.isTerminal else { return }
         let now = scheduler.awakeMs
