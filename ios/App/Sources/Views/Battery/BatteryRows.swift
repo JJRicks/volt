@@ -419,6 +419,8 @@ struct TimePickerSheet: View {
                     DatePicker(pick.title, selection: $date, displayedComponents: .hourAndMinute)
                         .datePickerStyle(.wheel)
                         .environment(\.timeZone, pick.zone)
+                        // Volt's Time format and language, as the page's times (DisplayTime.clock).
+                        .environment(\.locale, TimePickerSheet.pickerLocale)
                 }
             }
             .labelsHidden()
@@ -435,6 +437,12 @@ struct TimePickerSheet: View {
             hour = pick.minute / 60
             date = Date(timeIntervalSince1970: Double(ChargeScheduleHub.todayAt(pick.minute, zone: pick.zone)) / 1000)
         }
+    }
+
+    static var pickerLocale: Locale {
+        var parts = Locale.Components(locale: AppSettingsState.displayLocale)
+        parts.hourCycle = AppSettingsState.use24Hour ? .zeroToTwentyThree : .oneToTwelve
+        return Locale(components: parts)
     }
 
     private func answer() {
