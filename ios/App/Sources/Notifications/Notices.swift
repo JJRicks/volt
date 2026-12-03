@@ -71,6 +71,9 @@ final class Notices: ObservableObject {
 
     /// Planned notices Volt knows of (planned in this run, or found waiting at launch).
     private(set) var plannedIDs = Set<String>()
+    /// Planned notices iOS has shown (found delivered at launch or on coming to the front): their time has come
+    /// whatever the clock says now, so a clock moved back doesn't keep one beside the next (#739 r1 F07).
+    private(set) var deliveredPlanned = Set<String>()
 
     var allowed: Bool { permission == .allowed }
     /// iOS showed its prompt (or the rider answered it some other way).
@@ -99,6 +102,7 @@ final class Notices: ObservableObject {
                 guard let self else { return }
                 let still = Set(delivered)
                 self.showing = self.showing.filter { still.contains($0.key) }
+                self.deliveredPlanned.formUnion(still.filter { self.plannedIDs.contains($0) })
                 then?()
             }
         }
@@ -136,6 +140,7 @@ final class Notices: ObservableObject {
         log.append("plan " + r.id)
         center.removePending([r.id])
         plannedIDs.insert(r.id)
+        deliveredPlanned.remove(r.id)
         center.add(r)
     }
 
@@ -149,6 +154,7 @@ final class Notices: ObservableObject {
         // Planned ones of the same kind and scooter (tagged) go with it.
         let tagged = plannedIDs.filter { $0.hasPrefix(id + "@") }
         plannedIDs.subtract(tagged)
+        deliveredPlanned.subtract(tagged)
         center.removeDelivered(Array(tagged))
         center.removePending(Array(tagged))
     }
@@ -166,8 +172,9 @@ final class Notices: ObservableObject {
     func supersedePlanned(_ kind: NoticeKind, _ scope: String, due: (Substring) -> Bool) {
         let prefix = NoticeRequest.id(kind, scope) + "@"
         for id in plannedIDs where id.hasPrefix(prefix) {
-            guard due(id.dropFirst(prefix.count)) else { continue }
+            guard deliveredPlanned.contains(id) || due(id.dropFirst(prefix.count)) else { continue }
             plannedIDs.remove(id)
+            deliveredPlanned.remove(id)
             center.removeDelivered([id])
             center.removePending([id])
         }
@@ -226,6 +233,7 @@ final class Notices: ObservableObject {
                 let tagged = scope.contains("@")
                 if let at = scope.firstIndex(of: "@") { scope = String(scope[..<at]) }
                 if tagged { self.plannedIDs.insert(id) }
+                if tagged && delivered.contains(id) { self.deliveredPlanned.insert(id) }
                 // A ride's plan is left for recovery (RideNotices.recovered), which a background launch doesn't run.
                 if !saved.contains(MaintenanceKeeper.profileOf(scope)) { self.withdraw(kind, scope) }
                 else if tagged && kind == .maintenance && delivered.contains(id) { fired.insert(scope) }

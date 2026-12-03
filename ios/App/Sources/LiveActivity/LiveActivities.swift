@@ -34,9 +34,9 @@ final class LiveActivities {
     var visible: () -> Bool = { UIApplication.shared.applicationState == .active }
     /// The running automatic end's deadline (wall ms) of the ride being recorded, nil with none (RideNotices).
     lazy var plannedEndWall: () -> Int64? = { [weak self] in self?.model?.notices.rides?.deadlineWall }
-    /// The recorded ride's last journal row (wall ms), nil with none: when the scooter was last heard after a relaunch
-    /// that recovered a ride with the link still down.
-    lazy var lastRideRowWall: () -> Int64? = { [weak self] in self?.model?.rides.active.map { $0.endWallMs }.flatMap { $0 > 0 ? $0 : nil } }
+    /// The recorded ride's last reading from the scooter (wall ms), nil with none: when the scooter was last heard after
+    /// a relaunch that recovered a ride with the link still down. Heartbeat and gap rows don't count (#739 r1 F03).
+    lazy var lastRideRowWall: () -> Int64? = { [weak self] in self?.model?.rides.active.map { $0.lastReadingWallMs }.flatMap { $0 > 0 ? $0 : nil } }
     /// Tests: every call that reached the center.
     private(set) var log: [String] = []
     private var watches: [AnyCancellable] = []
@@ -91,8 +91,10 @@ final class LiveActivities {
             || next.action != cur.state.action || next.saving != cur.state.saving || next.text != cur.state.text && cur.state.reading == nil
             || next.linkDown != cur.state.linkDown || next.endedTitle != cur.state.endedTitle
             || (next.plannedEnd == nil) != (cur.state.plannedEnd == nil)
-            // With the link down nothing else renews it, so a planned end that moved goes out; linked, with the readings.
+            // With the link down nothing else renews it, so a planned end that moved goes out; linked, one that moved
+            // later goes out at once too (#739 r1 F04): the card turns at the end it holds even if Volt stops running.
             || next.linkDown && abs((next.plannedEnd?.timeIntervalSince1970 ?? 0) - (cur.state.plannedEnd?.timeIntervalSince1970 ?? 0)) > 1
+            || (next.plannedEnd?.timeIntervalSince1970 ?? 0) - (cur.state.plannedEnd?.timeIntervalSince1970 ?? 0) > 1
         if next.kind != cur.state.kind || next.actionLabel != cur.state.actionLabel { actionInFlight = nil }
         current = (cur.key, next)
         // The link dropping is a change of state, sent at once (the stale form, a ride's clock and Stop kept). With the
@@ -122,14 +124,15 @@ final class LiveActivities {
         center.update(key: cur.key, state: cur.state, staleDate: LiveActivities.staleDate(cur.state, t))
     }
 
-    /// 30 s ahead; for a ride whose link is down with its automatic end planned, that end: the card keeps the ride
-    /// (clock, Stop) until then, and then shows it ended, whether or not Volt runs again.
+    /// 30 s ahead; for a ride with its automatic end planned, that end: the card keeps the ride (clock, Stop) until then,
+    /// and then shows it ended, whether or not Volt runs again. iOS draws a card again only at its stale date, so a
+    /// linked countdown takes the end too (#739 r1 F01): a stale turn 30 s in would be the last one, and the ride's title
+    /// and Stop would stay past the end. A countdown runs only while the ride stands still (no motion) or the scooter is
+    /// off, so the distance it shows meanwhile doesn't change.
     static func staleDate(_ s: VoltLiveAttributes.ContentState, _ t: Int64) -> Date {
         let soon = Date(timeIntervalSince1970: Double(t + LiveActivities.staleMs) / 1000)
         guard s.endedTitle != nil, let end = s.plannedEnd else { return soon }
-        // Link down: nothing renews it, so the planned end is when the card turns. Linked: renewed as usual, and turned
-        // at the end if that comes first.
-        return s.linkDown ? end : Swift.min(soon, end)
+        return end
     }
 
     private func end(_ key: String) {
@@ -234,8 +237,9 @@ final class LiveActivities {
         // An automatic end counting down (the link lost, no motion, a switch-off): the clock stops there and the card
         // shows the ride ended once it comes (Volt may be suspended by then; the notice fires on its own). #731 r3 F04:
         // whatever the link, as RideAutoStopPolicy.nextDeadline has one.
+        // Only one still ahead (#739 r1 F06): a deadline already past but held (a reconnect's carry) isn't an end yet.
         let plannedEnd: Date? = keeps && c.clockStartWallMs != nil
-            ? plannedEndWall().map { Date(timeIntervalSince1970: Double($0) / 1000) } : nil
+            ? plannedEndWall().flatMap { $0 > t ? Date(timeIntervalSince1970: Double($0) / 1000) : nil } : nil
         return VoltLiveAttributes.ContentState(
             kind: c.kind.rawValue, symbol: symbol, title: c.title, text: c.text,
             clockStart: c.clockStartWallMs.map { Date(timeIntervalSince1970: Double($0) / 1000) },

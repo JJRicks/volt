@@ -442,6 +442,33 @@ final class NotificationsTests: XCTestCase {
         XCTAssertEqual(Array(center.delivered.keys), [NoticeRequest.id(.maintenance, "A")], "one notice for the scooter")
     }
 
+    /// #739 r1 F07: a plan iOS showed has come whatever the clock says, so a clock moved back (the autumn change, or by
+    /// hand) doesn't keep it beside the notice Volt posts.
+    func testAPlanShownBeforeTheClockMovedBackIsSuperseded() {
+        let storage = Prefs()
+        var now = wall(2026, 4, 3)
+        let book = timeBook(storage, now: { now })
+        let poster = MaintenanceNotices(notices: notices(), book: book, name: { _ in "Scoot" }, saved: { ["A"] })
+        book.keeper.update("A") { s in
+            s.on = true
+            _ = MaintenanceView.add(&s, task: "brakes", name: "", km: nil, days: 2, months: 0, notify: true, baseWall: now, typedRawKm: .nan, nowWall: now)
+        }
+        poster.plan()
+        XCTAssertEqual(planned("A").map { $0.at?.hour }, [12])
+        center.fire(upTo: wall(2026, 4, 5, 12, 5), zone: zone)
+        XCTAssertEqual(center.delivered.count, 1, "shown at noon")
+        // The clock is moved back to 11:10 before Volt opens again.
+        now = wall(2026, 4, 5, 11, 10)
+        let n2 = Notices(center: center, defaults: defaults)
+        let poster2 = MaintenanceNotices(notices: n2, book: timeBook(storage, now: { now }), name: { _ in "Scoot" }, saved: { ["A"] })
+        n2.maintenance = poster2
+        n2.tidy(saved: ["A"]) { fired in
+            for scope in fired { poster2.check(scope) }
+            poster2.plan()
+        }
+        XCTAssertEqual(Array(center.delivered.keys), [NoticeRequest.id(.maintenance, "A")], "one notice for the scooter")
+    }
+
     /// #731 F08: a maintenance plan an earlier build made under the untagged id is withdrawn at launch (and planned again,
     /// tagged), so marking the reminder done takes it back.
     func testAnUntaggedMaintenancePlanFromAnEarlierBuildIsWithdrawn() {

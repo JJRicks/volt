@@ -156,16 +156,17 @@ final class RideController: ObservableObject {
                 // only while End rides automatically is on (with it off Android resumes and leaves the end to the rider).
                 var stale: RideRecorder.StopOutcome?
                 var staleFailed = false
-                if autoEnd {
-                    do { stale = try made.finishStaleRecovery(nowWallMs: wall) }
-                    catch { made.repairBeforeStop = true; staleFailed = true }
-                }
                 // A ride whose automatic end a notice announced is ended as of that deadline once it has passed (the
-                // notifications lane keeps the deadline with the ride: RideNotices).
+                // notifications lane keeps the deadline with the ride: RideNotices). It comes before the stale rule
+                // (#739 r1 F08): a relaunch long after the deadline still saves the countdown's own reason.
                 var failedAnnounced: (deadline: Int64, reason: String?)?
-                if autoEnd, stale == nil, !staleFailed, let id = lib.activeSummary?.id, let end = announced(id) {
+                if autoEnd, let id = lib.activeSummary?.id, let end = announced(id) {
                     do { stale = try made.finishAnnouncedEnd(deadlineWallMs: end.deadline, nowWallMs: wall, reason: end.reason) }
                     catch { made.repairBeforeStop = true; staleFailed = true; failedAnnounced = end }
+                }
+                if autoEnd, stale == nil, !staleFailed {
+                    do { stale = try made.finishStaleRecovery(nowWallMs: wall) }
+                    catch { made.repairBeforeStop = true; staleFailed = true }
                 }
                 let summary = lib.activeSummary
                 DispatchQueue.main.async { [self] in
@@ -366,7 +367,9 @@ final class RideController: ObservableObject {
     private func observe(_ f: Facts, now: Int64) {
         publishLink(f)
         // Off the main thread: a link change never waits for a ride being read.
-        if recording {
+        // A held recovery (its save failed) ends only through Retry save, at its own deadline and reason (#739 r1 F09):
+        // no overdue automatic end and no charge rule runs on it.
+        if recording && !stepsHeld {
             let enabled = autoStopOn
             let wall = wallClock()
             queue.async { [self] in
@@ -384,7 +387,7 @@ final class RideController: ObservableObject {
                 // Android posts the charge end to its handler: it runs on the next turn, with the readings current then.
                 if posted { DispatchQueue.main.async { [weak self] in self?.runChargeEnd() } }
             }
-        } else if !f.simulating {
+        } else if !recording && !f.simulating {
             observeAutoStart(f, now: now)
         }
     }
