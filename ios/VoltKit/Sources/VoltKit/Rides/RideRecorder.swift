@@ -79,7 +79,9 @@ public final class RideRecorder {
         if !link.recordsReadings || !ours {
             if !gapMarked {
                 let switchedOff = ours && link.switchedOff
-                try library.markGap(wallMs: wallMs, monoMs: monoMs, reason: switchedOff ? RideRecorder.switchedOffGap : RideRecorder.disconnectedGap)
+                // The loss's kind is kept beside the journal, so a recovery bounds it as the live rule would have.
+                try library.markGap(wallMs: wallMs, monoMs: monoMs, reason: switchedOff ? RideRecorder.switchedOffGap : RideRecorder.disconnectedGap,
+                                    kind: link.loss?.rawValue)
                 // The verdict's own drop never breaks the ride's coverage; a Bluetooth loss does.
                 if switchedOff { library.markGapSwitchedOff() }
                 gapMarked = true
@@ -217,7 +219,7 @@ public final class RideRecorder {
     /// Android. iPhone-only.
     public func finishStaleRecovery(nowWallMs: Int64) throws -> StopOutcome? {
         guard let last = library.activeLast, let tail = library.recoveredTail else { return nil }
-        let bound: Int64 = RideAutoStopPolicy.recoveryBoundMs(linkDown: tail.linkDown, lastSpeedKmh: tail.lastSpeedKmh)
+        let bound: Int64 = RideAutoStopPolicy.recoveryBoundMs(linkDown: tail.linkDown, lastSpeedKmh: tail.lastSpeedKmh, gapKind: tail.gapKind)
         // A nonsense time (one that would overflow) counts as stale.
         let (age, overflow) = nowWallMs.subtractingReportingOverflow(last.wall)
         guard overflow || age > bound else { return nil }
@@ -236,6 +238,14 @@ public final class RideRecorder {
         let mono = overflow ? last.mono : last.mono &+ later
         let reason: String = RideStore.quietStopReason(disconnectCode: -1, phoneBluetoothOff: false)
         return try stop(reason: reason, wallMs: at, monoMs: mono)
+    }
+
+    /// After a stale recovery's save failed (Retry save): ends the ride where that recovery would have, as of the
+    /// journal's last row with the automatic reason, never at the time of the retry.
+    public func finishRecoveredAsStale() throws -> StopOutcome? {
+        guard let last = library.activeLast else { return nil }
+        let reason: String = RideStore.quietStopReason(disconnectCode: -1, phoneBluetoothOff: false)
+        return try stop(reason: reason, wallMs: last.wall, monoMs: last.mono)
     }
 
     /// A write to the recording failed: the next stop repairs the journal's tail first.
@@ -303,7 +313,9 @@ public final class RideRecorder {
     /// The service is going away mid-ride: a GAP ("Service ended"); the next start recovers the journal.
     public func serviceEnded(wallMs: Int64, monoMs: Int64) {
         guard isRecording else { return }
-        try? library.markGap(wallMs: wallMs, monoMs: monoMs, reason: RideRecorder.serviceEndedGap)
+        // With the link still up this gap isn't a loss: a recovery bounds it as a link that was up (no motion's 10 min).
+        try? library.markGap(wallMs: wallMs, monoMs: monoMs, reason: RideRecorder.serviceEndedGap,
+                             kind: gapMarked ? nil : RideLibrary.RecoveredTail.serviceEnded)
     }
 
     /// Writes the ride's standing to its journal when it changed (none written means NO), so a recovered ride keeps it.

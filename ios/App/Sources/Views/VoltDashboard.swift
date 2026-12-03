@@ -18,7 +18,11 @@ struct VoltDashboard: View {
     /// Home's header (CleanHomeScreen): the name switches scooter (My scooters), the gear opens Settings.
     var openScooters: (() -> Void)? = nil
     var openSettings: (() -> Void)? = nil
+    /// Clean Home's four quick actions (CleanHomeQuick), built over the connection.
+    var quickActions: AnyView? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
+    @EnvironmentObject private var model: AppModel
+    @AppStorage(PrefsRegistry.App.homeMomentRecording.name) private var recordingMomentOn = true
 
     static let lockBarID = "lock-bar"
     private var columns: Int { typeSize.isAccessibilitySize ? 1 : typeSize >= .xxLarge ? 2 : 3 }
@@ -29,34 +33,15 @@ struct VoltDashboard: View {
             VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
                 if state.isSimulated { SimulationBanner(exit: exitSimulation) }
                 header
-                if state.charging == nil { HomeRecordingMoment() }
                 if state.busy || state.stoppedReason != nil || state.bluetooth != nil { statusTile }
                 if let note = state.heldNote { noteTile(note) }
-                if let charging = state.charging {
-                    ChargingHero(display: charging, preferred: state.chargeTimePreferred, switchTime: switchChargeTime)
-                }
-                batteryTile
+                topArea
                 LockBarView(bar: state.controls.lock, connect: state.canConnect ? retry : nil, connectTitle: state.connectTitle, toggle: lock,
                             cancel: state.busy && !state.isSimulated ? cancel : nil)
                     .id(VoltDashboard.lockBarID)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: VoltMetrics.cardGap, alignment: .top), count: columns),
-                          alignment: .leading, spacing: VoltMetrics.cardGap) {
-                    SmallTile(symbol: "bolt", label: L.voltageShort, value: ValueText(state.r.voltage))
-                    SmallTile(symbol: "arrow.up.arrow.down", label: L.currentShort, value: ValueText(state.r.current),
-                              note: state.directionNote)
-                    SmallTile(symbol: "gauge.with.dots.needle.33percent", label: L.powerShort, value: ValueText(state.r.power),
-                              note: state.directionNote)
-                    SmallTile(symbol: "speedometer", label: L.speed, value: ValueText(state.r.speed))
-                    SmallTile(symbol: "thermometer.medium", label: L.temperature, value: ValueText(state.r.temperature))
-                    SmallTile(symbol: state.r.charging == true ? "bolt.batteryblock.fill" : "bolt.batteryblock",
-                              label: L.charging, value: ValueText(text: state.chargingText, live: state.r.charging != nil), isText: true)
-                }
-                .id("reading-tiles") // renders: -voltScroll reading-tiles
-                linkTile(L.ridePage, symbol: "point.topleft.down.to.point.bottomright.curvepath", route: .ride)
-                linkTile(L.batteryTitle, symbol: "battery.75percent", route: .battery)
-                linkTile(L.controlsTitle, symbol: "cellularbars", route: .controls)
-                ServiceHomeTile()
-                moreReadings
+                    .padding(.top, 12 - VoltMetrics.cardGap)
+                if let quickActions { quickActions.padding(.top, 12 - VoltMetrics.cardGap) }
+                CleanSubjectsList().padding(.top, 16 - VoltMetrics.cardGap).id("home-subjects")
             }
             .padding(.horizontal, VoltMetrics.pageSide)
             .padding(.bottom, 24)
@@ -64,6 +49,10 @@ struct VoltDashboard: View {
             .onAppear {
                 // Renders of the lock bar (and of the Bluetooth states' lock card with -voltScrollLock YES): bring it on screen
                 // once the readings (and the charging view above it) are in.
+                // Renders of Home's subjects (a check due: Service's dot) bring the list's foot on screen.
+                if RenderSetup.current?.screen == "home-due" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { proxy.scrollTo("home-subjects", anchor: .bottom) }
+                }
                 if let screen = RenderSetup.current?.screen,
                    screen.hasPrefix("lock-") || (screen.hasPrefix("bluetooth-") && UserDefaults.standard.bool(forKey: "voltScrollLock")) {
                     for delay in [1.5, 3.0, 5.0, 7.5, 8.6] {
@@ -82,9 +71,28 @@ struct VoltDashboard: View {
         #endif
         }
         .background(VoltPalette.background.ignoresSafeArea())
-        .navigationTitle("")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(VoltPalette.background, for: .navigationBar)
+        // Clean Home has no bar: its own header (status line, name, Settings) is the top of the page.
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    /// Clean Home's top area (CleanHomeScreen's top): the battery card, or the charging view while charging, in one
+    /// height for both (the taller of the two, the charging view sized by a stand-in while hidden), so the Lock bar and
+    /// everything under it never move when charging starts or ends.
+    private var topArea: some View {
+        let charging = state.charging
+        // HomeMoment: charging first, then the ride being recorded, else the battery card.
+        let recording = charging == nil && recordingMomentOn && model.rides.recording
+        return ZStack(alignment: .top) {
+            batteryTile
+                .opacity(charging == nil && !recording ? 1 : 0)
+                .accessibilityHidden(charging != nil || recording)
+            if recording { HomeRecordingMoment() }
+            ChargingHero(display: charging ?? .layoutStandIn(), preferred: state.chargeTimePreferred, switchTime: switchChargeTime)
+                .opacity(charging == nil ? 0 : 1)
+                .allowsHitTesting(charging != nil)
+                .accessibilityHidden(charging == nil)
+        }
+        .id("charging") // renders: -voltScroll charging
     }
 
     private var header: some View {
@@ -250,30 +258,6 @@ struct VoltDashboard: View {
         }
     }
 
-    private var moreReadings: some View { linkTile(L.moreReadings, symbol: "list.bullet", route: .moreReadings) }
-
-    private func linkTile(_ title: String, symbol: String, route: Route) -> some View {
-        NavigationLink(value: route) {
-            // Ui.settingRow in a card (Ui.java:653-668): the icon square, the 15 sp name, a 15 dp chevron, 56 dp tall.
-            VoltTile(padding: 0) {
-                HStack(spacing: VoltMetrics.rowIconGap) {
-                    VoltIconSquare(symbol: symbol)
-                    Text(title)
-                        .font(VoltType.rowTitle.font)
-                        .foregroundStyle(VoltPalette.text)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right")
-                        .voltSymbol(13, weight: .semibold)
-                        .foregroundStyle(VoltPalette.muted)
-                        .accessibilityHidden(true)
-                }
-                .padding(.horizontal, VoltMetrics.cardPadding)
-                .padding(.vertical, VoltMetrics.rowPaddingVertical)
-                .frame(minHeight: VoltMetrics.rowMinHeight)
-            }
-        }
-        .buttonStyle(.plain)
-    }
 }
 
 struct VoltTile<Content: View>: View {

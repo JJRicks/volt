@@ -1,5 +1,6 @@
 package com.jjricks.volt;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -33,6 +34,11 @@ final class ParityExportRideHistory {
                 RideStore.Summary s = ride.summary;
                 out.open('{').key("name").str(ride.name);
                 ParityExportRides.rows(out, ride.journal());
+                // The chart's Power as ride details builds it (RidesScreen's ChartPanel: inferRegen on an unsigned ride).
+                List<RideChartData.Series> chart = RideChartData.build(ride.store.trend(ride.id, RideStore.MAX_TREND_POINTS), null, true, false, s.unsignedCurrent());
+                out.key("power").open('{').key("inferred").bool(chart.get(0).directionInferred).key("values").open('[');
+                for (RideChartData.Value v : chart.get(0).values) { if (v.value == null) out.nul(); else out.dbl(v.value); }
+                out.close(']').close('}');
                 out.key("details").open('{');
                 for (String units : UNITS) for (String temperature : new String[]{"c", "f"}) {
                     if (units.equals("dual") && temperature.equals("f")) continue;
@@ -62,6 +68,31 @@ final class ParityExportRideHistory {
                     out.close(']');
                 }
                 out.close('}');
+            }
+            out.close(']');
+            // RegenInference.wholeRide on scripted unsigned-current rides: riding up and slowing down, rests, a gap.
+            out.key("regen").open('[');
+            for (int seq = 0; seq < 6; seq++) {
+                List<RegenInference.Sample> samples = new ArrayList<>();
+                java.util.Random random = new java.util.Random(700 + seq);
+                for (int i = 0; i < 360; i++) {
+                    long t = i * (seq == 5 ? 1300L : 500L) + (i > 200 ? 40000 : 0);
+                    double phase = i / (12.0 + seq * 3), speed = Math.max(0, 18 + 12 * StrictMath.sin(phase) + random.nextGaussian() * 0.3);
+                    double next = 18 + 12 * StrictMath.sin((i + 1) / (12.0 + seq * 3));
+                    boolean braking = next < speed - 0.2, resting = i % 70 < 8;
+                    double amps = resting ? 0.4 : braking ? 3 + random.nextDouble() * 6 : 6 + random.nextDouble() * 14;
+                    double volts = 50.5 - i * 0.004 + (braking && !resting ? amps * 0.09 : -amps * 0.09) + random.nextGaussian() * 0.02;
+                    double watts = (seq == 3 && braking ? -1 : 1) * amps * volts;
+                    if (seq == 4 && i % 37 == 0) volts = Double.NaN;
+                    samples.add(new RegenInference.Sample(t, watts, volts, resting && seq != 2 ? 0 : speed, i > 200 ? 1 : 0));
+                }
+                RegenInference.Label[] labels = RegenInference.wholeRide(samples);
+                out.open('{').key("samples").open('[');
+                for (int i = 0; i < samples.size(); i++) {
+                    RegenInference.Sample x = samples.get(i);
+                    out.open('[').num(x.timeMs).dbl(x.watts).dbl(x.volts).dbl(x.speedKmh).num(x.segment).str(labels[i].name()).close(']');
+                }
+                out.close(']').close('}');
             }
             out.close(']');
             out.key("counts").open('[');
@@ -226,4 +257,100 @@ final class ParityExportRideHistory {
     static final class RidesScreenText {
         static String directionUnconfirmedChip() { return T.ridesDirectionChipUnconfirmed(); }
     }
+
+    // ---- The check on another machine ------------------------------------------------------------------------------
+
+    /**
+     * Whether the committed file still matches this JDK's output where the bytes differ: the doubles (16 hex digits of
+     * their bits) in the columns that hold them (each ride's power values; a regen sample's watts, volts and speed) may
+     * be within 1e-9 relative of the committed ones, as charts and inference run Java's Math, whose last bits differ
+     * between JDKs and platforms. Every other token, a 16-hex-digit string anywhere else included, is exact.
+     */
+    static boolean matches(byte[] committed, byte[] wanted) {
+        List<String[]> a = tokens(new String(committed, java.nio.charset.StandardCharsets.UTF_8));
+        List<String[]> b = tokens(new String(wanted, java.nio.charset.StandardCharsets.UTF_8));
+        if (a.size() != b.size()) { if (!quiet) System.err.println("ride-history-v1.json: " + a.size() + " tokens committed, " + b.size() + " now"); return false; }
+        int close = 0;
+        for (int i = 0; i < a.size(); i++) {
+            String x = a.get(i)[0], y = b.get(i)[0], path = a.get(i)[1];
+            if (x.equals(y)) continue;
+            boolean column = path.equals(b.get(i)[1]) && (path.matches(".*/power/values\\[[0-9]+\\]") || path.matches(".*/samples\\[\\]\\[[123]\\]"));
+            if (column && x.matches("\"[0-9a-f]{16}\"") && y.matches("\"[0-9a-f]{16}\"")) {
+                double u = Double.longBitsToDouble(Long.parseUnsignedLong(x.substring(1, 17), 16));
+                double v = Double.longBitsToDouble(Long.parseUnsignedLong(y.substring(1, 17), 16));
+                if (Double.isFinite(u) && Double.isFinite(v) && Math.abs(u - v) <= 1e-9 * Math.max(Math.abs(u), Math.abs(v))) { close++; continue; }
+            }
+            if (!quiet) System.err.println("ride-history-v1.json: token " + i + " at " + path + ": committed " + x + ", now " + y);
+            return false;
+        }
+        if (!quiet) System.out.println("ride-history-v1.json: " + close + " doubles differ from this JDK's in the last bits only (within 1e-9)");
+        return true;
+    }
+
+    /** JSON tokens with their path: /key in an object, [] in an outer array, [n] in the innermost (samples[][1]). */
+    private static List<String[]> tokens(String json) {
+        List<String[]> out = new ArrayList<>();
+        List<Object[]> frames = new ArrayList<>(); // {Boolean array, String key, int[] index}
+        int i = 0, n = json.length();
+        while (i < n) {
+            char c = json.charAt(i);
+            if (Character.isWhitespace(c) || c == ':') { i++; continue; }
+            Object[] top = frames.isEmpty() ? null : frames.get(frames.size() - 1);
+            if (c == ',') { if (top != null && (Boolean) top[0]) ((int[]) top[2])[0]++; i++; continue; }
+            if (c == '}' || c == ']') { frames.remove(frames.size() - 1); out.add(new String[]{String.valueOf(c), ""}); i++; continue; }
+            if (c == '{' || c == '[') {
+                out.add(new String[]{String.valueOf(c), path(frames)});
+                frames.add(new Object[]{c == '[', null, new int[]{0}});
+                i++; continue;
+            }
+            int j = i;
+            if (c == '"') { j = i + 1; while (json.charAt(j) != '"') j += json.charAt(j) == '\\' ? 2 : 1; j++; }
+            else while (j < n && ",:]}".indexOf(json.charAt(j)) < 0 && !Character.isWhitespace(json.charAt(j))) j++;
+            String token = json.substring(i, j);
+            if (c == '"' && top != null && !(Boolean) top[0] && skip(json, j) < n && json.charAt(skip(json, j)) == ':') {
+                top[1] = token.substring(1, token.length() - 1);
+                out.add(new String[]{token, "key"});
+            } else out.add(new String[]{token, path(frames)});
+            i = j;
+        }
+        return out;
+    }
+    private static String path(List<Object[]> frames) {
+        StringBuilder p = new StringBuilder();
+        for (int k = 0; k < frames.size(); k++) {
+            Object[] f = frames.get(k);
+            if (!(Boolean) f[0]) p.append('/').append(f[1]);
+            else p.append(k == frames.size() - 1 ? "[" + ((int[]) f[2])[0] + "]" : "[]");
+        }
+        return p.toString();
+    }
+    private static int skip(String s, int j) { while (j < s.length() && Character.isWhitespace(s.charAt(j))) j++; return j; }
+
+    /** The check's own proof, run before every --check: a last-bit change in a double column passes; a 1e-6 change, or
+     *  a last-bit change anywhere else, fails. */
+    static void selfTest() {
+        quiet = true;
+        try { selfTestCases(); } finally { quiet = false; }
+    }
+    /** Messages off while the self-test runs its failing cases on purpose. */
+    private static boolean quiet;
+    private static void selfTestCases() {
+        String v = String.format(java.util.Locale.ROOT, "%016x", Double.doubleToLongBits(6.85));
+        String up = String.format(java.util.Locale.ROOT, "%016x", Double.doubleToLongBits(Math.nextUp(6.85)));
+        String far = String.format(java.util.Locale.ROOT, "%016x", Double.doubleToLongBits(6.85 * (1 + 1e-6)));
+        String base = "{\"rides\":[{\"name\":\"" + v + "\",\"power\":{\"inferred\":false,\"values\":[null,\"" + v + "\"]}}],"
+                + "\"regen\":[{\"samples\":[[0,\"" + v + "\",\"" + v + "\",\"" + v + "\",0,\"UNKNOWN\"]]}]}";
+        java.util.function.BiFunction<Integer, String, String> at = (k, with) -> {
+            int from = -1; for (int m = 0; m <= k; m++) from = base.indexOf(v, from + 1);
+            return base.substring(0, from) + with + base.substring(from + 16);
+        };
+        check(matches(utf8(base), utf8(base)), "the same file");
+        for (int k = 1; k <= 4; k++) check(matches(utf8(base), utf8(at.apply(k, up))), "a last-bit change in double column " + k);
+        for (int k = 1; k <= 4; k++) check(!matches(utf8(base), utf8(at.apply(k, far))), "a 1e-6 change in double column " + k);
+        check(!matches(utf8(base), utf8(at.apply(0, up))), "a last-bit change in a name");
+        check(!matches(utf8(base), utf8(base.replace("UNKNOWN", "REGEN"))), "a label");
+        check(!matches(utf8(base), utf8(base.replace("false", "true"))), "a flag");
+    }
+    private static byte[] utf8(String s) { return s.getBytes(java.nio.charset.StandardCharsets.UTF_8); }
+    private static void check(boolean ok, String what) { if (!ok) throw new AssertionError("ParityExportRideHistory.matches: " + what); }
 }

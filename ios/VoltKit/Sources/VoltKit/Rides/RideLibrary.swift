@@ -18,7 +18,18 @@ public final class RideLibrary {
     public struct RecoveredTail: Sendable, Equatable {
         public let linkDown: Bool
         public let lastSpeedKmh: Double?
+        /// What opened the last gap, when the recorder said (gapKind): a loss (RideAutoStopPolicy.Loss's raw value),
+        /// `RecoveredTail.serviceEnded` for Volt going away while the link was up, or nil (not said, or an older journal).
+        public let gapKind: String?
+        public init(linkDown: Bool, lastSpeedKmh: Double?, gapKind: String? = nil) {
+            self.linkDown = linkDown; self.lastSpeedKmh = lastSpeedKmh; self.gapKind = gapKind
+        }
+        public static let serviceEnded = "SERVICE_ENDED"
     }
+    /// iPhone-only: the open gap's kind beside the journal (Android's GAP row says "Bluetooth disconnected" for every
+    /// loss, so the journal can't): "<ride id>,<kind>" in this file while a gap the recorder named is open.
+    private var gapKindFile: URL { directory.appendingPathComponent(".recording-gap") }
+    private var gapKindWritten = false
     public private(set) var recoveredTail: RecoveredTail?
     /// The recording's last row (wall and monotonic times as the journal has them), or nil with none recording.
     public var activeLast: (wall: Int64, mono: Int64)? { active.map { ($0.lastWall, $0.lastMono) } }
@@ -81,10 +92,12 @@ public final class RideLibrary {
             let url = file(active.id)
             try RideJournal.repair(file: url)
             try write(url, RideJournal.row("RECOVER", active.lastWall, active.lastMono, details: "Recorder process restarted"), append: true)
-            recoveredTail = RecoveredTail(linkDown: active.gapOpen, lastSpeedKmh: active.lastSpeed >= 0 ? active.lastSpeedKmh : nil)
+            let kind = active.gapOpen ? readGapKind(active.id) : nil
+            gapKindWritten = files.fileExists(atPath: gapKindFile.path)
+            recoveredTail = RecoveredTail(linkDown: active.gapOpen, lastSpeedKmh: active.lastSpeed >= 0 ? active.lastSpeedKmh : nil, gapKind: kind)
             active.recover()
         }
-        index?.prune(Set(found.map { $0.0 }))
+        index?.prune(Set(found.map { $0.0 }), journalDirectory: directory)
     }
 
     private func noteStop(_ id: String, _ details: String) {
@@ -115,6 +128,7 @@ public final class RideLibrary {
     /// nil readings left out, at most 160. A key given twice keeps its first place and its last reading, as Java's map.
     public func sample(wallMs: Int64, monoMs: Int64, readings: [(key: String, reading: RideJournal.Reading?)]) throws {
         guard let active else { return }
+        clearGapKind()
         var order: [String] = []
         var bounded: [String: RideJournal.Reading] = [:]
         for (key, reading) in readings {
@@ -140,10 +154,26 @@ public final class RideLibrary {
         try sample(wallMs: wallMs, monoMs: monoMs, readings: metrics.map { ($0.key, RideJournal.Reading(metric: $0)) })
     }
 
-    public func markGap(wallMs: Int64, monoMs: Int64, reason: String) throws {
+    /// `kind`: what opened the gap, kept beside the journal for a recovery (RecoveredTail.gapKind); nil leaves what an
+    /// earlier gap said.
+    public func markGap(wallMs: Int64, monoMs: Int64, reason: String, kind: String? = nil) throws {
         guard let active else { return }
         try write(file(active.id), RideJournal.row("GAP", wallMs, monoMs, details: RideJava.trim(reason, 500)), append: true)
         active.gap(wallMs, monoMs)
+        if let kind {
+            try? Data((active.id + "," + kind).utf8).write(to: gapKindFile, options: .atomic)
+            gapKindWritten = true
+        }
+    }
+    private func clearGapKind() {
+        guard gapKindWritten else { return }
+        try? files.removeItem(at: gapKindFile)
+        gapKindWritten = false
+    }
+    private func readGapKind(_ id: String) -> String? {
+        guard let text = try? String(contentsOf: gapKindFile, encoding: .utf8) else { return nil }
+        let parts = text.split(separator: ",", maxSplits: 1).map(String.init)
+        return parts.count == 2 && parts[0] == id ? parts[1] : nil
     }
     /// The open gap is the switch-off the off verdict judges: call right after that verdict's markGap.
     public func markGapSwitchedOff() { active?.markGapSwitchedOff() }
@@ -166,6 +196,7 @@ public final class RideLibrary {
         let details = RideStore.stopDetails(reason: reason, lastReadingMono: active.readingElapsed >= 0 ? active.readingMono : -1)
         try write(file(active.id), RideJournal.row("STOP", wallMs, monoMs, details: details), append: true)
         active.stop(wallMs, monoMs); active.stopReason = details
+        clearGapKind()
         let result = RideStore.Summary(active)
         self.active = nil
         var tooShort = discardShort && RideStore.tooShort(active, phoneKm: phoneKm)

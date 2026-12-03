@@ -1,6 +1,6 @@
 // Ports of ChartScale.java (viewing ranges) and RideChartData.java's scooter series (the ride chart's data, not its
 // drawing). Not ported yet: the phone's series (GPS speed, elevation, GPS acceleration, GPS accuracy, the GPS distance
-// line), which need PhoneRideStore, and inferred regen on unsigned rides (RegenInference).
+// line), which need PhoneRideStore.
 import Foundation
 
 public enum ChartScale {
@@ -73,6 +73,7 @@ public enum RideChartData {
         public let time: Int64
         public let value: Double?
         public let segment: Int
+        public init(time: Int64, value: Double?, segment: Int) { self.time = time; self.value = value; self.segment = segment }
     }
 
     public final class Series {
@@ -80,6 +81,8 @@ public enum RideChartData {
         public let index: Int
         public let color: UInt32
         public let values: [Value]
+        /// Power on an unsigned ride where RegenInference moved points below zero: the plotted direction isn't measured.
+        public internal(set) var directionInferred = false
         public let min, max: Double
         public let scale: ChartScale.Range
         public let endTime: Int64
@@ -107,7 +110,7 @@ public enum RideChartData {
             hasData = low.isFinite
             var sorted = true, intervals: [Int64] = []
             for i in values.indices.dropFirst() {
-                let delta = values[i].time - values[i - 1].time
+                let delta = values[i].time &- values[i - 1].time
                 if delta < 0 { sorted = false }
                 if delta > 0 { intervals.append(delta) }
             }
@@ -136,7 +139,8 @@ public enum RideChartData {
 
         public func connects(_ left: Value?, _ right: Value?) -> Bool {
             guard let left, let right, let l = left.value, let r = right.value, l.isFinite, r.isFinite else { return false }
-            return left.segment == right.segment && right.time > left.time && right.time - left.time <= Swift.max(10000, typicalIntervalMs * 3)
+            // Wrapping, as Java's long arithmetic: a damaged clock value never stops the app.
+            return left.segment == right.segment && right.time > left.time && right.time &- left.time <= Swift.max(10000, typicalIntervalMs &* 3)
         }
 
         /// A real plotted sample, never interpolation or a value carried across a gap.
@@ -215,6 +219,17 @@ public enum RideChartData {
 
     public static func defaults() -> [String] { ["power_w", "speed_kmh"] }
 
+    /// RideChartView.lastSampleTime: the latest time every series has a real reading at or after (each series' last
+    /// finite value, the earliest of those); NaN when none has data. Where the readout starts before a touch.
+    public static func lastSampleTime(_ series: [Series]) -> Double {
+        var result = Double.nan
+        for s in series {
+            guard let last = s.values.last(where: { $0.value?.isFinite == true }) else { continue }
+            result = result.isFinite ? Swift.min(result, Double(last.time)) : Double(last.time)
+        }
+        return result
+    }
+
     /// W / (km/h) = Wh/km; nil near a stop (under 3 km/h) or for a missing reading.
     public static func energyPerDistance(powerW: Double?, speedKmh: Double?, miles: Bool) -> Double? {
         guard let powerW, let speedKmh, powerW.isFinite, speedKmh.isFinite, speedKmh >= 3 else { return nil }
@@ -242,12 +257,14 @@ public enum RideChartData {
 
     /// The scooter's series of build() (power, wheel speed, voltage, battery, energy per distance), in KEYS order, with
     /// the phone's three (GPS speed, elevation, GPS acceleration) present and empty: no phone track yet.
-    public static func build(_ scooter: [RideStore.Point], miles: Bool) -> [Series] {
-        (0..<keys.count).map { index in
+    /// inferRegen: a ride whose current is unsigned (Summary.unsignedCurrent) plots inferred regen below zero.
+    public static func build(_ scooter: [RideStore.Point], miles: Bool, inferRegen: Bool = false) -> [Series] {
+        let regen: [RegenInference.Label]? = inferRegen ? regenLabels(scooter) : nil
+        return (0..<keys.count).map { index in
             var values: [Value] = []
             if index != 2 && index != 5 && index != 6 {
-                for p in scooter {
-                    var v: Double? = index == 0 ? p.powerW : index == 1 ? p.speedKmh : index == 3 ? p.voltageV : index == 4 ? p.batteryPercent
+                for (position, p) in scooter.enumerated() {
+                    var v: Double? = index == 0 ? shownPower(p, regen, position) : index == 1 ? p.speedKmh : index == 3 ? p.voltageV : index == 4 ? p.batteryPercent
                         : energyPerDistance(powerW: p.powerW, speedKmh: p.speedKmh, miles: miles)
                     if index == 1, miles, let speed = v { v = speed / RideStore.kmPerMile }
                     values.append(Value(time: p.elapsedMs, value: v, segment: p.segment))
@@ -255,8 +272,29 @@ public enum RideChartData {
             }
             let unit = index == 0 ? "W" : index == 1 || index == 2 ? (miles ? "mph" : "km/h") : index == 3 ? "V" : index == 4 ? "%"
                 : index == 5 ? (miles ? "ft" : "m") : index == 6 ? "m/s²" : miles ? "Wh/mi" : "Wh/km"
-            return Series(index: index, unit: unit, values: values)
+            let series = Series(index: index, unit: unit, values: values)
+            series.directionInferred = index == 0 && plotsInferredRegen(scooter, regen)
+            return series
         }
+    }
+
+    /// True when a stored power reading was labelled inferred regen, so the plot's sign isn't measured.
+    private static func plotsInferredRegen(_ scooter: [RideStore.Point], _ regen: [RegenInference.Label]?) -> Bool {
+        guard let regen else { return false }
+        for i in regen.indices where regen[i] == .REGEN && scooter[i].powerW != nil { return true }
+        return false
+    }
+    /// A plotted power value: inferred regen goes negative; every other reading stays as stored.
+    private static func shownPower(_ p: RideStore.Point, _ regen: [RegenInference.Label]?, _ position: Int) -> Double? {
+        guard let power = p.powerW else { return nil }
+        return regen?[position] == .REGEN ? -abs(power) : power
+    }
+    /// The whole-ride inference over a saved ride's points (a point missing a reading keeps its place, unknown).
+    static func regenLabels(_ points: [RideStore.Point]) -> [RegenInference.Label] {
+        RegenInference.wholeRide(points.map {
+            RegenInference.Sample(timeMs: $0.elapsedMs, watts: $0.powerW ?? .nan, volts: $0.voltageV ?? .nan, speedKmh: $0.speedKmh ?? .nan,
+                                  segment: $0.segment)
+        })
     }
 
     /// The distance line from the scooter's odometer (RideChartData.distance with no phone track): km or mi since the
