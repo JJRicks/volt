@@ -77,3 +77,30 @@ final class RideChartViewportTests: XCTestCase {
         XCTAssertEqual(v.inspectedTime, 95_000)
     }
 }
+
+/// RideChartView's axis and tick labels, worked from its Java: String.format with HALF_UP on the exact double.
+final class RideChartLabelsTests: XCTestCase {
+    func testAxisNumbers() {
+        XCTAssertEqual(RideChartLabels.axisNumber(unit: "km/h", 12.25), "12.3")
+        XCTAssertEqual(RideChartLabels.axisNumber(unit: "mph", 0.04), "0.0")
+        XCTAssertEqual(RideChartLabels.axisNumber(unit: "mph", -0.04), "0.0")
+        XCTAssertEqual(RideChartLabels.axisNumber(unit: "W", 1234.5), "1235")
+        XCTAssertEqual(RideChartLabels.axisNumber(unit: "W", 99.95), "100.0", "under 100 before rounding: one place")
+        XCTAssertEqual(RideChartLabels.axisNumber(unit: "V", 52.04), "52.0")
+        XCTAssertEqual(RideChartLabels.axisNumber(unit: "A", 0.125), "0.13", "Java rounds the exact 0.125 half up")
+        XCTAssertEqual(RideChartLabels.axisNumber(unit: "A", -0.004), "0.00")
+        XCTAssertEqual(RideChartLabels.axisNumber(unit: "A", -3.5), "-3.50")
+        XCTAssertEqual(RideChartLabels.axisNumber(unit: "%", -150), "-150")
+    }
+
+    func testTimelineTicks() {
+        XCTAssertEqual(RideChartLabels.tickTime(0, spacingMs: 60_000), "0:00")
+        XCTAssertEqual(RideChartLabels.tickTime(61_999, spacingMs: 1000), "1:01")
+        XCTAssertEqual(RideChartLabels.tickTime(3_725_000, spacingMs: 5000), "62:05")
+        XCTAssertEqual(RideChartLabels.tickTime(-500, spacingMs: 2000), "0:00")
+        XCTAssertEqual(RideChartLabels.tickTime(61_250, spacingMs: 500), "1:01.3")
+        XCTAssertEqual(RideChartLabels.tickTime(59_960, spacingMs: 200), "1:00.0")
+        XCTAssertEqual(RideChartLabels.tickTime(-40, spacingMs: 200), "0:00.0")
+        XCTAssertEqual(RideChartLabels.time(.nan), "0:00")
+    }
+}
