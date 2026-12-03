@@ -51,8 +51,9 @@ struct RidingNumber: View {
     let maxSize: CGFloat
     var unitBelow = false
     var centered = false
+    var middle = false
     var body: some View {
-        RidingNumberView(shown: shown, maxSize: maxSize, unitBelow: unitBelow, centered: centered)
+        RidingNumberView(shown: shown, maxSize: maxSize, unitBelow: unitBelow, centered: centered, middle: middle)
     }
 }
 
@@ -221,10 +222,24 @@ struct RidingSegments: View {
 struct RidingCard: View {
     let shown: RidingShown?
     let maxSize: CGFloat
+    /// Cell.inline: the name beside the number and no bar, so the number keeps its size in a short card.
+    var inline = false
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            RidingCell(shown: shown, maxSize: maxSize)
-            if let b = shown, !b.percent.isNaN { RidingMeter(shown: b) }
+        Group {
+            if inline {
+                let s = shown ?? RidingShown()
+                HStack(spacing: 8) {
+                    RidingLadder(rungs: s.rungs, size: RidingMetrics.labelSize, color: VoltPalette.muted)
+                    RidingNumber(shown: s, maxSize: maxSize, middle: true).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(s.spokenReading)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    RidingCell(shown: shown, maxSize: maxSize)
+                    if let b = shown, !b.percent.isNaN { RidingMeter(shown: b) }
+                }
+            }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -258,7 +273,7 @@ struct RidingStrip: View {
                 let s = r ?? RidingShown()
                 HStack(spacing: 8) {
                     RidingLadder(rungs: s.rungs, size: RidingMetrics.labelSize, color: VoltPalette.muted)
-                    RidingNumber(shown: s, maxSize: 30).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    RidingNumber(shown: s, maxSize: 30, middle: true).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(s.spokenReading)
@@ -405,9 +420,9 @@ struct RidingTrace: View {
 
     private var chart: some View { RidingChart(snapshot: s, content: s.spots["trace"] ?? RidingLayout.TRACE_SPEED_POWER) }
 
-    private func tiles(_ maxSize: CGFloat) -> some View {
+    private func tiles(_ maxSize: CGFloat, inline: Bool = false) -> some View {
         HStack(spacing: 12) {
-            ForEach(RidingFrames.TILES, id: \.self) { spot in RidingCard(shown: shown(spot), maxSize: maxSize) }
+            ForEach(RidingFrames.TILES, id: \.self) { spot in RidingCard(shown: shown(spot), maxSize: maxSize, inline: inline) }
         }
     }
 
@@ -421,7 +436,7 @@ struct RidingTrace: View {
                 .ridingWeight(1.35)
                 RidingWeights(spacing: 10) {
                     RidingCard(shown: shown("highlight"), maxSize: short ? 60 : 96).ridingWeight(1)
-                    tiles(short ? 48 : 84).ridingWeight(1)
+                    tiles(short ? 48 : 84, inline: short).ridingWeight(1)
                     RidingStoppedOver(model: model) { RidingPowerReadout(snapshot: s) }.ridingWeight(0.9)
                 }
                 .ridingWeight(1)

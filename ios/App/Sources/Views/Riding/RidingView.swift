@@ -191,10 +191,9 @@ struct RidingLadder: View {
     }
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            ForEach(Array(rungs.enumerated()), id: \.offset) { _, rung in
-                ForEach(sizes, id: \.self) { points in
-                    Text(rung).font(.custom(weight.rawValue, fixedSize: points)).lineLimit(1).fixedSize()
-                }
+            // One flat list (rung by size): ViewThatFits takes its children in order.
+            ForEach(Array(rungs.flatMap { rung in sizes.map { (rung, $0) } }.enumerated()), id: \.offset) { _, choice in
+                Text(choice.0).font(.custom(weight.rawValue, fixedSize: choice.1)).lineLimit(1).fixedSize()
             }
             Text("")
         }
