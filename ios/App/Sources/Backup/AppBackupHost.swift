@@ -46,7 +46,7 @@ enum AppBackupHost {
     /// job). Called once the model exists.
     static func register(_ model: AppModel) {
         let onMain = { (work: @escaping () -> Void) in if Thread.isMainThread { work() } else { DispatchQueue.main.sync(execute: work) } }
-        storage?.writers.register(BackupWriters.Writer(name: "rides and the connection", busy: { [weak model] in
+        storage?.writers.register(BackupWriters.Writer(name: "rides", busy: { [weak model] in
             var reason: String?
             onMain { reason = model.flatMap { $0.rides.recording ? "service_stop_recording_first" : $0.rides.awaitingLibrary ? "service_maintenance_in_progress" : nil } }
             return reason
