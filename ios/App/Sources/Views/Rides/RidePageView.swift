@@ -3,8 +3,8 @@
 // (RideTotalsView), and the three most recent rides, with Android's placeholder rows while they load.
 //
 // Left out until the iPhone has them (work/ios-port/ride-screens-STATE.md): the Riding mode tile, the live card's
-// sensor icons, chart and Notes, the rows' ride details, All rides & compare, the Recording and Riding settings links,
-// and Ride backups.
+// sensor icons, chart and Notes, the rows' ride details, All rides & compare, and the Recording and Riding settings
+// links. Ride backups opens Back up & restore with Rides chosen (BackupFlow).
 
 import SwiftUI
 import VoltKit
@@ -74,6 +74,10 @@ private struct RidePageBody: View {
             // RideTotalsView: gone until the rides are read, and while there are no saved rides.
             if rides.history == .loaded && !rides.rides.isEmpty { RideTotalsTiles(totals: rides.totals(), units: units) }
             RecentRidesSection(rides: rides, units: units)
+            // RidesScreen: Ride backups' one home, the Ride page (Back up & restore with Rides chosen).
+            SettingsGroup {
+                SettingsActionRow(title: L.ridesBackups, identifier: "ride-backups-menu") { AppSession.current?.askBackup(preselect: "rides") }
+            }
         }
         .navigationTitle("")
         .onAppear { rides.open() }
@@ -86,7 +90,7 @@ private struct RidePageBody: View {
             return
         }
         rides.start()
-        if rides.recording { model.notices.askFromTap() } // starting a recording: the one notifications prompt (Notifications/)
+        if rides.recording { model.notices.askFromTap(); model.notices.live?.riderStartedRecording() } // the prompt, the Live Activity
     }
 }
 

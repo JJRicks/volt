@@ -3,6 +3,7 @@
 // in at the points Android's ScooterService does; this file hears Volt come and go.
 
 import BackgroundTasks
+import Combine
 import Foundation
 import UIKit
 import VoltKit
@@ -10,6 +11,8 @@ import VoltKit
 extension AppModel {
     /// Tests replace iOS's notification center with their stand-in before making a model.
     static var makeNoticeCenter: () -> NoticeCenter = { SystemNoticeCenter() }
+    /// Tests replace ActivityKit with their stand-in.
+    static var makeLiveActivityCenter: () -> LiveActivityCenter = { SystemLiveActivityCenter() }
 
     func makeNotices() -> Notices {
         let notices = Notices(center: AppModel.makeNoticeCenter(), defaults: settings)
@@ -34,10 +37,27 @@ extension AppModel {
         let rideNotices = RideNotices(notices: notices,
                                       scope: { [weak self] in self?.rideFacts().profile ?? "" },
                                       visible: { [weak notices] in notices?.visibleSource() ?? false },
-                                      zone: { TimeZone.current })
+                                      zone: { TimeZone.current },
+                                      rideId: { [weak self] in self?.rides.active?.id },
+                                      defaults: settings)
         notices.rides = rideNotices
         rides.onCountdown = { [weak rideNotices] wall in rideNotices?.countdown(wall) }
         rides.onStopped = { [weak rideNotices] outcome in rideNotices?.stopped(outcome) }
+        rides.announcedEnd = { [weak rideNotices] ride in rideNotices?.announcedEnd(ride) }
+        // The ongoing notice as a Live Activity (LiveActivity/LiveActivities.swift): after recovery an earlier run's
+        // activity is kept or ended.
+        let live = LiveActivities(center: AppModel.makeLiveActivityCenter(), model: self)
+        notices.live = live
+        rides.onRecovered = { [weak rideNotices, weak live] resumed in rideNotices?.recovered(resumed); live?.launched() }
+        notices.liveWatches = [objectWillChange.sink { [weak live] _ in live?.changed() },
+                               rides.objectWillChange.sink { [weak live] _ in live?.changed() },
+                               chargeSchedule.objectWillChange.sink { [weak live] _ in live?.changed() },
+                               $connection.map { $0?.objectWillChange.map { _ in () }.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher() }
+                                   .switchToLatest().sink { [weak live] in live?.changed() }]
+        // Set at launch, before an intent that launched Volt in the background runs (iOS runs it in this process).
+        MainActor.assumeIsolated {
+            VoltLiveActions.handler = { [weak live] action, key in _ = await live?.run(action: action, key: key) }
+        }
         // A ride's end checks maintenance (what it rode may have made a check due); a ride's start withdraws the last
         // automatic end's notice.
         let recordingChanged = rides.onRecordingChanged
@@ -63,6 +83,10 @@ extension AppModel {
             center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak notices] _ in
                 notices?.rides?.wentOffScreen()
             },
+            // Still in front for a moment: the last chance iOS gives to start a Live Activity for a hold.
+            center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak live] _ in
+                live?.leaving()
+            },
             // The phone's zone or day changed: what is planned by date follows.
             center.addObserver(forName: UIApplication.significantTimeChangeNotification, object: nil, queue: .main) { [weak maintenanceNotices] _ in
                 maintenanceNotices?.plan()
@@ -71,13 +95,23 @@ extension AppModel {
 
         // The daily check's background refresh: registered before launch ends (iOS requires it), iOS's center only.
         if notices.center is SystemNoticeCenter {
-            MaintenanceJob.register { [weak maintenanceNotices] in maintenanceNotices?.checkAll() }
+            MaintenanceJob.register { [weak notices, weak maintenanceNotices] done in
+                guard let notices else { return done() }
+                notices.afterFirstAnswer { maintenanceNotices?.checkAll(); done() }
+            }
             maintenanceNotices.jobNeeded = { MaintenanceJob.schedule($0) }
         }
-        // At launch: a ride's plan from an earlier run goes (the recovery decides afresh), notices about scooters no
-        // longer saved go, and maintenance is planned again (MaintenanceNotices.plan in ScooterService.onCreate).
-        notices.tidy(saved: Set(saved.map(\.id.uuidString)))
-        maintenanceNotices.plan()
+        // At launch, once iOS has said whether notifications are allowed: notices about scooters no longer saved go
+        // (a ride's plan waits for recovery), a scooter whose planned maintenance notices iOS showed meanwhile is
+        // checked so one notice stands for them, and maintenance is planned again (MaintenanceNotices.plan in
+        // ScooterService.onCreate).
+        notices.afterFirstAnswer { [weak self, weak notices, weak maintenanceNotices] in
+            guard let self, let notices else { return }
+            notices.tidy(saved: Set(self.saved.map(\.id.uuidString))) { fired in
+                for scope in fired.sorted() { maintenanceNotices?.check(scope) }
+                maintenanceNotices?.plan()
+            }
+        }
         return notices
     }
 }
@@ -88,14 +122,28 @@ extension AppModel {
 enum MaintenanceJob {
     static let identifier = "com.jjricks.volt.maintenance-check"
     private static var registered = false
+    /// The current model's check. iOS takes one handler per process, so it calls whichever model is current: after Back
+    /// up & restore builds the model again (AppSession.restart), the new one's.
+    /// It calls `done` once its check has finished (after iOS's first permission answer: #721 r1 gate 4).
+    private(set) static var run: ((_ done: @escaping () -> Void) -> Void)?
 
-    static func register(_ run: @escaping () -> Void) {
+    /// While Back up & restore is open no check runs (the model under it is stopped, AppModel.stopForBackup).
+    static var paused = false
+
+    static func register(_ run: @escaping (_ done: @escaping () -> Void) -> Void) {
+        MaintenanceJob.run = run
+        paused = false
         guard !registered else { return }
         registered = true
         BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { task in
-            run()
-            task.setTaskCompleted(success: true)
+            fire { task.setTaskCompleted(success: true) }
         }
+    }
+
+    /// The background refresh ran: the current model's check; `done` when it has finished (at once when paused).
+    static func fire(_ done: @escaping () -> Void = {}) {
+        guard !paused, let run else { done(); return }
+        run(done)
     }
 
     static func schedule(_ needed: Bool) {

@@ -148,7 +148,7 @@ final class NavigationTests: XCTestCase {
         let model = makeModel()
         let x = save(model, "02:00:00:00:00:01", key: nil), y = save(model, "02:00:00:00:00:02", key: nil)
         model.select(y.id)
-        XCTAssertTrue(model.forget(y.id, ownerConfirmedSaved: true))
+        XCTAssertTrue(model.forgetAfterBackup(y.id))
         XCTAssertEqual(model.activeScooter?.id, x.id)
     }
 

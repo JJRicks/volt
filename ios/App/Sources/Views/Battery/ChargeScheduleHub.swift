@@ -44,7 +44,33 @@ final class ChargeScheduleHub: ObservableObject {
     /// holding() as the work policy last saw it: a change runs the policy (Android applies it the moment a reason ends).
     private var lastHolding = false
     /// A kept "start sent / safe to disconnect" answer, withdrawn when the plan it speaks for changes (retireStartSentNotice).
-    private var keptStart: (scope: String, start: Int64)?
+    /// Saved under Android's charge_start_sent_notice and charge_start_sent_scope (noteStartSentNotice): the notice
+    /// outlives the process, so a relaunch still takes it back once its plan is off or replaced (#721 r1 gate 8).
+    private var keptStart: (scope: String, start: Int64)? {
+        get {
+            let prefs = Prefs(UserDefaultsPrefStorage(defaults))
+            let start = prefs.get(PrefsRegistry.App.chargeStartSentNotice) ?? 0
+            guard start > 0 else { return nil }
+            return (prefs.get(PrefsRegistry.App.chargeStartSentScope) ?? "", start)
+        }
+        set {
+            let prefs = Prefs(UserDefaultsPrefStorage(defaults))
+            if let newValue, newValue.start > 0 {
+                _ = prefs.set(PrefsRegistry.App.chargeStartSentNotice, newValue.start)
+                _ = prefs.set(PrefsRegistry.App.chargeStartSentScope, newValue.scope)
+            } else {
+                _ = prefs.remove(PrefsRegistry.App.chargeStartSentNotice)
+                _ = prefs.remove(PrefsRegistry.App.chargeStartSentScope)
+            }
+        }
+    }
+    private let defaults: UserDefaults
+    /// The scooter the schedule test's result is about (#721 r1 gate 9): its notice is taken back for that scooter, and
+    /// the dialog shows on that scooter's page only.
+    private(set) var testScope = ""
+    /// A test result rebuilt from its notice's own words, after iOS ended Volt (#721 r1 gate 3).
+    @Published var testNoticeDialog: Opened?
+    typealias Opened = Notices.Opened
     /// Each new simulation gets its own scope, so it never shows the last one's schedule.
     private var simulationRun = 0
     private weak var lastSimulation: ScooterConnection?
@@ -59,6 +85,7 @@ final class ChargeScheduleHub: ObservableObject {
 
     init(model: AppModel, defaults: UserDefaults) {
         self.model = model
+        self.defaults = defaults
         let driver = Driver()
         self.driver = driver
         controller = ChargeScheduleController(Store(defaults), driver)
@@ -140,6 +167,7 @@ final class ChargeScheduleHub: ObservableObject {
         let refused = controller.startTest { [weak self] result in
             guard let self else { return }
             self.testResult = result
+            self.testScope = here
             // Out of sight, a result other than a clean cancel is a notice (ScooterService.scheduleTestFinished).
             let clean = result.outcome == .cancelled && result.scheduleOff && result.cleanup == nil
             if !clean && !self.visible {
@@ -351,7 +379,26 @@ final class ChargeScheduleHub: ObservableObject {
     }
 
     /// The schedule test's result dialog is on screen (scheduleTestShown): its notice goes.
-    func testResultShown() { notices?.withdraw(.scheduleTest, scope()) }
+    func testResultShown() { notices?.withdraw(.scheduleTest, testScope.isEmpty ? scope() : testScope) }
+    /// The result dialog for the scooter on screen: the result if it is this scooter's, else one rebuilt from a tapped
+    /// notice for this scooter.
+    var testDialog: (title: String, text: String)? {
+        if let r = testResult, testScope == scope() { return (L.testResultTitle(r), L.testResultText(r)) }
+        if let n = testNoticeDialog, n.scope == scope() { return (n.title, n.body) }
+        return nil
+    }
+    func testDialogDone() {
+        if testDialog != nil, testResult != nil, testScope == scope() { testResult = nil } else { testNoticeDialog = nil }
+    }
+    func testDialogShown() {
+        if let n = testNoticeDialog, testResult == nil || testScope != scope() { notices?.withdraw(.scheduleTest, n.scope) }
+        else { testResultShown() }
+    }
+    /// A tapped schedule-test notice: its words show as the dialog when this process has no result for it.
+    func testNoticeTapped(_ opened: Notices.Opened) {
+        if testResult != nil && testScope == opened.scope { return }
+        testNoticeDialog = opened
+    }
 
     var notices: Notices? { model?.notices }
 
