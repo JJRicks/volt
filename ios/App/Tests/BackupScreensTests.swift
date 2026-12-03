@@ -48,6 +48,11 @@ final class BackupScreensTests: XCTestCase {
         let watch = f.$page.sink { if $0 == .backUp || $0 == .ended { done.fulfill() } }
         wait(for: [done], timeout: 30)
         watch.cancel()
+        // The count's own bookkeeping comes back to the main queue after its page: let it land, or the flow stays
+        // "running" and refuses Close (seen on CI).
+        let deadline = Date().addingTimeInterval(30)
+        while f.running && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertFalse(f.running)
         f.worker = { $0() }
         f.toMain = { $0() }
         return f

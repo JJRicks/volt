@@ -353,8 +353,14 @@ final class BackgroundConnectionTests: XCTestCase {
         model.store.remove(scooter.id)
         model.store.put(other)
         try model.keys.save(testKey, for: other.id)
-        model.connect(other.id)
-        clock.advance(33_000)
+        // A change of scooter waits for the ride library's first open (real queues): on a slow machine it may not have
+        // finished yet (seen on CI), and connect would refuse.
+        let deadline = Date().addingTimeInterval(30)
+        while model.rides.awaitingLibrary && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertNotNil(model.connect(other.id))
+        clock.advance(3_000)
+        XCTAssertEqual(model.connection?.phase, .ready)
+        clock.advance(30_000)
         model.connection?.close()
         let off = expectation(description: "off")
         var offKeys: [String] = ["x"], offSnapshot = HistorySnapshot.empty
