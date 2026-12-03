@@ -686,5 +686,32 @@ final class HardwareSweepTests: XCTestCase {
         // The run's own trail entries carried the tag (and nothing of the address): none left after the restores.
         XCTAssertFalse(HardwareSweep.text(passed).contains("AA:BB"))
     }
+
+    /// Item 2: the lock step reads the charging state and the charging current within one window. A charging current
+    /// older than the status window (7 s) but within the sweep's (15 s) still refuses, beside a fresh charging state of 0.
+    func testTheLockStepUsesOneWindowForChargingStateAndCurrent() throws {
+        let rig = Rig(battery: .charging) { s in s.replies[.battery]![13] = 0 }  // a charging current, a charging state of 0
+        let session = try XCTUnwrap(rig.session)
+        let options = HardwareSweep.Options(mode: .run, lock: true)
+        // No more battery replies; home pushes keep a charging state of 0 fresh.
+        rig.scooter.replies[.battery] = nil
+        func home() {
+            if session.state == .ready { rig.scooter.push(0x90, [0, 0, 1, 80, 0, 0]) }  // status byte, then the home report
+            rig.clock.after(1_000) { home() }
+        }
+        home()
+        let current = try XCTUnwrap(session.telemetry.metric("current_a"))
+        XCTAssertGreaterThanOrEqual(abs(try XCTUnwrap(session.telemetry.number("current_a"))), ScooterPowerState.chargingCurrentA)
+        while rig.clock.nowMs - current.updatedMs < CapabilityResolver.statusMaxAgeMs + 2_000 { rig.clock.advance(100) }
+        XCTAssertEqual(session.telemetry.number("charging_state"), 0)
+        XCTAssertLessThan(rig.clock.nowMs - session.telemetry.metric("charging_state")!.updatedMs, 2_000)
+        XCTAssertTrue(HardwareSweep.charging(session, nowMs: rig.clock.nowMs))
+        XCTAssertEqual(HardwareSweep.lockRefusal(session, options: options, nowMs: rig.clock.nowMs), "The scooter is charging.")
+        XCTAssertTrue(HardwareSweep.plan(session, options: options, nowMs: rig.clock.nowMs).skipped
+            .contains { $0.control == "lock" && $0.reason == "The scooter is charging." })
+        // Past the sweep's window the current no longer counts either way, and the fresh charging state of 0 decides.
+        while rig.clock.nowMs - current.updatedMs <= HardwareSweep.chargingFreshMs { rig.clock.advance(100) }
+        XCTAssertFalse(HardwareSweep.charging(session, nowMs: rig.clock.nowMs))
+    }
 }
 #endif

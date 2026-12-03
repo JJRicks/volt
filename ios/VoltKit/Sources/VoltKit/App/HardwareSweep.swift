@@ -335,10 +335,13 @@ public enum HardwareSweep {
         return a >= 0 && a <= chargingFreshMs && s.telemetry.number(key) != nil
     }
 
-    /// Whether fresh reports show the scooter charging (ScooterPowerState.charging).
+    /// Whether reports within chargingFreshMs show the scooter charging: a charging state other than 0, or a current of
+    /// at least ScooterPowerState.chargingCurrentA. One window for both, the same one the not-charging check uses, so a
+    /// charging current too old for the status window but within this one still refuses the lock step.
     public static func charging(_ s: Session, nowMs: Int64) -> Bool {
-        ScooterPowerState.charging(s.telemetry.number("charging_state"), age(s, "charging_state", nowMs), s.telemetry.number("current_a"),
-                                   age(s, "current_a", nowMs))
+        if fresh(s, "charging_state", nowMs), s.telemetry.number("charging_state") != 0 { return true }
+        guard fresh(s, "current_a", nowMs), let amps = s.telemetry.number("current_a") else { return false }
+        return abs(amps) >= ScooterPowerState.chargingCurrentA
     }
 
     /// Why the lock step can't run now, or nil when it can. It fails closed: it needs the launch argument and fresh
