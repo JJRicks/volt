@@ -40,6 +40,7 @@ final class AppModel: ObservableObject {
     /// Scheduled charging and Charge done by (the Battery & charging page): one controller, a record per scooter.
     private(set) lazy var chargeSchedule = ChargeScheduleHub(model: self, defaults: settings)
     private(set) lazy var notices: Notices = makeNotices() // notifications (Notifications/NoticeWiring.swift)
+    private(set) lazy var restoration = RestorationHost(model: self) // Bluetooth state restoration (Connection/Restoration.swift)
     private var refreshTimer: Timer?
     private let log = Logger(subsystem: "com.jjricks.volt", category: "app")
 
@@ -214,7 +215,8 @@ final class AppModel: ObservableObject {
             ?? BluetoothTransport(hub: bluetooth, saved: { store.scooter(id) }, allSaved: { store.scooters })
         let c = ScooterConnection(scooterID: id, title: displayName(scooter), transport: transport, scheduler: scheduler,
                                   saved: { store.scooter(id) }, allSaved: { store.scooters },
-                                  keyFor: { keys.keyForOwnerCheck(id) }, addPick: addPick)
+                                  keyFor: { keys.keyForOwnerCheck(id) },
+                                  keyUnreadable: { keys.keyStateForOwnerCheck(id) == .unreadable }, addPick: addPick)
         c.onOpened = { serial, candidate, pid in
             // The owner check passed: a new key from Add becomes the saved one.
             keys.promotePending(for: id)
@@ -498,7 +500,8 @@ final class AppModel: ObservableObject {
     func connectLast() -> ConnectLast {
         if let connection, connection.isSimulated, connection.phase != .closed { return .simulation }
         guard let p = activeScooter else { return .noScooter }
-        guard keys.keyForOwnerCheck(p.id) != nil else { return .notConfigured }
+        // A key the locked Keychain can't read yet is still a key (the owner check waits for the unlock).
+        guard keys.keyStateForOwnerCheck(p.id) != .absent else { return .notConfigured }
         if let connection, connection.scooterID == p.id, !AppModel.disconnected(connection.phase) { return .alreadyConnecting }
         connect(p.id)
         return .connecting(p.id)

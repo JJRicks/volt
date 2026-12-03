@@ -6,12 +6,17 @@ import VoltKit
 @main
 struct VoltApp: App {
     @StateObject private var session: AppSession
+    @UIApplicationDelegateAdaptor(VoltAppDelegate.self) private var appDelegate
 
     init() {
         // Before anything opens a store or reads a setting, a scooter, a ride or a recording (AppBackupHost).
         AppBackupHost.launch()
         _session = StateObject(wrappedValue: AppSession(make: VoltApp.makeModel))
     }
+
+    /// The app's one Bluetooth hub (its central carries the restore identifier, so there is only ever one): a model
+    /// rebuilt after Back up & restore uses the same.
+    static let bluetooth = BluetoothHub()
 
     /// The app's model; made again after Back up & restore closes (AppSession.restart).
     static func makeModel() -> AppModel {
@@ -20,15 +25,19 @@ struct VoltApp: App {
         if let demo = RenderSetup.current {
             model = demo.makeModel()
         } else {
-            model = AppModel(storage: UserDefaultsScooterListStorage(), secrets: KeychainSecretBackend())
+            model = AppModel(storage: UserDefaultsScooterListStorage(), secrets: KeychainSecretBackend(), bluetooth: VoltApp.bluetooth)
         }
         if let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
             model.runDevKeyImport(documents: documents)
         }
         #else
-        model = AppModel(storage: UserDefaultsScooterListStorage(), secrets: KeychainSecretBackend())
+        model = AppModel(storage: UserDefaultsScooterListStorage(), secrets: KeychainSecretBackend(), bluetooth: VoltApp.bluetooth)
         #endif
         AppBackupHost.register(model)
+        // A model rebuilt after Back up & restore (AppSession.restart) keeps the unlock watch for a waiting owner check;
+        // the first one's is made with the central at launch (VoltAppDelegate's didFinishLaunching).
+        if VoltAppDelegate.model != nil { _ = model.restoration }
+        VoltAppDelegate.model = model // its didFinishLaunching makes the one Bluetooth central (Connection/Restoration.swift)
         return model
     }
 
