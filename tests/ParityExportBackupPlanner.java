@@ -58,6 +58,7 @@ final class ParityExportBackupPlanner {
             for (String variant : new String[]{"phone", "fresh", "key-lacking", "key-lacking-saved", "made-key", "key-held", "shared-identity"})
                 variant(out, root, variant, phoneTree, blobs, complete);
             out.close(']');
+            records(out.key("records"));
             out.key("blobs").open('{');
             for (Map.Entry<String, String> e : blobs.entrySet()) out.key(e.getKey()).str(e.getValue());
             out.close('}');
@@ -195,6 +196,35 @@ final class ParityExportBackupPlanner {
         }
         out.close(']');
     }
+    /** The record merges plan applies, case by case: NewOwnerKey.merged, OdometerCarry.merged, MaintenanceStore.movedToAnotherScooter. */
+    private static void records(ParityExport.Json out) {
+        out.open('{');
+        String[] made = {null, "made", "offered", "02:00:00:00:00:AA", "02:00:00:00:00:BB"};
+        out.key("madeKey").open('[');
+        for (String here : made) for (String incoming : made) { out.open('['); str(out, here); str(out, incoming); str(out, NewOwnerKey.merged(here, incoming)); out.close(']'); }
+        out.close(']');
+        String older = "{\"version\":1,\"last_raw_km\":120.5,\"bits\":16,\"last_wall\":1000,\"wrapped_km\":0.0,\"carries\":[{\"wall\":500,\"from_km\":100.0,\"to_km\":0.0,\"seen\":true},{\"wall\":900,\"from_km\":3.25,\"to_km\":1.0,\"seen\":false}]}";
+        String newer = "{\"version\":1,\"last_raw_km\":140,\"bits\":16,\"last_wall\":2000,\"wrapped_km\":6553.6,\"left_out_km\":12.5,\"carries\":[{\"wall\":500,\"from_km\":100,\"to_km\":0,\"seen\":false},{\"wall\":900,\"from_km\":3.25,\"to_km\":1,\"seen\":true},{\"wall\":1500,\"from_km\":1e-7,\"to_km\":0,\"seen\":false}]}";
+        String plain = "{\"version\":1,\"bits\":8,\"last_wall\":3000,\"wrapped_km\":256,\"carries\":[]}";
+        String[] odometer = {null, "not json", older, newer, plain, "{\"last_wall\":-5,\"carries\":[{\"wall\":1,\"from_km\":1,\"to_km\":2}]}"};
+        out.key("odometer").open('[');
+        for (String here : odometer) for (String incoming : odometer) { out.open('['); str(out, here); str(out, incoming); str(out, OdometerCarry.merged(here, incoming)); out.close(']'); }
+        out.close(']');
+        String doc = "{\"v\":1,\"on\":true,\"distance\":{\"lastRawKm\":1234.5,\"lastWall\":17,\"bits\":32,\"accKm\":10.25,\"resetWall\":0},\"reminders\":[{\"id\":\"r1\",\"km\":300,\"baseAccKm\":0.1}]}";
+        Object[][] moved = {{"maintenance_v1_a", doc}, {"maintenance_v1_a", "{\"v\":1,\"distance\":{\"accKm\":3}}"}, {"maintenance_v1_a", "broken"},
+                {"dashboard_v1_a", doc}, {"maintenance_v1_a", 5}, {"maintenance_v1_a", "{\"distance\":{\"lastRawKm\":1e20,\"x\":-0.0,\"y\":1.0E-5}}"}};
+        out.key("moved").open('[');
+        for (Object[] m : moved) {
+            Object result = MaintenanceStore.movedToAnotherScooter((String) m[0], m[1]);
+            out.open('[').str((String) m[0]);
+            if (m[1] instanceof String) out.str((String) m[1]); else out.num((Integer) m[1]);
+            if (result instanceof String) out.str((String) result); else out.num((Integer) result);
+            out.close(']');
+        }
+        out.close(']');
+        out.close('}');
+    }
+    private static void str(ParityExport.Json out, String value) { if (value == null) out.nul(); else out.str(value); }
     private static Set<String> set(String... values) { return new LinkedHashSet<>(Arrays.asList(values)); }
     private static Map<String, String> map(String... pairs) {
         Map<String, String> m = new LinkedHashMap<>();
