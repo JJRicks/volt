@@ -47,6 +47,27 @@ final class BackupLaunchTests: XCTestCase {
         XCTAssertFalse(storage.writers.paused)
     }
 
+    /// #733 F09: the pause waits for the phone recorder too, so a backup right after a ride's stop has its last batch.
+    func testThePauseWaitsForThePhoneRecorder() throws {
+        let storage = try XCTUnwrap(AppBackupHost.storage)
+        let kept = VoltAppDelegate.model
+        defer { if let kept { AppBackupHost.register(kept) } }
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, ridesRoot: folder)
+        AppBackupHost.register(model)
+        final class Outcome: @unchecked Sendable { var written = false; var writtenInside = false; var error: Error? }
+        let outcome = Outcome()
+        // The stop's last batch, still on the phone recorder's queue.
+        model.phone.queue.async { Thread.sleep(forTimeInterval: 0.3); outcome.written = true }
+        let done = expectation(description: "paused off the main thread")
+        BackupFlow.queue.async {
+            do { try storage.writers.whilePaused { outcome.writtenInside = outcome.written } } catch { outcome.error = error }
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 30)
+        XCTAssertNil(outcome.error)
+        XCTAssertTrue(outcome.writtenInside, "written before anything is copied")
+    }
+
     /// Forget on an owner scooter follows Android: refused until a saved backup holds its key (no confirmation of the
     /// owner's own counts); once a backup holding Scooters is saved (AppBackup.write records KeyBackups' fingerprint),
     /// Forget goes ahead; a key changed since the backup needs a new one.

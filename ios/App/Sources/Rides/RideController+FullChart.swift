@@ -1,8 +1,9 @@
 // The full chart's data (RidesScreen.loadFull): every kept point of the finished ride (RideStore.fullTrend), built as
 // the full chart builds it (RidesScreen.java:1379): regen inferred over the whole ride on an unsigned one. The journal's
 // place is taken on the rides queue (quick); the replay runs on the chart queue (Android's chartLoader), so a stop's
-// queue.sync never waits behind it. Leaving the chart cancels it without a late answer. `phoneLeftOut` says the ride has
-// a phone journal (restored from Android) whose GPS lines the iPhone doesn't draw yet, so "All samples" isn't claimed.
+// queue.sync never waits behind it. Leaving the chart cancels it without a late answer. The ride's phone journal, when it
+// has one, is read whole there too (after any phone recorder still finishing it has drained) and drawn with every fix;
+// `phoneLeftOut` says it is there but couldn't be read, so "All samples" isn't claimed.
 
 import Foundation
 import VoltKit
@@ -14,16 +15,20 @@ extension RideController {
                        done: @escaping (_ series: [RideChartData.Series]?, _ phoneLeftOut: Bool) -> Void) -> TrendLoad {
         let load = TrendLoad()
         let phone = phoneDirectory.appendingPathComponent(id + "-phone.csv")
+        let recorder = self.phone
         queue.async { [self] in
             guard !load.cancelled else { return }
+            recorder?.drain()
             let source = try? library?.fullTrendSource(id)
             RideController.chartQueue.async {
                 guard !load.cancelled else { return }
                 var series: [RideChartData.Series]?
+                let hasPhone = FileManager.default.fileExists(atPath: phone.path)
+                let track: PhoneTrack? = hasPhone ? try? PhoneTrack.load(id: id, raw: phone, cancelled: { load.cancelled }) : nil
                 if let source, let points = try? RideLibrary.fullTrend(source, id: id) {
-                    series = RideChartData.build(points, miles: miles, inferRegen: inferRegen)
+                    series = RideChartData.build(points, phone: track, miles: miles, fullDetail: true, inferRegen: inferRegen)
                 }
-                let leftOut = FileManager.default.fileExists(atPath: phone.path)
+                let leftOut = hasPhone && track == nil
                 DispatchQueue.main.async { if !load.cancelled { done(series, leftOut) } }
             }
         }

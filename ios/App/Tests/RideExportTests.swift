@@ -254,11 +254,44 @@ final class RideExportTests: XCTestCase {
         XCTAssertFalse(leftOut, "no phone journal")
     }
 
-    /// A restored ride with a phone journal: its GPS lines aren't drawn yet, so the chart doesn't claim all samples.
+    /// #733 F06: a phone series chosen in the ride's chart has data in the full chart, at once (the preview, with the
+    /// track the details read) and in the full load (the phone journal read whole, so "All samples" stands).
+    func testThePhoneSeriesAreDrawnInTheFullChart() throws {
+        let id = try seed(rows: 120)
+        let journal = try PhoneRideJournal(directory: rides.phoneDirectory)
+        let wall: Int64 = 1_791_806_400_000
+        try journal.start(id, wallMs: wall + 500, monoMs: 500)
+        var rows = ""
+        for t in 1..<120 {
+            let ms = Int64(t) * 1000
+            rows += PhoneRideJournal.row("GPS", wall + ms, ms, [.double(0.5 + Double(t) * 5e-5), .double(-160.0), .double(4.0), .double(5.5),
+                                                               .double(0.4), .double(12.0 + Double(t) * 0.1), .double(3.0)])
+        }
+        try journal.appendBatch(id, journal: rows, motion: "")
+        try journal.stop(id, wallMs: wall + 120_000, monoMs: 120_000)
+        let track = try PhoneTrack.load(id: id, raw: rides.phoneDirectory.appendingPathComponent(id + "-phone.csv"))
+        let preview = try XCTUnwrap(try RideLibrary(directory: root.appendingPathComponent("rides")).trend(id))
+        let atOnce = RideChartFullView.previewSeries(preview, phone: track, miles: false, inferRegen: false)
+        XCTAssertEqual(atOnce.first { $0.key == "gps_speed" }?.available, true, "the preview draws GPS speed")
+        XCTAssertEqual(atOnce.first { $0.key == "elevation" }?.available, true)
+        XCTAssertEqual(RideChartFullView.previewSeries(preview, phone: nil, miles: false, inferRegen: false).first { $0.key == "gps_speed" }?.available,
+                       false, "without the track: no data (the gap this closes)")
+        var got: [RideChartData.Series]?, leftOut = true, done = false
+        let load = rides.loadFullChart(id, miles: false, inferRegen: false) { got = $0; leftOut = $1; done = true }
+        spin { done }
+        _ = load
+        let speed = try XCTUnwrap(got?.first { $0.key == "gps_speed" })
+        XCTAssertTrue(speed.available, "the full load draws GPS speed")
+        XCTAssertEqual(speed.values.compactMap(\.value).count, 119, "every fix")
+        XCTAssertEqual(got?.first { $0.key == "elevation" }?.available, true)
+        XCTAssertFalse(leftOut, "the phone journal drawn whole: All samples")
+    }
+
+    /// A phone journal that can't be read: its lines aren't drawn, so the chart doesn't claim all samples.
     func testAPhoneJournalIsReportedAsLeftOut() throws {
         let id = try seed()
-        try FileManager.default.createDirectory(at: rides.phoneDirectory, withIntermediateDirectories: true)
-        try Data("synthetic\n".utf8).write(to: rides.phoneDirectory.appendingPathComponent(id + "-phone.csv"))
+        // A journal that can't be read at all (a folder where the file should be).
+        try FileManager.default.createDirectory(at: rides.phoneDirectory.appendingPathComponent(id + "-phone.csv"), withIntermediateDirectories: true)
         var leftOut = false, done = false
         let load = rides.loadFullChart(id, miles: false, inferRegen: false) { leftOut = $1; done = true }
         spin { done }

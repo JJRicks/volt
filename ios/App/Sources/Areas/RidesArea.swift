@@ -27,13 +27,19 @@ final class RidesArea: VoltArea {
         r.root { content in content.overlay(alignment: .bottom) { RideOverlay() } }
         #if DEBUG
         let ridesRoot = FileManager.default.temporaryDirectory.appendingPathComponent("volt-render-rides", isDirectory: true)
-        r.scene(where: { $0 == "rides-all" || $0.hasPrefix("ride-") }, savedScooters: true, options: { _ in
+        r.scene(where: { $0 == "rides-all" || $0.hasPrefix("ride-") }, savedScooters: true, options: { s in
             try? FileManager.default.removeItem(at: ridesRoot)
-            return AreaRegistry.ModelOptions(ridesRoot: ridesRoot) { _ in RenderRides.seedHistory(ridesRoot) }
+            return AreaRegistry.ModelOptions(ridesRoot: ridesRoot) { _ in
+                RenderRides.seedHistory(ridesRoot)
+                // …-phone: the ride has a synthetic phone recording (open ocean), drawn in the full chart.
+                if s.hasSuffix("-phone") { RenderPhoneHardware.seedPhoneRide(ridesRoot) }
+            }
         }) { s, model, router in
             // All rides & compare's scenes (RenderRides.seedHistory): the list, a ride's details and chart, a comparison.
             model.rides.open()
-            model.rides.settings.set(s == "ride-graph" || s.hasSuffix("-several") ? ["power_w", "speed_kmh", "voltage_v"] : s.hasSuffix("-one") ? ["power_w"] : ["power_w", "speed_kmh"], forKey: "ride_chart_series")
+            let chosen: [String] = s == "ride-graph" || s.hasSuffix("-several") ? ["power_w", "speed_kmh", "voltage_v"]
+                : s.hasSuffix("-one") ? ["power_w"] : s.hasSuffix("-phone") ? ["speed_kmh", "gps_speed", "elevation"] : ["power_w", "speed_kmh"]
+            model.rides.settings.set(chosen, forKey: "ride_chart_series")
             if s == "ride-compare" { model.rides.comparisonChoice = Array(RenderRides.historyIds.prefix(2)); RenderRides.openComparison = true }
             let detail = s == "ride-detail" || s == "ride-graph" || s.hasPrefix("ride-export") || s.hasPrefix("ride-chart-full")
             router.path = detail ? [.ride, .rides, .rideDetail(RenderRides.historyIds.first ?? "")] : [.ride, .rides]

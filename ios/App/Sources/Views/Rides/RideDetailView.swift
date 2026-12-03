@@ -70,7 +70,7 @@ private struct RideDetailContent: View {
         // The full chart: the preview at once, then every kept point (RidesScreen.expand).
         .fullScreenCover(isPresented: $expanding, onDismiss: { chartClosed += 1 }) {
             if let ride, let points {
-                RideChartFullView(id: id, ride: ride, preview: points, units: units, settings: rides.settings, rides: rides)
+                RideChartFullView(id: id, ride: ride, preview: points, phone: phone, units: units, settings: rides.settings, rides: rides)
             }
         }
         .alert(L.rideDeleteTitle(ride?.label ?? ""), isPresented: $deleting) {
