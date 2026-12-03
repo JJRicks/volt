@@ -217,7 +217,7 @@ final class RideController: ObservableObject {
         let asStale = staleRetry
         let outcome = queue.sync { () -> RideRecorder.StopOutcome? in
             guard let recorder else { return nil }
-            do { return asStale ? try recorder.finishRecoveredAsStale() : try recorder.stop(reason: "", wallMs: wall, monoMs: now) }
+            do { return asStale ? try recorder.finishRecoveredAsStale() : try recorder.stop(reason: "", wallMs: wall, monoMs: now, phoneKm: phoneSavedKm()) }
             catch { recorder.repairBeforeStop = true; failed = true; return nil }
         }
         if failed {
@@ -358,7 +358,7 @@ final class RideController: ObservableObject {
         let outcome = queue.sync { () -> RideRecorder.StopOutcome? in
             do {
                 return try recorder?.runPostedChargeEnd(profile: f.profile, live: f.liveCharging, readingMono: f.chargingMono,
-                                                        movingFast: f.movingFast, nowMs: now, wallMs: wall)
+                                                        movingFast: f.movingFast, nowMs: now, wallMs: wall, phoneKm: phoneSavedKm())
             } catch { recorder?.repairBeforeStop = true; failed = true; return nil }
         }
         if failed { stopFailed(); return }
@@ -438,6 +438,30 @@ final class RideController: ObservableObject {
         guard let phone, let id = active?.id else { return }
         let f = facts()
         phone.rideStarted(id, visible: f.visible && inForeground(), simulating: f.simulating)
+    }
+
+    /// Queue-only. ScooterService.phoneSavedKm: the recording ride's phone GPS distance in km as its saved journal reads
+    /// (PhoneTrack.load, after a flush so the last fixes count), nil for none or an unreadable one: RideStore.kept's
+    /// phone evidence, asked only for a ride the scooter's evidence would discard.
+    func phoneSavedKm() -> () -> Double? {
+        guard let id = library?.activeId else { return { nil } }
+        let phone = self.phone, raw = phoneDirectory.appendingPathComponent(id + "-phone.csv")
+        return {
+            phone?.flush()
+            guard FileManager.default.fileExists(atPath: raw.path), let track = try? PhoneTrack.load(id: id, raw: raw) else { return nil }
+            return track.distanceMeters.map { $0 / 1000 }
+        }
+    }
+
+    /// The rider's own Start (the Ride page's, Home's Record): with GPS route on and location never asked, this tap asks
+    /// first (When In Use, MoreScreen.offerRideLocation), so the ride starts with its route; `then` gets the outcome.
+    /// Auto-record has no tap: Recording settings shows the route as needing location instead.
+    func startFromTap(_ then: @escaping (Outcome) -> Void = { _ in }) {
+        guard !recording, !facts().simulating, let phone else { then(start()); return }
+        phone.askLocationIfNeeded { [weak self] in
+            guard let self else { return }
+            then(self.start())
+        }
     }
 
     /// AppModel: the recording reason changed (WorkReasons.recording), so the work policy runs again.
@@ -522,7 +546,7 @@ final class RideController: ObservableObject {
                                      intentionalDisconnects: Int(f.riderDisconnects), odometerKm: f.odometerKm, tripKm: f.tripKm)
             lastLink = f.link
             var outcome: RideRecorder.StopOutcome?
-            do { outcome = try recorder.autoStopDue(nowMs: now, wallMs: wall, link: f.link) }
+            do { outcome = try recorder.autoStopDue(nowMs: now, wallMs: wall, link: f.link, phoneKm: phoneSavedKm()) }
             catch { recorder.repairBeforeStop = true; DispatchQueue.main.async { [self] in stopFailed() } }
             let counting: Bool = outcome == nil && recorder.autoStop?.nextDeadline != nil
             let deadlineWall: Int64? = counting ? recorder.autoStop?.nextDeadline.map { wall + ($0 - now) } : nil
@@ -543,7 +567,7 @@ final class RideController: ObservableObject {
     /// Queue-only: the overdue automatic end (RideRecorder.overdueStop) on the link as last observed.
     private func overdueStop(now: Int64, wall: Int64) -> RideRecorder.StopOutcome? {
         guard let recorder, let last = lastLink, queueError == nil else { return nil }
-        do { return try recorder.overdueStop(nowMs: now, wallMs: wall, lastLink: last) }
+        do { return try recorder.overdueStop(nowMs: now, wallMs: wall, lastLink: last, phoneKm: phoneSavedKm()) }
         catch {
             recorder.repairBeforeStop = true
             DispatchQueue.main.async { [self] in stopFailed() }

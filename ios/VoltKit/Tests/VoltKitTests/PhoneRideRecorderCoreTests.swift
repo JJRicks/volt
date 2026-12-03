@@ -124,6 +124,27 @@ final class PhoneRideRecorderCoreTests: XCTestCase {
         XCTAssertFalse(refused.location(fix(1_000), nowMono: 1_000) && refused.locationActive)
     }
 
+    /// iPhone (#733 F04): a ride started out of sight gets its route once Volt is back on screen; never twice, never after
+    /// its stop, and Location is off when the phone's location services are.
+    func testARouteResumedOnScreenWaitsForAFix() {
+        let r = started(gps: false)
+        XCTAssertFalse(r.locationActive)
+        r.locationResumed(locationOn: true)
+        XCTAssertTrue(r.locationActive)
+        XCTAssertEqual(r.gps, .waiting)
+        XCTAssertTrue(r.location(fix(1_000), nowMono: 1_000))
+        r.locationResumed(locationOn: true)
+        XCTAssertEqual(r.gps, .recording, "already on: unchanged")
+        let off = started(gps: false)
+        off.locationResumed(locationOn: false)
+        XCTAssertFalse(off.locationActive)
+        XCTAssertEqual(off.gps, .locationOff)
+        let ended = started(gps: false)
+        ended.stopping(); ended.stopped()
+        ended.locationResumed(locationOn: true)
+        XCTAssertFalse(ended.locationActive)
+    }
+
     func testTheScootersReadingsFollowRecordPhoneTelemetry() {
         func m(_ key: String, _ v: Double, _ at: Int64, _ cmd: Int = 0x76) -> Metric {
             Metric(group: "Battery", key: key, label: key, value: nil, numericValue: v, sourceCmd: cmd, updatedMs: at)

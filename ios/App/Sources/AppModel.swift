@@ -376,7 +376,7 @@ final class AppModel: ObservableObject {
         // iOS may end a hidden app without notice: the distance counted so far is written first.
         if !visible { maintenance.writeOut() }
         // Android opens its ride store and warms the ride list when its service starts: here when Volt first comes up.
-        if visible { rides.open(); rides.cameOnScreen() } else { rides.wentOffScreen() }
+        if visible { rides.open(); rides.cameOnScreen(); phone.cameOnScreen() } else { rides.wentOffScreen() }
         let shown = backgroundStop.setVisible(visible, nowMs: policyClock.nowMs, reasons: workReasons,
                                               backgroundConnection: policyBackgroundConnection)
         switch shown {

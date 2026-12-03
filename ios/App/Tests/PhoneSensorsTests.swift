@@ -35,6 +35,12 @@ final class FakePhoneHardware: PhoneSensorHardware {
         starts += 1
         self.sink = sink
     }
+    private(set) var locationStarts = 0
+    func startLocation(sink: PhoneSensorSink) {
+        locationStarts += 1
+        started?.location = true
+        self.sink = sink
+    }
     func stop() { stops += 1; started = nil; sink = nil }
 }
 
@@ -299,6 +305,134 @@ final class PhoneSensorsTests: XCTestCase {
         XCTAssertEqual(e.filter { $0 == "GPS" }.count, 5)
     }
 
+    /// #733 F04: a ride recovered out of sight records no route; once Volt is back on screen (GPS route on, location
+    /// allowed) its route starts, waiting for a fix.
+    func testARecoveredRidesRouteStartsWhenVoltComesBackOnScreen() throws {
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        settle { self.hardware.started != nil }
+        let id = try XCTUnwrap(model.rides.active?.id)
+        ride(seconds: 3)
+        let relaunchedHardware = FakePhoneHardware()
+        hardware = relaunchedHardware
+        let relaunched = makeModel()
+        relaunched.rides.inForeground = { false }
+        relaunched.rides.open(warmRecent: false)
+        settle(relaunched) { relaunched.rides.storageReady && relaunchedHardware.started != nil }
+        XCTAssertEqual(relaunchedHardware.started?.location, false)
+        XCTAssertEqual(relaunched.phone.statusNow(), "GPS off · barometer · experimental motion")
+        relaunched.appVisible(true)
+        settle(relaunched) { relaunchedHardware.locationStarts > 0 }
+        XCTAssertEqual(relaunchedHardware.locationStarts, 1, "the route starts on screen")
+        XCTAssertEqual(relaunched.phone.statusNow(), "Waiting for GPS · barometer · experimental motion")
+        relaunched.appVisible(true)
+        settle(relaunched)
+        XCTAssertEqual(relaunchedHardware.locationStarts, 1, "once")
+        // A fix now goes into the recovered ride's journal.
+        let now = clock.nowMs
+        relaunchedHardware.sink?.fix(.init(wallMs: w0 + now, monoMs: now, latitude: 0.5, longitude: -160, horizontalAccuracy: 4))
+        settle(relaunched)
+        relaunched.phone.flush()
+        XCTAssertEqual(relaunched.rides.active?.id, id)
+        XCTAssertEqual(events(try phoneText(id)).filter { $0 == "GPS" }.count, 4)
+    }
+
+    /// #733 F09: a short ride without the scooter's speed is kept on the phone's GPS distance (ScooterService.phoneSavedKm),
+    /// and discarded without it.
+    func testTheShortRideRuleCountsThePhonesGpsDistance() throws {
+        try openAndConnect()
+        func shortRide(gps: Bool) throws -> String {
+            settings.set(gps, forKey: PrefsRegistry.App.phoneGps.name)
+            XCTAssertEqual(model.rides.start(), .started)
+            settle { self.hardware.started != nil }
+            let id = try XCTUnwrap(model.rides.active?.id)
+            // Ten seconds, about 55 m north on the phone's fixes; the scooter sends no speed.
+            for _ in 0..<10 {
+                clock.advance(1_000)
+                let now = clock.nowMs
+                if let sink = hardware.sink, hardware.started?.location == true {
+                    sink.fix(.init(wallMs: w0 + now, monoMs: now, latitude: 0.5 + Double(now) * 5e-8, longitude: -160.0, horizontalAccuracy: 4.5,
+                                   speed: 5.5, speedAccuracy: 0.4, altitude: 12.25, verticalAccuracy: 3.0))
+                }
+                model.rides.tick()
+                settle()
+            }
+            XCTAssertEqual(model.rides.stop(), .stopped)
+            settle()
+            return id
+        }
+        let without = try shortRide(gps: false)
+        XCTAssertEqual(model.rides.undoOffer?.rideId, without, "no phone evidence: too short, held for Undo")
+        let with = try shortRide(gps: true)
+        XCTAssertNotEqual(model.rides.undoOffer?.rideId, with, "the GPS track covers 0.01 mi: kept")
+        settle { self.model.rides.rides.contains { $0.id == with } }
+        XCTAssertTrue(model.rides.rides.contains { $0.id == with })
+    }
+
+    /// #733 F07: deleting a ride deletes its phone files first (RidesScreen.confirmDelete's phoneRides.delete): nothing of
+    /// it is left in phone-rides or in a later backup; the recording ride is refused, its files kept.
+    func testADeletedRideLeavesNoPhoneFilesAndNoneInABackup() throws {
+        settings.set(true, forKey: Notices.promptedKey)
+        try openAndConnect()
+        func savedRide() throws -> String {
+            XCTAssertEqual(model.rides.start(), .started)
+            settle { self.hardware.started != nil }
+            let id = try XCTUnwrap(model.rides.active?.id)
+            ride(seconds: 25)
+            XCTAssertEqual(model.rides.stop(), .stopped)
+            settle()
+            XCTAssertNil(model.rides.undoOffer)
+            return id
+        }
+        let deleted = try savedRide(), kept = try savedRide()
+        let dir = root.appendingPathComponent("phone-rides")
+        XCTAssertTrue(model.rides.deleteRide(deleted))
+        let left = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        XCTAssertFalse(left.contains { $0.hasPrefix(deleted) }, "its route and motion files are gone")
+        XCTAssertEqual(Set(left), [kept + "-phone.csv", kept + "-motion.csv"])
+        // A backup with rides now: the kept ride's phone files, none of the deleted ride's.
+        let backups = FileManager.default.temporaryDirectory.appendingPathComponent("volt-phone-backup-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: backups) }
+        let host = try AppBackupHost.makeStorage(root: root, defaults: settings, secrets: secrets)
+        let file = backups.appendingPathComponent("rides.voltbackup")
+        try FileManager.default.createDirectory(at: backups, withIntermediateDirectories: true)
+        try AppBackup.write(host, to: file, password: "a long backup password", categories: BackupArchive.CATEGORIES)
+        let readerSuite = suite + "-reader"
+        defer { UserDefaults().removePersistentDomain(forName: readerSuite) }
+        let reader = try AppBackupHost.makeStorage(root: backups.appendingPathComponent("reader"), defaults: UserDefaults(suiteName: readerSuite)!,
+                                                   secrets: InMemorySecretBackend())
+        let staged = try AppBackup.stage(reader, file: file, password: "a long backup password")
+        let names = (FileManager.default.enumerator(atPath: staged.directory.path)?.allObjects as? [String]) ?? []
+        XCTAssertFalse(names.contains { $0.contains(deleted) }, "nothing of the deleted ride in the backup")
+        XCTAssertTrue(names.contains { $0.hasSuffix("phone-rides/" + kept + "-phone.csv") }, "the kept ride's route is")
+        XCTAssertTrue(staged.orphans.isEmpty)
+        try BackupArchive.discard(reader, staged)
+        // The recording ride: refused, its files stay.
+        XCTAssertEqual(model.rides.start(), .started)
+        settle { self.hardware.started != nil }
+        let recording = try XCTUnwrap(model.rides.active?.id)
+        ride(seconds: 2)
+        XCTAssertFalse(model.rides.deleteRide(recording))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent(recording + "-phone.csv").path))
+    }
+
+    /// #733 F07: a short ride's phone files held for Undo go with its held entry when the hold runs out.
+    func testAHeldShortRidesPhoneFilesGoWhenTheHoldIsPurged() throws {
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        settle { self.hardware.started != nil }
+        let id = try XCTUnwrap(model.rides.active?.id)
+        ride(seconds: 3)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        settle()
+        XCTAssertEqual(model.rides.undoOffer?.rideId, id)
+        let later = w0 + clock.nowMs + RideHold.keepMs + 1
+        let purged = model.rides.queue.sync { model.rides.library?.hold.purge(nowWallMs: later) ?? [] }
+        XCTAssertEqual(purged, [id])
+        let all = (FileManager.default.enumerator(atPath: root.path)?.allObjects as? [String]) ?? []
+        XCTAssertFalse(all.contains { $0.contains(id) && $0.hasSuffix(".csv") }, "no phone file (or journal) of it anywhere")
+    }
+
     func testStorageThatCantBeWrittenLeavesTheRideRecording() throws {
         // phone-rides is a file: the journal can't start (Android's storage error); the ride itself records.
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -326,6 +460,40 @@ final class PhoneSensorsTests: XCTestCase {
         model.phone.askLocationIfNeeded { ran += 1 }
         XCTAssertEqual(hardware.asks, 1, "asked once; answered, never again")
         XCTAssertEqual(ran, 3, "the start goes ahead after the answer either way")
+    }
+
+    /// #733 F03: every start from the rider's own tap asks for location first (Home's Record as the Ride page's Start),
+    /// so the ride starts with its route; auto-record can't ask, so Recording settings says location isn't allowed.
+    func testEveryManualStartAsksForLocationAndSettingsShowWhatAutoRecordCant() throws {
+        settings.set(true, forKey: Notices.promptedKey)
+        hardware.locationUndecided = true
+        hardware.locationPermitted = false
+        XCTAssertTrue(PhoneSensorsSection.needsLocation(hardware), "never asked: needs location")
+        XCTAssertEqual(PhoneSensorsSection.gpsCaption(gps: true, needsLocation: true), L.locationNotGranted)
+        XCTAssertEqual(PhoneSensorsSection.gpsCaption(gps: false, needsLocation: true), L.gpsRouteSub)
+        XCTAssertEqual(PhoneSensorsSection.gpsCaption(gps: true, needsLocation: false), L.gpsRouteSub)
+        try openAndConnect()
+        // Home's Record.
+        CleanHomeQuickLogic.perform(HomeQuickActions.record, connection: try XCTUnwrap(model.connection), rides: model.rides, open: { _ in })
+        settle { self.hardware.started != nil }
+        XCTAssertEqual(hardware.asks, 1, "Home's Record asked")
+        XCTAssertTrue(model.rides.recording)
+        XCTAssertEqual(hardware.started?.location, true, "allowed from that tap: the ride has its route")
+        XCTAssertFalse(PhoneSensorsSection.needsLocation(hardware))
+        CleanHomeQuickLogic.perform(HomeQuickActions.record, connection: try XCTUnwrap(model.connection), rides: model.rides, open: { _ in })
+        settle()
+        XCTAssertFalse(model.rides.recording, "the second tap stops, nothing asked")
+        XCTAssertEqual(hardware.asks, 1)
+        // The Ride page's Start, location never asked again on this phone (another install's state).
+        hardware.locationUndecided = true
+        hardware.locationPermitted = false
+        hardware.askAnswer = false
+        RidePageContent.recordTapped(model)
+        settle { self.hardware.started != nil }
+        XCTAssertEqual(hardware.asks, 2, "the Ride page's Start asked")
+        XCTAssertTrue(model.rides.recording, "refused: the ride starts anyway, without its route")
+        XCTAssertEqual(hardware.started?.location, false)
+        XCTAssertTrue(PhoneSensorsSection.needsLocation(hardware))
     }
 
     func testTheRecordingSettingsNamesAndDefaults() {

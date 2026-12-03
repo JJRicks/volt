@@ -20,12 +20,18 @@ extension RideController {
         }
     }
 
-    /// RidesScreen.confirmDelete's action: the saved ride's journal and its saved summary, nothing else; the recording
-    /// is refused. Drops it from the comparison's choice. True when deleted.
+    /// RidesScreen.confirmDelete's action: the saved ride's phone files (its route and motion: phoneRides.delete,
+    /// first), then its journal and saved summary; the recording is refused. Drops it from the comparison's choice. True
+    /// when deleted.
     @discardableResult
     func deleteRide(_ id: String) -> Bool {
+        let phone = self.phone, phoneDir = phoneDirectory
         let deleted: Bool = queue.sync { () -> Bool in
-            guard let library else { return false }
+            guard let library, library.activeId != id else { return false }
+            let phoneGone: Bool
+            if let phone { phoneGone = phone.delete(id) }
+            else { phoneGone = (try? PhoneRideJournal(directory: phoneDir).delete(id)) != nil }
+            guard phoneGone else { return false }
             return (try? library.delete(id)) ?? false
         }
         if deleted {

@@ -148,11 +148,12 @@ public final class RideRecorder {
     /// Before a step that follows a pause in the steps (the system suspended Volt): a countdown that fell due meanwhile
     /// ends the ride as of its deadline, judged on the link as it was last seen (`lastLink`), as the 1 s tick would have.
     /// Nil when nothing was overdue. iPhone-only (Android's tick never pauses).
-    public func overdueStop(nowMs: Int64, wallMs: Int64, lastLink: RideAutoStopPolicy.Link, firstLossCode: (Int64) -> Int = { _ in -1 }) throws -> StopOutcome? {
+    public func overdueStop(nowMs: Int64, wallMs: Int64, lastLink: RideAutoStopPolicy.Link, firstLossCode: (Int64) -> Int = { _ in -1 },
+                            phoneKm: (() -> Double?)? = nil) throws -> StopOutcome? {
         guard let policy = autoStop, policy.owns(library.activeId), let deadline = policy.nextDeadline, deadline <= nowMs else { return nil }
         let at: Int64 = Swift.max(deadline, lastRecordMono)
         let wallAt: Int64 = wallMs - (nowMs - at)
-        return try autoStopDue(nowMs: at, wallMs: wallAt, link: lastLink, firstLossCode: firstLossCode)
+        return try autoStopDue(nowMs: at, wallMs: wallAt, link: lastLink, firstLossCode: firstLossCode, phoneKm: phoneKm)
     }
 
     /// A charge ends the ride (observeChargeEndsRide), checked on every change. `live` is the selected scooter's fresh

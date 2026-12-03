@@ -109,6 +109,7 @@ final class RenderPhoneHardware: PhoneSensorHardware {
     func locationServicesOn() -> Bool { true }
     func askLocation(_ answered: @escaping (Bool) -> Void) { answered(!refused) }
     func start(location: Bool, pressure: Bool, motion: Bool, sink: PhoneSensorSink) {}
+    func startLocation(sink: PhoneSensorSink) {}
     func stop() {}
 
     /// The newest history ride's phone journal: a fix and a pressure reading every second, heading north-east at about

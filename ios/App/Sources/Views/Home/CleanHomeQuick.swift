@@ -80,8 +80,9 @@ enum CleanHomeQuickLogic {
     static func perform(_ id: String, connection: ScooterConnection, rides: RideController, open: (String) -> Void,
                         ask: (Ask) -> Void = { _ in }, caution: ((String, Int) -> String?)? = nil) {
         if id == HomeQuickActions.record {
-            let outcome = rides.recording ? rides.stop() : rides.start()
-            if let words = RideController.words(outcome) { rides.notify(words) }
+            // A start from this tap asks for location first, as the Ride page's Start does (RideController.startFromTap).
+            let said: (RideController.Outcome) -> Void = { outcome in if let words = RideController.words(outcome) { rides.notify(words) } }
+            if rides.recording { said(rides.stop()) } else { rides.startFromTap(said) }
             return
         }
         if id == HomeQuickActions.riding { open(HubPages.ride); return }

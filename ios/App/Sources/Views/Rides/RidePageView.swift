@@ -33,6 +33,19 @@ struct RidePageContent: View {
 }
 
 extension RidePageContent {
+    /// RidesScreen.tapRecordTile: start, or leave the simulation (the tile says so while simulating).
+    static func recordTapped(_ model: AppModel) {
+        if model.connection?.isSimulated == true && model.connection?.phase != .closed {
+            model.exitSimulation()
+            return
+        }
+        // With GPS route on and location never asked, the rider's tap asks first, so the ride starts with its route.
+        let rides = model.rides
+        rides.startFromTap { _ in
+            if rides.recording { model.notices.askFromTap() } // starting a recording: the one notifications prompt (Notifications/)
+        }
+    }
+
     /// The link's facts as values, so the page body redraws when they change.
     private var page: some View {
         let f = model.rideFacts()
@@ -81,19 +94,7 @@ private struct RidePageBody: View {
         .onAppear { rides.open() }
     }
 
-    /// RidesScreen.tapRecordTile: start, or leave the simulation (the tile says so while simulating).
-    private func tapRecord() {
-        if model.connection?.isSimulated == true && model.connection?.phase != .closed {
-            model.exitSimulation()
-            return
-        }
-        // With GPS route on and location never asked, the rider's tap asks first, so the ride starts with its route
-        // (MoreScreen.offerRideLocation: answered before the start).
-        model.phone.askLocationIfNeeded {
-            rides.start()
-            if rides.recording { model.notices.askFromTap() } // starting a recording: the one notifications prompt (Notifications/)
-        }
-    }
+    private func tapRecord() { RidePageContent.recordTapped(model) }
 }
 
 /// RideRecordTile.Look.

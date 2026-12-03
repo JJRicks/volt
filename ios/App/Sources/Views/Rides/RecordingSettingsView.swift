@@ -4,7 +4,8 @@
 // ride records (the changes apply to the next recording).
 //
 // iPhone: turning GPS route on asks for location (When In Use) when it was never asked, from that tap; while location
-// is refused the row says so in the live status's words (Location permission not granted) instead of its caption.
+// isn't allowed (refused, or never asked: auto-record has no tap to ask from) the row says so in the live status's words
+// (Location permission not granted) instead of its caption.
 // Left out until the iPhone has them: the page's other cards (Start recording in the background, ride auto-export).
 
 import SwiftUI
@@ -26,14 +27,15 @@ struct PhoneSensorsSection: View {
     @ObservedObject var phone: PhoneSensors
     @AppStorage(PrefsRegistry.App.phoneGps.name) private var gps = PrefsRegistry.App.phoneGps.defaultValue ?? true
     @AppStorage(PrefsRegistry.App.phoneMotion.name) private var motion = PrefsRegistry.App.phoneMotion.defaultValue ?? true
-    /// Location's answer as last read (it changes in iOS Settings; read again when the page shows).
-    @State private var refused = false
+    /// Location not allowed, as last read (refused or never asked; it changes in iOS Settings: read again when the page
+    /// shows).
+    @State private var needsLocation = false
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
         heading
         SettingsGroup {
-            PhoneSensorRow(symbol: "mappin.and.ellipse", title: L.gpsRoute, subtitle: refused && gps ? L.locationNotGranted : L.gpsRouteSub) {
+            PhoneSensorRow(symbol: "mappin.and.ellipse", title: L.gpsRoute, subtitle: PhoneSensorsSection.gpsCaption(gps: gps, needsLocation: needsLocation)) {
                 Toggle(L.gpsRoute, isOn: gpsBinding).labelsHidden()
             }
             .accessibilityIdentifier("phone-gps")
@@ -80,8 +82,15 @@ struct PhoneSensorsSection: View {
         })
     }
 
-    private func readPermission() {
-        refused = !phone.hardware.locationPermitted && !phone.hardware.locationUndecided
+    private func readPermission() { needsLocation = PhoneSensorsSection.needsLocation(phone.hardware) }
+
+    /// Location not allowed: refused, or never asked.
+    static func needsLocation(_ hardware: PhoneSensorHardware) -> Bool { !hardware.locationPermitted }
+
+    /// The GPS route row's caption: Only while recording, or, with the switch on and location not allowed (never asked
+    /// included: a ride auto-record starts can't ask), that it isn't.
+    static func gpsCaption(gps: Bool, needsLocation: Bool) -> String {
+        gps && needsLocation ? L.locationNotGranted : L.gpsRouteSub
     }
 }
 

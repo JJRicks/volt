@@ -34,8 +34,9 @@ final class BluetoothHub: ObservableObject {
     private weak var active: BluetoothTransport?
     /// State restoration's identifier for the one central (CBCentralManagerOptionRestoreIdentifierKey).
     static let restoreIdentifier = "com.jjricks.volt.central"
-    /// iOS relaunched Volt and restored these peripherals (their per-app identifiers): AppModel decides.
-    var onRestored: (([UUID]) -> Void)?
+    /// iOS relaunched Volt and restored these peripherals (their per-app identifiers), and which of them were still
+    /// connected (not a pending connect): AppModel decides.
+    var onRestored: ((_ restored: [UUID], _ linked: Set<UUID>) -> Void)?
     #if DEBUG
     /// Every central this process made: one at most (tests and the relaunch proofs check it).
     private(set) static var centralsMade = 0
@@ -119,7 +120,7 @@ final class BluetoothHub: ObservableObject {
 
     private func restored(_ restored: [CBPeripheral]) {
         for p in restored { peripherals[p.identifier] = p }
-        onRestored?(restored.map(\.identifier))
+        onRestored?(restored.map(\.identifier), Set(restored.filter { $0.state == .connected }.map(\.identifier)))
     }
 
     private func bluetoothReady() {

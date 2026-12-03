@@ -147,9 +147,9 @@ final class RelaunchTests: XCTestCase {
     }
 
     /// iOS ends `old` (it simply never runs again) and relaunches Volt `afterMs` later with these peripherals restored.
-    private func relaunch(after old: Process, afterMs: Int64 = 20_000, restored: [UUID]) -> Process {
+    private func relaunch(after old: Process, afterMs: Int64 = 20_000, restored: [UUID], linked: Set<UUID> = []) -> Process {
         let p = process(startMs: old.clock.nowMs + afterMs)
-        p.model.restoration.relaunched(restored: restored)
+        p.model.restoration.relaunched(restored: restored, linked: linked)
         settle(p) { p.model.restoration.lastPlan != nil }
         p.clock.advance(3_000)
         settle(p)
@@ -407,13 +407,24 @@ final class RelaunchTests: XCTestCase {
         settle(first)
         XCTAssertTrue(first.model.rides.autoStartPolicy.recordHeld)
         XCTAssertEqual(settings.string(forKey: RideController.riderHoldKey), scooter.id.uuidString, "kept with its scooter")
-        let p = relaunch(after: first, restored: [scooter.peripheralID!])
-        XCTAssertTrue(p.model.rides.autoStartPolicy.recordHeld, "the same connection: still held")
-        // Nothing restored: a new connection, no hold.
+        let id = scooter.peripheralID!
+        let p = relaunch(after: first, restored: [id], linked: [id])
+        XCTAssertTrue(p.model.rides.autoStartPolicy.recordHeld, "the same connection, still linked: still held")
+        // Nothing restored (a policy connect): a new connection, no hold, and the kept one is gone.
         let q = relaunch(after: p, restored: [])
         XCTAssertFalse(q.model.rides.autoStartPolicy.recordHeld)
-        // A plain launch forgets it.
-        q.model.rides.forgetRiderHold()
         XCTAssertNil(settings.string(forKey: RideController.riderHoldKey))
+    }
+
+    /// #733 F01: a relaunch for a pending connect (restored, not linked) is a new connection: the next ride auto-records.
+    func testAPendingConnectRelaunchDoesNotRestoreTheRidersHold() throws {
+        let first = try recordingProcess()
+        XCTAssertEqual(first.model.rides.stop(), .stopped)
+        settle(first)
+        XCTAssertEqual(settings.string(forKey: RideController.riderHoldKey), scooter.id.uuidString)
+        let p = relaunch(after: first, restored: [scooter.peripheralID!], linked: [])
+        XCTAssertEqual(p.model.restoration.lastPlan?.adopt, scooter.peripheralID, "taken back as a pending connect")
+        XCTAssertFalse(p.model.rides.autoStartPolicy.recordHeld, "a pending connect is a new connection")
+        XCTAssertNil(settings.string(forKey: RideController.riderHoldKey), "forgotten, not kept for a later relaunch")
     }
 }

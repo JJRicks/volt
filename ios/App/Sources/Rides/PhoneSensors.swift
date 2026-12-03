@@ -36,6 +36,8 @@ protocol PhoneSensorHardware: AnyObject {
     /// Asks When In Use once; `answered` runs on the main thread with whether location is allowed.
     func askLocation(_ answered: @escaping (Bool) -> Void)
     func start(location: Bool, pressure: Bool, motion: Bool, sink: PhoneSensorSink)
+    /// Location alone, for a ride already recording the rest (a recovered ride back on screen).
+    func startLocation(sink: PhoneSensorSink)
     func stop()
 }
 
@@ -149,6 +151,35 @@ final class PhoneSensors: ObservableObject, PhoneSensorSink {
             }
             publish()
             rideId = nil
+        }
+    }
+
+    /// A recording ride that started (or was recovered) out of sight, back on screen with GPS route on and location
+    /// allowed: its route starts now (iPhone: a ride iOS relaunched in the background would otherwise run without one).
+    func cameOnScreen() {
+        guard running, let id = mainRideId, setting(PrefsRegistry.App.phoneGps), hardware.locationPermitted else { return }
+        queue.async { [self] in
+            guard let core, core.active, !core.locationActive, rideId == id else { return }
+            core.locationResumed(locationOn: hardware.locationServicesOn())
+            publish()
+            guard core.locationActive else { return }
+            DispatchQueue.main.async { [self] in
+                guard running, mainRideId == id else { return }
+                hardware.startLocation(sink: self)
+            }
+        }
+    }
+
+    /// RidesScreen.confirmDelete's phoneRides.delete: a saved ride's phone files (its route and motion), before the ride
+    /// itself. False (nothing deleted) for the ride still recording, or when a file can't be removed.
+    func delete(_ id: String) -> Bool {
+        guard PhoneRideJournal.valid(id) else { return false }
+        return queue.sync { () -> Bool in
+            if rideId == id, core?.active == true { return false }
+            for url in files(id) where FileManager.default.fileExists(atPath: url.path) {
+                do { try FileManager.default.removeItem(at: url) } catch { return false }
+            }
+            return true
         }
     }
 
@@ -297,18 +328,7 @@ final class DevicePhoneSensors: NSObject, PhoneSensorHardware, CLLocationManager
 
     func start(location wantLocation: Bool, pressure: Bool, motion wantMotion: Bool, sink: PhoneSensorSink) {
         self.sink = sink
-        if wantLocation {
-            location.delegate = self
-            location.desiredAccuracy = kCLLocationAccuracyBest
-            location.distanceFilter = kCLDistanceFilterNone
-            location.activityType = .otherNavigation
-            location.pausesLocationUpdatesAutomatically = false
-            location.allowsBackgroundLocationUpdates = true
-            location.showsBackgroundLocationIndicator = true
-            locating = true
-            lost = false
-            location.startUpdatingLocation()
-        }
+        if wantLocation { startLocation(sink: sink) }
         if pressure {
             altimeter.startRelativeAltitudeUpdates(to: sensorQueue) { [weak self] data, _ in
                 guard let self, let data else { return }
@@ -316,6 +336,21 @@ final class DevicePhoneSensors: NSObject, PhoneSensorHardware, CLLocationManager
             }
         }
         if wantMotion { startMotion() }
+    }
+
+    func startLocation(sink: PhoneSensorSink) {
+        self.sink = sink
+        guard !locating else { return }
+        location.delegate = self
+        location.desiredAccuracy = kCLLocationAccuracyBest
+        location.distanceFilter = kCLDistanceFilterNone
+        location.activityType = .otherNavigation
+        location.pausesLocationUpdatesAutomatically = false
+        location.allowsBackgroundLocationUpdates = true
+        location.showsBackgroundLocationIndicator = true
+        locating = true
+        lost = false
+        location.startUpdatingLocation()
     }
 
     private func startMotion() {

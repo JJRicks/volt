@@ -103,6 +103,13 @@ public final class PhoneRideRecorderCore {
         }
     }
 
+    /// iPhone: a ride that started (or was recovered) without its route, Volt back on screen with GPS route on and
+    /// location allowed: the route starts now, as at a start on screen (waiting for a fix, or Location is off).
+    public func locationResumed(locationOn: Bool) {
+        guard active, !closing, !locationActive else { return }
+        if locationOn { locationActive = true; gps = .waiting } else { gps = .locationOff }
+    }
+
     /// The store couldn't start the journal: nothing records.
     public func storageFailed() {
         storageError = "Phone sensor storage unavailable"
