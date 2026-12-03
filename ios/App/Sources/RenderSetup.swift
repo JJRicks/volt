@@ -39,6 +39,7 @@
 //   -theme, -text_scale, -time_format, -app_language          Settings' choices (renders pass -theme system)
 //   -voltRender battery[-idle|-disconnected|-scheduled|-doneby|-doneby-sheet|-measuring|-result]   Battery & charging
 //                                                               (BatteryRenders)
+//   -voltRender alerts-off | alerts-set | alerts-nodelivery | alerts-sheet | alerts-dialog   battery alerts (ChargeAlertRenders)
 //   -dashboardLook volt | ios                                 the dashboard's look (also the DEBUG switch's setting)
 
 #if DEBUG
@@ -232,6 +233,7 @@ struct RenderSetup {
             #endif
         case let s where s.hasPrefix("battery"):
             BatteryRenders.prepare(s, model: model, router: router)
+        case let s where s.hasPrefix("alerts-"): ChargeAlertRenders.prepare(s, model: model, router: router) // battery alerts
         default:
             break
         }

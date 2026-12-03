@@ -315,8 +315,33 @@ private struct ChargeAlertPresenter: UIViewControllerRepresentable {
 }
 
 #if DEBUG
-/// Render launches (-VoltRender alerts-…): the sheet opened by itself.
+/// Render launches (-voltRender alerts-…, RenderSetup): a saved GT3 Max (no charge limit of its own, so the alerts are
+/// offered), not connected, on Battery & charging.
+///   alerts-off          the rows, both off
+///   alerts-set          Charge alert at 85%, Low battery below 20%, Notify me (notifications not yet allowed: its line)
+///   alerts-nodelivery   both on, neither Notify me nor Alarm sound (Choose how to alert)
+///   alerts-sheet        alerts-set with the sheet open
+///   alerts-dialog       the in-app alert at 85% with the alarm sounding
 enum ChargeAlertRenders {
-    static var opensSheet: Bool { ProcessInfo.processInfo.arguments.contains("-VoltAlertsSheet") }
+    static var opensSheet: Bool { RenderSetup.current?.screen == "alerts-sheet" }
+
+    static func prepare(_ screen: String, model: AppModel, router: Router) {
+        let saved = SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01",
+                                 advertisedPid: "24182", serial: "N2418000US0000001")
+        model.store.put(saved)
+        model.select(saved.id)
+        router.path = [.battery]
+        let hub = model.chargeAlerts
+        switch screen {
+        case "alerts-set", "alerts-sheet", "alerts-dialog":
+            hub.set(ChargeAlertPolicy.Settings(true, 85, true, 20, true, screen == "alerts-dialog"))
+        case "alerts-nodelivery":
+            hub.set(ChargeAlertPolicy.Settings(true, 80, true, 20, false, false))
+        default: break
+        }
+        if screen == "alerts-dialog" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { hub.renderAlert(name: model.displayName(saved)) }
+        }
+    }
 }
 #endif

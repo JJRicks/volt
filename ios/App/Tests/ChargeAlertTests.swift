@@ -211,7 +211,7 @@ final class ChargeAlertTests: XCTestCase {
         charge(to: 81)
         let notice = try XCTUnwrap(center.delivered[alertId])
         XCTAssertEqual(notice.title, ChargeAlertPolicy.alertTitle(.charge, 80))
-        XCTAssertEqual(notice.body, ChargeAlertPolicy.alertText(.charge, scooter.name, 80))
+        XCTAssertEqual(notice.body, ChargeAlertPolicy.alertText(.charge, model.displayName(scooter), 80))
         XCTAssertEqual(notice.level, .active)
         XCTAssertFalse(notice.sound)
         let adds = center.adds
@@ -234,7 +234,7 @@ final class ChargeAlertTests: XCTestCase {
         run(5_000, step: 100)
         run(5_000)
         let notice = try XCTUnwrap(center.delivered[alertId], "a reading that jumped past the level alerts")
-        XCTAssertEqual(notice.body, ChargeAlertPolicy.alertText(.charge, scooter.name, hub.shown?.percent ?? -1))
+        XCTAssertEqual(notice.body, ChargeAlertPolicy.alertText(.charge, model.displayName(scooter), hub.shown?.percent ?? -1))
         XCTAssertGreaterThanOrEqual(hub.shown?.percent ?? 0, 84, "the level the scooter reported, never an inferred one")
         let adds = center.adds
         run(30_000)

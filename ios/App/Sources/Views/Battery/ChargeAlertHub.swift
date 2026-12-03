@@ -244,7 +244,8 @@ final class ChargeAlertHub: ObservableObject {
 
     /// deliverChargeAlert: in sight a dialog (and the alarm, if chosen); out of sight the alert notice and/or the alarm.
     private func deliver(_ event: ChargeAlertPolicy.Event, _ here: String) {
-        let name = model?.activeScooter?.name ?? ""
+        // The scooter's name as Volt shows it (Android's profile name, or its default name's words).
+        let name = model.flatMap { m in m.activeScooter.map(m.displayName) } ?? ""
         if event == .paused || event == .timeLimit {
             if !visible {
                 notices?.post(NoticeRequest(kind: .alertPaused, scope: here, title: ChargeAlertPolicy.alertTitle(event, 0),
@@ -332,6 +333,15 @@ final class ChargeAlertHub: ObservableObject {
         if !here.isEmpty { notices?.withdraw(.alertPaused, here) }
         update()
     }
+
+    #if DEBUG
+    /// Renders: the alert at the chosen level as it fires in sight, the alarm sounding (no notice, no sound).
+    func renderAlert(name: String) {
+        let here = scope()
+        pending = Shown(event: .charge, level: settings.chargeAt, percent: settings.chargeAt, scooter: name, scope: here)
+        sounding = settings.alarm
+    }
+    #endif
 
     /// The rider tapped Notify me on: iOS's prompt, the first time only (as Android's alerts ask).
     func askForNotifications() { notices?.askFromTap { [weak self] _ in self?.update() } }
