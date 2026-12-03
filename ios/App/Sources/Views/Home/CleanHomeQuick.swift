@@ -15,8 +15,11 @@ struct CleanHomeQuick: View {
     /// Charge done by and the other charge actions read the schedule (its blocked reasons dim them).
     @ObservedObject var schedule: ChargeScheduleHub
     @State private var asking: CleanHomeQuickLogic.Ask?
+    /// Redraws when the battery alerts' choices change (the Alerts action shows them).
+    @State private var alertsSeen = 0
 
     var body: some View {
+        let _ = alertsSeen
         let ids = model.homeQuickIDs()
         let items: [CleanQuickItem] = ids.compactMap { id in HomeQuickActions.entry(id).map { item(id, $0) } }
         CleanQuickActions(items: items, tap: perform, edit: { router.homeEdit = .slots })
@@ -25,13 +28,15 @@ struct CleanHomeQuick: View {
                 Button(L.continueWord) { CleanHomeQuickLogic.send(ask.key, ask.value, connection: connection, say: rides.notify) }
                 Button(L.cancel, role: .cancel) {}
             }
+            .onReceive(model.chargeAlerts.objectWillChange) { _ in DispatchQueue.main.async { alertsSeen &+= 1 } }
     }
 
     private func row(_ key: String?) -> ControlPanel.Row? { CleanHomeQuickLogic.row(connection, key) }
 
     private func item(_ id: String, _ entry: QuickAccessActions.Entry) -> CleanQuickItem {
         CleanHomeQuickLogic.item(id, entry, connection: connection, recording: rides.recording,
-                                 plan: schedule.view.map(HomeChargeQuick.Plan.init), measuring: schedule.measuring)
+                                 plan: schedule.view.map(HomeChargeQuick.Plan.init), measuring: schedule.measuring,
+                                 alerts: model.chargeAlerts)
     }
 
     private func perform(_ id: String) {
@@ -51,8 +56,12 @@ enum CleanHomeQuickLogic {
     }
 
     static func item(_ id: String, _ entry: QuickAccessActions.Entry, connection: ScooterConnection, recording: Bool,
-                     plan: HomeChargeQuick.Plan? = nil, measuring: Bool = false) -> CleanQuickItem {
+                     plan: HomeChargeQuick.Plan? = nil, measuring: Bool = false, alerts: ChargeAlertHub? = nil) -> CleanQuickItem {
         let live = connection.controls.live
+        if id == QuickAccessActions.chargeAlertsId, let alerts {
+            let (state, spoken) = alertsState(offered: alerts.offered, alerts.settings)
+            return CleanQuickItem(id: id, entry: entry, state: state, pending: false, spokenState: spoken)
+        }
         if let kind = HomeChargeQuick.kind(id) {
             // QuickAccessGrid: the schedule's blocked reason dims the circle (Charge done by's plan look); the reason is
             // what VoiceOver says of it.
@@ -88,6 +97,16 @@ enum CleanHomeQuickLogic {
             return CleanQuickItem(id: id, entry: entry, state: state, pending: r.pending, spokenState: spoken)
         }
         return CleanQuickItem(id: id, entry: entry, state: nil, pending: false, spokenState: nil)
+    }
+
+    /// Battery alerts' circle and what VoiceOver says of it (QuickAccessGrid: the charge alert's level while it is on,
+    /// else the low alert's "Low 20%", else Off; nothing where the model has its own charge limit).
+    static func alertsState(offered: Bool, _ settings: ChargeAlertPolicy.Settings) -> (QuickActionLayout.State, String?) {
+        let level = ChargeAlertPolicy.shortcutLevel(offered, settings), low = ChargeAlertPolicy.shortcutLow(offered, settings)
+        let words: String? = level == nil ? nil
+            : low.map { TextCatalog.string("dashboard_model_tile_low_at", L.percentText(String($0))) }
+            ?? (level == 0 ? L.off : ChargeAlertPolicy.levelText(level!))
+        return (QuickActionLayout.alerts(level: level, low: low), words)
     }
 
     /// A wall time (ms) in Settings' time format (DisplayTime.clock).

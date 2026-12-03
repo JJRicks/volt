@@ -242,6 +242,46 @@ final class ChargeAlertTests: XCTestCase {
         XCTAssertTrue(transport.allChanges.isEmpty)
     }
 
+    @MainActor
+    func testTheWatchKeepsStopWatchingWhileTheLinkIsDown() throws {
+        alertsOn()
+        try connect()
+        let live = try XCTUnwrap(model.notices.live)
+        var f = try XCTUnwrap(live.facts())
+        f.linked = false // the reconnect window
+        let state = live.state(f)
+        XCTAssertTrue(state.staleKeeps, "the card keeps the watch, and its Stop watching, through a reconnect")
+        XCTAssertEqual(state.action, OngoingNotice.Action.stopAlertWatch.rawValue)
+        XCTAssertNotNil(state.actionLabel)
+    }
+
+    func testHomesAlertsActionShowsTheSavedChoices() throws {
+        let gt3 = ChargeAlertPolicy.Settings.OFF
+        var (state, spoken) = CleanHomeQuickLogic.alertsState(offered: true, gt3)
+        XCTAssertEqual(state.look, .off)
+        XCTAssertFalse(state.dimmed)
+        XCTAssertEqual(spoken, L.off)
+        (state, spoken) = CleanHomeQuickLogic.alertsState(offered: true, ChargeAlertPolicy.Settings(true, 85, false, 20, true, false))
+        XCTAssertEqual(state.look, .on)
+        XCTAssertEqual(spoken, ChargeAlertPolicy.levelText(85))
+        (state, spoken) = CleanHomeQuickLogic.alertsState(offered: true, ChargeAlertPolicy.Settings(false, 85, true, 20, true, false))
+        XCTAssertEqual(state.look, .on, "the low alert alone")
+        XCTAssertEqual(spoken, TextCatalog.string("dashboard_model_tile_low_at", L.percentText("20")))
+        (state, spoken) = CleanHomeQuickLogic.alertsState(offered: true, ChargeAlertPolicy.Settings(true, 80, true, 20, true, false))
+        XCTAssertEqual(state.look, .on, "both on: the charge alert's level")
+        XCTAssertEqual(spoken, ChargeAlertPolicy.levelText(80))
+        (state, spoken) = CleanHomeQuickLogic.alertsState(offered: false, ChargeAlertPolicy.Settings(true, 80, true, 20, true, false))
+        XCTAssertTrue(state.dimmed, "a model with its own charge limit")
+        XCTAssertNil(spoken)
+        // Through the item Home draws, for the saved GT3 Max.
+        alertsOn(chargeAt: 90)
+        let c = try connect()
+        let entry = try XCTUnwrap(HomeQuickActions.entry(QuickAccessActions.chargeAlertsId))
+        let item = CleanHomeQuickLogic.item(QuickAccessActions.chargeAlertsId, entry, connection: c, recording: false, alerts: hub)
+        XCTAssertEqual(item.state?.look, .on)
+        XCTAssertEqual(item.spokenState, ChargeAlertPolicy.levelText(90))
+    }
+
     func testChoicesAreSavedUnderAndroidsNames() throws {
         alertsOn(notify: true, alarm: true, chargeAt: 85)
         XCTAssertEqual(settings.string(forKey: "charge_alerts_" + scope), "charge=1;at=85;low=0;below=20;notify=1;alarm=1")

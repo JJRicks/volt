@@ -200,7 +200,8 @@ final class LiveActivities {
         let t = now()
         if f.linked || lastHeardMs == 0 { lastHeardMs = t }
         let heard = L.clock(lastHeardMs)
-        let keeps = f.recording
+        // A ride, or a watched charge (its Stop watching stays through the reconnect window), keeps the card as it was.
+        let keeps = f.recording || f.watching
         let staleText: String
         if !f.linked && !keeps { staleText = TextCatalog.string("ble_status_disconnected") }
         else if keeps && c.kind != .rideActive, let text = c.text { staleText = text }
