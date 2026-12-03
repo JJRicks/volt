@@ -146,14 +146,23 @@ public final class RideSummaryStore: @unchecked Sendable {
     }
 
     /// Removes entries (and leftover temporary files, or anything else) for rides that are not in `journals`.
+    ///
+    /// Deliberately narrower than Java (which deletes any file in the folder): only the store's own files go, regular
+    /// files named `*.sum` or `*.sum.tmp`, removed with unlink(2). A folder, a link or any other name is never touched,
+    /// so a wrong folder (one holding recordings) loses nothing.
     func prune(_ journals: Set<String>) {
         queue.async {
             guard let names = try? FileManager.default.contentsOfDirectory(atPath: self.directory.path) else { return }
             for name in names {
+                let own = name.hasSuffix(Self.SUFFIX) || name.hasSuffix(Self.TEMPORARY)
+                if !own { continue }
                 let id: String? = name.hasSuffix(Self.SUFFIX) ? String(name.dropLast(Self.SUFFIX.count)) : nil
                 if let id, journals.contains(id) { continue }
+                let path = self.directory.appendingPathComponent(name).path
+                var info = stat()
+                guard lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { continue }
                 if let id { self.lock.lock(); self.saved[id] = nil; self.lock.unlock() }
-                try? FileManager.default.removeItem(at: self.directory.appendingPathComponent(name))
+                unlink(path)
             }
         }
     }

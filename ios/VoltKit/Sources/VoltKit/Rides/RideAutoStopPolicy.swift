@@ -18,6 +18,10 @@ public final class RideAutoStopPolicy {
     /// Walking pace or a stop, in the push's tenths of km/h: 6.4 km/h.
     public static let walkingRaw = 64
     public static let noMotionMs: Int64 = 600_000
+    /// The longest countdown the policy can have armed (no motion; the parked grace and went-quiet ones are shorter).
+    /// iPhone-only: a recovered ride whose last row is older than this would have ended on Android, whose service
+    /// restarts at once.
+    public static var longestCountdownMs: Int64 { Swift.max(noMotionMs, quietLongMs, quietSlowMs, disconnectGraceMs) }
     public static let reconnectCarryMs: Int64 = 60_000
     public static let carryEvidenceMs: Int64 = 30_000
     static let readingAgeMs: Int64 = 3_000
@@ -88,6 +92,23 @@ public final class RideAutoStopPolicy {
     public var quietSince: Int64 { quietKind == .NONE ? 0 : quietFrom }
     public var noMotionArmed: Bool { stillFrom > 0 }
     public var noMotionSince: Int64 { stillFrom }
+    /// The earliest time a running countdown falls due (the parked grace, the went-quiet countdown or no motion), or nil
+    /// with none running. A Volt the system suspended checks it on waking, so an overdue ride ends at its deadline
+    /// (as the service's 1 s tick would have ended it) before anything newer is recorded. iPhone-only.
+    public var nextDeadline: Int64? {
+        var soonest: Int64?
+        if parkedArmed { soonest = lossMono + Self.disconnectGraceMs }
+        if quietArmed {
+            let quietDue: Int64 = quietFrom + quietMs
+            soonest = soonest.map { Swift.min($0, quietDue) } ?? quietDue
+        }
+        if bound && stillFrom > 0 {
+            let stillDue: Int64 = stillFrom + Self.noMotionMs
+            soonest = soonest.map { Swift.min($0, stillDue) } ?? stillDue
+        }
+        return soonest
+    }
+
     public func remainingMs(_ now: Int64) -> Int64 {
         let parked = parkedArmed ? Swift.max(0, Self.disconnectGraceMs - (now - lossMono)) : Int64.max
         let q = quietArmed ? Swift.max(0, quietMs - (now - quietFrom)) : Int64.max

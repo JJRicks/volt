@@ -1,0 +1,634 @@
+// The app's ride recording (Android's ScooterService ride paths, RideRecordingControl and RideRecordingApp): VoltKit's
+// RideLibrary and RideRecorder driven by the connection's readings and the app's clocks, Start and Stop with Android's
+// refusals, the once-a-second record step, the automatic ends, a charge ending the ride, the short-ride rule's Undo,
+// recovery of an unfinished ride at launch, auto-record while Volt is on screen, and the Ride page's recent rides,
+// loaded off the main thread.
+//
+// Threads: the library and the recorder live on one serial queue (`queue`, utility priority) and are touched nowhere
+// else. The main thread gathers the link's facts (the connection is main-thread state) and hands them over; Start and
+// Stop wait for the queue (queue.sync) so each answers at once with one outcome. The recent rides load one journal per
+// queue turn, so a recording's tick never waits for more than one ride's replay.
+//
+// Where rides live: Application Support/rides (Android's files/rides), rides-held beside it (RideLibrary's default,
+// Android's rides-held), and the saved summaries in Application Support/rides-index, excluded from device backups
+// (Android's no_backup/rides-index). Nothing here sets a file protection: iOS's default (readable and writable once
+// the phone has been unlocked since it was switched on) is what recording with the phone locked needs.
+
+import Combine
+import Foundation
+import UIKit
+import VoltKit
+
+final class RideController: ObservableObject {
+    // MARK: what the screens show (main thread)
+
+    /// The library opened (Android's `rides != null`).
+    @Published private(set) var storageReady = false
+    /// The library couldn't be opened: the Ride page says storage is unavailable.
+    @Published private(set) var storageFailed = false
+    /// A ride is recording (ScooterService.isRecording), and its summary as of the last tick.
+    @Published private(set) var active: RideStore.Summary?
+    var recording: Bool { active != nil }
+    /// The latest preview point's power, for the live card (RidesScreen.refreshActive's trend's last point).
+    @Published private(set) var latestPoint: RideStore.Point?
+    /// Saving paused (a write failed): the live card's error line and End's Retry save (ScooterService.recordingError),
+    /// and why (RecordingFit.Pause), for Home's head row.
+    @Published private(set) var recordingError: String?
+    enum Pause: Equatable { case none, storageFull, saveFailed }
+    @Published private(set) var pause: Pause = .none
+    /// A message for a moment (Android's toasts): the words and how long they stay.
+    @Published private(set) var message: Message?
+    struct Message: Equatable { let text: String; let long: Bool; let serial: Int }
+    /// The short ride the last stop held for Undo (ScooterService.undoOffer): when it was offered (clock ms) and whether as
+    /// the on-screen bar. Made out of sight, it stands for UNDO_NOTICE_MS (ten minutes) and the bar's own time starts
+    /// when Volt comes back on screen (undoOfferOnScreen).
+    @Published private(set) var undoOffer: UndoOffer?
+    struct UndoOffer: Equatable { let rideId: String; let offeredMs: Int64; let onScreen: Bool }
+    /// ScooterService.UNDO_NOTICE_MS.
+    static let undoNoticeMs: Int64 = RideRecorder.undoNoticeMs
+    /// ShortRideUndoBar.SHOW_MS.
+    static let undoBarMs: Int64 = 8_000
+
+    /// The recent rides' state: loading (never loaded yet), loaded, or the folder unreadable.
+    enum History: Equatable { case loading, loaded, unreadable }
+    @Published private(set) var history: History = .loading
+    /// Saved rides (not the recording), newest first; every one (the page shows the first three).
+    @Published private(set) var rides: [RideStore.Summary] = []
+    /// The loader's progress: rides read so far and how many there are. The count never goes back within one load.
+    @Published private(set) var loadProgress = LoadProgress(read: 0, total: 0)
+    struct LoadProgress: Equatable { var read: Int; var total: Int }
+    /// When the current load began (clock ms), -1 when none runs: the page's progress line waits 1.5 s from here.
+    @Published private(set) var loadStartedMs: Int64 = -1
+
+    // MARK: setup
+
+    let clock: SessionScheduler
+    private let settings: UserDefaults
+    private let queue = DispatchQueue(label: "com.jjricks.volt.rides", qos: .utility)
+    private let root: URL
+    private let makeLibrary: (URL) throws -> RideLibrary
+    /// Queue-only: the library and its recorder.
+    private var library: RideLibrary?
+    private var recorder: RideRecorder?
+    /// Queue-only: a write failed; ticks write nothing until a Stop saves (ScooterService.recordingError).
+    private var queueError: String?
+    /// Queue-only: a write failed since the last good stop, so the journal's tail may be torn.
+    /// Queue-only: the link as the automatic ends last observed it (for a countdown that fell due while suspended).
+    private var lastLink: RideAutoStopPolicy.Link?
+    private var opening = false
+    private var loading = false, reloadAfter = false
+    private var loadGeneration = 0
+    private var lastTickMs: Int64 = -1
+    private var tickTimer: Timer?
+    private var messageSerial = 0
+    /// Tests: runs on the queue before each journal is read (a slow library).
+    var beforeEachRead: (() -> Void)?
+    /// The link's facts, gathered on the main thread (AppModel gives them).
+    var facts: () -> Facts = { Facts() }
+
+    /// `root` holds rides, rides-held and rides-index (the app passes Application Support).
+    init(root: URL, settings: UserDefaults, clock: SessionScheduler,
+         makeLibrary: ((URL) throws -> RideLibrary)? = nil) {
+        self.root = root
+        self.settings = settings
+        self.clock = clock
+        self.makeLibrary = makeLibrary ?? { root in
+            let index = root.appendingPathComponent("rides-index", isDirectory: true)
+            try? FileManager.default.createDirectory(at: index, withIntermediateDirectories: true)
+            RideController.excludeFromBackup(index)
+            return try RideLibrary(directory: root.appendingPathComponent("rides", isDirectory: true),
+                                   heldDirectory: root.appendingPathComponent("rides-held", isDirectory: true),
+                                   summaryDirectory: index)
+        }
+        // Swiped away while recording (ScooterService.onDestroy): the "Service ended" gap. iOS ending a suspended Volt
+        // sends nothing; the next launch recovers the ride either way.
+        terminateWatch = NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.serviceEnded()
+        }
+    }
+    private var terminateWatch: NSObjectProtocol?
+
+    /// The app's own folder: Application Support (created if needed).
+    static func applicationSupport() -> URL {
+        let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    static func excludeFromBackup(_ url: URL) {
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var target = url
+        try? target.setResourceValues(values)
+    }
+
+    /// Opens the library off the main thread (recovering an unfinished ride, as Android's service start does), then
+    /// warms the recent rides at low priority. Called when the app becomes active; later calls do nothing.
+    func open(then: (() -> Void)? = nil) {
+        // A failed open is tried again (the Ride page, the next time Volt comes up).
+        guard !opening, !storageReady else { then?(); return }
+        opening = true
+        openAsked = true
+        let wall = wallClock()
+        queue.async { [self] in
+            do {
+                let lib = try makeLibrary(root)
+                library = lib
+                let made = RideRecorder(library: lib, autoStart: autoStartPolicy)
+                recorder = made
+                // A ride recovered long after its last row ends as of that row (iPhone-only: see finishStaleRecovery).
+                let stale: RideRecorder.StopOutcome? = try? made.finishStaleRecovery(nowWallMs: wall)
+                let summary = lib.activeSummary
+                DispatchQueue.main.async { [self] in
+                    storageReady = true; storageFailed = false; opening = false
+                    active = summary
+                    if summary != nil { startTicking() }
+                    if let stale { stopped(stale) }
+                    then?()
+                    loadRecent()
+                }
+            } catch {
+                DispatchQueue.main.async { [self] in storageFailed = true; opening = false; history = .unreadable; then?() }
+            }
+        }
+    }
+
+    /// The library is being opened (and an unfinished ride recovered): a scooter change waits for it.
+    var opening_: Bool { opening }
+    var loading_: Bool { loading }
+    /// An open was asked for and none has succeeded yet (still opening, or failed): scooter changes wait.
+    var awaitingLibrary: Bool { openAsked && !storageReady }
+    private var openAsked = false
+
+    /// Tests: waits until every queued task has run (and the main-thread hand-backs queued before it).
+    func drain() { queue.sync {} }
+
+    // MARK: Start and Stop (RideRecordingControl)
+
+    /// What a start or stop did (RideRecordingControl's outcomes).
+    enum Outcome: Equatable { case started, notStarted, alreadyRecording, simulating, noStorage, notConnected, stopped, notStopped, notRecording }
+
+    /// Start: the checks in Android's order (already recording, simulating, storage, the connection), then the ride,
+    /// named as it starts. A refusal says why in Android's words (recordingMessage), except "already recording".
+    @discardableResult
+    func start() -> Outcome {
+        let f = facts()
+        let outcome: Outcome
+        if recording { outcome = .alreadyRecording }
+        else if f.simulating { outcome = .simulating }
+        else if !storageReady { outcome = .noStorage }
+        else if !f.ready || f.profile == nil { outcome = .notConnected }
+        else { outcome = begin(f, byHand: true) ? .started : .notStarted }
+        if let words = RideController.words(outcome) { say(words) }
+        return outcome
+    }
+
+    /// Stop: the rider's stop through the one stop path. One STOP, one outcome: a second tap finds nothing recording.
+    @discardableResult
+    func stop() -> Outcome {
+        guard recording else { return .notRecording }
+        let now = clock.nowMs, wall = wallClock()
+        var failed = false
+        let outcome = queue.sync { () -> RideRecorder.StopOutcome? in
+            guard let recorder else { return nil }
+            do { return try recorder.stop(reason: "", wallMs: wall, monoMs: now) }
+            catch { recorder.repairBeforeStop = true; failed = true; return nil }
+        }
+        if failed {
+            stopFailed()
+            say(L.rideCouldNotStop)
+            return .notStopped
+        }
+        stopped(outcome)
+        return .stopped
+    }
+
+    /// ScooterService.stopRide's IOException, on any stop path: the ride stays, its error says so, and End becomes
+    /// Retry save.
+    private func stopFailed() {
+        pause = .saveFailed
+        recordingError = L.rideSaveFailed
+        say(L.rideSaveFailed, long: true)
+    }
+
+    /// Android's toasts for a refused start or stop (RidesScreen.recordingMessage).
+    static func words(_ outcome: Outcome) -> String? {
+        switch outcome {
+        case .simulating: return L.rideExitSimulation
+        case .noStorage: return L.rideStorageUnavailableToast
+        case .notConnected: return L.rideConnectFirst
+        case .notStopped: return L.rideCouldNotStop
+        default: return nil
+        }
+    }
+
+    /// Volt came on screen (undoOfferOnScreen): an offer made out of sight inside its ten minutes becomes the bar, whose
+    /// time starts now; one past them goes.
+    /// Volt left the screen: an offer the bar was showing becomes one made out of sight (kept for the notice's time),
+    /// so its bar starts again when Volt comes back.
+    func wentOffScreen() {
+        guard let offer = undoOffer, offer.onScreen else { return }
+        undoOffer = UndoOffer(rideId: offer.rideId, offeredMs: clock.nowMs, onScreen: false)
+    }
+
+    func cameOnScreen() {
+        guard let offer = undoOffer, !offer.onScreen else { return }
+        let now = clock.nowMs
+        if now - offer.offeredMs > RideController.undoNoticeMs { undoOffer = nil; return }
+        undoOffer = UndoOffer(rideId: offer.rideId, offeredMs: now, onScreen: true)
+    }
+
+    /// How long the bar still shows (ShortRideUndoBar.showFor), 0 when it doesn't.
+    func undoBarRemainingMs() -> Int64 {
+        guard let offer = undoOffer, offer.onScreen else { return 0 }
+        return max(0, RideController.undoBarMs - (clock.nowMs - offer.offeredMs))
+    }
+
+    /// Undo: the held ride comes back as a kept one (ScooterService.undoShortRide).
+    func undo(_ id: String) {
+        if undoOffer?.rideId == id { undoOffer = nil }
+        let back = queue.sync { recorder?.undo(id) ?? false }
+        if back { loadRecent() }
+    }
+
+    /// The bar was shown for its time and went.
+    func undoExpired(_ id: String) { if undoOffer?.rideId == id { undoOffer = nil } }
+
+    // MARK: the link (main thread)
+
+    /// What the recorder needs from the connection at one look (ScooterService's ble.* reads).
+    struct Facts {
+        /// The selected scooter's id (profiles.active), its saved serial, and whether it is the bound link's.
+        var profile: String?
+        var serial: String?
+        /// The link as the ride's automatic end sees it; nil for none (down).
+        var link: RideAutoStopPolicy.Link = .down(.RECOVERABLE)
+        /// BleController.ready(): authenticated and reading, to the selected scooter.
+        var ready = false
+        var simulating = false
+        var metrics: [Metric] = []
+        /// The fresh drive mode's label for the new ride's name ("" when unknown).
+        var mode = ""
+        /// The selected scooter's charging state reading (ChargeAutoRecordPolicy.liveCharging), nil when stale or none.
+        var liveCharging: Bool?
+        var chargingMono: Int64 = -1
+        var movingFast = false
+        var speedRaw = -1, speedMs: Int64 = 0
+        var generation = 0
+        var transport: AnyObject?
+        var riderDisconnects: Int64 = 0
+        /// The link is down because Volt paused it out of sight (ScooterConnection.pausedInBackground).
+        var ownPause = false
+        var visible = true
+        var odometerKm = Double.nan, tripKm = Double.nan
+    }
+
+    /// Every change on the link (ScooterService.changed): the charge end, the automatic ends' observation and
+    /// auto-record; and, when a second has passed without a tick (Volt woken by the scooter while suspended), the record
+    /// step itself.
+    func linkChanged() {
+        guard storageReady else { return }
+        let f = facts()
+        let now = clock.nowMs
+        observe(f, now: now)
+        if recording, lastTickMs < 0 || now - lastTickMs >= 1000 { tick() }
+    }
+
+    private func observe(_ f: Facts, now: Int64) {
+        publishLink(f)
+        // Off the main thread: a link change never waits for a ride being read.
+        if recording {
+            let enabled = autoStopOn
+            let wall = wallClock()
+            queue.async { [self] in
+                guard let recorder else { return }
+                // A wake: an overdue automatic end first, before this change is observed.
+                if let overdue = overdueStop(now: now, wall: wall) {
+                    DispatchQueue.main.async { [self] in stopped(overdue) }
+                    return
+                }
+                recorder.observeAutoStop(monoMs: now, link: f.link, profile: f.profile ?? "", serial: f.serial, enabled: enabled && queueError == nil,
+                                         intentionalDisconnects: Int(f.riderDisconnects), odometerKm: f.odometerKm, tripKm: f.tripKm)
+                lastLink = f.link
+                let posted = !f.simulating && recorder.observeCharge(profile: f.profile, live: f.liveCharging, readingMono: f.chargingMono,
+                                                                      movingFast: f.movingFast, nowMs: now)
+                // Android posts the charge end to its handler: it runs on the next turn, with the readings current then.
+                if posted { DispatchQueue.main.async { [weak self] in self?.runChargeEnd() } }
+            }
+        } else if !f.simulating {
+            observeAutoStart(f, now: now)
+        }
+    }
+
+    private func runChargeEnd() {
+        let f = facts(), now = clock.nowMs, wall = wallClock()
+        var failed = false
+        let outcome = queue.sync { () -> RideRecorder.StopOutcome? in
+            do {
+                return try recorder?.runPostedChargeEnd(profile: f.profile, live: f.liveCharging, readingMono: f.chargingMono,
+                                                        movingFast: f.movingFast, nowMs: now, wallMs: wall)
+            } catch { recorder?.repairBeforeStop = true; failed = true; return nil }
+        }
+        if failed { stopFailed(); return }
+        if let outcome { stopped(outcome) }
+    }
+
+    /// Auto-record while Volt is on screen (its background switch waits for the background lane).
+    private func observeAutoStart(_ f: Facts, now: Int64) {
+        let enabled = AutoStartPolicy.recordsNow(autoRecord: settingBool(PrefsRegistry.App.autoRecordRides),
+                                                 backgroundAllowed: false, onScreen: f.visible)
+        let look = RideRecorder.AutoStartLook(linkUp: f.link.connected && !f.simulating, generation: f.generation, switchedOff: f.link.switchedOff,
+                                              transport: f.transport, riderDisconnects: f.riderDisconnects, ownPause: f.ownPause,
+                                              speedRaw: f.speedRaw, speedSampleMs: f.speedMs, profile: f.profile, liveCharging: f.liveCharging,
+                                              movingFast: f.movingFast, enabled: enabled, canStart: f.ready && f.profile != nil,
+                                              simulating: f.simulating)
+        let label = defaultName(f)
+        let zone = timeZone().identifier
+        let wall = wallClock()
+        queue.async { [self] in
+            // Where the start is made: the link as the main thread last saw it, so a simulation started or a link lost
+            // since this look was queued holds the start.
+            var checked = look
+            let link = linkNow()
+            if link.simulating || !link.ready || link.profile != look.profile { checked.canStart = false; checked.simulating = link.simulating }
+            guard recorder?.observeAutoStart(checked, monoMs: now, wallMs: wall, label: { label }, timeZone: zone) != nil else { return }
+            DispatchQueue.main.async { [self] in afterStart() }
+        }
+    }
+
+    /// The link's state as the main thread last saw it (simulating, ready, the selected scooter), read on the queue.
+    private struct LinkNow { var simulating = false, ready = false; var profile: String? }
+    private var linkSnapshot = LinkNow()
+    private let linkLock = NSLock()
+    private func publishLink(_ f: Facts) {
+        linkLock.lock(); linkSnapshot = LinkNow(simulating: f.simulating, ready: f.ready, profile: f.profile); linkLock.unlock()
+    }
+    private func linkNow() -> LinkNow { linkLock.lock(); defer { linkLock.unlock() }; return linkSnapshot }
+
+    /// beginRide + noteRideStart: the ride for the selected scooter, named now.
+    private func begin(_ f: Facts, byHand: Bool) -> Bool {
+        let now = clock.nowMs, wall = wallClock(), label = defaultName(f)
+        let zone = timeZone()
+        var failure: Error?
+        let id = queue.sync { () -> String? in
+            guard let recorder, let profile = f.profile else { return nil }
+            do {
+                queueError = nil
+                return try recorder.start(scooterId: profile, label: label, wallMs: wall, monoMs: now, timeZone: zone.identifier,
+                                          byHand: byHand, liveCharging: f.liveCharging)
+            } catch { failure = error; return nil }
+        }
+        if failure != nil { say(L.rideSaveFailed, long: true) }
+        guard id != nil else { return false }
+        afterStart()
+        return true
+    }
+
+    private func afterStart() {
+        rideEpoch += 1
+        recordingError = nil
+        pause = .none
+        refreshActive()
+        startTicking()
+        onRecordingChanged?()
+    }
+
+    /// AppModel: the recording reason changed (WorkReasons.recording), so the work policy runs again.
+    var onRecordingChanged: (() -> Void)?
+
+    // MARK: the tick (ScooterService.tick's record step)
+
+    /// The wall clock (System.currentTimeMillis); tests tie it to their manual clock.
+    var wallClock: () -> Int64 = { RideController.wallMs() }
+
+    /// The phone's time zone, kept in a new ride's START row (TimeZone.getDefault). Tests fix it.
+    var timeZone: () -> TimeZone = { TimeZone.current }
+
+    /// The process's auto-record holds (AutoStartPolicy.shared; tests give each model its own).
+    var autoStartPolicy: AutoStartPolicy = .shared
+
+    /// A number for each new Session (BleController.connectionGeneration): a new object is a new connection, even at
+    /// an address an ended one used.
+    func connectionNumber(_ session: Session) -> Int {
+        if session !== lastSession { lastSession = session; sessionCount += 1 }
+        return sessionCount
+    }
+    private weak var lastSession: Session?
+    private var sessionCount = 0
+
+    /// Tests: the once-a-second timer off (they call tick() on their own clock).
+    var timerTicks = true
+
+    private func startTicking() {
+        guard timerTicks, tickTimer == nil else { return }
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(timer, forMode: .common)
+        tickTimer = timer
+    }
+
+    /// Once a second while recording: one sample, or a gap and heartbeats; then the automatic ends.
+    func tick() {
+        guard recording else { tickTimer?.invalidate(); tickTimer = nil; return }
+        let f = facts()
+        let now = clock.nowMs, wall = wallClock()
+        lastTickMs = now
+        let enabled = autoStopOn
+        let epoch = rideEpoch
+        // Off the main thread; the card follows when the step is done.
+        queue.async { [self] in
+            guard let recorder else { return }
+            // First, against the clocks: a countdown that fell due while iOS had Volt suspended ends the ride at its
+            // deadline, before this step records anything newer.
+            if let overdue = overdueStop(now: now, wall: wall) {
+                DispatchQueue.main.async { [self] in stopped(overdue) }
+                return
+            }
+            var wrote: String?
+            if queueError == nil {
+                do { try recorder.record(wallMs: wall, monoMs: now, link: f.link, metrics: f.metrics) }
+                catch { queueError = L.ridePausedStorage; recorder.repairBeforeStop = true; wrote = queueError }
+            }
+            recorder.observeAutoStop(monoMs: now, link: f.link, profile: f.profile ?? "", serial: f.serial, enabled: enabled && queueError == nil,
+                                     intentionalDisconnects: Int(f.riderDisconnects), odometerKm: f.odometerKm, tripKm: f.tripKm)
+            lastLink = f.link
+            var outcome: RideRecorder.StopOutcome?
+            do { outcome = try recorder.autoStopDue(nowMs: now, wallMs: wall, link: f.link) }
+            catch { recorder.repairBeforeStop = true; DispatchQueue.main.async { [self] in stopFailed() } }
+            let counting: Bool = outcome == nil && recorder.autoStop?.nextDeadline != nil
+            let state = activeState()
+            DispatchQueue.main.async { [self] in
+                holdBackground(counting)
+                if let wrote, epoch == rideEpoch { pause = .storageFull; recordingError = wrote; say(wrote, long: true) }
+                if let outcome { stopped(outcome); return }
+                // A stop or start since this step was queued owns the card now.
+                guard epoch == rideEpoch else { return }
+                active = state.0
+                latestPoint = state.1
+            }
+        }
+    }
+
+    /// Queue-only: the overdue automatic end (RideRecorder.overdueStop) on the link as last observed.
+    private func overdueStop(now: Int64, wall: Int64) -> RideRecorder.StopOutcome? {
+        guard let recorder, let last = lastLink, queueError == nil else { return nil }
+        do { return try recorder.overdueStop(nowMs: now, wallMs: wall, lastLink: last) }
+        catch {
+            recorder.repairBeforeStop = true
+            DispatchQueue.main.async { [self] in stopFailed() }
+            return nil
+        }
+    }
+
+    /// While a countdown runs, Volt asks iOS for background time (as the ten-second stop does), so the 1 s tick keeps
+    /// running out of sight and the ride ends when it's due; it lets go when none runs.
+    var backgroundTime: () -> ((@escaping () -> Void) -> (() -> Void)?)? = { nil }
+    private var releaseBackgroundTime: (() -> Void)?
+    private func holdBackground(_ want: Bool) {
+        if want, releaseBackgroundTime == nil, let hold = backgroundTime() {
+            releaseBackgroundTime = hold { [weak self] in self?.releaseBackgroundTime = nil }
+        } else if !want, let release = releaseBackgroundTime {
+            releaseBackgroundTime = nil
+            release()
+        }
+    }
+
+    /// Queue-only: the recording's summary and its latest preview point.
+    private func activeState() -> (RideStore.Summary?, RideStore.Point?) {
+        guard let library, let summary = library.activeSummary else { return (nil, nil) }
+        return (summary, (try? library.trend(summary.id))?.last)
+    }
+    /// Counts starts and stops, so a step queued before one never redraws the card after it.
+    private var rideEpoch = 0
+
+    private func refreshActive() {
+        let state = queue.sync { activeState() }
+        active = state.0
+        latestPoint = state.1
+    }
+
+    /// After any stop: the live card goes, a short ride offers Undo, and the list reloads.
+    private func stopped(_ outcome: RideRecorder.StopOutcome?) {
+        tickTimer?.invalidate(); tickTimer = nil
+        holdBackground(false)
+        rideEpoch += 1
+        lastTickMs = -1
+        recordingError = nil
+        pause = .none
+        active = nil; latestPoint = nil
+        queue.sync { queueError = nil; lastLink = nil }
+        if let outcome {
+            if outcome.discarded { undoOffer = UndoOffer(rideId: outcome.rideId, offeredMs: clock.nowMs, onScreen: facts().visible) }
+            // Parked, went quiet or no motion: "Ride saved automatically" (a charge's end says nothing).
+            else if !outcome.reason.isEmpty, outcome.reason != RideStore.stopCharging { say(L.rideSavedAuto) }
+        }
+        onRecordingChanged?()
+        loadRecent()
+    }
+
+    /// The app is going away mid-ride (ScooterService.onDestroy): a "Service ended" gap; the next launch recovers it.
+    func serviceEnded() {
+        let now = clock.nowMs, wall = wallClock()
+        queue.sync { recorder?.serviceEnded(wallMs: wall, monoMs: now) }
+    }
+
+    // MARK: recent rides
+
+    /// Reads the rides off the main thread: each journal on its own queue turn (a saved summary, else a replay), with
+    /// the count published; then the list from memory. A load already running takes this one with it (one more pass).
+    /// The rows already shown stay until the new list arrives, so a warm open never flashes the placeholder.
+    func loadRecent() {
+        guard storageReady else { return }
+        if loading { reloadAfter = true; return }
+        loading = true
+        loadGeneration += 1
+        let generation = loadGeneration
+        loadStartedMs = clock.nowMs
+        loadProgress = LoadProgress(read: 0, total: 0)
+        queue.async { [self] in
+            guard let library else { return }
+            let ids: [String]
+            do { ids = try library.journalIds() } catch { finishLoad(generation, nil); return }
+            DispatchQueue.main.async { [self] in if generation == loadGeneration { loadProgress = LoadProgress(read: 0, total: ids.count) } }
+            readNext(ids, 0, generation)
+        }
+    }
+
+    private func readNext(_ ids: [String], _ index: Int, _ generation: Int) {
+        guard index < ids.count else {
+            let listing = try? library?.listing()
+            finishLoad(generation, listing)
+            return
+        }
+        queue.async { [self] in
+            beforeEachRead?()
+            _ = try? library?.get(ids[index])
+            let read = index + 1, total = ids.count
+            DispatchQueue.main.async { [self] in
+                if generation == loadGeneration, read > loadProgress.read { loadProgress = LoadProgress(read: read, total: total) }
+            }
+            readNext(ids, index + 1, generation)
+        }
+    }
+
+    private func finishLoad(_ generation: Int, _ listing: RideLibrary.Listing?) {
+        DispatchQueue.main.async { [self] in
+            guard generation == loadGeneration else { return }
+            loading = false
+            loadStartedMs = -1
+            // RideStore.list throws for a journal it can't read, and RidesScreen then says "Could not read saved rides".
+            if let listing, listing.unreadable.isEmpty {
+                rides = listing.rides.filter { !$0.active }
+                history = .loaded
+            } else {
+                history = .unreadable
+            }
+            if reloadAfter { reloadAfter = false; loadRecent() }
+        }
+    }
+
+    /// The four periods' totals over the saved rides (RideTotalsView.update).
+    func totals(now: Date = Date()) -> [RideTotals.Period] {
+        let first = RideTotals.firstDayOfWeek(fw: Locale.current.firstDayOfWeek.isoCode, fallback: Calendar.current.firstWeekday)
+        return RideTotals.of(RideTotals.saved(rides), now: Int64(now.timeIntervalSince1970 * 1000), zone: .current, firstDayOfWeek: first)
+    }
+
+    // MARK: helpers
+
+    private var autoStopOn: Bool { settingBool(PrefsRegistry.App.rideAutoStop) }
+
+    private func settingBool(_ pref: Pref<Bool>) -> Bool {
+        Prefs(UserDefaultsPrefStorage(settings)).get(pref) ?? pref.defaultValue ?? false
+    }
+
+    /// RidesScreen.defaultRideName: date, time and the fresh drive mode, in Volt's clock choice.
+    private func defaultName(_ f: Facts) -> String {
+        let phone24 = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("H") ?? false
+        let use24 = RideNames.is24Hour(timeFormat: settings.string(forKey: RideNames.timeFormatKey), phone24Hour: phone24)
+        return RideNames.defaultName(wallMs: wallClock(), zone: timeZone(), locale: .current, use24Hour: use24,
+                                     mode: f.mode.isEmpty ? nil : f.mode)
+    }
+
+    /// A message for a moment from elsewhere in the app (a refused scooter change).
+    func notify(_ text: String) { say(text) }
+
+    private func say(_ text: String, long: Bool = false) {
+        messageSerial += 1
+        let m = Message(text: text, long: long, serial: messageSerial)
+        message = m
+        DispatchQueue.main.asyncAfter(deadline: .now() + (long ? 3.5 : 2)) { [weak self] in
+            if self?.message == m { self?.message = nil }
+        }
+    }
+
+    static func wallMs() -> Int64 { Int64((Date().timeIntervalSince1970 * 1000).rounded(.down)) }
+}
+
+private extension Locale.Weekday {
+    var isoCode: String {
+        switch self {
+        case .sunday: return "sun"; case .monday: return "mon"; case .tuesday: return "tue"; case .wednesday: return "wed"
+        case .thursday: return "thu"; case .friday: return "fri"; case .saturday: return "sat"
+        @unknown default: return "mon"
+        }
+    }
+}

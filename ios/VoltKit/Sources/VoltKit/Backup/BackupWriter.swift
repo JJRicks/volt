@@ -101,10 +101,10 @@ extension BackupArchive {
     struct Bytes: Equatable, Sendable { let value: [UInt8]; init(_ v: [UInt8]) { value = v } }
     /// One file to write. A compressed charge journal travels plain (`inflate`): `length` is then its plain length, measured
     /// by reading it through once (ChargeSessionStore.plainLength), and it is inflated again as it is written.
-    private struct FileEntry { let name, category: String; let url: URL; let length, disk: Int64; let inflate: Bool }
+    struct FileEntry { let name, category: String; let url: URL; let length, disk: Int64; let inflate: Bool }
 
     /// BackupArchive.collect: the durable files of the selected categories, in Java's name order.
-    private static func collect(_ sources: BackupSourceFiles, _ categories: Set<String>) throws -> [FileEntry] {
+    static func collect(_ sources: BackupSourceFiles, _ categories: Set<String>) throws -> [FileEntry] {
         var result: [FileEntry] = []
         if let files = sources.files {
             for folder in ["rides", "phone-rides", "charge-recordings"] {

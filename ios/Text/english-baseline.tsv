@@ -10,6 +10,7 @@ ios/VoltKit/Sources/VoltKit/Backup/BackupArchive.swift	5	Java's own English, not
 ios/VoltKit/Sources/VoltKit/Backup/BackupError.swift	3	Java's own exception text (Cipher failure, EOF/ZIP), English on Android too
 ios/VoltKit/Sources/VoltKit/Backup/BackupFixtures.swift	4	test doubles' errors (BackupTestStore's), never shown
 ios/VoltKit/Sources/VoltKit/Backup/BackupJson.swift	1	"UT5 MAX": BackupProfiles.java's default profile name, data
+ios/VoltKit/Sources/VoltKit/Backup/BackupPlanner.swift	6	Java's own English in BackupArchive.plan's review lines (not in M yet: perScooter's line, the skipped-recording lines, "Saved scooter"), compared by Plan.same
 ios/VoltKit/Sources/VoltKit/Backup/BackupPlatform.swift	1	Java's own cipher error text (AppDataArchive.crypt)
 ios/VoltKit/Sources/VoltKit/Backup/BackupRewrite.swift	1	replay kit tool error, not shown in the app
 ios/VoltKit/Sources/VoltKit/Backup/BackupWriter.swift	1	Java exception class names compared, not shown
