@@ -1,5 +1,6 @@
 // The lock bar and the Controls page through the app's connection, on the simulation (a US UT5 MAX) with a
 // ManualScheduler: every change goes to ScooterConnection.lock / change, then Session's gate and readback.
+import SwiftUI
 import XCTest
 import VoltKit
 @testable import Volt
@@ -111,5 +112,80 @@ final class ControlsTests: XCTestCase {
         guard case .sent = c.lock(false) else { return XCTFail("the lock refused on an unknown model") }
         clock.advance(1_000)
         XCTAssertEqual(c.controls.lock.state, .unlocked)
+    }
+
+    // MARK: lane P6: feedback, banner, cards, haptics
+
+    /// PendingControl through the connection: the controls are published again a second after the tap, so the spinner
+    /// shows then even with no frame arriving; nothing new before it.
+    func testTheSpinnerIsDueOneSecondAfterTheTap() {
+        let (c, clock) = simulation()
+        c.simulationScene?.scooter.appliesChanges = false
+        guard case .sent = c.change("cruise_control", to: 1) else { return XCTFail("cruise refused") }
+        clock.advance(999)
+        XCTAssertEqual(row(c, "cruise_control")?.pending, true)
+        XCTAssertEqual(row(c, "cruise_control")?.waiting, false, "the first second shows nothing new")
+        clock.advance(1)
+        XCTAssertEqual(row(c, "cruise_control")?.waiting, true, "the spinner at 1 s")
+        XCTAssertEqual(row(c, "energy_recovery")?.enabled, true, "other rows stay as they are")
+        XCTAssertTrue(c.controls.busy)
+        XCTAssertEqual(ControlPanel.tapWords(c.change("energy_recovery", to: 60)), "Wait for the current change to finish.")
+    }
+
+    /// Lights & sound: the Line and Star lights links sit in the page's one card, after the lights and before Turn
+    /// signal sound (ControlsPages.cards, linksCardFrom keeps one card); Controls keeps its links in a card of their own.
+    func testLightsKeepTheirLinksInTheOneCard() {
+        let (c, _) = simulation()
+        let snapshot = c.controls
+        let shown = Set(snapshot.sections.flatMap { s in s.rows.map(\.key) })
+        let lights = snapshot.sections.filter { $0.page == HubPages.lights }.flatMap(\.rows)
+        let cards = ControlsView.cards(HubPages.lights, rows: lights, shown: shown)
+        XCTAssertEqual(cards.count, 1, "one card")
+        let order = cards[0].map { item -> String in
+            switch item { case .row(let r): return r.key; case .link(let page): return "link:" + page }
+        }
+        let firstLink = order.firstIndex { $0.hasPrefix("link:") }
+        let sound = order.firstIndex(of: "turn_sound")
+        if let firstLink, let sound {
+            XCTAssertLessThan(firstLink, sound, "\(order)")
+            XCTAssertGreaterThan(firstLink, order.firstIndex(of: "headlight") ?? -1, "\(order)")
+        }
+        let controls = snapshot.sections.filter { $0.page == HubPages.controls }.flatMap(\.rows)
+        let controlCards = ControlsView.cards(HubPages.controls, rows: controls, shown: shown)
+        XCTAssertGreaterThanOrEqual(controlCards.count, 2)
+        XCTAssertTrue(controlCards.last!.allSatisfy { if case .link = $0 { return true } else { return false } }, "Controls' links card")
+        XCTAssertFalse(controlCards.flatMap { $0 }.contains { if case .row(let r) = $0 { return r.kind == .topSpeed } else { return false } },
+                       "the top speed card is drawn on its own")
+    }
+
+    /// Haptics.tick and Haptics.toggle: a segmented choice ticks only on a new value; a switch's flip plays its side.
+    @MainActor func testSegmentsTickAndSwitchesToggle() {
+        UserDefaults.standard.set(true, forKey: "haptics_enabled")
+        VoltHaptics.played = []
+        var value = "mi"
+        let binding = Binding(get: { value }, set: { value = $0 }).ticking()
+        binding.wrappedValue = "mi"
+        XCTAssertEqual(VoltHaptics.played, [], "the same choice: silent")
+        binding.wrappedValue = "km"
+        XCTAssertEqual(VoltHaptics.played, ["tick"])
+        XCTAssertEqual(value, "km")
+        VoltHaptics.toggle(true)
+        VoltHaptics.toggle(false)
+        XCTAssertEqual(VoltHaptics.played, ["tick", "toggle-on", "toggle-off"])
+        UserDefaults.standard.set(false, forKey: "haptics_enabled")
+        VoltHaptics.tick()
+        XCTAssertEqual(VoltHaptics.played.count, 3, "Settings › Haptic feedback off: silent")
+        UserDefaults.standard.removeObject(forKey: "haptics_enabled")
+    }
+
+    /// The top speed card's bars: Android's SignalBars heights, lit up to each speed's rank.
+    func testTopSpeedBarsAreAndroids() {
+        XCTAssertEqual(SignalBars.heights, [0.34, 0.58, 0.82, 1])
+        XCTAssertEqual(SignalBars.bar, 3)
+        XCTAssertEqual(SignalBars.gap, 2)
+        let (c, _) = simulation()
+        XCTAssertEqual(row(c, "maximum_speed")?.kind, .topSpeed)
+        XCTAssertEqual(row(c, "maximum_speed")?.options.count, 4, "ranks 1 to 4")
+        XCTAssertEqual(ControlsText.speedTitle, "Maximum speed · Sport")
     }
 }

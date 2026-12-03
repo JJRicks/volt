@@ -1,30 +1,29 @@
 // The Controls page, reached from the dashboard as Android's dock "Controls" is: the controls CapabilityResolver offers
 // this model, in Android's page order (ControlsPages: Controls with the UT5 MAX top speed card, Assists, Speed limits,
-// Battery & charging, Battery modes, Lights & sound, Line and Star lights, Security), one card per page here instead
-// of Android's sub-pages. Each row shows its readback value, a spinner and "Confirming…" while a change waits, and the
-// result or the refusal in Android's words. A row offers only the values its decision allows (ControlPanel), and every
-// change goes through ScooterConnection.change, so the gate decides again and the readback confirms it.
+// Battery & charging, Battery modes, Lights & sound, Line and Star lights, Security), each page's rows in Android's cards
+// (ControlsPages.cards: Lights & sound keeps its Line and Star lights links in its one card). Disconnected, the page
+// starts with Android's "Last seen (disconnected)" banner and Connect (LastSeenBanner). Each row answers as Android's
+// ControlRow does (ControlRowView); a row offers only the values its decision allows (ControlPanel), and every change
+// goes through ScooterConnection.change, so the gate decides again and the readback confirms.
 // An unknown model shows no rows: readings and the lock only.
 
 import SwiftUI
 import VoltKit
 
 struct ControlsView: View {
-    /// The Hub page shown (HubPages: Controls, Assists, Speed limits, Battery modes, Lights & sound, Line lights, Star
-    /// lights, Security): its own section's rows, then links to its sub-pages that have rows on this model.
+    /// The Hub page shown (HubPages: Controls, Assists, Speed limits, Lights & sound, Line lights, Star lights,
+    /// Security): its own rows and its links to sub-pages that have rows on this model, in Android's cards.
     var page: String = HubPages.controls
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var router: Router
 
     var body: some View {
         VoltPage(title: page == HubPages.controls ? L.controlsTitle : HubPages.title(page) ?? L.controlsTitle, page: page) {
-            if page == HubPages.security, let c = model.connection { SecurityLockBar(connection: c) }
             if let c = model.connection {
                 ControlsList(connection: c, page: page, exitSimulation: { model.exitSimulation(); router.path = [] })
             } else {
-                Text(ControlsText.controlsNotConnected)
-                    .font(VoltType.body.font)
-                    .foregroundStyle(VoltPalette.muted)
+                LastSeenBannerHost(page: page)
+                if page == HubPages.security { SecurityLockBar(connection: nil) }
             }
         }
         .navigationTitle("")
@@ -35,74 +34,93 @@ private struct ControlsList: View {
     @ObservedObject var connection: ScooterConnection
     let page: String
     let exitSimulation: () -> Void
-    @State private var asking: Ask?
     /// Android's "units" setting: speed labels only (every option keeps its catalogue km/h value, which is what's sent).
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
 
-    struct Ask: Identifiable { let key: String; let value: Int; let caution: String; var id: String { "\(key)=\(value)" } }
-
     var body: some View {
         let snapshot = connection.controls.shown(units: units)
-        ScrollViewReader { proxy in
         VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
-        if connection.isSimulated { SimulationBanner(exit: exitSimulation) }
-        if !snapshot.live {
-            Text(ControlsText.controlsNotConnected)
-                .font(VoltType.body.font)
-                .foregroundStyle(VoltPalette.muted)
-        }
-        if !snapshot.hasControls && snapshot.live {
-            VoltCard {
-                Text(ControlsText.noControlsForModel)
-                    .font(VoltType.body.font)
-                    .foregroundStyle(VoltPalette.text)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        ForEach(snapshot.sections.filter { $0.page == page }) { section in
-            ForEach(section.rows.filter { $0.kind == .topSpeed }) { row in TopSpeedCard(row: row, live: snapshot.live, units: units, pick: pick) }
-            let rows = section.rows.filter { $0.kind != .topSpeed }
-            if !rows.isEmpty {
-                // Ui.groupCard (Ui.java:307-310): 12 dp sides, 2 dp above and below, a full-width rule between rows.
-                VoltCard(padding: 0) {
-                    VStack(spacing: 0) {
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                            if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
-                            ControlRowView(row: row, pick: pick)
-                        }
-                    }
-                    .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
-                    .padding(.vertical, VoltMetrics.groupCardPaddingVertical)
+            if connection.isSimulated { SimulationBanner(exit: exitSimulation) }
+            LastSeenBannerHost(page: page)
+            if page == HubPages.security { SecurityLockBar(connection: connection) }
+            if !snapshot.hasControls && snapshot.live {
+                VoltCard {
+                    Text(ControlsText.noControlsForModel)
+                        .font(VoltType.body.font)
+                        .foregroundStyle(VoltPalette.text)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            let rows = snapshot.sections.filter { $0.page == page }.flatMap(\.rows)
+            ForEach(rows.filter { $0.kind == .topSpeed }) { row in
+                TopSpeedCard(row: row, live: snapshot.live, units: units, connection: connection)
+            }
+            let shown = Set(snapshot.sections.flatMap { s in s.rows.map(\.key) })
+            ForEach(Array(ControlsView.cards(page, rows: rows, shown: shown).enumerated()), id: \.offset) { _, card in
+                ControlsCard(card: card, connection: connection)
+            }
         }
-        let links: [String] = ControlsView.subPages(page, shown: Set(snapshot.sections.flatMap { s in s.rows.map(\.key) }))
-        if !links.isEmpty {
+    }
+}
+
+/// One of a page's cards: its rows and links in Android's order (Ui.groupCard: 12 dp sides, 2 dp above and below, a
+/// full-width rule between rows); a card of links only keeps the settings link card's look.
+private struct ControlsCard: View {
+    let card: [ControlsView.Item]
+    @ObservedObject var connection: ScooterConnection
+
+    var body: some View {
+        if card.allSatisfy({ if case .link = $0 { return true } else { return false } }) {
             SettingsGroup {
-                ForEach(Array(links.enumerated()), id: \.element) { index, sub in
+                ForEach(Array(card.enumerated()), id: \.offset) { index, item in
                     if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
-                    SettingsLinkRow(title: HubPages.title(sub) ?? sub, route: Route(sub))
+                    itemView(item)
                 }
             }
-        }
-        // The official app's confirmation before some changes (official-mapped models only).
-        Color.clear.frame(height: 0)
-            .confirmationDialog(asking?.caution ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
-                                titleVisibility: .visible, presenting: asking) { ask in
-                Button(L.continueWord) { connection.change(ask.key, to: ask.value) }
-                Button(L.cancel, role: .cancel) {}
+        } else {
+            VoltCard(padding: 0) {
+                VStack(spacing: 0) {
+                    ForEach(Array(card.enumerated()), id: \.offset) { index, item in
+                        if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
+                        itemView(item)
+                    }
+                }
+                .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+                .padding(.vertical, VoltMetrics.groupCardPaddingVertical)
             }
-        }
         }
     }
 
-    private func pick(_ key: String, _ value: Int) {
-        if let caution = connection.caution(key, value) { asking = Ask(key: key, value: value, caution: caution); return }
-        connection.change(key, to: value)
+    @ViewBuilder private func itemView(_ item: ControlsView.Item) -> some View {
+        switch item {
+        case .row(let row): ControlRowView(row: row, connection: connection)
+        case .link(let page): SettingsLinkRow(title: HubPages.title(page) ?? page, route: Route(page))
+        }
     }
 }
 
 extension ControlsView {
+    /// A card's entry: a control row, or a link to a sub-page.
+    enum Item {
+        case row(ControlPanel.Row)
+        case link(String)
+    }
+
+    /// The page's cards (ControlsPages.cards) with what this model shows: its rows (the top speed card is drawn on its
+    /// own above them) and the links to sub-pages that have rows (ControlsPages.linkShown). Empty cards are left out.
+    static func cards(_ page: String, rows: [ControlPanel.Row], shown: Set<String>) -> [[Item]] {
+        let byKey = Dictionary(rows.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        let links = Set(subPages(page, shown: shown))
+        return ControlsPages.cards(ControlsPages.spec(page)).compactMap { ids in
+            let items: [Item] = ids.compactMap { id in
+                if let target = ControlsPages.linkTarget(id) { return links.contains(target) ? .link(target) : nil }
+                guard let row = byKey[id], row.kind != .topSpeed else { return nil }
+                return .row(row)
+            }
+            return items.isEmpty ? nil : items
+        }
+    }
+
     /// The sub-pages a page links to (ControlsPages' link rows) that have a row on this model (ControlsPages.linkShown).
     static func subPages(_ page: String, shown: Set<String>) -> [String] {
         (ControlsPages.spec(page)?.rows ?? []).compactMap { ControlsPages.linkTarget($0) }
@@ -111,28 +129,49 @@ extension ControlsView {
 }
 
 /// The Security page's Lock bar above its rows (ControlsPages.CONNECT_ABOVE), the same gated lock as Home's.
+/// Disconnected, its Connect is the lock bar's (CONNECT_ABOVE), so the banner above has none.
 private struct SecurityLockBar: View {
-    @ObservedObject var connection: ScooterConnection
+    let connection: ScooterConnection?
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var router: Router
     var body: some View {
-        LockBarView(bar: connection.controls.lock, connect: nil, connectTitle: L.connect, toggle: { connection.lock($0) }, cancel: nil)
+        if let connection { Bar(connection: connection, connect: { LastSeenBannerHost.connect(model, router) }) }
+        else {
+            LockBarView(bar: ControlPanel.Snapshot.empty.lock, connect: { LastSeenBannerHost.connect(model, router) }, connectTitle: L.connect,
+                        toggle: { _ in }, cancel: nil)
+        }
+    }
+    private struct Bar: View {
+        @ObservedObject var connection: ScooterConnection
+        let connect: () -> Void
+        var body: some View {
+            let bar = connection.controls.lock
+            LockBarView(bar: bar, connect: DashboardState(connection).canConnect ? connect : nil, connectTitle: L.connect,
+                        toggle: { connection.lock($0) }, cancel: nil)
+        }
     }
 }
 
-/// Android's red Maximum speed card (UT5 MAX): the current speed large, and its four official speeds as buttons.
+/// Android's red Maximum speed card (UT5 MAX, MainActivity.TopSpeedCard): "Maximum speed · Sport" (naming Sport says the
+/// cap is Sport only), the current speed large, and its four official speeds as buttons with 1 to 4 lit bars. A tap ticks
+/// and sends at once (no caution on the UT5 MAX); the tapped button's bars turn a spinner once it has waited a second;
+/// a refusal says why for a moment; a failure shows on the status line.
 private struct TopSpeedCard: View {
     let row: ControlPanel.Row
     let live: Bool
     /// The units setting: Android's card shows whole mph (or km/h) and its unit line; the buttons send km/h.
     let units: String
-    let pick: (String, Int) -> Void
+    @ObservedObject var connection: ScooterConnection
+    @EnvironmentObject private var model: AppModel
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(row.label)
+            Text(ControlsText.speedTitle)
                 .font(VoltType.speedTitle.font)
-                .foregroundStyle(vivid ? .white.opacity(0.9) : VoltPalette.muted)
+                .foregroundStyle(ink.opacity(220.0 / 255))
+                .accessibilityAddTraits(.isHeader)
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(row.current.map { DisplayUnits.topSpeedNumber($0, units: units) } ?? L.noReading)
                     .font(VoltType.speedNumber.font)
@@ -150,13 +189,13 @@ private struct TopSpeedCard: View {
             let columns = typeSize.isAccessibilitySize ? 2 : 4
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: VoltMetrics.speedChoiceGap), count: columns),
                       spacing: VoltMetrics.speedChoiceGap) {
-                ForEach(row.options) { option in speedButton(option) }
+                ForEach(Array(row.options.enumerated()), id: \.element.id) { index, option in speedButton(option, rank: index + 1) }
             }
             if let note = row.note {
                 // MainActivity.java:4859: the status line, 12 sp, 10 dp under the choices.
                 Text(note)
-                    .font(VoltType.caption.weight(.semibold).font)
-                    .foregroundStyle(vivid ? .white : VoltPalette.text)
+                    .font(VoltType.caption.font)
+                    .foregroundStyle(ink.opacity(235.0 / 255))
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 10)
             }
@@ -166,7 +205,16 @@ private struct TopSpeedCard: View {
         .padding(.bottom, VoltMetrics.speedCardPaddingBottom)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: VoltMetrics.cardRadius, style: .continuous).fill(cardFill))
-        .voltSensoryFeedback(.selection, trigger: row.current)
+    }
+
+    /// The card's ink: white on the red card, the page's text on the grey one.
+    private var ink: Color { vivid ? .white : VoltPalette.text }
+
+    /// TopSpeedCard.choose: the scooter's own speed does nothing; another sends at once and ticks, or says why not.
+    private func choose(_ kmh: Int) {
+        if row.current == kmh { return }
+        let request = connection.change(row.key, to: kmh)
+        if let words = ControlPanel.tapWords(request) { model.rides.notify(words) } else { VoltHaptics.tick() }
     }
 
     /// The red card (white ink) while live; the raised grey with the page's ink when only last known values show.
@@ -179,19 +227,23 @@ private struct TopSpeedCard: View {
         return AnyShapeStyle(LinearGradient(colors: [VoltPalette.accent, deep], startPoint: .topLeading, endPoint: .bottomTrailing))
     }
 
-    private func speedButton(_ option: ControlPanel.Option) -> some View {
+    private func speedButton(_ option: ControlPanel.Option, rank: Int) -> some View {
         let on = row.current == option.value
-        let waiting = row.pendingValue == option.value
+        let waiting = row.waiting && row.pendingValue == option.value
+        // available: a live value the gate admits, or one only a ride blocks (the tap then says why).
+        let available = row.enabled || row.parkedBlocked
         // Android's selected speed: the page's dark in dark mode, its text colour in light, with the other as ink.
         let fill: Color = scheme == .dark ? VoltPalette.background : VoltPalette.text
         let ink: Color = scheme == .dark ? VoltPalette.text : VoltPalette.background
         // Unselected speeds: white on the red card, the page's text on the grey one.
         let plain: Color = vivid ? .white : VoltPalette.text
-        return Button { if !on { pick(row.key, option.value) } } label: {
+        // SignalBars: the selected speed's bars in the accent on the red card, else in the button's ink; unlit at 90/255.
+        let barColor: Color = on && vivid ? VoltPalette.accent : on ? ink : plain
+        return Button { choose(option.value) } label: {
             // MainActivity.java:4852-4854: 18 x 12 dp bars, 6 dp to the 16 sp number, 8 / 10 dp padding, 60 dp tall.
             VStack(spacing: 6) {
-                if waiting { ProgressView().controlSize(.small).tint(plain).frame(height: 12) }
-                else { Image(systemName: "cellularbars").voltSymbol(13, relativeTo: .title3).foregroundStyle(on ? VoltPalette.accent : plain) }
+                if waiting { ProgressView().controlSize(.mini).tint(barColor).frame(width: 18, height: 12) }
+                else { SignalBars(rank: rank, color: barColor).frame(width: 18, height: 12).accessibilityHidden(true) }
                 Text(DisplayUnits.topSpeedNumber(option.value, units: units))
                     .font(VoltType.speedChoice.font)
                     .monospacedDigit()
@@ -205,156 +257,30 @@ private struct TopSpeedCard: View {
                 .strokeBorder(on ? plain.opacity(0.6) : plain.opacity(0.25), lineWidth: on ? 2 : 1))
         }
         .buttonStyle(.plain)
-        .disabled(!row.enabled && !on)
-        .opacity(row.enabled || on ? 1 : 0.6)
+        .disabled(!available && !on)
+        .opacity(available || !vivid ? 1 : 0.6)
         .accessibilityLabel(UnitWords.speedSet(DisplayUnits.topSpeedSpoken(option.value, units: units)))
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
-/// One control: icon square, its name, its note, and its switch or value menu.
-struct ControlRowView: View {
-    let row: ControlPanel.Row
-    let pick: (String, Int) -> Void
-    @Environment(\.dynamicTypeSize) private var typeSize
+/// MainActivity.SignalBars: four bars 3 dp wide, 2 dp apart, rising to 34%, 58%, 82% and 100% of the height (1 dp
+/// corners), lit up to the speed's rank; the rest at 90/255 of the colour.
+struct SignalBars: View {
+    static let heights: [CGFloat] = [0.34, 0.58, 0.82, 1]
+    static let bar: CGFloat = 3, gap: CGFloat = 2
+    let rank: Int
+    let color: Color
 
     var body: some View {
-        // Ui.settingRow (Ui.java:666-667): 2 dp sides, 10 dp above and below, 56 dp at least.
-        layout
-            .padding(.horizontal, 2)
-            .padding(.vertical, VoltMetrics.rowPaddingVertical)
-            .frame(minHeight: VoltMetrics.rowMinHeight)
-            // The confirmation counter, as the lock bar's: success says nothing in the note (Android's resultChip).
-            .voltSensoryFeedback(.success, trigger: row.confirmations)
-            .voltSensoryFeedback(.warning, trigger: row.note, condition: ControlRowView.warns)
-    }
-
-    /// Kept apart so the compiler type-checks each piece quickly.
-    @ViewBuilder private var layout: some View {
-        if typeSize.isAccessibilitySize {
-            // The largest sizes: the name gets the whole width (no icon square), the control under it.
-            VStack(alignment: .leading, spacing: 10) {
-                title
-                control
-            }
-        } else {
-            HStack(spacing: VoltMetrics.rowIconGap) {
-                VoltIconSquare(symbol: ControlIcons.symbol(row.key))
-                title
-                Spacer(minLength: 8)
-                control
+        Canvas { context, size in
+            var x = (size.width - (4 * SignalBars.bar + 3 * SignalBars.gap)) / 2
+            for (i, h) in SignalBars.heights.enumerated() {
+                let rect = CGRect(x: x, y: size.height - size.height * h, width: SignalBars.bar, height: size.height * h)
+                context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(i < rank ? color : color.opacity(90.0 / 255)))
+                x += SignalBars.bar + SignalBars.gap
             }
         }
-    }
-
-    private static func warns(_ old: String?, _ new: String?) -> Bool {
-        guard let new, new != old else { return false }
-        let quiet: [String] = [ControlsText.confirming, ControlsText.resultConfirmed, ControlsText.rowUnconfirmed]
-        return !quiet.contains(new)
-    }
-
-    private var title: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(row.label)
-                .font(VoltType.rowTitle.font)
-                // Android greys the name of a row it can't change from a live value (its last known value).
-                .foregroundStyle(row.lastKnown ? VoltPalette.muted : VoltPalette.text)
-                .fixedSize(horizontal: false, vertical: true)
-            if row.kind == .experimental {
-                Text(ControlsText.experimentalBadge.uppercased())
-                    .font(VoltType.tag.font)
-                    .tracking(0.04 * VoltType.tag.size)
-                    .foregroundStyle(VoltPalette.lab)
-                    .padding(.horizontal, VoltMetrics.tagPaddingHorizontal).padding(.vertical, VoltMetrics.tagPaddingVertical)
-                    .background(RoundedRectangle(cornerRadius: VoltMetrics.tagRadius, style: .continuous).fill(VoltPalette.lab.opacity(0.16)))
-            }
-            // The description always shows (Lock duration's PIN warning among them); a note goes beside it, never instead.
-            if !row.about.isEmpty {
-                Text(row.about)
-                    .font(VoltType.caption.font)
-                    .foregroundStyle(VoltPalette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let note = row.note {
-                Text(note)
-                    .font(VoltType.caption.weight(.semibold).font)
-                    .foregroundStyle(noteColor(note))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func noteColor(_ note: String) -> Color {
-        row.kind == .experimental || note == ControlsText.confirming ? VoltPalette.muted : VoltPalette.accentText
-    }
-
-    /// VoiceOver's value: the last confirmed value ("Last known: …" when the latest status lacks it), and "Updating"
-    /// while a change waits.
-    private var spokenValue: String {
-        let value = row.lastKnown ? ControlsText.lastKnownValue(row.currentText ?? L.noReading) : row.currentText ?? L.noReading
-        return row.pending ? value + ", " + ControlsText.updatingAccessibility : value
-    }
-
-    @ViewBuilder private var control: some View {
-        switch row.kind {
-        case .experimental:
-            EmptyView()
-        case .toggle where row.current == nil && !row.pending:
-            // Not reported: unknown, never drawn as Off, and nothing to tap.
-            Text(L.noReading)
-                .font(VoltType.rowValue.font)
-                .foregroundStyle(VoltPalette.muted)
-                .accessibilityLabel(row.label)
-                .accessibilityValue(ControlsText.reasonFieldAbsent)
-        case .toggle:
-            if row.pending { ProgressView().accessibilityLabel(row.label).accessibilityValue(spokenValue) } else {
-                Toggle(row.label, isOn: Binding(get: { row.current == row.onValue },
-                                                set: { on in
-                                                    guard let value = on ? row.onValue : row.options.first?.value else { return }
-                                                    pick(row.key, value)
-                                                }))
-                .labelsHidden()
-                .tint(VoltPalette.accent)
-                .disabled(!row.enabled)
-                .modifier(LastKnownValue(text: row.lastKnown ? spokenValue : nil))
-            }
-        case .choice, .slider, .topSpeed:
-            Menu {
-                // The picker keeps the row's description (Lock duration's PIN warning among them).
-                Section(row.about) {
-                ForEach(row.options) { option in
-                    Button { pick(row.key, option.value) } label: {
-                        if option.value == row.current { Label(option.label, systemImage: "checkmark") } else { Text(option.label) }
-                    }
-                    .disabled(option.value == row.current)
-                }
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    if row.pending { ProgressView() }
-                    Text(row.currentText ?? L.noReading)
-                        .font(VoltType.rowValue.font)
-                        .foregroundStyle(VoltPalette.muted)
-                        .multilineTextAlignment(.trailing)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .voltSymbol(12, relativeTo: .footnote, weight: .semibold)
-                        .foregroundStyle(VoltPalette.muted)
-                        .accessibilityHidden(true)
-                }
-            }
-            .disabled(!row.enabled)
-            .accessibilityLabel(row.label)
-            .accessibilityValue(spokenValue)
-        }
-    }
-}
-
-/// A remembered toggle says it's last known in VoiceOver, never read as current; a live one keeps the switch's own value.
-private struct LastKnownValue: ViewModifier {
-    let text: String?
-    func body(content: Content) -> some View {
-        if let text { content.accessibilityValue(text) } else { content }
     }
 }
 

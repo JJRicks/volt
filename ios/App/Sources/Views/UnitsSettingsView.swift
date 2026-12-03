@@ -56,7 +56,7 @@ struct UnitsField: View {
                     VStack(spacing: 0) {
                         ForEach(Array(options.enumerated()), id: \.element.value) { index, option in
                             if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1).padding(.leading, VoltMetrics.cardPadding) }
-                            Button { selection = option.value } label: {
+                            Button { $selection.ticking().wrappedValue = option.value } label: {
                                 HStack {
                                     Text(option.label)
                                         .font(VoltType.rowTitle.font)
@@ -78,7 +78,7 @@ struct UnitsField: View {
                     }
                 }
             } else {
-                Picker(title, selection: $selection) {
+                Picker(title, selection: $selection.ticking()) {
                     ForEach(options, id: \.value) { Text($0.label).tag($0.value) }
                 }
                 .pickerStyle(.segmented)
