@@ -125,7 +125,7 @@ final class WidgetsHomeTests: XCTestCase {
     }
 
     func testWordWrapKnowsTheLongestWord() {
-        XCTAssertEqual(WordWrapText.longestWord("Usable ride energy"), "energy")
+        XCTAssertEqual(WordWrapText.longestWord("Usable ride energy"), "Usable", "the first of the longest")
         XCTAssertEqual(WordWrapText.longestWord("Shortcuts"), "Shortcuts")
         XCTAssertEqual(WordWrapText.longestWord(""), "")
     }
