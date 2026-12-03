@@ -22,6 +22,10 @@ enum NoticeKind: String, CaseIterable {
     case scheduleTest = "schedule_test"
     /// 80, one per scooter (tag = scope): maintenance due.
     case maintenance
+    /// 76, CHARGE_ALERT: a battery alert (Charge alert, Full, Low battery), with Stop while its alarm sounds.
+    case chargeAlert = "charge_alert"
+    /// 77, ALERT_PAUSED: a watched charge alert that lost its scooter or its time limit.
+    case alertPaused = "alert_paused"
 }
 
 /// One notice as iOS will hold it.
