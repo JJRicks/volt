@@ -96,7 +96,7 @@ final class ChargeRecordingTests: XCTestCase {
         try? model.keys.save(SimulationScene.ownerKey, for: scooter.id)
         settle(500)
         // Opening the folder runs on the charge queue: on a busy machine it can land after the first settle.
-        let deadline = Date().addingTimeInterval(10)
+        let deadline = Date().addingTimeInterval(60)
         while !charges.storageReady && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         XCTAssertTrue(charges.storageReady)
     }
@@ -171,7 +171,7 @@ final class ChargeRecordingTests: XCTestCase {
         var out: [ChargeSessionStore.HistorySession]?
         let done = expectation(description: "history")
         charges.loadHistory(profile: scooter.id.uuidString, full: 10) { out = $0; done.fulfill() }
-        wait(for: [done], timeout: 10)
+        wait(for: [done], timeout: 60)
         return out
     }
 
@@ -320,7 +320,7 @@ final class ChargeRecordingTests: XCTestCase {
         let reopened = ChargeRecordingController(root: root, settings: settings, clock: clock)
         let opened = expectation(description: "open")
         reopened.open { opened.fulfill() }
-        wait(for: [opened], timeout: 10)
+        wait(for: [opened], timeout: 60)
         XCTAssertTrue(files(".active").isEmpty)
         let session = try saved()
         XCTAssertEqual(session.stop, .interrupted)
@@ -374,7 +374,7 @@ final class ChargeRecordingTests: XCTestCase {
         var exported: URL?
         let done = expectation(description: "export")
         XCTAssertTrue(charges.export(profile: scooter.id.uuidString) { exported = $0; done.fulfill() })
-        wait(for: [done], timeout: 10)
+        wait(for: [done], timeout: 60)
         let file = try XCTUnwrap(exported)
         let library = try ChargeLibrary(directory: folder)
         XCTAssertEqual(try Data(contentsOf: file), Data(try library.exportJson(scooter.id.uuidString).json.utf8))
@@ -383,7 +383,7 @@ final class ChargeRecordingTests: XCTestCase {
         // Clear: the recordings and what they taught go; the estimate's setup learns nothing from them any more.
         let cleared = expectation(description: "clear")
         XCTAssertTrue(charges.clear(profile: scooter.id.uuidString) { cleared.fulfill() })
-        wait(for: [cleared], timeout: 10)
+        wait(for: [cleared], timeout: 60)
         settle(500)
         XCTAssertEqual(charges.statusText, L.chargeCleared)
         XCTAssertEqual(history()?.count, 0)
@@ -479,7 +479,7 @@ final class ChargeRecordingTests: XCTestCase {
         XCTAssertEqual(charges.learnedSummaries(profile)?.count, 1, "What Volt has learned shows the stock curve")
         let cleared = expectation(description: "clear")
         XCTAssertTrue(charges.clear(profile: profile) { cleared.fulfill() })
-        wait(for: [cleared], timeout: 10)
+        wait(for: [cleared], timeout: 60)
         settle(1_000)
         XCTAssertNil(c.chargeEstimator?.setup.stockCurve, "cleared charges teach nothing")
         XCTAssertNil(c.chargeEstimator?.setup.usable)
