@@ -1013,4 +1013,181 @@ final class RidingJavaTestsPorted: XCTestCase {
         load.reconcile(ids)
         XCTAssertEqual(load.count, 20_000 - missed, "after 20,000 no ride counts twice, the filter full or not")
     }
+
+    // ---------------------------------------------------------------- RidingValuesTest (the cases that pin "never invent a
+    // value": tenths, sign, staleness, the trace's gaps, sign corrections, speed boundaries, bands and ranges; the rest of
+    // its scenarios are covered by the scripted streams in riding-v1.json)
+
+    private func expanded(_ speedTenths: Int, _ tripTenths: Int, _ minutes: Int) -> [UInt8] {
+        [0, 72, 1, UInt8(speedTenths & 0xff), UInt8(speedTenths >> 8), 38, UInt8(tripTenths & 0xff), UInt8(tripTenths >> 8), UInt8(minutes), 0, 1, 0, 1, 0, 0]
+    }
+    private func whole(_ speed: Int, _ trip: Int, _ minutes: Int) -> [UInt8] { [0, 72, 1, UInt8(speed), 38, UInt8(trip), UInt8(minutes), 30, 15, 100] }
+    private func signBytes(_ temperature: Int, _ current: Int) -> [UInt8] { [0, UInt8(temperature), UInt8(current)] }
+    private func near(_ a: Double?, _ b: Double, _ tolerance: Double) -> Bool { a.map { abs($0 - b) <= tolerance } ?? false }
+
+    func testValuesTenthsSignStaleness() {
+        let telemetry = Telemetry()
+        let values = RidingValues()
+        telemetry.accept(cmd: 0x92, dataWithStatus: expanded(184, 37, 12), elapsedMs: 1000)
+        values.update(telemetry.metrics)
+        var speed = values.speed(1200)
+        XCTAssert(near(speed.kmh, 18.4, 1e-9) && speed.tenths && !speed.stale, "0x92 speed keeps its tenths")
+        let older = Telemetry(), wholeValues = RidingValues()
+        older.accept(cmd: 0x91, dataWithStatus: whole(18, 3, 12), elapsedMs: 1000)
+        wholeValues.update(older.metrics)
+        speed = wholeValues.speed(1200)
+        XCTAssert(speed.kmh == 18 && !speed.tenths, "0x91 speed shows no tenths it didn't receive")
+        values.update(telemetry.metrics)
+        XCTAssertEqual(values.reading("speed_kmh", 1200)?.updatedMs, 1000, "a snapshot seen twice adds nothing")
+        values.sample("lock_status", 1, 0x70, 1100)
+        XCTAssertNil(values.reading("lock_status", 1200), "lock state isn't tracked at all")
+
+        let t2 = Telemetry(), v2 = RidingValues()
+        t2.accept(cmd: 0x72, dataWithStatus: batteryRead(72, 50000, 3600), elapsedMs: 1000)
+        v2.update(t2.metrics)
+        var power = v2.power(1100)
+        XCTAssert(power.direction == .DRAW && near(power.watts, 180, 0.01), "with no sign state (UT5 MAX) current is signed: draw")
+        XCTAssert(power.peakRegenW == 0 && near(power.peakDrawW, 180, 0.01))
+        let noSignState = RidingValues()
+        noSignState.sample("power_w", -240, 0x90, 1000)
+        XCTAssert(noSignState.power(1100).direction == .REGEN && near(noSignState.power(1100).watts, -240, 0.01) && near(noSignState.power(1100).peakRegenW, 240, 0.01))
+        t2.accept(cmd: 0x79, dataWithStatus: signBytes(0, 1), elapsedMs: 1500)
+        t2.accept(cmd: 0x72, dataWithStatus: batteryRead(72, 50000, 3600), elapsedMs: 3000)
+        v2.update(t2.metrics)
+        power = v2.power(3100)
+        XCTAssert(power.direction == .REGEN && near(power.watts, -180, 0.01) && near(power.peakRegenW, 180, 0.01), "a confirmed negative current is regen")
+        t2.accept(cmd: 0x79, dataWithStatus: signBytes(0, 0), elapsedMs: 3500)
+        t2.accept(cmd: 0x72, dataWithStatus: batteryRead(70, 50000, 12800), elapsedMs: 5000)
+        v2.update(t2.metrics)
+        power = v2.power(5100)
+        XCTAssert(power.direction == .DRAW && near(power.watts, 640, 0.01) && near(power.peakDrawW, 640, 0.01))
+        t2.accept(cmd: 0x79, dataWithStatus: signBytes(254, 254), elapsedMs: 6000)
+        v2.update(t2.metrics)
+        v2.sample("current_sign_state", 254, 0x79, 6500)
+        XCTAssertEqual(v2.signState(), .UNKNOWN, "a sign byte other than 0/1 is unknown, never a guess")
+        XCTAssertEqual(v2.power(5100).direction, .DRAW, "and it doesn't reinterpret the draw already measured")
+        v2.sample("power_w", 300, 0x72, 7000)
+        XCTAssertEqual(v2.power(7100).direction, .UNKNOWN, "the next reading after it is unknown")
+
+        let v3 = RidingValues()
+        v3.setNominalIntervals(rideMs: 1000, electricalMs: 2000)
+        v3.sample("speed_kmh", 18.4, 0x92, 10_000)
+        XCTAssertFalse(v3.speed(12_900).stale, "speed is fresh within 3 intervals")
+        let dim = v3.speed(13_500)
+        XCTAssert(dim.stale && dim.kmh != nil, "older than 3 intervals: dim but still shown")
+        let gone = v3.speed(16_100)
+        XCTAssert(gone.kmh == nil && near(gone.lastKmh, 18.4, 1e-9) && gone.tenths, "after 6 s speed is gone, with the last value for \"last 18.4\"")
+        XCTAssert(RidingValues().speed(0).kmh == nil && RidingValues().speed(0).stale, "no speed before the first reading")
+        v3.sample("power_w", 500, 0x72, 10_000)
+        XCTAssert(v3.power(15_000).watts != nil && v3.power(16_100).watts == nil, "a stale power bar falls back to no value after 3 x 2 s")
+    }
+
+    func testValuesTraceGapsAndSignCorrection() {
+        let values = RidingValues()
+        values.setNominalIntervals(rideMs: 1000, electricalMs: 2000)
+        var t: Int64 = 0
+        while t <= 150_000 { if t < 100_000 || t > 110_000 { values.sample("speed_kmh", Double(t) / 1000.0, 0x92, t) }; t += 1000 }
+        let points = values.speedTrace(150_000, 60_000)
+        XCTAssert(points.first!.t == 90_000 && points.last!.t == 150_000, "the trace shows the last 60 s")
+        XCTAssertFalse(points.first!.gapBefore, "the first point never starts with a gap")
+        let gaps = points.filter(\.gapBefore)
+        XCTAssertEqual(gaps.map(\.t), [111_000], "one gap, drawn where the data stopped, never as zero")
+        XCTAssert(points.allSatisfy { $0.value != 0 }, "no invented zeros")
+        XCTAssertGreaterThanOrEqual(values.speedTrace(150_000, 200_000).first!.t, 30_000, "the buffer keeps about 120 s")
+        values.sample("current_sign_state", 254, 0x79, 149_000)
+        values.sample("power_w", 200, 0x72, 150_000)
+        XCTAssertEqual(values.powerTrace(150_000, 60_000).first!.value, 200, "power trace is unsigned while the direction is unknown")
+        values.sample("current_sign_state", 1, 0x79, 150_500)
+        XCTAssertEqual(values.powerTrace(150_000, 60_000).first!.value, 200, "a later sign alone doesn't reinterpret it")
+        values.sample("power_w", -200, 0x72, 150_000)
+        XCTAssertEqual(values.powerTrace(150_000, 60_000).first!.value, -200, "Telemetry re-signing that same measurement does")
+
+        let telemetry = Telemetry(), v = RidingValues()
+        v.setNominalIntervals(rideMs: 1000, electricalMs: 2000)
+        telemetry.accept(cmd: 0x72, dataWithStatus: batteryRead(72, 50000, 3600), elapsedMs: 1000)
+        v.update(telemetry.metrics)
+        let interval = v.intervalMs("power_w")
+        telemetry.accept(cmd: 0x79, dataWithStatus: signBytes(0, 1), elapsedMs: 1500)
+        v.update(telemetry.metrics)
+        let telemetryW = telemetry.metrics.first { $0.key == "power_w" }?.numericValue ?? 0
+        let power = v.power(1600)
+        XCTAssert(near(telemetryW, -180, 0.01) && near(power.watts, telemetryW, 0.01) && power.direction == .REGEN, "a sign correction follows Telemetry")
+        XCTAssert(near(power.peakRegenW, 180, 0.01) && power.peakDrawW == 0)
+        XCTAssert(v.reading("power_w", 1600)?.updatedMs == 1000 && v.intervalMs("power_w") == interval, "a correction isn't a new measurement")
+        XCTAssert(v.powerTrace(1600, 60_000).count == 1 && v.powerTrace(1600, 60_000).first!.value == -180, "nor a new trace point")
+    }
+
+    private func open(_ nowMs: Int64) -> RidingSession { RidingSession(profileId: "p1", scale: nil, nowMs: nowMs) }
+    private func feed(_ session: RidingSession, _ nowMs: Int64) { session.feed([], nowMs: nowMs, charging: false, units: "km", tenths: true) }
+    private func speed(_ session: RidingSession, _ kmh: Double, _ nowMs: Int64) {
+        session.values.sample(RidingValues.SPEED_KEY, kmh, 0x92, nowMs)
+        feed(session, nowMs)
+    }
+
+    func testValuesSpeedBoundaries() {
+        XCTAssert(RidingSpeed.MOVING_KMH == 1 && RidingFrames.STOPPED_KMH > 1.6, "Max and Avg keep 1 km/h; the controls use 1 mph")
+        let walk = RidingSpeed(openedMs: 0)
+        walk.accept(0, 0); walk.accept(1.0, 1000)
+        XCTAssert(walk.maxKmh() == 1.0 && near(walk.averageKmh(), 0.5, 1e-9))
+        let s = RidingSpeed(openedMs: 0)
+        s.accept(0, 0); s.accept(1.3, 1000); s.accept(1.6, 2000); s.accept(0.9, 3000); s.accept(0.5, 4000)
+        XCTAssertEqual(s.maxKmh(), 1.6)
+        XCTAssert(near(s.averageKmh(), (650 + 1450 + 1250) / 3000.0, 1e-9), "Avg over the three moving seconds")
+        let crawl = RidingSpeed(openedMs: 0)
+        crawl.accept(0, 0); crawl.accept(0.9, 1000)
+        XCTAssert(crawl.maxKmh() == 0 && near(crawl.averageKmh(), 0, 1e-9), "under 1 km/h nothing has moved")
+
+        let t: Int64 = 12_000_000
+        let moving = open(t)
+        speed(moving, 20, t)
+        XCTAssert(moving.maxKmh() == 20 && moving.averageKmh() == nil, "moving at open with no time yet: Max, and no misleading zero Avg")
+        speed(moving, 0, t + 1000)
+        XCTAssert(moving.maxKmh() == 20 && near(moving.averageKmh(), 10, 1e-9))
+        for i in 2..<30 { speed(moving, 0, t + Int64(i) * 1000) }
+        XCTAssert(moving.maxKmh() == 20 && near(moving.averageKmh(), 10, 1e-9), "and it holds through the stop")
+        let atOpen = open(t), beforeOpen = open(t)
+        atOpen.values.sample(RidingValues.SPEED_KEY, 40, 0x92, t); feed(atOpen, t)
+        beforeOpen.values.sample(RidingValues.SPEED_KEY, 40, 0x92, t - 1000); feed(beforeOpen, t)
+        for session in [atOpen, beforeOpen] { speed(session, 40, t + 1000); speed(session, 20, t + 2000) }
+        XCTAssert(near(atOpen.averageKmh(), 35, 1e-9) && near(beforeOpen.averageKmh(), 35, 1e-9), "time before the open never counts")
+        let ramp = open(t)
+        ramp.values.sample(RidingValues.SPEED_KEY, 0, 0x92, t - 1000); feed(ramp, t)
+        speed(ramp, 20, t + 1000)
+        XCTAssert(near(ramp.averageKmh(), 15, 1e-9), "a baseline's speed is read at the open")
+        let before = open(t)
+        speed(before, 20, t); speed(before, 30, t + 1000)
+        let after = RidingSession(profileId: "p1", scale: nil, nowMs: t + 1500, resume: before.resume())
+        speed(after, 30, t + 2000)
+        XCTAssert(near(after.averageKmh(), (25000.0 + 30000) / 2000, 1e-9), "recreated, the next interval joins the last reading")
+        let gap = open(t)
+        speed(gap, 20, t); speed(gap, 20, t + 1000); speed(gap, 40, t + 61_000); speed(gap, 40, t + 62_000)
+        XCTAssert(near(gap.averageKmh(), 30, 1e-9) && gap.maxKmh() == 40, "the dropout's time isn't moving time")
+        let firstOnly = open(t)
+        speed(firstOnly, 18, t)
+        XCTAssertNil(RidingSession(profileId: "p1", scale: nil, nowMs: t + 500, resume: firstOnly.resume()).averageKmh(), "no moving time carries over as no value")
+    }
+
+    func testValuesBatteryBandsAndRanges() {
+        XCTAssert(RidingValues.band(30) == .GREEN && RidingValues.band(29.9) == .AMBER, "amber below 30 % (owner)")
+        XCTAssert(RidingValues.band(15) == .AMBER && RidingValues.band(14) == .RED && RidingValues.band(0) == .RED, "red below 15 % (owner)")
+        let values = RidingValues()
+        XCTAssertNil(values.batteryBand(0))
+        values.sample("battery_percent", 22, 0x91, 0)
+        XCTAssertEqual(values.batteryBand(0), .AMBER)
+
+        let r = RidingValues()
+        let pace = r.range(RidingLayout.RANGE_AT_PACE, 0)!
+        XCTAssert(pace.km == nil && pace.source == RidingValues.RangeReading.PLACEHOLDER, "a placeholder until its estimator is plugged in")
+        XCTAssertNil(r.range(RidingLayout.RANGE_SCOOTER, 0)?.km, "no scooter range before a report")
+        r.sample("remaining_range_km", 38, 0x92, 1000)
+        let scooter = r.range(RidingLayout.RANGE_SCOOTER, 1500)!
+        XCTAssert(scooter.km == 38 && scooter.source == RidingValues.RangeReading.SCOOTER && scooter.confidence == 1)
+        XCTAssertEqual(r.range(RidingLayout.RANGE_SCOOTER, 60_000)?.confidence, 0, "a stale scooter estimate has no confidence")
+        XCTAssertNil(r.range(RidingLayout.RANGE_VOLT, 0)?.km, "Volt's estimate needs its source plugged in")
+        r.setRangeSource(RidingLayout.RANGE_VOLT) { _ in RidingValues.RangeReading(41.5, 0.7, RidingValues.RangeReading.VOLT) }
+        r.setRangeSource(RidingLayout.RANGE_AT_PACE) { _ in RidingValues.RangeReading(23.6, 2, RidingValues.RangeReading.PACE) }
+        XCTAssert(r.range(RidingLayout.RANGE_VOLT, 0)?.km == 41.5 && r.range(RidingLayout.RANGE_AT_PACE, 0)?.confidence == 1, "confidence clamped to 0..1")
+        r.setRangeSource(RidingLayout.SPEED) { _ in RidingValues.RangeReading(1, 1, RidingValues.RangeReading.VOLT) }
+        XCTAssertNil(r.range(RidingLayout.SPEED, 0), "only range contents take a range source")
+    }
 }
