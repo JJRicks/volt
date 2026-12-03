@@ -29,6 +29,12 @@ protocol ConnectionTransport: AnyObject {
     func attach(_ session: Session)
     /// Stops for good: cancels a pending connect and closes the link.
     func shutdown()
+    /// Find it nearby ended: forget the confirmed target; unless it was found (now the saved scooter), its peripheral too.
+    func endFind(found: Bool)
+}
+
+extension ConnectionTransport {
+    func endFind(found: Bool) {}
 }
 
 /// Transport events, delivered on the main queue.
@@ -90,9 +96,19 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     /// Called once per session when it opens (serial read), to update the saved scooter.
     var onOpened: ((_ serial: String, _ candidate: ScooterCandidate?, _ advertisedPid: String?) -> Void)?
+    /// The scooter took the key (the owner check passed: Android's authenticated), before the serial and status are read.
+    /// Not on a find (its key goes to a scooter not yet proven to be this one).
+    var onOwnerAccepted: (() -> Void)?
+    /// A find's link is ready with the saved serial: words refusing it when another saved scooter has this address or
+    /// serial (BleController.remember's hardwareMatch, FindNearby's OTHER_SAVED), decided before anything is saved.
+    var onFindRefused: ((_ serial: String, _ candidate: ScooterCandidate?) -> String?)?
     /// Called when the connection stops for the owner (a refused key, another scooter, no key), with the failure if the
     /// session gave one. It may return words to show instead of the default.
     var onStopped: ((_ failure: SessionFailure?) -> String?)?
+    /// The records of keys Volt made (NewOwnerKey: app_settings "made_owner_key" + scooter): a made key is tied to the
+    /// first scooter offered it, on disk before the owner check, and goes to no other until that one refuses it. Nil:
+    /// no made-key rule (tests that don't need it).
+    var madeKeys: NewOwnerKey.Records?
 
     /// How long an owner check may wait for the scooter's answer once its frame is written (the write itself has
     /// Session.writeTimeoutMs). Then the attempt fails and reconnects, as a lost link does.
@@ -108,6 +124,15 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private let saved: () -> SavedScooter?
     private let allSaved: () -> [SavedScooter]
     private let addPick: UUID?
+    /// Find it nearby: the peripheral the owner picked and confirmed for this saved scooter, at an address that isn't its
+    /// saved one (FindNearby.pick's FIND). Only that peripheral may get the key, its serial must be the saved one
+    /// (Session's expectedSerial) before anything is saved, and a link that ends first is never retried.
+    /// One attempt only (Android's findAttempt: "a later connection is never a find"): any end of the find (found,
+    /// another serial, unchecked, a stop or a close) clears it and the transport's target, so a later Connect, Try again
+    /// or automatic connection goes to the saved scooter as usual.
+    private(set) var findPick: UUID?
+    /// The words of a find that ended (found, another serial, unchecked), for the find sheet's caller.
+    @Published private(set) var findNotice: String?
     private let log = Logger(subsystem: "com.jjricks.volt", category: "connection")
     private(set) var session: Session?
     private var userClosed = false
@@ -154,6 +179,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// Called with the readings to keep for Home after the link ends and across restarts (LastKnownReadings): at most
     /// every five seconds while open, and at once when the link ends (ScooterService.persistHistory). Saved scooters only.
     var onLastKnown: ((LastKnownReadings) -> Void)?
+    /// Each report while the link is up, and the link's end (linkUp false), for the readings history (Android's
+    /// observeTelemetry): the session's metrics and its clock. Simulations never feed it.
+    var onHistory: ((_ metrics: [Metric], _ linkUp: Bool, _ monoNow: Int64) -> Void)?
     /// Each new odometer reading of this session, once (Android's ScooterService.observeMaintenance): kilometres and the
     /// field's width (32 for the simulation, as Android's simulating() gives). Never a restored last-known reading.
     var onOdometer: ((_ km: Double, _ bits: Int) -> Void)?
@@ -189,7 +217,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     ///   - allSaved: every saved scooter, so an ambiguous match (two saved scooters fit equally) gets no key.
     init(scooterID: UUID?, title: String, transport: ConnectionTransport, scheduler: SessionScheduler,
          saved: @escaping () -> SavedScooter?, allSaved: @escaping () -> [SavedScooter] = { [] },
-         keyFor: @escaping () -> OwnerIdentity?, keyUnreadable: @escaping () -> Bool = { false }, addPick: UUID? = nil,
+         keyFor: @escaping () -> OwnerIdentity?, keyUnreadable: @escaping () -> Bool = { false }, addPick: UUID? = nil, findPick: UUID? = nil,
          defaults: UserDefaults = .standard) {
         self.scooterID = scooterID
         self.prefs = Prefs(UserDefaultsPrefStorage(defaults))
@@ -201,6 +229,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         self.keyFor = keyFor
         self.keyUnreadable = keyUnreadable
         self.addPick = addPick
+        self.findPick = findPick
         transport.events = self
         if let pref = chargeTimePref { chargeTimePreferred = ChargeTimeReadings.preferred(prefs.get(pref)) }
     }
@@ -220,6 +249,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// The owner disconnects (or cancels): no reconnect. The last readings, lock state and notes stay, dimmed, as
     /// Android's last-known values do, until a new session opens.
     func close() {
+        endFind()
         guard phase != .closed else { return }
         keepLastKnown(force: true)
         userClosed = true
@@ -259,6 +289,13 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     // MARK: TransportEvents
 
+    /// The find is over: never offered again to its peripheral without a new confirmation.
+    private func endFind() {
+        guard findPick != nil else { return }
+        findPick = nil
+        transport.endFind(found: opened)
+    }
+
     func transportSearching() { if !userClosed, !isStopped { phase = .searching } }
 
     func transportConnecting() {
@@ -278,7 +315,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             guard let candidate = transport.candidate else { return stop(L.notThisScooter) }
             if let mine = saved() {
                 // This saved scooter's key goes only to a scooter that is unambiguously this one.
-                guard ScooterMatcher.mayOfferKey(of: mine, to: candidate, among: allSaved()) else { return stop(L.notThisScooter) }
+                guard ScooterMatcher.mayOfferKey(of: mine, to: candidate, among: allSaved()) || mayOfferFound(mine, candidate) else {
+                    return stop(findPick == nil ? L.notThisScooter : findUnchecked)
+                }
             } else {
                 // Not saved: only the one the owner picked in Add a scooter, and only if no saved scooter claims it.
                 guard ScooterMatcher.keyOffer(candidate, saved: allSaved(), addPick: addPick) == .addPick else {
@@ -286,6 +325,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                 }
             }
         }
+        if !transport.isSimulated, let refused = madeKeyRefusal() { return stop(refused) }
         guard let owner = keyFor() else {
             // A locked Keychain is no missing key: nothing is stopped or forgotten, and the owner check goes out once the
             // phone is unlocked (keyBecameReadable). Nothing is sent meanwhile.
@@ -305,6 +345,39 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         #endif
         s.linkReady()
         catchUp()
+    }
+
+    /// Find it nearby's key boundary: exactly the confirmed peripheral, at an address no other saved scooter has, for a
+    /// saved scooter with an address and a serial (FindNearby.pick says FIND only then).
+    private func mayOfferFound(_ mine: SavedScooter, _ candidate: ScooterCandidate) -> Bool {
+        guard let findPick, candidate.peripheralID == findPick else { return false }
+        // Another saved scooter claims it, even ambiguously (two of them: no single match), so it isn't this one's.
+        let others = allSaved().filter { $0.id != mine.id }
+        let elsewhere = FindNearbyModel.claimed(candidate, by: others)
+        return FindNearby.pick(savedMac: mine.hardwareAddress, savedSerial: mine.serial, picked: candidate.hardwareAddress?.text,
+                               savedElsewhere: elsewhere, confirmed: true) == .FIND
+    }
+
+    private var findUnchecked: String { TextCatalog.string("ble_failed_find_unchecked", title) }
+
+    /// The made-key rule just before the owner check (BleController.mayOffer, OnboardingScreen.keyOffered): the words
+    /// for a key that must not go to this scooter, else nil. The scan's address saved by Add is no accepted address
+    /// (NewOwnerKey.acceptedAddress), so the first offer still ties the key.
+    private func madeKeyRefusal() -> String? {
+        guard let records = madeKeys, let mine = saved() else { return nil }
+        let accepted = NewOwnerKey.acceptedAddress(saved: mine.hardwareAddress, serial: mine.serial)
+        switch NewOwnerKey.offerTo(records, profileId: mine.id.uuidString, savedMac: accepted, address: offerAddress()) {
+        case .ELSEWHERE: return TextCatalog.string("ble_failed_new_key_elsewhere")
+        case .UNSAVED: return TextCatalog.string("ble_failed_new_key_unsaved")
+        case .SEND, .TIE: return nil
+        }
+    }
+
+    /// The address a made key is tied to: the advertised hardware address, else (none advertised) this phone's
+    /// identifier for the scooter.
+    private func offerAddress() -> String? {
+        guard let candidate = transport.candidate else { return nil }
+        return candidate.hardwareAddress?.text ?? NewOwnerKey.peripheralAddress(candidate.peripheralID.uuidString)
     }
 
     /// The phone was unlocked (protected data available): an owner check that waited for the key goes out now.
@@ -332,6 +405,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         session?.linkLost()
         session = nil
         guard !userClosed, !isStopped else { return }
+        // A find's link ended before its serial was compared: never retried at that address.
+        if findPick != nil && !opened { return stop(findUnchecked) }
         // Held after a ride ended with the scooter off, out of sight: no reconnect until the rider connects or Volt opens.
         guard mayReconnect() else { close(); return }
         phase = .reconnecting
@@ -341,6 +416,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     func transportUnavailable(_ why: BluetoothAvailability) {
         guard !userClosed, !isStopped else { return }
+        // Bluetooth went off or was refused: the find is dropped (Android's findAt with connect() refusing first), so the
+        // connection that comes back with Bluetooth goes to the saved scooter.
+        endFind()
         keepLastKnown(force: true)
         session?.linkLost()
         session = nil
@@ -357,24 +435,47 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         case .opening:
             ownerCheckVariant = s.ownerCheckVariant
             phase = .opening
+            if findPick == nil { onOwnerAccepted?() }
         case .ready:
+            // Another saved scooter's address or serial: the link ends, nothing saved, no retry (Android's
+            // bleFailedOtherSaved), and the find's words are the refusal, never "found".
+            if findPick != nil, let serial = s.serial, let why = onFindRefused?(serial, transport.candidate) {
+                return stop(why)
+            }
             ownerCheckVariant = s.ownerCheckVariant
             serial = s.serial
             opened = true
             adopt(s)
             phase = .ready
             if let serial = s.serial { onOpened?(serial, transport.candidate, transport.advertisedPid) }
+            // The serial matched and the link is ready (its status read): onOpened saved the new address. Android's
+            // notice (foundAtNewAddress) shows on Home as the held note; the find is over.
+            if findPick != nil {
+                let found = TextCatalog.string("ble_found_new_address", title)
+                findNotice = found
+                heldNote = found
+                endFind()
+            }
             publishReadings(s)
         case .failed(let failure):
             log.info("session ended: \(String(describing: failure), privacy: .public)")
             switch failure {
+            case .notExpectedScooter where findPick != nil:
+                // Another scooter's serial: nothing saved, no retry (FindNearby: MISMATCH).
+                stop(TextCatalog.string("ble_failed_find_mismatch", title), failure: failure)
             case .linkLost, .signalLost, .writeTimedOut, .writeFailed, .changeNotConfirmed:
+                // A find's link ended before its serial was compared: nothing saved, no retry (FindNearby: UNCHECKED).
+                if findPick != nil && !opened { return stop(findUnchecked, failure: failure) }
                 // Reconnect: the transport reports the drop (transportLost) and reopens. The session already closed a
                 // link it gave up on. A change with no readback in time restarts the connection too, as Android's
                 // does; the lock bar or the row says the change wasn't confirmed.
                 if !userClosed { phase = .reconnecting }
                 if transport.isSimulated { session = nil; transport.open() }
             default:
+                // The scooter refused the owner key: a made key tied to it is untied (OnboardingScreen.keyRefused).
+                if case .ownerRejected = failure, let records = madeKeys, let mine = saved(), !transport.isSimulated {
+                    _ = NewOwnerKey.refusedBy(records, profileId: mine.id.uuidString, address: offerAddress())
+                }
                 stop(L.failure(failure), failure: failure)
             }
         case .closed: break
@@ -626,6 +727,20 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         refresh()
     }
 
+    /// Clear readings history (Android drops the scooter's display cache): the readings kept from before go, and with no
+    /// link up so do the last session's, so Home shows none until the scooter reports again.
+    func historyCleared() {
+        keptTelemetry = nil
+        lastKnownWrittenMs = nil
+        if phase != .ready {
+            telemetry = nil
+            telemetryFromSession = false
+            lastSeen = nil
+            readings = .empty
+        }
+        refresh()
+    }
+
     /// What Home shows: the session's readings over the kept ones (displayMerging), never the other way round.
     private func shownTelemetry(_ t: Telemetry) -> Telemetry {
         guard let keptTelemetry, keptTelemetry !== t else { return t }
@@ -633,6 +748,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
 
     private func keepLastKnown(force: Bool) {
+        if !transport.isSimulated, let onHistory {
+            // force: the link is ending (or the owner closed it); otherwise a report arrived.
+            if force { onHistory([], false, scheduler.nowMs) }
+            else if telemetryFromSession, let telemetry { onHistory(telemetry.metrics, true, scheduler.nowMs) }
+        }
         guard let onLastKnown, !transport.isSimulated, telemetryFromSession, let telemetry, let lastSeen else { return }
         let now = scheduler.nowMs
         if !force, let written = lastKnownWrittenMs, now - written < LastKnownReadings.writeIntervalMs { return }
@@ -644,6 +764,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
 
     private func stop(_ why: String, failure: SessionFailure? = nil) {
+        if findPick != nil && !opened { findNotice = why }
+        endFind()
         let s = session
         session = nil
         s?.close()

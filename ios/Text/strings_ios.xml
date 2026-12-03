@@ -39,7 +39,6 @@
     <string name="ios_scan_name_changes">A scooter\'s advertised name can change. Volt recognises yours by its Bluetooth address and serial number.</string>
     <string name="ios_scan_already_saved">Already saved</string>
     <string name="ios_qr_title">Scan a QR code</string>
-    <string name="ios_qr_later">Coming later: scan the key from Volt\'s pairing page.</string>
     <string name="ios_key_placeholder">12 characters</string>
     <string name="ios_key_hint">12 characters, 0–9 and A–F. Spaces, colons and dashes are fine.</string>
     <string name="ios_key_invalid">That isn\'t an owner key: it needs exactly 12 characters, 0–9 and A–F.</string>
@@ -125,4 +124,14 @@
          to a folder the rider picks. Android's words name Android's Save dialog and folder picker. -->
     <string name="ios_rides_export_hint_one">Your iPhone\'s share sheet opens for the file.</string>
     <string name="ios_rides_export_hint_several">Your iPhone asks for a folder, and Volt saves each file there.</string>
+    <!-- First-run setup (Views/Setup): the iPhone's QR code route, which takes Android's computer routes' place. -->
+    <string name="ios_setup_qr_detail">A key shown as a QR code · camera</string>
+    <string name="ios_setup_qr_body">Hold the QR code that shows your owner key inside the frame.</string>
+    <string name="ios_setup_qr_ask">Volt uses the camera only to read the QR code. Nothing is recorded or sent.</string>
+    <string name="ios_setup_qr_allow">Allow camera</string>
+    <string name="ios_setup_qr_denied">Camera access is off for Volt. Turn it on in Settings, or enter the key instead.</string>
+    <string name="ios_setup_qr_no_camera">This iPhone has no camera Volt can use. Enter the key instead.</string>
+    <string name="ios_setup_qr_not_key">That QR code doesn\'t hold an owner key.</string>
+    <string name="ios_setup_shared_unsupported">Shared-rider keys can\'t be used on iPhone yet. Use the owner\'s key.</string>
+    <string name="ios_setup_pick_saved">Already saved. Use it from My scooters.</string>
 </resources>

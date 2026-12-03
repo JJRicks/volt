@@ -170,6 +170,8 @@ final class RideController: ObservableObject {
                     // what that save may have written: no record steps until a stop succeeds.
                     if staleFailed { stepsHeld = true; staleRetry = true; stopFailed() } else if summary != nil { startTicking() }
                     if let stale { stopped(stale) }
+                    // Rides still waiting for their automatic copy from before (ScooterService's start).
+                    autoExport.start()
                     onRecovered?(summary?.id)
                     then?()
                     if warmRecent { loadRecent() }
@@ -238,7 +240,9 @@ final class RideController: ObservableObject {
         return .stopped
     }
     /// The recovered ride's stale save failed: the next stop (Retry save) ends it as that recovery would have.
-    private(set) var staleRetry = false
+    internal(set) var staleRetry = false
+    /// Automatic copies (RideAutoExportRunner): each kept ride's Everything file into the chosen folder.
+    lazy var autoExport = RideAutoExportRunner(settings: settings, source: autoExportSource())
 
     /// ScooterService.stopRide's IOException, on any stop path: the ride stays, its error says so, and End becomes
     /// Retry save.
@@ -285,7 +289,8 @@ final class RideController: ObservableObject {
     func undo(_ id: String) {
         if undoOffer?.rideId == id { undoOffer = nil }
         let back = queue.sync { recorder?.undo(id) ?? false }
-        if back { loadRecent() }
+        // As a kept ride: its automatic copy.
+        if back { autoExport.queue(id); autoExport.start(); loadRecent() }
     }
 
     /// The bar was shown for its time and went.
@@ -563,9 +568,11 @@ final class RideController: ObservableObject {
         latestPoint = state.1
     }
 
-    /// After any stop: the live card goes, a short ride offers Undo, and the list reloads.
-    private func stopped(_ outcome: RideRecorder.StopOutcome?) {
+    /// After any stop (the rider's, auto-stop, a charge's end, a stale recovery): the live card goes, a short ride
+    /// offers Undo, Retry save's stale mode ends, and the list reloads.
+    func stopped(_ outcome: RideRecorder.StopOutcome?) {
         stepsHeld = false
+        staleRetry = false
         tickTimer?.invalidate(); tickTimer = nil
         holdBackground(false)
         rideEpoch += 1
@@ -575,6 +582,8 @@ final class RideController: ObservableObject {
         active = nil; latestPoint = nil
         queue.sync { queueError = nil; lastLink = nil }
         if let outcome {
+            // Saved: the ride waits for its automatic copy (a discarded one only after Undo).
+            if !outcome.discarded { autoExport.queue(outcome.rideId); autoExport.start() }
             if outcome.discarded { undoOffer = UndoOffer(rideId: outcome.rideId, offeredMs: clock.nowMs, onScreen: facts().visible) }
             // Parked, went quiet or no motion: "Ride saved automatically" (a charge's end says nothing).
             else if !outcome.reason.isEmpty, outcome.reason != RideStore.stopCharging { say(L.rideSavedAuto) }

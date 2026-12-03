@@ -122,6 +122,23 @@ public enum BackupArchive {
         return i < length && head[i] == 0x7b ? .layoutFile : .unsupported
     }
 
+    /// Before a picked file is copied into the app (#724 r2 F05): what its first bytes and size already refuse, as staging
+    /// would refuse it, so a large file that only looks like Volt's isn't copied first. A ride backup's ZIP opens with
+    /// its manifest (RideArchive.stage's first entry); a layout or pairing file is at most MAX_LAYOUT bytes. An error key,
+    /// or nil to copy it.
+    public static func refusedBeforeCopy(_ head: [UInt8], size: Int64?) -> String? {
+        switch sniff(head) {
+        case .unsupported: return "backup_engine_choose_volt_backup_file"
+        case .encrypted: return nil
+        case .layoutFile: return (size ?? 0) > Int64(MAX_LAYOUT) ? "backup_engine_backup_exceeds_supported_storage" : nil
+        case .rideFile:
+            let name = Array(RideArchive.MANIFEST.utf8)
+            guard head.count >= 30 + name.count, Int(head[26]) | Int(head[27]) << 8 == name.count,
+                  Array(head[30..<(30 + name.count)]) == name else { return "backup_engine_choose_volt_ride_backup" }
+            return nil
+        }
+    }
+
     /// Stages a picked file. A password is needed only for an encrypted backup. On any failure the staging folder is
     /// removed before the error is thrown; a finished staging is removed by `discard`.
     public static func stage(_ storage: BackupStorage, file: URL, password: String?) throws -> BackupPrepared {

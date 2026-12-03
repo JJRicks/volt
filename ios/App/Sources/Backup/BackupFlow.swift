@@ -58,7 +58,8 @@ final class BackupFlow: ObservableObject {
     @Published private(set) var replaceAll: Bool?
     @Published private(set) var destinations: [Destination] = []
     @Published private(set) var onlySkip = false
-    @Published private(set) var reviewLines: [String] = []
+    /// The review (Plan.messages), rendered in the shown language when drawn.
+    @Published private(set) var reviewLines: [BackupLine] = []
     @Published private(set) var reviewReplace = false
     /// Scooters the restore adds that this iPhone can't connect to yet (no address, a shared user), said plainly.
     @Published private(set) var reviewNotes: [String] = []
@@ -271,13 +272,17 @@ final class BackupFlow: ObservableObject {
     /// held (Files, iCloud Drive and other providers end access when the picker closes).
     func picked(_ url: URL?) {
         picking = false
-        guard !terminal else { return }
+        guard !terminal else {
+            if let url, Self.inInbox(url) { try? FileManager.default.removeItem(at: url) }
+            return
+        }
         guard let url else { status = L.backupNoFile; return }
         setBusy(L.backupCheckingFile)
         let folder = self.folder
         submit { [self] in
             let copy = folder.appendingPathComponent("picked-" + UUID().uuidString)
             var head: [UInt8] = []
+            var refused: String?
             do {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let scoped = url.startAccessingSecurityScopedResource()
@@ -285,23 +290,26 @@ final class BackupFlow: ObservableObject {
                 var failure: Error?
                 NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: nil) { readable in
                     do {
-                        // The header first, in place: a file that isn't Volt's is refused without a copy.
+                        // The header and size first, in place: a file that isn't Volt's is refused without a copy.
                         let handle = try FileHandle(forReadingFrom: readable)
                         head = [UInt8](try handle.read(upToCount: 64) ?? Data())
+                        let size = (try? handle.seekToEnd()).map { Int64(clamping: $0) }
                         try? handle.close()
-                        if BackupArchive.sniff(head) != .unsupported { try FileManager.default.copyItem(at: readable, to: copy) }
+                        refused = BackupArchive.refusedBeforeCopy(head, size: size)
+                        if refused == nil { try FileManager.default.copyItem(at: readable, to: copy) }
                     } catch { failure = error }
                 }
-                if let failure { throw failure }
-                // iOS's own copy of a file opened in Volt (Documents/Inbox) goes once the page has its copy.
+                // iOS's own copy of a file opened in Volt (Documents/Inbox) goes once the page has its copy, or once it is
+                // refused or unreadable (#724 r2 F07): nothing else would remove it.
                 if Self.inInbox(url) { try? FileManager.default.removeItem(at: url) }
+                if let failure { throw failure }
             } catch {
                 try? FileManager.default.removeItem(at: copy)
                 show { self.refuseFile(L.backupFileUnopenable) }
                 return
             }
-            if BackupArchive.sniff(head) == .unsupported {
-                show { self.refuseFile(L.backupChooseVoltFile) }
+            if let refused {
+                show { self.refuseFile(refused == "backup_engine_choose_volt_backup_file" ? L.backupChooseVoltFile : TextCatalog.string(refused)) }
                 return
             }
             show {
@@ -498,7 +506,7 @@ final class BackupFlow: ObservableObject {
         let owner = staged?.kind == "owner"
         reset(L.backupReviewTitle, .review)
         ownerOnly = owner
-        reviewLines = plan.lines
+        reviewLines = plan.messages
         reviewReplace = plan.replace
         let cant = BackupScreenText.cantConnectYet(plan)
         reviewNotes = cant.noAddress.map(L.backupNoAddress) + cant.sharedUser.map(L.backupSharedUser)

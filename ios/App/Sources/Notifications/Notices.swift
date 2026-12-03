@@ -54,8 +54,14 @@ final class Notices: ObservableObject {
         self.defaults = defaults
         center.tapped = { [weak self] kind, scope, title, body in self?.tapped(kind, scope, title: title, body: body) }
         refresh()
+        // A tap heard while Back up & restore covered the app opens its page over the rebuilt model (#724 r2 F04).
+        if let carried = Notices.carried { Notices.carried = nil; opened = carried }
     }
 
+    /// Back up & restore is open (AppModel.stopForBackup): a tap waits here for the model that replaces this one.
+    var holdTaps = false
+    /// A tap held across the rebuild.
+    static var carried: Opened?
     /// iOS has answered once whether notifications are allowed (it answers a moment after launch).
     private(set) var known = false
     private var whenKnown: [() -> Void] = []
@@ -198,6 +204,7 @@ final class Notices: ObservableObject {
             return
         }
         showing[NoticeRequest.id(kind, scope)] = nil
+        if holdTaps { Notices.carried = Opened(kind: kind, scope: scope, title: title, body: body); return }
         opened = Opened(kind: kind, scope: scope, title: title, body: body)
     }
 

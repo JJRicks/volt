@@ -36,6 +36,8 @@ final class AppSession: ObservableObject {
         model?.dropConnection()
         recover()
         model = AppBackupHost.recoveryError == nil ? make() : nil
+        // A failed recovery leaves no model: the delegate doesn't keep the stopped one (#724 r2 F02).
+        if model == nil { VoltAppDelegate.model = nil }
         generation += 1
     }
 
@@ -92,11 +94,13 @@ final class AppSession: ObservableObject {
     func open(_ url: URL) {
         guard url.isFileURL else { return }
         if let flow {
-            if flow.mode == .restore && flow.page == .restore && !flow.running { flow.picked(url) }
-            else { prompt = .refused(TextCatalog.string("service_wait_backup")) }
+            if flow.mode == .restore && flow.page == .restore && !flow.running { flow.picked(url); return }
+            prompt = .refused(TextCatalog.string("service_wait_backup"))
+        } else if begin(restore: true, preselect: nil, file: url) != nil {
             return
         }
-        begin(restore: true, preselect: nil, file: url)
+        // Refused: iOS's copy of the file in Documents/Inbox would stay there for good (#724 r2 F07).
+        if BackupFlow.inInbox(url) { try? FileManager.default.removeItem(at: url) }
     }
 }
 

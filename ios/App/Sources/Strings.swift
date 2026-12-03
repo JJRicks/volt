@@ -94,7 +94,6 @@ enum L {
     static var nameChanges: String { TextCatalog.string("ios_scan_name_changes") }
     static var alreadySaved: String { TextCatalog.string("ios_scan_already_saved") }
     static var qrTitle: String { TextCatalog.string("ios_qr_title") }
-    static var qrComingLater: String { TextCatalog.string("ios_qr_later") }
     static var ownerKey: String { TextCatalog.string("onboarding_step_new_key") }
     static var enterOwnerKey: String { TextCatalog.string("onboarding_identity_title") }
     static var notAPassword: String { TextCatalog.string("onboarding_identity_not_password") }

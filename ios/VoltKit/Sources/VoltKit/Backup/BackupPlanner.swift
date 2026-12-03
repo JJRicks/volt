@@ -2,8 +2,8 @@
 // replacement, checkStage, profiles; BackupProfiles' matching; the KeyBackups rule plan applies; NewOwnerKey's and
 // OdometerCarry's record merges; MaintenanceStore.movedToAnotherScooter; HomeStyle's restore rules). Pure: it reads the
 // store's settings and lists its recording folders; the only files it writes are the staged copies' re-associated
-// journals (private, in the staging folder), as Java's plan does. The review's lines are kept in English (Plan.lines),
-// which is what `same` compares; the screen (a later pull request) renders them in the shown language.
+// journals (private, in the staging folder), as Java's plan does. The review's lines are kept as messages (Plan.messages,
+// rendered in the shown language when the screen reads them) and in English (Plan.lines), which is what `same` compares.
 import Foundation
 
 /// BackupArchive.Destination: where one backup scooter's data goes. `suggested` is pre-chosen; nil needs a choice.
@@ -72,11 +72,15 @@ enum KeyBackups {
     /// Owner keys on this phone that replacing everything with `incoming` would remove. Android guards role 0 profiles
     /// only; the iPhone guards every profile it holds a key for (#724 r2): a key typed for a profile restored as a shared
     /// user's is saved before its role turns to the owner's at the first owner check, and it is an owner key all the same.
+    /// An owner's profile is kept only by an owner's profile with its key (Android's rule); any other is kept by a
+    /// configured profile with the same key whatever its role (#724 r3), so restoring a shared scooter's backup again
+    /// isn't refused.
     static func dropped(_ live: BackupPrefs, _ incoming: [BackupProfile]) -> [BackupProfile] {
         var result: [BackupProfile] = []
         for p in BackupProfiles.readable(live["profiles"]?["items"]) where p.configured {
             let kept = incoming.contains { q in
-                guarded(q.role) && q.configured && JavaText.equalsIgnoreCase(q.identity, p.identity) && (q.id == p.id || p.sameScooter(q) || sameAddress(p, q))
+                (guarded(q.role) || !guarded(p.role)) && q.configured && JavaText.equalsIgnoreCase(q.identity, p.identity)
+                    && (q.id == p.id || p.sameScooter(q) || sameAddress(p, q))
             }
             if !kept { result.append(p) }
         }
@@ -298,7 +302,7 @@ extension BackupArchive {
         }
         if replace && (!prepared.complete || categories.count != CATEGORIES.count) { throw BackupError("backup_engine_replace_everything_needs_complete") }
         let live = copy(try storage.preferences())
-        var lines: [String] = [], additions: [String] = []
+        var lines: [BackupLine] = [], additions: [String] = []
         var mapping = OrderedMap<String>(), historyMapping = OrderedMap<String>()
         var result: BackupPrefs
         let history: Bool
@@ -322,7 +326,7 @@ extension BackupArchive {
             }
             history = true
             lines.append(en("backup_engine_plan_replace_everything"))
-            for (category, items) in prepared.categories.entries { lines.append(label(category) + ": " + count(category, items)) }
+            for (category, items) in prepared.categories.entries { lines.append(.text(label(category) + ": " + count(category, items))) }
         } else {
             let local = try profiles(live)
             for source in referencedOrdered(prepared, Set(categories)) { mapping.put(source, source) }
@@ -378,11 +382,11 @@ extension BackupArchive {
         var touched = BackupPrefs()
         for name in BackupPreferences.namespaces where result[name]! != live[name]! { touched.put(name, result[name]!) }
         return BackupPlan(prepared: prepared, categories: categories, replace: replace, mapping: mapping, historyMapping: historyMapping,
-                          additions: additions, lines: lines, preferences: touched, history: history)
+                          additions: additions, lines: lines.map(\.english), messages: lines, preferences: touched, history: history)
     }
 
     /// HomeStyle, the background-recording notice, Clean Home's moments and the online-map line.
-    private static func homeRules(_ prepared: BackupPrepared, _ live: BackupPrefs, _ categories: [String], _ replace: Bool, _ result: inout BackupPrefs, _ lines: inout [String]) throws {
+    private static func homeRules(_ prepared: BackupPrepared, _ live: BackupPrefs, _ categories: [String], _ replace: Bool, _ result: inout BackupPrefs, _ lines: inout [BackupLine]) throws {
         let backedUp = prepared.preferences["app_settings"] ?? OrderedMap(), mineNow = live["app_settings"]!
         let preHub = !backedUp.contains(HomeRestore.KEY)
         let preferences = categories.contains("preferences"), dashboards = categories.contains("dashboards")
@@ -411,7 +415,7 @@ extension BackupArchive {
     }
 
     private static func scooters(_ prepared: BackupPrepared, _ live: BackupPrefs, _ local: [BackupProfile], _ mapping: OrderedMap<String>,
-                                 _ result: inout BackupPrefs, _ lines: inout [String]) {
+                                 _ result: inout BackupPrefs, _ lines: inout [BackupLine]) {
         var added: [BackupProfile] = []
         var here = 0, skipped = 0
         for p in prepared.profiles {
@@ -466,7 +470,7 @@ extension BackupArchive {
 
     /// Dashboards or scooter preferences: each mapped scooter's entries are replaced as a set.
     private static func perScooter(_ category: String, _ prepared: BackupPrepared, _ mapping: OrderedMap<String>, _ uses: [String: Int], _ names: [String: String],
-                                   _ result: inout BackupPrefs, _ lines: inout [String]) {
+                                   _ result: inout BackupPrefs, _ lines: inout [BackupLine]) {
         var replaced: [String] = [], shared: [String] = []
         var skipped = 0
         for source in perProfile(prepared.preferences, category) {
@@ -492,14 +496,14 @@ extension BackupArchive {
         }
         let labels = replaced.map { names[$0] ?? "Saved scooter" }
         let what = category == "dashboards" ? "layouts" : "settings"
-        lines.append(label(category) + ": " + (labels.isEmpty ? "nothing to replace" : "replaces " + what + " for " + labels.joined(separator: ", ")))
-        for target in shared { lines.append(en("backup_engine_plan_kept", label(category), names[target] ?? "Saved scooter")) }
-        if skipped > 0 { lines.append(enPlural("backup_engine_plan_category_skipped", skipped, label(category), skipped)) }
+        lines.append(.text(label(category) + ": " + (labels.isEmpty ? "nothing to replace" : "replaces " + what + " for " + labels.joined(separator: ", "))))
+        for target in shared { lines.append(BackupLine("backup_engine_plan_kept", [.category(category), .value(.text(names[target] ?? "Saved scooter"))])) }
+        if skipped > 0 { lines.append(BackupLine("backup_engine_plan_category_skipped", quantity: skipped, [.category(category), .value(.number(Int64(skipped)))])) }
     }
 
     /// Add-only by UUID, then by scooter and START clocks; a differing local copy is kept.
     private static func recordings(_ storage: BackupRestoreStorage, _ data: URL, _ staged: [BackupRecording], _ charges: Bool, _ mapping: OrderedMap<String>,
-                                   _ additions: inout [String], _ lines: inout [String], _ orphans: [String]?) throws {
+                                   _ additions: inout [String], _ lines: inout [BackupLine], _ orphans: [String]?) throws {
         let liveFolder = storage.files.appendingPathComponent(charges ? "charge-recordings" : "rides")
         var clocks: [String: String] = [:]
         var existing: [String]?
@@ -567,9 +571,9 @@ extension BackupArchive {
         for recording in candidates { additions += recording.group }
         let noun = charges ? "charge" : "ride"
         lines.append(en(charges ? "backup_engine_plan_charges" : "backup_engine_plan_rides", candidates.count, identical, conflicts))
-        if full > 0 { lines.append(plural(full, noun) + " skipped · \(ChargeSessionStore.MAX_RECORDINGS)-charge limit") }
-        if notRestored > 0 { lines.append(plural(notRestored, noun) + " skipped · scooter not restored") }
-        if unreadable > 0 { lines.append(plural(unreadable, noun) + " skipped · unreadable") }
+        if full > 0 { lines.append(.text(plural(full, noun) + " skipped · \(ChargeSessionStore.MAX_RECORDINGS)-charge limit")) }
+        if notRestored > 0 { lines.append(.text(plural(notRestored, noun) + " skipped · scooter not restored")) }
+        if unreadable > 0 { lines.append(.text(plural(unreadable, noun) + " skipped · unreadable")) }
         if let orphans, !orphans.isEmpty { lines.append(enPlural("backup_engine_plan_phone_files_skipped", orphans.count, orphans.count)) }
     }
     static func current(_ journal: URL, _ charge: Bool) throws -> String {
@@ -670,7 +674,7 @@ extension BackupArchive {
         for name in BackupPreferences.namespaces { result.put(name, prefs[name] ?? OrderedMap()) }
         return result
     }
-    static func label(_ category: String) -> String {
+    static func label(_ category: String, language: String = "en") -> String {
         guard let c = PrefCategory(rawValue: category) else { return category }
         let key: String
         switch c {
@@ -682,7 +686,7 @@ extension BackupArchive {
         case .history: key = "backup_engine_category_history"
         case .scooterPreferences: key = "backup_engine_category_scooter_preferences"
         }
-        return en(key)
+        return TextCatalog.render(key, language: language)
     }
     private static func count(_ category: String, _ items: Int) -> String {
         if ["scooters", "dashboards", "scooter-preferences", "history"].contains(category) { return plural(items, "scooter") }
@@ -690,9 +694,10 @@ extension BackupArchive {
         return plural(items, category == "rides" ? "ride" : "charge")
     }
     static func plural(_ count: Int, _ noun: String) -> String { "\(count) \(noun)" + (count == 1 ? "" : "s") }
-    static func en(_ key: String, _ args: TextArgument...) -> String { TextCatalog.render(key, language: "en", args: args.map(\.textArg)) }
-    static func enPlural(_ key: String, _ quantity: Int, _ args: TextArgument...) -> String {
-        TextCatalog.render(key, language: "en", quantity: Int64(quantity), args: args.map(\.textArg))
+    /// A review line from the catalog (M's Msg), rendered when read.
+    static func en(_ key: String, _ args: TextArgument...) -> BackupLine { BackupLine(key, args.map { .value($0.textArg) }) }
+    static func enPlural(_ key: String, _ quantity: Int, _ args: TextArgument...) -> BackupLine {
+        BackupLine(key, quantity: quantity, args.map { .value($0.textArg) })
     }
 }
 
@@ -712,5 +717,40 @@ public enum BackupSelectAll {
         if frozen { return shown }
         for i in enabled.indices where enabled[i] && !checked[i] { return false }
         return true
+    }
+}
+
+/// One line of a restore's review (BackupArchive.Plan.messages' entries): a catalog message (Msg) rendered when read, in
+/// English for the plan's comparison and logs (Msg.english) or in the shown language for the screen (Msg.render); or
+/// text not in the catalog yet, the same in every language (Java's plain CharSequence lines).
+public struct BackupLine: Equatable, Sendable {
+    public enum Arg: Equatable, Sendable {
+        case value(TextArg)
+        /// A category's name (BackupRegistry.labelMsg), in the line's language.
+        case category(String)
+    }
+    let key: String?
+    let quantity: Int64?
+    let args: [Arg]
+    let verbatim: String
+    init(_ key: String, quantity: Int? = nil, _ args: [Arg]) {
+        self.key = key; self.quantity = quantity.map(Int64.init); self.args = args; verbatim = ""
+    }
+    private init(verbatim: String) { key = nil; quantity = nil; args = []; self.verbatim = verbatim }
+    public static func text(_ text: String) -> BackupLine { BackupLine(verbatim: text) }
+
+    /// Msg.english: the text in English whatever the shown language.
+    public var english: String { render("en") }
+    /// Msg.render: the text in the shown language.
+    public var shown: String { render(TextCatalog.language) }
+    func render(_ language: String) -> String {
+        guard let key else { return verbatim }
+        let values: [TextArg] = args.map {
+            switch $0 {
+            case .value(let v): return v
+            case .category(let c): return .text(BackupArchive.label(c, language: language))
+            }
+        }
+        return TextCatalog.render(key, language: language, quantity: quantity, args: values)
     }
 }

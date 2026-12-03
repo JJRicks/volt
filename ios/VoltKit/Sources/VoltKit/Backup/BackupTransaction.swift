@@ -62,13 +62,16 @@ public struct BackupPlan {
     public let additions: [String]
     /// The review's lines in English (Plan.lines), compared to tell a changed plan.
     public let lines: [String]
+    /// The review as the screen shows it (Plan.messages): the same lines, each rendered in the shown language when read.
+    public let messages: [BackupLine]
     public let preferences: BackupPrefs
     public let history: Bool
 
     public init(prepared: BackupPrepared, categories: [String], replace: Bool, mapping: OrderedMap<String>, historyMapping: OrderedMap<String>,
-                additions: [String], lines: [String], preferences: BackupPrefs, history: Bool) {
+                additions: [String], lines: [String], messages: [BackupLine]? = nil, preferences: BackupPrefs, history: Bool) {
         self.prepared = prepared; self.categories = categories; self.replace = replace; self.mapping = mapping
         self.historyMapping = historyMapping; self.additions = additions; self.lines = lines; self.preferences = preferences; self.history = history
+        self.messages = messages ?? lines.map(BackupLine.text)
     }
     /// Plan.same: the same effect on the same live data, so an approval still describes what apply will do.
     public func same(_ other: BackupPlan?) -> Bool {
