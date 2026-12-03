@@ -54,7 +54,8 @@ private struct ControlsList: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        ForEach(snapshot.sections) { section in
+        // Battery & charging's rows live on its own page (BatteryView), as Android's hub pages.
+        ForEach(snapshot.sections.filter { !BatteryView.pages.contains($0.page) }) { section in
             if section.page != ControlsPages.controls { VoltSectionLabel(text: section.title).id(section.page) }
             ForEach(section.rows.filter { $0.kind == .topSpeed }) { row in TopSpeedCard(row: row, live: snapshot.live, units: units, pick: pick) }
             let rows = section.rows.filter { $0.kind != .topSpeed }
@@ -193,7 +194,7 @@ private struct TopSpeedCard: View {
 }
 
 /// One control: icon square, its name, its note, and its switch or value menu.
-private struct ControlRowView: View {
+struct ControlRowView: View {
     let row: ControlPanel.Row
     let pick: (String, Int) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize

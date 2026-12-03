@@ -16,9 +16,17 @@ public struct WorkReasons: Equatable {
     /// No work at all.
     public static let none = WorkReasons()
 
+    #if DEBUG
+    /// DEBUG only: -VoltWakeHold keeps the link out of sight for one launch (WakeLog), like the Background connection.
+    public var debugHold = false
+    private var debug: Bool { debugHold }
+    #else
+    private var debug: Bool { false }
+    #endif
+
     /// Keeps the CPU awake, asks Android to show the foreground notice at once, and keeps that notice ongoing.
     public var keepsWorking: Bool {
-        recording || chargeRecording || holding || chargeAlertHold || chargeLiveHold || phoneSaving
+        recording || chargeRecording || holding || chargeAlertHold || chargeLiveHold || phoneSaving || debug
     }
 
     /// The connection notice can't be swiped away: active work, or a connected scooter.
@@ -39,7 +47,7 @@ public struct WorkReasons: Equatable {
     /// Leaving Volt (or showing it again) arms no ten-second stop. The live hold counts only on leaving. Saving a phone
     /// ride was never on this list: the stop itself waits for the save (keepsServiceUp counts it).
     public func skipsTenSecondStop(leaving: Bool, backgroundConnection: Bool) -> Bool {
-        recording || chargeRecording || holding || chargeAlertHold || (leaving && chargeLiveHold) || backgroundConnection
+        recording || chargeRecording || holding || chargeAlertHold || (leaving && chargeLiveHold) || backgroundConnection || debug
     }
 }
 

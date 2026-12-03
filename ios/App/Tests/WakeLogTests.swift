@@ -1,0 +1,214 @@
+// The DEBUG wake log (WakeLogHook over VoltKit's WakeLog) against a simulated scooter on a ManualScheduler: the exact
+// lines of a scripted run, quiet withholding polls while a change still goes out, -VoltWakeHold keeping the link
+// without touching the saved setting, nothing written without -VoltWakeLog, and no key, payload or full serial in it.
+
+#if DEBUG
+import XCTest
+import VoltKit
+@testable import Volt
+
+/// ProtocolTest's identity (tests/ProtocolTest.java); no other key material appears in these tests.
+private let testKey = "860012345678"
+private let testSerial = "N2538000US0000001"
+
+private final class Lines: WakeLogSink {
+    var lines: [String] = []
+    func append(_ line: String) -> Bool { lines.append(line); return true }
+}
+
+/// A saved scooter's Bluetooth stand-in: a SimulatedScooter answers each open.
+private final class WakeTransport: ConnectionTransport {
+    weak var events: TransportEvents?
+    let scheduler: ManualScheduler
+    let candidate: ScooterCandidate?
+    var advertisedPid: String? = "25382"
+    private(set) var scooter: SimulatedScooter?
+    init(scheduler: ManualScheduler, candidate: ScooterCandidate?) { self.scheduler = scheduler; self.candidate = candidate }
+    var link: ScooterLink { scooter! }
+    var isSimulated: Bool { false }
+    func open() {
+        scooter = SimulatedScooter(owner: testKey, style: .aes, serial: testSerial, scheduler: scheduler)
+        events?.transportConnecting()
+        scheduler.after(100) { [weak self] in self?.events?.transportReady() }
+    }
+    func attach(_ session: Session) { scooter?.session = session }
+    func shutdown() { scooter?.close() }
+}
+
+final class WakeLogTests: XCTestCase {
+    private var suite: String!
+    private var settings: UserDefaults!
+    private var clock: ManualScheduler!
+    private var model: AppModel!
+    private var scooter: SavedScooter!
+    private var transport: WakeTransport?
+    private var lines: Lines!
+    private var bgLeft = 29.5
+
+    override func setUp() {
+        suite = "volt-wake-tests-\(UUID().uuidString)"
+        settings = UserDefaults(suiteName: suite)!
+        clock = ManualScheduler(startMs: 0)
+        lines = Lines()
+        model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+                         makeScheduler: { [unowned self] in self.clock }, policyClock: clock)
+        scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382", serial: testSerial)
+        model.store.put(scooter)
+        try? model.keys.save(testKey, for: scooter.id)
+        model.makeTransport = { [unowned self] _, _ in
+            let t = WakeTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
+            self.transport = t
+            return t
+        }
+    }
+
+    override func tearDown() {
+        ScooterConnection.debugSessionStarted = nil
+        settings.removePersistentDomain(forName: suite)
+    }
+
+    private func hook(_ arguments: [String]) -> WakeLogHook {
+        let h = WakeLogHook(model: model, options: WakeLogOptions.parse(arguments), sink: lines,
+                            monoMs: { [unowned self] in self.clock.nowMs },
+                            wallMs: { [unowned self] in 1_764_720_000_000 + self.clock.nowMs },
+                            backgroundLeft: { [unowned self] in self.bgLeft })
+        h.start(state: .active, notifications: false)
+        return h
+    }
+
+    /// The lines after the header, without the UTC column (checked separately).
+    private var events: [String] { lines.lines.dropFirst(2).map { $0.split(separator: " ", maxSplits: 1).dropFirst().joined() } }
+
+    func testTheExactLinesOfAScriptedRun() throws {
+        let h = hook(["Volt", "-VoltWakeLog", "-VoltWakeHold", "-VoltWakeQuiet", "6"])
+        model.appVisible(true)
+        clock.advance(100 + 2_000 * 3 + 500) // connect, the owner check, the bundle, three polls
+        let c = try XCTUnwrap(model.connection)
+        XCTAssertEqual(c.phase, .ready)
+        h.log.setState(.inactive); model.appVisible(false)
+        h.log.setState(.background)
+        clock.advance(30_000) // 20 s in the background, 6 s quiet, polls again
+        c.transportLost()
+        let text = events.joined(separator: "\n")
+        XCTAssertEqual(lines.lines[0], "volt wake log · build " + (lines.lines[0].components(separatedBy: "build ").last!.components(separatedBy: " · model").first!) + " · model UT5 MAX · serial …0001")
+        XCTAssertTrue(lines.lines[2].hasPrefix("2025-12-03T00:00:00.000Z 0 active "), lines.lines[2])
+        XCTAssertEqual(events, WakeLogTests.expected, text)
+    }
+
+    /// One poll tick at `t` ms: the timer, then the status, battery and sign reads and their answers.
+    private static func tick(_ t: Int, _ state: String, bgLeft: Bool = false) -> [String] {
+        (bgLeft ? ["\(t) \(state) bg-left 29.5"] : []) + [
+            "\(t) \(state) timer",
+            "\(t) \(state) tx poll", "\(t + 22) \(state) rx 0x70 44",
+            "\(t + 85) \(state) tx poll", "\(t + 107) \(state) rx 0x72 37",
+            "\(t + 170) \(state) tx poll", "\(t + 190) \(state) rx 0x79 3",
+        ]
+    }
+
+    /// Connect (the owner check, the opening bundle), three polls, the background, 20 s of polls, a 6 s quiet window
+    /// (the timer fires, nothing is polled), polls again, and the link lost.
+    static let expected: [String] = {
+        var lines = [
+            "0 active link connecting",
+            "100 active tx owner-check", "121 active rx 0x30 18", "121 active tx owner-check", "141 active rx 0x31 1",
+            "291 active tx owner-check", "311 active rx 0x30 1",
+            "311 active tx read", "332 active rx 0x74 18", "376 active tx read", "396 active tx read", "398 active rx 0x70 44",
+            "398 active link ready",
+            "461 active tx read", "481 active tx read", "483 active rx 0x72 37", "502 active rx 0x73 17",
+            "546 active tx read", "566 active tx read", "567 active rx 0x74 18",
+            "631 active tx read", "651 active tx read", "671 active rx 0x79 3",
+            "716 active tx read", "736 active tx read", "758 active rx 0x70 44", "801 active tx read",
+        ]
+        for t in [2311, 4311, 6311] { lines += tick(t, "active") }
+        lines += ["6600 inactive state inactive", "6600 background state background", "6600 background bg-left 29.5"]
+        for t in stride(from: 8311, through: 26311, by: 2000) { lines += tick(t, "background", bgLeft: true) }
+        lines += ["28311 background bg-left 29.5", "28311 background timer", "28311 background quiet begin"]
+        for t in [30311, 32311] { lines += ["\(t) background bg-left 29.5", "\(t) background timer"] }
+        lines += ["34311 background bg-left 29.5", "34311 background timer", "34311 background quiet end"]
+        lines += tick(34311, "background").dropFirst()
+        lines += tick(36311, "background", bgLeft: true)
+        lines += ["36600 background link lost: linkLost", "36600 background link connecting"]
+        return lines
+    }()
+
+    func testQuietWithholdsPollsAndAChangeStillGoesOut() throws {
+        let h = hook(["Volt", "-VoltWakeLog", "-VoltWakeHold", "-VoltWakeQuiet", "10"])
+        model.appVisible(true)
+        clock.advance(3_000)
+        let c = try XCTUnwrap(model.connection)
+        h.log.setState(.background); model.appVisible(false)
+        clock.advance(21_000)
+        let before = transport!.scooter!.written.count
+        let quietStart = events.count
+        c.lock(false)
+        clock.advance(4_000)
+        let during = Array(events[quietStart...])
+        XCTAssertTrue(events.contains { $0.hasSuffix(" quiet begin") })
+        XCTAssertFalse(during.contains { $0.hasSuffix(" tx poll") }, "\(during)")
+        XCTAssertTrue(during.contains { $0.hasSuffix(" tx lock") }, "the rider's change goes out: \(during)")
+        XCTAssertTrue(during.contains { $0.hasSuffix(" timer") }, "the timer still fires")
+        XCTAssertTrue(transport!.scooter!.written.dropFirst(before).allSatisfy { if case .read = $0.kind { return true }; if case .change = $0.kind { return true }; return false })
+        clock.advance(8_000)
+        XCTAssertTrue(events.contains { $0.hasSuffix(" quiet end") })
+        XCTAssertTrue(events.suffix(8).contains { $0.hasSuffix(" tx poll") }, "polls resume")
+        XCTAssertEqual(c.phase, .ready, "the watchdog waits the quiet out")
+    }
+
+    func testHoldKeepsTheLinkAndLeavesTheSavedSettingAlone() throws {
+        _ = hook(["Volt", "-VoltWakeHold"])
+        XCTAssertNil(settings.object(forKey: AppModel.backgroundConnectionKey))
+        model.appVisible(true)
+        clock.advance(3_000)
+        let c = try XCTUnwrap(model.connection)
+        model.appVisible(false)
+        clock.advance(60_000)
+        XCTAssertEqual(c.phase, .ready)
+        XCTAssertFalse(model.backgroundConnection)
+        XCTAssertNil(settings.object(forKey: AppModel.backgroundConnectionKey), "the saved setting is untouched")
+        XCTAssertTrue(lines.lines.isEmpty, "no -VoltWakeLog: nothing written")
+    }
+
+    func testWithoutHoldTheLinkStillEnds() throws {
+        _ = hook(["Volt", "-VoltWakeLog"])
+        model.appVisible(true)
+        clock.advance(3_000)
+        let c = try XCTUnwrap(model.connection)
+        model.appVisible(false)
+        clock.advance(10_000)
+        XCTAssertEqual(c.phase, .closed)
+    }
+
+    func testNothingIsWrittenWithoutTheLogArgument() throws {
+        XCTAssertFalse(WakeLogOptions.parse(["Volt", "-VoltWakeHold", "-VoltWakeQuiet", "5"]).log)
+        XCTAssertFalse(WakeLogOptions.parse(["Volt", "-VoltWakeLog", "-voltRender", "dashboard"]).any)
+        XCTAssertFalse(WakeLogOptions.parse(["Volt", "-VoltWakeLog", "-VoltHardwareSweep", "list"]).any)
+        XCTAssertFalse(WakeLogOptions.parse(["Volt"]).any, "no argument: install() does nothing at all")
+        _ = hook(["Volt", "-VoltWakeQuiet", "5"])
+        model.appVisible(true)
+        clock.advance(3_000)
+        XCTAssertTrue(lines.lines.isEmpty, "the sink is never handed a line without -VoltWakeLog")
+    }
+
+    func testTheLogHoldsNoKeyNoPayloadNoFullSerial() throws {
+        let h = hook(["Volt", "-VoltWakeLog", "-VoltWakeHold", "-VoltWakeQuiet", "4"])
+        model.appVisible(true)
+        clock.advance(8_000)
+        h.log.setState(.background); model.appVisible(false)
+        clock.advance(30_000)
+        model.connection?.lock(false)
+        clock.advance(3_000)
+        let text = lines.lines.joined(separator: "\n")
+        let key = Data(Hex.bytes(testKey)!)
+        XCTAssertFalse(text.contains(testKey))
+        XCTAssertFalse(text.lowercased().contains("86 00 12"))
+        XCTAssertFalse(text.data(using: .utf8)!.range(of: key) != nil)
+        XCTAssertFalse(text.contains(testSerial), "only the serial's last 4")
+        XCTAssertFalse(text.contains("02:00:00:00:00:01"))
+        let allowed = try NSRegularExpression(pattern:
+            "^\\S+ \\d+ (active|inactive|background) (state (active|inactive|background)|link (connecting|ready|lost: [a-zA-Z-]+)|rx 0x[0-9A-F]{2} \\d+|tx (poll|read|change|lock|owner-check)|timer|bg-left ([0-9]+\\.[0-9]|unlimited)|quiet (begin|end))$")
+        for line in lines.lines.dropFirst(2) {
+            XCTAssertNotNil(allowed.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)), line)
+        }
+    }
+}
+#endif

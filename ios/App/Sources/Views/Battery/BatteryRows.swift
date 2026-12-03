@@ -1,0 +1,475 @@
+// The Battery & charging page's pieces: the summary card, the schedule's rows (Android's ControlRow.refreshChargeSchedule
+// and ChargeDoneRow), the Charge done by sheet, the time pickers and the answer line (Android's toast).
+
+import SwiftUI
+import VoltKit
+
+// MARK: the summary (HubBatterySummary)
+
+struct BatterySummaryCard: View {
+    @ObservedObject var connection: ScooterConnection
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// The rider's units, converted as Home converts them (DashboardReadings.shown).
+    @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
+    @AppStorage(UnitPreferences.temperatureKey) private var temperature = UnitPreferences.temperatureDefault
+
+    var body: some View {
+        let r = BatterySummaryCard.shown(connection, units: units, temperature: temperature)
+        if let level = r.batteryPercent {
+            VoltCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    if typeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 10) { figures(level, r); facts(r) }
+                    } else {
+                        HStack(alignment: .top, spacing: 12) { figures(level, r); Spacer(minLength: 8); facts(r) }
+                    }
+                    ChargeBar(level: Double(level), limit: limit.map(Double.init), live: r.batteryLive)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            // A level kept from the last connection is said to be last known, as Home's battery card says it.
+            .accessibilityValue(r.batteryLive ? "" : L.lastKnown)
+        }
+    }
+
+    /// The charge limit the scooter reports, nil when unknown: the panel's charge limit row, in 1...100
+    /// (an unset limit some models read as 0 is no limit, so the line says plain Charging).
+    private var limit: Int? { BatterySummaryCard.limit(connection.controls) }
+
+    /// The readings in the rider's units, as Home shows them.
+    static func shown(_ c: ScooterConnection, units: String, temperature: String) -> DashboardReadings {
+        c.readings.shown(units: units, temperature: temperature)
+    }
+
+    static func limit(_ controls: ControlPanel.Snapshot) -> Int? {
+        guard let row = controls.sections.first(where: { $0.page == ControlsPages.battery })?.rows.first(where: { $0.key == "charge_limit" }),
+              let value = row.current, value > 0, value <= 100, row.options.contains(where: { $0.value == value }) else { return nil }
+        return value
+    }
+
+    private func figures(_ level: Int, _ r: DashboardReadings) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 1) {
+                Text("\(level)").font(VoltType.heroPercent.font).monospacedDigit()
+                Text("%").font(VoltType.heroPercentSign.font)
+            }
+            .foregroundStyle(r.batteryLive ? VoltPalette.text : VoltPalette.stale)
+            if let range = r.range.text, r.range.live {
+                Text(L.batteryLevelRange("\(level)%", range))
+                    .font(VoltType.rangeLine.font)
+                    .foregroundStyle(VoltPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func facts(_ r: DashboardReadings) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let health = health(r) { fact(L.healthCompact, "\(health)%") }
+            if r.temperature.live, let t = r.temperature.text { fact(L.packTemperatureCompact, t) }
+            if r.batteryLive, let charging = r.charging {
+                Text(charging ? (limit.map { L.batteryChargingTo("\($0)%") } ?? L.charging) : L.batteryNotCharging)
+                    .font(VoltType.rowValue.font)
+                    .foregroundStyle(charging ? VoltPalette.ok : VoltPalette.muted)
+            }
+        }
+    }
+
+    private func fact(_ name: String, _ value: String) -> some View {
+        HStack(spacing: 5) {
+            Text(name).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
+            Text(value).font(VoltType.rowValue.weight(.semibold).font).foregroundStyle(VoltPalette.text)
+        }
+    }
+
+    /// HubSummaries.health: a live reported health in 1...100.
+    private func health(_ r: DashboardReadings) -> Int? {
+        guard r.liveKeys.contains("battery_health_percent") else { return nil }
+        for group in r.groups {
+            if let m = group.metrics.first(where: { $0.key == "battery_health_percent" }), let v = m.numericValue, v > 0, v <= 100 {
+                return Int(v.rounded())
+            }
+        }
+        return nil
+    }
+}
+
+/// ChargeTrack: the level filled (grey when last seen), with a tick at a known charge limit.
+private struct ChargeBar: View {
+    let level: Double
+    let limit: Double?
+    let live: Bool
+
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(VoltPalette.track)
+                Capsule().fill(live ? VoltPalette.accent : VoltPalette.stale)
+                    .frame(width: g.size.width * min(1, max(0, level / 100)))
+                if let limit, limit > 0, limit < 100 {
+                    Rectangle().fill(VoltPalette.text).frame(width: 2, height: VoltMetrics.batteryBar + 6)
+                        .offset(x: g.size.width * limit / 100 - 1)
+                }
+            }
+        }
+        .frame(height: VoltMetrics.batteryBar)
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: the answer line
+
+struct MessageCard: View {
+    let text: String
+    var body: some View {
+        VoltCard(outlined: true) {
+            Text(text)
+                .font(VoltType.body.font)
+                .foregroundStyle(VoltPalette.text)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityAddTraits(.updatesFrequently)
+        .onAppear { UIAccessibility.post(notification: .announcement, argument: text) }
+        .accessibilityIdentifier("battery-message")
+    }
+}
+
+// MARK: rows
+
+/// A row of the schedule (Ui.settingRow): the icon, the name, the value and a chevron; greyed while blocked, and a tap
+/// on a blocked row says why (the tap's own action does).
+struct ScheduleRow: View {
+    let symbol: String
+    let title: String
+    let value: String
+    let blocked: String?
+    let busy: Bool
+    let tap: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Button(action: tap) {
+            ScheduleRowLayout(symbol: symbol, title: title, muted: blocked != nil) {
+                if busy { ProgressView().controlSize(.small) }
+                Text(value)
+                    .font(VoltType.rowValue.font)
+                    .foregroundStyle(VoltPalette.muted)
+                    .multilineTextAlignment(.trailing)
+                Image(systemName: "chevron.right")
+                    .voltSymbol(13, weight: .semibold)
+                    .foregroundStyle(VoltPalette.muted)
+                    .accessibilityHidden(true)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(blocked.map { L.labelValueDetail(title, value, $0) } ?? L.labelValue(title, value))
+    }
+}
+
+/// Scheduled charging's switch: the controller's side (the asked side while its change runs, behind a spinner).
+struct ScheduleToggleRow: View {
+    @ObservedObject var hub: ChargeScheduleHub
+    let tap: () -> Void
+
+    var body: some View {
+        let v = hub.view
+        let blocked = v == nil ? L.scheduleConnectYourScooter : v!.manualBlockedReason.flatMap(ChargeScheduleText.shown)
+        let busy = v?.busy == true
+        let on = busy ? (v?.busyManualTarget ?? v?.manualEnabled ?? false) : (v?.manualEnabled ?? false)
+        Button(action: tap) {
+            ScheduleRowLayout(symbol: "clock.badge.checkmark", title: L.scheduledCharging, muted: blocked != nil && !busy) {
+                if busy { ProgressView().controlSize(.small) }
+                else {
+                    Toggle(L.scheduledCharging, isOn: Binding(get: { on }, set: { _ in tap() }))
+                        .labelsHidden()
+                        .tint(VoltPalette.accent)
+                        .disabled(blocked != nil)
+                        .allowsHitTesting(blocked == nil)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L.scheduledCharging)
+        .accessibilityValue(blocked.map { "\(on ? L.on : L.off), \($0)" } ?? (on ? L.on : L.off))
+        .accessibilityAddTraits(.isButton)
+        .sensoryFeedback(.selection, trigger: v?.manualEnabled)
+    }
+}
+
+/// Test scheduled charging (UT5 MAX): the running test's phase, else the last test's result.
+struct TestRow: View {
+    @ObservedObject var hub: ChargeScheduleHub
+    let tap: () -> Void
+
+    var body: some View {
+        let v = hub.view
+        let value: String = {
+            guard let v else { return "" }
+            if let phase = v.testPhase { return L.testStatus(phase, leftMs: v.testStartWallMs - hub.nowWall()) }
+            return L.lastTestLabel(v.lastTest) ?? ""
+        }()
+        ScheduleRow(symbol: "checkmark.seal", title: L.testRow, value: value,
+                    blocked: v?.testPhase == nil ? v?.testBlockedReason.flatMap(ChargeScheduleText.shown) : nil,
+                    busy: v?.testPhase != nil, tap: tap)
+    }
+}
+
+/// Charger for estimates (MainActivity's chargerLine): the family estimates use and why; a tap opens the choice (Auto,
+/// Stock, High-speed). Shown where the model's charging reference tells chargers apart (the UT5 MAX); a saved scooter
+/// only can change it (the simulation's charger is its scene's).
+struct ChargerRow: View {
+    @ObservedObject var connection: ScooterConnection
+    @State private var choosing = false
+
+    static func offered(_ c: ScooterConnection) -> Bool {
+        guard let d = c.session?.descriptor else { return false }
+        return ChargerDetection.supports(ModelRegistry.chargeReferenceProduct(d))
+    }
+
+    var body: some View {
+        let chosen = connection.chosenCharger
+        let effective = chosen ?? connection.chargeEstimator?.charger(connection.nowMs)
+        let family = effective == .highSpeed ? L.chargerHighSpeed : L.chargerStock
+        let detected = chosen == nil && effective != nil
+        let value = effective == nil ? L.chargerAutomatic : detected ? L.chargerAutoFamily(family) : family
+        let editable = !connection.isSimulated && connection.scooterID != nil
+        Button { if editable { choosing = true } } label: {
+            ScheduleRowLayout(symbol: "powerplug", title: L.chargerRow, muted: !editable) {
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(value).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
+                    if detected { Text(L.chargerDetected).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted) }
+                }
+                Image(systemName: "chevron.right").voltSymbol(13, weight: .semibold).foregroundStyle(VoltPalette.muted)
+                    .accessibilityHidden(true)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L.labelValue(L.chargerRow, value))
+        .sheet(isPresented: $choosing) { ChargerSheet(connection: connection) }
+    }
+}
+
+/// showChargerEstimateChoice: Auto, Stock or High-speed, with Android's intro and note.
+private struct ChargerSheet: View {
+    @ObservedObject var connection: ScooterConnection
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let chosen = connection.chosenCharger
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(L.chargerIntro).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                Picker(L.chargerRow, selection: Binding(get: { chosen?.rawValue ?? "" }, set: { raw in
+                    connection.setChosenCharger(ChargeSessionStore.Charger(rawValue: raw))
+                    dismiss()
+                })) {
+                    Text(L.chargerAuto).tag("")
+                    Text(L.chargerStock).tag(ChargeSessionStore.Charger.stock.rawValue)
+                    Text(L.chargerHighSpeed).tag(ChargeSessionStore.Charger.highSpeed.rawValue)
+                }
+                .pickerStyle(.segmented)
+                Text(L.chargerNote).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, VoltMetrics.pageSide)
+            .padding(.top, 8)
+            .background(VoltPalette.background.ignoresSafeArea())
+            .navigationTitle(L.chargerRow)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+struct ScheduleRowLayout<Trailing: View>: View {
+    let symbol: String
+    let title: String
+    let muted: Bool
+    @ViewBuilder let trailing: Trailing
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) {
+                    name
+                    HStack(spacing: 8) { trailing }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack(spacing: VoltMetrics.rowIconGap) {
+                    VoltIconSquare(symbol: symbol)
+                    name
+                    Spacer(minLength: 8)
+                    trailing
+                }
+            }
+        }
+        .padding(.horizontal, 2)
+        .padding(.vertical, VoltMetrics.rowPaddingVertical)
+        .frame(minHeight: VoltMetrics.rowMinHeight)
+        .opacity(muted ? 0.5 : 1)
+        .contentShape(Rectangle())
+    }
+
+    private var name: some View {
+        Text(title)
+            .font(VoltType.rowTitle.font)
+            .foregroundStyle(muted ? VoltPalette.muted : VoltPalette.text)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+// MARK: Charge done by's sheet (its switch, "Enable", and its time, "Finish charging by")
+
+struct DoneBySheet: View {
+    @ObservedObject var hub: ChargeScheduleHub
+    let toggle: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var picking: TimePick?
+
+    var body: some View {
+        let v = hub.view
+        let measuring = hub.measuring
+        let on = v?.doneByEnabled ?? false
+        let pending = (v?.busy ?? false) || measuring
+        let clock = L.clock(ChargeScheduleHub.todayAt(v?.doneByMinuteOfDay ?? 8 * 60, zone: hub.zone()), zone: hub.zone())
+        NavigationStack {
+            VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
+                if let message = hub.message { MessageCard(text: message) }
+                VoltCard(padding: 0) {
+                    VStack(spacing: 0) {
+                        Button(action: toggle) {
+                            ScheduleRowLayout(symbol: "clock", title: L.doneByEnable, muted: false) {
+                                if measuring { Text(L.measuringValue(hub.measureMinutes)).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted) }
+                                if pending { ProgressView().controlSize(.small) }
+                                else {
+                                    Toggle(L.doneByEnable, isOn: Binding(get: { on }, set: { _ in toggle() })).labelsHidden().tint(VoltPalette.accent)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(L.labelValue(L.doneBy, L.doneByEnable))
+                        .accessibilityValue(measuring ? L.measuringValue(hub.measureMinutes) : on ? L.on : L.off)
+                        .accessibilityAddTraits(.isButton)
+                        Rectangle().fill(VoltPalette.outline).frame(height: 1)
+                        ScheduleRow(symbol: "clock", title: L.doneByFinish, value: clock,
+                                    blocked: v?.timeBlockedReason.flatMap(ChargeScheduleText.shown), busy: false,
+                                    tap: { picking = hub.doneByTimePick() })
+                    }
+                    .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+                    .padding(.vertical, VoltMetrics.groupCardPaddingVertical)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, VoltMetrics.pageSide)
+            .padding(.top, 8)
+            .background(VoltPalette.background.ignoresSafeArea())
+            .navigationTitle(L.doneBy)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+        .sheet(item: $picking) { pick in
+            TimePickerSheet(pick: pick, done: { hour, minute in picking = nil; hub.picked(pick, hour: hour, minute: minute) })
+        }
+        #if DEBUG
+        .onAppear {
+            if BatteryRenders.opensDoneByTime { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { picking = hub.doneByTimePick() } }
+        }
+        #endif
+    }
+}
+
+// MARK: time pickers (TimePickerDialog: the phone's local time; whole hours where the model takes only those)
+
+struct TimePick: Identifiable {
+    enum Kind { case start, doneBy }
+    let kind: Kind
+    /// Whose schedule the picker opened for: a different scooter by the time it answers sends nothing.
+    let scope: String
+    let minute: Int
+    let wholeHours: Bool
+    let title: String
+    let zone: TimeZone
+    var id: String { "\(kind)-\(scope)" }
+}
+
+struct TimePickerSheet: View {
+    let pick: TimePick
+    let done: (Int, Int) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var date = Date()
+    @State private var hour = 0
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if pick.wholeHours {
+                    Picker(pick.title, selection: $hour) {
+                        ForEach(0..<24, id: \.self) { h in Text(L.clock(ChargeScheduleHub.todayAt(h * 60, zone: pick.zone), zone: pick.zone)).tag(h) }
+                    }
+                    .pickerStyle(.wheel)
+                } else {
+                    DatePicker(pick.title, selection: $date, displayedComponents: .hourAndMinute)
+                        .datePickerStyle(.wheel)
+                        .environment(\.timeZone, pick.zone)
+                        // Volt's Time format and language, as the page's times (DisplayTime.clock).
+                        .environment(\.locale, TimePickerSheet.pickerLocale)
+                }
+            }
+            .labelsHidden()
+            .padding()
+            .navigationTitle(pick.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(L.cancel) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button(L.done) { answer() } }
+            }
+        }
+        .presentationDetents([.medium])
+        .onAppear {
+            hour = pick.minute / 60
+            date = Date(timeIntervalSince1970: Double(ChargeScheduleHub.todayAt(pick.minute, zone: pick.zone)) / 1000)
+        }
+    }
+
+    static var pickerLocale: Locale {
+        var parts = Locale.Components(locale: AppSettingsState.displayLocale)
+        parts.hourCycle = AppSettingsState.use24Hour ? .zeroToTwentyThree : .oneToTwelve
+        return Locale(components: parts)
+    }
+
+    private func answer() {
+        if pick.wholeHours { done(hour, 0); return }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = pick.zone
+        let parts = calendar.dateComponents([.hour, .minute], from: date)
+        done(parts.hour ?? 0, parts.minute ?? 0)
+    }
+}
+
+// MARK: the missed-start alert (presented from the app's root)
+
+/// MainActivity.maybeShowMissedStart: Turn off schedule, or OK to acknowledge. Only the buttons answer it; the hub marks
+/// it shown once it is presented, and keeps it with the scooter it is about.
+struct MissedStartAlert: ViewModifier {
+    @ObservedObject var hub: ChargeScheduleHub
+
+    func body(content: Content) -> some View {
+        content
+            .alert(hub.missed.map(L.missedTitle) ?? "", isPresented: Binding(get: { hub.missed != nil }, set: { _ in }),
+                   presenting: hub.missed, actions: { _ in
+                       Button(L.turnOffSchedule) { hub.turnOffMissed() }
+                       Button(L.ok, role: .cancel) { hub.acknowledgeMissed() }
+                   }, message: { Text(L.missedText($0, zone: hub.zone())) })
+            .onChange(of: hub.missed?.startWallMs) { _, start in
+                if start != nil { DispatchQueue.main.async { hub.missedPresented() } }
+            }
+    }
+}
