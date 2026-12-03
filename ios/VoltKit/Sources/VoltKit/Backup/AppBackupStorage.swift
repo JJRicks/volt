@@ -141,14 +141,15 @@ public final class AppBackupStorage: BackupRestoreStorage {
             o.put("id", .string(s.id.uuidString))
             // A scooter its owner didn't name: Android stores the model's name there with name_default (or its literal
             // default, "Scooter", when the model isn't known: ScooterProfiles.createWithId), and shows it translated. A
-            // typed name is the rider's (name_default false, whatever the extras kept from an earlier restore say).
+            // restored name Android chose that the iPhone can't derive keeps the flag it came with (#724 r1 F17), until
+            // the rider types a name (nameTyped).
             o.put("name", .string(s.name.isEmpty ? (s.modelName.isEmpty ? Self.DEFAULT_NAME : s.modelName) : s.name))
             let kept = extras[s.id.uuidString].flatMap { try? BackupJson.parse($0, 8) }
-            var flagKept = false
-            if case let .object(more)? = kept { flagKept = more.contains("name_default") }
+            var flagKept = false, keptDefault = false
+            if case let .object(more)? = kept { flagKept = more.contains("name_default"); keptDefault = Self.flag(more["name_default"]) }
             // A typed name with no flag kept is written as Android reads it anyway (optBoolean: false), so a profile that
             // came without the flag goes back without it.
-            if s.name.isEmpty || flagKept { o.put("name_default", .bool(s.name.isEmpty)) }
+            if s.name.isEmpty || flagKept { o.put("name_default", .bool(s.name.isEmpty || keptDefault)) }
             let key: String
             do { key = try secrets.read(account: s.id.uuidString).map { OwnerKeyText.normalize(String(decoding: $0, as: UTF8.self)) ?? "" } ?? "" }
             catch { throw BackupError("backup_engine_saved_scooters_phone_cant_read") }
@@ -253,7 +254,8 @@ public final class AppBackupStorage: BackupRestoreStorage {
             // model question, which the iPhone doesn't read), Android's stored name stays.
             var restored = SavedScooter(id: id, name: p.name, peripheralID: address == old?.hardwareAddress ? old?.peripheralID : nil,
                                         hardwareAddress: address, advertisedPid: p.pid, serial: p.serial.isEmpty ? nil : p.serial)
-            if p.nameDefault && !restored.modelName.isEmpty { restored.name = "" }
+            // Android's own default, "Scooter", is the iPhone's empty name too: shown translated, written back flagged.
+            if p.nameDefault && (!restored.modelName.isEmpty || p.name == Self.DEFAULT_NAME) { restored.name = "" }
             list.append(restored)
             extras[id.uuidString] = p.extras
         }
@@ -269,6 +271,12 @@ public final class AppBackupStorage: BackupRestoreStorage {
     struct Item { let id, name, identity, mac, serial, pid: String; let extras: String; var nameDefault = false }
     /// ScooterProfiles.DEFAULT_NAME.
     static let DEFAULT_NAME = "Scooter"
+    /// JSONObject.optBoolean: true, or the text "true" in any case.
+    static func flag(_ value: BackupJsonValue?) -> Bool {
+        if case let .bool(flag)? = value { return flag }
+        if case let .string(text)? = value { return text.lowercased() == "true" }
+        return false
+    }
     static func parseItems(_ items: BackupValue?) throws -> [Item] {
         guard case let .string(text)? = items else { return [] }
         var result: [Item] = []
@@ -277,10 +285,7 @@ public final class AppBackupStorage: BackupRestoreStorage {
             func text(_ k: String) -> String { if case let .string(v)? = o[k] { return v }; return "" }
             var rest = OrderedMap<BackupJsonValue>()
             for (k, v) in o.entries where !["id", "name", "identity", "mac", "serial", "pid_advertised"].contains(k) { rest.put(k, v) }
-            var nameDefault = false
-            // JSONObject.optBoolean: true, or the text "true" in any case.
-            if case let .bool(flag)? = o["name_default"] { nameDefault = flag }
-            if case let .string(text)? = o["name_default"] { nameDefault = text.lowercased() == "true" }
+            let nameDefault = flag(o["name_default"])
             result.append(Item(id: text("id"), name: text("name"), identity: text("identity"), mac: text("mac"), serial: text("serial"),
                                pid: text("pid_advertised"), extras: MaintenanceJson.write(.object(rest)), nameDefault: nameDefault))
         }
@@ -312,6 +317,16 @@ public final class AppBackupStorage: BackupRestoreStorage {
               more.contains("role") else { return }
         if case .long(0)? = more["role"] { return }
         more.put("role", .long(0))
+        extras[id.uuidString] = MaintenanceJson.write(.object(more))
+        defaults.set(extras, forKey: EXTRAS)
+    }
+
+    /// The rider typed a name for this scooter: a name_default flag kept from a restore no longer applies.
+    public static func nameTyped(defaults: UserDefaults, _ id: UUID) {
+        var extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
+        guard let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case var .object(more) = parsed,
+              flag(more["name_default"]) else { return }
+        more.put("name_default", .bool(false))
         extras[id.uuidString] = MaintenanceJson.write(.object(more))
         defaults.set(extras, forKey: EXTRAS)
     }

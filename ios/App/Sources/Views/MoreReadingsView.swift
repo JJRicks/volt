@@ -10,6 +10,8 @@ struct MoreReadingsView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var router: Router
 
+    @State private var storedSize: String?
+
     var body: some View {
         VoltPage(title: L.moreReadings, page: HubPages.data) {
             if let c = model.connection {
@@ -19,8 +21,13 @@ struct MoreReadingsView: View {
                     .font(VoltType.body.font)
                     .foregroundStyle(VoltPalette.muted)
             }
+            // Under every section: Data's link to Data & history, with the stored history's size (StatsScreen).
+            SettingsGroup {
+                SettingsLinkRow(title: L.dataStorageTitle, value: storedSize, route: .dataStorage)
+            }
         }
         .navigationTitle("")
+        .onAppear { model.history.storage { storedSize = $0.bytes > 0 ? DataStorageView.shownMib($0.bytes) : nil } }
     }
 }
 
@@ -45,6 +52,11 @@ private struct ReadingsList: View {
     let exitSimulation: () -> Void
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
     @AppStorage(UnitPreferences.temperatureKey) private var temperature = UnitPreferences.temperatureDefault
+    /// Data & history's Live Stats detail (StatsScreen.dense): dense rows are tighter, their text a size smaller.
+    @AppStorage("stats_density") private var density = "comfortable"
+    private var dense: Bool { density == "dense" }
+    /// StatsScreen's 14 sp row text becomes 13 sp when dense.
+    private func sized(_ spec: VoltTypeSpec) -> VoltTypeSpec { dense ? VoltTypeSpec(spec.weight, spec.size * 13 / 14, spec.style) : spec }
 
     var body: some View {
         let state = DashboardState(connection, units: units, temperature: temperature)
@@ -87,18 +99,19 @@ private struct ReadingsList: View {
                 Text(ReadingsList.label(metric, signed: signed, full: true)).lineLimit(1)
                 Text(ReadingsList.label(metric, signed: signed))
             }
-            .font(VoltType.readingLabel.font)
+            .font(sized(VoltType.readingLabel).font)
             .foregroundStyle(VoltPalette.muted)
             .accessibilityLabel(ReadingsList.label(metric, signed: signed, full: true))
             Text(ReadingsList.value(metric, signed: signed, units: units, temperature: temperature))
-                .font(VoltType.body.weight(.semibold).font)
+                .font(sized(VoltType.body.weight(.semibold)).font)
                 .foregroundStyle(live ? VoltPalette.text : VoltPalette.muted)
                 .monospacedDigit()
                 .textSelection(.enabled)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, VoltMetrics.cardPadding)
-        .padding(.vertical, VoltMetrics.rowPaddingVertical)
+        // StatsScreen: 8 dp above and below, 4 when dense.
+        .padding(.vertical, dense ? VoltMetrics.rowPaddingVertical / 2 : VoltMetrics.rowPaddingVertical)
         .accessibilityElement(children: .combine)
         .accessibilityValue(L.staleAccessibility(live: live, hasValue: metric.value != nil))
     }

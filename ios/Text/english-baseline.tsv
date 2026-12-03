@@ -50,6 +50,7 @@ ios/VoltKit/Sources/VoltKit/Controls/SimulatorModels.swift	5	Simulation scene na
 ios/VoltKit/Sources/VoltKit/Controls/WireCommands.swift	4	precondition messages
 ios/VoltKit/Sources/VoltKit/Crypto.swift	3	error messages
 ios/VoltKit/Sources/VoltKit/Frame.swift	15	protocol error messages
+ios/VoltKit/Sources/VoltKit/History/TelemetryHistory.swift	74	SQL statements (as TelemetryHistory.java) and its English status ids, matched by L.historyStatus to the catalog text, not shown
 ios/VoltKit/Sources/VoltKit/Home/HomeQuickActions.swift	6	Quick access ids ("section:Line lights"): Android's stored ids, never shown
 ios/VoltKit/Sources/VoltKit/Home/HubPages.swift	4	Quick access ids and sheet section ids, as HubRoutes.java: never shown
 ios/VoltKit/Sources/VoltKit/Maintenance/MaintenanceDefaults.swift	28	the manual table's model names and manual titles (Android's MaintenanceDefaults keeps them as English data)

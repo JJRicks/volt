@@ -19,6 +19,16 @@ final class AppModel: ObservableObject {
     let maintenance: MaintenanceBook
     /// Ride recording and the recent rides (RideController).
     let rides: RideController
+    /// The readings history (Android's TelemetryHistory): Application Support/databases/telemetry-history.db, the file a
+    /// backup carries (AppBackupStorage.database). Display data only.
+    let history: TelemetryHistory
+    /// What feeds it from the connection (ScooterService.observeTelemetry and persistHistory); "history_enabled" (Data &
+    /// history's switch, default on) decides the timelines, never the latest snapshot.
+    private(set) lazy var historyObserver: HistoryObserver = { [settings, history] in
+        HistoryObserver(enabled: { Prefs(UserDefaultsPrefStorage(settings)).get(PrefsRegistry.App.historyEnabled) ?? true }) { profile, snapshot, session, enabled in
+            history.record(profile, snapshot, session: session, enabled: enabled)
+        }
+    }()
     /// The rider's Disconnects (BleController.intentionalDisconnectSequence): each cancels a ride's automatic end.
     private(set) var riderDisconnects: Int64 = 0
     private let makeScheduler: () -> SessionScheduler
@@ -56,6 +66,7 @@ final class AppModel: ObservableObject {
         maintenance = MaintenanceBook(storage: UserDefaultsMaintenanceStorage(settings))
         self.policyClock = policyClock ?? DispatchSessionScheduler()
         rides = RideController(root: ridesRoot ?? RideController.applicationSupport(), settings: settings, clock: self.policyClock)
+        history = TelemetryHistory(file: (ridesRoot ?? RideController.applicationSupport()).appendingPathComponent("databases/" + TelemetryHistory.NAME))
         store = SavedScooterStore(storage: storage)
         keys = OwnerKeyStore(backend: secrets)
         self.bluetooth = bluetooth
@@ -140,7 +151,10 @@ final class AppModel: ObservableObject {
                 else { try keys.savePending(keyText, for: existing.id) }
             }
             store.record(existing.id, peripheralID: sighting.id, address: sighting.address, advertisedPid: sighting.advertisedPid)
-            if !trimmedName.isEmpty, var s = store.scooter(existing.id) { s.name = trimmedName; store.put(s) }
+            if !trimmedName.isEmpty, var s = store.scooter(existing.id) {
+                s.name = trimmedName; store.put(s)
+                AppBackupStorage.nameTyped(defaults: settings, existing.id)
+            }
             return store.scooter(existing.id) ?? existing
         }
         let scooter = SavedScooter(name: trimmedName, peripheralID: sighting.id, hardwareAddress: sighting.address?.text,
@@ -182,6 +196,17 @@ final class AppModel: ObservableObject {
         odometerCarry.forget(id.uuidString, serial: store.scooter(id)?.serial)
         store.remove(id)
         return true
+    }
+
+    /// ScooterService.clearHistory: readings reported before now are never written again for those scooters, then the
+    /// history's rows and snapshots go (nil: every scooter). Home's last readings go with them, as Android's display
+    /// cache does: the kept ones, and an offline connection's.
+    func clearHistory(_ profile: String?, completion: @escaping () -> Void) {
+        historyObserver.cleared(profile, monoNow: connection?.nowMs ?? 0)
+        let lastKnown = LastKnownStore(defaults: settings)
+        if let profile { if let id = UUID(uuidString: profile) { lastKnown.remove(id) } } else { lastKnown.removeAll() }
+        if let c = connection, let id = c.scooterID, profile == nil || profile == id.uuidString { c.historyCleared() }
+        history.clear(profile, completion)
     }
 
     // MARK: connections
@@ -238,6 +263,11 @@ final class AppModel: ObservableObject {
         let lastKnown = LastKnownStore(defaults: settings)
         if let kept = lastKnown.load(id) { c.restore(kept) }
         c.onLastKnown = { lastKnown.save($0, for: id) }
+        // The readings history (Android's TelemetryHistory, fed as ScooterService.observeTelemetry feeds it).
+        let observer = historyObserver
+        c.onHistory = { metrics, linkUp, mono in
+            observer.observe(profile: id.uuidString, linkUp: linkUp, metrics: metrics, monoNow: mono, wallNow: Int64(Date().timeIntervalSince1970 * 1000))
+        }
         c.onOdometer = { [weak maintenance] km, bits in maintenance?.observe(id.uuidString, km: km, bits: bits) }
         wireOffHold(c, id)
         wireOdometerCarry(c, id)
@@ -299,6 +329,13 @@ final class AppModel: ObservableObject {
         cancelBackgroundStop()
         stoppedForBackup = true
         MaintenanceJob.paused = true
+        // Nothing of this model reacts any more (#724 r2): no replan on a clock or zone change and no "seen" written
+        // (F01), no background refresh cancelled or asked for under the model that replaces it (F03), and a tap waits
+        // for that model (F04).
+        for observer in notices.observers { NotificationCenter.default.removeObserver(observer) }
+        notices.observers = []
+        notices.maintenance?.jobNeeded = nil
+        notices.holdTaps = true
     }
 
     /// Another scooter, a simulation or Forget replaces the connection: the old one closes and goes.
