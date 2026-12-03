@@ -15,17 +15,21 @@ struct HomeStylePage: View {
     var body: some View {
         VoltPage(title: TextCatalog.string("home_style_title")) {
             SettingsGroup {
-                SettingsActionRow(title: TextCatalog.string("home_edit_quick_actions"), value: quickNames, identifier: "home-style-quick") {
-                    router.homeEdit = .slots
+                // With no scooter saved there is nowhere to keep the four or the two (HomeStyleScreen's quickNames and
+                // readings are null then): only the moments' switches show.
+                if HomeStylePage.showsScooterRows(model) {
+                    SettingsActionRow(title: TextCatalog.string("home_edit_quick_actions"), value: quickNames, identifier: "home-style-quick") {
+                        router.homeEdit = .slots
+                    }
+                    SettingsDivider()
+                    ForEach(0..<HomeReadings.count, id: \.self) { slot in
+                        if slot > 0 { SettingsDivider() }
+                        let key = model.homeReadingKeys()[slot]
+                        SettingsActionRow(title: TextCatalog.string(slot == 0 ? "dashboard_overview_reading_first" : "dashboard_overview_reading_second"),
+                                          value: HomeStylePage.name(key), identifier: "home-style-reading-\(slot + 1)") { picking = ReadingSlot(id: slot) }
+                    }
+                    SettingsDivider()
                 }
-                SettingsDivider()
-                ForEach(0..<HomeReadings.count, id: \.self) { slot in
-                    if slot > 0 { SettingsDivider() }
-                    let key = model.homeReadingKeys()[slot]
-                    SettingsActionRow(title: TextCatalog.string(slot == 0 ? "dashboard_overview_reading_first" : "dashboard_overview_reading_second"),
-                                      value: HomeStylePage.name(key), identifier: "home-style-reading-\(slot + 1)") { picking = ReadingSlot(id: slot) }
-                }
-                SettingsDivider()
                 SettingsToggleRow(title: TextCatalog.string("home_moment_charging"), isOn: $chargingMoment)
                 SettingsDivider()
                 SettingsToggleRow(title: TextCatalog.string("hub_moment_recording"), isOn: $recordingMoment)
@@ -38,6 +42,9 @@ struct HomeStylePage: View {
             }
         }
     }
+
+    /// HomeStyleScreen: the Quick actions and Overview readings rows only with a scooter saved (an active profile).
+    static func showsScooterRows(_ model: AppModel) -> Bool { model.activeScooter != nil }
 
     private var quickNames: String {
         model.homeQuickIDs().compactMap { HomeQuickActions.entry($0).map(EditHomeSheet.fullName) }.joined(separator: ", ")

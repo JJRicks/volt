@@ -9,6 +9,9 @@ import SwiftUI
 struct VoltPage<Content: View, Bottom: View>: View {
     let title: String
     var subtitle: String? = nil
+    /// The page's HubPages id: its header shows the connection line while the scooter isn't connected
+    /// (HubPages.headerConnectionLine; never on Settings). nil: no line (setup screens, sheets).
+    var page: String? = nil
     @ViewBuilder let content: Content
     @ViewBuilder let bottom: Bottom
 
@@ -16,6 +19,7 @@ struct VoltPage<Content: View, Bottom: View>: View {
         ScrollView {
             VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
                 VStack(alignment: .leading, spacing: 6) {
+                    if let page { PageConnectionLineView(page: page) }
                     // A page whose heading is its own (a ride's details) passes no title.
                     if !title.isEmpty {
                         Text(title)
@@ -49,9 +53,10 @@ struct VoltPage<Content: View, Bottom: View>: View {
 }
 
 extension VoltPage where Bottom == EmptyView {
-    init(title: String, subtitle: String? = nil, @ViewBuilder content: () -> Content) {
+    init(title: String, subtitle: String? = nil, page: String? = nil, @ViewBuilder content: () -> Content) {
         self.title = title
         self.subtitle = subtitle
+        self.page = page
         self.content = content()
         self.bottom = EmptyView()
     }
