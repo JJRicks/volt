@@ -75,9 +75,12 @@ final class TelemetryHistoryParityTests: XCTestCase {
     static let chartKeys = ["battery_percent", "speed_kmh", "odometer_km", "voltage_v"]
     static let windows: [Int64] = [0, 3_600_000, 12 * 3_600_000, 7 * 86_400_000, 30 * 86_400_000, 365 * 86_400_000]
 
+    /// The callback runs on the history's worker (reply runs it where it is): wait for it.
     static func wait<T>(_ call: (@escaping (T) -> Void) -> Void) -> T {
         var result: T?
-        call { result = $0 }
+        let done = DispatchSemaphore(value: 0)
+        call { result = $0; done.signal() }
+        done.wait()
         return result!
     }
 
@@ -163,6 +166,9 @@ final class TelemetryHistoryParityTests: XCTestCase {
         try Self.same(side, g.json, ["tables", "latest", "recordedKeys", "windows", "ranges"])
         let detail = (g.json["tables"] as! [String: Any])["detail"] as! [Any]
         XCTAssertGreaterThan(detail.count, 1000, "the script records thousands of detail rows")
+        XCTAssertEqual(((side["tables"] as! [String: Any])["detail"] as! [Any]).count, detail.count)
+        let points = (side["windows"] as! [[Any]]).reduce(0) { $0 + ($1[3] as! [Any]).count }
+        XCTAssertGreaterThan(points, 100, "the charts' points are compared, not just empty lists")
         // Clearing one scooter.
         let _: Void = Self.wait { done in h.clear(Self.B) { done(()) } }
         let cleared: TelemetryHistory.Storage = Self.wait { h.storage($0) }
@@ -229,7 +235,8 @@ final class TelemetryHistoryParityTests: XCTestCase {
         let clock = Clock()
         let h = Self.history(file, clock)
         try Self.record(g, into: h, clock, shift: shift)
-        h.closeAndWait()
+        h.close()
+        h.drain()
         try FileManager.default.copyItem(at: file, to: folder.appendingPathComponent("iphone.db"))
         // Its own reading, on a fresh instance as Android's will be.
         let reader = Self.history(file, clock)

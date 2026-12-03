@@ -114,6 +114,11 @@ struct DataStorageView: View {
         .accessibilityIdentifier(id)
     }
 
+    /// MoreScreen.mib: the stored size as Data's link shows it, "0.1 MiB".
+    static func shownMib(_ bytes: Int64) -> String {
+        TextCatalog.string("fmt_quantity", mib(bytes, 1), TextCatalog.string("more_unit_mib"))
+    }
+
     /// Fmt.decimal(Locale.US, bytes / 1 MiB, digits).
     static func mib(_ bytes: Int64, _ digits: Int) -> String {
         String(format: "%.\(digits)f", locale: Locale(identifier: "en_US"), Double(bytes) / 1_048_576.0)
