@@ -455,7 +455,7 @@ final class NotificationsTests: XCTestCase {
         model.notices.post(NoticeRequest(kind: .chargeDone, scope: s, title: "t", body: "b"))
         model.notices.post(NoticeRequest(kind: .missedStart, scope: s, title: "t", body: "b"))
         model.notices.post(NoticeRequest(kind: .maintenance, scope: s, title: "t", body: "b"))
-        XCTAssertTrue(model.forget(a.id, ownerConfirmedSaved: true))
+        XCTAssertTrue(model.forget(a.id), "a scooter without a key goes at once")
         XCTAssertTrue(center.all.isEmpty, "forgetting a scooter withdraws all its notices")
         // The book's check points: the first reading of a connection, a reading that changed the count, the end.
         var points: [String] = []

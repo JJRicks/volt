@@ -1,8 +1,7 @@
 // Settings (HubPages.SETTINGS) as Android lays it out (MoreScreen's index): one card of app-wide choices (Appearance,
 // Units, Text size, Language, Haptic feedback), "Scooters & data" (My scooters), "About" (About & permissions, Developer
 // options), then the version footer. Android's rows have no icon tiles here, and each row's value sits beside its name.
-// Rows the iPhone doesn't have yet are left out (work/ios-port/settings-STATE.md lists them): Home style, Back up &
-// restore, Updates (the App Store and TestFlight update the app), the setup checklist and the issue report link.
+// Rows the iPhone doesn't have yet are left out (work/ios-port/settings-STATE.md lists them): Home style, Updates (the App Store and TestFlight update the app), the setup checklist and the issue report link.
 
 import SwiftUI
 import VoltKit
@@ -41,6 +40,8 @@ struct SettingsView: View {
             SettingsLabel(text: L.settingsSectionScooters)
             SettingsGroup {
                 SettingsLinkRow(title: L.scooters, subtitle: scootersSubtitle, route: .scooters)
+                SettingsDivider()
+                SettingsActionRow(title: L.backupAndRestore, identifier: "data-backup") { AppSession.current?.askBackup() }
             }
             SettingsLabel(text: L.settingsSectionAbout)
             aboutGroup
