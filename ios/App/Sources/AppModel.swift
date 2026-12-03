@@ -58,6 +58,7 @@ final class AppModel: ObservableObject {
     private(set) lazy var charges = makeCharges()
     private(set) lazy var notices: Notices = makeNotices() // notifications (Notifications/NoticeWiring.swift)
     private(set) lazy var restoration = RestorationHost(model: self) // Bluetooth state restoration (Connection/Restoration.swift)
+    private(set) lazy var releaseHolds = makeReleaseHolds() // unconfirmed releases (Connection/AppModel+Release.swift)
     private var refreshTimer: Timer?
     private let log = Logger(subsystem: "com.jjricks.volt", category: "app")
 
@@ -224,6 +225,13 @@ final class AppModel: ObservableObject {
     func connect(_ id: UUID, addPick: UUID? = nil, fresh: Bool = false, findAt: UUID? = nil) -> ScooterConnection? {
         if stoppedForBackup { return nil }
         guard store.scooter(id) != nil else { return nil }
+        // BleController.heldBack: a release went out unconfirmed, so nothing connects until the owner chooses Reconnect
+        // or Remove from Volt; asking to connect asks the held sheet's question again.
+        if releaseHeld(id) {
+            releaseHolds.ended(id.uuidString, releaseSent: true)
+            objectWillChange.send()
+            return nil
+        }
         // A change of scooter (not the one connected, or with none, not the selected one) waits for the ride library and
         // never ends a recording.
         let changing: Bool = connection.map { $0.scooterID != id } ?? (activeScooter?.id != id)
@@ -287,6 +295,7 @@ final class AppModel: ObservableObject {
         }
         c.onOdometer = { [weak maintenance] km, bits in maintenance?.observe(id.uuidString, km: km, bits: bits) }
         wireOffHold(c, id)
+        wireRelease(c, id) // after wireOffHold: it keeps the off hold's rule
         wireOdometerCarry(c, id)
         c.onStopped = { failure in
             // A new key is dropped only when the scooter refused it; any other stop (another scooter, unsupported
@@ -564,8 +573,8 @@ final class AppModel: ObservableObject {
         case connecting(UUID)
     }
 
-    /// Android's BleController.connectLast: connects to the active scooter, with its refusals. (Its "held back" refusal,
-    /// a release that went out unconfirmed, has no iPhone counterpart yet: the iPhone app has no Release.)
+    /// Android's BleController.connectLast: connects to the active scooter, with its refusals. Its "held back" refusal (a
+    /// release that went out unconfirmed) is connect's own: nothing connects, and the held sheet asks again.
     @discardableResult
     func connectLast() -> ConnectLast {
         if let connection, connection.isSimulated, connection.phase != .closed { return .simulation }

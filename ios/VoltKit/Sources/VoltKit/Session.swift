@@ -911,6 +911,20 @@ public final class Session {
         }
     }
 
+    /// Pair this phone (BleController.bond) up to the pairing itself, which is the phone's: BOND through the gate, then a
+    /// fresh PIN read (sent first when there isn't one), the PIN set and on, and not paired already. `.nothing` means the
+    /// pairing may start now; nothing is ever written to the scooter here.
+    @discardableResult
+    public func bond() -> SecurityRequest {
+        let request = MutationGate.Request(.bond, "proximity_key", 1, .user)
+        let d = MutationGate.check(request, descriptor, status, runtime)
+        if !d.available { return refusedSecurity(request, d) }
+        if !pinFresh { readPin(); return .readingFirst(TextCatalog.string("ble_pair_read_pin")) }
+        guard let pin = pinState, pin.status == 0, pin.configured, pin.enabled == true else { return .notice(TextCatalog.string("ble_pair_needs_pin")) }
+        if bonded { return .notice(TextCatalog.string("ble_pair_already")) }
+        return .nothing
+    }
+
     /// Release this scooter (0x50 1) as the one admitted change. Its end comes as ChangeOutcome.release: RELEASED (the
     /// scooter's status 0; the session has already closed itself and the link), REJECTED, NOT_CONFIRMED or NOT_SENT.
     @discardableResult

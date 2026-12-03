@@ -21,6 +21,8 @@ struct ControlsView: View {
             if page == HubPages.security, let c = model.connection { SecurityLockBar(connection: c) }
             if let c = model.connection {
                 ControlsList(connection: c, page: page, exitSimulation: { model.exitSimulation(); router.path = [] })
+                // Scooter › Security's own part under its rows (Views/Security): the PIN and proximity unlock.
+                if page == HubPages.security { SecuritySection(connection: c) }
             } else {
                 Text(ControlsText.controlsNotConnected)
                     .font(VoltType.body.font)

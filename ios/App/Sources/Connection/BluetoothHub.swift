@@ -197,6 +197,7 @@ final class BluetoothTransport: ConnectionTransport {
         hub.scooterLink!
     }
     var isSimulated: Bool { false }
+    var lastDrop: LinkDrop? { hub.scooterLink?.lastDrop }
 
     var candidate: ScooterCandidate? {
         guard let peripheral else { return nil }
