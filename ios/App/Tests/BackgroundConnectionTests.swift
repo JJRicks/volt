@@ -325,6 +325,46 @@ final class BackgroundConnectionTests: XCTestCase {
         XCTAssertNil(state.heldNote)
     }
 
+    // MARK: the readings history (Android's TelemetryHistory, fed as ScooterService.observeTelemetry feeds it)
+
+    /// A connection's readings go into the history while connected, the latest snapshot at once and the timelines by
+    /// key; the link's end writes what's pending. With Data & history's switch off, only the latest snapshot is kept.
+    func testConnectedReadingsGoIntoTheHistory() throws {
+        model.appVisible(true)
+        clock.advance(3_000)
+        XCTAssertEqual(model.connection?.phase, .ready)
+        clock.advance(30_000)
+        model.connection?.close()
+        let id = scooter.id.uuidString
+        let keys = expectation(description: "recorded keys")
+        var recorded: [String] = []
+        model.history.recordedKeys(id) { recorded = $0; keys.fulfill() }
+        let latest = expectation(description: "latest")
+        var snapshot = HistorySnapshot.empty
+        model.history.load(id) { snapshot = $0; latest.fulfill() }
+        wait(for: [keys, latest], timeout: 30)
+        XCTAssertTrue(recorded.contains("battery_percent"), "timelines for the connection's numeric readings: \(recorded)")
+        XCTAssertNotNil(snapshot.readings["battery_percent"]?.number)
+        XCTAssertGreaterThan(snapshot.capturedWallMs, 0)
+
+        // The switch off: a second scooter's connection keeps its latest snapshot and no timeline.
+        Prefs(UserDefaultsPrefStorage(settings)).set(PrefsRegistry.App.historyEnabled, false)
+        let other = SavedScooter(peripheralID: scooter.peripheralID, hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+        model.store.remove(scooter.id)
+        model.store.put(other)
+        try model.keys.save(testKey, for: other.id)
+        model.connect(other.id)
+        clock.advance(33_000)
+        model.connection?.close()
+        let off = expectation(description: "off")
+        var offKeys: [String] = ["x"], offSnapshot = HistorySnapshot.empty
+        model.history.recordedKeys(other.id.uuidString) { offKeys = $0 }
+        model.history.load(other.id.uuidString) { offSnapshot = $0; off.fulfill() }
+        wait(for: [off], timeout: 30)
+        XCTAssertEqual(offKeys, [])
+        XCTAssertNotNil(offSnapshot.readings["battery_percent"])
+    }
+
     // MARK: last-known readings across a restart (Android's TelemetryHistory "latest")
 
     func testTheLastReadingsSurviveARestart() throws {
