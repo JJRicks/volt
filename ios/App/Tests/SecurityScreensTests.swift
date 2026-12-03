@@ -302,3 +302,30 @@ final class SecurityScreensTests: XCTestCase {
         XCTAssertEqual(model.releaseRefusal(scooter.id), t("ble_stop_scooter_first"))
     }
 }
+
+extension SecurityScreensTests {
+    /// A proximity change whose link drops after it went out: "reconnecting to confirm", then the reconnect's first
+    /// status read confirms it (ProximityFollowUp), never "cancelled".
+    func testAProximityChangeDroppedAfterSendingIsConfirmedAfterTheReconnect() throws {
+        var status = SimulatedScooter.standardReplies(serial: "N2538000US0000001")[.vehicle]!
+        status[14] = 1
+        let c = try connect()
+        transport.scooter.replies[.vehicle] = status
+        clock.advance(2_100); parked()
+        XCTAssertEqual(c.security.proximity, 1)
+        // The scooter takes it (its status now reads off) and drops the link before any answer.
+        transport.scooter.acknowledgesChanges = false
+        c.setProximity(false)
+        clock.advance(50)
+        XCTAssertNotNil(c.proximitySent)
+        status[14] = 0
+        transport.scooter.replies[.vehicle] = status
+        transport.events?.transportLost()
+        XCTAssertTrue(c.security.confirming)
+        XCTAssertEqual(c.security.proximityNote, SecurityText.reconnectingNote)
+        clock.advance(3_000)
+        XCTAssertEqual(c.phase, .ready)
+        XCTAssertFalse(c.security.confirming)
+        XCTAssertEqual(c.securityMessage, TextCatalog.string("ios_security_proximity_confirmed_off"))
+    }
+}

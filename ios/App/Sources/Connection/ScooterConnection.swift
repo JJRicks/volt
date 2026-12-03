@@ -96,6 +96,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     var onReleased: (() -> Void)?
     /// A release went out unconfirmed: hold every automatic reconnect to this scooter (ReleaseHolds).
     var onReleaseHeld: (() -> Void)?
+    /// A proximity change sent on this connection: its frame and when it went out (for a recheck after a drop).
+    var proximitySent: (frame: MutationFrame, ms: Int64)?
+    /// A proximity change whose link dropped before it was confirmed, judged at the reconnect's first status read.
+    var recheck: ProximityFollowUp.Recheck?
+    var recheckToken = 0
     /// The charging view while the scooter charges (Android's charging hero), nil otherwise: never shown unless the
     /// estimate says charging, which needs a fresh charging_state of 1.
     @Published private(set) var charging: ChargingDisplay?
@@ -129,7 +134,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     static let ownerCheckDeadlineMs: Int64 = 8_000
 
     let transport: ConnectionTransport
-    private let scheduler: SessionScheduler
+    let scheduler: SessionScheduler
     private let keyFor: () -> OwnerIdentity?
     /// The Keychain refused the read (before the first unlock after a restart): the key is there, not readable yet.
     private let keyUnreadable: () -> Bool
@@ -264,6 +269,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// Android's last-known values do, until a new session opens.
     func close() {
         endFind()
+        // The owner's close abandons a proximity recheck (BleController.disconnect: ABANDONED, no notice).
+        if recheck != nil { endRecheck(.ABANDONED, read: nil) }
         guard phase != .closed else { return }
         keepLastKnown(force: true)
         userClosed = true
@@ -462,6 +469,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             adopt(s)
             phase = .ready
             if let serial = s.serial { onOpened?(serial, transport.candidate, transport.advertisedPid) }
+            confirmRecheck(s)
             // The serial matched and the link is ready (its status read): onOpened saved the new address. Android's
             // notice (foundAtNewAddress) shows on Home as the held note; the find is over.
             if findPick != nil {
@@ -505,7 +513,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         log.info("\(text, privacy: .public)")
     }
 
-    func sessionChangeSent(_ s: Session, _ frame: MutationFrame) { onChangeSent?(s, frame) }
+    func sessionChangeSent(_ s: Session, _ frame: MutationFrame) {
+        if frame.request.kind == .proximity { proximitySent = (frame, scheduler.nowMs) }
+        onChangeSent?(s, frame)
+    }
 
     func sessionNotice(_ s: Session, _ text: String) {
         guard s === session else { return }
@@ -517,6 +528,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         // The charge schedule's writes (ChargeScheduleHub) hear every outcome first; they match their own session.
         onChangeFinished?(s, outcome)
         if case .release(let result, let sentMs) = outcome { return releaseEnded(s, result, sentMs: sentMs) }
+        if case .notConfirmed("proximity_key", _) = outcome { proximityDropped(s) }
+        if case .confirmed("proximity_key", _) = outcome { proximitySent = nil }
         // The panel's session, even when this connection already let it go (a change ends with its session).
         guard s === panel.session else { return }
         panel.finished(outcome, session: s)

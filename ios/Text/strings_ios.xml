@@ -148,4 +148,7 @@
     <string name="ios_security_pair_value">Not available</string>
     <string name="ios_security_proximity_unknown_chip">Pairing unknown</string>
     <string name="ios_security_release_backup_needed">A release that works removes this scooter and its owner key from this iPhone. Save a backup with this key first, so the key is never lost if the scooter didn\'t release.</string>
+    <string name="ios_security_proximity_confirmed_on">Proximity unlock on, confirmed.</string>
+    <string name="ios_security_proximity_confirmed_off">Proximity unlock off, confirmed.</string>
+    <string name="ios_security_proximity_not_confirmed">Proximity unlock change not confirmed</string>
 </resources>

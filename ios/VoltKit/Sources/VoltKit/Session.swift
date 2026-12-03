@@ -568,7 +568,7 @@ public final class Session {
         guard state == .ready, mutation == nil else { return .refused(.notConnected, ControlsText.reasonNotConnected) }
         mutationSequence += 1
         mutation = Pending(frame: frame, token: mutationSequence)
-        event("Change \(frame.request.feature) queued")
+        queued(frame)
         // Writes go ahead of queued reads, as BleController's addFirst.
         queue.insert(.change(frame), at: 0)
         pump()
@@ -942,7 +942,7 @@ public final class Session {
         guard state == .ready, mutation == nil else { return .notice(TextCatalog.string("ble_status_not_connected")) }
         mutationSequence += 1
         mutation = Pending(frame: frame, token: mutationSequence, desiredPin: desiredPin)
-        event("Change \(frame.request.feature) queued")
+        queued(frame)
         queue.insert(.change(frame), at: 0)
         pump()
         return .sent(frame)
@@ -1062,6 +1062,7 @@ public final class Session {
     }
 
     private func event(_ text: String) { delegate?.sessionEvent(self, text) }
+    private func queued(_ frame: MutationFrame) { event("Change \(frame.request.feature) queued") }
 }
 
 /// A scheduler driven by hand, for tests and the simulated scooter.

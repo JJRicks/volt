@@ -97,6 +97,12 @@ struct ScootersView: View {
         #if DEBUG
         // Renders only (-voltScroll bottom): the Connection & recording rows in sight.
         .defaultScrollAnchor(UserDefaults.standard.string(forKey: "voltScroll") == "bottom" ? .bottom : nil)
+        .onAppear {
+            // Renders only (-voltSecuritySheet release): Release's sheet for the first scooter.
+            if SecurityRenderScenes.sheet() == "release", let row = model.rows().first {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { releasing = row }
+            }
+        }
         .onReceive(router.$renderForget) { id in
             guard let id, let row = model.rows().first(where: { $0.id == id }) else { return }
             forgetting = row

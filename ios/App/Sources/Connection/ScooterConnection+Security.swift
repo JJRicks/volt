@@ -86,6 +86,7 @@ extension ScooterConnection {
         guard let s = session, phase == .ready, !isSimulated else {
             var off = SecurityState.empty
             off.live = phase == .ready
+            off.confirming = recheck != nil
             return off
         }
         var out = SecurityState()
@@ -100,6 +101,7 @@ extension ScooterConnection {
         out.pinReadPending = s.pinReadPending
         out.proximity = s.proximityValue
         out.paired = s.bonded
+        out.confirming = recheck != nil
         let near = s.decision("proximity_key")
         out.modelReason = near.layer == .ut5Max ? SecurityText.ut5Owner : out.shared ? SecurityText.ownerOnly
             : near.support != .knownEncoding ? near.reasonText : pin.reasonText
@@ -169,5 +171,52 @@ extension ScooterConnection {
     /// BleController.begin's message: "Applying <control>…".
     private func applying(_ feature: String) -> String {
         TextCatalog.string("ble_applying", (ScooterCommands.feature(feature)?.label ?? feature).lowercased())
+    }
+
+    // MARK: a proximity change across a drop (ProximityFollowUp; BleController.startRecheck, confirmRecheck, endRecheck)
+
+    /// A sent proximity change whose link dropped: some scooters restart Bluetooth after taking it, so it is "not
+    /// confirmed" until the reconnect's first status read says (never "cancelled"), when Volt is about to reconnect.
+    func proximityDropped(_ s: Session) {
+        guard let sent = proximitySent, recheck == nil else { return }
+        proximitySent = nil
+        let linkLoss: Bool
+        switch s.state {
+        case .failed(.linkLost), .failed(.signalLost), .failed(.writeTimedOut), .failed(.writeFailed): linkLoss = true
+        default: linkLoss = false
+        }
+        let reconnect = linkLoss && phase == .reconnecting && mayReconnect()
+        guard let next = ProximityFollowUp.afterDrop(key: ProximityFollowUp.KEY, sent: true, guided: false, reconnect: reconnect,
+                                                     profileId: scooterID?.uuidString, serial: s.serial, request: sent.frame.request,
+                                                     target: sent.frame.target, ack: false, sentMs: sent.ms, nowMs: scheduler.nowMs,
+                                                     completion: nil) else { return }
+        recheck = next
+        recheckToken += 1
+        let token = recheckToken
+        scheduler.after(ProximityFollowUp.RECHECK_WINDOW_MS + 250) { [weak self] in
+            guard let self, self.recheck === next, self.recheckToken == token else { return }
+            self.endRecheck(.EXPIRED, read: nil)
+        }
+        publishControls()
+    }
+
+    /// The reconnect's first status read confirms the dropped change, or not.
+    func confirmRecheck(_ s: Session) {
+        guard let r = recheck else { return }
+        let read = s.proximityValue
+        endRecheck(r.judge(profileId: scooterID?.uuidString, serial: s.serial, read: read, nowMs: scheduler.nowMs), read: read)
+    }
+
+    /// Ends the recheck once, with its words (ProximityFollowUp.notice).
+    func endRecheck(_ v: ProximityFollowUp.Verdict, read: Int?) {
+        guard let r = recheck else { return }
+        recheck = nil
+        recheckToken += 1
+        switch r.notice(v) {
+        case .confirmed(let on)?: securityMessage = TextCatalog.string(on ? "ios_security_proximity_confirmed_on" : "ios_security_proximity_confirmed_off")
+        case .notConfirmed?: securityMessage = TextCatalog.string("ios_security_proximity_not_confirmed")
+        case nil: break
+        }
+        publishControls()
     }
 }

@@ -31,6 +31,8 @@ extension AppModel {
         guard let c = connection, c.scooterID == id, !c.isSimulated, c.phase == .ready, let s = c.session else {
             return SecurityText.releaseConnectFirst
         }
+        // The gate's RECORDING (BleController.recording): a ride recording on this link.
+        s.recording = rides.recording
         let decision = s.releaseDecision
         if !decision.available { return Session.refusalNotice(MutationGate.Request(.release, OwnerRelease.KEY, 1, .user), decision, warning: 0) }
         return nil

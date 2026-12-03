@@ -38,8 +38,8 @@ extension WireCommands {
 
     /// The PIN and proximity frames: validPayload's own rule for 0x63 and 0x61.
     private static func security(_ opcode: SecurityOpcode, _ payload: [UInt8]) throws -> [UInt8] {
-        try refuse(opcode == .pin || opcode == .proximity, "Command or payload is outside the offline control allowlist")
-        try refuse(ScooterCommands.validPayload(cmd: opcode.rawValue, payload), "Command or payload is outside the offline control allowlist")
+        try refuse(opcode == .pin || opcode == .proximity, WireCommands.outsideAllowList)
+        try refuse(ScooterCommands.validPayload(cmd: opcode.rawValue, payload), WireCommands.outsideAllowList)
         return Wire.encode(cmd: opcode.rawValue, data: payload, lengthPresent: true, flag: 0)
     }
 }
@@ -91,7 +91,7 @@ extension ControlWriter {
     /// The seal for the security kinds: each kind's own opcode only (the PIN kinds 0x63, PROXIMITY 0x61, RELEASE the one
     /// exact release frame), with validPayload's rule; never a WriteOpcode and never another kind's.
     static func sealSecurity(_ request: MutationGate.Request, _ bytes: [UInt8], _ target: Int, _ variant: FeatureVariant?) -> Outcome {
-        let refused = Outcome.invalid("Command or payload is outside the offline control allowlist")
+        let refused = Outcome.invalid(WireCommands.outsideAllowList)
         switch request.kind {
         case .release:
             return bytes == WireCommands.ownerRelease() ? .admitted(MutationFrame(security: request, bytes: bytes, target: target, variant: nil)) : refused

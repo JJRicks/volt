@@ -11,5 +11,8 @@ final class SecurityArea: VoltArea {
         r.subject(HubPages.security, opens: Route(HubPages.security), summary: { $0.securitySummary() })
         // A release that went out unconfirmed asks its question over whatever is in front (MainActivity.showReleaseHold).
         r.root { content in ReleaseHeldRoot(content: content) }
+        #if DEBUG
+        SecurityRenderScenes.register(r)
+        #endif
     }
 }

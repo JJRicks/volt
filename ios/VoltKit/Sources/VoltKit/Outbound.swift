@@ -44,6 +44,9 @@ public struct OutboundFrame: Equatable, Sendable, CustomStringConvertible, Custo
         OutboundFrame(kind: .challengeReply, bytes: try Wire.challengeResponse(notification, keyIndex: Session.keyIndex))
     }
 
+    /// A read's log words: its opcode only.
+    private static func readText(_ cmd: Int) -> String { String(format: "read 0x%02X", cmd) }
+
     public var description: String { logDescription }
     public var debugDescription: String { logDescription }
 
@@ -52,9 +55,9 @@ public struct OutboundFrame: Equatable, Sendable, CustomStringConvertible, Custo
         switch kind {
         case .ownerCheck: return "owner check (0x30, key hidden)"
         case .challengeReply: return "challenge reply (0x31)"
-        case .read(let command): return String(format: "read 0x%02X", Int(command.rawValue))
+        case .read(let command): return OutboundFrame.readText(Int(command.rawValue))
         case .change(let frame): return frame.description
-        case .pinRead: return "PIN read (0x7A)"
+        case .pinRead: return OutboundFrame.readText(0x7a)
         }
     }
 }

@@ -55,6 +55,16 @@ struct SecuritySection: View {
             }
         }
         .onChange(of: connection.securityMessage) { _, text in if let text { say(text) } }
+        #if DEBUG
+        .onAppear {
+            switch SecurityRenderScenes.sheet() {
+            case "setpin"?: DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { settingPin = true }
+            case "guide"?: guide = true
+            case "pair"?: DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { pairInfo = true }
+            default: break
+            }
+        }
+        #endif
         .sheet(isPresented: $settingPin) { SetPinSheet(connection: connection) }
         .sheet(isPresented: $guide) { PinGuideSheet() }
         .alert(SecurityText.pairTitle, isPresented: $pairInfo, actions: { Button(L.ok, role: .cancel) {} },
@@ -183,9 +193,10 @@ private struct PinRow: View {
             HStack(spacing: VoltMetrics.rowIconGap) {
                 SecurityRowIcon(step: "1", stepState: state.pinStep)
                 VStack(alignment: .leading, spacing: 2) {
+                    // Row.enabled: the title greys with its switch (MoreScreen.refreshSwitch).
                     Text(SecurityText.pinFallback)
                         .font(VoltType.body.font)
-                        .foregroundStyle(VoltPalette.text)
+                        .foregroundStyle(state.pinSwitchEnabled ? VoltPalette.text : VoltPalette.muted)
                     Text(state.pinStatus)
                         .font(VoltType.caption.font)
                         .foregroundStyle(state.pinOn ? VoltPalette.ok : VoltPalette.muted)
@@ -243,7 +254,7 @@ private struct ProximityRow: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(SecurityText.proximityLabel)
                         .font(VoltType.body.font)
-                        .foregroundStyle(VoltPalette.text)
+                        .foregroundStyle(state.proximitySwitchEnabled ? VoltPalette.text : VoltPalette.muted)
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 6) { chips }
                         VStack(alignment: .leading, spacing: 4) { chips }
