@@ -51,6 +51,8 @@ done
 sources+=("$APP_DIR/src/com/jjricks/volt/ShizukuCaptureClient.java" "$TEST_DIR/ShizukuCaptureClientTest.java")
 # Route speed colours (depends on PhoneRideStore and RideStore above).
 sources+=("$APP_DIR/src/com/jjricks/volt/RouteSpeedScale.java" "$TEST_DIR/RouteSpeedScaleTest.java")
+# The iPhone's phone journal (tests/fixtures/ios-phone-ride) read by PhoneRideStore.
+sources+=("$TEST_DIR/IosPhoneJournalTest.java")
 # Lock slider motion trail.
 sources+=("$APP_DIR/src/com/jjricks/volt/LockSliderTrail.java" "$TEST_DIR/LockSliderTrailTest.java")
 # The lock switch's locked thumb and padlock, seen on both themes' bars (light theme: white on white before 2.0.7).
@@ -249,6 +251,7 @@ java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ParityExport --check "$APP_D
 for name in ChargeScheduleController ChargeScheduleTest ChargerDetection Protocol Telemetry ScooterCommands OwnerIdentityParser RideStore RideArchive PhoneRideStore DashboardLayout BatteryCapacityEstimate LearnedRangeEstimate ChargingEstimate OwnerCaptureEngine ScooterSimulation QuickAccessActions DisplayTemperature GaugeScaleInput RangeFollowPolicy RideChartData RegenInference ChartScale ChargeSessionStore ChargeEstimateHistory ChargeChartData StatsFavouriteOrder AppDataArchive BackupExportCache ConnectionFeedbackState ChargeRecoveryPolicy ConnectionEventLog LockSliderGeometry ChartAxisLayout ChargeTraceDetail; do
     java -cp "$TEST_BUILD_DIR/classes" "com.jjricks.volt.${name}Test"
 done
+java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.IosPhoneJournalTest "$APP_DIR/tests/fixtures/ios-phone-ride"
 
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.Ut5MaxStockPackModelTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ChargeProgressTrackerTest
