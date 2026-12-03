@@ -65,6 +65,12 @@ final class ParityExportRides {
         return out.toString();
     }
 
+    /** For ParityExportRideHistory, which records the same fixtures: removes their temporary folders. */
+    static void removeFixtures() {
+        for (File folder : folders) remove(folder);
+        folders.clear();
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private static void d(ParityExport.Json out, String key, Double value) {
@@ -295,7 +301,7 @@ final class ParityExportRides {
     private static RideStore.Sample at(double value, long mono) { return new RideStore.Sample(value, mono); }
     private static RideStore.Sample electrical(double value, long mono) { return new RideStore.Sample(value, "", "", 0x72, mono); }
 
-    private static List<Ride> rideFixtures() throws Exception {
+    static List<Ride> rideFixtures() throws Exception {
         List<Ride> rides = new ArrayList<Ride>();
         // LearnedRangeEstimateTest's distance-model fixtures (every 2 s instead of every second).
         rides.add(fixture("A", 8, 2, "normal", NOW, 600));
@@ -511,7 +517,7 @@ final class ParityExportRides {
     }
 
     /** The journal's rows, a committed sample as one row; keys by index into the ride's key list. */
-    private static void rows(ParityExport.Json out, File journal) throws Exception {
+    static void rows(ParityExport.Json out, File journal) throws Exception {
         List<String> keys = new ArrayList<String>();
         List<List<String>> records = new ArrayList<List<String>>();
         try (Reader reader = new BufferedReader(new InputStreamReader(new FileInputStream(journal), "UTF-8"))) {
