@@ -58,6 +58,8 @@ final class ParityExportRideExport {
                 cases.add(new Case("phone: one fix", normal, single(), motion(0)));
                 cases.add(new Case("phone: motion without a fix", normal, motionOnly(), motion(3)));
                 cases.add(new Case("phone only: no scooter journal", null, track(), motion(5)));
+                // PhoneRideStoreTest's recordings (moved to the open Pacific), each as a phone-only ride.
+                for (Map.Entry<String, String> e : phoneStoreTests().entrySet()) cases.add(new Case("PhoneRideStoreTest: " + e.getKey(), null, e.getValue(), null));
                 for (Case c : cases) c.id = String.format(Locale.ROOT, "%08x-0000-4000-8000-%012d", 0x5eed0000 + n, n++);
             } finally {
                 ParityExportRides.removeFixtures();
@@ -348,5 +350,102 @@ final class ParityExportRideExport {
                 + StrictMath.cos(Math.toRadians(lat1)) * StrictMath.cos(Math.toRadians(lat2))
                         * StrictMath.sin(b / 2) * StrictMath.sin(b / 2);
         return 6371000 * 2 * StrictMath.atan2(StrictMath.sqrt(h), StrictMath.sqrt(Math.max(0, 1 - h)));
+    }
+
+    // ---- PhoneRideStoreTest's recordings ---------------------------------------------------------------------------
+
+    /** PhoneRideStoreTest's gps(): its fixes, moved from 43.82 N 111.78 W to the open Pacific (0.5 N 150.25 W). */
+    private static String gps(long mono, double lat, double accuracy, double speed, Double speedAccuracy, Double altitude, Double vertical) {
+        return PhoneRideStore.row("GPS", 1700000000000L + mono, mono, lat - 43.32, -150.25, accuracy, speed, speedAccuracy, altitude, vertical);
+    }
+
+    /** The raw phone journals PhoneRideStoreTest writes through PhoneRideStore, in its order (the long one left out for size). */
+    private static Map<String, String> phoneStoreTests() throws IOException {
+        File dir = Files.createTempDirectory("volt-parity-phone-store-").toFile();
+        Map<String, String> out = new LinkedHashMap<>();
+        try {
+            PhoneRideStore store = new PhoneRideStore(dir);
+            StringBuilder b = new StringBuilder();
+            store.start("hill", 1700000000000L, 1000);
+            for (int i = 0; i <= 40; i++) {
+                long mono = 1000 + i * 1000;
+                double height = i * .25, p = 900 * Math.pow(1 - height / 44330, 1 / 0.190294957);
+                b.append(PhoneRideStore.row("PRESSURE", 1700000000000L + mono, mono, p));
+                b.append(PhoneRideStore.row("TELEMETRY", 1700000000000L + mono, mono, 18, 1500, 90, mono, mono, mono));
+                b.append(gps(mono, 43.82 + i * 5 / 111194.9266, 3, 5, .2, 1500 + height, 4.0));
+            }
+            b.append(PhoneRideStore.row("MOTION", 1700000041000L, 41000, 800, 3.4));
+            store.appendBatch("hill", b.toString(), "");
+            store.stop("hill", 1700000042000L, 42000);
+            store.start("altitude-spike", 1700000000000L, 1000);
+            b.setLength(0);
+            for (int i = 0; i <= 30; i++) {
+                double altitude = i >= 5 && i <= 25 ? 1500 + 76.2 * (1 - Math.abs(i - 15) / 10.0) : 1500;
+                b.append(gps(1000 + i * 1000, 43.82 + i * 5 / 111194.9266, 3, 5, .2, altitude, 4d));
+            }
+            store.appendBatch("altitude-spike", b.toString(), "");
+            store.start("pressure-spike", 1700000000000L, 1000);
+            b.setLength(0);
+            for (int i = 0; i <= 60; i++) {
+                double altitude = i >= 5 && i <= 45 ? 76.2 * (1 - Math.abs(i - 25) / 20.0) : 0;
+                double pressure = 900 * Math.pow(1 - altitude / 44330, 1 / 0.190294957);
+                b.append(PhoneRideStore.row("PRESSURE", 1700000000000L + i * 1000, 1000 + i * 1000, pressure));
+                b.append(gps(1000 + i * 1000, 43.82 + i * 5 / 111194.9266, 3, 5, .2, 1500d, 4d));
+            }
+            store.appendBatch("pressure-spike", b.toString(), "");
+            store.start("quality", 1700000000000L, 1000);
+            store.appendBatch("quality", gps(1000, 43.82, 2, 0, .1, 1500.0, 25.0) + gps(2000, 43.82005, 2, 0, .1, 1550.0, 25.0)
+                    + gps(3000, 43.8201, 90, 5, .1, 1600.0, 25.0) + gps(4000, 43.8202, 2, 5, .1, 1600.0, 25.0) + gps(20000, 43.83, 2, 5, .1, 1600.0, 25.0)
+                    + gps(21000, 45.0, 2, 5, .1, 1600.0, 25.0) + gps(20000, 45.001, 2, 5, .1, 1600.0, 25.0), "");
+            store.start("accel", 1700000000000L, 1000);
+            b.setLength(0);
+            for (int i = 0; i < 6; i++) {
+                long mono = 1000 + i * 1000;
+                b.append(PhoneRideStore.row("TELEMETRY", 1700000000000L + mono, mono, i * 3.6, 100, 90, mono, mono, mono));
+                b.append(gps(mono, 43.82 + i * 4 / 111194.9266, 2, i, .1, null, null));
+            }
+            b.append(PhoneRideStore.row("TELEMETRY", 1700000007000L, 7000, 50, 200, 80, 1000, 1000, 1000));
+            b.append(gps(7000, 43.82022, 2, 7, .1, null, null));
+            store.appendBatch("accel", b.toString(), "");
+            store.start("restart", 1700000000000L, 1000);
+            store.appendBatch("restart", gps(1000, 43.82, 2, 5, .1, null, null) + PhoneRideStore.row("GAP", 1700000001500L, 1500)
+                    + gps(2000, 43.83, 2, 5, .1, null, null), "");
+            store.start("tail", 1700000000000L, 1000);
+            store.appendBatch("tail", gps(1000, 43.82, 2, 5, .1, null, null) + "GPS,1700000002000,2000,0.51", "");
+            out.put("an interrupted final row", read(store.rawCsv("tail")));
+            store.start("tail", 1700000002000L, 2000);
+            store.appendBatch("tail", gps(3000, 43.8201, 2, 5, .1, null, null), "");
+            store.start("gps-height", 1700000000000L, 1000);
+            store.appendBatch("gps-height", gps(1000, 43.82, 2, 5, .1, 1500.0, 2.0) + gps(2000, 43.8201, 2, 5, .1, 1501.0, 2.0), "");
+            for (boolean barometer : new boolean[]{true, false}) {
+                String id = barometer ? "tunnel-barometer" : "tunnel-gps";
+                store.start(id, 1700000000000L, 1000);
+                b.setLength(0);
+                for (int i = 0; i <= 60; i++) {
+                    long mono = 1000 + i * 1000;
+                    double height = i * .1;
+                    if (barometer) b.append(PhoneRideStore.row("PRESSURE", 1700000000000L + mono, mono, 900 * Math.pow(1 - height / 44330, 1 / 0.190294957)));
+                    if (i < 20 || i >= 35) b.append(gps(mono, 43.82 + i * 5 / 111194.9266, 3, 5, .2, 1500 + height, 2.0));
+                }
+                store.appendBatch(id, b.toString(), "");
+            }
+            store.start("uncertain-speed", 1700000000000L, 1000);
+            store.appendBatch("uncertain-speed", gps(1000, 43.82, 2, 0, null, null, null) + gps(3000, 43.8201, 2, 5, .1, null, null), "");
+            store.start("stale-speed", 1700000000000L, 1000);
+            store.appendBatch("stale-speed", PhoneRideStore.row("TELEMETRY", 1700000001000L, 1000, 0, 100, 90, 1000, 1000, 1000)
+                    + PhoneRideStore.row("TELEMETRY", 1700000020000L, 20000, 100, 100, 90, 3000, 3000, 3000), "");
+            store.start("reboot", 1700000000000L, 100000);
+            store.appendBatch("reboot", gps(100000, 43.82, 2, 5, .1, null, null) + PhoneRideStore.row("GAP", 1700000002000L, 1000)
+                    + gps(1000, 43.8201, 2, 5, .1, null, null), "");
+            for (String id : new String[] {"hill", "altitude-spike", "pressure-spike", "quality", "accel", "restart", "tail", "gps-height",
+                    "tunnel-barometer", "tunnel-gps", "uncertain-speed", "stale-speed", "reboot"}) out.put(id, read(store.rawCsv(id)));
+            // Placement: a new START row has an empty fourth column; older Volts wrote mounted or pocket.
+            String header = "event,wall_ms,monotonic_ms,a,b,c,d,e,f,g,h,i,j\n";
+            for (String[] item : new String[][] {{"old-mounted", ",mounted"}, {"old-pocket", ",pocket"}, {"old-missing", ""}, {"old-other", ",handlebar"}})
+                out.put(item[0], header + "START,1700000000000,1000" + item[1] + "\n" + gps(2000, 43.82, 4, 5, .5, null, null));
+            return out;
+        } finally {
+            remove(dir);
+        }
     }
 }
