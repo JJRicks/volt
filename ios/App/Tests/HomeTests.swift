@@ -117,6 +117,57 @@ final class HomeTests: XCTestCase {
         XCTAssertEqual(opened, [HubPages.controls, HubPages.security])
     }
 
+    /// F11: Home's direct toggle asks the official app's caution first, as the Controls page does (Android's
+    /// confirmChange): traction control on an OEM-mapped model asks before turning off; a toggle with no caution sends.
+    func testDirectToggleAsksItsCautionFirst() throws {
+        // An OEM-mapped model whose traction control has the official app's caution for Off.
+        let pids = ["24182", "25462", "24162", "23452", "25382", "22131", "26142"]
+        let decision = try XCTUnwrap(pids.lazy.map { pid in
+            CapabilityResolver.decide("traction_control", DeviceDescriptor.of(serial: nil, advertisedPid: pid, advertisedWallMs: 1), nil, nil)
+        }.first { ModelRegistry.caution($0, 0) != nil }, "an OEM-mapped model with traction control's caution")
+        let clock = ManualScheduler()
+        let model = makeModel(clock)
+        let c = model.startSimulation()
+        clock.advance(4_000)
+        let id = "feature:traction_control"
+        XCTAssertEqual(HomeQuickActions.entry(id)?.directToggle, true)
+        let row = try XCTUnwrap(CleanHomeQuickLogic.row(c, "traction_control"))
+        if row.current == 0 {
+            c.change("traction_control", to: 1)
+            clock.advance(3_000)
+        }
+        XCTAssertEqual(CleanHomeQuickLogic.row(c, "traction_control")?.current, 1)
+        var asked: [CleanHomeQuickLogic.Ask] = []
+        let oem: (String, Int) -> String? = { key, value in key == "traction_control" ? ModelRegistry.caution(decision, value) : nil }
+        CleanHomeQuickLogic.perform(id, connection: c, rides: model.rides, open: { _ in }, ask: { asked.append($0) }, caution: oem)
+        XCTAssertEqual(asked.map(\.value), [0], "turning traction control off asks first")
+        XCTAssertEqual(asked.first?.caution, ModelRegistry.caution(decision, 0))
+        XCTAssertNotEqual(CleanHomeQuickLogic.row(c, "traction_control")?.pending, true, "nothing sent before Continue")
+        clock.advance(3_000)
+        XCTAssertEqual(CleanHomeQuickLogic.row(c, "traction_control")?.current, 1)
+        // No caution: the change goes at once.
+        CleanHomeQuickLogic.perform(id, connection: c, rides: model.rides, open: { _ in }, ask: { asked.append($0) }, caution: { _, _ in nil })
+        XCTAssertEqual(asked.count, 1)
+        XCTAssertEqual(CleanHomeQuickLogic.row(c, "traction_control")?.pending, true)
+        clock.advance(3_000)
+        XCTAssertEqual(CleanHomeQuickLogic.row(c, "traction_control")?.current, 0)
+    }
+
+    /// F03: the Battery summary never says "Limit 0%" for the OEM charge limit's 0 (HubSummaries.known, as
+    /// HubSubjects.chargeLimit reads it): the oemChargeLimit variant doesn't define 0.
+    func testOemChargeLimitZeroIsUnknown() {
+        let pids = ["24182", "25462", "24162", "23452", "22131", "26142", "24192", "25172"]
+        let variants = pids.compactMap { pid in
+            CapabilityResolver.decide("charge_limit", DeviceDescriptor.of(serial: nil, advertisedPid: pid, advertisedWallMs: 1), nil, nil).variant
+        }
+        guard let variant = variants.first(where: { $0.id == "charge_limit.oem" }) else { return XCTFail("an OEM charge limit") }
+        XCTAssertNil(HubSummaries.known(variant, 0), "the OEM limit's sentinel 0 is unknown")
+        XCTAssertEqual(HubSummaries.known(variant, 80), 80)
+        // HubSubjects: with the limit offered but unknown, the Battery row has no summary line (never "Limit 0%").
+        XCTAssertNil(HubSummaries.battery(limitOffered: true, limit: HubSummaries.known(variant, 0), level: 76, charging: true))
+        XCTAssertEqual(HubSummaries.battery(limitOffered: true, limit: HubSummaries.known(variant, 80), level: 76, charging: true)?.percent, 80)
+    }
+
     func testNothingIsSentWithoutALink() throws {
         let clock = ManualScheduler()
         let model = makeModel(clock)
