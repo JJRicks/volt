@@ -49,6 +49,9 @@ ios/VoltKit/Sources/VoltKit/Controls/ScooterModels.swift	41	model names: data
 ios/VoltKit/Sources/VoltKit/Controls/SimulatorModels.swift	5	Simulation scene names (DEBUG-only screens use them); data, as SimulatorModels in Java
 ios/VoltKit/Sources/VoltKit/Controls/WireCommands.swift	4	precondition messages
 ios/VoltKit/Sources/VoltKit/Crypto.swift	3	error messages
+ios/VoltKit/Sources/VoltKit/Dashboard/AndroidJSON.swift	26	org.json's exception messages, kept for parity with Android's JSONException texts; never shown
+ios/VoltKit/Sources/VoltKit/Dashboard/DashboardConfig.swift	48	DashboardConfig's IllegalArgumentException messages and saved English data (default titles), as Android keeps them; titles are shown through DashboardConfig.displayTitle's catalog names
+ios/VoltKit/Sources/VoltKit/Dashboard/DashboardDefaults.swift	13	DefaultDashboard/AllWidgetsDashboard's saved titles and note, English data in Android's saved form (byte-equal parity); shown through displayTitle's catalog names
 ios/VoltKit/Sources/VoltKit/Frame.swift	15	protocol error messages
 ios/VoltKit/Sources/VoltKit/History/TelemetryHistory.swift	74	SQL statements (as TelemetryHistory.java) and its English status ids, matched by L.historyStatus to the catalog text, not shown
 ios/VoltKit/Sources/VoltKit/Home/HomeQuickActions.swift	6	Quick access ids ("section:Line lights"): Android's stored ids, never shown
