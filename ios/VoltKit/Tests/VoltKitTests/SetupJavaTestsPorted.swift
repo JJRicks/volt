@@ -111,6 +111,10 @@ final class SetupJavaTestsPorted: XCTestCase {
         rejects("Send authData: [" + String(hex.dropFirst(2)) + "]")
         rejects("Send authData: [" + hex + " 00]")
         rejects(String(repeating: "x", count: 1_048_577))
+        // A file of blank lines up to the limit after a field: Java's answer (role 0), read in one pass on the iPhone
+        // (Java's own ^\s* scan is quadratic there).
+        equal(id, 0, "owner_identity: " + id + "\n" + String(repeating: "\n", count: 1_048_000))
+        equal(id, 1, "owner_identity: " + id + String(repeating: "\n", count: 1_000_000) + "Shared-user option: ON")
         for bad in ["88 6B 33 AF 01", "88 6B 33 AF 01 C2 D4", "88 6B 33 AF 01 C", "88 6B 33-AF 01 C2", "88:6B:33 AF:01:C2", "88 6B 33 AF 01-C2",
                     "88  6B 33 AF 01 C2", "88 6B 33 AF 01 C2 x", "x 88 6B 33 AF 01 C2", "Key: 88 6B 33 AF 01 C2", "88_6B_33_AF_01_C2",
                     "88.6B.33.AF.01.C2", "88\t6B\t33\tAF\t01\tC2", "88 6B 33 AF 01 CG", "886 B33 AF0 1C2 ab cd",
@@ -872,7 +876,7 @@ final class SetupJavaTestsPorted: XCTestCase {
     // MARK: OwnerReleaseTest, OwnerReleaseDropTest, ReleaseHoldsTest
 
     func testReleaseOutcomes() {
-        let sent: Int64 = 50_000, ut5MaxDrop = 19, remoteEnded = 19
+        let sent: Int64 = 500_000, ut5MaxDrop = 257, remoteEnded = 19
         func drop(_ code: Int, _ after: Int64) -> OwnerRelease.Outcome {
             OwnerRelease.afterDrop(sent: true, nativeDrop: true, adapterOn: true, code: code, sentMs: sent, dropMs: sent + after)
         }

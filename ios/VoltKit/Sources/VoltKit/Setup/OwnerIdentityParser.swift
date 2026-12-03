@@ -3,10 +3,10 @@
 // role, "Shared-user option"), or checksum-verified owner-check frames on "Send authData:" lines. Anything else is
 // refused. The patterns are matched by hand with java.util.regex's meaning (JavaChars). Parity: ios/Parity/setup-v1.json.
 //
-// A QR code is read the same way: Android's QrScanActivity hands the scanned text to OnboardingScreen.applyQrResult,
-// which puts it in the identity field, and Save reads that field through this parser (KeyRoute.ofIdentityInput names
-// the route). Nothing here throws, logs or describes itself with key bytes: a refusal is a kind, and a result's
-// description is "hidden".
+// Android has no QR route: its keys come typed or pasted on setup's identity step, from a picked file, from the official
+// app (capture), made new or restored. On the iPhone a scanned QR code's text goes into the identity step's field and is
+// read exactly as typed or pasted text is (identityStep, then KeyRoute.ofIdentityInput names the route). Nothing here
+// throws, logs or describes itself with key bytes: a refusal is a kind, and a result's description is "hidden".
 
 public enum OwnerIdentityParser {
     /// The longest input read (UTF-16 code units, as Java's String.length()).
@@ -84,6 +84,45 @@ public enum OwnerIdentityParser {
 
     /// The parse as an optional, for a screen's live check.
     public static func accepts(_ input: String?) -> Bool { (try? parse(input)) != nil }
+
+    // MARK: setup's identity step
+
+    /// What setup's identity step makes of its field as the rider types, pastes or scans (OnboardingScreen's update and
+    /// parseIdentity): `parsed` is what Save would keep (nil: Save disabled), `typing` while the field holds up to twelve
+    /// hex digits with separators, `display` the digits the boxes show, `invalid` the "hex only" warning.
+    public struct IdentityStep: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+        public let parsed: Result?
+        public let typing: Bool
+        public let display: String
+        public let invalid: Bool
+        public var description: String { "hidden" }
+        public var debugDescription: String { "hidden" }
+    }
+
+    /// OnboardingScreen.parseIdentity: blank is nothing; twelve hex digits once separators (Java's \s, colon, dash)
+    /// are removed are a typed key, however they were spaced; only hex digits so far is still typing (nothing yet);
+    /// anything else is read whole by parse, and a refusal is nothing.
+    public static func identityStepParse(_ raw: String?) -> Result? {
+        guard let raw else { return nil }
+        let u = JavaChars.units(raw)
+        if JavaChars.trim(u[...]).isEmpty { return nil }
+        let compact = u.filter { !(JavaChars.isSpace($0) || $0 == 0x3A || $0 == 0x2D) }
+        if compact.allSatisfy(JavaChars.isHex) {
+            return compact.count == 12 ? try? parse(JavaChars.string(compact[...])) : nil
+        }
+        return try? parse(raw)
+    }
+
+    /// The identity step's whole state for the field's text.
+    public static func identityStep(_ raw: String) -> IdentityStep {
+        let u = JavaChars.units(raw)
+        let compact = u.filter { !(JavaChars.isSpace($0) || $0 == 0x3A || $0 == 0x2D) }
+        let parsed = identityStepParse(raw)
+        let typing = compact.count <= 12 && compact.allSatisfy(JavaChars.isHex)
+        let display = typing ? JavaChars.upperHex(compact[...]) : parsed?.identity ?? ""
+        let invalid = !typing && parsed == nil && !JavaChars.trim(u[...]).isEmpty
+        return IdentityStep(parsed: parsed, typing: typing, display: display, invalid: invalid)
+    }
 
     // MARK: the written form
 
@@ -221,7 +260,16 @@ public enum OwnerIdentityParser {
             role = value
         }
         if JavaChars.findAll(u, roleKey).count != roles.count { throw Refusal.unsupportedRole }
-        for group in JavaChars.findAll(u, sharedField) {
+        // Java's ^\s* retries the same run of white space from every line start inside it (quadratic on a file of blank
+        // lines); an attempt from inside a run that already failed fails the same way, so it is skipped (same answers).
+        var failedFrom = -1, failedAt = -1
+        let shared: ([UInt16], Int) -> (end: Int, group: Range<Int>)? = { u, i in
+            if i >= failedFrom && i <= failedAt { return nil }
+            if let m = sharedField(u, i) { return m }
+            if JavaChars.caret(u, i) { failedFrom = i; failedAt = JavaChars.skipSpace(u, i) }
+            return nil
+        }
+        for group in JavaChars.findAll(u, shared) {
             let value = group.count == 2 ? 1 : 0
             if role != -1 && role != value { throw Refusal.conflicting }
             role = value

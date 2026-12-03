@@ -9,7 +9,9 @@ enum JavaChars {
 
     /// Java's \w without UNICODE_CHARACTER_CLASS: [a-zA-Z_0-9].
     static func isWord(_ c: UInt16) -> Bool {
-        (c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) || c == 0x5F
+        if c == 0x5F { return true }
+        if c >= 0x30 && c <= 0x39 { return true }
+        return (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A)
     }
 
     /// [0-9a-f] under CASE_INSENSITIVE (ASCII only, as without UNICODE_CASE).

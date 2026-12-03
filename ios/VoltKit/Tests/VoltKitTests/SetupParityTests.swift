@@ -47,6 +47,15 @@ final class SetupParityTests: XCTestCase {
                 refused += 1
             }
             if let route = item["route"] as? String { XCTAssertEqual(KeyRoute.ofIdentityInput(input), route, label) }
+            if let step = item["step"] as? [String: Any] {
+                let s = OwnerIdentityParser.identityStep(input ?? "")
+                XCTAssertEqual(s.parsed?.identity, str(step["identity"]), "step " + label)
+                XCTAssertEqual(s.parsed?.role ?? -1, int(step["role"]), "step " + label)
+                XCTAssertEqual(s.typing, bool(step["typing"]), "step " + label)
+                XCTAssertEqual(s.display, str(step["display"]), "step " + label)
+                XCTAssertEqual(s.invalid, bool(step["invalid"]), "step " + label)
+                XCTAssertEqual(OwnerIdentityParser.identityStepParse(input)?.identity, str(step["identity"]), "step " + label)
+            }
         }
         XCTAssertGreaterThan(accepted, 500)
         XCTAssertGreaterThan(refused, 500)
@@ -84,9 +93,10 @@ final class SetupParityTests: XCTestCase {
     struct ScriptedRandom: RandomNumberGenerator {
         var bytes: [UInt8]
         mutating func next() -> UInt64 {
-            let b = bytes.removeFirst()
-            return UInt64(b) | UInt64(b) << 8 | UInt64(b) << 16 | UInt64(b) << 24 | UInt64(b) << 32 | UInt64(b) << 40
-                | UInt64(b) << 48 | UInt64(b) << 56
+            let b = UInt64(bytes.removeFirst())
+            var word: UInt64 = 0
+            for _ in 0..<8 { word = word << 8 | b }
+            return word
         }
     }
 
@@ -551,6 +561,53 @@ final class SetupParityTests: XCTestCase {
     }
 }
 
+extension SetupParityTests {
+    /// The frames setup and security send, byte for byte, and how the iPhone's session admits each today. The owner check
+    /// (with a made key too) and the lock duration are VoltKit's own builders and must equal Java's bytes. Release, the
+    /// PIN and proximity unlock have no builder in VoltKit (ios/README.md): their bytes are recorded for the screens' pull
+    /// request, checked here against Java's encoding, and the session's gate refuses every one of them.
+    func testFramesMatchJavaAndTheSessionRefusesTheUnported() throws {
+        let frames = list(try json()["frames"])
+        XCTAssertGreaterThan(frames.count, 40)
+        var named: [String: [UInt8]] = [:]
+        for item in frames {
+            let name = str(item["name"])!, bytes = Parity.bytes(item["bytes"])
+            named[name] = bytes
+            XCTAssertEqual(MutationGate.mayTransmit(bytes, nil), bool(item["mayTransmitUnadmitted"]), name)
+            XCTAssertEqual(MutationGate.mayTransmit(bytes, bytes), bool(item["mayTransmitAdmitted"]), name)
+            XCTAssertEqual(ScooterCommands.sensitiveCommand(Int(bytes[3])), bool(item["sensitive"]), name)
+            let parts = name.split(separator: " ").map(String.init)
+            switch parts[0] {
+            case "auth":
+                let built = try Wire.auth(identity: Hex.bytes(parts[1])!, keyIndex: Int(parts[2])!, role: Int(parts[3])!)
+                XCTAssertEqual(built, bytes, "VoltKit's owner check equals Java's: \(name)")
+                XCTAssertTrue(MutationGate.mayTransmit(built, nil), "the owner check always passes the gate")
+            case "lockExpiry":
+                XCTAssertEqual(try ScooterCommands.set("lock_expiry", Int(parts[1])!), bytes, "the lock duration: the ordinary gated change")
+                XCTAssertFalse(MutationGate.mayTransmit(bytes, nil), "only as the one admitted change")
+            default:
+                // Java's encoding (a length byte, the data, the sum, FE FD), rebuilt from the frame's own parts.
+                let lengthPresent = bytes.count != 7
+                let data: [UInt8] = lengthPresent ? Array(bytes[5..<(bytes.count - 3)]) : []
+                XCTAssertEqual(Wire.encode(cmd: Int(bytes[3]), data: data, lengthPresent: lengthPresent, flag: 0), bytes, name)
+            }
+        }
+        // Release 0x50 [1]; PIN set 0x63 [1, 1, d1..d4], enable 0x63 [e, 0, 0, 0, 0, 0], read 0x7A; proximity 0x61 [v].
+        XCTAssertEqual(named["release"], [0x55, 0xaa, 0x00, 0x50, 0x01, 0x01, 0x51, 0xfe, 0xfd])
+        XCTAssertEqual(named["readPin"]?[3], 0x7a)
+        XCTAssertEqual(named["proximity on"]?[3], 0x61)
+        for name in ["release", "setPin 1234", "enablePin on", "enablePin off", "proximity on", "proximity off"] {
+            XCTAssertFalse(MutationGate.mayTransmit(named[name]!, nil), "\(name): never without an admitted change")
+        }
+        // No VoltKit path builds them: the read policy has no PIN read, the plain builder refuses the PIN and proximity.
+        XCTAssertNil(ReadCommand(rawValue: 0x7a))
+        XCTAssertThrowsError(try ScooterCommands.set("pin", 1))
+        XCTAssertThrowsError(try ScooterCommands.set("proximity_key", 1))
+        XCTAssertThrowsError(try ScooterCommands.set("proximity_key", 0))
+        XCTAssertFalse(MutationGate.Kind.allCases.map(\.rawValue).contains("RELEASE"))
+    }
+}
+
 /// Java's English for the cases ProximityFollowUp returns (test-only: the app's words come from the catalog).
 enum SetupEnglish {
     static func onOff(_ v: Int) -> String { v == 1 ? "on" : "off" }
@@ -599,5 +656,19 @@ enum SetupEnglish {
     }
     static func paired(_ on: Bool) -> String {
         on ? "Phone paired. Proximity unlock is on." : "Phone paired. You can now enable proximity unlock."
+    }
+}
+
+/// The holds and records these rules keep are on the same side of backups on the iPhone as on Android (BackupRegistry).
+final class SetupStateBackupSideTests: XCTestCase {
+    func testThisPhonesStateNeverTravels() {
+        for (namespace, key) in [("app_settings", ReleaseHolds.HELD), ("app_settings", ReleaseHolds.OWED), ("app_settings", MadeKeyPrompt.OWED),
+                                 ("onboarding", MadeKeyPrompt.SHOWN), ("app_settings", "key_backup" + "p1")] {
+            let rule = PrefsRegistry.rule(namespace, key)
+            XCTAssertNotNil(rule, key)
+            XCTAssertNil(rule?.category, "\(key) is this phone's state: never exported, never restored")
+        }
+        // A made key's record travels with its profile (Scooters & setup keys), as on Android.
+        XCTAssertEqual(PrefsRegistry.rule("app_settings", NewOwnerKey.key("p1"))?.category, .scooters)
     }
 }

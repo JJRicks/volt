@@ -28,7 +28,7 @@ public enum NewOwnerKey {
 
     /// The key for five given bytes (the scripted sources' cases). Exactly five, or a programming error.
     public static func generate(rest: [UInt8]) -> String {
-        precondition(rest.count == 5, "five bytes")
+        precondition(rest.count == 5)
         return JavaChars.hex([MARKER] + rest, upper: true)
     }
 

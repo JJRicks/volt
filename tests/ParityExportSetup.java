@@ -205,7 +205,8 @@ final class ParityExportSetup {
         parserCase(out, KEY, new Object[]{KEY, " ", 1048576});
         parserCase(out, KEY, new Object[]{KEY, " ", 1048577});
         parserCase(out, " ", new Object[]{" ", "x", 1048577});
-        parserCase(out, "owner_identity: " + ID + "\n", new Object[]{"owner_identity: " + ID + "\n", "\n", 1048576});
+        // (Not a file of a million blank lines after a field: SHARED_FIELD's ^\s* makes Java's find() quadratic there.)
+        parserCase(out, "owner_identity: " + ID + "\n", new Object[]{"owner_identity: " + ID + "\n", " ", 1048576});
         parserCase(out, valid + "\n", new Object[]{valid + "\n", "y", 1048577});
         out.close(']');
     }
@@ -229,8 +230,29 @@ final class ParityExportSetup {
         } catch (IllegalArgumentException refused) {
             out.key("refusal").str(refusal(refused));
         }
-        if (generated == null) out.key("route").str(KeyRoute.ofIdentityInput(text));
+        if (generated == null) {
+            out.key("route").str(KeyRoute.ofIdentityInput(text));
+            // Setup's identity step (OnboardingScreen.parseIdentity and its field's update, copied below).
+            OwnerIdentityParser.Result step = parseIdentity(text);
+            String raw = text == null ? "" : text, compact = raw.replaceAll("[\\s:\\-]", "").toUpperCase(java.util.Locale.ROOT);
+            boolean typing = compact.matches("[0-9A-F]{0,12}");
+            out.key("step").open('{').key("identity"); opt(out, step == null ? null : step.identity);
+            out.key("role").num(step == null ? -1 : step.role).key("typing").bool(typing)
+                    .key("display").str(typing ? compact : step != null ? step.identity : "")
+                    .key("invalid").bool(!typing && step == null && !raw.trim().isEmpty()).close('}');
+        }
         out.close('}');
+    }
+
+    /** OnboardingScreen.parseIdentity, as it is (a private method of an Android screen). */
+    private static OwnerIdentityParser.Result parseIdentity(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return null;
+        String compact = raw.replaceAll("[\\s:\\-]", "");
+        try {
+            if (compact.matches("(?i)[0-9a-f]{12}")) return OwnerIdentityParser.parse(compact);
+            if (compact.matches("(?i)[0-9a-f]*")) return null;
+            return OwnerIdentityParser.parse(raw);
+        } catch (IllegalArgumentException invalid) { return null; }
     }
 
     private static String refusal(IllegalArgumentException e) {
@@ -846,7 +868,7 @@ final class ParityExportSetup {
         for (String digits : new String[]{null, "", "1234", "0000", "9999", "123", "12345", "12a4", " 123", "\u0661\u0662\u0663\u0664", "１２３４"})
             for (boolean owner : new boolean[]{false, true}) {
                 out.open('{').key("digits"); opt(out, digits); out.key("owner").bool(owner);
-                try { out.key("frame").str(Protocol.hex(ScooterCommands.setPin(digits, owner))); }
+                try { String built = Protocol.hex(ScooterCommands.setPin(digits, owner)); out.key("frame").str(built); }
                 catch (IllegalArgumentException refused) { out.key("refused").str(T.key(((ScooterCommands.Refused) refused).msg().id())); }
                 out.close('}');
             }
@@ -855,7 +877,7 @@ final class ParityExportSetup {
         for (int bits = 0; bits < 8; bits++) {
             boolean[] b = bits(bits, 3);
             out.open('{').key("enabled").bool(b[0]).key("owner").bool(b[1]).key("known").bool(b[2]);
-            try { out.key("frame").str(Protocol.hex(ScooterCommands.enablePin(b[0], b[1], b[2]))); }
+            try { String built = Protocol.hex(ScooterCommands.enablePin(b[0], b[1], b[2])); out.key("frame").str(built); }
             catch (IllegalArgumentException refused) { out.key("refused").str(T.key(((ScooterCommands.Refused) refused).msg().id())); }
             out.close('}');
         }
@@ -869,7 +891,7 @@ final class ParityExportSetup {
                 catch (IllegalArgumentException unexpected) { continue; }
             }
             out.open('{').key("enabled").bool(b[0]).key("owner").bool(b[1]).key("bonded").bool(b[2]).key("pin").num(reply);
-            try { out.key("frame").str(Protocol.hex(ScooterCommands.setProximity(b[0], b[1], b[2], state))); }
+            try { String built = Protocol.hex(ScooterCommands.setProximity(b[0], b[1], b[2], state)); out.key("frame").str(built); }
             catch (IllegalArgumentException refused) { out.key("refused").str(T.key(((ScooterCommands.Refused) refused).msg().id())); }
             out.close('}');
         }
