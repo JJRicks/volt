@@ -91,7 +91,8 @@ struct ReminderForm: View {
 
     @ViewBuilder private func distanceBox(_ s: MaintenanceStore.Settings) -> some View {
         MaintenanceFieldLabel(text: L.maintenanceDistanceField(MaintenanceView.unit(units)))
-        MaintenanceNumberField(text: $distance, error: distanceError, identifier: "maintenance_distance")
+        MaintenanceNumberField(text: $distance, error: distanceError, identifier: "maintenance_distance",
+                               label: L.maintenanceDistanceField(MaintenanceView.unit(units)))
         let chips: [(String, String)] = MaintenanceView.distanceChips.map { v in
             (String(v), TextCatalog.string("fmt_quantity", ReminderForm.grouped(v), MaintenanceView.unit(units)))
         }
@@ -101,7 +102,7 @@ struct ReminderForm: View {
 
     @ViewBuilder private var timeBox: some View {
         MaintenanceFieldLabel(text: L.maintenanceTimeField)
-        MaintenanceNumberField(text: $time, error: timeError, identifier: "maintenance_time")
+        MaintenanceNumberField(text: $time, error: timeError, identifier: "maintenance_time", label: L.maintenanceTimeField)
         let units3: [(String, String)] = [(String(MaintenanceView.day), L.maintenanceUnitDays),
                                           (String(MaintenanceView.week), L.maintenanceUnitWeeks),
                                           (String(MaintenanceView.month), L.maintenanceUnitMonths)]
@@ -126,7 +127,8 @@ struct ReminderForm: View {
                 .onChange(of: day) { picked = true }
             if s.distance.hasBaseline {
                 MaintenanceFieldLabel(text: L.maintenanceOdometerThen(MaintenanceView.unit(units)))
-                MaintenanceNumberField(text: $odometer, error: odometerError, identifier: "maintenance_odometer")
+                MaintenanceNumberField(text: $odometer, error: odometerError, identifier: "maintenance_odometer",
+                                       label: L.maintenanceOdometerThen(MaintenanceView.unit(units)))
                 caption(L.maintenanceOdometerThenNote)
             }
         }
@@ -209,15 +211,20 @@ struct ReminderForm: View {
         let base: Int64 = earlier && picked ? min(MaintenanceBackdate.noon(day), now) : now
         let taskNow: String = chosenTask, notifyOn: Bool = notify, atKm: Double = typedKm
         var refused: MaintenanceDistance.Backdate?
+        var full = false
         let saved: Bool = book.change(scope) { x in
             if let existing {
                 MaintenanceView.edit(&x, id: existing.id, task: taskNow, name: customName, km: km, days: days, months: months, notify: notifyOn)
             } else {
+                // MaintenancePolicy.add refuses past the most reminders; the page refuses first, this catches the rest.
+                let before: Int = x.reminders.count
                 refused = MaintenanceView.add(&x, task: taskNow, name: customName, km: km, days: days, months: months,
                                               notify: notifyOn, baseWall: base, typedRawKm: atKm, nowWall: now)
+                full = refused == nil && x.reminders.count == before
             }
         }
         if let refused { odometerError = MaintenanceBackdate.error(refused); return }
+        if full { nameError = L.maintenanceFull(MaintenancePolicy.maxReminders); return }
         if saved { router.maintenanceSheet = nil }
     }
 }

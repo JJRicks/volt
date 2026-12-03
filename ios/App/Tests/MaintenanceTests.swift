@@ -56,6 +56,22 @@ final class MaintenanceTests: XCTestCase {
         XCTAssertNil(settings.string(forKey: MaintenanceStore.key(scope)), "nor when it ends")
     }
 
+    /// A simulation with no saved scooter counts on Android's bare simulation scope, in memory (#715 review).
+    func testSimulationWithNoSavedScooterCountsInMemory() throws {
+        let clock = ManualScheduler()
+        let model = makeModel(clock)
+        XCTAssertNil(model.activeScooter)
+        XCTAssertEqual(model.maintenanceScope, "", "no scooter and no simulation: no document")
+        model.startSimulation()
+        let scope = model.maintenanceScope
+        XCTAssertEqual(scope, MaintenanceKeeper.simulationScope(nil))
+        model.maintenance.change(scope) { $0.on = true }
+        clock.advance(3_000)
+        clock.advance(3_000)
+        XCTAssertTrue(try XCTUnwrap(model.maintenance.load(scope)).distance.everRead, "the simulated ride counts")
+        XCTAssertNil(settings.string(forKey: MaintenanceStore.key(scope)), "and is never written")
+    }
+
     /// The odometer feed and Android's reset handling, through the app's store: a reading counts, a backwards jump is a
     /// reset (nothing added, the note until OK), small steps wait in memory until the connection ends or the app hides.
     func testOdometerResetAndWrites() throws {
