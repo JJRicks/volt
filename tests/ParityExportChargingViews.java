@@ -59,6 +59,7 @@ final class ParityExportChargingViews {
         group(out, "liveCards", ParityExportChargingViews::liveCards);
         group(out, "liveRules", ParityExportChargingViews::liveRules);
         group(out, "liveScripts", ParityExportChargingViews::liveScripts);
+        group(out, "evidence", ParityExportChargingViews::evidence);
         out.close('}');
         return out.toString();
     }
@@ -729,6 +730,205 @@ final class ParityExportChargingViews {
             }
             c.add(Arrays.asList(script), outs);
         }
+    }
+
+
+    // ------------------------------------------------------------------------------------------------ ChargeEvidence
+
+    static final String EA = "0b0c5e9e-2d1f-4c3a-9a51-7f5b2e8d1c00", EB = "9f8e7d6c-5b4a-4321-8fed-cba987654321";
+    static final long EWALL = 1_792_026_000_000L;
+
+    /** ChargeEvidenceTest's saved-record encoding for these values. */
+    static String encoded(int mode, long armed, long start, int outcome, long outcomeWall, int test, long testWall) {
+        return "5|" + mode + "|480|" + start + "|" + (start / 1000 - 21600) + "|" + (start + 86_400_000L) + "|" + armed + "|90.0|0.0|false|0|0|-1.0|55.0|"
+                + outcome + "|" + outcomeWall + "|" + (outcome == 0 ? 0 : start) + "|" + (outcome == 0 ? "-1.0" : "56.0")
+                + "|1|0|-1|0|" + (outcome == 0 ? "-1.0" : "55.0") + "|false|" + testWall + "|" + (testWall == 0 ? 0 : testWall + 120_000) + "|0|" + test + "|-1|false";
+    }
+
+    static final class EvidenceRig {
+        final java.util.concurrent.atomic.AtomicLong wall = new java.util.concurrent.atomic.AtomicLong(EWALL), elapsed = new java.util.concurrent.atomic.AtomicLong(1_000_000);
+        final List<CommandLog.Record> log = new ArrayList<>();
+        final java.util.Map<String, String> records = new java.util.HashMap<>();
+        final File dir;
+        ChargeEvidence evidence;
+        EvidenceRig() throws Exception { dir = dir(); open(); }
+        void open() { evidence = new ChargeEvidence(dir, () -> new ArrayList<>(log), wall::get, elapsed::get); }
+        void flush() throws Exception { evidence.flush().get(10, java.util.concurrent.TimeUnit.SECONDS); }
+        String state(String scope) throws Exception {
+            File file = new File(dir, scope);
+            ChargeEvidence.Snapshot snap = evidence.snapshot(scope);
+            String fileState = "-";
+            if (file.exists()) {
+                byte[] bytes = Files.readAllBytes(file.toPath());
+                StringBuilder tail = new StringBuilder();
+                for (int i = Math.max(0, bytes.length - 8); i < bytes.length; i++) tail.append(String.format(Locale.ROOT, "%02x", bytes[i] & 255));
+                fileState = bytes.length + ":" + tail;
+            }
+            return fileState + " " + b(snap.loaded) + b(snap.book.healthy);
+        }
+    }
+    static String hex(byte[] bytes) { StringBuilder sb = new StringBuilder(); for (byte x : bytes) sb.append(String.format(Locale.ROOT, "%02x", x & 255)); return sb.toString(); }
+
+    /**
+     * Scripts through ChargeEvidence on scripted clocks, flushed after every step: the file's length and CRC for each
+     * scooter, and whether its book is loaded and healthy; "dump" gives a file's every byte. Ops: adv ms; offer scope
+     * generation charging enabled wire lock limit soc [pendingKey pendingValue] ("-" unknown); unlinked; saved scope
+     * record generation; record scope encoded (for open); open scopes; operation scope OP RESULT WHY duration testWall
+     * TEST_OUTCOME; log session simulated | log cmd wallOffset kind key value time outcome; prefetch; forget; prune
+     * scopes; restart; damage scope how; dump scope.
+     */
+    private static void evidence(Cases c) throws Exception {
+        long start = EWALL + 3_600_000;
+        String armedRecord = encoded(1, EWALL, start, 0, 0, 0, 0), doneByRecord = encoded(2, EWALL + 1000, start + 60_000, 0, 0, 0, 0);
+        String endedRecord = encoded(1, EWALL, start, 1, start + 4_000_000, 0, 0), testRecord = encoded(0, 0, 0, 0, 0, 1, EWALL + 5_000);
+        String testDone = encoded(0, 0, 0, 0, 0, 2, EWALL + 5_000);
+        String[][] scripts = {
+                // The timeline: the first reading with a charging state, changes, a disconnection, a new connection.
+                {"offer A 1 - 1 1792000000 1 90 60", "adv 2000", "offer A 1 1 1 1792000000 1 90 60", "adv 500", "offer A 1 1 1 1792000000 1 90 60",
+                        "adv 5000", "offer A 1 0 1 1792000000 1 90 60", "adv 5000", "offer A 1 - 1 1792000000 1 90 61", "unlinked A", "adv 60000",
+                        "offer A 2 1 1 1792000000 1 90 61", "adv 1000", "offer A 3 1 1 1792000000 1 90 62", "restart", "offer A 4 0 1 1792000000 1 90 62", "dump A"},
+                // Flapping: more than 30 changes a minute are counted on the next stored row.
+                {"offer A 1 0 1 - 1 90 60", "flap A 40", "adv 61000", "offer A 1 1 1 - 1 90 60", "dump A"},
+                // Intentions: arming waits for a sample after it; the start's moment; an end; a replaced start; a plan change.
+                {"offer A 1 0 1 1792000000 1 90 60", "saved A " + armedRecord + " 1", "adv 1500", "offer A 1 0 1 1792000000 1 90 60", "adv 3600000",
+                        "offer A 1 1 1 1792000000 0 90 61", "adv 2000", "offer A 1 1 1 1792000000 0 90 61", "saved A " + doneByRecord + " 1", "adv 1000",
+                        "offer A 1 1 1 1792000000 0 85 62", "saved A " + encoded(2, EWALL + 1000, start + 60_000, 0, 0, 0, 0).replace("|90.0|", "|85.0|") + " 1",
+                        "saved A " + endedRecord + " 1", "adv 1000", "offer A 1 0 0 1792000000 1 85 80", "dump A"},
+                // Tests and operations: a test running, its end with an interruption, a restart finding a test still running.
+                {"saved A " + testRecord + " 1", "operation A TEST_START OK - 1200 " + (EWALL + 5_000) + " RUNNING", "adv 130000",
+                        "operation A TEST_END INTERRUPTED READINGS_STALE 999999999999 " + (EWALL + 5_000) + " INTERRUPTED", "offer A 1 1 1 - 1 90 60", "adv 2500",
+                        "offer A 1 1 1 - 1 90 60", "restart", "prefetch A", "saved A " + testDone + " 1", "operation A MANUAL_ON BLOCKED_WAIT_TEST - -5 0 -", "dump A"},
+                // Changes Volt did not make; its own write in flight; a lost confirmation that reads back later; a refused one.
+                {"log session 0", "offer A 1 0 0 1792000000 1 90 60", "adv 2000", "offer A 1 0 0 1792000000 1 90 60 timed_charging 1",
+                        "log cmd 2000 SET timed_charging 1 - TIMEOUT", "adv 2000", "offer A 1 0 0 1792000000 1 90 60", "adv 2000", "offer A 1 0 1 1792000000 1 90 60",
+                        "adv 2000", "offer A 1 0 1 1792000000 0 90 60", "adv 2000", "offer A 1 0 1 1792000000 0 90 60 lock 1", "log cmd 0 SET lock 1 - REFUSED",
+                        "adv 2000", "offer A 1 0 1 1792000000 1 90 60", "adv 2000", "offer A 1 0 1 1792000000 1 80 60 charge_limit 80", "adv 2000",
+                        "offer A 1 0 1 1792000000 1 80 60", "adv 2000", "offer A 1 0 1 1792000100 1 80 60 charge_start 1792000100", "log session 1",
+                        "log cmd 0 SET charge_start - 1792000100 ACK", "adv 2000", "offer A 2 0 1 1792000200 1 80 60", "dump A"},
+                // Two scooters, open with saved records, prune, forget; a damaged file reads as empty and unhealthy.
+                {"record A " + armedRecord, "record B " + testRecord, "open A,B", "offer B 1 1 1 - 1 90 50", "prune A", "offer A 1 1 1 - 1 90 50",
+                        "offer simulation:x 1 1 1 - 1 90 50", "forget A", "offer B 1 1 1 - 1 90 51", "damage B flip", "restart", "prefetch B", "offer B 1 1 1 - 1 90 52",
+                        "damage B short", "restart", "prefetch B", "damage B version9", "restart", "prefetch B", "damage B trailing", "restart", "prefetch B", "dump B"},
+                // Older files: version 1 and version 2 still read, and write back as version 3.
+                {"damage A v1", "restart", "prefetch A", "offer A 1 1 1 - 1 90 60", "dump A"},
+                {"damage A v2", "restart", "prefetch A", "offer A 1 1 1 - 0 90 60", "dump A"},
+                // Dense windows around a Volt-armed start and after a test.
+                {"offer A 1 0 1 - 1 90 60", "saved A " + encoded(1, EWALL, EWALL + 20_000, 0, 0, 0, 0) + " 1", "dense A 200 2100", "operation A TEST_END OK - 10 0 PASSED",
+                        "dense A 30 1000", "dump A"},
+        };
+        for (String[] script : scripts) {
+            EvidenceRig r = new EvidenceRig();
+            List<String> outs = new ArrayList<>();
+            for (String op : script) {
+                String[] p = op.split(" ");
+                String result = "";
+                switch (p[0]) {
+                    case "adv": r.wall.addAndGet(Long.parseLong(p[1])); r.elapsed.addAndGet(Long.parseLong(p[1])); break;
+                    case "offer": offer(r, p); break;
+                    case "flap": for (int i = 0; i < Integer.parseInt(p[2]); i++) { r.wall.addAndGet(1000); r.elapsed.addAndGet(1000);
+                        offer(r, new String[]{"offer", p[1], "1", String.valueOf(i % 2 == 0 ? 1 : 0), "1", "-", "1", "90", "60"}); } break;
+                    case "dense": for (int i = 0; i < Integer.parseInt(p[2]); i++) { r.wall.addAndGet(Long.parseLong(p[3])); r.elapsed.addAndGet(Long.parseLong(p[3]));
+                        offer(r, new String[]{"offer", p[1], "1", "1", "1", "-", "1", "90", String.valueOf(60 + i % 7)}); } break;
+                    case "unlinked": r.evidence.unlinked(scope(p[1])); break;
+                    case "saved": r.evidence.saved(scope(p[1]), ChargeScheduleController.diagnostics(p[2], Integer.parseInt(p[3]))); break;
+                    case "record": r.records.put(scope(p[1]), p[2]); break;
+                    case "open": { List<String> saved = new ArrayList<>(); for (String x : p[1].split(",")) saved.add(scope(x)); r.evidence.open(saved, r.records::get); break; }
+                    case "operation":
+                        r.evidence.operation(scope(p[1]), ChargeScheduleController.Op.valueOf(p[2]), ChargeScheduleController.Result.valueOf(p[3]),
+                                p[4].equals("-") ? null : ChargeScheduleController.Interruption.valueOf(p[4]), Long.parseLong(p[5]), Long.parseLong(p[6]),
+                                p[7].equals("-") ? null : ChargeScheduleTest.Outcome.valueOf(p[7]));
+                        break;
+                    case "log":
+                        if (p[1].equals("session")) r.log.add(new CommandLog.Session(r.wall.get(), "1.13.1", "24011", ModelRegistry.Layer.values()[0], "", "", p[2].equals("1")));
+                        else {
+                            CommandLog.Outcome outcome = CommandLog.Outcome.valueOf(p[7]);
+                            Long time = p[6].equals("-") ? null : Long.valueOf(p[6]);
+                            r.log.add(new CommandLog.Command(r.wall.get() + Long.parseLong(p[2]), CommandLog.Kind.valueOf(p[3]), MutationGate.Origin.USER, p[4],
+                                    p[5].equals("-") ? null : Integer.valueOf(p[5]), outcome, outcome == CommandLog.Outcome.REJECTED ? 3 : -1,
+                                    outcome == CommandLog.Outcome.REFUSED ? CapabilityResolver.Reason.values()[0] : null, null, -1, time, time == null ? null : -21600));
+                        }
+                        break;
+                    case "prefetch": r.evidence.prefetch(scope(p[1])); break;
+                    case "forget": r.evidence.forget(scope(p[1])); break;
+                    case "prune": { List<String> keep = new ArrayList<>(); for (String x : p[1].split(",")) keep.add(scope(x)); r.evidence.prune(keep); break; }
+                    case "restart": r.flush(); r.evidence.close(); r.open(); break;
+                    case "damage": result = hex(damage(new File(r.dir, scope(p[1])), p[2])); break;
+                    case "dump": { File f = new File(r.dir, scope(p[1])); result = f.exists() ? hex(Files.readAllBytes(f.toPath())) : "-"; break; }
+                    default: throw new IllegalStateException(op);
+                }
+                r.flush();
+                outs.add(result + "|" + r.state(EA) + "|" + r.state(EB));
+            }
+            r.evidence.close();
+            c.add(Arrays.asList(script), outs);
+        }
+    }
+    static String scope(String s) { return s.equals("A") ? EA : s.equals("B") ? EB : s; }
+    static void offer(EvidenceRig r, String[] p) {
+        long[] s = new long[ChargeEvidence.S_COLUMNS];
+        Arrays.fill(s, ChargeEvidence.NONE);
+        s[ChargeEvidence.S_WALL] = r.wall.get(); s[ChargeEvidence.S_ELAPSED] = r.elapsed.get(); s[ChargeEvidence.S_GENERATION] = Long.parseLong(p[2]);
+        Long charging = p[3].equals("-") ? null : Long.valueOf(p[3]);
+        if (charging != null) s[ChargeEvidence.S_CHARGING] = charging;
+        s[ChargeEvidence.S_SOC] = Long.parseLong(p[8]); s[ChargeEvidence.S_MV] = 50_400; s[ChargeEvidence.S_MA] = charging != null && charging == 1 ? 3_000 : 0;
+        s[ChargeEvidence.S_W] = 151; s[ChargeEvidence.S_TEMP] = 24; s[ChargeEvidence.S_ENABLED] = p[4].equals("-") ? ChargeEvidence.NONE : Long.parseLong(p[4]);
+        s[ChargeEvidence.S_WIRE] = p[5].equals("-") ? ChargeEvidence.NONE : Long.parseLong(p[5]);
+        s[ChargeEvidence.S_LOCK] = p[6].equals("-") ? ChargeEvidence.NONE : Long.parseLong(p[6]);
+        s[ChargeEvidence.S_LIMIT] = p[7].equals("-") ? ChargeEvidence.NONE : Long.parseLong(p[7]); s[ChargeEvidence.S_VISIBLE] = 0;
+        r.evidence.offer(scope(p[1]), s, p.length > 9 ? p[9] : null, p.length > 10 ? Long.valueOf(p[10]) : null);
+    }
+    /** Damaged and older files, written where a scooter's file goes. */
+    static byte[] damage(File file, String how) throws Exception {
+        byte[] bytes = file.exists() ? Files.readAllBytes(file.toPath()) : new byte[0];
+        switch (how) {
+            case "flip": if (bytes.length > 20) bytes[20] ^= 1; break;
+            case "short": bytes = Arrays.copyOf(bytes, 12); break;
+            case "version9": case "trailing": {
+                ChargeEvidence.Book b = new ChargeEvidence.Book();
+                byte[] body = ChargeEvidence.encode(b);
+                byte[] raw = Arrays.copyOf(body, body.length - 8);
+                if (how.equals("version9")) raw[7] = 9; else raw = Arrays.copyOf(raw, raw.length + 1);
+                bytes = withCrc(raw);
+                break;
+            }
+            case "v1": case "v2": {
+                boolean one = how.equals("v1");
+                java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+                try (java.io.DataOutputStream out = new java.io.DataOutputStream(buffer)) {
+                    out.writeInt(0x56434556); out.writeInt(one ? 1 : 2);
+                    int columns = one ? ChargeEvidence.I_COLUMNS_V1 : ChargeEvidence.I_COLUMNS_V2;
+                    long[] row = new long[columns]; Arrays.fill(row, ChargeEvidence.NONE);
+                    row[ChargeEvidence.I_ARMED] = EWALL; row[ChargeEvidence.I_MODE] = 1; row[ChargeEvidence.I_START] = EWALL + 60_000; row[ChargeEvidence.I_ARMED_SOC] = 55;
+                    row[ChargeEvidence.I_TARGET] = 90; row[ChargeEvidence.I_STARTED] = 0; row[ChargeEvidence.I_END] = ChargeEvidence.END_OPEN; row[ChargeEvidence.I_LOCK_ARMED] = 1;
+                    row[ChargeEvidence.I_LOCK_START] = 0; row[ChargeEvidence.I_START_SEEN] = 1;
+                    out.writeShort(1); out.writeByte(columns); for (long v : row) out.writeLong(v);
+                    int[] empty = {ChargeEvidence.X_COLUMNS, ChargeEvidence.T_COLUMNS, ChargeEvidence.O_COLUMNS, ChargeEvidence.C_COLUMNS, ChargeEvidence.W_COLUMNS};
+                    for (int columnsOf : empty) { out.writeShort(0); out.writeByte(columnsOf); }
+                    out.writeShort(ChargeEvidence.Watched.values().length); out.writeByte(ChargeEvidence.F_COLUMNS_V2);
+                    for (int i = 0; i < ChargeEvidence.Watched.values().length; i++) {
+                        if (i == 2) { out.writeLong(1); out.writeLong(EWALL - 3_000); out.writeLong(900_000); }
+                        else for (int k = 0; k < ChargeEvidence.F_COLUMNS_V2; k++) out.writeLong(ChargeEvidence.NONE);
+                    }
+                    out.writeShort(0); out.writeByte(ChargeEvidence.S_COLUMNS); out.writeBoolean(false);
+                    if (!one) {
+                        out.writeShort(2); out.writeByte(ChargeEvidence.OW_COLUMNS_V2);
+                        out.writeLong(2); out.writeLong(0); out.writeLong(EWALL - 6_000);
+                        out.writeLong(2); out.writeLong(0); out.writeLong(EWALL - 9_000);
+                    }
+                }
+                bytes = withCrc(buffer.toByteArray());
+                break;
+            }
+            default: throw new IllegalStateException(how);
+        }
+        Files.write(file.toPath(), bytes);
+        return bytes;
+    }
+    static byte[] withCrc(byte[] body) {
+        java.util.zip.CRC32 crc = new java.util.zip.CRC32(); crc.update(body);
+        byte[] all = Arrays.copyOf(body, body.length + 8); long v = crc.getValue();
+        for (int i = 0; i < 8; i++) all[body.length + i] = (byte) (v >>> (56 - 8 * i));
+        return all;
     }
 
     // ------------------------------------------------------------------------------------------------ ChargingFit
