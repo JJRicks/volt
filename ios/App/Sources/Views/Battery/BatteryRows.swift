@@ -341,7 +341,8 @@ struct DoneBySheet: View {
         let clock = L.clock(ChargeScheduleHub.todayAt(v?.doneByMinuteOfDay ?? 8 * 60, zone: hub.zone()), zone: hub.zone())
         NavigationStack {
             VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
-                if let message = hub.message { MessageCard(text: message) }
+                if let message = hub.pageMessage { MessageCard(text: message) }
+                if measuring, let notices = hub.notices { NotificationsOffLine(notices: notices) }
                 VoltCard(padding: 0) {
                     VStack(spacing: 0) {
                         Button(action: toggle) {

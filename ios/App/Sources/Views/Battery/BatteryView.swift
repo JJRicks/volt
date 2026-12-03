@@ -56,6 +56,7 @@ private struct BatteryContent: View {
                 BatterySummaryCard(connection: connection)
             }
             if let message = hub.pageMessage { MessageCard(text: message) }
+            if hub.measuring, let notices = hub.notices { NotificationsOffLine(notices: notices) }
             VoltSectionLabel(text: L.batterySectionCharging)
             if let connection {
                 PanelSections(connection: connection, hub: hub, testTap: testTapped, schedule: { scheduleRows })
@@ -87,7 +88,7 @@ private struct BatteryContent: View {
                actions: alertActions, message: { Text(alertMessage($0)) })
         .alert(hub.testResult.map(L.testResultTitle) ?? "", isPresented: Binding(get: { hub.testResult != nil }, set: { if !$0 { hub.testResult = nil } }),
                presenting: hub.testResult, actions: { _ in Button(L.ok, role: .cancel) { hub.testResult = nil } },
-               message: { Text(L.testResultText($0)) })
+               message: { Text(L.testResultText($0)).onAppear { hub.testResultShown() } })
     }
 
     private func clearLater() {
@@ -192,6 +193,9 @@ private struct BatteryContent: View {
         case .measureOffer:
             Button(L.measureFirst) {
                 // Conditions can change while the dialog is open; never leave the request unanswered.
+                // Choosing Measure first is the rider's tap that asks for notifications (once ever): its result is a notice
+                // out of sight. Measuring runs whatever the answer; the result also shows on this page.
+                hub.notices?.askFromTap()
                 if hub.startMeasuring() { hub.message = L.measuringToast(hub.measureMinutes) } else { hub.setDoneBy(true) }
             }
             Button(L.scheduleNow) { hub.setDoneBy(true) }

@@ -96,16 +96,18 @@ final class ChargeScheduleHub: ObservableObject {
     // MARK: actions (each answer is shown in Android's words)
 
     func setManual(_ on: Bool) {
-        controller.setManualEnabled(on, { [weak self] in self?.answered($0) })
+        controller.setManualEnabled(on, { [weak self] in self?.answered($0) }, confirmed: { [weak self] in self?.startSent($0, doneBy: false) })
         tick()
     }
     func setManualStart(_ wallMs: Int64) {
-        controller.setManualStart(wallMs, { [weak self] in self?.answered($0) })
+        // A new manual start: a missed start's notice for this scooter is old news (Android's setManualChargeStart path).
+        notices?.withdraw(.missedStart, scope())
+        controller.setManualStart(wallMs, { [weak self] in self?.answered($0) }, confirmed: { [weak self] in self?.startSent($0, doneBy: false) })
         tick()
     }
     /// Charge done by's switch without the measuring offer (the offer is the page's dialog, from offerMeasure).
     func setDoneBy(_ on: Bool) {
-        controller.setDoneEnabled(on, { [weak self] in self?.answered($0) })
+        controller.setDoneEnabled(on, { [weak self] in self?.answered($0) }, confirmed: { [weak self] in self?.doneByStartSent($0) })
         tick()
     }
     /// savedNext: Charge done by is on but the scooter isn't ready, so the time waits for the next connection
@@ -117,21 +119,37 @@ final class ChargeScheduleHub: ObservableObject {
             if result == nil { self.measure.retarget(hour * 60 + minute) }
             if result == nil && savedNext { self.message = L.scheduleSavedNext }
             self.answered(result)
-        })
+        }, confirmed: { [weak self] in self?.doneByStartSent($0) })
         tick()
     }
     /// Whether turning Charge done by on should first offer to measure (MainActivity.offerChargeMeasure).
     var offerMeasure: Bool { measure.offered() }
-    func startMeasuring() -> Bool { let started = measure.start(); tick(); return started }
+    func startMeasuring() -> Bool {
+        let started = measure.start()
+        // A new window: the last window's notice goes (Android's startChargeMeasure: cancelChargeDoneNotice).
+        if started { notices?.withdraw(.chargeDone, scope()) }
+        tick()
+        return started
+    }
     func stopMeasuring() { measure.cancel(); tick() }
     func scheduleNow() { measure.scheduleNow(); tick() }
     func startTest() -> String? {
         // ScooterService.startScheduleTest: never while Charge done by is measuring (the test pauses that charge).
         if measure.measuring() { return L.waitMeasuring }
+        let here = scope()
         let refused = controller.startTest { [weak self] result in
-            self?.testResult = result
-            self?.tick()
+            guard let self else { return }
+            self.testResult = result
+            // Out of sight, a result other than a clean cancel is a notice (ScooterService.scheduleTestFinished).
+            let clean = result.outcome == .cancelled && result.scheduleOff && result.cleanup == nil
+            if !clean && !self.visible {
+                self.notices?.post(NoticeRequest(kind: .scheduleTest, scope: here, title: L.testResultTitle(result),
+                                                 body: L.testResultText(result)))
+            }
+            self.tick()
         }
+        // A new test: the last result's notice goes.
+        if refused == nil { notices?.withdraw(.scheduleTest, here) }
         tick()
         return refused
     }
@@ -145,6 +163,7 @@ final class ChargeScheduleHub: ObservableObject {
         controller.turnOffMissed { [weak self] result in
             guard let self else { return }
             self.message = result.map { ChargeScheduleText.shown($0) ?? $0 } ?? L.scheduleOff
+            if result == nil { self.notices?.withdraw(.missedStart, self.missedScope) }
             self.tick()
         }
         tick()
@@ -153,13 +172,16 @@ final class ChargeScheduleHub: ObservableObject {
     func acknowledgeMissed() {
         guard missed != nil else { return }
         missed = nil
-        if missedScope == scope() { controller.acknowledgeMissed() }
+        if missedScope == scope() { controller.acknowledgeMissed(); notices?.withdraw(.missedStart, missedScope) }
         tick()
     }
     /// The alert is on screen now (Android's missedStartShown right after dialog.show()): called from the presentation's
     /// completion only, so an alert a sheet kept from appearing is not marked shown.
     func missedPresented(_ m: ChargeScheduleController.Missed) {
-        if missed?.startWallMs == m.startWallMs, missedScope == scope() { controller.missedShown() }
+        if missed?.startWallMs == m.startWallMs, missedScope == scope() {
+            controller.missedShown()
+            notices?.withdraw(.missedStart, missedScope)
+        }
         tick()
     }
     /// Volt came to the front: an unanswered missed start is offered again (MainActivity.onResume clears
@@ -247,10 +269,17 @@ final class ChargeScheduleHub: ObservableObject {
             missed = nil
             missedOffered = nil
         }
-        // A kept "start sent" answer is withdrawn once its plan has changed (retireStartSentNotice).
+        // Out of sight, a missed start is a notice, once per intention, for the scooter it belongs to (noticeMissedStart);
+        // never for a simulation.
+        if !visible, connection?.isSimulated != true, let taken = controller.takeUnshownMissedScoped(), !Notices.simulated(taken.scope) {
+            notices?.post(NoticeRequest(kind: .missedStart, scope: taken.scope, title: L.missedTitle(taken.missed),
+                                        body: L.missedNotice(taken.missed, zone: zone())))
+        }
+        // A kept "start sent" answer, and its notice, are withdrawn once its plan has changed (retireStartSentNotice).
         if let kept = keptStart, !controller.startStillPlanned(kept.scope, kept.start) {
             keptStart = nil
-            message = nil
+            if messageScope == kept.scope { message = nil }
+            notices?.withdraw(.chargeDone, kept.scope)
         }
         // The work policy hears the hold as it changes, so a window or test ending out of sight lets the link go.
         let holdingNow = holding
@@ -284,6 +313,8 @@ final class ChargeScheduleHub: ObservableObject {
     /// out of sight: the iPhone posts no notifications yet).
     private func heard(_ notice: ChargeDoneByMeasure.Notice) {
         let text: String
+        // Out of sight Android posts the window's end as a notice (chargeDoneNotice): its title and line.
+        var posted: (set: Bool, line: String)?
         switch notice {
         case .startSent(let start):
             text = L.doneStartSent(L.clock(start, zone: zone()))
@@ -293,14 +324,36 @@ final class ChargeScheduleHub: ObservableObject {
             var line = measured ? L.measureMeasured(a, b) : L.measurePlanned(a, b)
             if confirmed > 0 && !visible { line = L.doneSafeToDisconnect(line); keptStart = (scope(), confirmed) }
             text = L.doneToastSet(line)
-        case .off: text = L.doneToastNotSet(L.measureOff)
-        case .result(let words): text = L.doneToastNotSet(L.measureResult(words))
-        case .notSet(let reason): text = L.doneToastNotSet(L.measureNotSet(reason))
-        case .closed: text = L.measureClosed
+            posted = (true, line)
+        case .off: text = L.doneToastNotSet(L.measureOff); posted = (false, L.measureOff)
+        case .result(let words): text = L.doneToastNotSet(L.measureResult(words)); posted = (false, L.measureResult(words))
+        case .notSet(let reason): text = L.doneToastNotSet(L.measureNotSet(reason)); posted = (false, L.measureNotSet(reason))
+        case .closed: text = L.measureClosed; posted = (false, L.measureClosed)
         }
+        // The page keeps the line for the owner's return as well (its four seconds start when it is seen).
         message = text
+        if let posted, !visible {
+            notices?.post(NoticeRequest(kind: .chargeDone, scope: scope(), title: posted.set ? L.doneTitleSet : L.doneTitleNotSet,
+                                        body: posted.line))
+        }
         tick()
     }
+
+    /// The scooter confirmed a start Volt sent (Android's startSent): a line in sight, a notice out of sight, kept until
+    /// its plan changes. Charge done by's own start says so only outside a measuring window (doneByStartSent).
+    private func doneByStartSent(_ start: Int64) { if !measure.measuring() { startSent(start, doneBy: true) } }
+    private func startSent(_ start: Int64, doneBy: Bool) {
+        let text = L.doneStartSent(L.clock(start, zone: zone()))
+        guard !visible else { message = text; return }
+        keptStart = (scope(), start)
+        // Manual Scheduled charging has no title of its own; the line says what happened either way.
+        notices?.post(NoticeRequest(kind: .chargeDone, scope: scope(), title: doneBy ? L.doneTitleSet : "", body: text))
+    }
+
+    /// The schedule test's result dialog is on screen (scheduleTestShown): its notice goes.
+    func testResultShown() { notices?.withdraw(.scheduleTest, scope()) }
+
+    var notices: Notices? { model?.notices }
 
     // MARK: the context (ScooterService.chargeScheduleContext)
 
@@ -520,7 +573,8 @@ final class ChargeScheduleHub: ObservableObject {
         weak var hub: ChargeScheduleHub?
         var usable: Bool { hub?.connection.map { !$0.isSimulated } ?? false }
         var profileId: String { hub?.connection?.isSimulated == true ? "" : hub?.scope() ?? "" }
-        /// The iPhone posts no notifications yet: the window's result waits for Volt's return (ChargeScheduleHub.heard).
+        /// Offered whatever the phone's answer (an iPhone difference): out of sight the result is a notice when
+        /// notifications are on, and the page shows it on Volt's return either way (ChargeScheduleHub.heard).
         var notificationsAllowed: Bool { true }
         var visible: Bool { hub?.visible ?? false }
         func progress(_ profile: String, _ mono: Int64) -> ChargeProgressTracker.Progress? {

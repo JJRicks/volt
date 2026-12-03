@@ -77,6 +77,8 @@ final class BatteryScheduleTests: XCTestCase {
     private let zone = TimeZone(identifier: "America/Boise")!
     /// The phone's wall clock in these tests: a fixed evening, moving with the scheduler.
     private var wallBase: Int64 = 0
+    /// iOS's notification center as these tests see it (notifications allowed).
+    private var center: FakeNoticeCenter!
 
     override func setUp() {
         suite = "volt-battery-tests-\(UUID().uuidString)"
@@ -88,6 +90,9 @@ final class BatteryScheduleTests: XCTestCase {
         let evening = calendar.date(from: DateComponents(year: 2026, month: 12, day: 2, hour: 18, minute: 10))!
         wallBase = Int64(evening.timeIntervalSince1970 * 1000)
         scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: SimulationScene.advertisedPid)
+        center = FakeNoticeCenter()
+        center.permissionNow = .allowed
+        AppModel.makeNoticeCenter = { [unowned self] in self.center }
         model = makeModel()
         model.store.put(scooter)
         try? model.keys.save(SimulationScene.ownerKey, for: scooter.id)
@@ -96,6 +101,7 @@ final class BatteryScheduleTests: XCTestCase {
     override func tearDown() {
         model.connection?.close()
         settings.removePersistentDomain(forName: suite)
+        AppModel.makeNoticeCenter = { SystemNoticeCenter() }
     }
 
     private func makeModel() -> AppModel {
@@ -180,7 +186,9 @@ final class BatteryScheduleTests: XCTestCase {
         XCTAssertTrue(features(transport.changes).contains("charge_start"), "the start went out through the gate")
         hub.setManual(true)
         finish()
-        XCTAssertNil(hub.message, hub.message ?? "")
+        // In sight, the scooter's confirmed start is Android's long toast (startSent), never a notice.
+        XCTAssertEqual(hub.message, L.doneStartSent(L.clock(start, zone: zone)))
+        XCTAssertTrue(center.all.isEmpty)
         XCTAssertEqual(hub.view?.manualEnabled, true)
         XCTAssertEqual(features(transport.changes).filter { $0 == "timed_charging" }.count, 1)
         XCTAssertEqual(model.connection?.session?.decision("timed_charging").current, 1, "the scooter reports it on")
@@ -359,9 +367,11 @@ final class BatteryScheduleTests: XCTestCase {
         hub.setDoneTime(hour: 7, minute: 30); finish()
         hub.setDoneBy(true)
         finish()
-        XCTAssertNil(hub.message, hub.message ?? "")
         let v = try XCTUnwrap(hub.view)
         XCTAssertTrue(v.doneByEnabled)
+        // In sight, the confirmed start is the start-sent line (doneByStartSent), never a notice.
+        XCTAssertEqual(hub.message, L.doneStartSent(L.clock(v.startWallMs, zone: zone)))
+        XCTAssertTrue(center.all.isEmpty)
         XCTAssertEqual(v.doneByMinuteOfDay, 7 * 60 + 30)
         XCTAssertGreaterThan(v.startWallMs, hub.nowWall(), "a planned start, before the finish")
         XCTAssertLessThan(v.startWallMs, v.doneByWallMs)
@@ -620,6 +630,71 @@ final class BatteryScheduleTests: XCTestCase {
         let stopped = TextCatalog.string("charging_measure_readings_stopped")
         XCTAssertFalse((hub.message ?? "").contains(stopped), hub.message ?? "")
         XCTAssertNotNil(hub.message, "the owner hears the window's answer")
+    }
+
+    // MARK: notices (Android's ScooterService: out of sight only)
+
+    func testAMissedStartOutOfSightIsOneNoticeForItsScooterUntilTheAlertShows() throws {
+        hub.visibleSource = { false }
+        _ = try missStart()
+        let id = NoticeRequest.id(.missedStart, scooter.id.uuidString)
+        let posted = try XCTUnwrap(center.delivered[id], "out of sight: a notice for this scooter")
+        let m = try XCTUnwrap(hub.view?.missed)
+        XCTAssertEqual(posted.title, L.missedTitle(m))
+        XCTAssertEqual(posted.body, L.missedNotice(m, zone: zone))
+        let adds = center.adds
+        settle(10_000)
+        XCTAssertEqual(center.adds, adds, "once per intention")
+        XCTAssertNil(hub.missed, "no alert while Volt is away")
+        // Volt comes back: the alert shows, and its notice goes.
+        hub.visibleSource = { true }
+        hub.cameToFront()
+        let offered = try XCTUnwrap(hub.missed)
+        hub.missedPresented(offered)
+        XCTAssertNil(center.delivered[id])
+        XCTAssertEqual(center.all, [])
+    }
+
+    func testAConfirmedStartOutOfSightIsANoticeTakenBackWhenThePlanChanges() throws {
+        try connect()
+        settle(5_000)
+        hub.visibleSource = { false }
+        let start = try tonight(23)
+        hub.setManualStart(start); finish()
+        hub.setManual(true); finish()
+        XCTAssertEqual(hub.view?.manualEnabled, true, hub.message ?? "")
+        let id = NoticeRequest.id(.chargeDone, scooter.id.uuidString)
+        let posted = try XCTUnwrap(center.delivered[id], "the scooter confirmed the start out of sight")
+        XCTAssertEqual(posted.title, "", "manual Scheduled charging has no title of its own")
+        XCTAssertEqual(posted.body, L.doneStartSent(L.clock(start, zone: zone)))
+        // Turned off: the plan it spoke for is gone, so is the notice (retireStartSentNotice).
+        hub.setManual(false); finish()
+        XCTAssertNil(center.delivered[id])
+    }
+
+    func testAMeasuringResultOutOfSightIsANoticeAndStaysOnThePage() throws {
+        try beginMeasuring()
+        hub.visibleSource = { false }
+        clock.advance(ChargeMeasureWindow.MAX_MS + 60_000)
+        finish()
+        XCTAssertFalse(hub.measuring)
+        let posted = try XCTUnwrap(center.delivered[NoticeRequest.id(.chargeDone, scooter.id.uuidString)])
+        XCTAssertTrue([L.doneTitleSet, L.doneTitleNotSet].contains(posted.title))
+        XCTAssertNotNil(hub.pageMessage, "the page still has it when the owner comes back")
+        // A new window takes the last one's notice back.
+        hub.visibleSource = { true }
+        if hub.offerMeasure, hub.startMeasuring() { XCTAssertTrue(center.all.isEmpty) }
+    }
+
+    func testASimulationPostsNothing() throws {
+        model.startSimulation(); settle(3_000)
+        hub.visibleSource = { false }
+        let minute = ChargeScheduleHub.minuteOfDay(hub.nowWall(), zone: zone) + 3
+        hub.setManualStart(try ChargeScheduleController.nextOccurrence(hub.nowWall(), minute, zone)); finish()
+        hub.setManual(true); finish()
+        settle(8 * 60_000, step: 1_000)
+        XCTAssertEqual(center.adds, 0, "a simulation never posts")
+        XCTAssertTrue(center.all.isEmpty)
     }
 
     func testANewSimulationStartsWithNoSchedule() throws {
