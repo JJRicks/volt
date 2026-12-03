@@ -172,7 +172,8 @@ struct ScooterCard: View {
                         .frame(width: VoltMetrics.scooterMenu, height: VoltMetrics.scooterMenu)
                         .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.raised))
                 }
-                .accessibilityLabel(L.forgetThis)
+                // With Find at a new address in it, the menu is Android's Edit button; Forget alone keeps its name.
+                .accessibilityLabel(find == nil ? L.forgetThis : TextCatalog.string("more_scooters_edit_named", row.title))
             }
         }
         .contextMenu {
