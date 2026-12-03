@@ -97,10 +97,11 @@ final class LiveActivities {
             || next.action != cur.state.action || next.saving != cur.state.saving || next.text != cur.state.text && cur.state.reading == nil
             || next.linkDown != cur.state.linkDown || next.endedTitle != cur.state.endedTitle
             || (next.plannedEnd == nil) != (cur.state.plannedEnd == nil)
-            // With the link down nothing else renews it, so a planned end that moved goes out; linked, one that moved
-            // later goes out at once too (#739 r1 F04): the card turns at the end it holds even if Volt stops running.
+            // With the link down nothing else renews it, so a planned end that moved goes out; linked, with the readings,
+            // except one that moved later while the card holds an end due before its next stale date (#739 r1 F04): that
+            // card would turn ended there if Volt stopped running first.
             || next.linkDown && abs((next.plannedEnd?.timeIntervalSince1970 ?? 0) - (cur.state.plannedEnd?.timeIntervalSince1970 ?? 0)) > 1
-            || (next.plannedEnd?.timeIntervalSince1970 ?? 0) - (cur.state.plannedEnd?.timeIntervalSince1970 ?? 0) > 1
+            || LiveActivities.endMovedLater(cur.state.plannedEnd, next.plannedEnd, now())
         if next.kind != cur.state.kind || next.actionLabel != cur.state.actionLabel { actionInFlight = nil }
         // Live charging: what the card shows changed (ChargeLiveState.Reposts: a whole percent, the finish time, the
         // state, the power by 10 W and 10 % at most every 30 s) goes out at once; the rest renews it every gapMs.
@@ -135,15 +136,20 @@ final class LiveActivities {
         center.update(key: cur.key, state: cur.state, staleDate: LiveActivities.staleDate(cur.state, t))
     }
 
-    /// 30 s ahead; for a ride with its automatic end planned, that end: the card keeps the ride (clock, Stop) until then,
-    /// and then shows it ended, whether or not Volt runs again. iOS draws a card again only at its stale date, so a
-    /// linked countdown takes the end too (#739 r1 F01): a stale turn 30 s in would be the last one, and the ride's title
-    /// and Stop would stay past the end. A countdown runs only while the ride stands still (no motion) or the scooter is
-    /// off, so the distance it shows meanwhile doesn't change.
+    /// 30 s ahead; for a ride whose link is down with its automatic end planned, that end: the card keeps the ride
+    /// (clock, Stop) until then, and then shows it ended, whether or not Volt runs again.
     static func staleDate(_ s: VoltLiveAttributes.ContentState, _ t: Int64) -> Date {
         let soon = Date(timeIntervalSince1970: Double(t + LiveActivities.staleMs) / 1000)
         guard s.endedTitle != nil, let end = s.plannedEnd else { return soon }
-        return end
+        // Link down: nothing renews it, so the planned end is when the card turns. Linked: renewed as usual, and turned
+        // at the end if that comes first.
+        return s.linkDown ? end : Swift.min(soon, end)
+    }
+
+    /// The planned end moved more than a second later while the one shown is due before the card's next stale date.
+    static func endMovedLater(_ shown: Date?, _ next: Date?, _ t: Int64) -> Bool {
+        guard let shown, let next, next.timeIntervalSince(shown) > 1 else { return false }
+        return shown.timeIntervalSince1970 * 1000 <= Double(t + LiveActivities.staleMs)
     }
 
     private func end(_ key: String) {

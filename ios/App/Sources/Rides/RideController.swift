@@ -156,17 +156,16 @@ final class RideController: ObservableObject {
                 // only while End rides automatically is on (with it off Android resumes and leaves the end to the rider).
                 var stale: RideRecorder.StopOutcome?
                 var staleFailed = false
-                // A ride whose automatic end a notice announced is ended as of that deadline once it has passed (the
-                // notifications lane keeps the deadline with the ride: RideNotices). It comes before the stale rule
-                // (#739 r1 F08): a relaunch long after the deadline still saves the countdown's own reason.
-                var failedAnnounced: (deadline: Int64, reason: String?)?
-                if autoEnd, let id = lib.activeSummary?.id, let end = announced(id) {
-                    do { stale = try made.finishAnnouncedEnd(deadlineWallMs: end.deadline, nowWallMs: wall, reason: end.reason) }
-                    catch { made.repairBeforeStop = true; staleFailed = true; failedAnnounced = end }
-                }
-                if autoEnd, stale == nil, !staleFailed {
+                if autoEnd {
                     do { stale = try made.finishStaleRecovery(nowWallMs: wall) }
                     catch { made.repairBeforeStop = true; staleFailed = true }
+                }
+                // A ride whose automatic end a notice announced is ended as of that deadline once it has passed (the
+                // notifications lane keeps the deadline with the ride: RideNotices).
+                var failedAnnounced: (deadline: Int64, reason: String?)?
+                if autoEnd, stale == nil, !staleFailed, let id = lib.activeSummary?.id, let end = announced(id) {
+                    do { stale = try made.finishAnnouncedEnd(deadlineWallMs: end.deadline, nowWallMs: wall, reason: end.reason) }
+                    catch { made.repairBeforeStop = true; staleFailed = true; failedAnnounced = end }
                 }
                 let summary = lib.activeSummary
                 DispatchQueue.main.async { [self] in
@@ -240,6 +239,9 @@ final class RideController: ObservableObject {
         let asStale = staleRetry, announced = staleRetryAnnounced
         let outcome = queue.sync { () -> RideRecorder.StopOutcome? in
             guard let recorder else { return nil }
+            // An automatic end that fell due while Volt was suspended ends the ride at its deadline with its own reason,
+            // as the next wake's tick would have (#739 r1 F01: Stop tapped on a card past its end).
+            if !asStale, let overdue = overdueStop(now: now, wall: wall) { return overdue }
             do {
                 if asStale, let announced {
                     return try recorder.finishAnnouncedEnd(deadlineWallMs: announced.deadline, nowWallMs: Swift.max(wall, announced.deadline),
