@@ -594,15 +594,27 @@ extension BackupArchive {
         plain.withUnsafeBytes { hash.update($0) }
         return hash.finish()
     }
-    /// ChargeSessionStore.reassignJournal on a staged (private, plain) copy.
-    private static func reassignCharge(_ journal: URL, _ profile: String) throws {
+    /// ChargeSessionStore.reassignJournal on a staged (private, plain) copy. As Java: the new file is written and flushed,
+    /// then given the journal's modification time (whole milliseconds, File.lastModified's), then renamed over it. The
+    /// charge store orders sessions by that date (staging set it to the charge's start), so a re-associated charge
+    /// keeps its place.
+    static func reassignCharge(_ journal: URL, _ profile: String) throws {
         guard let rewritten = ChargeLibrary.reassignJournal(try Data(contentsOf: journal), profile: profile) else {
             throw BackupError("backup_engine_backup_contains_unreadable_ride")
         }
+        let modified = lastModifiedMs(journal)
         let temporary = URL(fileURLWithPath: journal.path + ".mapping")
         var bytes = [UInt8](rewritten)
-        try Durable.writeFile(temporary, &bytes)
-        try Durable.replace(temporary, journal)
+        do {
+            try Durable.writeFile(temporary, &bytes)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(modified) / 1000)], ofItemAtPath: temporary.path)
+            try Durable.replace(temporary, journal)
+        } catch { try? FileManager.default.removeItem(at: temporary); throw error }
+    }
+    /// File.lastModified: whole milliseconds, 0 when unknown.
+    static func lastModifiedMs(_ url: URL) -> Int64 {
+        guard let date = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date else { return 0 }
+        return Int64((date.timeIntervalSince1970 * 1000).rounded(.down))
     }
 
     /// Replace everything: backup values for every assigned and unassigned key, this phone's excluded keys kept; a

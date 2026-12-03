@@ -83,7 +83,7 @@ final class BackupPlannerParityTests: XCTestCase {
     /// Every request: Java's destinations, its plan in every field (or its refusal), the re-associated staged files,
     /// and the store after applying the Swift plan.
     func testPlansMatchJavaInEveryField() throws {
-        var plans = 0, refusals = 0, applied = 0
+        var plans = 0, refusals = 0, applied = 0, datedCharges = 0
         for variant in variants {
             let name = variant["name"] as! String
             for (i, request) in (variant["requests"] as! [[String: Any]]).enumerated() {
@@ -127,6 +127,12 @@ final class BackupPlannerParityTests: XCTestCase {
                 let stage = "no_backup/app-data-transfer/stage-00000000-0000-0000-0000-000000000000/"
                 let staged = try store.tree().filter { $0.key.hasPrefix(stage) }
                 XCTAssertEqual(Dictionary(uniqueKeysWithValues: staged.map { (String($0.key.dropFirst(stage.count)), $0.value) }), map(request["stagedAfter"]), label)
+                // The staged charges keep their modification time through re-association (Java's reassignJournal).
+                let times = request["chargeTimes"] as! [String: NSNumber]
+                for (file, ms) in times {
+                    XCTAssertEqual(BackupArchive.lastModifiedMs(prepared.data.appendingPathComponent("files/charge-recordings/" + file)), ms.int64Value, "\(label): \(file)'s date")
+                    datedCharges += 1
+                }
                 // Stable: planning again gives the same plan.
                 XCTAssertTrue(plan.same(try BackupArchive.plan(store, prepared, categories, replace: replace, chosen: chosen)), label)
                 try BackupTransaction.apply(store, plan, planner: VoltBackupPlanner())
@@ -134,7 +140,8 @@ final class BackupPlannerParityTests: XCTestCase {
                 applied += 1
             }
         }
-        print("BackupPlannerParityTests: \(plans) plans, \(refusals) refusals, \(applied) applied, all as Java")
+        print("BackupPlannerParityTests: \(plans) plans, \(refusals) refusals, \(applied) applied, \(datedCharges) charge dates, all as Java")
+        XCTAssertGreaterThan(datedCharges, 20)
         XCTAssertGreaterThanOrEqual(plans, 10); XCTAssertGreaterThanOrEqual(refusals, 6)
     }
 
@@ -268,5 +275,22 @@ final class BackupPlannerParityTests: XCTestCase {
         let add = try BackupArchive.destinations(store, adding, ["scooters"])[0]
         var chosen = OrderedMap<String>(); chosen.put(add.source, add.source)
         XCTAssertTrue(try BackupArchive.plan(store, adding, ["scooters"], replace: false, chosen: chosen).lines.contains("Scooters: adds 1 · 0 already here"))
+    }
+
+    /// A re-associated charge keeps its modification time to the millisecond, as Java's reassignJournal sets it on the
+    /// new file before the rename (the date is set explicitly here; nothing depends on elapsed time).
+    func testReassociatedChargeKeepsItsDate() throws {
+        let (_, prepared) = try phone(variants[0], "charge-date")
+        let charge = prepared.charges.first { $0.readable }!
+        let file = prepared.data.appendingPathComponent("files/" + charge.path)
+        for ms: Int64 in [1_000_000_000_123, 1_760_300_000_000, 1] {
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(ms) / 1000)], ofItemAtPath: file.path)
+            XCTAssertEqual(BackupArchive.lastModifiedMs(file), ms)
+            let target = ms == 1 ? charge.profile : "c0000000-0000-4000-8000-00000000000c"
+            try BackupArchive.reassignCharge(file, target)
+            XCTAssertEqual(ChargeLibrary.inspectJournal(try Data(contentsOf: file))?.profile, target)
+            XCTAssertEqual(BackupArchive.lastModifiedMs(file), ms, "the date travels with the re-associated charge")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path + ".mapping"))
+        }
     }
 }

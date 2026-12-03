@@ -164,6 +164,12 @@ final class ParityExportBackupPlanner {
             BackupArchive.Plan again = BackupArchive.plan(store, p, categories, replace, chosen);
             if (!plan.same(again)) throw new AssertionError("planning twice differs: " + variant);
             out.key("stagedAfter"); ParityExportBackupPlan.pairs(out, ParityExportBackupPlan.tree(p.directory, blobs, false));
+            // The staged charges' modification times after the plan re-associated them (staging dates each by its start;
+            // ChargeSessionStore.reassignJournal keeps that date): the charge store orders by it.
+            out.key("chargeTimes").open('{');
+            File[] charges = new File(p.data, "files/charge-recordings").listFiles();
+            if (charges != null) { Arrays.sort(charges); for (File f : charges) out.key(f.getName()).num(f.lastModified()); }
+            out.close('}');
             BackupTransaction.apply(store, plan);
             out.key("after"); ParityExportBackupPlan.pairs(out, ParityExportBackupPlan.state(store, blobs));
             out.close('}');
