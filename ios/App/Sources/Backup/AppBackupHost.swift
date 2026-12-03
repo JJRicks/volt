@@ -39,18 +39,29 @@ enum AppBackupHost {
         #endif
     }
 
-    /// The app's writers, paused around every backup and restore (ScooterService.prepareDataMaintenance): a ride being
-    /// recorded refuses both with Android's words (dataMaintenanceUnavailable), as does a Ride library still opening; a
-    /// pause ends the connection, its counted maintenance and readings written first (AppModel.dropConnection), so
-    /// nothing writes settings or readings meanwhile. As on Android, the app starts afresh after a restore (the screens'
-    /// job). Called once the model exists.
+    /// The app's writers, paused around every backup and restore (ScooterService.prepareDataMaintenance). A ride being
+    /// recorded refuses both with Android's words (dataMaintenanceUnavailable), as do a Ride library still opening and
+    /// the charging schedule's work (busy, measuring, a test). A pause ends the connection, its counted maintenance and
+    /// readings written first (AppModel.dropConnection), so nothing writes settings or readings meanwhile. As on Android,
+    /// the app starts afresh after a restore (the screens' job). Called once the model exists.
     static func register(_ model: AppModel) {
         let onMain = { (work: @escaping () -> Void) in if Thread.isMainThread { work() } else { DispatchQueue.main.sync(execute: work) } }
-        storage?.writers.register(BackupWriters.Writer(name: "rides", busy: { [weak model] in
+        storage?.writers.register(BackupWriters.Writer(name: "app", busy: { [weak model] in
             var reason: String?
-            onMain { reason = model.flatMap { $0.rides.recording ? "service_stop_recording_first" : $0.rides.awaitingLibrary ? "service_maintenance_in_progress" : nil } }
+            onMain { reason = model.flatMap(busy) }
             return reason
         }, pause: { [weak model] in onMain { model?.dropConnection() } }))
+    }
+
+    /// ScooterService.dataMaintenanceUnavailable's checks the iPhone has, in its order.
+    static func busy(_ model: AppModel) -> String? {
+        if model.rides.awaitingLibrary { return "service_maintenance_in_progress" }
+        if model.rides.recording { return "service_stop_recording_first" }
+        let schedule = model.chargeSchedule
+        if schedule.controller.busy() { return "service_wait_charging_schedule" }
+        if schedule.measure.measuring() { return "service_wait_measuring" }
+        if schedule.controller.testing() { return "service_wait_schedule_test" }
+        return nil
     }
 
     #if DEBUG

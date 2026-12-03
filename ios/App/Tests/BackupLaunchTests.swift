@@ -32,6 +32,7 @@ final class BackupLaunchTests: XCTestCase {
         let storage = try XCTUnwrap(AppBackupHost.storage)
         let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, ridesRoot: folder)
         AppBackupHost.register(model)
+        XCTAssertNil(AppBackupHost.busy(model), "idle: nothing recording, no library opening, no charging schedule work")
         XCTAssertNoThrow(try storage.writers.whilePaused { XCTAssertTrue(storage.writers.paused) })
         XCTAssertFalse(storage.writers.paused)
     }
