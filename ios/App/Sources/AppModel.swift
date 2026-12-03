@@ -40,6 +40,8 @@ final class AppModel: ObservableObject {
     /// Scheduled charging and Charge done by (the Battery & charging page): one controller, a record per scooter.
     private(set) lazy var chargeSchedule = ChargeScheduleHub(model: self, defaults: settings)
     private(set) lazy var chargeAlerts = ChargeAlertHub(model: self, defaults: settings) // battery alerts (Views/Battery/ChargeAlertHub.swift)
+    /// Charge recording, Charge history and what the saved charges teach (ChargeRecordingController; AppModel+Charging).
+    private(set) lazy var charges = makeCharges()
     private(set) lazy var notices: Notices = makeNotices() // notifications (Notifications/NoticeWiring.swift)
     private(set) lazy var restoration = RestorationHost(model: self) // Bluetooth state restoration (Connection/Restoration.swift)
     private var refreshTimer: Timer?
@@ -63,6 +65,7 @@ final class AppModel: ObservableObject {
         rides.onRecordingChanged = { [weak self] in self?.objectWillChange.send(); self?.applyWorkPolicy() }
         rides.backgroundTime = { [weak self] in self?.holdBackgroundTime }
         _ = chargeSchedule // follows every connection from launch (observe only: it never writes at connect)
+        charges.open() // Android opens its charge store when its service starts: an interrupted recording is closed now
         _ = notices // the launch replan and a tap that opened Volt (Notifications/NoticeWiring.swift)
     }
 
@@ -308,7 +311,7 @@ final class AppModel: ObservableObject {
             self?.objectWillChange.send()
             // A Bluetooth event that wakes a suspended app runs an overdue background stop (the timer couldn't), after
             // this change has been published.
-            DispatchQueue.main.async { self?.checkBackgroundStopOnWake(); self?.rides.linkChanged() }
+            DispatchQueue.main.async { self?.checkBackgroundStopOnWake(); self?.charges.linkChanged(); self?.rides.linkChanged() }
         }
         // The charging rule ages its readings: re-read them every few seconds even if nothing arrives.
         refreshTimer?.invalidate()
@@ -372,7 +375,7 @@ final class AppModel: ObservableObject {
     var workReasons: WorkReasons {
         if let workReasonsSource { return workReasonsSource() }
         return WorkReasons(recording: rides.recording, // isRecording(): ride recording
-                    chargeRecording: false,  // isChargeRecording(): charge recording
+                    chargeRecording: charges.recording, // isChargeRecording(): charge recording
                     holding: chargeSchedule.holding, // holding(): Charge done by measuring, a schedule test (no keep-on yet)
                     chargeAlertHold: chargeAlerts.hold,  // chargeAlertHold(): a watched charge alert or its alarm
                     chargeLiveHold: false,   // chargeLiveHold(): Live charging

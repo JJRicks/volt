@@ -17,6 +17,12 @@ final class BatteryArea: VoltArea {
         r.root { content in MissedStartRoot(content: content) }
         #if DEBUG
         r.scene(where: { $0.hasPrefix("battery") }) { s, model, router in BatteryRenders.prepare(s, model: model, router: router) }
+        // Charging (ChargeRenders): charges kept in a temporary root, never the app's own folder.
+        let chargesRoot = FileManager.default.temporaryDirectory.appendingPathComponent("volt-render-charges", isDirectory: true)
+        r.scene(where: ChargeRenders.handles, options: { _ in
+            try? FileManager.default.removeItem(at: chargesRoot)
+            return AreaRegistry.ModelOptions(ridesRoot: chargesRoot)
+        }) { s, model, router in ChargeRenders.prepare(s, model: model, router: router) }
         #endif
     }
 }
