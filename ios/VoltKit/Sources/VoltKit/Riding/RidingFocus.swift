@@ -157,7 +157,7 @@ public enum RidingFocus {
     }
     /// Java's Math.round(float).
     /// Java's Math.round(float): NaN as 0, clamped to int's range.
-    static func round(_ x: Float) -> Int {
+    public static func round(_ x: Float) -> Int {
         if x.isNaN { return 0 }
         let r: Double = (Double(x) + 0.5).rounded(.down)
         if r >= 2_147_483_647.0 { return Int(Int32.max) }

@@ -96,6 +96,13 @@ final class RidingScreenTests: XCTestCase {
         RidingModel.reduceMotionOverride = nil
     }
 
+    /// Stands still until the stopped controls show (Android's stopped gate), at most ten scripted seconds.
+    private func standStill(_ m: RidingModel, file: StaticString = #filePath, line: UInt = #line) {
+        transport.ride(speedTenths: 0)
+        for _ in 0..<10 where !m.snapshot.stoppedShown { clock.advance(1_000); settle() }
+        XCTAssertTrue(m.snapshot.stoppedShown, "the stopped controls show", file: file, line: line)
+    }
+
     private func settle() {
         for _ in 0..<5 { app.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     }
@@ -206,8 +213,9 @@ final class RidingScreenTests: XCTestCase {
             XCTAssertEqual(again, first, "the fit never changes while riding")
         }
         XCTAssertEqual(made, 1)
-        // An edit starts a new fit.
-        _ = m.openPicker()
+        // An edit (made stopped, where the tune menu opens) starts a new fit.
+        standStill(m)
+        XCTAssertTrue(m.openPicker())
         let edited = m.config.layout()
         _ = edited.setFrame(RidingLayout.HALO)
         m.save(edited)
@@ -381,7 +389,8 @@ final class RidingScreenTests: XCTestCase {
         connect()
         let m = open()
         XCTAssertEqual(m.snapshot.readings[RidingLayout.GPS_ACCURACY]?.main, "—", "shown as Android's no-fix dash")
-        _ = m.openPicker()
+        standStill(m)
+        XCTAssertTrue(m.openPicker())
         let editor = RidingEditor(config.layout())
         _ = editor.set(RidingLayout.TENTHS, false)
         m.save(editor.working)

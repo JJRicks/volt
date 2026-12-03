@@ -88,7 +88,7 @@ final class RidingModel: ObservableObject {
     private var token = 0
     private var hideToken = 0
     private var override: NightSchedule.Override?
-    private var nightState = NightSchedule.State(night: false, nextMs: -1, source: nil, today: nil)
+    private var nightState = NightSchedule.state(mode: NightSchedule.OFF, schedule: nil, startMin: 0, endMin: 0, place: nil, zone: .current, nowMs: 0)
     private var fastestKmh = 0.0
     private var wasRecording = false
     private var savedWallMs: Int64?
@@ -395,7 +395,7 @@ final class RidingModel: ObservableObject {
     private func speedLast(_ n: inout RidingSnapshot, now: Int64, units: String) {
         let speed = session.values.speed(now)
         guard speed.kmh == nil, let last = speed.lastKmh else { return }
-        let figure = UnitWords.quantity(DisplayUnits.fixed(RidingFocus.distance(last, units), 1), RidingShownFormat.speedUnit(units))
+        let figure = RidingShownFormat.quantity(RidingShownFormat.decimal(RidingFocus.distance(last, units), 1), RidingShownFormat.speedUnit(units))
         n.speedLast = TextCatalog.string("riding_speed_last", figure)
     }
 

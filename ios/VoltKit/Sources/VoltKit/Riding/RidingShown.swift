@@ -80,10 +80,10 @@ public enum RidingShownFormat {
     public static func speedUnit(_ units: String) -> String { km(units) ? UnitWords.kmh : UnitWords.mph }
     public static func distanceUnit(_ units: String) -> String { km(units) ? UnitWords.km : UnitWords.mi }
     /// Java's String.format("%.Nf") in Locale.US.
-    static func decimal(_ value: Double, _ decimals: Int) -> String { DisplayUnits.fixed(value, decimals) }
+    public static func decimal(_ value: Double, _ decimals: Int) -> String { DisplayUnits.fixed(value, decimals) }
     /// Java's Math.round then Long.toString.
-    static func integer(_ value: Double) -> String { String(RidingValues.round(value)) }
-    static func quantity(_ number: String, _ unit: String) -> String { UnitWords.quantity(number, unit) }
+    public static func integer(_ value: Double) -> String { String(RidingValues.round(value)) }
+    public static func quantity(_ number: String, _ unit: String) -> String { UnitWords.quantity(number, unit) }
 
     /// Android's DisplayTime.clockSeconds: the clock with seconds, on the rider's 12 or 24 hours ("" for no time).
     public static func clockSeconds(wallMs: Int64, use24Hour: Bool, zone: TimeZone, locale: Locale) -> String {
