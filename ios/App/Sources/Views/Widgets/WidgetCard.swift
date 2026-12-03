@@ -301,11 +301,21 @@ struct WordWrapLayout: Layout {
 
 struct WordWrapText: View {
     let text: String
+
+    /// The widest word by letters (a line break never falls inside one).
+    static func longestWord(_ text: String) -> String {
+        let words: [Substring] = text.split(separator: " ")
+        var best: Substring = Substring(text)
+        var bestCount = -1
+        for word in words where word.count > bestCount { best = word; bestCount = word.count }
+        return String(best)
+    }
+
     var lines: Int? = nil
     var alignment: TextAlignment = .leading
 
     var body: some View {
-        let longest = text.split(whereSeparator: { $0.isWhitespace }).max(by: { $0.count < $1.count }).map(String.init) ?? text
+        let longest = WordWrapText.longestWord(text)
         WordWrapLayout {
             Text(longest).lineLimit(1).fixedSize().hidden()
             Text(text).lineLimit(lines).multilineTextAlignment(alignment).fixedSize(horizontal: false, vertical: true)

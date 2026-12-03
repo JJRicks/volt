@@ -123,4 +123,10 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertEqual(ShortcutsWidget.columns(count: 4, width: 150, textScale: 2), 1, "text grows the columns")
         XCTAssertEqual(ShortcutsWidget.columns(count: 0, width: 300, textScale: 1), 1)
     }
+
+    func testWordWrapKnowsTheLongestWord() {
+        XCTAssertEqual(WordWrapText.longestWord("Usable ride energy"), "energy")
+        XCTAssertEqual(WordWrapText.longestWord("Shortcuts"), "Shortcuts")
+        XCTAssertEqual(WordWrapText.longestWord(""), "")
+    }
 }
