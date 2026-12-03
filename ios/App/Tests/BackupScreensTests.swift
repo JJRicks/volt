@@ -48,6 +48,13 @@ final class BackupScreensTests: XCTestCase {
         let watch = f.$page.sink { if $0 == .backUp || $0 == .ended { done.fulfill() } }
         wait(for: [done], timeout: 30)
         watch.cancel()
+        // The count ends (BackupFlow.submit) with `operations -= 1` posted to the main queue after the page update that
+        // fulfilled the wait, and a slow runner can still hold it here. Let it run before going inline: otherwise
+        // `running` stays true, requestClose() does nothing, and a toMain read on the worker after the swap below would
+        // run it off the main thread.
+        let end = Date().addingTimeInterval(30)
+        while f.running && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertFalse(f.running, "the count's work has finished")
         f.worker = { $0() }
         f.toMain = { $0() }
         return f
