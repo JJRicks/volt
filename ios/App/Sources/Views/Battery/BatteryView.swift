@@ -260,9 +260,14 @@ private struct PanelSections<Schedule: View>: View {
             VoltSectionLabel(text: L.batteryModesTitle)
             groupCard { rows(modes) }
         }
-        if hub.testOffered {
+        let charger = ChargerRow.offered(connection)
+        if hub.testOffered || charger {
             VoltSectionLabel(text: L.batteryEstimatesTitle)
-            groupCard { TestRow(hub: hub, tap: testTap) }
+            groupCard {
+                if charger { ChargerRow(connection: connection) }
+                if charger && hub.testOffered { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
+                if hub.testOffered { TestRow(hub: hub, tap: testTap) }
+            }
         }
         Color.clear.frame(height: 0)
             .confirmationDialog(asking?.words ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),

@@ -70,6 +70,8 @@ final class BatteryScheduleTests: XCTestCase {
     private var transports: [SceneTransport] = []
     private var charge = SimulationScene.Charge()
     private var advertisedPid = SimulationScene.advertisedPid
+    /// Replaces the simulated scooter's serial reply (synthetic).
+    private var serialOverride: String?
     private let zone = TimeZone(identifier: "America/Boise")!
     /// The phone's wall clock in these tests: a fixed evening, moving with the scheduler.
     private var wallBase: Int64 = 0
@@ -100,6 +102,7 @@ final class BatteryScheduleTests: XCTestCase {
         m.makeTransport = { [unowned self] _, _ in
             let t = SceneTransport(scheduler: self.clock, charge: self.charge, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
             t.advertisedPid = self.advertisedPid
+            if let serial = self.serialOverride { t.configure = { $0.scooter.replies[.serial] = [0] + Array(serial.utf8) } }
             self.transports.append(t)
             return t
         }
@@ -240,21 +243,24 @@ final class BatteryScheduleTests: XCTestCase {
         XCTAssertNotEqual(model.connection?.session?.decision("timed_charging").current, 1)
     }
 
-    func testAScheduleTurnedOffElsewhereShowsOff() throws {
+    func testAStartChangedElsewhereIsFollowedWithoutWriting() throws {
         let c = try connect()
-        hub.setManualStart(try tonight(23)); finish()
+        let ours = try tonight(23)
+        hub.setManualStart(ours); finish()
         hub.setManual(true); finish()
         XCTAssertEqual(hub.view?.manualEnabled, true)
-        // The official app turns it off: the next status reports it off and the page follows, writing nothing.
+        // The official app moves the charging time: the next status reports another start, and the page follows it
+        // (Android's "Charging time changed on the scooter"), writing nothing.
         let before = transport.changes.count
         let scooter = transport.scene.scooter
-        if var status = scooter.replies[.vehicle], let f = ScooterCommands.feature("timed_charging") {
-            status[f.payloadOffset + 1] = UInt8(Int(status[f.payloadOffset + 1]) & ~f.readbackMask & 255)
+        if var status = scooter.replies[.vehicle], status.count >= 32 {
+            status[29] = status[29] &+ 1
             scooter.replies[.vehicle] = status
         }
         settle(6_000)
-        XCTAssertEqual(c.session?.decision("timed_charging").current, 0)
-        XCTAssertEqual(hub.view?.manualEnabled, false, "the switch shows the scooter's side")
+        XCTAssertNotNil(c.session?.telemetry.number("scheduled_charge_time_raw"))
+        XCTAssertEqual(hub.view?.status, "Charging time changed on the scooter")
+        XCTAssertNotEqual(hub.view?.startWallMs, ours, "the scooter's start is shown, not Volt's")
         XCTAssertEqual(transport.changes.count, before, "observing never writes")
     }
 
@@ -280,13 +286,28 @@ final class BatteryScheduleTests: XCTestCase {
         XCTAssertEqual(hub.view?.manualStartWallMs ?? 0, 0)
     }
 
-    func testAModelWithoutTheScheduleOffersNone() throws {
-        advertisedPid = "9999" // an advertised model that disagrees with the UT5 MAX serial: no schedule to write
-        scooter.advertisedPid = advertisedPid
+    func testAModelWithoutTheScheduleIsRefused() throws {
+        // A scooter Volt can't identify (no advertised model, a serial of no known family): no schedule to write.
+        advertisedPid = ""
+        serialOverride = "X0000000US0000001"
+        scooter.advertisedPid = ""
         model.store.put(scooter)
-        try connect()
-        if ControlsPages.rowOffered("timed_charging", model.connection?.session?.descriptor) { throw XCTSkip("this model has the schedule") }
+        let c = try connect()
+        XCTAssertFalse(ControlsPages.rowOffered("charge_start", c.session?.descriptor))
         XCTAssertFalse(hub.doneByOffered)
+        XCTAssertNotNil(hub.view?.manualTimeBlockedReason, "the start row says why")
+        let before = transport.changes.count
+        hub.setManualStart(try tonight(23)); finish()
+        hub.setManual(true); finish()
+        XCTAssertEqual(transport.changes.count, before, "MutationGate refuses an unidentified model: nothing goes out")
+        XCTAssertNotNil(hub.message)
+    }
+
+    func testAStatusWithoutTheStartFieldIsRefused() throws {
+        try connect()
+        // The status stops carrying the charging start (offset 28): the gate has no field to write against.
+        transport.scene.scooter.replies[.vehicle] = Array(transport.scene.scooter.replies[.vehicle]!.prefix(26))
+        settle(3_000)
         let before = transport.changes.count
         hub.setManualStart(try tonight(23)); finish()
         XCTAssertEqual(transport.changes.count, before)
@@ -365,6 +386,26 @@ final class BatteryScheduleTests: XCTestCase {
         XCTAssertFalse(blocked.isEmpty)
         hub.setDoneBy(true); finish()
         XCTAssertEqual(transport.changes.count, before)
+    }
+
+    // MARK: Charger for estimates
+
+    func testTheChargerChoiceIsKeptPerScooterAndFeedsTheEstimate() throws {
+        let c = try connect()
+        XCTAssertTrue(ChargerRow.offered(c), "the UT5 MAX's reference tells chargers apart")
+        XCTAssertNil(c.chosenCharger, "Automatic by default")
+        let before = transport.changes.count
+        c.setChosenCharger(.highSpeed)
+        XCTAssertEqual(c.chosenCharger, .highSpeed)
+        // The connection keeps its preferences in the app's defaults (as the time tile's choice): Android's key and value.
+        let key = "charge_charger_" + scooter.id.uuidString
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        XCTAssertEqual(UserDefaults.standard.string(forKey: key), "HIGH_SPEED")
+        XCTAssertEqual(c.chargeEstimator?.setup.chosenCharger, .highSpeed, "estimates use it at once")
+        c.setChosenCharger(nil)
+        XCTAssertNil(c.chosenCharger)
+        XCTAssertNil(c.chargeEstimator?.setup.chosenCharger)
+        XCTAssertEqual(transport.changes.count, before, "an estimate setting: nothing goes to the scooter")
     }
 
     // MARK: the work policy

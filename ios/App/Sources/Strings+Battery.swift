@@ -73,6 +73,17 @@ extension L {
     /// The context's estimate reason is an English id (ChargeScheduleText shows it in the current language).
     static var chargerDetectionEnglish: String { TextCatalog.render("service_charger_detection", language: "en") }
 
+    // MARK: Charger for estimates
+    static var chargerRow: String { TextCatalog.string("main_row_charger") }
+    static var chargerAutomatic: String { TextCatalog.string("main_row_automatic") }
+    static var chargerAuto: String { TextCatalog.string("main_charger_auto") }
+    static func chargerAutoFamily(_ family: String) -> String { TextCatalog.string("main_row_auto_family", family) }
+    static var chargerStock: String { TextCatalog.string("main_row_stock") }
+    static var chargerHighSpeed: String { TextCatalog.string("main_row_high_speed") }
+    static var chargerDetected: String { TextCatalog.string("main_row_detected") }
+    static var chargerIntro: String { TextCatalog.string("main_charger_intro") }
+    static var chargerNote: String { TextCatalog.string("main_charger_note") }
+
     // MARK: A missed start (ScooterService.missedStartTitle, missedStartText in the app)
     static var turnOffSchedule: String { TextCatalog.string("main_schedule_turn_off_schedule") }
     static func missedTitle(_ m: ChargeScheduleController.Missed) -> String {

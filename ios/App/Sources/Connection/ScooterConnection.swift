@@ -392,14 +392,29 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         if let pref = chargeTimePref { prefs.set(pref, ChargeTimeReadings.encode(chargeTimePreferred)) }
     }
 
+    /// Charger for estimates (Android's charge_charger_<profile>): nil is Automatic. Saved scooters only.
+    var chosenCharger: ChargeSessionStore.Charger? {
+        guard let id = scooterID, let pref = PrefsRegistry.App.chargeCharger(id.uuidString), let raw = prefs.get(pref) else { return nil }
+        return ChargeSessionStore.Charger(rawValue: raw)
+    }
+
+    /// The owner's choice (nil: Automatic), kept for this scooter; the estimator takes it at once (its reference gate resets).
+    func setChosenCharger(_ charger: ChargeSessionStore.Charger?) {
+        guard let id = scooterID, let pref = PrefsRegistry.App.chargeCharger(id.uuidString) else { return }
+        prefs.set(pref, charger?.rawValue ?? "")
+        if let estimator = chargeEstimator { estimator.setup.chosenCharger = charger }
+        objectWillChange.send()
+        refresh()
+    }
+
     /// The estimator's setup for this session: the saved scooter's profile, the transport's serial, the model's products.
     private func chargeSetup(_ s: Session) -> ChargeEstimator.Setup {
         let d = s.descriptor
         // The simulation's charger is the one its scene plugged in (Android's simulation does the same); a real scooter's
-        // is Automatic: detection, then the learned match (none yet on iPhone).
+        // is the owner's Charger for estimates (chosenCharger), else Automatic: detection, then the learned match (none yet on iPhone).
         return ChargeEstimator.Setup(profile: chargeProfile, serial: s.serial ?? "",
                                      referenceProduct: ModelRegistry.chargeReferenceProduct(d), finishProduct: ModelRegistry.chargeFinishProduct(d),
-                                     chosenCharger: isSimulated ? SimulationScene.charger : nil)
+                                     chosenCharger: isSimulated ? SimulationScene.charger : chosenCharger)
     }
 
     /// One pass of Android's order: the frame through the charge observers (observe: a new reading arrived, or the link

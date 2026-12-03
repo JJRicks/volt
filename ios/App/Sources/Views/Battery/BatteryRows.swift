@@ -200,6 +200,76 @@ struct TestRow: View {
     }
 }
 
+/// Charger for estimates (MainActivity's chargerLine): the family estimates use and why; a tap opens the choice (Auto,
+/// Stock, High-speed). Shown where the model's charging reference tells chargers apart (the UT5 MAX); a saved scooter
+/// only can change it (the simulation's charger is its scene's).
+struct ChargerRow: View {
+    @ObservedObject var connection: ScooterConnection
+    @State private var choosing = false
+
+    static func offered(_ c: ScooterConnection) -> Bool {
+        guard let d = c.session?.descriptor else { return false }
+        return ChargerDetection.supports(ModelRegistry.chargeReferenceProduct(d))
+    }
+
+    var body: some View {
+        let chosen = connection.chosenCharger
+        let effective = chosen ?? connection.chargeEstimator?.charger(connection.nowMs)
+        let family = effective == .highSpeed ? L.chargerHighSpeed : L.chargerStock
+        let detected = chosen == nil && effective != nil
+        let value = effective == nil ? L.chargerAutomatic : detected ? L.chargerAutoFamily(family) : family
+        let editable = !connection.isSimulated && connection.scooterID != nil
+        Button { if editable { choosing = true } } label: {
+            ScheduleRowLayout(symbol: "powerplug", title: L.chargerRow, muted: !editable) {
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(value).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
+                    if detected { Text(L.chargerDetected).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted) }
+                }
+                Image(systemName: "chevron.right").voltSymbol(13, weight: .semibold).foregroundStyle(VoltPalette.muted)
+                    .accessibilityHidden(true)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L.labelValue(L.chargerRow, value))
+        .sheet(isPresented: $choosing) { ChargerSheet(connection: connection) }
+    }
+}
+
+/// showChargerEstimateChoice: Auto, Stock or High-speed, with Android's intro and note.
+private struct ChargerSheet: View {
+    @ObservedObject var connection: ScooterConnection
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let chosen = connection.chosenCharger
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(L.chargerIntro).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                Picker(L.chargerRow, selection: Binding(get: { chosen?.rawValue ?? "" }, set: { raw in
+                    connection.setChosenCharger(ChargeSessionStore.Charger(rawValue: raw))
+                    dismiss()
+                })) {
+                    Text(L.chargerAuto).tag("")
+                    Text(L.chargerStock).tag(ChargeSessionStore.Charger.stock.rawValue)
+                    Text(L.chargerHighSpeed).tag(ChargeSessionStore.Charger.highSpeed.rawValue)
+                }
+                .pickerStyle(.segmented)
+                Text(L.chargerNote).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, VoltMetrics.pageSide)
+            .padding(.top, 8)
+            .background(VoltPalette.background.ignoresSafeArea())
+            .navigationTitle(L.chargerRow)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
 struct ScheduleRowLayout<Trailing: View>: View {
     let symbol: String
     let title: String
