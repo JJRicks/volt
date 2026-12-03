@@ -10,6 +10,12 @@ enum WidgetsDockRule {
     static let dockOrder = [HubPages.ride, HubPages.battery, HubPages.controls, HubPages.data, HubPages.lights, HubPages.service, HubPages.security]
     static let itemPt: CGFloat = 60
 
+    /// A subject's short name under its dock icon (hub_subject_<name>_short).
+    static func shortName(_ id: String) -> String {
+        let key = "hub_subject_" + id.replacingOccurrences(of: "hub.", with: "") + "_short"
+        return TextCatalog.string(key)
+    }
+
     /// HubPages.dockSubjects(widthDp, textScale) over the subjects the iPhone has.
     static func subjects(width: CGFloat, textScale: CGFloat, available: Set<String>) -> [String] {
         let item = itemPt * max(1, textScale)
@@ -38,7 +44,7 @@ struct WidgetsDock: View {
             ForEach(shown, id: \.self) { id in
                 if let subject = registry[id] {
                     NavigationLink(value: subject.route) {
-                        item(icon: HubPages.icon(id), name: TextCatalog.string("hub_subject_" + id.replacingOccurrences(of: "hub.", with: "") + "_short"))
+                        item(icon: HubPages.icon(id), name: WidgetsDockRule.shortName(id))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(HubPages.title(id) ?? id)

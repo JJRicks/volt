@@ -54,7 +54,8 @@ public final class DashboardConfig {
     /// The name of a widget type in the current language (the first type's for an unknown one).
     public static func typeName(_ type: String) -> String {
         let index = types.firstIndex(of: type) ?? 0
-        return TextCatalog.string("dashboard_model_type_" + types[index])
+        let key = "dashboard_model_type_" + types[index]
+        return TextCatalog.string(key)
     }
 
     /// A widget's title as shown: Volt's own (its type's default name, or the shipped example's) in the current language,

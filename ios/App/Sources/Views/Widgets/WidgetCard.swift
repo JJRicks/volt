@@ -59,10 +59,13 @@ struct WidgetCard: View {
     private var heading: some View {
         HStack(spacing: 8) {
             if widget.type == "note" { VoltLineIcon(key: "note", size: 15, fallback: "note.text").foregroundStyle(VoltPalette.muted) }
-            Text(DashboardConfig.displayTitle(widget))
+            // Up to two lines, broken only between words; a word wider than the card ends in an ellipsis (Android's last resort).
+            ViewThatFits(in: .horizontal) {
+                WordWrapText(text: DashboardConfig.displayTitle(widget), lines: 2)
+                Text(DashboardConfig.displayTitle(widget)).lineLimit(1)
+            }
                 .font(VoltTypeSpec(.medium, 13, .subheadline).font)
                 .foregroundStyle(VoltPalette.muted)
-                .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if widget.type == "metric" {
                 WidgetGlyph(key: WidgetReadings.glyph(widget.metric), size: 19).foregroundStyle(VoltPalette.accentText)
@@ -274,5 +277,38 @@ struct WidgetLabel: View {
         .frame(maxWidth: .infinity, alignment: alignment)
         .clipped()
         .accessibilityHidden(true)
+    }
+}
+
+/// Words that wrap only between words (the narrow-label rule: no mid-word breaks, no shrunk text). Its ideal width is
+/// its longest word's, so a ViewThatFits passes it over where even one word doesn't fit; there it is never chosen.
+struct WordWrapLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        let word = subviews[0].sizeThatFits(.unspecified).width
+        let full = subviews[1].sizeThatFits(.unspecified).width
+        let width = max(word, min(proposal.width ?? word, full))
+        let height = subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        subviews[0].place(at: bounds.origin, proposal: .zero)
+        subviews[1].place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+    }
+}
+
+struct WordWrapText: View {
+    let text: String
+    var lines: Int? = nil
+    var alignment: TextAlignment = .leading
+
+    var body: some View {
+        let longest = text.split(whereSeparator: { $0.isWhitespace }).max(by: { $0.count < $1.count }).map(String.init) ?? text
+        WordWrapLayout {
+            Text(longest).lineLimit(1).fixedSize().hidden()
+            Text(text).lineLimit(lines).multilineTextAlignment(alignment).fixedSize(horizontal: false, vertical: true)
+        }
     }
 }

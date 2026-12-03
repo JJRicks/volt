@@ -164,8 +164,9 @@ struct VoltDashboard: View {
                 } else {
                     name.frame(maxWidth: .infinity, alignment: .leading)
                 }
-                // Widgets Home's header has the Ride button (DashboardScreen's header ride pill).
-                if widgets != nil, let openRide { WidgetsRideButton(action: openRide) }
+                // Widgets Home's header has the Ride button (DashboardScreen's header ride pill); at the largest text sizes
+                // it takes its own line under the name, so a long name never breaks inside a word.
+                if widgets != nil, let openRide, !typeSize.isAccessibilitySize { WidgetsRideButton(action: openRide) }
                 // Android's search button sits before the gear; the iPhone has no Search page yet (nav-STATE.md).
                 if let openSettings {
                     Button(action: openSettings) {
@@ -182,6 +183,7 @@ struct VoltDashboard: View {
                     .accessibilityLabel(L.settings)
                 }
             }
+            if widgets != nil, let openRide, typeSize.isAccessibilitySize { WidgetsRideButton(action: openRide).padding(.top, 6) }
         }
         .padding(.top, 4)
         .padding(.bottom, 4)

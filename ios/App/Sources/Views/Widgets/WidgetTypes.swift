@@ -18,7 +18,8 @@ struct OverviewWidget: View {
                     Text(TextCatalog.string("dashboard_battery")).font(VoltType.cardCaption.font).foregroundStyle(VoltPalette.muted)
                     BatteryPercentText(percent: r.batteryPercent, live: r.batteryLive)
                     if let range = r.rangeLeftText {
-                        Text(range).font(VoltType.rangeLine.font).foregroundStyle(VoltPalette.muted).lineLimit(1)
+                        Text(range).font(VoltType.rangeLine.font).foregroundStyle(VoltPalette.muted)
+                            .fixedSize(horizontal: false, vertical: true) // wraps between words, never cut
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -283,7 +284,8 @@ struct ShortcutsWidget: View {
         ViewThatFits(in: .horizontal) {
             Text(entry.label).lineLimit(1).fixedSize()
             Text(entry.shortLabel).lineLimit(1).fixedSize()
-            Text(entry.shortLabel).lineLimit(2).multilineTextAlignment(.center)
+            WordWrapText(text: entry.shortLabel, lines: 2, alignment: .center)
+            Color.clear.frame(width: 0, height: 0) // the icon alone (QuickAccessGrid's iconsOnly)
         }
         .font(VoltTypeSpec(.regular, 12, .footnote).font).foregroundStyle(VoltPalette.text)
     }
@@ -493,7 +495,8 @@ struct BatteryWidget: View {
                 Text(TextCatalog.string("dashboard_battery")).font(VoltType.cardCaption.font).foregroundStyle(VoltPalette.muted)
                 BatteryPercentText(percent: r.batteryPercent, live: r.batteryLive, size: 48)
                 if keys.contains("remaining_range_km"), let range = r.rangeLeftText {
-                    Text(range).font(VoltType.rangeLine.font).foregroundStyle(VoltPalette.muted).lineLimit(1)
+                    Text(range).font(VoltType.rangeLine.font).foregroundStyle(VoltPalette.muted)
+                            .fixedSize(horizontal: false, vertical: true) // wraps between words, never cut
                 }
                 WidgetBar(fraction: Double(r.batteryPercent ?? 0) / 100, live: r.batteryLive).padding(.top, 6)
             }
@@ -527,7 +530,11 @@ struct CapacityWidget: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 WidgetGlyph(key: "lab", size: 18).foregroundStyle(VoltPalette.accentText)
-                Text(DashboardConfig.displayTitle(widget)).font(VoltTypeSpec(.regular, 14, .subheadline).font).foregroundStyle(VoltPalette.muted)
+                ViewThatFits(in: .horizontal) {
+                    WordWrapText(text: DashboardConfig.displayTitle(widget))
+                    Text(DashboardConfig.displayTitle(widget)).lineLimit(1)
+                }
+                .font(VoltTypeSpec(.regular, 14, .subheadline).font).foregroundStyle(VoltPalette.muted)
             }
             if simulated {
                 Text(TextCatalog.string("dashboard_sample")).font(VoltType.tag.font).foregroundStyle(VoltPalette.muted)

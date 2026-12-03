@@ -100,6 +100,7 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertEqual(WidgetsDockRule.subjects(width: 480, textScale: 1, available: all), HubPages.subjects)
         XCTAssertEqual(WidgetsDockRule.subjects(width: 357, textScale: 2, available: all), ["ride"])
         XCTAssertEqual(WidgetsDockRule.subjects(width: 30, textScale: 1, available: all), ["ride"], "always at least one")
+        XCTAssertEqual(WidgetsDockRule.shortName(HubPages.battery), TextCatalog.string("hub_subject_battery_short"))
     }
 
     func testCardsNamesAsAndroid() {
