@@ -610,7 +610,10 @@ public final class ChargeEvidence: ChargeScheduleController.Journal {
     /// A missing file is an empty book; a corrupt, oversized or unknown one reads as empty and unhealthy. Never throws.
     static func read(_ file: URL) -> Book {
         guard FileManager.default.fileExists(atPath: file.path) else { return Book() }
-        if let data = try? Data(contentsOf: file), data.count <= MAX_FILE_BYTES, data.count >= 8 + CRC_BYTES, let b = decode(data) { return b }
+        // The size first, as Java's file.length() check: an oversized file is never loaded.
+        let size = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? -1
+        if size <= Int64(MAX_FILE_BYTES), size >= Int64(8 + CRC_BYTES), let data = try? Data(contentsOf: file),
+           data.count <= MAX_FILE_BYTES, data.count >= 8 + CRC_BYTES, let b = decode(data) { return b }
         let empty = Book(); empty.healthy = false
         return empty
     }
@@ -696,6 +699,9 @@ public final class ChargeEvidence: ChargeScheduleController.Journal {
             // An own write the old rule still counted (issued at most 5 s before the last reading) belongs to that run.
             guard let own = rows(OW_COLUMNS_V2, OWN_WRITES, Array(OWN_RANGE.prefix(OW_COLUMNS_V2))) else { return nil }
             for r in own {
+                // valid() lets an unknown key (NONE) through; Java's (int) cast would read row 0. A key outside the
+                // watched list makes the book unhealthy here instead (#723 review F03).
+                guard r[OW_KEY] >= 0, r[OW_KEY] < Int64(Watched.allCases.count) else { return nil }
                 let f = b.fresh[Int(r[OW_KEY])]
                 let run: Int64 = f != nil && r[OW_WALL] >= f![F_WALL] - 5_000 ? f![F_SINCE] : NONE
                 b.own.append(Row(r + [run]))
