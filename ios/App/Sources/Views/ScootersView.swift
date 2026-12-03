@@ -270,7 +270,7 @@ struct KeySaveSheet: View {
                 .font(VoltType.rowValue.font)
                 .foregroundStyle(VoltPalette.muted)
             Text(revealed ? KeySaveSheet.grouped(key) : "•••• •••• ••••")
-                .font(Saira.font(.semibold, 26, relativeTo: .title2))
+                .font(VoltTypeSpec(.semibold, 26, .title2).font)
                 .monospaced()
                 .foregroundStyle(VoltPalette.text)
                 .textSelection(.enabled)

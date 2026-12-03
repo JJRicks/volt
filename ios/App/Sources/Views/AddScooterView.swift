@@ -162,12 +162,20 @@ final class OwnerKeyEntry: ObservableObject {
     }
 }
 
+/// The owner-key page: its form, with the entry the Router keeps (so a rebuilt page stack keeps what's typed).
 struct OwnerKeyView: View {
+    let sightingID: UUID
+    @EnvironmentObject private var router: Router
+
+    var body: some View { OwnerKeyForm(sightingID: sightingID, entry: router.ownerKeyEntry(sightingID)) }
+}
+
+struct OwnerKeyForm: View {
     let sightingID: UUID
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var hub: BluetoothHub
     @EnvironmentObject private var router: Router
-    @StateObject private var entry = OwnerKeyEntry()
+    @ObservedObject var entry: OwnerKeyEntry
     @FocusState private var keyFocused: Bool
     /// A key already waiting for this scooter's owner check that Save would replace: shown first (KeySaveSheet).
     @State private var pendingAtRisk: String?
@@ -321,7 +329,7 @@ private struct KeyBoxes: View {
         let text = entry.revealed ? String(pair) : String(repeating: "•", count: pair.count)
         let active = focused.wrappedValue && digits.count / 2 == i && digits.count < 12
         return Text(text.isEmpty ? " " : text)
-            .font(Saira.font(.semibold, 24, relativeTo: .title2))
+            .font(VoltTypeSpec(.semibold, 24, .title2).font)
             .monospaced()
             .foregroundStyle(VoltPalette.text)
             .lineLimit(1)

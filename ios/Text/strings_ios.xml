@@ -104,4 +104,9 @@
     <!-- The Ride page's recent rides while they load (under Android's placeholder rows, after 1.5 s): %1$s rides read so
          far, %2$s rides in all, both whole numbers. iPhone-only for now; Android gets the same line later. -->
     <string name="ios_rides_loading_progress">Reading rides… %1$s of %2$s</string>
+    <!-- Settings › About & permissions on the iPhone: its Bluetooth permission row (Android's Nearby devices), and the
+         licence notes that apply to the iPhone app (Android's list is in MoreScreen.licenses). -->
+    <string name="ios_about_bluetooth">Bluetooth</string>
+    <string name="ios_about_license_saira">Saira typeface\nCopyright 2020 The Saira Project Authors. SIL Open Font License 1.1; not covered by the app\'s MIT licence.</string>
+    <string name="ios_about_license_protocol">Protocol research reference\npepperonas/navee-st3-pro, MIT License.</string>
 </resources>

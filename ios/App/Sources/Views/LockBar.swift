@@ -47,10 +47,10 @@ struct LockBarView: View {
             }
         }
         // iOS's haptics: a tap as the request goes, success on the readback, a warning for a refusal or a doubt.
-        .sensoryFeedback(.impact(weight: .medium), trigger: taps)
-        .sensoryFeedback(.selection, trigger: ticks)
-        .sensoryFeedback(.success, trigger: bar.confirmations)
-        .sensoryFeedback(.warning, trigger: bar.note) { _, note in note != nil }
+        .voltSensoryFeedback(.impact(weight: .medium), trigger: taps)
+        .voltSensoryFeedback(.selection, trigger: ticks)
+        .voltSensoryFeedback(.success, trigger: bar.confirmations)
+        .voltSensoryFeedback(.warning, trigger: bar.note) { _, note in note != nil }
     }
 
     /// Android's Home lock: tap anywhere, or slide. The knob follows the finger once it moves sideways; letting go past
