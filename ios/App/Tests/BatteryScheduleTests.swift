@@ -754,6 +754,35 @@ final class BatteryScheduleTests: XCTestCase {
         XCTAssertNotNil(hub.testDialog)
     }
 
+    /// The activity's Schedule now and Cancel test go through the hub's own entry points (the dialogs' buttons), once
+    /// per tap, only for the hold that is up, and refuse with the app's words otherwise.
+    @MainActor
+    func testTheActivitysScheduleNowIsTheDialogsOnceAndOnlyForItsHold() throws {
+        let liveCenter = FakeLiveActivityCenter()
+        AppModel.makeLiveActivityCenter = { liveCenter }
+        defer { AppModel.makeLiveActivityCenter = { SystemLiveActivityCenter() } }
+        model.connection?.close()
+        model = makeModel()
+        try beginMeasuring()
+        let live = try XCTUnwrap(model.notices.live)
+        live.visible = { true }
+        live.leaving()
+        let key = "volt:" + scooter.id.uuidString
+        XCTAssertEqual(liveCenter.up[key]?.state.kind, OngoingNotice.Kind.measuring.rawValue)
+        XCTAssertEqual(liveCenter.up[key]?.state.actionLabel, TextCatalog.string("service_action_schedule_now"))
+        // Another hold's key refuses, and nothing is written.
+        let before = transport.changes.count
+        XCTAssertNotNil(live.perform(action: OngoingNotice.Action.scheduleChargeNow.rawValue, key: "volt:" + UUID().uuidString))
+        XCTAssertEqual(transport.changes.count, before)
+        // Its own: the dialog's Schedule now (the window arms); a second tap while it is in flight does nothing.
+        XCTAssertNil(live.perform(action: OngoingNotice.Action.scheduleChargeNow.rawValue, key: key))
+        XCTAssertTrue(hub.arming || !hub.measuring)
+        _ = live.perform(action: OngoingNotice.Action.scheduleChargeNow.rawValue, key: key)
+        finish()
+        XCTAssertEqual(features(transport.changes).filter { $0 == "timed_charging" }.count, 1, "one tap, one operation")
+        XCTAssertFalse(hub.measuring)
+    }
+
     func testATestHoldsTheConnection() throws {
         try connect()
         settle(60_000)
