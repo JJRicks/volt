@@ -8,6 +8,7 @@ ios/VoltKit/Sources/VoltKit/App/DashboardReadings.swift	1	Telemetry group id com
 ios/VoltKit/Sources/VoltKit/App/HardwareAddress.swift	1	debug description
 ios/VoltKit/Sources/VoltKit/App/ModelNames.swift	46	model names: data, as ModelRegistry.KNOWN on Android
 ios/VoltKit/Sources/VoltKit/Backup/AppBackup.swift	1	assertion message (AppStartup.requireRecovered), not shown
+ios/VoltKit/Sources/VoltKit/Backup/AppBackupStorage.swift	1	"Scooter": ScooterProfiles.DEFAULT_NAME, the stored default name Android shows translated, data
 ios/VoltKit/Sources/VoltKit/Backup/BackupArchive.swift	5	Java's own English, not M (the pairing file's IOException, "Layout file" and "Saved scooter" source names, as BackupArchive.java)
 ios/VoltKit/Sources/VoltKit/Backup/BackupError.swift	3	Java's own exception text (Cipher failure, EOF/ZIP), English on Android too
 ios/VoltKit/Sources/VoltKit/Backup/BackupFixtures.swift	4	test doubles' errors (BackupTestStore's), never shown

@@ -86,6 +86,11 @@ final class SQLiteHistoryTests: XCTestCase {
         let fresh = scratch.appendingPathComponent("fresh.db")
         try history.merge(live: nil, incoming: incoming, mapping: ["a0000000": "A"], out: fresh)
         XCTAssertEqual(try history.profiles(fresh), ["A"])
+        // A damaged last-seen time out of Int64's range is clamped as Java's (long) cast does, never a trap.
+        let huge = try database("huge.db", rows: ["INSERT INTO profiles(id,name) VALUES(1,'a0000000')", "INSERT INTO latest VALUES('a0000000','{\"wall\":1e19}')"])
+        let clamped = scratch.appendingPathComponent("clamped.db")
+        XCTAssertNoThrow(try history.merge(live: nil, incoming: huge, mapping: ["a0000000": "A"], out: clamped))
+        XCTAssertEqual(try history.profiles(clamped), ["A"])
         // Renaming a staged copy's profiles (AppBackup.canonicalize).
         try history.rename(incoming, ["a0000000": "A0000000", "b0000000": "B0000000"])
         XCTAssertEqual(try history.profiles(incoming).sorted(), ["A0000000", "B0000000"])

@@ -80,7 +80,7 @@ public struct SQLiteHistoryDatabase: HistoryDatabase {
                     // Last-seen readings: this phone's snapshot wins, else the newest backup snapshot.
                     if let data = try db.rows("SELECT data FROM b.latest WHERE profile=?", [source]).first?[0] ?? nil {
                         var wall: Int64 = 0
-                        if let o = try? BackupJson.object(BackupJson.parse(data, 16)), let w = o["wall"]?.number { wall = Int64(w) }
+                        if let o = try? BackupJson.object(BackupJson.parse(data, 16)), let w = o["wall"]?.number { wall = OdometerRecord.javaLong(w) }
                         if newest[target] == nil || newest[target]!.0 < wall { newest[target] = (wall, data) }
                     }
                 }

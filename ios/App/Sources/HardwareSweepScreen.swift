@@ -34,6 +34,11 @@ private struct HardwareSweepHook: ViewModifier {
     private let options = HardwareSweep.Options.parse(ProcessInfo.processInfo.arguments)
 
     func body(content: Content) -> some View {
+        // The wake log hangs off this hook too (WakeLogHook: nothing unless launched with -VoltWake…).
+        sweep(content).onAppear { WakeLogHook.install(model) }
+    }
+
+    @ViewBuilder private func sweep(_ content: Content) -> some View {
         if let options {
             content.fullScreenCover(isPresented: .constant(true)) { HardwareSweepView(model: model, options: options) }
         } else {

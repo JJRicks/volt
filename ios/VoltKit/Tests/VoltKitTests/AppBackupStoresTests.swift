@@ -393,4 +393,119 @@ final class AppBackupStoresTests: XCTestCase {
         }
         try assertNoKeyOutsideKeychain(q, [keyA])
     }
+
+    // MARK: - #718 review
+
+    /// A pending key that differs from the saved one is in no backup: Replace everything is refused with Android's words
+    /// while the backup lacks that scooter, even with the saved key backed up; a pending key equal to the saved one is the
+    /// saved one; an Add never touches a pending key, and its rollback finds it in place.
+    func testReplaceRefusedWhileAPendingKeyIsUnsaved() throws {
+        let p = try phone("pending")
+        let c = try withScooterC(p)
+        UserDefaultsPrefStorage(p.defaults).set(.string(KeyBackups.value(KeyBackups.fingerprint(c.uuidString, keyC), 1)), "app_settings", KeyBackups.key(c.uuidString))
+        try p.storage.keys.savePending("0F0F0F0F0F0F", for: c)
+        let before = try snapshot(p)
+        let prepared = try staged(p)
+        XCTAssertThrowsError(try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: true, chosen: nil)) {
+            XCTAssertEqual(($0 as? BackupError)?.key, "backup_engine_replace_owner_key_unsaved")
+        }
+        // Planned before the key went pending, applied after: apply refuses too.
+        p.storage.keys.discardPending(for: c)
+        let plan = try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: true, chosen: nil)
+        try p.storage.keys.savePending("0F0F0F0F0F0F", for: c)
+        XCTAssertThrowsError(try AppBackup.apply(p.storage, plan)) { XCTAssertEqual(($0 as? BackupError)?.key, "backup_engine_replace_owner_key_unsaved") }
+        XCTAssertEqual(try snapshot(p), before)
+        // Equal to the saved key: allowed, and both go with the scooter.
+        try p.storage.keys.savePending(keyC, for: c)
+        try AppBackup.apply(p.storage, try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: true, chosen: nil))
+        XCTAssertNil(p.storage.keys.keyText(for: c)); XCTAssertNil(p.storage.keys.pendingKeyText(for: c))
+    }
+
+    /// A death mid-Add on a phone whose scooter has a pending key: the rollback leaves the pending key where it was.
+    func testRollbackKeepsAPendingKey() throws {
+        let p = try phone("pending-death")
+        let c = try withScooterC(p)
+        try p.storage.keys.savePending("0F0F0F0F0F0F", for: c)
+        let before = try snapshot(p)
+        let prepared = try staged(p)
+        let plan = try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: false, chosen: try suggested(p, prepared))
+        let died = DispatchSemaphore(value: 0)
+        p.storage.boundary = { b in if b == "scooters" { died.signal(); while true { sleep(3600) } } }
+        Thread { try? AppBackup.apply(p.storage, plan) }.start()
+        died.wait()
+        let q = try reopen(p, "pending-death")
+        try BackupRecovery.atLaunch(q.storage, rides: q.storage.rides)
+        XCTAssertEqual(q.storage.keys.pendingKeyText(for: c), "0F0F0F0F0F0F")
+        XCTAssertEqual(try snapshot(q), before)
+    }
+
+    /// Replace everything with a keyless copy of a scooter this phone holds a key for: the key stays (the iPhone keeps it;
+    /// Android would drop it once the owner-key rule allowed the Replace). Pinned; proposed for the differences list.
+    func testReplaceWithAKeylessCopyKeepsTheKey() throws {
+        let p = try phone("keyless")
+        let b = UUID(uuidString: B)!
+        try p.storage.keys.save("0B0B0B0B0B0B", for: b)
+        p.storage.scooters.put(SavedScooter(id: b, name: "Spare", hardwareAddress: "02:00:00:00:00:B0", serial: "SERIAL-B"))
+        UserDefaultsPrefStorage(p.defaults).set(.string(KeyBackups.value(KeyBackups.fingerprint(B, "0B0B0B0B0B0B"), 1)), "app_settings", KeyBackups.key(B))
+        let prepared = try staged(p)
+        XCTAssertEqual(prepared.profiles.first { $0.id == B }?.identity, "", "the backup holds B without a key")
+        try AppBackup.apply(p.storage, try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: true, chosen: nil))
+        XCTAssertEqual(p.storage.keys.keyText(for: b), "0B0B0B0B0B0B")
+    }
+
+    /// name_default both ways: Android's own default name becomes the iPhone's empty name; an empty iPhone name is written
+    /// as Android stores one it chose (ScooterProfiles.createWithId); a typed name goes as typed, never with a stale flag.
+    func testDefaultNameBothWays() throws {
+        let p = try phone("names")
+        var prefs = try p.storage.preferences()
+        var profiles = prefs["profiles"] ?? OrderedMap()
+        profiles.put("items", .string("[{\"id\":\"\(A)\",\"name\":\"Scooter\",\"identity\":\"\",\"role\":0,\"mac\":\"02:00:00:00:00:A0\",\"serial\":\"\",\"name_default\":true},"
+            + "{\"id\":\"\(B)\",\"name\":\"Spare\",\"identity\":\"\",\"role\":0,\"mac\":\"02:00:00:00:00:B0\",\"serial\":\"\",\"name_default\":false}]"))
+        prefs.put("profiles", profiles)
+        try p.storage.setPreferences(prefs)
+        XCTAssertEqual(p.storage.scooters.scooters.map(\.name), ["", "Spare"])
+        func items() throws -> [[String: Any]] { try JSONSerialization.jsonObject(with: Data(try p.storage.profileItems().utf8)) as! [[String: Any]] }
+        XCTAssertEqual(try items()[0]["name"] as? String, "Scooter"); XCTAssertEqual(try items()[0]["name_default"] as? Bool, true)
+        XCTAssertEqual(try items()[1]["name"] as? String, "Spare"); XCTAssertEqual(try items()[1]["name_default"] as? Bool, false)
+        // Named on the iPhone after the restore: the extras' name_default true doesn't travel.
+        var a = p.storage.scooters.scooter(UUID(uuidString: A)!)!
+        a.name = "Commuter"; p.storage.scooters.put(a)
+        XCTAssertEqual(try items()[0]["name"] as? String, "Commuter"); XCTAssertEqual(try items()[0]["name_default"] as? Bool, false)
+    }
+
+    /// One scooter list: a scooter put through another store on the same list after the storage opened is in its
+    /// backup, and a store holding an old copy never writes it back over a restored list.
+    func testOneScooterList() throws {
+        let p = try phone("one-list")
+        let other = SavedScooterStore(storage: UserDefaultsScooterListStorage(defaults: p.defaults))
+        let c = UUID(uuidString: "C0000000-0000-4000-8000-00000000000C")!
+        try p.storage.keys.save(keyC, for: c)
+        other.put(SavedScooter(id: c, name: "Phone UT5", hardwareAddress: "02:00:00:00:00:C0"))
+        XCTAssertTrue(try BackupArchive.profiles(try p.storage.preferences()).contains { $0.id == c.uuidString && $0.identity == keyC })
+        let prepared = try staged(p)
+        try AppBackup.apply(p.storage, try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: false, chosen: try suggested(p, prepared)))
+        var mine = other.scooter(c)!
+        mine.name = "Renamed"
+        other.put(mine)
+        XCTAssertEqual(Set(SavedScooterStore(storage: UserDefaultsScooterListStorage(defaults: p.defaults)).scooters.map(\.id.uuidString)), [c.uuidString, A, B])
+    }
+
+    /// The pause asks busy again once every writer has paused: a recording that started while it waited refuses, and
+    /// every writer resumes.
+    func testPauseAsksAgainAfterDraining() throws {
+        let writers = BackupWriters()
+        var recording = false, resumed = 0
+        writers.register(.init(name: "rides", busy: { recording ? "service_stop_recording_first" : nil }, pause: { recording = true }, resume: { resumed += 1 }))
+        XCTAssertThrowsError(try writers.pause()) { XCTAssertEqual(($0 as? BackupError)?.key, "service_stop_recording_first") }
+        XCTAssertFalse(writers.paused)
+        XCTAssertEqual(resumed, 1)
+    }
+
+    /// The Android version code the port implements is the manifest's: a newer Android fails this until it's raised.
+    func testAndroidVersionCodeIsTheManifests() throws {
+        let manifest = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../AndroidManifest.xml")
+        let text = try String(contentsOf: manifest, encoding: .utf8)
+        let code = try XCTUnwrap(text.range(of: #"android:versionCode="(\d+)""#, options: .regularExpression).map { String(text[$0]).filter(\.isNumber) })
+        XCTAssertEqual(Int32(code), AppBackup.ANDROID_VERSION_CODE, "raise AppBackup.ANDROID_VERSION_CODE with Android's")
+    }
 }

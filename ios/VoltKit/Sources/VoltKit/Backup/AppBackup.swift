@@ -5,6 +5,12 @@
 import Foundation
 
 public enum AppBackup {
+    /// The Android version code this port implements (AndroidManifest.xml's android:versionCode): the newest app a backup
+    /// may come from (BackupArchive refuses a higher one with "needs a newer app"), and the version code the iPhone
+    /// writes into its own backups, so Android reads them as its own. Raised with Android's: AndroidVersionCodeTests fails
+    /// the moment the manifest moves past it.
+    public static let ANDROID_VERSION_CODE: Int32 = 67
+
     /// Stages a picked file (BackupArchive.stage), then renames its scooter identifiers to the iPhone's spelling.
     public static func stage(_ storage: AppBackupStorage, file: URL, password: String?) throws -> BackupPrepared {
         let prepared = try BackupArchive.stage(storage, file: file, password: password)
@@ -65,7 +71,7 @@ public enum AppBackup {
     /// the staged files as they are, so before a Replace is planned every staged ride and charge journal is put back to
     /// the scooter the backup holds it under (#716's gate for the screens: Add previewed, then Replace on one file).
     public static func plan(_ storage: AppBackupStorage, _ prepared: BackupPrepared, _ categories: [String], replace: Bool, chosen: OrderedMap<String>?) throws -> BackupPlan {
-        if replace { try putJournalsBack(prepared) }
+        if replace { try refusePendingUnsaved(storage, prepared); try putJournalsBack(prepared) }
         return try BackupArchive.plan(storage, prepared, categories, replace: replace, chosen: chosen)
     }
     static func putJournalsBack(_ prepared: BackupPrepared) throws {
@@ -77,9 +83,22 @@ public enum AppBackup {
             }
         }
     }
+    /// The owner-key rule for the iPhone's pending keys (a new key typed for a saved scooter, waiting for its owner
+    /// check; Android has none): Replace everything removes every scooter the backup lacks, and a pending key that
+    /// differs from the scooter's saved one is in no backup, so such a Replace is refused with Android's words until the
+    /// key is confirmed by a connection (or dropped). A pending key equal to the saved one is the saved one.
+    static func refusePendingUnsaved(_ storage: AppBackupStorage, _ prepared: BackupPrepared) throws {
+        storage.scooters.reload()
+        let incoming = Set(prepared.profiles.map(\.id))
+        for s in storage.scooters.scooters where !incoming.contains(s.id.uuidString) {
+            guard let pending = storage.keys.pendingKeyText(for: s.id) else { continue }
+            if pending != storage.keys.keyText(for: s.id) { throw BackupError("backup_engine_replace_owner_key_unsaved") }
+        }
+    }
     /// The approved plan, applied with every writer paused (refused, with Android's words, while a ride or a charge is
     /// being recorded). The transaction itself refuses to start unless the writers are paused.
     public static func apply(_ storage: AppBackupStorage, _ plan: BackupPlan) throws {
+        if plan.replace { try refusePendingUnsaved(storage, plan.prepared) }
         try storage.writers.whilePaused { try BackupTransaction.apply(storage, plan, planner: VoltBackupPlanner()) }
     }
 
