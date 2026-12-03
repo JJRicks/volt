@@ -71,4 +71,63 @@ final class BackupLaunchTests: XCTestCase {
         XCTAssertNil(model.store.scooter(id))
         XCTAssertNil(model.keys.keyText(for: id))
     }
+
+    /// The app's host takes Android's version code (AppBackup.ANDROID_VERSION_CODE), not the iPhone's build number: a
+    /// backup carrying Android's current version code stages through AppBackupHost.makeStorage's path, and the iPhone's own
+    /// backups carry it; one from a newer Android is refused with Android's words.
+    func testTheHostReadsAndWritesAndroidsVersionCode() throws {
+        let secrets = InMemorySecretBackend()
+        let host = try AppBackupHost.makeStorage(root: folder.appendingPathComponent("host"), defaults: settings, secrets: secrets)
+        XCTAssertEqual(host.versionCode, 67)
+        let c = UUID(uuidString: "C0000000-0000-4000-8000-00000000000C")!
+        try host.keys.save("0C0C0C0C0C0C", for: c)
+        host.scooters.put(SavedScooter(id: c, name: "Phone UT5", hardwareAddress: "02:00:00:00:00:C0"))
+        let current = folder.appendingPathComponent("current.voltbackup"), newer = folder.appendingPathComponent("newer.voltbackup")
+        try AppBackup.write(host, to: current, password: "a long backup password", categories: BackupArchive.CATEGORIES)
+        let android = try AppBackupStorage(root: folder.appendingPathComponent("android"), defaults: settings, scooters: SavedScooterStore(storage: InMemoryScooterListStorage()),
+                                           secrets: secrets, versionCode: 68, history: SQLiteHistoryDatabase(), layouts: FixtureLayoutReader())
+        try AppBackup.write(android, to: newer, password: "a long backup password", categories: BackupArchive.CATEGORIES)
+        let reader = try AppBackupHost.makeStorage(root: folder.appendingPathComponent("reader"), defaults: UserDefaults(suiteName: suite + "-reader")!, secrets: InMemorySecretBackend())
+        defer { UserDefaults().removePersistentDomain(forName: suite + "-reader") }
+        let staged = try AppBackup.stage(reader, file: current, password: "a long backup password")
+        XCTAssertEqual(staged.appVersionCode, 67, "the iPhone's backup says it comes from Android's version 67")
+        try BackupArchive.discard(reader, staged)
+        XCTAssertThrowsError(try AppBackup.stage(reader, file: newer, password: "a long backup password")) {
+            XCTAssertEqual(($0 as? BackupError)?.message, TextCatalog.string("backup_engine_backup_needs_newer_app"))
+        }
+    }
+
+    /// One scooter list: a scooter added through the model after launch is in a backup written through the host, with
+    /// its key and its KeyBackups record, and survives an Add restore of a different scooter; the model's later writes
+    /// never put its old copy of the list back.
+    func testAScooterAddedAfterLaunchIsBackedUpAndSurvivesARestore() throws {
+        let secrets = InMemorySecretBackend()
+        let host = try AppBackupHost.makeStorage(root: folder.appendingPathComponent("host"), defaults: settings, secrets: secrets)
+        let model = AppModel(storage: UserDefaultsScooterListStorage(defaults: settings), secrets: secrets, settings: settings, ridesRoot: folder)
+        let c = UUID(uuidString: "C0000000-0000-4000-8000-00000000000C")!
+        model.store.put(SavedScooter(id: c, name: "Added later", hardwareAddress: "02:00:00:00:00:C0"))
+        try model.keys.save("0C0C0C0C0C0C", for: c)
+        let file = folder.appendingPathComponent("phone.voltbackup")
+        try AppBackup.write(host, to: file, password: "a long backup password", categories: BackupArchive.CATEGORIES)
+        XCTAssertTrue(model.backupHoldsKeys(c), "KeyBackups recorded the scooter added after launch")
+        // Restore, as Add, a backup holding a different scooter (made on another phone).
+        let otherDefaults = UserDefaults(suiteName: suite + "-other")!
+        defer { UserDefaults().removePersistentDomain(forName: suite + "-other") }
+        let other = try AppBackupHost.makeStorage(root: folder.appendingPathComponent("other"), defaults: otherDefaults, secrets: InMemorySecretBackend())
+        let d = UUID(uuidString: "D0000000-0000-4000-8000-00000000000D")!
+        try other.keys.save("0D0D0D0D0D0D", for: d)
+        other.scooters.put(SavedScooter(id: d, name: "Friend's", hardwareAddress: "02:00:00:00:00:D0"))
+        let theirs = folder.appendingPathComponent("theirs.voltbackup")
+        try AppBackup.write(other, to: theirs, password: "a long backup password", categories: ["scooters"])
+        let staged = try AppBackup.stage(host, file: theirs, password: "a long backup password")
+        var chosen = OrderedMap<String>()
+        for dest in try AppBackup.destinations(host, staged, ["scooters"]) { chosen.put(dest.source, dest.suggested ?? BackupArchive.SKIP) }
+        try AppBackup.apply(host, try AppBackup.plan(host, staged, ["scooters"], replace: false, chosen: chosen))
+        // The model writes again (a connection learning a serial): onto the list as stored, so both scooters stay.
+        model.store.record(c, serial: "SERIAL-C")
+        let list = SavedScooterStore(storage: UserDefaultsScooterListStorage(defaults: settings)).scooters
+        XCTAssertEqual(Set(list.map(\.id)), [c, d])
+        XCTAssertEqual(list.first { $0.id == c }?.serial, "SERIAL-C")
+        XCTAssertEqual(model.keys.keyText(for: c), "0C0C0C0C0C0C")
+    }
 }

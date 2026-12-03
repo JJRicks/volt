@@ -22,12 +22,13 @@ enum AppBackupHost {
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
-    static func versionCode() -> Int32 { Int32(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 1 }
-
-    static func makeStorage() throws -> AppBackupStorage {
-        let defaults = UserDefaults.standard
-        return try AppBackupStorage(root: root(), defaults: defaults, scooters: SavedScooterStore(storage: UserDefaultsScooterListStorage(defaults: defaults)),
-                                    secrets: KeychainSecretBackend(), versionCode: versionCode(), history: SQLiteHistoryDatabase(), layouts: FixtureLayoutReader())
+    /// The app's stores: Application Support, the standard settings, the Keychain, and the saved scooter list the model
+    /// uses too (UserDefaultsScooterListStorage over the same settings; the storage reads it afresh before every backup and
+    /// restore, and a SavedScooterStore writes only onto the list as stored). The version code is Android's
+    /// (AppBackup.ANDROID_VERSION_CODE), never the iPhone's build number.
+    static func makeStorage(root: URL = root(), defaults: UserDefaults = .standard, secrets: SecretBackend = KeychainSecretBackend()) throws -> AppBackupStorage {
+        try AppBackupStorage(root: root, defaults: defaults, scooters: SavedScooterStore(storage: UserDefaultsScooterListStorage(defaults: defaults)),
+                             secrets: secrets, versionCode: AppBackup.ANDROID_VERSION_CODE, history: SQLiteHistoryDatabase(), layouts: FixtureLayoutReader())
     }
 
     /// The first call at launch.
@@ -50,7 +51,11 @@ enum AppBackupHost {
             var reason: String?
             onMain { reason = model.flatMap(busy) }
             return reason
-        }, pause: { [weak model] in onMain { model?.dropConnection() } }))
+        }, pause: { [weak model] in
+            onMain { model?.dropConnection() }
+            // The recorder's queued work finishes before BackupWriters asks busy again (a ride start caught midway).
+            if !Thread.isMainThread { model?.rides.drain() }
+        }))
     }
 
     /// ScooterService.dataMaintenanceUnavailable's checks the iPhone has, in its order.
