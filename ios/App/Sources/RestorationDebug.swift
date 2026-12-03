@@ -4,8 +4,8 @@
 //                                background app under memory pressure (SIGKILL: not a force quit, which would stop
 //                                iOS relaunching it). Once per launch; never carried into a relaunch.
 //
-// iOS relaunches the app with no launch arguments, so the wake log's arguments (-VoltWakeLog, -VoltWakeHold,
-// -VoltWakeQuiet) given to a launch from the Mac are kept (DEBUG settings only) and reused by a launch in the background;
+// iOS relaunches the app with no launch arguments, so the wake log's arguments (-VoltWakeLog, -VoltWakeQuiet; never
+// -VoltWakeHold) given to a launch from the Mac are kept (DEBUG settings only) and reused by a launch in the background;
 // a foreground launch without them clears them. The wake log then records the relaunch: the launch line (foreground or
 // background, and whether iOS named Volt's central), what was restored and the plan, the link's lines (time to
 // reconnect, from the ms column) and the recording ride's samples and gaps. Nothing here is in a Release build.
@@ -25,8 +25,10 @@ enum RestorationDebug {
 
     /// The wake log's arguments for this launch: its own; or, launched in the background with none, the last ones given.
     static func wakeArguments(_ own: [String], background: Bool, defaults: UserDefaults) -> [String] {
+        // -VoltWakeHold is this launch's only: a relaunch keeps the link by its own reasons (a ride, the Background
+        // connection) or ends it after ten seconds, which is what a relaunch test looks at.
         let o = WakeLogOptions.parse(own)
-        var mine: [String] = (o.log ? ["-VoltWakeLog"] : []) + (o.hold ? ["-VoltWakeHold"] : [])
+        var mine: [String] = o.log ? ["-VoltWakeLog"] : []
         if o.quietSeconds > 0 { mine += ["-VoltWakeQuiet", String(o.quietSeconds)] }
         if !mine.isEmpty { defaults.set(mine, forKey: wakeArgumentsKey); return own }
         if background, let kept = defaults.stringArray(forKey: wakeArgumentsKey) { return kept }

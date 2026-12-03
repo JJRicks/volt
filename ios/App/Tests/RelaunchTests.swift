@@ -307,4 +307,29 @@ final class RelaunchTests: XCTestCase {
         hub.startAtLaunch()
         XCTAssertEqual(BluetoothHub.centralsMade - before, 1)
     }
+
+    /// The launch order: VoltApp.init runs the backup restore's own recovery first (AppBackupHost.launch, before any
+    /// store opens), then makes the model; only then does the app delegate make the one central, so a relaunch that
+    /// arrives while a restore was mid-way meets the recovered data. With no model (recovery needs the owner), no
+    /// central is made and nothing is restored.
+    func testTheAppDelegateMakesNoCentralWithoutAModel() {
+        let kept = VoltAppDelegate.model
+        defer { VoltAppDelegate.model = kept }
+        VoltAppDelegate.model = nil
+        let before = BluetoothHub.centralsMade
+        XCTAssertTrue(VoltAppDelegate().application(UIApplication.shared, didFinishLaunchingWithOptions: [.bluetoothCentrals: ["x"]]))
+        XCTAssertEqual(BluetoothHub.centralsMade, before)
+    }
+
+    /// DEBUG: iOS relaunches with no arguments, so the wake log's own carry over to a background launch; the hold and the
+    /// kill switch never do, and a foreground launch without them clears them.
+    func testTheWakeLogArgumentsCarryIntoABackgroundRelaunchButNotTheHoldOrTheKill() {
+        let given = ["Volt", "-VoltWakeLog", "-VoltWakeHold", "-VoltWakeQuiet", "40", "-VoltRestoreKill", "30"]
+        XCTAssertEqual(RestorationDebug.wakeArguments(given, background: false, defaults: settings), given)
+        let relaunch = RestorationDebug.wakeArguments(["Volt"], background: true, defaults: settings)
+        XCTAssertEqual(relaunch, ["-VoltWakeLog", "-VoltWakeQuiet", "40"])
+        XCTAssertFalse(WakeLogOptions.parse(relaunch).hold)
+        XCTAssertEqual(RestorationDebug.wakeArguments(["Volt"], background: false, defaults: settings), ["Volt"])
+        XCTAssertEqual(RestorationDebug.wakeArguments(["Volt"], background: true, defaults: settings), ["Volt"], "cleared by a plain launch")
+    }
 }

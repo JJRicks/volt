@@ -254,8 +254,9 @@ xcodebuild -project Volt.xcodeproj -scheme Volt -destination 'platform=iOS Simul
   - **While a quiet window runs, controls are refused:** a change needs a status no older than seven seconds, and the window withholds the status read.
   - **`-VoltRestoreKill <seconds>`** ends Volt's own process (SIGKILL, as iOS ends a background app under memory
     pressure; never a force quit) once it has been out of sight that long, to test state restoration. iOS relaunches
-    an app with no arguments, so the wake log's arguments are kept from the last launch that gave them and reused by a
-    launch in the background (a foreground launch without them clears them); `-VoltRestoreKill` is never carried over.
+    an app with no arguments, so `-VoltWakeLog` and `-VoltWakeQuiet` are kept from the last launch that gave them and
+    reused by a launch in the background (a foreground launch without them clears them); `-VoltWakeHold` and
+    `-VoltRestoreKill` are never carried over, so a relaunch keeps the link only by its own reasons.
   - **Reading a quiet run:** with no `quiet end` line, nothing woke the app during the window. iOS runs no timers in a suspended app, and the tool takes no background time on purpose, so the app runs again only when the scooter sends something. That absence is the result.
 
   Not in a Release build.
