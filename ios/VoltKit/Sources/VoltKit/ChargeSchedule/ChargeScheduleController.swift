@@ -402,11 +402,13 @@ public final class ChargeScheduleController {
     public func acknowledgeMissed() { let c = context(); let s = state(c); if s.alert != Self.ALERT_NONE { s.alert = Self.ALERT_NONE; save(c, s) } }
     /// A missed start not yet shown anywhere, for any loaded scooter; it is marked shown as it is taken. Scooters are
     /// looked at in Java's HashMap order, so with two pending the same one is taken first on both phones.
-    public func takeUnshownMissed() -> Missed? {
+    public func takeUnshownMissed() -> Missed? { takeUnshownMissedScoped()?.missed }
+    /// takeUnshownMissed with the scope of the scooter it belongs to (the iPhone ties its notice to that scooter).
+    public func takeUnshownMissedScoped() -> (scope: String, missed: Missed)? {
         for scope in Self.javaHashMapOrder(loadOrder) {
             let s = states[scope]!
             if s.alert == Self.ALERT_PENDING && s.outcome == Outcome.missed.ordinal {
-                s.alert = Self.ALERT_SHOWN; if !scope.isEmpty { store.write(scope, Self.encode(s)) }; return Missed(s)
+                s.alert = Self.ALERT_SHOWN; if !scope.isEmpty { store.write(scope, Self.encode(s)) }; return (scope, Missed(s))
             }
         }
         return nil
