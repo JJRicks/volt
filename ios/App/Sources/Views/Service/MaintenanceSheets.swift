@@ -294,7 +294,8 @@ private struct MarkDoneSheet: View {
                         .accessibilityIdentifier("maintenance_date")
                     if offerOdometer {
                         MaintenanceFieldLabel(text: L.maintenanceOdometerThen(MaintenanceView.unit(units)))
-                        MaintenanceNumberField(text: $odometer, error: error, identifier: "maintenance_odometer")
+                        MaintenanceNumberField(text: $odometer, error: error, identifier: "maintenance_odometer",
+                                               label: L.maintenanceOdometerThen(MaintenanceView.unit(units)))
                         Text(L.maintenanceOdometerThenNote)
                             .font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
                             .fixedSize(horizontal: false, vertical: true)
@@ -334,6 +335,8 @@ struct MaintenanceNumberField: View {
     @Binding var text: String
     let error: String?
     let identifier: String
+    /// What VoiceOver says for the field: its visible label, which is a separate view above it.
+    let label: String
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             TextField("", text: $text)
@@ -344,6 +347,8 @@ struct MaintenanceNumberField: View {
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(error == nil ? VoltPalette.outline : VoltPalette.accent, lineWidth: 1))
                 .accessibilityIdentifier(identifier)
+                .accessibilityLabel(label)
+                .accessibilityValue(error.map { text.isEmpty ? $0 : text + ", " + $0 } ?? text)
             if let error {
                 Text(error).font(VoltType.caption.font).foregroundStyle(VoltPalette.accentText)
                     .fixedSize(horizontal: false, vertical: true)
