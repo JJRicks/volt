@@ -15,6 +15,7 @@ struct ReminderForm: View {
     let scope: String
     let units: String
     @EnvironmentObject private var router: Router
+    @EnvironmentObject private var model: AppModel
 
     @State private var loaded = false
     @State private var chosenTask = ""
@@ -73,9 +74,13 @@ struct ReminderForm: View {
             if mode != 1 { distanceBox(s) }
             if mode != 0 { timeBox }
             if existing == nil { fromBox(s) }
-            SettingsToggleRow(title: L.maintenanceNotify, subtitle: L.maintenanceNotifyDetail, isOn: $notify)
+            // Switching Notify me on is the rider's tap that asks for notifications (once ever); the switch is saved as set
+            // whatever the answer, and the off state shows beside it.
+            SettingsToggleRow(title: L.maintenanceNotify, subtitle: L.maintenanceNotifyDetail,
+                              isOn: Binding(get: { notify }, set: { notify = $0; if $0 { model.notices.askFromTap() } }))
                 .padding(.horizontal, -VoltMetrics.groupCardPaddingHorizontal)
                 .accessibilityIdentifier("maintenance_notify")
+            if notify { NotificationsOffLine(notices: model.notices) }
             MaintenanceAction(title: L.maintenanceSave, symbol: nil, primary: true) { save(existing) }
                 .padding(.top, 18)
                 .accessibilityIdentifier("maintenance_save")

@@ -52,6 +52,7 @@ struct MaintenancePage: View {
     let modelName: String
     let units: String
     @EnvironmentObject private var router: Router
+    @EnvironmentObject private var model: AppModel
 
     var body: some View {
         VoltPage(title: L.maintenanceTitle) {
@@ -83,6 +84,8 @@ struct MaintenancePage: View {
             if anyDistance, s.distance.stale(now) {
                 MaintenanceNote(text: L.maintenanceStale(MaintenanceDates.text(s.distance.lastWall)))
             }
+            // A Notify me switch on (set here or restored) with notifications not on: Android's off state, whose Allow asks.
+            if s.reminders.contains(where: { $0.notify }) { NotificationsOffLine(notices: model.notices) }
             let due: [MaintenancePolicy.Reminder] = MaintenanceView.dueNow(s, now, zone)
             let coming: [MaintenancePolicy.Reminder] = MaintenanceView.comingUp(s, now, zone)
             if !due.isEmpty {

@@ -8,6 +8,8 @@ struct VoltApp: App {
     @StateObject private var model: AppModel
 
     init() {
+        // Before anything opens a store or reads a setting, a scooter, a ride or a recording (AppBackupHost).
+        AppBackupHost.launch()
         let model: AppModel
         #if DEBUG
         if let demo = RenderSetup.current {
@@ -21,6 +23,7 @@ struct VoltApp: App {
         #else
         model = AppModel(storage: UserDefaultsScooterListStorage(), secrets: KeychainSecretBackend())
         #endif
+        AppBackupHost.register(model)
         _model = StateObject(wrappedValue: model)
     }
 
@@ -144,6 +147,7 @@ struct RootView: View {
         .overlay(alignment: .bottom) { RideOverlay() }
         // A missed scheduled start, on whichever page Volt is showing (MainActivity.maybeShowMissedStart).
         .modifier(MissedStartAlert(hub: model.chargeSchedule))
+        .modifier(NoticeTaps(notices: model.notices, model: model, router: router)) // a tapped notice's page
         // Volt in front or not (Android's onResume/onPause: ScooterService.applyVisibility). Opening the app connects to
         // the active scooter when auto_connect is on (connectLast while visible and disconnected); leaving it with no
         // work and Background connection off ends the connection after ten seconds. Renders never connect on their own.

@@ -2,6 +2,7 @@
 // and ChargeDoneRow), the Charge done by sheet, the time pickers and the answer line (Android's toast).
 
 import SwiftUI
+import UIKit
 import VoltKit
 
 // MARK: the summary (HubBatterySummary)
@@ -340,7 +341,8 @@ struct DoneBySheet: View {
         let clock = L.clock(ChargeScheduleHub.todayAt(v?.doneByMinuteOfDay ?? 8 * 60, zone: hub.zone()), zone: hub.zone())
         NavigationStack {
             VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
-                if let message = hub.message { MessageCard(text: message) }
+                if let message = hub.pageMessage { MessageCard(text: message) }
+                if measuring, let notices = hub.notices { NotificationsOffLine(notices: notices) }
                 VoltCard(padding: 0) {
                     VStack(spacing: 0) {
                         Button(action: toggle) {
@@ -462,14 +464,59 @@ struct MissedStartAlert: ViewModifier {
     @ObservedObject var hub: ChargeScheduleHub
 
     func body(content: Content) -> some View {
-        content
-            .alert(hub.missed.map(L.missedTitle) ?? "", isPresented: Binding(get: { hub.missed != nil }, set: { _ in }),
-                   presenting: hub.missed, actions: { _ in
-                       Button(L.turnOffSchedule) { hub.turnOffMissed() }
-                       Button(L.ok, role: .cancel) { hub.acknowledgeMissed() }
-                   }, message: { Text(L.missedText($0, zone: hub.zone())) })
-            .onChange(of: hub.missed?.startWallMs) { _, start in
-                if start != nil { DispatchQueue.main.async { hub.missedPresented() } }
+        content.background(MissedStartPresenter(hub: hub, missed: hub.missed).frame(width: 0, height: 0))
+    }
+}
+
+/// Presents the missed-start alert over whatever is on top (a sheet included), and tells the hub it was shown only from
+/// the presentation's completion: an alert that could not be presented is not marked shown, and is tried again.
+private struct MissedStartPresenter: UIViewControllerRepresentable {
+    let hub: ChargeScheduleHub
+    let missed: ChargeScheduleController.Missed?
+
+    func makeUIViewController(context: Context) -> Holder { Holder() }
+    func updateUIViewController(_ holder: Holder, context: Context) { holder.hub = hub; holder.follow(missed) }
+
+    final class Holder: UIViewController {
+        weak var hub: ChargeScheduleHub?
+        private weak var alert: UIAlertController?
+        private var showing: Int64?
+        private var retry: DispatchWorkItem?
+
+        func follow(_ missed: ChargeScheduleController.Missed?) {
+            guard let m = missed else {
+                retry?.cancel(); retry = nil
+                if let alert, alert.presentingViewController != nil { alert.dismiss(animated: true) }
+                alert = nil; showing = nil
+                return
             }
+            if showing == m.startWallMs, alert?.presentingViewController != nil { return }
+            guard let hub, let top = topmost(), !top.isBeingDismissed, !top.isBeingPresented, !(top is UIAlertController) else {
+                return later(m)
+            }
+            let a = UIAlertController(title: L.missedTitle(m), message: L.missedText(m, zone: hub.zone()), preferredStyle: .alert)
+            a.addAction(UIAlertAction(title: L.turnOffSchedule, style: .default) { [weak hub] _ in hub?.turnOffMissed() })
+            a.addAction(UIAlertAction(title: L.ok, style: .cancel) { [weak hub] _ in hub?.acknowledgeMissed() })
+            alert = a; showing = m.startWallMs
+            top.present(a, animated: true) { [weak hub] in hub?.missedPresented(m) }
+            later(m)
+        }
+
+        /// Checked again shortly: an alert UIKit declined to present (a sheet coming or going) is presented then.
+        private func later(_ m: ChargeScheduleController.Missed) {
+            retry?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, let hub = self.hub, hub.missed?.startWallMs == m.startWallMs else { return }
+                if self.alert?.presentingViewController == nil { self.alert = nil; self.showing = nil; self.follow(hub.missed) }
+            }
+            retry = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
+        }
+
+        private func topmost() -> UIViewController? {
+            var top = view.window?.rootViewController
+            while let next = top?.presentedViewController { top = next }
+            return top
+        }
     }
 }
