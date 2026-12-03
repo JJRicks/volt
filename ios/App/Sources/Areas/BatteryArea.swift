@@ -1,0 +1,28 @@
+// Battery & charging (HubPages.BATTERY): its page (BatteryView, with Battery modes' rows), its Home subject, the
+// missed-start alert over every page, and its renders (BatteryRenders).
+
+import SwiftUI
+import VoltKit
+
+extension Route {
+    /// Battery & charging (HubPages.BATTERY).
+    static let battery = Route(HubPages.battery)
+}
+
+final class BatteryArea: VoltArea {
+    override class func register(_ r: AreaRegistry) {
+        r.page(Route.battery.page) { _ in BatteryView() }
+        r.subject(HubPages.battery, opens: .battery, summary: { $0.batterySummary() })
+        // A missed scheduled start, on whichever page Volt is showing (MainActivity.maybeShowMissedStart).
+        r.root { content in MissedStartRoot(content: content) }
+        #if DEBUG
+        r.scene(where: { $0.hasPrefix("battery") }) { s, model, router in BatteryRenders.prepare(s, model: model, router: router) }
+        #endif
+    }
+}
+
+private struct MissedStartRoot: View {
+    let content: AnyView
+    @EnvironmentObject private var model: AppModel
+    var body: some View { content.modifier(MissedStartAlert(hub: model.chargeSchedule)) }
+}

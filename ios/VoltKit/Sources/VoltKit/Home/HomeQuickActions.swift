@@ -224,3 +224,46 @@ public enum HomeQuickActions {
         return variant.decode != .ut5Feature && decision.support == .knownEncoding
     }
 }
+
+/// The names a round quick action tries, in order (QuickAccessGrid.roundNames): part 10's short name ("Charge by",
+/// "Cruise"), Clean's own name (Ride as riding, Record, Alerts) or the control's tile name, its short rung, then the
+/// catalogue's short name. QuickActionLayout.names picks one size for the row. Live Stats' row names are not on the
+/// iPhone yet: the tile names stand in their place (their English is the same for the three controls Android uses them for).
+public enum HomeRoundNames {
+    public static func shortName(_ id: String) -> String? {
+        let key: String?
+        switch id {
+        case "feature:cruise_control": key = "hub_qa_cruise_round"
+        case "feature:traction_control": key = "hub_qa_traction_round"
+        case "feature:energy_recovery": key = "hub_qa_recovery_round"
+        case "feature:overspeed_control": key = "hub_qa_overspeed_round"
+        case "feature:hill_descent_control": key = "hub_qa_descent_round"
+        case HomeQuickActions.record: key = "hub_qa_record_round"
+        case HomeQuickActions.chargeAlerts: key = "hub_qa_alerts_round"
+        case "charge_done_by": key = "hub_qa_charge_done_by_round"
+        default: key = nil
+        }
+        return key.map { TextCatalog.string($0) }
+    }
+
+    /// The control's tile rung (TileShortLabels.forFeature: controls_feature_<key>_short), where the catalogue has one.
+    static func rung(_ featureKey: String?) -> String? {
+        guard let featureKey else { return nil }
+        let key = "controls_feature_" + featureKey + "_short"
+        return TextCatalog.has(key) ? TextCatalog.string(key) : nil
+    }
+
+    public static func ladder(_ entry: QuickAccessActions.Entry) -> [String?] {
+        let own: String?
+        switch entry.id {
+        case HomeQuickActions.riding: own = ScooterCommands.groupLabel(ScooterCommands.groupRide)
+        case HomeQuickActions.record, HomeQuickActions.chargeAlerts: own = entry.shortLabel
+        default: own = nil
+        }
+        let rung: String? = own == nil ? rung(entry.featureKey) : nil
+        let first: String = own ?? rung ?? entry.shortLabel
+        var names: [String?] = [first, rung, own == nil ? entry.shortLabel : nil]
+        if let short = shortName(entry.id) { names.insert(short, at: 0) }
+        return names
+    }
+}

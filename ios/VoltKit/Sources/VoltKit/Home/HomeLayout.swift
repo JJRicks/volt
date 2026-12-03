@@ -17,6 +17,7 @@ public enum QuickActionLayout {
     public struct Name: Equatable, Sendable {
         public let text: String?
         public let scale: Float
+        public init(text: String?, scale: Float) { self.text = text; self.scale = scale }
         public var iconOnly: Bool { text == nil }
         public var description: String {
             guard let text else { return "icon-only" }
@@ -120,6 +121,7 @@ public enum QuickActionLayout {
         public let look: Look
         public let dimmed: Bool
         public let open: Bool
+        public init(look: Look, dimmed: Bool, open: Bool) { self.look = look; self.dimmed = dimmed; self.open = open }
     }
 
     public static func lock(_ value: Int?, live: Bool) -> State {

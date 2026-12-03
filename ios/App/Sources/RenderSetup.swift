@@ -36,6 +36,7 @@
 //   -theme, -text_scale, -time_format, -app_language          Settings' choices (renders pass -theme system)
 //   -voltRender battery[-idle|-disconnected|-scheduled|-doneby|-doneby-sheet|-measuring|-result]   Battery & charging
 //                                                               (BatteryRenders)
+//   -voltRender home-edit | home-edit-picker | home-due | page@<HubPages id>   Edit Home, its picker, a check due, a page
 //   -dashboardLook volt | ios                                 the dashboard's look (also the DEBUG switch's setting)
 
 #if DEBUG
@@ -55,22 +56,18 @@ struct RenderSetup {
     /// The "replace" render's key waiting for the owner check (made up).
     static let waitingKey = "ABCD EF01 2345"
 
+    /// The area's scene for this render (AreaRegistry: each area registers its own), if any.
+    var scene: AreaRegistry.Scene? { AreaRegistry.shared.scene(named: screen) }
+
     func makeModel() -> AppModel {
         // Renders keep their settings (the active scooter, auto_connect) off the real ones.
         let settings = UserDefaults(suiteName: "volt-render")!
         settings.removePersistentDomain(forName: "volt-render")
-        let rides = screen.hasPrefix("rides-") || ["home-recording", "home-undo"].contains(screen)
-        let ridesRoot = FileManager.default.temporaryDirectory.appendingPathComponent("volt-render-rides", isDirectory: true)
-        if rides { try? FileManager.default.removeItem(at: ridesRoot) }
+        let options = scene?.options(screen) ?? AreaRegistry.ModelOptions()
         let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
-                             ridesRoot: rides ? ridesRoot : nil)
-        if rides {
-            if screen == "rides-three" || screen == "rides-loading" { RenderRides.seed(ridesRoot) }
-            if screen == "rides-loading" { model.rides.beforeEachRead = { Thread.sleep(forTimeInterval: 1.2) } }
-        }
-        if rides || ["scooters", "forget", "home-offline", "home-connecting", "settings", "settings-sim",
-            "bluetooth-off", "bluetooth-denied", "bluetooth-unsupported", "home-paused", "home-note"].contains(screen)
-            || screen.hasPrefix("service") || screen.hasPrefix("maintenance") {
+                             ridesRoot: options.ridesRoot)
+        options.prepareModel?(model)
+        if scene?.savedScooters == true {
             model.store.put(SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01",
                                          advertisedPid: "25382", serial: "N2538000US0000001"))
             model.store.put(SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "23452"))
@@ -82,148 +79,7 @@ struct RenderSetup {
     }
 
     func prepare(model: AppModel, router: Router) {
-        switch screen {
-        case "add":
-            model.bluetooth.showDemoSightings()
-            router.path = [.add]
-        case "key":
-            model.bluetooth.showDemoSightings()
-            router.path = [.add, .addKey(model.bluetooth.sightings[0].id)]
-        case "replace":
-            // A saved scooter with a new key still waiting for its owner check; the key screen then saves another key.
-            model.bluetooth.showDemoSightings()
-            let s = model.bluetooth.sightings[0]
-            let saved = SavedScooter(name: "Commuter", peripheralID: s.id, hardwareAddress: s.address?.text, advertisedPid: s.advertisedPid ?? "")
-            model.store.put(saved)
-            try? model.keys.save(RenderSetup.demoKey, for: saved.id)
-            try? model.keys.savePending(RenderSetup.waitingKey, for: saved.id)
-            router.path = [.add, .addKey(s.id)]
-        case "dashboard", "lock-locked":
-            model.startSimulation()
-            router.path = []
-        case "charging-early", "charging-mid", "charging-top", "charging-mid-note":
-            let charge = screen == "charging-early" ? SimulationScene.Charge(startPercent: 22.3, limit: 100)
-                : screen.hasPrefix("charging-mid") ? SimulationScene.Charge(startPercent: 55.4, limit: 80)
-                : SimulationScene.Charge(startPercent: 96.5, limit: 100)
-            model.startSimulation(charge: charge)
-            router.path = []
-        case "more":
-            model.startSimulation()
-            router.path = [.moreReadings]
-        case "units":
-            router.path = [.settings, .units]
-        case "scooters":
-            router.path = [.settings, .scooters]
-        case "settings":
-            router.path = [.settings]
-        case "settings-about":
-            router.path = [.settings, .about]
-        case "settings-sim":
-            model.startSimulation()
-            router.path = [.settings]
-        case "developer":
-            model.startSimulation()
-            router.path = [.settings, .developer]
-        case "bluetooth-off", "bluetooth-denied", "bluetooth-unsupported":
-            let why: BluetoothAvailability = screen == "bluetooth-off" ? .off : screen == "bluetooth-denied" ? .unauthorized : .unsupported
-            model.makeTransport = { _, _ in UnavailableTransport(why) }
-            if let id = model.activeScooter?.id { model.connect(id) }
-        case "home-paused", "home-note":
-            // A saved scooter answered by a simulated one. home-paused: connected, then the background stop's pause.
-            // home-note: the first attempt finds another scooter (no key, a note), the next one connects.
-            guard let saved = model.activeScooter, let peripheral = saved.peripheralID else { break }
-            var transport: RenderSimulatedTransport?
-            model.makeTransport = { _, scheduler in
-                let t = RenderSimulatedTransport(scheduler: scheduler, peripheral: screen == "home-note" ? UUID() : peripheral)
-                transport = t
-                return t
-            }
-            let c = model.connect(saved.id)
-            func at(_ seconds: Double, _ work: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work) }
-            if screen == "home-paused" {
-                at(3) { c?.pause() }
-            } else {
-                at(2) { transport?.peripheral = peripheral; model.connect(saved.id) }
-            }
-        case "home-connecting":
-            // Bluetooth in the Simulator never finds the scooter: the connection stays in its first, busy phase.
-            if let id = model.activeScooter?.id { model.connect(id) }
-        case "stale", "more-stale", "lock-disconnected":
-            // The simulation's link ends after a few seconds: last-known values, "Disconnected · last seen".
-            let c = model.startSimulation()
-            router.path = screen == "more-stale" ? [.moreReadings] : []
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { c.close() }
-        case let s where s == "controls" || s.hasPrefix("controls@"):
-            model.startSimulation()
-            router.path = [.controls]
-        case let s where s.hasPrefix("controls-lastknown@") || s.hasPrefix("controls-lastknown-speed@"):
-            // A status too short for Low Battery Mode's field (offset 32), or (-speed) for every field from Maximum
-            // speed's (offset 25), after one that had them: their last known values.
-            let c = model.startSimulation()
-            router.path = [.controls]
-            let keep = s.hasPrefix("controls-lastknown-speed@") ? 26 : 33
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                if let scene = c.simulationScene, let status = scene.scooter.replies[.vehicle] {
-                    scene.scooter.replies[.vehicle] = Array(status.prefix(keep))
-                }
-            }
-        case "lock-unlocked", "lock-pending", "lock-refused", "lock-notconfirmed":
-            // The lock bar's states, through the real gated path on the simulated scooter.
-            let c = model.startSimulation()
-            router.path = []
-            func at(_ seconds: Double, _ work: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work) }
-            switch screen {
-            case "lock-unlocked": at(2) { c.lock(false) }
-            case "lock-pending":
-                // The scooter never answers the write: the bar waits (and would end "not confirmed" after 6.5 s).
-                at(2) { c.simulationScene?.scooter.acknowledgesChanges = false; c.lock(false) }
-            case "lock-refused":
-                at(1.5) { c.lock(false) }
-                at(3) { c.simulationScene?.speedRaw = 120 }
-                at(4.5) { c.lock(true) }
-            default:
-                at(1.5) { c.simulationScene?.scooter.acknowledgesChanges = false; c.lock(false) }
-            }
-        case let s where s.hasPrefix("service") || s.hasPrefix("maintenance"):
-            // Service and Maintenance with made-up reminders (MaintenanceRenderSeed); "-off" with reminders off.
-            MaintenanceRenderSeed.seed(model, on: !s.hasSuffix("-off"), reminders: s != "maintenance-manual")
-            router.path = s.hasPrefix("service") ? [.service] : [.service, .maintenance]
-            if s == "maintenance-detail" { router.maintenanceSheet = .detail("brakes") }
-            if s == "maintenance-done" { router.maintenanceSheet = .markDone("brakes") }
-            if s == "maintenance-add" { router.maintenanceSheet = .add(nil) }
-            if s == "maintenance-add-manual" { router.maintenanceSheet = .add(MaintenanceDefaults.brakes) }
-        case let s where s.hasPrefix("rides-") || s == "home-recording" || s == "home-undo":
-            // A saved scooter answered by a simulated one, riding: its speed and odometer pushed every second.
-            guard let saved = model.activeScooter, let peripheral = saved.peripheralID else { break }
-            var transport: RenderSimulatedTransport?
-            model.makeTransport = { _, scheduler in
-                let t = RenderSimulatedTransport(scheduler: scheduler, peripheral: peripheral)
-                transport = t
-                return t
-            }
-            model.connect(saved.id)
-            model.rides.open()
-            router.path = s.hasPrefix("rides-") ? [.ride] : []
-            var odometer = 12_340
-            let pushes = Timer(timeInterval: 1, repeats: true) { _ in
-                odometer += 1
-                transport?.ride(speedTenths: s == "home-undo" ? 0 : 184, odometerTenths: odometer)
-                model.rides.linkChanged()
-            }
-            RunLoop.main.add(pushes, forMode: .common)
-            func at(_ seconds: Double, _ work: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work) }
-            if s == "rides-recording" || s == "home-recording" || s == "home-undo" { at(1.5) { model.rides.start() } }
-            if s == "home-undo" { at(3) { model.rides.stop() } }
-        case "forget":
-            router.path = [.settings, .scooters]
-            #if DEBUG
-            router.renderForget = model.store.scooters.first?.id
-            #endif
-        case let s where s.hasPrefix("battery"):
-            BatteryRenders.prepare(s, model: model, router: router)
-        default:
-            break
-        }
+        scene?.prepare(screen, model, router)
     }
 }
 /// Renders only: a saved scooter's transport answered by a simulated scooter (the demo key), as if over Bluetooth.
@@ -260,36 +116,6 @@ final class RenderSimulatedTransport: ConnectionTransport {
             d[15 + i] = UInt8((odo >> shift) & 255)
         }
         scooter?.push(0x92, d)
-    }
-}
-
-/// Renders only: four synthetic finished rides (today, yesterday, three days ago and twelve days ago), each a few
-/// minutes of made-up readings, so the Ride page shows its three recent rides and every totals tile.
-enum RenderRides {
-    static func seed(_ root: URL) {
-        guard let library = try? RideLibrary(directory: root.appendingPathComponent("rides", isDirectory: true),
-                                             heldDirectory: root.appendingPathComponent("rides-held", isDirectory: true)) else { return }
-        let now = Int64(Date().timeIntervalSince1970 * 1000)
-        let day: Int64 = 86_400_000
-        let starts: [Int64] = [now - 2 * 3_600_000, now - day - 5 * 3_600_000, now - 3 * day, now - 12 * day]
-        let minutes = [14, 22, 9, 31]
-        for (i, start) in starts.enumerated() {
-            guard (try? library.start(scooterId: "render-scooter", label: "", wallMs: start, monoMs: 0)) != nil else { continue }
-            let seconds = minutes[i] * 60
-            for t in stride(from: 0, to: seconds, by: 2) {
-                let ms = Int64(t) * 1000
-                let km = 100.0 + Double(t) * 0.0055
-                let battery = 80.0 - Double(t) / Double(seconds) * Double(6 + i * 3)
-                let readings: [(key: String, reading: RideJournal.Reading?)] = [
-                    ("speed_kmh", RideJournal.Reading(number: 19.8, sourceCmd: 0x92, updatedMonoMs: ms)),
-                    ("odometer_km", RideJournal.Reading(number: km, sourceCmd: 0x92, updatedMonoMs: ms)),
-                    ("battery_percent", RideJournal.Reading(number: battery.rounded(), sourceCmd: 0x72, updatedMonoMs: ms)),
-                    ("voltage_v", RideJournal.Reading(number: 52.1, unit: "V", sourceCmd: 0x72, updatedMonoMs: ms)),
-                    ("current_a", RideJournal.Reading(number: 6.4, unit: "A", sourceCmd: 0x72, updatedMonoMs: ms))]
-                try? library.sample(wallMs: start + ms, monoMs: ms, readings: readings)
-            }
-            _ = try? library.stop(wallMs: start + Int64(seconds) * 1000, monoMs: Int64(seconds) * 1000)
-        }
     }
 }
 
