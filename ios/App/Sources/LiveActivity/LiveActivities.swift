@@ -32,6 +32,8 @@ final class LiveActivities {
     /// Tests: the clock (wall ms) and "Volt is in front".
     var now: () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
     var visible: () -> Bool = { UIApplication.shared.applicationState == .active }
+    /// The running automatic end's deadline (wall ms) of the ride being recorded, nil with none (RideNotices).
+    lazy var plannedEndWall: () -> Int64? = { [weak self] in self?.model?.notices.rides?.deadlineWall }
     /// Tests: every call that reached the center.
     private(set) var log: [String] = []
     private var watches: [AnyCancellable] = []
@@ -84,7 +86,8 @@ final class LiveActivities {
         let next = state(f)
         let changedState = next.kind != cur.state.kind || next.title != cur.state.title || next.actionLabel != cur.state.actionLabel
             || next.action != cur.state.action || next.saving != cur.state.saving || next.text != cur.state.text && cur.state.reading == nil
-            || next.linkDown != cur.state.linkDown
+            || next.linkDown != cur.state.linkDown || next.endedTitle != cur.state.endedTitle
+            || abs((next.plannedEnd?.timeIntervalSince1970 ?? 0) - (cur.state.plannedEnd?.timeIntervalSince1970 ?? 0)) > 1
         if next.kind != cur.state.kind || next.actionLabel != cur.state.actionLabel { actionInFlight = nil }
         current = (cur.key, next)
         // The link dropping is a change of state, sent at once (the stale form, a ride's clock and Stop kept). With the
@@ -97,7 +100,7 @@ final class LiveActivities {
         guard current == nil, let f = facts(), let key = holdKey() else { return }
         let s = state(f)
         guard center.enabled else { return }
-        let stale = Date(timeIntervalSince1970: Double(now() + LiveActivities.staleMs) / 1000)
+        let stale = LiveActivities.staleDate(s, now())
         log.append("start " + key + " " + s.kind)
         if center.start(key: key, state: s, staleDate: stale) {
             current = (key, s)
@@ -111,7 +114,14 @@ final class LiveActivities {
         guard force || t - lastSentMs >= LiveActivities.gapMs else { return }
         lastSentMs = t
         log.append("update " + cur.key + " " + cur.state.kind)
-        center.update(key: cur.key, state: cur.state, staleDate: Date(timeIntervalSince1970: Double(t + LiveActivities.staleMs) / 1000))
+        center.update(key: cur.key, state: cur.state, staleDate: LiveActivities.staleDate(cur.state, t))
+    }
+
+    /// 30 s ahead; for a ride whose link is down with its automatic end planned, that end: the card keeps the ride
+    /// (clock, Stop) until then, and then shows it ended, whether or not Volt runs again.
+    static func staleDate(_ s: VoltLiveAttributes.ContentState, _ t: Int64) -> Date {
+        if s.endedTitle != nil, let end = s.plannedEnd { return end }
+        return Date(timeIntervalSince1970: Double(t + LiveActivities.staleMs) / 1000)
     }
 
     private func end(_ key: String) {
@@ -190,16 +200,35 @@ final class LiveActivities {
         let elapsed = c.clockStartWallMs.map { L.rideElapsedSpoken(RideFormat.duration(t - $0)) }
         let spoken = [c.title, elapsed, c.text].compactMap { $0 }.joined(separator: ", ")
         let staleSpoken = [c.title, keeps ? elapsed : nil, staleText].compactMap { $0 }.joined(separator: ", ")
+        // The link down with an automatic end counting down: the card shows that end once it comes (Volt may be
+        // suspended by then, and the "Ride ended automatically" notice fires on its own).
+        let plannedEnd: Date? = keeps && !f.linked && c.clockStartWallMs != nil
+            ? plannedEndWall().map { Date(timeIntervalSince1970: Double($0) / 1000) } : nil
         return VoltLiveAttributes.ContentState(
             kind: c.kind.rawValue, symbol: symbol, title: c.title, text: c.text,
             clockStart: c.clockStartWallMs.map { Date(timeIntervalSince1970: Double($0) / 1000) },
             saving: c.progressIndeterminate, reading: reading, action: c.action.rawValue, actionLabel: c.actionLabel,
             actionAccessibility: c.actionLabel.map { $0 + ", " + c.title },
-            staleTitle: c.title, staleText: staleText, staleKeeps: keeps, linkDown: !f.linked, scooterName: f.scooterName,
+            staleTitle: c.title, staleText: staleText, staleKeeps: keeps, linkDown: !f.linked, plannedEnd: plannedEnd,
+            endedTitle: plannedEnd == nil ? nil : L.rideEndedAutoTitle, scooterName: f.scooterName,
             accessibility: spoken, staleAccessibility: staleSpoken)
     }
 
     // MARK: the button (VoltLiveActionIntent)
+
+    /// The intent's entry: iOS keeps a background launch alive until it returns. Stop recording after iOS ended Volt
+    /// launches it in the background with the ride library not yet open: it is opened first (recovering the ride, as a
+    /// launch in front does), then the ride is stopped as the Ride page's End stops it; no link is needed (Android's
+    /// notice stops a ride whatever the link does). The activity then ends with its hold.
+    @MainActor
+    func run(action raw: String, key: String) async -> String? {
+        if raw == OngoingNotice.Action.stopRecording.rawValue, let rides = model?.rides, !rides.storageReady {
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in rides.open { done.resume() } }
+            // An open already under way answers at once: wait for it (a few seconds at most).
+            for _ in 0..<100 where !rides.storageReady && rides.opening_ { try? await Task.sleep(nanoseconds: 50_000_000) }
+        }
+        return perform(action: raw, key: key)
+    }
 
     /// Runs notice 71's action for the activity `key`, through the same entry point as the app's own button, only if
     /// that hold is the one up now and offers that action right now; otherwise it refuses with the app's own words and

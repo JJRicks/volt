@@ -55,7 +55,7 @@ final class LiveActivityRenderTests: XCTestCase {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
                                 VoltLiveIcon(state: state, stale: stale).font(.title2)
-                                Text(state.lost(stale) ? state.staleTitle : state.title).font(VoltLiveStyle.saira(16, "Saira-SemiBold", relativeTo: .headline)).lineLimit(2)
+                                Text(state.lost(stale) ? state.lostTitle(stale) : state.title).font(VoltLiveStyle.saira(16, "Saira-SemiBold", relativeTo: .headline)).lineLimit(2)
                                 Spacer()
                                 VoltLiveCompactReading(state: state, stale: stale)
                             }

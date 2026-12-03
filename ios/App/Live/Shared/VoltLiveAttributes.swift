@@ -37,6 +37,11 @@ struct VoltLiveAttributes: ActivityAttributes {
         var staleKeeps: Bool
         /// The scooter's link was down when this was sent: drawn as the stale form at once.
         var linkDown: Bool
+        /// A ride whose link is down with an automatic end counting down: that end (the "Ride ended automatically"
+        /// notice's time). The clock stops there, and the activity's stale date is set to it, so once it has come the
+        /// stale form shows the ride ended (`endedTitle`, no Stop) even if Volt never runs again.
+        var plannedEnd: Date?
+        var endedTitle: String?
         /// The scooter's shown name (never a serial, an address or a key).
         var scooterName: String
         /// VoiceOver's reading of the whole activity (the ride's elapsed time included), with units in words; and of

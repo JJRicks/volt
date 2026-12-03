@@ -938,19 +938,31 @@ extension RideRecordingTests {
         for _ in 0..<60 { clock.advance(1_000); model.rides.tick(); model.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.001)); live.refresh() }
         settle()
         XCTAssertTrue(model.rides.recording, "the ride goes on")
-        XCTAssertEqual(center.updates - updatesBeforeDrop, 1, "the drop itself, at once, and nothing after")
+        XCTAssertGreaterThanOrEqual(center.updates - updatesBeforeDrop, 1, "the drop itself, at once")
+        XCTAssertLessThanOrEqual(center.updates - updatesBeforeDrop, 2, "and its automatic end's countdown, and nothing after")
         let dropped = try XCTUnwrap(center.up[key]?.state)
         XCTAssertTrue(dropped.linkDown)
         XCTAssertEqual(dropped.staleTitle, TextCatalog.string("service_notice_ride_active"))
         XCTAssertEqual(dropped.actionLabel, TextCatalog.string("service_action_stop_recording"))
         XCTAssertEqual(dropped.clockStart, shown.clockStart)
-        XCTAssertFalse(dropped.bare(false))
-        XCTAssertFalse(dropped.bare(true))
+        XCTAssertFalse(dropped.bare(false), "until its planned end the ride keeps its clock and Stop")
         let distance = try XCTUnwrap(dropped.text)
         XCTAssertTrue(stride(from: -3_000, through: 3_000, by: 1_000).contains { dropped.staleText == TextCatalog.string("main_status_last_seen", distance, L.clock(heardAt + $0)) },
                       dropped.staleText)
+        // r2 F02: the automatic end counting down (the scooter left behind) is carried: the clock stops there and the
+        // stale date is that end, so once it comes the card shows the ride ended, no Stop, whether or not Volt runs.
+        let deadline = try XCTUnwrap(model.notices.rides?.deadlineWall, "a countdown runs")
+        let end = try XCTUnwrap(dropped.plannedEnd)
+        XCTAssertEqual(end.timeIntervalSince1970, Double(deadline) / 1000, accuracy: 1)
+        XCTAssertEqual(dropped.endedTitle, L.rideEndedAutoTitle)
+        XCTAssertEqual(dropped.clockRange?.upperBound, end, "the drawn clock stops at the planned end")
         let staleAt = try XCTUnwrap(center.up[key]?.stale)
-        XCTAssertLessThan(staleAt, Date(timeIntervalSince1970: Double(base + clock.nowMs) / 1000), "stale by now")
+        XCTAssertEqual(staleAt, end, "stale (shown ended) at the planned end")
+        XCTAssertGreaterThan(staleAt, Date(timeIntervalSince1970: Double(base + clock.nowMs) / 1000), "not before it")
+        XCTAssertFalse(dropped.ended(false))
+        XCTAssertTrue(dropped.ended(true))
+        XCTAssertTrue(dropped.bare(true), "ended: no Stop")
+        XCTAssertEqual(dropped.lostTitle(true), L.rideEndedAutoTitle)
         transport.bluetoothOff = false
         model.connection?.retryWaiting()
         clock.advance(3_000); settle()
@@ -1045,6 +1057,42 @@ extension RideRecordingTests {
         }
         XCTAssertNil(model.connection, "nothing connected, nothing queued")
         XCTAssertTrue(center.up.isEmpty)
+    }
+
+    /// r2 F06: Stop recording on the card after iOS ended Volt: the background launch opens the ride library (recovering
+    /// the ride), stops it as the Ride page's End does, with no link, and the activity ends.
+    @MainActor
+    func testStopRecordingAfterIOSEndedVoltStopsTheRecoveredRide() throws {
+        defer { AppModel.makeLiveActivityCenter = { SystemLiveActivityCenter() } }
+        let base: Int64 = 1_800_000_000_000
+        let center = FakeLiveActivityCenter()
+        model = liveModel(center, base: base)
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        model.notices.live?.riderStartedRecording()
+        ride(seconds: 30)
+        let key = "volt:" + scooter.id.uuidString
+        XCTAssertNotNil(center.up[key])
+        // iOS ends Volt; the rider taps Stop recording: a background launch, no library, no link.
+        clock.advance(60_000)
+        let cold = liveModel(center, base: base)
+        cold.select(scooter.id)
+        XCTAssertFalse(cold.rides.storageReady)
+        let live = try XCTUnwrap(cold.notices.live)
+        // The intent's async entry, as iOS runs it on the main actor.
+        var answer: String??
+        Task { @MainActor in answer = .some(await live.run(action: OngoingNotice.Action.stopRecording.rawValue, key: key)) }
+        let end = Date().addingTimeInterval(30)
+        while answer == nil && Date() < end { cold.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertEqual(answer, .some(nil), "not refused")
+        XCTAssertFalse(cold.rides.recording, "stopped")
+        cold.rides.drain()
+        let saved = try savedRides()
+        XCTAssertEqual(saved.count, 1, "saved as the app's End saves it")
+        XCTAssertEqual(saved.first?.stopReason ?? "", "", "the rider's own stop")
+        XCTAssertNil(center.up[key], "the activity ends with its hold")
+        XCTAssertNil(cold.connection, "no link was needed")
+        XCTAssertEqual(transport.scooter?.changes.count ?? 0, 0)
     }
 
     /// F06: a tap on an earlier run's activity after a cold launch refuses, and the activity shows it (no button).
