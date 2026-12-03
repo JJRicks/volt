@@ -240,6 +240,12 @@ public final class Session {
         authenticate()
     }
 
+    #if DEBUG
+    /// DEBUG only (WakeLog): frames in and out by command and kind, the poll timer, the end; never a payload byte.
+    public var wakeTap: WakeTap?
+    private var wakePollFrames: [OutboundFrame] = [], wakeInPoll = false, wakeQuietEndMs: Int64 = -1
+    #endif
+
     public func linkReceived(_ bytes: [UInt8]) {
         guard !state.isTerminal else { return }
         let invalid = decoder.invalidFrames
@@ -247,6 +253,9 @@ public final class Session {
         if decoder.invalidFrames > invalid { event("Ignored a scooter reply that failed its checks") }
         for frame in frames {
             guard !state.isTerminal else { return }
+            #if DEBUG
+            wakeTap?.received(cmd: frame.cmd, count: frame.data.count)
+            #endif
             handle(frame)
         }
     }
@@ -645,9 +654,25 @@ public final class Session {
         }
     }
 
+    /// A status read now, outside the poll's rhythm (the app woke with readings that went stale while it slept). Reads
+    /// only; the poll carries on as before.
+    public func readStatusNow() {
+        guard authenticated, !state.isTerminal else { return }
+        send(.read(.vehicle))
+    }
+
     private func pollTick() {
         guard authenticated, !state.isTerminal else { return }
         let now = scheduler.awakeMs
+        #if DEBUG
+        // WakeLog's quiet window: the timer fires and nothing is polled; the silence watchdog waits it out.
+        wakeTap?.pollTimer()
+        if wakeTap?.withholdPoll() == true { wakeQuietEndMs = now; schedulePoll(); return }
+        if now - max(lastFrameMs, wakeQuietEndMs) > Session.silenceLimitMs { fail(.signalLost); return }
+        if lastStatusMs > 0 && now - max(lastStatusMs, wakeQuietEndMs) > Session.silenceLimitMs { fail(.signalLost); return }
+        wakeInPoll = true
+        defer { wakeInPoll = false }
+        #endif
         // As BleController.silentLink: no frame at all, or no status read, for the limit. Pushes alone don't keep a
         // stale status looking live.
         if now - lastFrameMs > Session.silenceLimitMs || (lastStatusMs > 0 && now - lastStatusMs > Session.silenceLimitMs) {
@@ -669,6 +694,9 @@ public final class Session {
     private func send(_ frame: OutboundFrame) {
         guard !state.isTerminal else { return }
         if case .read = frame.kind, queue.contains(frame) { return }
+        #if DEBUG
+        if wakeInPoll { wakePollFrames.append(frame) }
+        #endif
         queue.append(frame)
         pump()
     }
@@ -706,6 +734,10 @@ public final class Session {
             guard let self, self.generation == session, self.writing, self.writeOperation == operation else { return }
             self.fail(.writeTimedOut)
         }
+        #if DEBUG
+        if let i = wakePollFrames.firstIndex(of: frame) { wakePollFrames.remove(at: i); wakeTap?.sent("poll") }
+        else { wakeTap?.sent(WakeTapKind.of(frame)) }
+        #endif
         link.write(frame)
     }
 
@@ -713,6 +745,9 @@ public final class Session {
 
     private func fail(_ failure: SessionFailure, closeLink: Bool = true) {
         guard !state.isTerminal else { return }
+        #if DEBUG
+        wakeTap?.ended(failure)
+        #endif
         generation += 1
         queue.removeAll()
         writing = false

@@ -244,6 +244,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         phase = opened ? .reconnecting : .connecting
     }
 
+    #if DEBUG
+    /// DEBUG only (WakeLogHook): each new session, before its first frame, so the wake log can tap it.
+    static var debugSessionStarted: ((Session) -> Void)?
+    #endif
+
     func transportReady() {
         guard !userClosed, !isStopped else { return }
         // The key boundary.
@@ -267,6 +272,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         panel.attach(s)
         // The last readings stay (dimmed) until this session opens and publishes its own: see adopt(_:).
         transport.attach(s)
+        #if DEBUG
+        ScooterConnection.debugSessionStarted?(s)
+        #endif
         s.linkReady()
         catchUp()
     }

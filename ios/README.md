@@ -227,6 +227,7 @@ xcodebuild -project Volt.xcodeproj -scheme Volt -destination 'platform=iOS Simul
   and `mac.txt`, deleted once imported; a refused import's files move to `dev-import/refused/<time>-<n>-key.txt`, never over an earlier one and never deleted, and a marker stops the same file being retried), a dashboard look switch (A, Volt; B, native iOS, for comparison), and
   `-voltRender <screen>` launch arguments that open a screen with made-up data for simulator renders. None of it is in
   a Release build.
+- **DEBUG wake log** (`App/Sources/WakeLogHook.swift`, `VoltKit/App/WakeLog.swift`): `-VoltWakeLog` writes `Documents/wake-log-<UTC>.txt` (app state, link, `rx <cmd> <bytes>`, `tx <kind>`, the poll timer, `bg-left`; never a payload, key, full serial or address), `-VoltWakeHold` keeps the link out of sight for that launch (a DEBUG work reason, the saved setting untouched), `-VoltWakeQuiet <seconds>` withholds polls for that long after 20 s in the background. Not in a Release build.
 
 ## Parity kit
 

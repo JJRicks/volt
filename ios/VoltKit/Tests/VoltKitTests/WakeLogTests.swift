@@ -1,0 +1,87 @@
+// The DEBUG wake log's rules (WakeLog), on injected clocks: the line format, bg-left at most once a second, the quiet
+// window (once, after 20 s in the background), the options, failure names without values, and the file's cap.
+#if DEBUG
+import Foundation
+import XCTest
+@testable import VoltKit
+
+private final class Lines: WakeLogSink {
+    var lines: [String] = []
+    func append(_ line: String) -> Bool { lines.append(line); return true }
+}
+
+final class WakeLogCoreTests: XCTestCase {
+    private var now: Int64 = 0
+    private func log(_ arguments: [String], _ sink: Lines) -> WakeLog {
+        WakeLog(options: WakeLogOptions.parse(arguments), sink: sink, monoMs: { [unowned self] in self.now },
+                wallMs: { [unowned self] in 1_764_720_000_000 + self.now }, backgroundLeft: { 12.34 })
+    }
+
+    func testLinesAndBackgroundTimeAtMostOnceASecond() {
+        let sink = Lines()
+        let l = log(["-VoltWakeLog"], sink)
+        l.header(build: "0.1.0 (7)", model: "UT5 MAX", serial: "N2538000US0000001")
+        l.received(cmd: 0x70, count: 44)
+        now = 500; l.setState(.background)
+        now = 900; l.sent("poll"); l.tick()
+        now = 1_600; l.tick(); l.pollTimer()
+        XCTAssertEqual(sink.lines, [
+            "volt wake log · build 0.1.0 (7) · model UT5 MAX · serial …0001",
+            "columns: utc, ms since launch, app state, event",
+            "2025-12-03T00:00:00.000Z 0 active rx 0x70 44",
+            "2025-12-03T00:00:00.500Z 500 background state background",
+            "2025-12-03T00:00:00.500Z 500 background bg-left 12.3",
+            "2025-12-03T00:00:00.900Z 900 background tx poll",
+            "2025-12-03T00:00:01.600Z 1600 background bg-left 12.3",
+            "2025-12-03T00:00:01.600Z 1600 background timer",
+        ])
+    }
+
+    func testQuietBeginsAfterTwentySecondsInTheBackgroundOnce() {
+        let sink = Lines()
+        let l = log(["-VoltWakeLog", "-VoltWakeQuiet", "5"], sink)
+        XCTAssertFalse(l.withholdPoll(), "on screen")
+        now = 1_000; l.setState(.background)
+        now = 20_999; XCTAssertFalse(l.withholdPoll())
+        now = 21_000; XCTAssertTrue(l.withholdPoll())
+        now = 25_999; XCTAssertTrue(l.withholdPoll())
+        now = 26_000; XCTAssertFalse(l.withholdPoll())
+        now = 60_000; XCTAssertFalse(l.withholdPoll(), "once per launch")
+        XCTAssertEqual(sink.lines.filter { $0.hasSuffix("quiet begin") || $0.hasSuffix("quiet end") }.count, 2)
+        XCTAssertFalse(log(["-VoltWakeLog"], Lines()).withholdPoll(), "no -VoltWakeQuiet: never")
+    }
+
+    func testOptions() {
+        XCTAssertEqual(WakeLogOptions.parse(["-VoltWakeLog", "-VoltWakeHold", "-VoltWakeQuiet", "90"]),
+                       WakeLogOptions(log: true, hold: true, quietSeconds: 90))
+        XCTAssertFalse(WakeLogOptions.parse(["-VoltWakeLog", "-voltRender", "dashboard"]).any)
+        XCTAssertFalse(WakeLogOptions.parse(["-VoltWakeHold", "-VoltHardwareSweep", "run"]).any)
+        XCTAssertEqual(WakeLogOptions.parse(["-VoltWakeQuiet", "x"]).quietSeconds, 0)
+        let quiet = Lines()
+        let l = log(["-VoltWakeHold"], quiet)
+        l.header(build: "1", model: "", serial: nil)
+        l.received(cmd: 0x70, count: 1)
+        XCTAssertTrue(quiet.lines.isEmpty, "no -VoltWakeLog: nothing written")
+    }
+
+    func testAFailureIsNamedWithoutItsValues() {
+        XCTAssertEqual(WakeTapKind.name(.ownerRejected(5)), "ownerRejected")
+        XCTAssertEqual(WakeTapKind.name(.signalLost), "signalLost")
+    }
+
+    func testTheFileIsAppendedLineByLineAndCapped() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("wake-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = try XCTUnwrap(WakeLogFile(folder: folder, startedAtMs: 1_764_720_000_000))
+        XCTAssertEqual(file.url.lastPathComponent, "wake-log-2025-12-03T00-00-00.000Z.txt")
+        XCTAssertTrue(file.append("one"))
+        XCTAssertEqual(try String(contentsOf: file.url, encoding: .utf8), "one\n", "written at once, before any close")
+        let big = String(repeating: "x", count: 1024 * 1024 - 1)
+        for _ in 0..<4 { XCTAssertTrue(file.append(big)) }
+        XCTAssertFalse(file.append(big), "5 MB cap")
+        let size = try FileManager.default.attributesOfItem(atPath: file.url.path)[.size] as? Int
+        XCTAssertLessThanOrEqual(size ?? .max, WakeLog.capBytes)
+    }
+}
+#endif
