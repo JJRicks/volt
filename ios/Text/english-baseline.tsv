@@ -30,6 +30,7 @@ ios/VoltKit/Sources/VoltKit/ChargeSchedule/ChargeScheduleClock.swift	2	Java numb
 ios/VoltKit/Sources/VoltKit/ChargeSchedule/ChargeScheduleController.swift	26	blocked-reason ids and saved statuses: English data, as ChargeScheduleController.java keeps them; shown only through ChargeScheduleText
 ios/VoltKit/Sources/VoltKit/ChargeSchedule/ChargeScheduleSimulator.swift	2	test simulator journal lines, not shown
 ios/VoltKit/Sources/VoltKit/Charging/ChargeAlertPolicy.swift	2	stored state encoding, not shown
+ios/VoltKit/Sources/VoltKit/Charging/ChargeHistoryViews.swift	1	"Time": UnitCode.TIME's data spelling (the chart's unit code), never shown
 ios/VoltKit/Sources/VoltKit/Charging/ChargeMeasureWindow.swift	5	English in Java too (ChargeMeasureWindow reasons); move with Android
 ios/VoltKit/Sources/VoltKit/Charging/ChargeTypes.swift	3	errors and number spellings, not shown
 ios/VoltKit/Sources/VoltKit/Charging/ChargingEstimate.swift	89	status sentences: fixed English diagnostic wording code compares, as in Java
