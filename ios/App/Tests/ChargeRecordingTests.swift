@@ -95,6 +95,9 @@ final class ChargeRecordingTests: XCTestCase {
         model.store.put(scooter)
         try? model.keys.save(SimulationScene.ownerKey, for: scooter.id)
         settle(500)
+        // Opening the folder runs on the charge queue: on a busy machine it can land after the first settle.
+        let deadline = Date().addingTimeInterval(10)
+        while !charges.storageReady && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         XCTAssertTrue(charges.storageReady)
     }
 
@@ -481,5 +484,53 @@ final class ChargeRecordingTests: XCTestCase {
         XCTAssertNil(c.chargeEstimator?.setup.stockCurve, "cleared charges teach nothing")
         XCTAssertNil(c.chargeEstimator?.setup.usable)
         XCTAssertEqual(charges.learnedSummaries(profile)?.count, 0)
+    }
+
+    // MARK: a ride and a charge recording (ScooterService.startRide, AutoStartPolicy)
+
+    private func openRides() {
+        model.rides.open()
+        var waited = 0
+        while !model.rides.storageReady && waited < 40 { settle(500); waited += 1 }
+        XCTAssertTrue(model.rides.storageReady)
+    }
+
+    func testManualChargeRecordingRefusesARideByHand() throws {
+        charge = SimulationScene.Charge(startPercent: 60, limit: 100)
+        try connect()
+        openRides()
+        XCTAssertTrue(charges.start(charger: .stock))
+        XCTAssertEqual(model.rides.start(), .notStarted)
+        XCTAssertEqual(model.rides.message?.text, L.rideChargeRecording)
+        XCTAssertFalse(model.rides.recording)
+        XCTAssertTrue(charges.recording, "the charge keeps recording")
+        XCTAssertTrue(charges.holds.isEmpty)
+    }
+
+    func testRideByHandEndsAnAutomaticChargeRecordingAndHoldsIt() throws {
+        charge = SimulationScene.Charge(startPercent: 60, limit: 100)
+        charges.autoEnabled = true
+        try connect()
+        openRides()
+        settle(3_000)
+        XCTAssertEqual(charges.active?.automatic, true)
+        XCTAssertEqual(model.rides.start(), .started)
+        XCTAssertTrue(model.rides.recording)
+        XCTAssertFalse(charges.recording, "the automatic recording ended as a Stop")
+        XCTAssertEqual(charges.holds, [scooter.id.uuidString], "and holds this scooter, as a Stop does")
+        settle(10_000)
+        XCTAssertFalse(charges.recording, "no automatic start while held and riding")
+        model.rides.stop()
+    }
+
+    func testAutoRecordRidesWaitsWhileAChargeRecords() throws {
+        charge = SimulationScene.Charge(startPercent: 60, limit: 100)
+        settings.set(true, forKey: PrefsRegistry.App.autoRecordRides.name)
+        try connect()
+        openRides()
+        XCTAssertTrue(charges.start(charger: .stock))
+        transport.speedRaw = 150
+        settle(10_000)
+        XCTAssertFalse(model.rides.recording, "no automatic ride while a charge records")
     }
 }
