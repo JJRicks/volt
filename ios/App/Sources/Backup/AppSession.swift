@@ -92,6 +92,17 @@ final class AppSession: ObservableObject {
     }
 }
 
+#if DEBUG
+extension AppSession {
+    /// Renders only: Back up & restore at one step (BackupRenders), over the app.
+    func openRender() {
+        guard flow == nil, let screen = RenderSetup.current?.screen, let rendered = BackupRenders.flow(screen) else { return }
+        rendered.onClose = { [weak self] in self?.flow = nil }
+        flow = rendered
+    }
+}
+#endif
+
 /// The app with its session: the model's pages, the Back up & restore page over them, its dialogs, and Open in Volt.
 struct AppSessionRoot: View {
     @ObservedObject var session: AppSession
@@ -113,6 +124,9 @@ struct AppSessionRoot: View {
                 BackupPage(flow: flow).modifier(AppSettingsRoot())
             }
             .onOpenURL { session.open($0) }
+            #if DEBUG
+            .onAppear { session.openRender() }
+            #endif
     }
 }
 

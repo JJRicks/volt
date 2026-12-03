@@ -34,6 +34,8 @@
 //   -voltSettingsSheet appearance | textSize | language       with -voltRender settings: that sheet open over Settings
 //   -units mi | km | dual, -temperature_unit c | f            the unit settings (UserDefaults' argument domain); likewise
 //   -theme, -text_scale, -time_format, -app_language          Settings' choices (renders pass -theme system)
+//   -voltRender forget-saved                                  Forget's sheet with a saved backup holding the key
+//   -voltRender backup-<step>                                 Back up & restore at one step (BackupRenders)
 //   -voltRender battery[-idle|-disconnected|-scheduled|-doneby|-doneby-sheet|-measuring|-result]   Battery & charging
 //                                                               (BatteryRenders)
 //   -dashboardLook volt | ios                                 the dashboard's look (also the DEBUG switch's setting)
@@ -68,7 +70,7 @@ struct RenderSetup {
             if screen == "rides-three" || screen == "rides-loading" { RenderRides.seed(ridesRoot) }
             if screen == "rides-loading" { model.rides.beforeEachRead = { Thread.sleep(forTimeInterval: 1.2) } }
         }
-        if rides || ["scooters", "forget", "home-offline", "home-connecting", "settings", "settings-sim",
+        if rides || ["scooters", "forget", "forget-saved", "home-offline", "home-connecting", "settings", "settings-sim",
             "bluetooth-off", "bluetooth-denied", "bluetooth-unsupported", "home-paused", "home-note"].contains(screen)
             || screen.hasPrefix("service") || screen.hasPrefix("maintenance") {
             model.store.put(SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01",
@@ -214,8 +216,10 @@ struct RenderSetup {
             func at(_ seconds: Double, _ work: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work) }
             if s == "rides-recording" || s == "home-recording" || s == "home-undo" { at(1.5) { model.rides.start() } }
             if s == "home-undo" { at(3) { model.rides.stop() } }
-        case "forget":
+        case "forget", "forget-saved":
             router.path = [.settings, .scooters]
+            // forget-saved: a saved backup holds the key (Forget offered, "Backup with this key saved …").
+            if screen == "forget-saved", let first = model.store.scooters.first { AppBackup.recordSaved(settings: model.settings, keys: model.keys, first.id) }
             #if DEBUG
             router.renderForget = model.store.scooters.first?.id
             #endif

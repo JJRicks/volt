@@ -284,8 +284,9 @@ struct BackupPage: View {
                     .accessibilityIdentifier("restore-choose-again")
             }
             if flow.page != .counting || flow.terminal {
+                // Android's Close Volt is a full button like the step's (BackupActivity.footer).
                 Button(L.backupCloseVolt) { flow.requestClose() }
-                    .buttonStyle(VoltSecondaryButtonStyle())
+                    .buttonStyle(VoltPrimaryButtonStyle())
                     .disabled(flow.running)
                     .accessibilityIdentifier("backup-close")
             }
