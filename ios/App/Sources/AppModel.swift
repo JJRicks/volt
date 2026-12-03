@@ -39,6 +39,8 @@ final class AppModel: ObservableObject {
     private var connectionWatch: AnyCancellable?
     /// Scheduled charging and Charge done by (the Battery & charging page): one controller, a record per scooter.
     private(set) lazy var chargeSchedule = ChargeScheduleHub(model: self, defaults: settings)
+    /// Charge recording, Charge history and what the saved charges teach (ChargeRecordingController; AppModel+Charging).
+    private(set) lazy var charges = makeCharges()
     private var refreshTimer: Timer?
     private let log = Logger(subsystem: "com.jjricks.volt", category: "app")
 
@@ -60,6 +62,7 @@ final class AppModel: ObservableObject {
         rides.onRecordingChanged = { [weak self] in self?.objectWillChange.send(); self?.applyWorkPolicy() }
         rides.backgroundTime = { [weak self] in self?.holdBackgroundTime }
         _ = chargeSchedule // follows every connection from launch (observe only: it never writes at connect)
+        charges.open() // Android opens its charge store when its service starts: an interrupted recording is closed now
     }
 
     #if DEBUG
@@ -273,7 +276,7 @@ final class AppModel: ObservableObject {
             self?.objectWillChange.send()
             // A Bluetooth event that wakes a suspended app runs an overdue background stop (the timer couldn't), after
             // this change has been published.
-            DispatchQueue.main.async { self?.checkBackgroundStopOnWake(); self?.rides.linkChanged() }
+            DispatchQueue.main.async { self?.checkBackgroundStopOnWake(); self?.charges.linkChanged(); self?.rides.linkChanged() }
         }
         // The charging rule ages its readings: re-read them every few seconds even if nothing arrives.
         refreshTimer?.invalidate()
@@ -337,7 +340,7 @@ final class AppModel: ObservableObject {
     var workReasons: WorkReasons {
         if let workReasonsSource { return workReasonsSource() }
         return WorkReasons(recording: rides.recording, // isRecording(): ride recording
-                    chargeRecording: false,  // isChargeRecording(): charge recording
+                    chargeRecording: charges.recording, // isChargeRecording(): charge recording
                     holding: chargeSchedule.holding, // holding(): Charge done by measuring, a schedule test (no keep-on yet)
                     chargeAlertHold: false,  // chargeAlertHold(): a watched charge alert
                     chargeLiveHold: false,   // chargeLiveHold(): Live charging

@@ -10,6 +10,7 @@ public struct LearnedCurveChart: Sendable {
     public struct Run: Equatable, Sendable, CustomStringConvertible {
         public let from, to: Int
         public let coverage: Coverage
+        public init(from: Int, to: Int, coverage: Coverage) { self.from = from; self.to = to; self.coverage = coverage }
         public var length: Int { to - from }
         public var description: String { "\(coverage.rawValue) \(from)-\(to)" }
     }

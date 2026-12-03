@@ -1,0 +1,107 @@
+// What the charge recorder reads from the connection (ScooterService's ble.* reads in updateChargeCapture,
+// observeAutoCharge and chargeCaptureBlocked), gathered on the main thread for ChargeRecordingController, and what the
+// saved charges teach handed back to the live estimate.
+
+import Foundation
+import VoltKit
+
+extension AppModel {
+    func chargeFacts() -> ChargeRecordingController.Facts {
+        var f = ChargeRecordingController.Facts()
+        let selected = activeScooter
+        f.profile = selected?.id.uuidString
+        f.serial = selected?.serial
+        f.riding = rides.recording
+        f.mono = charges.clock.nowMs
+        f.scheduledPause = scheduledChargePause()
+        f.link = ChargeCapture.Link(selectedProfile: f.profile, savedSerial: f.serial, transportSerial: nil, boundProfile: nil,
+                                    intentionalDisconnects: riderDisconnects, permissions: true, bluetoothOn: true, connected: false,
+                                    ready: false, recoverable: true)
+        guard let c = connection else { return f }
+        f.simulating = c.isSimulated && c.phase != .closed
+        f.setting = c.chosenCharger
+        let bound = c.scooterID?.uuidString
+        let up = AppModel.linkUp(c.phase)
+        f.link = ChargeCapture.Link(selectedProfile: f.profile, savedSerial: f.serial, transportSerial: up ? c.serial : nil,
+                                    boundProfile: c.isSimulated ? nil : bound, intentionalDisconnects: riderDisconnects,
+                                    permissions: !Self.permissionLost(c.phase), bluetoothOn: !Self.bluetoothOff(c.phase),
+                                    connected: up && !f.simulating, ready: c.phase == .ready, recoverable: Self.recoverable(c.phase))
+        guard let s = c.session, up else { return f }
+        let now = f.mono
+        f.frame = Self.chargeFrame(s.telemetry, mono: now, wall: charges.wallNow())
+        let ours = bound != nil && bound == f.profile
+        f.linkedToActive = c.phase == .ready && ours && !f.simulating
+        f.connected = !f.simulating
+        f.selected = f.connected && ours
+        let speed = s.speedSample
+        f.movedAway = ChargeAutoRecordPolicy.movedAway(f.connected, speed.raw, speed.ms, now)
+        if let state = f.frame?.state { f.liveCharging = ChargeAutoRecordPolicy.liveCharging(state, now) }
+        if let estimator = c.chargeEstimator {
+            f.physicalDetected = estimator.detectedCharger(now)
+            f.labelDetected = estimator.labelDetectedCharger(now, setting: f.setting)
+        }
+        f.baselineModel = !ChargerDetection.supports(ModelRegistry.chargeReferenceProduct(s.descriptor))
+        f.waits = chargeSchedule.controller.testing()
+        f.estimate = ChargingEstimate.recordingSnapshot(c.planningEstimate)
+        return f
+    }
+
+    /// ScooterService.chargeFrame: every battery reading with its time and frame, as the journal takes it.
+    static func chargeFrame(_ t: Telemetry, mono: Int64, wall: Int64) -> ChargeSessionStore.Frame {
+        func value(_ key: String) -> ChargeSessionStore.Value? {
+            guard let m = t.metric(key) else { return nil }
+            return ChargeSessionStore.Value(m.numericValue, mono: m.updatedMs, source: m.sourceCmd)
+        }
+        return ChargeSessionStore.Frame(wall: wall, mono: mono, state: value("charging_state"), soc: value("battery_percent"),
+                                        voltage: value("voltage_v"), current: value("current_a"), temperature: value("temperature_c"))
+    }
+
+    static func bluetoothOff(_ phase: ScooterConnection.Phase) -> Bool {
+        if case .waitingForBluetooth(.off) = phase { return true }
+        return false
+    }
+    static func permissionLost(_ phase: ScooterConnection.Phase) -> Bool {
+        if case .waitingForBluetooth(let why) = phase { return why == .unauthorized || why == .unsupported }
+        return false
+    }
+    /// BleController.recoverableConnectionLoss: a drop Volt reconnects from (not the owner's Disconnect, a stop or a closed link).
+    static func recoverable(_ phase: ScooterConnection.Phase) -> Bool {
+        switch phase {
+        case .closed, .stopped, .idle: return false
+        default: return true
+        }
+    }
+
+    /// ScooterService.scheduledChargePause: Volt's own schedule (or its test) holds current off now.
+    func scheduledChargePause() -> Bool {
+        let controller = chargeSchedule.controller
+        if controller.busy() || controller.testing() { return true }
+        guard let plan = chargeSchedule.view else { return false }
+        return (plan.doneByEnabled || plan.manualEnabled) && plan.startWallMs > 0
+            && chargeSchedule.nowWall() < plan.startWallMs + ChargeScheduleController.START_GRACE_MS
+    }
+
+}
+
+extension AppModel {
+    /// The controller, wired to this model (AppModel's `charges`): facts from the connection, the work policy on every
+    /// start and end, and the saved charges' lessons into the live estimate.
+    func makeCharges() -> ChargeRecordingController {
+        let controller = ChargeRecordingController(root: rides.root, settings: settings, clock: rides.clock)
+        controller.facts = { [weak self] in
+            self?.syncLearned()
+            return self?.chargeFacts() ?? ChargeRecordingController.Facts()
+        }
+        controller.onRecordingChanged = { [weak self] in self?.objectWillChange.send(); self?.applyWorkPolicy() }
+        controller.onSnapshot = { [weak self] _ in self?.syncLearned() }
+        controller.onReferenceReset = { [weak self] in self?.connection?.chargeEstimator?.resetReference() }
+        return controller
+    }
+
+    /// The connection's estimate learns from the latest snapshot once per snapshot (and again for a new connection).
+    func syncLearned() {
+        guard let c = connection, !c.isSimulated, c.learnedRevision != charges.snapshotRevision else { return }
+        c.learnedRevision = charges.snapshotRevision
+        c.learned = charges.snapshot
+    }
+}

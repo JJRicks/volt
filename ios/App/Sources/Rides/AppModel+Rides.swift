@@ -59,7 +59,7 @@ extension AppModel {
     /// belongs to the scooter it was recording), then "stop the recording first" while a ride records; nil when allowed.
     func scooterChangeUnavailable() -> String? {
         if rides.awaitingLibrary { return L.serviceStarting }
-        return rides.recording ? L.stopRecordingFirst : nil
+        return rides.recording || charges.recording ? L.stopRecordingFirst : nil
     }
 
     /// BleController.connected(): the transport's link is up (the owner check may still run).

@@ -118,6 +118,21 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// This scooter's charging estimate (Android's ScooterService composition): one per connection, its setup from the
     /// saved scooter and the session's model. No learned curves or usable capacity yet: the iPhone keeps no charges.
     private(set) var chargeEstimator: ChargeEstimator?
+    /// What the saved charges teach (ChargeRecordingController's snapshot): this scooter's learned curves and usable
+    /// capacity go into the estimate's setup (ScooterService.learnedCurve, usableCapacity). Never for the simulation.
+    /// The snapshot's revision last taken (AppModel.syncLearned).
+    var learnedRevision = -1
+    var learned: ChargeSessionStore.Snapshot? {
+        didSet {
+            guard let estimator = chargeEstimator, !isSimulated else { return }
+            estimator.setup = learnedSetup(estimator.setup)
+            refresh()
+        }
+    }
+    private func learnedSetup(_ setup: ChargeEstimator.Setup) -> ChargeEstimator.Setup {
+        guard !isSimulated, let learned else { return setup }
+        return learned.learned(into: setup)
+    }
     /// The latest computed charging estimate (its planning minutes and pack model), for the charge schedule's context.
     private(set) var planningEstimate: ChargingEstimate.Result?
     /// Hears every finished change of this connection's sessions (the charge schedule's driver).
@@ -420,9 +435,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let d = s.descriptor
         // The simulation's charger is the one its scene plugged in (Android's simulation does the same); a real scooter's
         // is the owner's Charger for estimates (chosenCharger), else Automatic: detection, then the learned match (none yet on iPhone).
-        return ChargeEstimator.Setup(profile: chargeProfile, serial: s.serial ?? "",
-                                     referenceProduct: ModelRegistry.chargeReferenceProduct(d), finishProduct: ModelRegistry.chargeFinishProduct(d),
-                                     chosenCharger: isSimulated ? SimulationScene.charger : chosenCharger)
+        let setup = ChargeEstimator.Setup(profile: chargeProfile, serial: s.serial ?? "",
+                                          referenceProduct: ModelRegistry.chargeReferenceProduct(d), finishProduct: ModelRegistry.chargeFinishProduct(d),
+                                          chosenCharger: isSimulated ? SimulationScene.charger : chosenCharger)
+        return learnedSetup(setup)
     }
 
     /// One pass of Android's order: the frame through the charge observers (observe: a new reading arrived, or the link

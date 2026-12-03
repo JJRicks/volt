@@ -65,7 +65,7 @@ final class RideController: ObservableObject {
     let clock: SessionScheduler
     private let settings: UserDefaults
     private let queue = DispatchQueue(label: "com.jjricks.volt.rides", qos: .utility)
-    private let root: URL
+    let root: URL
     private let makeLibrary: (URL) throws -> RideLibrary
     /// Queue-only: the library and its recorder.
     private var library: RideLibrary?
