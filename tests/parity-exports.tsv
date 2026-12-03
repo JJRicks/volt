@@ -9,6 +9,7 @@ backup-restore	ParityExportBackupPlan.build
 charge-recorder	ParityExportChargeRecorder.build
 charge-schedule	ParityExportChargeSchedule.build
 charging	ParityExportCharging.build
+charging-views	ParityExportChargingViews.build
 connection	ParityExportConnection.connection
 controls	ParityExportControls.controls
 controls-ui	ParityExportControlsUi.build

@@ -1,0 +1,833 @@
+package com.jjricks.volt;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.Random;
+
+/**
+ * The iPhone parity kit's golden cases for the charging screens' Android-free logic (ios/Parity/charging-views-v1.json;
+ * ios/README.md, "Parity kit"): ChargeEstimateHistory and ChargeChartData over saved recordings (journals written by
+ * ChargeSessionStore and by hand, as ChargeEstimateHistoryTest writes them), ChargeHistoryBars, ChargeTraceDetail,
+ * ChargeTimeReadings' tile switch and touch, LearnedCurveChart and LearnedCurveWords over hand-built and learned
+ * summaries, ChargingFit's plans across slot heights (every height where one more pixel changes the plan, both sides),
+ * ChargePictureFit, ChargePercentShade, ChargeFolded and ChargeWireModels placement, ChargeTrackShape,
+ * ChargingPillStatus, and ChargeBarDrag (its rules, gates, touches and commits). Every input is synthetic.
+ *
+ * Each case is {"in": [...], "out": [...]}: tokens Swift parses and prints the same way. A float is "f" and its eight
+ * hex bit digits, a double "d" and its sixteen; a value that passes through log10, pow, hypot or exp is "e" and nine
+ * digits after the point in scientific notation (Swift compares those within 1e-8 relative, and the text stays the same
+ * across the JDK's platform math libraries); "-" is null.
+ */
+final class ParityExportChargingViews {
+    private ParityExportChargingViews() {}
+
+    static final long WALL = 1_800_000_000_000L, MONO = 1_000_000L;
+
+    static String build() throws Exception {
+        ParityExport.Json out = new ParityExport.Json();
+        out.open('{');
+        out.key("format").str("volt-parity").key("version").num(ParityExport.VERSION).key("generator").str("tests/ParityExportChargingViews.java")
+                .key("covers").str("ChargeEstimateHistory, ChargeChartData, ChargeHistoryBars, ChargeTraceDetail, ChargeTimeReadings (tile), "
+                        + "LearnedCurveChart, LearnedCurveWords, ChargingFit, ChargePictureFit, ChargePercentShade, ChargeFolded, ChargeWireModels, "
+                        + "ChargeTrackShape, ChargingPillStatus, ChargeBarDrag");
+        out.key("recordings").open('[');
+        recordings(out);
+        out.close(']');
+        out.key("summaries").open('[');
+        summaries(out);
+        out.close(']');
+        group(out, "bars", ParityExportChargingViews::bars);
+        group(out, "trace", ParityExportChargingViews::trace);
+        group(out, "tile", ParityExportChargingViews::tile);
+        group(out, "nice", ParityExportChargingViews::nice);
+        group(out, "plans", ParityExportChargingViews::plans);
+        group(out, "fitRules", ParityExportChargingViews::fitRules);
+        group(out, "slots", ParityExportChargingViews::slots);
+        group(out, "picture", ParityExportChargingViews::picture);
+        group(out, "shade", ParityExportChargingViews::shade);
+        group(out, "track", ParityExportChargingViews::track);
+        group(out, "pill", ParityExportChargingViews::pill);
+        group(out, "bar", ParityExportChargingViews::bar);
+        group(out, "gestures", ParityExportChargingViews::gestures);
+        group(out, "commits", ParityExportChargingViews::commits);
+        out.close('}');
+        return out.toString();
+    }
+
+    // ------------------------------------------------------------------------------------------------ tokens and cases
+
+    interface Body { void run(Cases cases) throws Exception; }
+    static final class Cases {
+        final ParityExport.Json out;
+        Cases(ParityExport.Json out) { this.out = out; }
+        void add(List<String> in, List<String> result) {
+            out.open('{').key("in").open('[');
+            for (String s : in) out.str(s);
+            out.close(']').key("out").open('[');
+            for (String s : result) out.str(s);
+            out.close(']').close('}');
+        }
+        void add(String[] in, String... result) { add(Arrays.asList(in), Arrays.asList(result)); }
+    }
+    static void group(ParityExport.Json out, String name, Body body) throws Exception {
+        out.key(name).open('[');
+        body.run(new Cases(out));
+        out.close(']');
+    }
+    static String[] in(String... tokens) { return tokens; }
+    static String f(float x) { return "f" + String.format(Locale.ROOT, "%08x", Float.floatToRawIntBits(x)); }
+    static String d(double x) { return "d" + String.format(Locale.ROOT, "%016x", Double.doubleToRawLongBits(x)); }
+    static String d(Double x) { return x == null ? "-" : d(x.doubleValue()); }
+    static String e(double x) { return Double.isFinite(x) ? "e" + String.format(Locale.ROOT, "%.9e", x) : d(x); }
+    static String b(boolean x) { return x ? "1" : "0"; }
+    static String n(long x) { return Long.toString(x); }
+    static String n(Long x) { return x == null ? "-" : x.toString(); }
+    static String n(Integer x) { return x == null ? "-" : x.toString(); }
+    static String s(String x) { return x == null ? "<null>" : x; }
+    static String floats(float[] a) { StringBuilder sb = new StringBuilder(); for (float x : a) sb.append(sb.length() == 0 ? "" : ",").append(f(x)); return sb.toString(); }
+    static String ints(int[] a) { StringBuilder sb = new StringBuilder(); for (int x : a) sb.append(sb.length() == 0 ? "" : ",").append(x); return sb.toString(); }
+
+    // ------------------------------------------------------------------------------------------------ recordings
+
+    static ChargeSessionStore.Value value(double v, long mono) { return new ChargeSessionStore.Value(v, mono, 0x72); }
+    static ChargeSessionStore.Frame frame(long offset, double soc, long shift, boolean cutoff) {
+        long mono = MONO + offset;
+        return new ChargeSessionStore.Frame(WALL + offset + shift, mono, value(cutoff ? 0 : 1, mono), value(soc, mono), value(52, mono),
+                value(cutoff ? 0 : -2, mono), value(23, mono));
+    }
+    static ChargeSessionStore.Frame frame(long offset, double soc, double volts, double amps, Double temp) {
+        long mono = MONO + offset;
+        return new ChargeSessionStore.Frame(WALL + offset, mono, value(1, mono), value(soc, mono), value(volts, mono), value(amps, mono),
+                temp == null ? null : value(temp, mono));
+    }
+    static ChargeSessionStore.Estimate estimate(Double full, Double limit, Double target) {
+        return new ChargeSessionStore.Estimate("recorded-v7", full, limit, target, ChargeSessionStore.Source.STOCK_REFERENCE, ChargeSessionStore.Source.CURRENT_RATE, 0);
+    }
+    static File dir() throws Exception { return Files.createTempDirectory("charge-views-parity").toFile(); }
+    static String row(long offset, double soc, boolean gap) { return "s," + (WALL + offset) + "," + (MONO + offset) + "," + soc + ",52.0,-2.0,-104.0,23.0," + (gap ? 1 : 0); }
+    static String prediction() { return ",saved-v1,12.3456789,2.5,80.0,STOCK_REFERENCE,CURRENT_RATE,0"; }
+    static void journal(File directory, String name, String header, String rows, String stop) throws Exception {
+        File file = new File(directory, name + ".csv");
+        Files.write(file.toPath(), (header + ",one,STOCK," + WALL + "," + MONO + "\n" + rows + "end," + stop + "\n").getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Every saved recording of profile "one" in dir, newest first, with its journal and what each port makes of it. */
+    static void emit(ParityExport.Json out, String name, File dir, List<List<String>> lists) throws Exception {
+        ChargeSessionStore store = new ChargeSessionStore(dir);
+        List<ChargeSessionStore.HistorySession> sessions = store.recordings("one");
+        List<String> charges = new ArrayList<>();
+        for (ChargeSessionStore.HistorySession session : sessions) {
+            File file = new File(dir, session.id + ".csv");
+            if (!file.exists()) throw new IllegalStateException("A compressed or missing journal: " + session.id);
+            out.open('{').key("name").str(name).key("id").str(session.id)
+                    .key("journal").str(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
+            for (int limit = 0; limit < 2; limit++) {
+                out.key(limit == 0 ? "full" : "limit").open('[');
+                for (ChargeEstimateHistory.Point p : ChargeEstimateHistory.build(session, limit == 1))
+                    out.str(String.join(" ", d(p.elapsedMinutes), n(p.wallMs), d(p.remainingMinutes), d(p.actualRemainingMinutes),
+                            n(p.predictedFinishWallMs), n(p.actualFinishWallMs), b(p.gap), b(p.actualGap), p.estimate == null ? "-" : p.estimate.version));
+                out.close(']');
+            }
+            for (int fahrenheit = 0; fahrenheit < 2; fahrenheit++) {
+                out.key(fahrenheit == 0 ? "chartC" : "chartF").open('[');
+                for (RideChartData.Series series : ChargeChartData.build(session, fahrenheit == 1)) {
+                    StringBuilder values = new StringBuilder();
+                    for (RideChartData.Value v : series.values) values.append(values.length() == 0 ? "" : " ").append(v.time).append(':').append(d(v.value)).append(':').append(v.segment);
+                    out.str(String.join(" ", series.key, series.label, series.unit, Integer.toHexString(series.color), n(series.index),
+                            e(series.scale.min), e(series.scale.max), b(series.available())));
+                    out.str(values.toString());
+                }
+                out.close(']');
+            }
+            ChargeHistoryBars.Charge c = ChargeHistoryBars.of(session);
+            String charge = String.join(",", d(c.from), d(c.to), n(c.ms));
+            charges.add(charge);
+            out.key("charge").str(charge).close('}');
+        }
+        lists.add(charges);
+    }
+
+    static final List<List<String>> HISTORIES = new ArrayList<>();
+
+    private static void recordings(ParityExport.Json out) throws Exception {
+        HISTORIES.clear();
+        // ChargeEstimateHistoryTest's live recording: a wall-clock jump, an observed 100%, an estimate per sample.
+        File live = dir();
+        ChargeSessionStore s = new ChargeSessionStore(live);
+        s.start("one", ChargeSessionStore.Charger.STOCK, WALL, MONO);
+        s.sample(frame(0, 98, 0, false), estimate(2.3456789, 1.2, 100d));
+        s.sample(frame(5000, 98, 0, false), estimate(999d, 999d, 100d));
+        s.sample(frame(10000, 99, 3_600_000, false), estimate(2d, 1d, 100d));
+        s.sampleCompletion(frame(20000, 100, 3_600_000, true), ChargingEstimate.recordingSnapshot(null));
+        s.stop(ChargeSessionStore.Stop.COMPLETE);
+        emit(out, "live", live, HISTORIES);
+        // Missing estimates, a limit-only estimate and an explicit gap.
+        File unavailable = dir();
+        s = new ChargeSessionStore(unavailable);
+        s.start("one", ChargeSessionStore.Charger.STOCK, WALL, MONO);
+        s.sample(frame(0, 50, 0, false), null);
+        s.sample(frame(10000, 50, 0, false), estimate(null, 5d, 80d));
+        s.sample(frame(20000, 50, 0, false), estimate(20d, null, null));
+        s.markGap();
+        s.sample(frame(30000, 50, 0, false), estimate(19d, null, null));
+        s.stop(ChargeSessionStore.Stop.STOPPED);
+        emit(out, "unavailable", unavailable, HISTORIES);
+        // A version 1 journal (no estimates) and a version 2 one ending at 100% against an 80% cutoff.
+        File legacy = dir();
+        journal(legacy, "0f8fad5b-d9cb-469f-a165-70867728950e", "charge-v1", row(0, 98, true) + "\n" + row(10000, 99, false) + "\n" + row(20000, 100, false) + "\n", "COMPLETE");
+        emit(out, "legacy", legacy, HISTORIES);
+        File cutoff = dir();
+        journal(cutoff, "7c9e6679-7425-40de-944b-e07fc1f90ae7", "charge-v2", row(0, 99, true) + prediction() + "\n" + row(10000, 100, false) + prediction() + "\n", "COMPLETE");
+        emit(out, "cutoff", cutoff, HISTORIES);
+        // A huge saved duration (no calendar overflow) and a reconnect at 100% (no observed finish).
+        File overflow = dir();
+        s = new ChargeSessionStore(overflow);
+        s.start("one", ChargeSessionStore.Charger.STOCK, WALL, MONO);
+        s.sample(frame(0, 50, 0, false), estimate(Double.MAX_VALUE, null, null));
+        s.sample(frame(10000, 51, 0, false), estimate(1e12, 1e9, 90d));
+        s.stop(ChargeSessionStore.Stop.STOPPED);
+        emit(out, "overflow", overflow, HISTORIES);
+        File terminal = dir();
+        s = new ChargeSessionStore(terminal);
+        s.start("one", ChargeSessionStore.Charger.STOCK, WALL, MONO);
+        s.sample(frame(0, 99, 0, false));
+        s.markGap();
+        s.sampleCompletion(frame(10000, 100, 0, true));
+        s.stop(ChargeSessionStore.Stop.COMPLETE);
+        emit(out, "terminal gap", terminal, HISTORIES);
+        // An empty recording (no battery sample): its bar is the track, its line "No battery samples".
+        File empty = dir();
+        s = new ChargeSessionStore(empty);
+        s.start("one", ChargeSessionStore.Charger.HIGH_SPEED, WALL, MONO);
+        s.stop(ChargeSessionStore.Stop.STOPPED);
+        emit(out, "empty", empty, HISTORIES);
+        // Three generated charges in one folder: a stock charge to 100%, a fast one to an 80% limit with a hot stretch,
+        // a gap and a changing estimator version, and a short top-up that ends lower than it began.
+        File three = dir();
+        s = new ChargeSessionStore(three);
+        s.start("one", ChargeSessionStore.Charger.STOCK, WALL, MONO);
+        long t = 0;
+        for (int p = 40; p < 100; p++) {
+            for (int k = 0; k < 6; k++, t += 10000) {
+                double volts = Math.round((46 + p * 0.075 + k * 0.01) * 100) / 100d, amps = -(p < 85 ? 1.98 : 1.98 * Math.max(.15, 1 - (p - 85) * .06));
+                s.sample(frame(t, p, volts, amps, 23 + (p % 5) * .25), p % 9 == 4 ? null : estimate(120.5 - p, p % 3 == 0 ? null : 60.25 - p / 2d, 100d));
+            }
+        }
+        s.sampleCompletion(new ChargeSessionStore.Frame(WALL + t, MONO + t, value(0, MONO + t), value(100, MONO + t), value(53.5, MONO + t), value(-0.2, MONO + t), value(24, MONO + t)), null);
+        s.stop(ChargeSessionStore.Stop.COMPLETE);
+        s.start("one", ChargeSessionStore.Charger.HIGH_SPEED, WALL + 50_000_000L, MONO + 50_000_000L);
+        t = 50_000_000L;
+        for (int p = 20; p < 80; p++) {
+            for (int k = 0; k < 3; k++, t += 10000) {
+                if (p == 50 && k == 0) s.markGap();
+                String version = p < 60 ? "fast-v3" : "fast-v4";
+                ChargeSessionStore.Estimate est = new ChargeSessionStore.Estimate(version, 80d - p * .9, p % 7 == 0 ? null : 40d - p * .45, p < 70 ? 80d : 90d,
+                        ChargeSessionStore.Source.FAST_REFERENCE, ChargeSessionStore.Source.PERSONAL, 3);
+                s.sample(frame(t, p, 47 + p * .06, -6.5, p >= 55 && p < 62 ? 39.5 : 30d), est);
+            }
+        }
+        s.stop(ChargeSessionStore.Stop.CHARGING_ENDED);
+        s.start("one", ChargeSessionStore.Charger.STOCK, WALL + 90_000_000L, MONO + 90_000_000L);
+        s.sample(frame(90_000_000L, 64, 0, false), estimate(30d, null, null));
+        s.sample(frame(90_010_000L, 63, 0, false), estimate(29d, null, null));
+        s.stop(ChargeSessionStore.Stop.STOPPED);
+        emit(out, "three", three, HISTORIES);
+    }
+
+    // ------------------------------------------------------------------------------------------------ learned curves
+
+    static final ChargeSessionStore.Summary.Coverage NONE = ChargeSessionStore.Summary.Coverage.NONE, ONE = ChargeSessionStore.Summary.Coverage.PROVISIONAL,
+            TWO = ChargeSessionStore.Summary.Coverage.ROBUST, SPLIT = ChargeSessionStore.Summary.Coverage.DISAGREEING, JUMP = ChargeSessionStore.Summary.Coverage.JUMP;
+
+    interface Minutes { Double at(int bin); }
+    static ChargeSessionStore.Summary summary(ChargeSessionStore.Charger charger, int sessions, Object[] spans, Minutes minutes, int[] outside, int[] jump, Double... finish) {
+        ChargeSessionStore.Summary.Coverage[] coverage = new ChargeSessionStore.Summary.Coverage[100];
+        Arrays.fill(coverage, NONE);
+        for (int i = 0; i < spans.length; i += 3) for (int bin = (Integer) spans[i]; bin < (Integer) spans[i + 1]; bin++) coverage[bin] = (ChargeSessionStore.Summary.Coverage) spans[i + 2];
+        boolean[] hot = new boolean[100];
+        for (int i = 0; outside != null && i < outside.length; i += 2) for (int bin = outside[i]; bin < outside[i + 1]; bin++) hot[bin] = true;
+        List<ChargeSessionStore.Summary.Bin> bins = new ArrayList<>();
+        for (int bin = 0; bin < 100; bin++) {
+            ChargeSessionStore.Summary.Coverage c = coverage[bin];
+            boolean usable = c == ONE || c == TWO;
+            bins.add(new ChargeSessionStore.Summary.Bin(bin, c, c == NONE ? 0 : c == ONE ? 1 : 2, usable ? minutes.at(bin) : null, null, false, hot[bin]));
+        }
+        return new ChargeSessionStore.Summary(charger, sessions, Arrays.asList(finish), bins, jump);
+    }
+
+    private static void summaries(ParityExport.Json out) throws Exception {
+        ChargeSessionStore.Charger STOCK = ChargeSessionStore.Charger.STOCK, FAST = ChargeSessionStore.Charger.HIGH_SPEED;
+        Minutes taper = bin -> bin >= 95 ? 10d : 2.5;
+        Random random = new Random(0x5eed24);
+        List<ChargeSessionStore.Summary> all = new ArrayList<>();
+        // LearnedCurveChartTest's shapes: learned span with gaps below, between and above, disagreeing stretches, finish starts.
+        all.add(summary(STOCK, 2, new Object[]{18, 100, TWO}, taper, null, null, 46d));
+        all.add(summary(STOCK, 1, new Object[]{0, 50, ONE}, taper, null, null));
+        all.add(summary(FAST, 3, new Object[]{10, 30, ONE, 32, 40, TWO, 41, 45, ONE, 50, 54, SPLIT, 60, 70, TWO, 71, 72, ONE, 75, 80, SPLIT, 85, 90, SPLIT, 92, 100, ONE},
+                bin -> 1 + bin * .05, null, null, 91.5d, 95d));
+        all.add(summary(STOCK, 2, new Object[]{20, 40, SPLIT}, taper, null, null));
+        all.add(summary(FAST, 1, new Object[]{}, taper, new int[]{30, 40}, null));
+        all.add(summary(FAST, 2, new Object[]{20, 30, TWO, 45, 100, TWO}, bin -> bin < 80 ? .55 : 1.6 + (bin - 80) * .21, new int[]{30, 35, 38, 41, 42, 44}, null, Double.NaN, 101d, 60d));
+        all.add(summary(STOCK, 0, new Object[]{0, 100, TWO}, taper, null, null));
+        // LearnedJumpTest's: the scooter's own jump, brisk percents inside it drawn as the jump, a jump too wide or reversed.
+        all.add(summary(FAST, 2, new Object[]{30, 84, TWO, 84, 95, JUMP, 95, 100, TWO}, bin -> bin < 84 ? 1.8 : bin < 95 ? .3 : 1.6, null, new int[]{83, 95, 2}, 50d));
+        all.add(summary(FAST, 2, new Object[]{30, 100, TWO}, bin -> bin > 83 && bin < 95 ? (bin % 2 == 0 ? .5 : .9) : 1.8, null, new int[]{83, 95}));
+        all.add(summary(FAST, 1, new Object[]{30, 84, ONE, 84, 95, JUMP, 95, 100, ONE}, bin -> 1.7, null, null));
+        all.add(summary(FAST, 1, new Object[]{30, 100, ONE}, bin -> 1.7, null, new int[]{95, 83}));
+        // Odd minutes: zero, negative, NaN and infinite where the coverage says usable (drawn as none), a tiny largest.
+        all.add(summary(STOCK, 1, new Object[]{0, 100, ONE}, bin -> bin == 10 ? 0d : bin == 11 ? -1d : bin == 12 ? Double.NaN : bin == 13 ? Double.POSITIVE_INFINITY : .013 * (1 + bin % 4), null, null));
+        all.add(summary(STOCK, 4, new Object[]{5, 99, TWO}, bin -> 14.1 + bin * 0.01, null, null, 0d));
+        for (int k = 0; k < 8; k++) {
+            List<Object> spans = new ArrayList<>();
+            int at = random.nextInt(20);
+            ChargeSessionStore.Summary.Coverage[] kinds = {NONE, ONE, TWO, SPLIT};
+            while (at < 100) { int to = Math.min(100, at + 1 + random.nextInt(18)); spans.add(at); spans.add(to); spans.add(kinds[random.nextInt(4)]); at = to; }
+            final double scale = .2 + random.nextDouble() * 6;
+            final long seed = random.nextLong();
+            int[] hot = random.nextBoolean() ? new int[]{40 + k, 47 + k} : null;
+            all.add(summary(k % 2 == 0 ? STOCK : FAST, 1 + random.nextInt(5), spans.toArray(), bin -> scale * (1 + ((seed >>> (bin % 60)) & 7) / 7.0), hot, null,
+                    random.nextBoolean() ? Double.valueOf(random.nextInt(100)) : 100d));
+        }
+        // Learned from recordings through the production store (ChargeSessionStore.Curve.summary).
+        File learned = dir();
+        ChargeSessionStore s = new ChargeSessionStore(learned);
+        for (int r = 0; r < 3; r++) {
+            ChargeSessionStore.Charger charger = r == 2 ? FAST : STOCK;
+            s.start("one", charger, WALL + r * 100_000_000L, MONO + r * 100_000_000L);
+            long t = r * 100_000_000L;
+            int from = r == 1 ? 55 : 30;
+            for (int p = from; p < 100; p++) {
+                double minutes = charger == STOCK ? (p < 85 ? 1.6 + r * .05 : 1.6 + (p - 85) * .32) : (p < 80 ? .9 : .9 + (p - 80) * .2);
+                long span = Math.round(minutes * 60000);
+                for (long k = 0; k < span; k += 10000, t += 10000) {
+                    double amps = charger == STOCK ? (p < 85 ? 1.98 : 1.98 * Math.max(.15, 1 - (p - 85) * .06)) : (p < 80 ? 6.5 : 6.5 * Math.max(.15, 1 - (p - 80) * .05));
+                    s.sample(frame(t, p, Math.round((46 + p * 0.075) * 100) / 100d, -amps, charger == FAST ? 30d : 23d), null);
+                }
+            }
+            s.sampleCompletion(new ChargeSessionStore.Frame(WALL + t, MONO + t, value(0, MONO + t), value(100, MONO + t), value(53.5, MONO + t), value(-0.2, MONO + t), value(24, MONO + t)), null);
+            s.stop(ChargeSessionStore.Stop.COMPLETE);
+        }
+        java.util.Map<String, ChargeSessionStore.Curve> curves = new ChargeSessionStore(learned).snapshot().curves;
+        List<String> keys = new ArrayList<>(curves.keySet());
+        Collections.sort(keys);
+        for (String key : keys) all.add(curves.get(key).summary());
+
+        for (ChargeSessionStore.Summary summary : all) {
+            out.open('{').key("charger").str(summary.charger.name()).key("sessions").num(summary.qualifiedSessions)
+                    .key("jump").str(summary.jumpFrom + "," + summary.jumpTo + "," + summary.jumpRecordings);
+            StringBuilder finish = new StringBuilder();
+            for (Double at : summary.finishStarts) finish.append(finish.length() == 0 ? "" : " ").append(d(at));
+            out.key("finish").str(finish.toString()).key("bins").open('[');
+            for (ChargeSessionStore.Summary.Bin bin : summary.bins)
+                out.str(String.join(" ", n(bin.percent), bin.coverage.name(), n(bin.sessions), d(bin.minutes), d(bin.watts), b(bin.finishCovered), b(bin.outsideTemperature)));
+            out.close(']');
+            LearnedCurveChart chart = LearnedCurveChart.of(summary);
+            out.key("signature").str(chart.signature());
+            out.key("chart").str(String.join(" ", n(chart.recordings), n(chart.unlisted), n(chart.finishFrom), e(chart.scaleMax), n(chart.slowest), d(chart.toFullMinutes),
+                    n(chart.toFullFrom), b(chart.outsideTemperature), n(chart.jumpFrom), n(chart.jumpTo), chart.why().name(), b(chart.any()), n(chart.learnedFrom()),
+                    n(chart.learnedTo()), b(chart.jumps())));
+            out.key("runs").str(chart.runs.toString()).key("learned").str(chart.learned.toString()).key("gaps").str(chart.gaps.toString()).key("legend").str(chart.legend().toString());
+            Words words = new Words();
+            out.key("words").open('[');
+            out.str(words.title(chart.charger)).str(words.recordings(chart.recordings)).str(words.axis()).str(words.finish());
+            if (chart.scaleMax > 0) out.str(words.minutes(chart.scaleMax));
+            if (chart.any()) out.str(words.learned(chart.learnedFrom(), chart.learnedTo()));
+            if (chart.finishFrom >= 0) out.str(words.finishFrom(chart.finishFrom));
+            if (chart.jumps()) out.str(words.jump(chart.jumpFrom, chart.jumpTo));
+            for (LearnedCurveChart.Gap gap : chart.gaps) out.str(words.gap(gap));
+            if (chart.unlisted > 0) out.str(words.more(chart.unlisted));
+            if (Double.isFinite(chart.toFullMinutes)) out.str(words.toFull(chart.toFullFrom, chart.toFullMinutes));
+            for (LearnedCurveChart.Run run : chart.runs) out.str(words.spokenRun(run.coverage, run.from, run.to));
+            for (ChargeSessionStore.Summary.Coverage kind : chart.legend()) out.str(words.kind(kind));
+            out.close(']');
+            out.close('}');
+        }
+        // LearnedCurveChart.of over lists: stock first, curves without a recording left out.
+        out.open('{').key("list").str("of");
+        List<LearnedCurveChart> charts = LearnedCurveChart.of(Arrays.asList(all.get(2), null, all.get(6), all.get(0), all.get(4)));
+        StringBuilder order = new StringBuilder();
+        for (LearnedCurveChart c : charts) order.append(order.length() == 0 ? "" : " ").append(c.charger.name()).append(':').append(c.recordings);
+        out.key("order").str(order.toString()).close('}');
+    }
+
+
+    /**
+     * LearnedCurveWords' bodies, line for line: that class implements LearnedCurveCard.Words, an interface inside an
+     * Android view, so the JVM suite cannot compile it. A change there must be copied here (and to Swift's port).
+     */
+    static final class Words {
+        String title(ChargeSessionStore.Charger charger) { return charger == ChargeSessionStore.Charger.HIGH_SPEED ? T.statsChargeHighSpeedCharger() : T.statsChargeStockCharger(); }
+        String recordings(int count) { return T.moreLearnedRecordings(count, count); }
+        String axis() { return T.moreLearnedAxis(); }
+        String minutes(double value) {
+            boolean whole = Math.abs(value - Math.rint(value)) < 1e-6;
+            return T.statsChargeDurationMinutes(whole ? Fmt.integer(Math.round(value)) : Fmt.decimal(Locale.getDefault(), value, 1));
+        }
+        String percent(int value) { return T.fmtPercent(Fmt.integer(value)); }
+        String kind(ChargeSessionStore.Summary.Coverage kind) {
+            switch (kind) {
+                case PROVISIONAL: return T.moreLearnedKindOne();
+                case ROBUST: return T.moreLearnedKindAgree();
+                case DISAGREEING: return T.moreLearnedKindDisagree();
+                case JUMP: return T.moreLearnedKindJump();
+                default: return T.moreLearnedKindNone();
+            }
+        }
+        String finish() { return T.moreLearnedKindFinish(); }
+        String learned(int from, int to) { return T.moreLearnedSpan(Fmt.integer(from), Fmt.integer(to)); }
+        String finishFrom(int from) { return T.moreLearnedFinishFrom(Fmt.integer(from)); }
+        String jump(int from, int to) { return T.moreLearnedJump(Fmt.integer(from), Fmt.integer(to)); }
+        String gap(LearnedCurveChart.Gap gap) {
+            switch (gap.where) {
+                case BELOW: return T.moreLearnedGapBelow(Fmt.integer(gap.to));
+                case ABOVE: return T.moreLearnedGapAbove(Fmt.integer(gap.from));
+                case DISAGREE: return T.moreLearnedGapDisagree(Fmt.integer(gap.from), Fmt.integer(gap.to));
+                case TEMPERATURE: return T.moreLearnedGapTemperature(Fmt.integer(gap.from), Fmt.integer(gap.to));
+                default: return T.moreLearnedGapBetween(Fmt.integer(gap.from), Fmt.integer(gap.to));
+            }
+        }
+        String more(int count) { return T.moreLearnedGapMore(count, count); }
+        String toFull(int from, double minutes) {
+            long whole = Math.round(minutes);
+            String duration = whole >= 60 ? T.statsChargeDurationHours(Fmt.integer(whole / 60), Fmt.integer(whole % 60)) : T.statsChargeDurationMinutes(Fmt.integer(whole));
+            return T.moreLearnedToFull(Fmt.integer(from), duration);
+        }
+        String spokenRun(ChargeSessionStore.Summary.Coverage kind, int from, int to) { return T.moreLearnedSpokenRun(kind(kind), Fmt.integer(from), Fmt.integer(to)); }
+        String emptyTitle() { return T.moreLearnedEmptyTitle(); }
+        String empty() { return T.moreLearnedEmpty(); }
+        String unusable() { return T.moreLearnedNoneUsable(); }
+        String temperature() { return T.moreLearnedTemperature(); }
+        String tooLittle() { return T.moreLearnedTooLittle(); }
+    }
+
+    private static void nice(Cases c) {
+        double[] values = {0.013, 0.1, 0.105, 0.94, 1, 1.0000000001, 1.05, 1.19, 1.2, 1.21, 1.5, 2, 2.4, 2.5, 2.51, 3, 3.9, 4, 4.4, 5, 5.5, 6, 7.9, 8, 8.4, 9.4, 10, 10.5, 13.9, 14.8, 15, 25, 99, 120, 1234.5};
+        for (double v : values) c.add(in(d(v)), e(LearnedCurveChart.niceCeiling(v)));
+        Words words = new Words();
+        for (double v : new double[]{0.3, 1, 1.2, 2.5, 5, 10, 12, 15, 0.0000001, 2.9999999}) c.add(in("minutes", d(v)), words.minutes(v));
+        for (double m : new double[]{0, 0.4, 0.5, 59.4, 59.5, 60, 61, 125.5, 600}) c.add(in("toFull", d(m)), words.toFull(18, m));
+        for (int k : new int[]{0, 1, 2, 5}) c.add(in("counts", n(k)), words.recordings(k), words.more(k), words.percent(k * 25));
+        c.add(in("states"), words.emptyTitle(), words.empty(), words.unusable(), words.temperature(), words.tooLittle());
+    }
+
+    // ------------------------------------------------------------------------------------------------ history bars and the trace line
+
+    private static void bars(Cases c) {
+        for (float w = -2; w <= 700; w += 1f) c.add(in("max", f(w)), n(ChargeHistoryBars.maxBars(w)), n(ChargeHistoryBars.slots(w, 3)), n(ChargeHistoryBars.slots(w, 10)));
+        for (float w : new float[]{Float.NaN, 0, 100, 287.5f, 333.3f, 520}) for (int count = -1; count <= 13; count++) c.add(in("width", f(w), n(count)), f(ChargeHistoryBars.barWidth(w, count)));
+        // Lists: the recordings' charges (newest first, as the store gives them), plus hand-made ones with holes.
+        List<List<String>> lists = new ArrayList<>(HISTORIES);
+        lists.add(Collections.emptyList());
+        lists.add(Arrays.asList(charge(42, 90, 7_800_000), charge(Double.NaN, Double.NaN, 0), charge(80, 70, 60_000), charge(10, 100, -5)));
+        lists.add(Arrays.asList(charge(Double.NaN, 50, 1000), charge(Double.NaN, Double.NaN, 0)));
+        List<String> many = new ArrayList<>();
+        for (int i = 0; i < 15; i++) many.add(charge(5 * i, 5 * i + 1 + i * 6, i * 60_000L));
+        lists.add(many);
+        for (List<String> list : lists) {
+            List<ChargeHistoryBars.Charge> charges = new ArrayList<>();
+            for (String text : list) charges.add(parse(text));
+            for (int slots : new int[]{0, 4, 7, 12}) {
+                StringBuilder fills = new StringBuilder();
+                for (double fill : ChargeHistoryBars.fills(charges, slots)) fills.append(fills.length() == 0 ? "" : ",").append(d(fill));
+                ChargeHistoryBars.Charge last = ChargeHistoryBars.last(charges);
+                c.add(in("fills", String.join(";", list), n(slots)), fills.toString(), ChargeHistoryBars.line(false, charges).name(), ChargeHistoryBars.line(true, charges).name(),
+                        last == null ? "-" : String.join(",", d(last.from), d(last.to), n(last.ms)), d(charges.isEmpty() ? 0 : charges.get(0).gained()));
+            }
+        }
+        c.add(in("fills-null"), ChargeHistoryBars.line(false, null).name(), String.valueOf(ChargeHistoryBars.fills(null, 3).length));
+    }
+    static String charge(double from, double to, long ms) { return String.join(",", d(from), d(to), n(ms)); }
+    static ChargeHistoryBars.Charge parse(String text) {
+        String[] p = text.split(",");
+        return new ChargeHistoryBars.Charge(Double.longBitsToDouble(Long.parseUnsignedLong(p[0].substring(1), 16)),
+                Double.longBitsToDouble(Long.parseUnsignedLong(p[1].substring(1), 16)), Long.parseLong(p[2]));
+    }
+
+    private static void trace(Cases c) {
+        for (String v : new String[]{null, "", "   ", "ut5-fast-cvpoint-v11.stitch-v1.temps-v1", " charge-estimate-v9 ", "v1", ".hidden", "a.b", "a-b-c.d-e", "no-dots-here", "x."}) {
+            List<String> outs = new ArrayList<>();
+            outs.add(s(ChargeTraceDetail.shortVersion(v)));
+            for (ChargeTraceDetail.Rung r : ChargeTraceDetail.Rung.values()) outs.add(s(ChargeTraceDetail.shown(v, r)));
+            c.add(Arrays.asList("version", s(v)), outs);
+        }
+        float[] widths = {Float.NaN, Float.POSITIVE_INFINITY, -1, 0, 80, 120, 199.5f, 200, 200.5f, 320};
+        for (float full : widths) for (float version : widths) for (float room : new float[]{Float.NaN, 0, 120, 200, 320})
+            c.add(in("pick", f(full), f(version), f(100), f(room)), ChargeTraceDetail.pick(full, version, 100, room).name());
+    }
+
+    // ------------------------------------------------------------------------------------------------ the time tile
+
+    static String sw(ChargeTimeReadings.Switch s) {
+        return String.join(" ", n(s.resting), n(s.target), n(s.direction), f(s.progress), b(s.dragging), b(s.atRest()), f(s.goal()),
+                f(ChargeTimeReadings.dotFill(s, ChargeTimeReadings.LIMIT)), f(ChargeTimeReadings.dotFill(s, ChargeTimeReadings.FULL)));
+    }
+
+    private static void tile(Cases c) {
+        for (float p = -0.2f; p <= 1.25f; p += 0.05f) for (int dir : new int[]{-1, 1})
+            c.add(in("fade", f(p), n(dir)), f(ChargeTimeReadings.outgoingAlpha(p)), f(ChargeTimeReadings.incomingAlpha(p)), f(ChargeTimeReadings.outgoingShift(p, dir)), f(ChargeTimeReadings.incomingShift(p, dir)));
+        c.add(in("fade", f(Float.NaN), n(1)), f(ChargeTimeReadings.outgoingAlpha(Float.NaN)), f(ChargeTimeReadings.incomingAlpha(Float.NaN)), f(ChargeTimeReadings.outgoingShift(Float.NaN, 1)), f(ChargeTimeReadings.incomingShift(Float.NaN, 1)));
+        for (int from = 0; from < 2; from++) for (int rtl = 0; rtl < 2; rtl++) c.add(in("tapDirection", n(from), b(rtl == 1)), n(ChargeTimeReadings.tapDirection(from, rtl == 1)));
+        // Scripts through the switch: ops, and the state (and any returned reading) after each.
+        String[][] scripts = {
+                {"tap 0", "step 0.3", "step 0.7", "step 1"},
+                {"tap 1", "step 0.5", "tap 0", "step 0.2", "step 0"},
+                {"tap 0", "step 0.5", "tap 0", "tap 0", "step 1"},
+                {"startDrag", "drag -0.2", "drag -0.45", "release 0", "step 1"},
+                {"startDrag", "drag 0.3", "release 0", "step 0"},
+                {"startDrag", "drag 0.1", "release 1", "step 1"},
+                {"startDrag", "drag -0.6", "release 1", "step 0"},
+                {"startDrag", "drag 0", "release -1"},
+                {"startDrag", "drag 0.9", "cancel", "step 0"},
+                {"tap 0", "step 0.4", "startDrag", "drag 2", "release 0", "settle"},
+                {"rest 1", "tap 1", "step 0.6", "settle", "tap 0", "rest 0"},
+                {"drag 0.5", "release 0", "cancel", "tap 0", "startDrag", "tap 0", "step 0.5", "drag -1", "release -1"},
+                {"startDrag", "drag NaN", "release 0", "step NaN", "step 1.5"},
+        };
+        for (String[] script : scripts) {
+            ChargeTimeReadings.Switch s = new ChargeTimeReadings.Switch();
+            List<String> outs = new ArrayList<>();
+            for (String op : script) {
+                String[] p = op.split(" ");
+                String result = "";
+                switch (p[0]) {
+                    case "tap": result = n(s.tap(p[1].equals("1"))); break;
+                    case "step": s.step(Float.parseFloat(p[1])); break;
+                    case "startDrag": s.startDrag(); break;
+                    case "drag": s.drag(Float.parseFloat(p[1])); break;
+                    case "release": result = n(s.release(Integer.parseInt(p[1]))); break;
+                    case "cancel": s.cancelDrag(); break;
+                    case "settle": s.settle(); break;
+                    case "rest": s.rest(Integer.parseInt(p[1])); break;
+                    default: throw new IllegalStateException(op);
+                }
+                outs.add(result + "|" + sw(s));
+            }
+            c.add(Arrays.asList(script), outs);
+        }
+        String[][] touches = {
+                {"begin 1", "changed 1", "changed 0", "cut", "cut", "end", "cut"},
+                {"begin 0", "changed 0", "changed 1", "cut", "begin 1", "end"},
+                {"cut", "begin 1", "cut", "changed 1", "begin 0", "changed 1"},
+        };
+        for (String[] script : touches) {
+            ChargeTimeReadings.Touch t = new ChargeTimeReadings.Touch();
+            List<String> outs = new ArrayList<>();
+            for (String op : script) {
+                String[] p = op.split(" ");
+                String result = "";
+                switch (p[0]) {
+                    case "begin": t.begin(p[1].equals("1")); break;
+                    case "end": t.end(); break;
+                    case "cut": result = b(t.cut()); break;
+                    case "changed": result = b(t.changed(p[1].equals("1"))); break;
+                    default: throw new IllegalStateException(op);
+                }
+                outs.add(result + "|" + t.phase + " " + b(t.own()) + " " + b(t.dead()));
+            }
+            c.add(Arrays.asList(script), outs);
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------ ChargingFit
+
+    /** Measured sizes for a phone at a density and text scale: the pill on one line or wrapped, the percentage, the readings. */
+    static int[][] sizes(float density, float textScale) {
+        int line = Math.round((12.5f * 1.4f * textScale + 8) * density), wrapped = Math.round((12.5f * 1.4f * 2 * textScale + 8) * density);
+        int percent = Math.round(60 * 1.18f * textScale * density), readings = Math.round((66 * textScale) * density), stacked = Math.round((66 * 2 * textScale + 8) * density);
+        return new int[][]{{line, line, percent, readings}, {wrapped, line, percent, readings}, {wrapped, line, percent, stacked}};
+    }
+    static final float[] DENSITIES = {1f, 2f, 2.625f, 3f};
+    static final float[] TEXT_SCALES = {1f, 1.3f, 1.4f, 2f};
+
+    static String plan(ChargingFit.Plan p) {
+        return String.join(" ", b(p.line), b(p.shortLine), b(p.percent), f(p.percentScale), n(p.stageHeight), n(p.photoHeight), b(p.track), b(p.readings), n(p.readingsGap), n(p.kept), b(p.photo()));
+    }
+
+    /** What a plan decides, without the heights that follow the slot pixel by pixel: where this changes, the answer changes. */
+    static String decision(ChargingFit.Plan p) {
+        return String.join(" ", b(p.line), b(p.shortLine), b(p.percent), p.percentScale >= 1 ? "full" : p.percentScale >= ChargingFit.HALF_SCALE ? "half"
+                : p.percentScale >= ChargingFit.PERCENT_MIN_SCALE ? "min" : "tiny", b(p.photo()), b(p.track), b(p.readings), n(p.readingsGap), b(p.kept > 0));
+    }
+
+    private static void plans(Cases c) {
+        for (float density : DENSITIES) for (float textScale : TEXT_SCALES) for (int[] m : sizes(density, textScale)) for (int keep = 0; keep < 2; keep++) {
+            int top = m[0] + m[2] + m[3] + Math.round(120 * density);
+            String previous = null;
+            for (int inner = -1; inner <= top; inner++) {
+                ChargingFit.Plan p = keep == 1 ? ChargingFit.plan(inner, m[0], m[1], m[2], m[3], density, true) : ChargingFit.plan(inner, m[0], m[1], m[2], m[3], density);
+                String text = plan(p), decided = decision(p);
+                // Every height where one more pixel changes what the plan decides (both sides), and every 53rd height.
+                if (!decided.equals(previous) || inner % 53 == 0 || inner == top) {
+                    if (previous != null && !decided.equals(previous)) {
+                        ChargingFit.Plan before = keep == 1 ? ChargingFit.plan(inner - 1, m[0], m[1], m[2], m[3], density, true) : ChargingFit.plan(inner - 1, m[0], m[1], m[2], m[3], density);
+                        c.add(in(n(inner - 1), n(m[0]), n(m[1]), n(m[2]), n(m[3]), f(density), b(keep == 1)), plan(before), n(before.stacked(m[0], m[1], Math.round(4 * density), m[3])));
+                    }
+                    c.add(in(n(inner), n(m[0]), n(m[1]), n(m[2]), n(m[3]), f(density), b(keep == 1)), text, n(p.stacked(m[0], m[1], Math.round(4 * density), m[3])));
+                }
+                previous = decided;
+            }
+        }
+        // A short form taller than the line (it is capped at the line) and zero sizes.
+        c.add(in(n(300), n(40), n(60), n(100), n(80), f(1), b(false)), plan(ChargingFit.plan(300, 40, 60, 100, 80, 1)), n(ChargingFit.plan(300, 40, 60, 100, 80, 1).stacked(40, 60, 4, 80)));
+        c.add(in(n(300), n(0), n(0), n(0), n(0), f(1), b(false)), plan(ChargingFit.plan(300, 0, 0, 0, 0, 1)), n(ChargingFit.plan(300, 0, 0, 0, 0, 1).stacked(0, 0, 4, 0)));
+    }
+
+    private static void fitRules(Cases c) {
+        for (float density : DENSITIES) {
+            c.add(in("photoStage", f(density)), n(ChargingFit.photoStage(density)));
+            for (int height : new int[]{0, 1, 33, 70, 141, 212}) for (float scale : new float[]{0, .15f, .3f, .3333f, .5f, 1})
+                c.add(in("scaled", n(height), f(scale), f(density)), n(ChargingFit.scaled(height, scale)), b(ChargingFit.readable(height, scale, density)));
+        }
+        for (int stage : new int[]{-10, 0, 99, 100, 101, 300}) c.add(in("noPhotoTop", n(stage), n(40), n(19)), n(ChargingFit.noPhotoTop(stage, 40, 19)));
+        for (int clean = 0; clean < 2; clean++) for (float w : new float[]{100, 169.9f, 170, 221, 238, 300}) for (float ts : new float[]{1, 1.3f, 1.4f})
+            { ChargingFit.Tile t = ChargingFit.tile(clean == 1, w, ts); c.add(in("tile", b(clean == 1), f(w), f(ts)), n(t.insetDp), b(t.icon), f(t.labelMinScale)); }
+        // extraFits: the plan with a taller readings row against the plan without, over heights.
+        for (int inner = 300; inner <= 900; inner += 25) {
+            ChargingFit.Plan without = ChargingFit.plan(inner, 40, 25, 180, 170, 2.625f), with = ChargingFit.plan(inner, 40, 25, 180, 214, 2.625f);
+            c.add(in("extraFits", n(inner)), b(ChargingFit.extraFits(with, without)), b(ChargingFit.extraFits(without, without)));
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------ ChargePictureFit
+
+    static String fit(ChargePictureFit.Fit fit, float width) {
+        return String.join(" ", f(fit.text), f(fit.box), f(fit.percentTop), f(fit.floor), f(fit.shadeSize()), f(fit.boxShare(width)));
+    }
+
+    private static void slots(Cases c) {
+        for (float density : new float[]{2f, 2.625f, 3f}) for (float textScale : TEXT_SCALES) for (float widthDp : new float[]{308, 344, 560}) {
+            int[] m = sizes(density, textScale)[1];
+            float width = widthDp * density, foot = 24 * density, lift = 4 * density, padTop = 2 * density, textSize = 60 * textScale * density;
+            float growth = textScale > 1.3f ? 1 + (textScale - 1) * .5f : textScale;
+            int top = m[0] + m[2] + m[3] + Math.round(160 * density);
+            String previous = null;
+            java.util.TreeSet<Integer> heights = new java.util.TreeSet<>();
+            for (int inner = 0; inner <= top; inner++) {
+                String planText = decision(ChargingFit.plan(inner, m[0], m[1], m[2], m[3], density));
+                // Both sides of every height where the plan's decision changes, and every 41st height.
+                if (!planText.equals(previous) && previous != null) { heights.add(inner - 1); heights.add(inner); }
+                if (inner % 41 == 0) heights.add(inner);
+                previous = planText;
+            }
+            for (int inner : heights) {
+                ChargePictureFit.SlotFit slot = ChargePictureFit.cleanSlot(inner, m[0], m[1], m[2], m[3], width, foot, lift, padTop, .93f, textSize, textScale, density);
+                ChargePictureFit.SlotFit grown = ChargePictureFit.cleanSlot(inner, m[0], m[1], m[2], m[3], width, foot, lift, padTop, .93f, textSize, textScale, growth, density);
+                c.add(in(n(inner), n(m[0]), n(m[1]), n(m[2]), n(m[3]), f(width), f(foot), f(lift), f(padTop), f(.93f), f(textSize), f(textScale), f(growth), f(density)),
+                        plan(slot.plan), fit(slot.fit, width), fit(grown.fit, width));
+            }
+        }
+    }
+
+    private static void picture(Cases c) {
+        for (float w : new float[]{-1, 0, 1, 308, 344 * 2.625f, 560 * 3f, 1200}) c.add(in("widthBox", f(w)), f(ChargePictureFit.widthBox(w)));
+        float[] boxes = {0, 40, 90, 120.5f, 136.29f, 200, 400};
+        for (float box : boxes) for (float full : new float[]{60, 157.5f, 220.5f}) for (float scale : new float[]{1, 1.3f, 2})
+            c.add(in("text", f(box), f(full), f(full / scale), f(scale)), f(ChargePictureFit.text(box, full, full / scale, scale)));
+        for (float width : new float[]{0, 308, 344 * 2.625f, 800}) for (float floor : new float[]{0, 60, 300, 700}) for (float top : new float[]{-8, 0, 12})
+            for (float scale : new float[]{1, 1.4f}) {
+                ChargePictureFit.Fit fit = ChargePictureFit.clean(width, floor, top, .93f, 157.5f * scale, 157.5f, scale, 2.625f);
+                c.add(in("clean", f(width), f(floor), f(top), f(.93f), f(157.5f * scale), f(157.5f), f(scale), f(2.625f)), fit(fit, width), fit(ChargePictureFit.attached(fit, .93f), width));
+            }
+        for (float width : new float[]{0, 200, 308 * 2.625f, 560 * 3f}) for (float scale : new float[]{1, 1.4f, 2}) for (float density : new float[]{1, 2.625f})
+            c.add(in("widgets", f(width), f(.93f), f(60 * scale * density), f(60 * density), f(scale), f(density)), fit(ChargePictureFit.widgets(width, .93f, 60 * scale * density, 60 * density, scale, density), width));
+        int[] specs = {0, 1 << 30 | 500, 2 << 30 | 500, 3 << 30 | 77, (1 << 30) - 1, 1 << 30};
+        for (int spec : specs) c.add(in("layerHeight", n(spec)), n(ChargePictureFit.layerHeight(spec)));
+        for (int i = 0; i < 32; i++) {
+            boolean[] v = {(i & 1) != 0, (i & 2) != 0, (i & 4) != 0, (i & 8) != 0, (i & 16) != 0};
+            boolean rest = ChargePictureFit.atRest(v[0], v[1], v[2], v[3], v[4]);
+            c.add(in("atRest", b(v[0]), b(v[1]), b(v[2]), b(v[3]), b(v[4])), b(rest), b(ChargePictureFit.unclipped(rest, true)), b(ChargePictureFit.unclipped(rest, false)));
+        }
+        for (float edge : new float[]{Float.NaN, 300, 357.5f, 357.6f, 1000}) for (float clip : new float[]{350, 900, Float.POSITIVE_INFINITY}) {
+            float[] ends = ChargePictureFit.cableEnd(300, edge, .958f, new float[2]);
+            c.add(in("cable", f(300), f(edge), f(.958f), f(clip)), f(ends[0]), f(ends[1]), b(ChargePictureFit.needsRoom(ends, clip)));
+        }
+        for (float ts : new float[]{1, 1.3f}) for (float fs : new float[]{Float.NaN, -1, 0, 1, 1.3f, Float.POSITIVE_INFINITY})
+            c.add(in("growth", f(ts), f(fs)), f(ChargePictureFit.growth(ts, fs)));
+        for (float px : new float[]{0, -1, 157.5f, 189, Float.POSITIVE_INFINITY}) for (float density : new float[]{0, 2.625f})
+            c.add(in("sizeGrowth", f(px), f(60), f(density)), f(ChargePictureFit.sizeGrowth(px, 60, density)));
+        // Placement of every animated and folded picture.
+        for (ChargeWireModels.Model m : ChargeWireModels.all()) for (int width : new int[]{0, 308, 903, 1680}) for (float box : new float[]{0, 120, 257.4f}) {
+            ChargeWireModels.Placement p = ChargeWireModels.place(m, width, 300.5f, box);
+            c.add(in("wirePlace", m.key, n(width), f(300.5f), f(box)), f(p.scale), f(p.left), f(p.top), f(p.width(m)), f(p.height(m)));
+        }
+        for (ChargeFolded.Model m : ChargeFolded.all()) for (int width : new int[]{0, 308, 903}) for (float share : new float[]{0, .5f, 1, 1.5f}) {
+            ChargeWireModels.Placement p = ChargeFolded.place(m, width, 300.5f, share);
+            c.add(in("foldedPlace", m.key, n(width), f(300.5f), f(share)), f(p.scale), f(p.left), f(p.top), n(m.width), n(m.height), n(m.tyreY));
+        }
+        for (String key : new String[]{null, "", "ut5max", "ut5ultrax", "st3pro", "n65iii", "gt3", "UT5MAX"}) {
+            ChargeWireModels.Model w = ChargeWireModels.forKey(key);
+            ChargeFolded.Model fm = ChargeFolded.forKey(key);
+            c.add(in("forKey", s(key)), w == null ? "-" : w.key + " " + w.width + "x" + w.height, fm == null ? "-" : fm.key);
+        }
+    }
+
+    private static void shade(Cases c) {
+        for (float size : new float[]{0, 60, 157.5f}) for (float em : new float[]{60, 120.25f}) {
+            float[] halo = ChargePercentShade.halo(100.5f, 250.25f, 300, size, em, new float[3]);
+            float[] box = ChargePercentShade.cutoffBox(100.5f, 250.25f, 300, size, em, new float[4]);
+            c.add(in("shade", f(size), f(em)), floats(halo), floats(box), f(ChargePercentShade.cutoffRadius(size)), f(ChargePercentShade.cutoffSigma(size)),
+                    f(ChargePercentShade.cutoffReach(size)), f(ChargePercentShade.percentLeft(size)));
+        }
+        float[] box = ChargePercentShade.cutoffBox(100.5f, 250.25f, 300, 157.5f, 157.5f, new float[4]);
+        float radius = ChargePercentShade.cutoffRadius(157.5f), sigma = ChargePercentShade.cutoffSigma(157.5f);
+        for (double x = 60; x <= 290; x += 11.5) for (double y = 160; y <= 340; y += 9.25)
+            c.add(in("alpha", floats(box), f(radius), f(sigma), d(x), d(y)), e(ChargePercentShade.cutoffAlpha(box, radius, sigma, x, y)));
+        c.add(in("alpha", floats(box), f(radius), f(0), d(175), d(250)), e(ChargePercentShade.cutoffAlpha(box, radius, 0, 175, 250)));
+        c.add(in("alpha", floats(box), f(radius), f(0), d(10), d(10)), e(ChargePercentShade.cutoffAlpha(box, radius, 0, 10, 10)));
+        int[] mask = ChargePercentShade.cutoffMask(new float[]{4, 4, 20, 12}, 2, 1.5f, 0, 0, 24, 16);
+        c.add(in("mask", floats(new float[]{4, 4, 20, 12}), f(2), f(1.5f), f(0), f(0), n(24), n(16)), ints(mask));
+        for (double z = -6; z <= 6; z += 0.25) c.add(in("phi", d(z)), e(ChargePercentShade.phi(z)));
+    }
+
+    private static void track(Cases c) {
+        double[] levels = {Double.NaN, -5, 0, 0.5, 1, 3, 50, 79.9, 99.99, 100, 120, Double.POSITIVE_INFINITY};
+        for (float width : new float[]{-1, 0, 7, 300.5f}) for (double level : levels)
+            c.add(in("track", f(width), f(7), d(level)), f(ChargeTrackShape.fillEnd(width, 7, level)), f(ChargeTrackShape.tickAt(width, level)));
+        for (float above : new float[]{-3, 0, 4}) c.add(in("tickSpan", f(10.5f), f(7), f(above), f(4.5f)), floats(ChargeTrackShape.tickSpan(10.5f, 7, above, 4.5f)));
+    }
+
+    // ------------------------------------------------------------------------------------------------ the pill and the bar
+
+    private static void pill(Cases c) {
+        Double[] temps = {null, Double.NaN, Double.POSITIVE_INFINITY, -0.4, -0.6, 0d, 21.6, 45d, 45.5, 113.2};
+        for (int limit = 0; limit < 2; limit++) for (int slowed = 0; slowed < 2; slowed++) for (ChargeSlowdown.Cause cause : new ChargeSlowdown.Cause[]{null, ChargeSlowdown.Cause.COLD, ChargeSlowdown.Cause.HOT, ChargeSlowdown.Cause.PLAIN}) {
+            ChargingPillStatus.Kind kind = ChargingPillStatus.kind(limit == 1, slowed == 1, cause);
+            c.add(in("kind", b(limit == 1), b(slowed == 1), cause == null ? "-" : cause.name()), kind.name(), ChargingPillStatus.glyph(kind), b(ChargingPillStatus.accent(kind)),
+                    Integer.toHexString(ChargingPillStatus.base(kind, true)), Integer.toHexString(ChargingPillStatus.base(kind, false)),
+                    Integer.toHexString(ChargingPillStatus.ink(kind, true)), Integer.toHexString(ChargingPillStatus.ink(kind, false)), n(ChargingPillStatus.alpha(true)), n(ChargingPillStatus.alpha(false)));
+        }
+        for (ChargingPillStatus.Kind kind : ChargingPillStatus.Kind.values()) for (Double t : temps) for (int fahrenheit = 0; fahrenheit < 2; fahrenheit++)
+            c.add(Arrays.asList("rungs", kind.name(), d(t), b(fahrenheit == 1)), Arrays.asList(ChargingPillStatus.rungs(kind, t, fahrenheit == 1, "Charging to your 80% limit")));
+        float[][] needed = {{}, {120}, {300, 200, 100}, {300, 200, 100.5f}, {Float.NaN, 90}};
+        for (float[] n : needed) for (float room : new float[]{Float.NaN, 0, 100, 100.25f, 150, 250, 400}) c.add(in("pick", floats(n), f(room)), n(ChargingPillStatus.pick(n, room)));
+        for (float size = 0; size <= 80; size += 1.25f) c.add(in("glyphPx", f(size)), n(ChargingPillStatus.glyphPx(size)));
+    }
+
+    private static void bar(Cases c) {
+        Double[] limits = {null, Double.NaN, -1d, 0d, 0.5, 80d, 100d, 100.5, Double.POSITIVE_INFINITY};
+        for (int control = 0; control < 2; control++) for (Double limit : limits) for (int offered = 0; offered < 2; offered++) for (int on = 0; on < 2; on++)
+            c.add(in("kind", b(control == 1), d(limit), b(offered == 1), b(on == 1)), n(ChargeBarDrag.kind(control == 1, limit, offered == 1, on == 1)), b(ChargeBarDrag.validPercent(limit)));
+        int[][] offeredLists = {null, {}, {0, 101, -5}, {100, 50, 80, 80, 90, 60, 70}, {1, 100}, {85}};
+        for (int[] list : offeredLists) c.add(in("limitValues", list == null ? "-" : ints(list)), ints(ChargeBarDrag.limitValues(list)));
+        for (int[] st : new int[][]{{50, 100, 5}, {50, 100, 0}, {100, 50, 5}, {50, 52, 5}, {1, 1, 1}}) c.add(in("steps", n(st[0]), n(st[1]), n(st[2])), ints(ChargeBarDrag.steps(st[0], st[1], st[2])));
+        double[] percents = {Double.NaN, Double.NEGATIVE_INFINITY, -10, 0, 12.5, 33.3, 50, 66.6, 99.9, 100, 140};
+        for (double p : percents) for (int rtl = 0; rtl < 2; rtl++)
+            c.add(in("x", d(p), f(8.25f), f(331.5f), b(rtl == 1)), f(ChargeBarDrag.fraction(p)), f(ChargeBarDrag.x(p, 8.25f, 331.5f, rtl == 1)));
+        for (float x = -20; x <= 360; x += 7.75f) for (int rtl = 0; rtl < 2; rtl++)
+            c.add(in("percentAt", f(x), f(8.25f), f(331.5f), b(rtl == 1)), d(ChargeBarDrag.percentAt(x, 8.25f, 331.5f, rtl == 1)));
+        c.add(in("percentAt", f(10), f(50), f(50), b(false)), d(ChargeBarDrag.percentAt(10, 50, 50, false)));
+        c.add(in("percentAt", f(10), f(Float.NaN), f(50), b(false)), d(ChargeBarDrag.percentAt(10, Float.NaN, 50, false)));
+        int[] allowed = {50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100}, sparse = {60, 80, 100};
+        for (double p = 40; p <= 105; p += 1.25) c.add(in("snap", d(p)), n(ChargeBarDrag.snap(p, allowed)), n(ChargeBarDrag.snap(p, sparse)));
+        for (int v : new int[]{40, 50, 52, 60, 80, 99, 100, 110}) for (int dir : new int[]{-1, 0, 1})
+            c.add(in("step", n(v), n(dir)), n(ChargeBarDrag.step(v, dir, allowed)), n(ChargeBarDrag.step(v, dir, sparse)), n(ChargeBarDrag.step(v, dir, new int[0])));
+        for (float lift : new float[]{0, .3f, 1}) for (int pending = 0; pending < 2; pending++) for (int focused = 0; focused < 2; focused++)
+            c.add(in("labelShown", f(lift), b(pending == 1), b(focused == 1)), f(ChargeBarDrag.labelShown(lift, pending == 1, focused == 1)));
+        for (int pending = 0; pending < 2; pending++) for (String confirming : new String[]{null, "Confirming. "}) for (String note : new String[]{null, "Unconfirmed here"})
+            c.add(Arrays.asList("spoken", b(pending == 1), s(confirming), s(note)), Collections.singletonList(ChargeBarDrag.spokenState(pending == 1, confirming, note)));
+        for (float y : new float[]{-1, 0, 10, 10.5f, 30}) c.add(in("overhang", f(5), f(y), f(300), f(10), f(30)), b(ChargeBarDrag.overhang(5, y, 300, 10, 30)), b(ChargeBarDrag.overhang(-1, y, 300, 10, 30)));
+        // The gates: from a state that passes, each field flipped alone, then a seeded spread of mixed states.
+        Random random = new Random(0xba7d);
+        Integer[] values = {null, 50, 80, 85, 101};
+        int[][] choices = {{}, allowed, sparse, {0, 101}};
+        for (int i = 0; i < 700; i++) {
+            ChargeBarDrag.LimitState st = new ChargeBarDrag.LimitState();
+            boolean base = i < 14 * 5;
+            int flip = base ? i / 5 : -1;
+            boolean[] v = new boolean[9];
+            for (int k = 0; k < 9; k++) v[k] = base ? k != 5 && k != 8 : random.nextInt(5) != 0;
+            if (base && flip < 9) v[flip] = !v[flip];
+            st.service = v[0]; st.knownEncoding = v[1]; st.lab = base ? flip == 2 : !v[2]; st.rule = base ? flip == 3 : !v[3]; st.ready = v[4];
+            st.busy = base ? flip == 5 : !v[5]; st.fresh = v[6]; st.available = v[7]; st.parkedOnly = v[8];
+            st.actual = base ? (flip == 9 ? null : Integer.valueOf(80)) : random.nextInt(4) == 0 ? null : Integer.valueOf(new int[]{50, 80, 85}[random.nextInt(3)]);
+            st.choices = base ? (flip == 10 ? new int[0] : flip == 11 ? choices[3] : allowed) : choices[random.nextInt(choices.length)];
+            Integer value = values[base ? i % 5 : random.nextInt(values.length)];
+            c.add(in("gate", b(st.service), b(st.knownEncoding), b(st.lab), b(st.rule), b(st.ready), b(st.busy), b(st.fresh), b(st.available), b(st.parkedOnly),
+                    n(st.actual), ints(st.choices), n(value)), ChargeBarDrag.limitGate(st, value).name());
+        }
+    }
+
+    private static void gestures(Cases c) {
+        String all = "50,55,60,65,70,75,80,85,90,95,100";
+        String[][] scripts = {
+                // A tap: down on the mark and up with no move.
+                {"down 270 20 270 20 24 24 24 1 80 " + all, "up"},
+                // A drag past each end, and one that ends where it began.
+                {"down 270 20 270 20 24 24 24 1 80 " + all, "move 285 21 8 8 331.5 0 " + all, "move 400 22 8 8 331.5 0 " + all, "move 420 22 8 8 331.5 0 " + all, "up"},
+                {"down 270 20 270 20 24 24 24 1 80 " + all, "move 255 21 8 8 331.5 0 " + all, "move -100 22 8 8 331.5 0 " + all, "up"},
+                {"down 270 20 270 20 24 24 24 1 80 " + all, "move 290 20 8 8 331.5 0 " + all, "move 271 20 8 8 331.5 0 " + all, "up"},
+                // Cancelled with the finger down, then the rest of the touch ignored; cancelled after the lift.
+                {"down 270 20 270 20 24 24 24 1 80 " + all, "move 300 20 8 8 331.5 0 " + all, "cancel 1", "move 330 20 8 8 331.5 0 " + all, "up", "cancel 0"},
+                // Up or down first: the page keeps it.
+                {"down 270 20 270 20 24 24 24 1 80 " + all, "move 272 40 8 8 331.5 0 " + all, "move 330 40 8 8 331.5 0 " + all, "up"},
+                // A mark that can't move: the drag is refused once; no choices refuses too.
+                {"down 270 20 270 20 24 24 24 0 80 " + all, "move 300 20 8 8 331.5 0 " + all, "move 320 20 8 8 331.5 0 " + all, "up"},
+                {"down 270 20 270 20 24 24 24 1 80 -", "move 300 20 8 8 331.5 0 -", "up"},
+                // Outside the band or away from the mark: not taken.
+                {"down 270 50 270 20 24 24 24 1 80 " + all, "move 330 50 8 8 331.5 0 " + all, "up"},
+                {"down 200 20 270 20 24 24 24 1 80 " + all, "up"},
+                // Right to left, sparse choices, and the slop exactly.
+                {"down 70 20 70 20 24 24 24 1 80 60,80,100", "move 62 20 8 8 331.5 1 60,80,100", "move 61.9 20 8 8 331.5 1 60,80,100", "move 0 20 8 8 331.5 1 60,80,100", "up"},
+                // The choices emptied while dragging.
+                {"down 270 20 270 20 24 24 24 1 80 " + all, "move 300 20 8 8 331.5 0 " + all, "move 320 20 8 8 331.5 0 -", "up"},
+        };
+        for (String[] script : scripts) {
+            ChargeBarDrag.Gesture g = new ChargeBarDrag.Gesture();
+            List<String> outs = new ArrayList<>();
+            for (String op : script) {
+                String[] p = op.split(" ");
+                String result;
+                switch (p[0]) {
+                    case "down": result = b(g.down(Float.parseFloat(p[1]), Float.parseFloat(p[2]), Float.parseFloat(p[3]), Float.parseFloat(p[4]), Float.parseFloat(p[5]),
+                            Float.parseFloat(p[6]), Float.parseFloat(p[7]), p[8].equals("1"), Integer.parseInt(p[9]))); break;
+                    case "move": {
+                        int[] choices = p[7].equals("-") ? new int[0] : Arrays.stream(p[7].split(",")).mapToInt(Integer::parseInt).toArray();
+                        try { result = n(g.move(Float.parseFloat(p[1]), Float.parseFloat(p[2]), Float.parseFloat(p[3]), Float.parseFloat(p[4]), Float.parseFloat(p[5]), p[6].equals("1"), choices)); }
+                        catch (IllegalArgumentException empty) { result = "throws"; }
+                        break;
+                    }
+                    case "up": result = n(g.up()); break;
+                    case "cancel": result = b(g.cancel(p[1].equals("1"))); break;
+                    default: throw new IllegalStateException(op);
+                }
+                outs.add(result + "|" + g.phase + " " + g.startValue + " " + g.value + " " + b(g.dragging()) + " " + b(g.active()));
+            }
+            c.add(Arrays.asList(script), outs);
+        }
+    }
+
+    private static void commits(Cases c) {
+        String[][] scripts = {
+                {"report 80", "ask 90", "accepted", "resolve 1 80", "resolve 0 90"},
+                {"report 80", "ask 90", "accepted", "resolve 0 80"},
+                {"report 80", "ask 90", "accepted", "resolve 0 -"},
+                {"report 80", "ask 90", "refused", "resolve 0 90"},
+                {"ask 70", "resolve 0 70", "accepted", "accepted", "report 60", "resolve 0 70"},
+                {"report -", "accepted", "ask 100", "report 85", "accepted", "resolve 0 85"},
+        };
+        for (String[] script : scripts) {
+            ChargeBarDrag.Commit m = new ChargeBarDrag.Commit();
+            List<String> outs = new ArrayList<>();
+            for (String op : script) {
+                String[] p = op.split(" ");
+                String result = "";
+                switch (p[0]) {
+                    case "report": m.report(p[1].equals("-") ? null : Integer.valueOf(p[1])); break;
+                    case "ask": m.ask(Integer.parseInt(p[1])); break;
+                    case "accepted": m.accepted(); break;
+                    case "refused": m.refused(); break;
+                    case "resolve": result = n(m.resolve(p[1].equals("1"), p[2].equals("-") ? null : Integer.valueOf(p[2]))); break;
+                    default: throw new IllegalStateException(op);
+                }
+                outs.add(result + "|" + m.phase + " " + n(m.confirmed) + " " + n(m.target) + " " + n(m.shown()) + " " + b(m.pending()));
+            }
+            c.add(Arrays.asList(script), outs);
+        }
+    }
+}
