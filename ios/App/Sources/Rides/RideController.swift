@@ -73,7 +73,6 @@ final class RideController: ObservableObject {
     /// Queue-only: a write failed; ticks write nothing until a Stop saves (ScooterService.recordingError).
     private var queueError: String?
     /// Queue-only: a write failed since the last good stop, so the journal's tail may be torn.
-    private var writeFailed = false
     /// Queue-only: the link as the automatic ends last observed it (for a countdown that fell due while suspended).
     private var lastLink: RideAutoStopPolicy.Link?
     private var opening = false
@@ -129,16 +128,22 @@ final class RideController: ObservableObject {
         // A failed open is tried again (the Ride page, the next time Volt comes up).
         guard !opening, !storageReady else { then?(); return }
         opening = true
+        openAsked = true
+        let wall = wallClock()
         queue.async { [self] in
             do {
                 let lib = try makeLibrary(root)
                 library = lib
-                recorder = RideRecorder(library: lib, autoStart: autoStartPolicy)
+                let made = RideRecorder(library: lib, autoStart: autoStartPolicy)
+                recorder = made
+                // A ride recovered long after its last row ends as of that row (iPhone-only: see finishStaleRecovery).
+                let stale: RideRecorder.StopOutcome? = try? made.finishStaleRecovery(nowWallMs: wall)
                 let summary = lib.activeSummary
                 DispatchQueue.main.async { [self] in
                     storageReady = true; storageFailed = false; opening = false
                     active = summary
                     if summary != nil { startTicking() }
+                    if let stale { stopped(stale) }
                     then?()
                     loadRecent()
                 }
@@ -150,6 +155,10 @@ final class RideController: ObservableObject {
 
     /// The library is being opened (and an unfinished ride recovered): a scooter change waits for it.
     var opening_: Bool { opening }
+    var loading_: Bool { loading }
+    /// An open was asked for and none has succeeded yet (still opening, or failed): scooter changes wait.
+    var awaitingLibrary: Bool { openAsked && !storageReady }
+    private var openAsked = false
 
     /// Tests: waits until every queued task has run (and the main-thread hand-backs queued before it).
     func drain() { queue.sync {} }
@@ -181,26 +190,25 @@ final class RideController: ObservableObject {
         let now = clock.nowMs, wall = wallClock()
         var failed = false
         let outcome = queue.sync { () -> RideRecorder.StopOutcome? in
-            guard let recorder, let library else { return nil }
-            do {
-                // After a failed write, a torn last record is removed first (RideStore.repairTail), so STOP never
-                // follows half a row. iPhone-only: Android's stop appends after it.
-                if writeFailed { try library.repairActiveTail() }
-                let result = try recorder.stop(reason: "", wallMs: wall, monoMs: now)
-                writeFailed = false
-                return result
-            } catch { writeFailed = true; failed = true; return nil }
+            guard let recorder else { return nil }
+            do { return try recorder.stop(reason: "", wallMs: wall, monoMs: now) }
+            catch { recorder.repairBeforeStop = true; failed = true; return nil }
         }
         if failed {
-            // ScooterService.stopRide's IOException: the ride stays, its error says so, and End becomes Retry save.
-            pause = .saveFailed
-            recordingError = L.rideSaveFailed
-            say(L.rideSaveFailed, long: true)
+            stopFailed()
             say(L.rideCouldNotStop)
             return .notStopped
         }
         stopped(outcome)
         return .stopped
+    }
+
+    /// ScooterService.stopRide's IOException, on any stop path: the ride stays, its error says so, and End becomes
+    /// Retry save.
+    private func stopFailed() {
+        pause = .saveFailed
+        recordingError = L.rideSaveFailed
+        say(L.rideSaveFailed, long: true)
     }
 
     /// Android's toasts for a refused start or stop (RidesScreen.recordingMessage).
@@ -216,6 +224,13 @@ final class RideController: ObservableObject {
 
     /// Volt came on screen (undoOfferOnScreen): an offer made out of sight inside its ten minutes becomes the bar, whose
     /// time starts now; one past them goes.
+    /// Volt left the screen: an offer the bar was showing becomes one made out of sight (kept for the notice's time),
+    /// so its bar starts again when Volt comes back.
+    func wentOffScreen() {
+        guard let offer = undoOffer, offer.onScreen else { return }
+        undoOffer = UndoOffer(rideId: offer.rideId, offeredMs: clock.nowMs, onScreen: false)
+    }
+
     func cameOnScreen() {
         guard let offer = undoOffer, !offer.onScreen else { return }
         let now = clock.nowMs
@@ -307,8 +322,14 @@ final class RideController: ObservableObject {
 
     private func runChargeEnd() {
         let f = facts(), now = clock.nowMs, wall = wallClock()
-        let outcome = queue.sync { try? recorder?.runPostedChargeEnd(profile: f.profile, live: f.liveCharging, readingMono: f.chargingMono,
-                                                                      movingFast: f.movingFast, nowMs: now, wallMs: wall) }
+        var failed = false
+        let outcome = queue.sync { () -> RideRecorder.StopOutcome? in
+            do {
+                return try recorder?.runPostedChargeEnd(profile: f.profile, live: f.liveCharging, readingMono: f.chargingMono,
+                                                        movingFast: f.movingFast, nowMs: now, wallMs: wall)
+            } catch { recorder?.repairBeforeStop = true; failed = true; return nil }
+        }
+        if failed { stopFailed(); return }
         if let outcome { stopped(outcome) }
     }
 
@@ -425,12 +446,14 @@ final class RideController: ObservableObject {
             var wrote: String?
             if queueError == nil {
                 do { try recorder.record(wallMs: wall, monoMs: now, link: f.link, metrics: f.metrics) }
-                catch { queueError = L.ridePausedStorage; writeFailed = true; wrote = queueError }
+                catch { queueError = L.ridePausedStorage; recorder.repairBeforeStop = true; wrote = queueError }
             }
             recorder.observeAutoStop(monoMs: now, link: f.link, profile: f.profile ?? "", serial: f.serial, enabled: enabled && queueError == nil,
                                      intentionalDisconnects: Int(f.riderDisconnects), odometerKm: f.odometerKm, tripKm: f.tripKm)
             lastLink = f.link
-            let outcome = try? recorder.autoStopDue(nowMs: now, wallMs: wall, link: f.link)
+            var outcome: RideRecorder.StopOutcome?
+            do { outcome = try recorder.autoStopDue(nowMs: now, wallMs: wall, link: f.link) }
+            catch { recorder.repairBeforeStop = true; DispatchQueue.main.async { [self] in stopFailed() } }
             let counting: Bool = outcome == nil && recorder.autoStop?.nextDeadline != nil
             let state = activeState()
             DispatchQueue.main.async { [self] in
@@ -448,7 +471,12 @@ final class RideController: ObservableObject {
     /// Queue-only: the overdue automatic end (RideRecorder.overdueStop) on the link as last observed.
     private func overdueStop(now: Int64, wall: Int64) -> RideRecorder.StopOutcome? {
         guard let recorder, let last = lastLink, queueError == nil else { return nil }
-        return (try? recorder.overdueStop(nowMs: now, wallMs: wall, lastLink: last)) ?? nil
+        do { return try recorder.overdueStop(nowMs: now, wallMs: wall, lastLink: last) }
+        catch {
+            recorder.repairBeforeStop = true
+            DispatchQueue.main.async { [self] in stopFailed() }
+            return nil
+        }
     }
 
     /// While a countdown runs, Volt asks iOS for background time (as the ten-second stop does), so the 1 s tick keeps

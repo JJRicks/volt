@@ -85,7 +85,7 @@ final class BackgroundConnectionTests: XCTestCase {
 
     /// Lets the ride library finish opening (scooter changes wait for it, as Android's wait for its service).
     private func ridesOpened() {
-        let end = Date().addingTimeInterval(5)
+        let end = Date().addingTimeInterval(30)
         while model.rides.opening_ && Date() < end { model.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     }
 

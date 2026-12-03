@@ -40,7 +40,9 @@ private struct MomentContent: View {
         let problemShort: String? = pausedShort ?? problem
         let elapsed = max(ride.elapsedMs, nowWall - ride.startWallMs)
         let trip = ride.distanceKm.map { RideText.distance($0, units: units).text } ?? L.noReading
-        let battery = batteryNow(f)
+        let readings = model.connection?.readings
+        let battery = readings?.batteryPercent.map { L.percentText(String($0)) } ?? L.noReading
+        let batteryLive = readings?.batteryLive ?? false
         let started = L.rideStarted(RideFormat.timeOfDay(ride.startWallMs, use24: RideFormat.uses24Hour()))
         return VStack(alignment: .leading, spacing: 8) {
             // RecordingFit.headLadder: whole; the short words; then "Recording" dropped (a problem or pause keeps its words
@@ -79,7 +81,7 @@ private struct MomentContent: View {
             Divider()
             HStack(alignment: .top) {
                 cell(L.rideMomentTrip, trip, live: f.link.recordsReadings)
-                cell(L.rideMomentBattery, battery, live: f.link.recordsReadings)
+                cell(L.rideMomentBattery, battery, live: batteryLive)
             }
             Divider()
         }
@@ -116,13 +118,8 @@ private struct MomentContent: View {
         }
     }
 
-    /// RecordingView's Battery: the scooter's battery level now (battery_percent, 0 to 100, rounded), not the ride's change.
-    private func batteryNow(_ f: RideController.Facts) -> String {
-        guard let metric = model.connection?.session?.telemetry.metric("battery_percent"), let value = metric.numericValue,
-              value.isFinite else { return L.noReading }
-        let level = Int(min(100, max(0, value)).rounded())
-        return L.percentText(String(level))
-    }
+    // RecordingView's Battery is the scooter's level now (battery_percent), taken with its live flag from the same
+    // DashboardReadings Home's battery card shows: the last level stays (dimmed) through a link loss.
 
     private func cell(_ name: String, _ value: String, live: Bool) -> some View {
         VStack(alignment: .leading, spacing: 2) {

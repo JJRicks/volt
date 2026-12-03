@@ -107,7 +107,7 @@ final class RideRecordingTests: XCTestCase {
     }
 
     /// Lets the rides queue finish and the main thread take its hand-backs.
-    private func settle(_ until: () -> Bool = { true }, timeout: TimeInterval = 10) {
+    private func settle(_ until: () -> Bool = { true }, timeout: TimeInterval = 30) {
         let end = Date().addingTimeInterval(timeout)
         repeat {
             model.rides.drain()
@@ -115,6 +115,13 @@ final class RideRecordingTests: XCTestCase {
         } while !until() && Date() < end
         model.rides.drain()
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    }
+
+    /// Runs the main thread until `until` holds, without waiting on the rides queue (which a test may hold at a read).
+    /// Real time is only a generous upper bound here: every timing rule is asserted on the injected clock.
+    private func spin(_ until: () -> Bool, timeout: TimeInterval = 30) {
+        let end = Date().addingTimeInterval(timeout)
+        while !until() && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     }
 
     private func openAndConnect() throws {
@@ -265,7 +272,7 @@ final class RideRecordingTests: XCTestCase {
         // Volt is ended mid-ride (no STOP written); the next launch opens the same folder.
         let relaunched = makeModel()
         relaunched.rides.open()
-        let end = Date().addingTimeInterval(5)
+        let end = Date().addingTimeInterval(30)
         while !relaunched.rides.storageReady && Date() < end { relaunched.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         XCTAssertEqual(relaunched.rides.active?.id, id, "the unfinished ride records again, as Android's RideStore recovers it")
         XCTAssertEqual(relaunched.rides.active?.recovered, true)
@@ -354,24 +361,27 @@ final class RideRecordingTests: XCTestCase {
 
     func testASlowLoadShowsThePlaceholderThenTheRows() throws {
         try seedRides(6)
-        model.rides.beforeEachRead = { Thread.sleep(forTimeInterval: 0.05) }
+        // Each read waits for the test, so the steps don't depend on the machine's speed.
+        let gate = DispatchSemaphore(value: 0)
+        model.rides.beforeEachRead = { gate.wait() }
         model.rides.open()
         // The page draws at once: the library opens and reads off the main thread.
-        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
         XCTAssertEqual(model.rides.history, .loading)
-        var seen: [Int] = []
-        let end = Date().addingTimeInterval(10)
-        while model.rides.history == .loading && Date() < end {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
-            let read = model.rides.loadProgress.read
-            if seen.last != read { seen.append(read) }
+        spin { self.model.rides.loadProgress.total == 6 }
+        XCTAssertEqual(model.rides.history, .loading)
+        var seen: [Int] = [model.rides.loadProgress.read]
+        for n in 1...6 {
+            gate.signal()
+            spin { self.model.rides.loadProgress.read >= n }
+            seen.append(model.rides.loadProgress.read)
         }
+        spin { self.model.rides.history != .loading }
         XCTAssertEqual(model.rides.history, .loaded)
         XCTAssertEqual(model.rides.rides.count, 6)
-        XCTAssertEqual(seen, seen.sorted(), "the count never goes back")
-        XCTAssertGreaterThan(seen.count, 2, "the count rises as rides are read")
+        XCTAssertEqual(seen, [0, 1, 2, 3, 4, 5, 6], "the count rises one ride at a time and never goes back")
         XCTAssertEqual(model.rides.loadStartedMs, -1, "the line goes with the placeholder")
         // A warm open (and a reload) keeps the rows: no placeholder.
+        model.rides.beforeEachRead = nil
         model.rides.loadRecent()
         XCTAssertEqual(model.rides.history, .loaded)
         settle()
@@ -388,22 +398,28 @@ final class RideRecordingTests: XCTestCase {
         XCTAssertEqual(L.ridesLoading, "Loading rides…")
     }
 
+    /// The 1.5 s rule on the injected clock: the reads wait for the test, and only the ManualScheduler moves time.
     func testASlowLoadShowsTheLineAfterOneAndAHalfSeconds() throws {
         try seedRides(4)
-        model.rides.beforeEachRead = { Thread.sleep(forTimeInterval: 0.05) }
+        let gate = DispatchSemaphore(value: 0)
+        model.rides.beforeEachRead = { gate.wait() }
         model.rides.open()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        spin { self.model.rides.loadProgress.total == 4 }
         XCTAssertEqual(model.rides.history, .loading)
         let started = model.rides.loadStartedMs
         XCTAssertGreaterThanOrEqual(started, 0)
-        XCTAssertNil(RideLoadingLine.text(progress: model.rides.loadProgress, startedMs: started, nowMs: clock.nowMs))
-        clock.advance(1_500)
-        let end = Date().addingTimeInterval(5)
-        while model.rides.loadProgress.total == 0 && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
-        XCTAssertNotNil(RideLoadingLine.text(progress: model.rides.loadProgress, startedMs: model.rides.loadStartedMs, nowMs: clock.nowMs))
-        settle { self.model.rides.history == .loaded }
-        XCTAssertNil(RideLoadingLine.text(progress: model.rides.loadProgress, startedMs: model.rides.loadStartedMs, nowMs: clock.nowMs),
-                     "it goes with the placeholder rows")
+        let line = { RideLoadingLine.text(progress: self.model.rides.loadProgress, startedMs: self.model.rides.loadStartedMs,
+                                          nowMs: self.clock.nowMs) }
+        XCTAssertNil(line())
+        gate.signal()
+        spin { self.model.rides.loadProgress.read >= 1 }
+        clock.advance(1_499)
+        XCTAssertNil(line(), "not before 1.5 s")
+        clock.advance(1)
+        XCTAssertEqual(line(), "Reading rides… 1 of 4")
+        for _ in 0..<3 { gate.signal() }
+        spin { self.model.rides.history == .loaded }
+        XCTAssertNil(line(), "it goes with the placeholder rows")
     }
 
     func testAFailedLoadSaysWhatAndroidSays() throws {
@@ -422,7 +438,7 @@ final class RideRecordingTests: XCTestCase {
     func testStorageThatWontOpenSaysSo() {
         let failing = RideController(root: root, settings: settings, clock: clock, makeLibrary: { _ in throw RideLibraryError.cannotList })
         failing.open()
-        let end = Date().addingTimeInterval(5)
+        let end = Date().addingTimeInterval(30)
         while !failing.storageFailed && Date() < end { failing.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         XCTAssertTrue(failing.storageFailed)
         XCTAssertEqual(failing.history, .unreadable)
@@ -432,15 +448,17 @@ final class RideRecordingTests: XCTestCase {
     func testLoadingAgainMidLoadRunsOneLoadAtATime() throws {
         try seedRides(5)
         var reads = 0
-        model.rides.beforeEachRead = { reads += 1; Thread.sleep(forTimeInterval: 0.02) }
+        let gate = DispatchSemaphore(value: 0)
+        model.rides.beforeEachRead = { reads += 1; gate.wait() }
         model.rides.open()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.03))
-        // Leaving the page and opening it again mid-load: the running load takes the request with it.
+        spin { self.model.rides.loadProgress.total == 5 }
+        // Leaving the page and opening it again mid-load (the first read is held): the running load takes the request.
         model.rides.loadRecent(); model.rides.loadRecent(); model.rides.loadRecent()
-        settle({ self.model.rides.history == .loaded }, timeout: 10)
+        for _ in 0..<20 { gate.signal() }
+        spin { self.model.rides.history == .loaded && !self.model.rides.loading_ }
         settle()
         XCTAssertEqual(model.rides.rides.count, 5)
-        XCTAssertLessThanOrEqual(reads, 10, "at most the running load and one more pass")
+        XCTAssertEqual(reads, 10, "the running load and one more pass")
     }
 
     // MARK: review fixes
@@ -553,19 +571,108 @@ final class RideRecordingTests: XCTestCase {
         XCTAssertEqual(model.rides.stop(), .stopped)
     }
 
-    /// F01: scooter changes wait until the ride library has opened (and recovered any ride).
+    /// F01: once the ride library is asked to open, scooter changes wait until an open has succeeded (and recovered
+    /// any ride); a failed open keeps them waiting until a later one succeeds.
     func testScooterChangesWaitForTheRideLibrary() throws {
-        model.rides.beforeEachRead = { Thread.sleep(forTimeInterval: 0.01) }
+        let gate = DispatchSemaphore(value: 0)
         let other = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "25382")
         model.store.put(other)
+        model.rides.beforeEachRead = { gate.wait() }
+        try seedRides(1)
         model.rides.open()
-        if model.rides.opening_ {
-            XCTAssertEqual(model.scooterChangeUnavailable(), L.serviceStarting)
-            XCTAssertFalse(model.forget(other.id, ownerConfirmedSaved: true))
-        }
-        settle { self.model.rides.storageReady }
+        XCTAssertTrue(model.rides.awaitingLibrary)
+        XCTAssertEqual(model.scooterChangeUnavailable(), L.serviceStarting)
+        XCTAssertFalse(model.forget(other.id, ownerConfirmedSaved: true))
+        XCTAssertEqual(model.rides.message?.text, "Your local scooter service is starting.")
+        spin { self.model.rides.storageReady }
+        gate.signal()
         XCTAssertNil(model.scooterChangeUnavailable())
-        XCTAssertEqual(L.serviceStarting, "Your local scooter service is starting.")
+        XCTAssertTrue(model.forget(other.id, ownerConfirmedSaved: true))
+        // A failed open keeps refusing.
+        let failing = RideController(root: root, settings: settings, clock: clock, makeLibrary: { _ in throw RideLibraryError.cannotList })
+        failing.open()
+        let end = Date().addingTimeInterval(30)
+        while !failing.storageFailed && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertTrue(failing.awaitingLibrary, "no open has succeeded")
+    }
+
+    /// F02: an offer on screen when Volt leaves becomes one made out of sight: its bar starts again on return.
+    func testAnUndoOfferOnScreenWaitsAgainWhenVoltLeaves() throws {
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 5, speedTenths: 0)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        settle()
+        XCTAssertEqual(model.rides.undoOffer?.onScreen, true)
+        clock.advance(6_000)
+        model.appVisible(false)
+        XCTAssertEqual(model.rides.undoOffer?.onScreen, false)
+        clock.advance(60_000)
+        model.appVisible(true)
+        XCTAssertEqual(model.rides.undoBarRemainingMs(), RideController.undoBarMs, "a full 8 s again")
+    }
+
+    // MARK: F06, a ride recovered long after Volt was ended
+
+    func testARideRecoveredSecondsLaterResumes() throws {
+        let base: Int64 = 1_800_000_000_000
+        model.rides.wallClock = { [unowned self] in base + self.clock.nowMs }
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 30)
+        let id = try XCTUnwrap(model.rides.active?.id)
+        clock.advance(20_000)
+        let again = makeModel()
+        again.rides.wallClock = { [unowned self] in base + self.clock.nowMs }
+        again.rides.open()
+        let end = Date().addingTimeInterval(30)
+        while !again.rides.storageReady && Date() < end { again.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertEqual(again.rides.active?.id, id, "a recent last row resumes, as Android")
+    }
+
+    func testARideRecoveredHoursLaterEndsAtItsLastRow() throws {
+        let base: Int64 = 1_800_000_000_000
+        model.rides.wallClock = { [unowned self] in base + self.clock.nowMs }
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 120)
+        let id = try XCTUnwrap(model.rides.active?.id)
+        let lastRow = base + clock.nowMs
+        // Volt is ended mid-ride and opened three hours later.
+        let later = makeModel()
+        later.rides.wallClock = { [unowned self] in base + self.clock.nowMs + 3 * 3_600_000 }
+        later.rides.open()
+        let end = Date().addingTimeInterval(30)
+        while !(later.rides.storageReady && later.rides.history == .loaded && later.rides.rides.count == 1) && Date() < end {
+            later.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertNil(later.rides.active, "not resumed")
+        XCTAssertFalse(later.rides.recording)
+        let s = try XCTUnwrap(try savedRides().first { $0.id == id })
+        XCTAssertFalse(s.active)
+        XCTAssertEqual(s.stopReason?.hasPrefix("AUTO_QUIET_DISCONNECT"), true, "Android's restart countdown's end")
+        let text = try String(contentsOf: root.appendingPathComponent("rides/\(id).csv"), encoding: .utf8)
+        XCTAssertTrue(text.contains(RideStore.quietStopReason(disconnectCode: -1, phoneBluetoothOff: false)))
+        XCTAssertLessThanOrEqual(s.endWallMs, lastRow, "as of its last row")
+        XCTAssertGreaterThanOrEqual(s.endWallMs, lastRow - 2_000)
+        // A scooter connecting now starts a new ride; the old one isn't extended.
+        later.appVisible(true)
+        clock.advance(3_000)
+        spin { later.connection?.phase == .ready }
+        XCTAssertEqual(later.rides.start(), .started)
+        XCTAssertNotEqual(later.rides.active?.id, id)
+        XCTAssertEqual(later.rides.stop(), .stopped)
+    }
+
+    func testAJournalWithNoRowsOpensWithNothingRecording() throws {
+        let rides = root.appendingPathComponent("rides")
+        try FileManager.default.createDirectory(at: rides, withIntermediateDirectories: true)
+        try Data(RideJournal.header.utf8).write(to: rides.appendingPathComponent("0f0e0d0c-0b0a-4908-8706-050403020101.csv"))
+        model.rides.wallClock = { 1_800_000_000_000 + 3 * 3_600_000 }
+        model.rides.open()
+        settle { self.model.rides.storageReady }
+        XCTAssertTrue(model.rides.storageReady)
+        XCTAssertFalse(model.rides.recording)
     }
 
     /// F10: one journal that can't be read makes the list unreadable, as RideStore.list throws and RidesScreen says

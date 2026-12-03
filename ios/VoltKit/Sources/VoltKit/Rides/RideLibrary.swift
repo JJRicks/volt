@@ -13,6 +13,8 @@ public final class RideLibrary {
     private let files = FileManager.default
     private let makeId: () -> String
     private var active: RideStore.Accumulator?
+    /// The recording's last row (wall and monotonic times as the journal has them), or nil with none recording.
+    public var activeLast: (wall: Int64, mono: Int64)? { active.map { ($0.lastWall, $0.lastMono) } }
     private var defaultDirection = RideStore.CurrentDirection.UNCONFIRMED
     /// Finished journals' analyses by id (RideStore.analysisCache): the summary always, the preview until trimmed.
     private var cache: [String: CachedAnalysis] = [:]

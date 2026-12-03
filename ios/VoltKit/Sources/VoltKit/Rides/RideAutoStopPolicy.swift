@@ -18,6 +18,10 @@ public final class RideAutoStopPolicy {
     /// Walking pace or a stop, in the push's tenths of km/h: 6.4 km/h.
     public static let walkingRaw = 64
     public static let noMotionMs: Int64 = 600_000
+    /// The longest countdown the policy can have armed (no motion; the parked grace and went-quiet ones are shorter).
+    /// iPhone-only: a recovered ride whose last row is older than this would have ended on Android, whose service
+    /// restarts at once.
+    public static var longestCountdownMs: Int64 { Swift.max(noMotionMs, quietLongMs, quietSlowMs, disconnectGraceMs) }
     public static let reconnectCarryMs: Int64 = 60_000
     public static let carryEvidenceMs: Int64 = 30_000
     static let readingAgeMs: Int64 = 3_000

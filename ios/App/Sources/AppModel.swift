@@ -222,6 +222,8 @@ final class AppModel: ObservableObject {
                                   keyFor: { OwnerIdentity(hex: SimulationScene.ownerKey) })
         use(c)
         c.start()
+        // The queued auto start reads the link as last published: publish the simulation now.
+        rides.linkChanged()
         return c
     }
 
@@ -347,7 +349,7 @@ final class AppModel: ObservableObject {
     /// (BleController.suspend); coming back cancels that and connects with auto_connect on (applyWorkPolicy(true)).
     func appVisible(_ visible: Bool) {
         // Android opens its ride store and warms the ride list when its service starts: here when Volt first comes up.
-        if visible { rides.open(); rides.cameOnScreen() }
+        if visible { rides.open(); rides.cameOnScreen() } else { rides.wentOffScreen() }
         let shown = backgroundStop.setVisible(visible, nowMs: policyClock.nowMs, reasons: workReasons,
                                               backgroundConnection: policyBackgroundConnection)
         switch shown {

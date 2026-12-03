@@ -196,15 +196,33 @@ public final class RideRecorder {
     /// for Undo and offered (undoOffer); older held rides past the day go.
     public func stop(reason: String = "", wallMs: Int64, monoMs: Int64, phoneKm: (() -> Double?)? = nil) throws -> StopOutcome? {
         guard let id = library.activeId else { return nil }
+        // After a failed write, a torn last record is removed first (RideStore.repairTail), so STOP never follows half a
+        // row, whichever stop this is (the rider's, an automatic end, a charge). iPhone-only: Android's stop appends after it.
+        if repairBeforeStop { try library.repairActiveTail() }
         autoStop = nil
         // The rider's own stop is the only one that holds auto-record, set before anything could start a new recording.
         if reason.isEmpty { autoStart.riderStoppedRecording() }
         let summary = try library.stop(wallMs: wallMs, monoMs: monoMs, reason: reason, discardShort: discardsShort, phoneKm: phoneKm)
+        repairBeforeStop = false
         let discarded = library.lastStopDiscarded
         if discarded { undoOffer = id; undoOfferedAt = monoMs }
         library.hold.purge(nowWallMs: wallMs)
         return StopOutcome(rideId: id, reason: reason, summary: summary, discarded: discarded)
     }
+
+    /// At launch, a recovered ride whose last row is older than the longest countdown (by the journal's own times, not
+    /// memory) is finished as of that row, with the reason Android's restart countdown writes (went quiet, no loss
+    /// code): Android's service restarts at once and ends it then, where iOS may not open Volt again for hours, and a
+    /// scooter connecting later must start a new ride rather than extend this one. A recent last row resumes, as on
+    /// Android. iPhone-only.
+    public func finishStaleRecovery(nowWallMs: Int64) throws -> StopOutcome? {
+        guard let last = library.activeLast, nowWallMs - last.wall > RideAutoStopPolicy.longestCountdownMs else { return nil }
+        let reason: String = RideStore.quietStopReason(disconnectCode: -1, phoneBluetoothOff: false)
+        return try stop(reason: reason, wallMs: last.wall, monoMs: last.mono)
+    }
+
+    /// A write to the recording failed: the next stop repairs the journal's tail first.
+    public var repairBeforeStop = false
 
     /// What auto-record looks at, on every Bluetooth change and service tick (ScooterService.observeAutoStart).
     public struct AutoStartLook {

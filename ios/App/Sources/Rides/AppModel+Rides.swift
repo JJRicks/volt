@@ -54,10 +54,11 @@ extension AppModel {
         return true
     }
 
-    /// MoreScreen.canChangeScooter's words: "starting" until the ride library has opened and recovered (a recovered ride
+    /// MoreScreen.canChangeScooter's words: "starting" from the first open of the ride library until one has succeeded
+    /// and recovered (a recovered ride
     /// belongs to the scooter it was recording), then "stop the recording first" while a ride records; nil when allowed.
     func scooterChangeUnavailable() -> String? {
-        if rides.opening_ { return L.serviceStarting }
+        if rides.awaitingLibrary { return L.serviceStarting }
         return rides.recording ? L.stopRecordingFirst : nil
     }
 
