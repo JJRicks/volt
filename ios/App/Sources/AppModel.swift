@@ -39,6 +39,7 @@ final class AppModel: ObservableObject {
     private var connectionWatch: AnyCancellable?
     /// Scheduled charging and Charge done by (the Battery & charging page): one controller, a record per scooter.
     private(set) lazy var chargeSchedule = ChargeScheduleHub(model: self, defaults: settings)
+    private(set) lazy var notices: Notices = makeNotices() // notifications (Notifications/NoticeWiring.swift)
     private var refreshTimer: Timer?
     private let log = Logger(subsystem: "com.jjricks.volt", category: "app")
 
@@ -60,6 +61,7 @@ final class AppModel: ObservableObject {
         rides.onRecordingChanged = { [weak self] in self?.objectWillChange.send(); self?.applyWorkPolicy() }
         rides.backgroundTime = { [weak self] in self?.holdBackgroundTime }
         _ = chargeSchedule // follows every connection from launch (observe only: it never writes at connect)
+        _ = notices // the launch replan and a tap that opened Volt (Notifications/NoticeWiring.swift)
     }
 
     #if DEBUG
@@ -141,16 +143,20 @@ final class AppModel: ObservableObject {
     /// Every key Forget would delete (the saved one, and a pending new one if any), shown so the owner can save them
     /// first (masked until revealed). Empty: no key stored.
     func keysToSaveBeforeForgetting(_ id: UUID) -> [(key: String, pending: Bool)] {
+        if backupHoldsKeys(id) { return [] }
         let saved = keys.keyText(for: id)
         return keys.keysForForget(id).map { ($0, $0 != saved) }
     }
+
+    /// Android's evidence for Forget (KeyBackups): a backup saved on this phone holds every key Forget would delete.
+    func backupHoldsKeys(_ id: UUID) -> Bool { AppBackup.backedUpAt(settings: settings, keys: keys, id) > 0 }
 
     /// Forgets a scooter and its key. Refused (false) while it has a key the owner hasn't confirmed saving: no path drops
     /// an owner key without a saved copy (ForgetGate).
     @discardableResult
     func forget(_ id: UUID, ownerConfirmedSaved: Bool) -> Bool {
         let hasAnyKey = keys.hasKey(for: id) || keys.hasPending(for: id)
-        guard ForgetGate.mayForget(hasKey: hasAnyKey, ownerConfirmedSaved: ownerConfirmedSaved) else { return false }
+        guard ForgetGate.mayForget(hasKey: hasAnyKey, ownerConfirmedSaved: ownerConfirmedSaved || backupHoldsKeys(id)) else { return false }
         if refuseScooterChange() { return false }
         if connection?.scooterID == id { dropConnection() }
         try? keys.remove(for: id)
@@ -257,7 +263,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Another scooter, a simulation or Forget replaces the connection: the old one closes and goes.
-    private func dropConnection() {
+    func dropConnection() {
         maintenance.flush()
         connection?.close()
         connection = nil

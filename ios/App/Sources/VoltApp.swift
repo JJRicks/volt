@@ -9,6 +9,8 @@ struct VoltApp: App {
     @UIApplicationDelegateAdaptor(VoltAppDelegate.self) private var appDelegate
 
     init() {
+        // Before anything opens a store or reads a setting, a scooter, a ride or a recording (AppBackupHost).
+        AppBackupHost.launch()
         let model: AppModel
         #if DEBUG
         if let demo = RenderSetup.current {
@@ -22,6 +24,7 @@ struct VoltApp: App {
         #else
         model = AppModel(storage: UserDefaultsScooterListStorage(), secrets: KeychainSecretBackend())
         #endif
+        AppBackupHost.register(model)
         _model = StateObject(wrappedValue: model)
     }
 
@@ -73,6 +76,9 @@ enum Route: Hashable {
     case developer
     /// HubPages.RIDE: the Ride page (RidesScreen's summary).
     case ride
+    /// HubPages.RIDE_RIDES (All rides & compare) and a ride's details.
+    case rides
+    case rideDetail(String)
     /// Settings › About & permissions (HubPages.SETTINGS_ABOUT).
     case about
     /// Service (HubPages.SERVICE) and its Maintenance reminders (HubPages.SERVICE_MAINTENANCE).
@@ -126,6 +132,8 @@ struct RootView: View {
                     case .units: UnitsSettingsView()
                     case .developer: DeveloperOptionsView()
                     case .ride: RidePageView()
+                    case .rides: AllRidesView()
+                    case .rideDetail(let id): RideDetailView(id: id)
                     case .about: AboutView()
                     case .service: ServiceView()
                     case .maintenance: MaintenanceScreenView()
@@ -140,6 +148,7 @@ struct RootView: View {
         .overlay(alignment: .bottom) { RideOverlay() }
         // A missed scheduled start, on whichever page Volt is showing (MainActivity.maybeShowMissedStart).
         .modifier(MissedStartAlert(hub: model.chargeSchedule))
+        .modifier(NoticeTaps(notices: model.notices, model: model, router: router)) // a tapped notice's page
         // Riding mode over every page (MainActivity.openRiding's full-screen layer).
         .ridingMode()
         // Volt in front or not (Android's onResume/onPause: ScooterService.applyVisibility). Opening the app connects to

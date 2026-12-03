@@ -160,13 +160,20 @@ public final class SavedScooterStore {
 
     public func scooter(_ id: UUID) -> SavedScooter? { scooters.first { $0.id == id } }
 
-    /// Adds or replaces (by id).
+    /// The list as stored now (another store on the same list, a restore, may have written it).
+    public func reload() {
+        scooters = storage.load().flatMap { try? JSONDecoder().decode([SavedScooter].self, from: $0) } ?? []
+    }
+
+    /// Adds or replaces (by id), on the list as stored now: a store never writes an old copy of the list back.
     public func put(_ scooter: SavedScooter) {
+        reload()
         if let i = scooters.firstIndex(where: { $0.id == scooter.id }) { scooters[i] = scooter } else { scooters.append(scooter) }
         persist()
     }
 
     public func remove(_ id: UUID) {
+        reload()
         scooters.removeAll { $0.id == id }
         persist()
     }
@@ -180,6 +187,7 @@ public final class SavedScooterStore {
     /// with nothing.
     public func record(_ id: UUID, peripheralID: UUID? = nil, address: HardwareAddress? = nil, advertisedPid: String? = nil,
                        serial: String? = nil) {
+        reload()
         guard var s = scooter(id) else { return }
         if let peripheralID { s.peripheralID = peripheralID }
         if let address, s.hardwareAddress == nil { s.hardwareAddress = address.text }

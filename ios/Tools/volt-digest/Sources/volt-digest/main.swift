@@ -9,6 +9,8 @@
 //                                                    the password from VOLT_PW only, never an argument)
 //        volt-digest rewrite <in> <out>             (the kit's own check: stage a synthetic backup and write it again
 //                                                    with VoltKit's writer, so Java can read what the iPhone writes)
+//        volt-digest stores <in> <out>              (the same through the iPhone's own stores: restore the backup onto
+//                                                    a fresh phone, then write a backup from its stores)
 //
 // The output must be a new file outside the input folder: it is checked before anything is created.
 //
@@ -58,7 +60,7 @@ func footprintBytes() -> Int64 {
 }
 
 let args = CommandLine.arguments
-if args.count == 4 && args[1] == "rewrite" { rewrite(URL(fileURLWithPath: args[2]), URL(fileURLWithPath: args[3])); exit(0) }
+if args.count == 4 && ["rewrite", "stores"].contains(args[1]) { rewrite(URL(fileURLWithPath: args[2]), URL(fileURLWithPath: args[3]), stores: args[1] == "stores"); exit(0) }
 guard args.count == 4, ["charges", "rides", "backup"].contains(args[1]) else { fail("usage: volt-digest charges|rides|backup <folder> <out.jsonl>", 2) }
 let kind = args[1], folder = URL(fileURLWithPath: args[2]), output = URL(fileURLWithPath: args[3])
 var isDirectory: ObjCBool = false
@@ -118,11 +120,13 @@ FileHandle.standardError.write(Data("volt-digest: \(String(format: "%.0f", total
 
 /// `rewrite`: a synthetic backup staged, then written again by VoltKit (a category backup with the categories it holds,
 /// or a .voltrides file), so the kit's check can hand the iPhone's output to Volt's Java.
-func rewrite(_ input: URL, _ output: URL) {
+/// `stores`: the same, restored into the iPhone's own stores and written from them (BackupRewrite.throughStores).
+func rewrite(_ input: URL, _ output: URL, stores: Bool) {
     guard !FileManager.default.fileExists(atPath: output.path) else { fail("The output exists: \(output.path)", 2) }
     let root = URL(fileURLWithPath: output.path + ".swift-work")
     guard !FileManager.default.fileExists(atPath: root.path) else { fail("The work folder exists: \(root.path)", 2) }
     defer { try? FileManager.default.removeItem(at: root) }
-    do { try BackupRewrite.rewrite(input, to: output, work: root, password: ProcessInfo.processInfo.environment["VOLT_PW"]) }
+    let password = ProcessInfo.processInfo.environment["VOLT_PW"]
+    do { if stores { try BackupRewrite.throughStores(input, to: output, work: root, password: password) } else { try BackupRewrite.rewrite(input, to: output, work: root, password: password) } }
     catch { fail("rewrite failed: \(error)", 1) }
 }

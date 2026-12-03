@@ -1,0 +1,183 @@
+// The app's calls around the backup engine (AppDataBackup.java and BackupActivity's order of calls): stage a picked
+// file (and bring its scooter identifiers to the iPhone's spelling), plan, apply with every writer paused, and write a
+// backup of chosen categories, recording KeyBackups' fingerprints once its file is saved. No screen: the screens pull
+// request calls these.
+import Foundation
+
+public enum AppBackup {
+    /// The Android version code this port implements (AndroidManifest.xml's android:versionCode): the newest app a backup
+    /// may come from (BackupArchive refuses a higher one with "needs a newer app"), and the version code the iPhone
+    /// writes into its own backups, so Android reads them as its own. Raised with Android's: AndroidVersionCodeTests fails
+    /// the moment the manifest moves past it.
+    public static let ANDROID_VERSION_CODE: Int32 = 67
+
+    /// Stages a picked file (BackupArchive.stage), then renames its scooter identifiers to the iPhone's spelling.
+    public static func stage(_ storage: AppBackupStorage, file: URL, password: String?) throws -> BackupPrepared {
+        let prepared = try BackupArchive.stage(storage, file: file, password: password)
+        do { return try canonicalize(storage, prepared) }
+        catch { try? BackupArchive.discard(storage, prepared); throw error }
+    }
+
+    /// A backup's profile IDs that are UUIDs written another way (Android writes them in lower case) become the iPhone's
+    /// spelling, SavedScooter.id.uuidString, in the private staged copy, all together: the per-scooter settings' keys,
+    /// `profiles.items` and `active`, the ride and charge journals' scooter, and the history database's profile rows.
+    /// Then the copy is read again (BackupArchive.finish), so the planner sees one spelling everywhere and a restored
+    /// scooter's settings, rides, charges and history stay attached to it.
+    static func canonicalize(_ storage: AppBackupStorage, _ prepared: BackupPrepared) throws -> BackupPrepared {
+        var map: [String: String] = [:]
+        for source in prepared.sources {
+            if let uuid = UUID(uuidString: source.id), uuid.uuidString != source.id { map[source.id] = uuid.uuidString }
+        }
+        guard !map.isEmpty else { return prepared }
+        var prefs = BackupPrefs()
+        for name in BackupPreferences.namespaces {
+            var values = OrderedMap<BackupValue>()
+            for (key, value) in prepared.preferences[name]?.entries ?? [] {
+                var renamed = key
+                if let rule = PrefsRegistry.rule(name, key), rule.perProfile, let id = rule.profile(key), let to = map[id], let r = rule.rename(key, to: to) { renamed = r }
+                values.put(renamed, value)
+            }
+            if name == "profiles" {
+                if case let .string(items)? = values["items"] { values.put("items", .string(try renameItems(items, map))) }
+                if case let .string(active)? = values["active"], let to = map[active] { values.put("active", .string(to)) }
+            }
+            prefs.put(name, values)
+        }
+        let files = prepared.data.appendingPathComponent("files")
+        for ride in prepared.rides where ride.readable { if let to = map[ride.profile] { try RideArchive.reassignJournal(files.appendingPathComponent(ride.path), to) } }
+        for charge in prepared.charges where charge.readable { if let to = map[charge.profile] { try BackupArchive.reassignCharge(files.appendingPathComponent(charge.path), to) } }
+        let database = prepared.data.appendingPathComponent(BackupArchive.DATABASE)
+        if FileManager.default.fileExists(atPath: database.path) { try storage.history.rename(database, map) }
+        var table = OrderedMap<BackupSource>()
+        for s in prepared.sources { let id = map[s.id] ?? s.id; table.put(id, BackupSource(id: id, name: s.name, serial: s.serial)) }
+        let result = try BackupArchive.finish(storage, prepared.kind, prepared.directory, prepared.data, prepared.createdAtMs, prepared.complete,
+                                              prepared.categories.keys, prefs, table, prepared.fileCount, prepared.totalBytes)
+        result.appVersionCode = prepared.appVersionCode
+        return result
+    }
+    static func renameItems(_ items: String, _ map: [String: String]) throws -> String {
+        let elements = try BackupJson.elements(items, BackupProfiles.MAX_DEPTH).map { element -> String in
+            guard case var .object(o) = try BackupJson.parse(element, BackupProfiles.MAX_DEPTH), case let .string(id)? = o["id"], let to = map[id] else { return element }
+            o.put("id", .string(to))
+            return MaintenanceJson.write(.object(o))
+        }
+        return "[" + elements.joined(separator: ",") + "]"
+    }
+
+    public static func destinations(_ storage: AppBackupStorage, _ prepared: BackupPrepared, _ categories: [String]) throws -> [BackupDestination] {
+        try BackupArchive.destinations(storage, prepared, categories)
+    }
+    public static func plan(_ storage: AppBackupStorage, _ prepared: BackupPrepared, _ categories: [String], replace: Bool, chosen: OrderedMap<String>?) throws -> BackupPlan {
+        if replace { try refusePendingUnsaved(storage, prepared) }
+        return try BackupArchive.plan(storage, prepared, categories, replace: replace, chosen: chosen)
+    }
+    /// The owner-key rule for the iPhone's pending keys (a new key typed for a saved scooter, waiting for its owner
+    /// check; Android has none): Replace everything removes every scooter the backup lacks, and a pending key that
+    /// differs from the scooter's saved one is in no backup, so such a Replace is refused with Android's words until the
+    /// key is confirmed by a connection (or dropped). A pending key equal to the saved one is the saved one.
+    static func refusePendingUnsaved(_ storage: AppBackupStorage, _ prepared: BackupPrepared) throws {
+        storage.scooters.reload()
+        let incoming = Set(prepared.profiles.map(\.id))
+        for s in storage.scooters.scooters where !incoming.contains(s.id.uuidString) {
+            guard let pending = storage.keys.pendingKeyText(for: s.id) else { continue }
+            if pending != storage.keys.keyText(for: s.id) { throw BackupError("backup_engine_replace_owner_key_unsaved") }
+        }
+    }
+    /// The approved plan, applied with every writer paused (refused, with Android's words, while a ride or a charge is
+    /// being recorded). The transaction itself refuses to start unless the writers are paused.
+    public static func apply(_ storage: AppBackupStorage, _ plan: BackupPlan) throws {
+        if plan.replace { try refusePendingUnsaved(storage, plan.prepared) }
+        try storage.writers.whilePaused { try BackupTransaction.apply(storage, plan, planner: VoltBackupPlanner()) }
+    }
+
+    /// A `.voltbackup` of the chosen categories from this phone's live data, written to `destination` with every writer
+    /// paused. When the categories include Scooters, KeyBackups' record (a fingerprint and the time, never the key) is
+    /// written for each scooter with a key once the file is complete, as BackupActivity.recordKeys does after the save.
+    public static func write(_ storage: AppBackupStorage, to destination: URL, password: String, categories: [String], now: Date = Date()) throws {
+        try storage.writers.whilePaused {
+            let live = try storage.preferences()
+            let held = categories.contains("scooters") ? KeyBackups.held(try BackupArchive.profiles(live)) : [:]
+            let temporary = destination.deletingLastPathComponent().appendingPathComponent("." + destination.lastPathComponent + ".partial")
+            let sink = try FileSink(creating: temporary)
+            do {
+                try BackupArchive.write(sink, password: password, categories: categories, preferences: live,
+                                        sources: BackupSourceFiles(files: storage.files, database: storage.database), versionCode: storage.versionCode, now: now)
+                try sink.close()
+                try Durable.replace(temporary, destination)
+            } catch { try? sink.close(sync: false); try? FileManager.default.removeItem(at: temporary); throw error }
+            // The file is saved: Forget and Replace everything may now let these keys go.
+            let stamp = Int64((now.timeIntervalSince1970 * 1000).rounded(.down))
+            let prefs = UserDefaultsPrefStorage(storage.defaults)
+            for (key, fingerprint) in held.sorted(by: { $0.key < $1.key }) { prefs.set(.string(KeyBackups.value(fingerprint, stamp)), "app_settings", key) }
+            _ = storage.defaults.synchronize()
+        }
+    }
+
+    /// KeyBackups' rule for Forget on an owner scooter (MoreScreen.forgetOwner): offered when the scooter has no key, or a
+    /// saved backup holds every key Forget would delete. Android's evidence: the fingerprint record of this profile ID and
+    /// key, written once a backup holding Scooters reached its file.
+    public static func mayForget(_ storage: AppBackupStorage, _ scooter: UUID) -> Bool {
+        storage.keys.keysForForget(scooter).isEmpty || backedUpAt(storage, scooter) > 0
+    }
+    /// When a saved backup holds this scooter's key: that backup's time (ms since 1970), else 0. A pending new key (one
+    /// waiting for its owner check) is never in a backup, so a scooter holding one answers 0.
+    public static func backedUpAt(_ storage: AppBackupStorage, _ scooter: UUID) -> Int64 {
+        backedUpAt(settings: storage.defaults, keys: storage.keys, scooter)
+    }
+    /// The same over the app's own settings and key store (AppModel's Forget).
+    public static func backedUpAt(settings: UserDefaults, keys: OwnerKeyStore, _ scooter: UUID) -> Int64 {
+        guard let key = keys.keyText(for: scooter), keys.keysForForget(scooter) == [key],
+              case let .string(record)? = UserDefaultsPrefStorage(settings).value("app_settings", KeyBackups.key(scooter.uuidString), as: .string) else { return 0 }
+        var app = OrderedMap<BackupValue>()
+        app.put(KeyBackups.key(scooter.uuidString), .string(record))
+        return KeyBackups.savedAt(app, scooter.uuidString, key)
+    }
+}
+
+extension KeyBackups {
+    /// What a backup holding these profiles records once its file is saved: key → fingerprint, configured profiles only.
+    static func held(_ profiles: [BackupProfile]) -> [String: String] {
+        var result: [String: String] = [:]
+        for p in profiles where p.configured { result[key(p.id)] = fingerprint(p.id, p.identity) }
+        return result
+    }
+    static func value(_ fingerprint: String, _ savedAtMs: Int64) -> String { fingerprint + String(savedAtMs) }
+}
+
+extension AppBackupStorage {
+    /// The transaction's first boundary: a restore never starts with the app's writers running.
+    public func step(_ boundary: String) throws {
+        if boundary == "build" && !writers.paused { throw BackupError("service_maintenance_in_progress") }
+        try self.boundary(boundary)
+    }
+}
+
+extension AppBackupStorage {
+    /// The `.voltrides` restore's view of the same stores (its own work folder).
+    public var rides: RideRestoreStorage { AppRideView(files: files, work: rideWork) }
+    struct AppRideView: RideRestoreStorage { let files: URL; let work: URL }
+}
+
+/// The app's first call at launch: an interrupted namespace write finished (AppBackupStorage's init) and an interrupted
+/// restore rolled back or cleaned (BackupRecovery.atLaunch), before anything opens a store or reads a setting, a
+/// scooter, a ride or a recording. Returns the storage for later backups; throws when recovery needs attention (the app
+/// then keeps its stores closed).
+public enum AppStartup {
+    /// Set once recovery has run in this process; stores may open only after it (AppStartup.requireRecovered).
+    nonisolated(unsafe) public private(set) static var recovered = false
+    @discardableResult
+    public static func recoverBeforeStores(_ make: () throws -> AppBackupStorage) throws -> AppBackupStorage {
+        let storage = try make()
+        try BackupRecovery.atLaunch(storage, rides: storage.rides)
+        recovered = true
+        return storage
+    }
+    /// For a store's opening: false (and an assertion in DEBUG) when recovery hasn't run first.
+    @discardableResult
+    public static func requireRecovered(_ what: String) -> Bool {
+        assert(recovered, what + " opened before backup recovery")
+        return recovered
+    }
+    /// Tests only.
+    static func reset() { recovered = false }
+}

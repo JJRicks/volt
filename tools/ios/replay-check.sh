@@ -14,6 +14,9 @@
 #      writes each readable one again (volt-digest rewrite) and Java must read the iPhone's files the same way, with every
 #      file and setting entry byte-identical to the Java-written original and every manifest field but the creation
 #      time equal (the older full backup, written again as version 2, keeps only its app version code);
+#      Then VoltKit restores the complete and the Scooters backup into the iPhone's own stores (AppBackupStorage, volt-digest
+#      stores) and writes a backup from them: Java must read both with every field (but the creation time) and every
+#      entry size equal, rides attached to the backup's scooters;
 #   6. neither digest tool may create its output over an existing file or inside the input folder.
 set -euo pipefail
 umask 077
@@ -207,6 +210,39 @@ for name, r in rewritten.items():
             ", ".join(k for k in sorted(set(manifest(d)) | set(manifest(o))) if manifest(d).get(k) != manifest(o).get(k))
     manifests += 1
 print(f"rewritten: {len(rewritten)} files read back by Java, entries identical, {manifests} manifests field by field (scooter table not carried: {tableless or 'none'})")
+PY
+
+echo "== backups (restored into the iPhone's own stores, then written from them; Java reads them)"
+mkdir -p "$SCRATCH/stores"
+for name in complete.voltbackup scooters.voltbackup; do
+    "$DIGEST" stores "$SCRATCH/backups/$name" "$SCRATCH/stores/$name"
+done
+VOLT_REPLAY_SKIP_BUILD=1 "$COMPARE" backup "$SCRATCH/stores" "$SCRATCH/out-stores"
+python3 -I - "$SCRATCH/out-backups/java.jsonl" "$SCRATCH/out-stores/java.jsonl" <<'PY'
+import json, sys
+original = {r["name"]: r for r in (json.loads(line) for line in open(sys.argv[1], encoding="utf-8"))}
+stores = {r["name"]: r for r in (json.loads(line) for line in open(sys.argv[2], encoding="utf-8"))}
+assert sorted(stores) == ["complete.voltbackup", "scooters.voltbackup"], sorted(stores)
+for name, r in stores.items():
+    assert r["readable"], f"Java could not read the iPhone stores' {name}: {r['digest'].get('refusal')}"
+    o = dict(original[name]["digest"]); d = dict(r["digest"])
+    # The complete backup is restored with Replace everything; the Scooters backup with Add, which (as on Android) never
+    # takes the older single-scooter settings (BackupRegistry's "scooter" namespace, Replace only): the only setting left out.
+    if name == "scooters.voltbackup":
+        drop = "scooter:string=1,int=1 "
+        assert drop in o["preferences"] and drop not in d["preferences"], name
+        for key in ("preferences", "prefs prefs/scooters.bin"): o[key] = o[key].replace(drop, "")
+        for key in ("totalBytes", "manifest total", "manifest categories", "entry prefs/scooters.bin", "entry manifest.bin"): o.pop(key); d.pop(key)
+    # Every field but the creation time matches: kinds, categories and counts, the scooter table, rides attached to a
+    # scooter of the backup (orphans 0), charges, history profiles, settings by type, the manifest field by field.
+    fields = lambda dd: {k: v for k, v in dd.items() if not k.startswith("entry ") and k != "manifest created"}
+    assert fields(d) == fields(o), f"{name}: " + ", ".join(k for k in sorted(set(fields(d)) | set(fields(o))) if fields(d).get(k) != fields(o).get(k))
+    assert d["orphans"] == "0" and d["profiles"] == "2", name
+    # Every entry is there with the same size. Bytes differ only in the scooter IDs' spelling: the iPhone keeps a scooter
+    # as SavedScooter.id.uuidString (upper case), so a restore brings Android's lower-case IDs to it, everywhere at once.
+    sizes = lambda dd: {k: v.split(" ")[0] for k, v in dd.items() if k.startswith("entry ")}
+    assert sizes(d) == sizes(o), f"{name}: entries differ"
+print(f"stores: {len(stores)} backups restored into the iPhone's stores, written again and read by Java; every field and entry size equal")
 PY
 fi
 

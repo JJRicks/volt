@@ -34,6 +34,8 @@
 *.gpx
 *.geojson
 ride-*.json
+# The iPhone parity kit's All rides & compare cases (synthetic; tests/ParityExportRideHistory.java writes them)
+!/ios/Parity/ride-history-v1.json
 navee-diagnostics*.json
 volt-capture-recovery*.txt
 volt-dashboards*.json
