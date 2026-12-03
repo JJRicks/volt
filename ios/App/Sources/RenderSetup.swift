@@ -74,9 +74,13 @@ struct RenderSetup {
         let phone = screen.hasPrefix("phone-sensors") ? RenderPhoneHardware(refused: screen == "phone-sensors-refused") : nil
         let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
                              ridesRoot: rides ? ridesRoot : nil, phoneHardware: phone)
-        if screen == "phone-sensors-off" {
-            settings.set(false, forKey: PrefsRegistry.App.phoneGps.name)
-            settings.set(false, forKey: PrefsRegistry.App.phoneMotion.name)
+        if screen.hasPrefix("phone-sensors") {
+            // The page's switches read the app's defaults (@AppStorage), the recorder the model's: both, every scene.
+            let on = screen != "phone-sensors-off"
+            for defaults in [settings, UserDefaults.standard] {
+                defaults.set(on, forKey: PrefsRegistry.App.phoneGps.name)
+                defaults.set(on, forKey: PrefsRegistry.App.phoneMotion.name)
+            }
         }
         if rides {
             if screen == "rides-three" || screen == "rides-loading" { RenderRides.seed(ridesRoot) }
