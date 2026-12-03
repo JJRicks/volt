@@ -71,6 +71,9 @@ final class RidingScreenTests: XCTestCase {
     override func setUp() {
         suite = "volt-riding-tests-\(UUID().uuidString)"
         settings = UserDefaults(suiteName: suite)!
+        // GPS route off: the record disc starts as Home's Record does (startFromTap), and this simulator's location
+        // question would otherwise wait for an answer no test gives.
+        settings.set(false, forKey: PrefsRegistry.App.phoneGps.name)
         clock = ManualScheduler()
         root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
         app = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,

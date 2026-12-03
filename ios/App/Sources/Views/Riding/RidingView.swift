@@ -14,6 +14,8 @@ enum RidingColors {
     static let dim = dynamic(0x7A7C76, 0x878982)
     static let orange = dynamic(0xA8650F, 0xE8A23A)
     static let danger = dynamic(0xC21F2E, 0xFF6B6E)
+    /// Halo's ring colour: the accent for a reading with no band or direction to show, else the tone's colour.
+    static func ringColor(_ t: RidingShown.Tone) -> Color { t == .text ? VoltPalette.accent : tone(t) }
     static func tone(_ t: RidingShown.Tone) -> Color {
         switch t {
         case .text: return VoltPalette.text
@@ -37,6 +39,18 @@ struct RidingView: View {
     let leave: () -> Void
     @State private var editorOpen = false
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var barWidth: CGFloat = 0
+
+    /// RidingAlert.inline: over the top bar only with the scooter connected, no warning chip, and room for the short title
+    /// and the button between back and the bar's end.
+    private var alertInline: Bool {
+        guard let look = s.alert, s.warning == nil else { return false }
+        let font = RidingType.uiFont(.semibold, RidingMetrics.labelSize, typeSize)
+        let room = barWidth - RidingMetrics.touch - RidingAlertMetrics.backGap
+        return RidingAlert.inline(connected: s.ready, room: Int(room), needed: Int(ceil(RidingAlertMetrics.needed(look, font: font))))
+    }
 
     private var s: RidingSnapshot { model.snapshot }
     private var side: Bool { verticalSizeClass == .compact }
@@ -47,10 +61,28 @@ struct RidingView: View {
             VStack(spacing: 0) {
                 if s.simulating { RidingSimulationBanner() }
                 RidingTopBar(model: model, leave: leave, openEditor: { if model.openPicker() { editorOpen = true } })
+                    .accessibilityHidden(alertInline)
+                    .overlay(alignment: .leading) {
+                        // Over the top bar between back and the end: the status pill, tune and moon under it.
+                        if alertInline, let look = s.alert {
+                            RidingAlertBannerView(look: look, close: { model.closeAlert() })
+                                .padding(.leading, RidingMetrics.touch + RidingAlertMetrics.backGap)
+                                .transition(.opacity)
+                        }
+                    }
+                    .background(GeometryReader { g in Color.clear.preference(key: RidingBarWidth.self, value: g.size.width) })
+                    .onPreferenceChange(RidingBarWidth.self) { barWidth = $0 }
                     .padding(.bottom, side ? 10 : 14)
+                if !alertInline, let look = s.alert {
+                    // Its own row under the top bar, covering nothing.
+                    RidingAlertBannerView(look: look, close: { model.closeAlert() })
+                        .padding(.top, -(side ? 10 : 14) + RidingAlertMetrics.rowGap)
+                        .padding(.bottom, side ? 10 : 14)
+                        .transition(.opacity)
+                }
                 HStack(spacing: 16) {
                     if s.powerBarOn {
-                        RidingPowerBar(watts: s.barWatts, regen: s.barRegen, drawW: s.scaleDrawW, regenW: s.scaleRegenW)
+                        RidingPowerBar(watts: s.barWatts, direction: s.barDirection, drawW: s.scaleDrawW, regenW: s.scaleRegenW)
                             .frame(width: side ? 40 : 44)
                     }
                     RidingFrameView(model: model, side: side)
@@ -62,7 +94,9 @@ struct RidingView: View {
             .padding(.bottom, 12)
             .offset(x: CGFloat(s.driftX), y: CGFloat(s.driftY))
         }
-        .nightVision(s.night)
+        .nightVision(amount: s.nightAmount)
+        // Riding mode is built dark whenever night vision shows, even in a Light app (RidingNight.palette).
+        .environment(\.colorScheme, s.night ? .dark : colorScheme)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(TextCatalog.string("riding_screen_description"))
         .sheet(isPresented: $editorOpen, onDismiss: { model.pickerDismissed() }) {
@@ -73,6 +107,11 @@ struct RidingView: View {
         .onChange(of: model.editorRequested) { _, asked in if asked { editorOpen = true; model.editorRequested = false } }
         #endif
     }
+}
+
+private struct RidingBarWidth: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 /// Riding mode's simulation note, as Home's banner says it.
@@ -183,19 +222,35 @@ struct RidingLadder: View {
     /// Android's fitStatusLine: each rung may settle a point at a time down to Ui.READABLE_FLOOR_SP (12) before the next
     /// rung is tried. Off for labels, which keep their size.
     var autoSize = false
+    /// The ladder's icon rung (RidingLayout.icon's key): shown where no name fits, before nothing (the narrow-label
+    /// ladder's full → short → icon).
+    var icon: String? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
     private var sizes: [CGFloat] {
         let top = RidingType.size(size, typeSize)
         guard autoSize, top > 12 else { return [top] }
         return Array(stride(from: top, through: 12, by: -1))
     }
+
+    enum Rung: Equatable { case text(String, CGFloat), icon(String), nothing }
+    /// The rungs in the order they're tried: each name at each size, then the icon, then nothing.
+    static func rungs(_ names: [String], sizes: [CGFloat], icon: String?) -> [Rung] {
+        var all: [Rung] = names.flatMap { name in sizes.map { Rung.text(name, $0) } }
+        if let icon { all.append(.icon(RidingIcons.symbol(icon))) }
+        all.append(.nothing)
+        return all
+    }
+
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            // One flat list (rung by size): ViewThatFits takes its children in order.
-            ForEach(Array(rungs.flatMap { rung in sizes.map { (rung, $0) } }.enumerated()), id: \.offset) { _, choice in
-                Text(choice.0).font(.custom(weight.rawValue, fixedSize: choice.1)).lineLimit(1).fixedSize()
+            // One flat list: ViewThatFits takes its children in order.
+            ForEach(Array(RidingLadder.rungs(rungs, sizes: sizes, icon: icon).enumerated()), id: \.offset) { _, rung in
+                switch rung {
+                case .text(let name, let size): Text(name).font(.custom(weight.rawValue, fixedSize: size)).lineLimit(1).fixedSize()
+                case .icon(let symbol): Image(systemName: symbol).font(.system(size: sizes.first ?? size)).fixedSize()
+                case .nothing: Text("")
+                }
             }
-            Text("")
         }
         .foregroundStyle(color)
     }
@@ -206,9 +261,24 @@ struct RidingLadder: View {
 /// The tall power bar: draw rises from the zero line to the top at the draw scale; regen falls below it (RidingFrames.powerY).
 struct RidingPowerBar: View {
     let watts: Double?
-    let regen: Bool
+    let direction: RidingValues.Direction
     let drawW: Double
     let regenW: Double
+
+    enum Fill: Equatable { case draw, regen, unknown }
+    /// The bar's colour (PowerBar.onDraw): draw in the accent, muted when the direction is unknown; below zero, green
+    /// only for regen the scooter confirmed, muted for inferred regen (it keeps its side, not the colour).
+    static func fill(watts: Double, direction: RidingValues.Direction) -> Fill {
+        if watts >= 0 || !direction.regen { return direction == .UNKNOWN ? .unknown : .draw }
+        return direction == .REGEN ? .regen : .unknown
+    }
+    private var color: Color {
+        switch RidingPowerBar.fill(watts: watts ?? 0, direction: direction) {
+        case .draw: return VoltPalette.accent
+        case .regen: return VoltPalette.ok
+        case .unknown: return VoltPalette.muted
+        }
+    }
     var body: some View {
         GeometryReader { g in
             let h = g.size.height
@@ -216,7 +286,7 @@ struct RidingPowerBar: View {
             let y = watts.map { CGFloat(RidingFrames.powerY($0, RidingValues.PowerScale(drawW: drawW, regenW: regenW))) * h } ?? zero
             ZStack(alignment: .top) {
                 RoundedRectangle(cornerRadius: 10).fill(VoltPalette.track)
-                Rectangle().fill(regen ? VoltPalette.ok : VoltPalette.accent)
+                Rectangle().fill(color)
                     .frame(height: abs(zero - y))
                     .offset(y: min(zero, y))
                 Rectangle().fill(VoltPalette.text.opacity(0.6)).frame(height: 2).offset(y: zero - 1)

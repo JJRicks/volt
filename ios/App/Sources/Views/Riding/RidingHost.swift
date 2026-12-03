@@ -94,6 +94,8 @@ final class RidingHost: ObservableObject {
         let m = RidingModel(app: app, clock: app.rides.clock, settings: app.settings, phone: phone, resume: resume)
         resume = nil
         m.onLeave = { [weak self] in self?.drop() }
+        // An alert that fires while riding mode is open goes to its banner (ChargeAlertHub.showInRiding).
+        app.chargeAlerts.ridingOpen = { [weak self] in self?.model != nil }
         model = m
         m.start()
         return m
@@ -156,12 +158,23 @@ final class RidingHost: ObservableObject {
         RidingOrientation.apply(UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first)
     }
 
-    /// The scene is going away (rebuilt, or the app ended): the phone is put back and the session kept for the next scene.
+    /// The scene is going away (rebuilt, or the app ended): the phone is put back, the app's orientations go back to
+    /// portrait, and the session is kept for the next scene, which opens riding mode again with it (Android keeps riding
+    /// mode across a recreation).
     func sceneTornDown() {
         guard let m = model else { return }
         resume = m.session.resume()
-        m.close()
+        m.close(rebuild: true)
         model = nil
+        RidingOrientation.allowed = .portrait
+    }
+
+    /// A scene appeared: riding mode comes back where a rebuild tore it down, with its kept session; nothing is kept
+    /// after that.
+    @discardableResult
+    func sceneAttached(_ app: AppModel) -> RidingModel? {
+        guard model == nil, resume != nil else { return nil }
+        return open(app)
     }
 }
 
@@ -191,6 +204,7 @@ struct RidingModeHost: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in RidingHost.keyboardUp = false }
             .onAppear {
                 host.attachPhone()
+                host.sceneAttached(app)
                 #if DEBUG
                 RidingLaunch.openIfAsked(app, host)
                 #endif
@@ -220,32 +234,12 @@ struct RidingScreenCover: View {
     }
 }
 
-/// The Ride page's Riding mode tile (RidesScreen's filled red tile beside Record ride): "Open riding mode".
+/// The Ride page's Riding mode tile (RidesScreen's filled red tile beside Record ride): "Open riding mode". Its settings
+/// page is the Ride page's Riding mode row (HubPages.RIDE_RIDING), under Recording settings.
 struct RidingModeTile: View {
     @EnvironmentObject private var app: AppModel
     @EnvironmentObject private var host: RidingHost
-    @State private var settingsOpen = false
     var body: some View {
-        VStack(spacing: 8) {
-            tile
-            // Ride › Riding mode, the settings page (RidesScreen's link under the tiles).
-            Button { settingsOpen = true } label: {
-                HStack {
-                    Text(TextCatalog.string("hub_page_ride_riding")).font(Saira.font(.medium, 15, relativeTo: .body))
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(VoltPalette.muted)
-                }
-                .foregroundStyle(VoltPalette.text)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .padding(.horizontal, 14)
-                .background(RoundedRectangle(cornerRadius: 14).fill(VoltPalette.surface))
-            }
-            .buttonStyle(.plain)
-        }
-        .sheet(isPresented: $settingsOpen) { RidingSettingsPage().environmentObject(app) }
-    }
-
-    private var tile: some View {
         Button { host.open(app) } label: {
             VStack(alignment: .leading, spacing: 10) {
                 Image(systemName: "speedometer").font(.system(size: 26, weight: .semibold))
