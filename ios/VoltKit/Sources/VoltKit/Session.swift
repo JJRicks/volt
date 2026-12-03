@@ -667,6 +667,13 @@ public final class Session {
         send(.read(.vehicle))
     }
 
+    /// Data's Diagnostics Refresh (BleController.refresh(true)): this session's whole read bundle again (ReadPolicy's
+    /// afterAuth). Reads only.
+    public func readBundleNow() {
+        guard authenticated, !state.isTerminal else { return }
+        for cmd in currentPolicy().afterAuth() { send(.read(cmd)) }
+    }
+
     private func pollTick(byReply: Bool = false) {
         guard authenticated, !state.isTerminal else { return }
         let now = scheduler.awakeMs

@@ -73,8 +73,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             // Readings are live only while the session is open: leaving .ready dims them at once.
             if phase == .ready || oldValue == .ready { refresh() }
             if phase == .checkingOwner { armOwnerCheckDeadline() }
+            if let line = ScooterConnection.eventLine(phase) { noteEvent(line) } // Data › Diagnostics' events
         }
     }
+    /// BleController's event list (Data › Diagnostics' Recent connection events): memory only, the last 180.
+    @Published private(set) var events = DiagnosticsEventLog()
     @Published private(set) var readings = DashboardReadings.empty
     /// When the scooter last sent anything this app saw (wall clock), for "last seen".
     @Published private(set) var lastSeen: Date?
@@ -489,6 +492,52 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     func sessionEvent(_ s: Session, _ text: String) {
         log.info("\(text, privacy: .public)")
+        noteEvent(text)
+    }
+
+    // MARK: Data › Diagnostics
+
+    func noteEvent(_ text: String) { events.add(text, wallMs: Int64(Date().timeIntervalSince1970 * 1000)) }
+
+    /// A phase's event line, in BleController's English (its events aren't translated either).
+    static func eventLine(_ phase: Phase) -> String? {
+        switch phase {
+        case .idle: return nil
+        case .waitingForBluetooth: return "Waiting for Bluetooth"
+        case .searching: return "Searching"
+        case .connecting: return "Connecting"
+        case .checkingOwner: return "Checking the owner key"
+        case .opening: return "Owner authenticated locally"
+        case .ready: return "Connected"
+        case .reconnecting: return "Reconnecting"
+        case .stopped: return "Stopped"
+        case .closed: return "Disconnected"
+        }
+    }
+
+    /// The last payload of each read (Telemetry.frames), status byte first; sensitive commands are never kept.
+    var diagnosticFrames: [StatsDiagnostics.Frame] { telemetry?.diagnosticFrames ?? [] }
+    /// Every reading of this connection's telemetry, for Export's fields.
+    var diagnosticMetrics: [Metric] { telemetry?.metrics ?? [] }
+
+    /// When each read last answered (its response_xx reading's session time), for the Refresh's wait.
+    var diagnosticAnswers: [String: Int64] {
+        var out: [String: Int64] = [:]
+        for m in telemetry?.metrics ?? [] where m.key.hasPrefix("response_") { out[m.key] = m.updatedMs }
+        return out
+    }
+
+    /// The session clock (SessionScheduler.nowMs).
+    var sessionNowMs: Int64 { scheduler.nowMs }
+
+    /// Diagnostics' Refresh (BleController.refresh(true)): the whole read bundle again. The asked time, or nil when
+    /// nothing was sent (no open session).
+    @discardableResult
+    func refreshDiagnostics() -> Int64? {
+        guard phase == .ready, let session else { return nil }
+        session.readBundleNow()
+        catchUp()
+        return scheduler.nowMs
     }
 
     func sessionChangeSent(_ s: Session, _ frame: MutationFrame) { onChangeSent?(s, frame) }

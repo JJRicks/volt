@@ -13,6 +13,7 @@ charging-views	ParityExportChargingViews.build
 connection	ParityExportConnection.connection
 controls	ParityExportControls.controls
 controls-ui	ParityExportControlsUi.build
+data-tabs	ParityExportDataTabs.build
 frames	ParityExport.frames
 home	ParityExportHome.build
 maintenance	ParityExportMaintenance.build
