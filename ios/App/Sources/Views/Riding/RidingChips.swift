@@ -73,7 +73,7 @@ struct RidingChipRow: View {
                 }
                 HStack(spacing: CGFloat(RidingChipMeasure.gap)) {
                     ForEach(Array(list.enumerated()), id: \.offset) { i, chip in
-                        if i < fit.shown.count, fit.shown[i] { RidingChip(shown: chip, rung: fit.rung) }
+                        if i < fit.shown.count, fit.shown[i] { RidingChip(shown: chip, rung: fit.rung, mode: shownContents[i] == RidingLayout.DRIVE_MODE) }
                     }
                 }
             }
@@ -96,7 +96,7 @@ struct RidingChipColumn: View {
             }
             VStack(alignment: .trailing, spacing: CGFloat(RidingChipMeasure.gap)) {
                 ForEach(Array(list.enumerated()), id: \.offset) { i, chip in
-                    if i < fit.shown.count, fit.shown[i] { RidingChip(shown: chip, rung: fit.rung) }
+                    if i < fit.shown.count, fit.shown[i] { RidingChip(shown: chip, rung: fit.rung, mode: shownContents[i] == RidingLayout.DRIVE_MODE) }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -108,11 +108,15 @@ struct RidingChipColumn: View {
 struct RidingChip: View {
     let shown: RidingShown
     let rung: Int
+    /// Drive mode's chip is the scooter's red badge (Chip: accent fill, on-accent text, no name or icon).
+    var mode = false
     @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
         let step = RidingChipFit.nameStep(rung)
         HStack(spacing: RidingChipMeasure.iconGap) {
-            if step == RidingChipFit.NAME_ICON, let icon = shown.icon {
+            if mode {
+                EmptyView()
+            } else if step == RidingChipFit.NAME_ICON, let icon = shown.icon {
                 Image(systemName: RidingIcons.symbol(icon)).font(.system(size: 15)).foregroundStyle(VoltPalette.muted)
             } else if !shown.rungs.isEmpty {
                 Text(shown.rungs[min(step, shown.rungs.count - 1)]).font(RidingType.font(.medium, RidingChipMeasure.nameSize, typeSize))
@@ -120,12 +124,12 @@ struct RidingChip: View {
             }
             Text(shown.prefix + shown.main + shown.fraction + shown.suffix)
                 .font(RidingType.font(.bold, RidingChipMeasure.valueSize, typeSize))
-                .foregroundStyle(RidingColors.tone(shown.tone)).lineLimit(1).fixedSize()
+                .foregroundStyle(mode && shown.main != RidingShownFormat.noValue ? Color.white : RidingColors.tone(shown.tone)).lineLimit(1).fixedSize()
         }
         .padding(.leading, rung == RidingChipFit.TIGHT ? RidingChipMeasure.tightPadding : RidingChipMeasure.padding)
         .padding(.trailing, rung == RidingChipFit.TIGHT ? RidingChipMeasure.tightPadding : RidingChipMeasure.endPadding)
         .frame(height: RidingChipMeasure.height)
-        .background(Capsule().fill(VoltPalette.surface))
+        .background(Capsule().fill(mode && shown.main != RidingShownFormat.noValue ? VoltPalette.accent : VoltPalette.surface))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(shown.spokenReading)
     }

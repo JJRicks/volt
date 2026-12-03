@@ -275,7 +275,7 @@ public enum RidingShownFormat {
 /// with chip: true). A chip is measured on these, never on the value on show, so a chip that opens on a dash keeps the
 /// room its reading needs when it arrives (the review of #725, F01). The names are the rider's units, temperature unit,
 /// clock and language; `driveModeProduct` the scooter's drive-mode labels (ModelRegistry.driveModeLabelProduct); `clocks` the clock samples formatted
-/// (RidingFocus.CLOCK_SAMPLES).
+/// (RidingHighlightSize.CLOCK_SAMPLES).
 public enum RidingChipSamples {
     public static func samples(_ content: String, units: String, tenths: Bool, temperatureUnit: String?, driveModeProduct: Int,
                                clocks: [String]) -> [String] {
@@ -295,7 +295,7 @@ public enum RidingChipSamples {
         case RidingLayout.TRIP:
             out.append(f.quantity("888.8", distance))
         case RidingLayout.RIDE_TIME, RidingLayout.RECORDING_TIME:
-            out.append(f.clockText(RidingFocus.STOPWATCH_SAMPLE_MS))
+            out.append(f.clockText(RidingHighlightSize.STOPWATCH_SAMPLE_MS))
         case RidingLayout.AVERAGE_SPEED, RidingLayout.MAX_SPEED:
             out.append(f.quantity("88.8", speed))
         case RidingLayout.BATTERY_TEMPERATURE:

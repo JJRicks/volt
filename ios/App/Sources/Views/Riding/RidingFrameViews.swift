@@ -67,14 +67,31 @@ struct RidingStoppedOver<Content: View>: View {
         ZStack {
             content().opacity(s.stoppedShown ? 0 : 1)
             if s.stoppedShown {
-                HStack(spacing: 16) {
-                    RidingRecordDisc(model: model)
+                VStack(spacing: 6) {
+                    if let note = model.lockNote {
+                        RidingLadder(rungs: [note], size: RidingMetrics.labelSize, weight: .medium, color: RidingColors.orange)
+                    }
+                    HStack(spacing: 16) {
+                        if let connection = model.app?.connection { RidingLock(model: model, connection: connection) }
+                        RidingRecordDisc(model: model)
+                    }
                 }
                 .opacity(Double(s.chromeAlpha))
                 .transition(.scale.combined(with: .opacity))
             }
         }
         .animation(RidingModel.reduceMotion() ? nil : .easeInOut(duration: 0.25), value: s.stoppedShown)
+    }
+}
+
+/// Home's lock control on the stopped controls (StoppedControls' Lock): the same bar, words and waiting state, its taps
+/// through riding mode's stopped-only queue (RidingModel.lockTap).
+struct RidingLock: View {
+    @ObservedObject var model: RidingModel
+    @ObservedObject var connection: ScooterConnection
+    var body: some View {
+        LockBarView(bar: connection.controls.lock, connect: nil, toggle: { model.lockTap($0) }, cancel: nil)
+            .frame(maxWidth: .infinity)
     }
 }
 
@@ -453,40 +470,74 @@ struct RidingTrace: View {
     }
 }
 
-/// Trace's chart: the last minute of speed and power, each unbroken run drawn as a line, a gap left as a gap.
+/// Trace's chart (TraceView.onDraw): the key across the top (each entry only while it fits whole), the last minute of
+/// speed and power between, each unbroken run a line and a gap left as a gap, and the time axis along the bottom.
 struct RidingChart: View {
     let snapshot: RidingSnapshot
     let content: String
+    @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
+        let font = RidingType.uiFont(.medium, 13, typeSize)
+        let showsSpeed = content != RidingLayout.TRACE_POWER, showsPower = content != RidingLayout.TRACE_SPEED
         Canvas { context, size in
+            let pad: CGFloat = 14
+            let lineH = font.lineHeight
+            func label(_ text: String, _ color: Color, x: CGFloat, baseline: CGFloat) {
+                let r = context.resolve(Text(text).font(.custom(font.fontName, fixedSize: font.pointSize)).foregroundColor(color))
+                let m = r.measure(in: CGSize(width: CGFloat.infinity, height: CGFloat.infinity))
+                context.draw(r, in: CGRect(x: x, y: baseline - r.firstBaseline(in: m), width: m.width, height: m.height))
+            }
+            func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
+            // The key: Speed, Power, Regen.
+            var key: [(String, Color)] = []
+            if showsSpeed { key.append((TextCatalog.string("riding_label_speed"), VoltPalette.text)) }
+            if showsPower { key.append((TextCatalog.string("riding_label_power"), VoltPalette.accent)); key.append((TextCatalog.string("riding_trace_regen"), VoltPalette.ok)) }
+            var x = pad
+            let keyBaseline = pad + font.ascender
+            for (name, color) in key {
+                let need = 22 + width(name)
+                if x + need > size.width - pad { break }
+                let sy = keyBaseline - lineH * 0.3
+                context.fill(Path(roundedRect: CGRect(x: x, y: sy - 2, width: 16, height: 4), cornerRadius: 2), with: .color(color))
+                label(name, VoltPalette.muted, x: x + 22, baseline: keyBaseline)
+                x += need + 16
+            }
+            // The time axis.
+            let axisBaseline = size.height - pad + font.descender
+            let start = TextCatalog.string("riding_trace_start"), end = TextCatalog.string("riding_trace_now")
+            label(start, RidingColors.dim, x: pad, baseline: axisBaseline)
+            label(end, RidingColors.dim, x: size.width - pad - width(end), baseline: axisBaseline)
+            let plotTop = pad + lineH + 10, plotBottom = axisBaseline - font.ascender - 8
+            let plotH = plotBottom - plotTop, plotW = size.width - pad * 2
+            guard plotH > 12, plotW > 0 else { return }
             let now = snapshot.nowMs
+            func point(_ p: RidingValues.TracePoint, _ y: Float) -> CGPoint {
+                CGPoint(x: pad + CGFloat(RidingFrames.x(p.t, now)) * plotW, y: plotTop + CGFloat(y) * plotH)
+            }
             func runs(_ points: [RidingValues.TracePoint], y: (RidingValues.TracePoint) -> Float, color: Color) {
                 for run in RidingFrames.runs(points) {
-                    var path = Path()
-                    for (i, p) in run.enumerated() {
-                        let pt = CGPoint(x: CGFloat(RidingFrames.x(p.t, now)) * size.width, y: CGFloat(y(p)) * size.height)
-                        if i == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
-                    }
                     if run.count == 1, let p = run.first {
-                        let c = CGPoint(x: CGFloat(RidingFrames.x(p.t, now)) * size.width, y: CGFloat(y(p)) * size.height)
+                        let c = point(p, y(p))
                         context.fill(Path(ellipseIn: CGRect(x: c.x - 2, y: c.y - 2, width: 4, height: 4)), with: .color(color))
-                    } else {
-                        context.stroke(path, with: .color(color), lineWidth: 3)
+                        continue
                     }
+                    var path = Path()
+                    for (i, p) in run.enumerated() { if i == 0 { path.move(to: point(p, y(p))) } else { path.addLine(to: point(p, y(p))) } }
+                    context.stroke(path, with: .color(color), lineWidth: 3)
                 }
             }
-            let zero = CGFloat(RidingFrames.TRACE_ZERO) * size.height
-            context.fill(Path(CGRect(x: 0, y: zero, width: size.width, height: 1)), with: .color(VoltPalette.outline))
-            if content != RidingLayout.TRACE_SPEED {
+            let zero = plotTop + CGFloat(RidingFrames.TRACE_ZERO) * plotH
+            context.fill(Path(CGRect(x: pad, y: zero, width: plotW, height: 1)), with: .color(VoltPalette.outline))
+            if showsPower {
                 let scale = RidingValues.PowerScale(drawW: snapshot.scaleDrawW, regenW: snapshot.scaleRegenW)
                 runs(snapshot.powerTrace, y: { RidingFrames.powerY($0.value, scale) }, color: VoltPalette.accent)
             }
-            if content != RidingLayout.TRACE_POWER {
+            if showsSpeed {
                 let units = UnitPreferences.units()
                 runs(snapshot.speedTrace, y: { RidingFrames.speedY($0.value, snapshot.ringTop, units) }, color: VoltPalette.text)
             }
         }
-        .background(RoundedRectangle(cornerRadius: 12).fill(VoltPalette.surface))
+        .background(RoundedRectangle(cornerRadius: 20).fill(VoltPalette.surface))
         .accessibilityHidden(true)
     }
 }

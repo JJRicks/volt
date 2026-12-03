@@ -105,9 +105,70 @@ final class RidingModel: ObservableObject {
 
     /// A chip's widest values for its content (RidingScreen.samples with chip: true), in the rider's units, temperature
     /// unit, clock and this scooter's drive modes.
+    // MARK: Lock (MainActivity.pumpLockQueue for riding mode's stopped-only tap)
+
+    /// Home's lock queue, for riding mode's own taps: a tap while still rolling waits for a complete stop up to
+    /// LockTapQueue.holdMs, then goes out once through ScooterConnection.lock (the same gated path and readback as
+    /// Home's lock bar) or is put back with the moving words. Dropped with riding mode: nothing goes out after leaving.
+    let lockQueue = LockTapQueue()
+    /// The last lock tap's refusal or failure, in Home's words, until the next tap (Android's toast).
+    @Published private(set) var lockNote: String?
+
+    private func lockConfirmed() -> Bool? {
+        switch app?.connection?.controls.lock.state {
+        case .locked?: return true
+        case .unlocked?: return false
+        default: return nil
+        }
+    }
+
+    /// The rider's tap on the stopped controls' Lock: toward `locked`.
+    func lockTap(_ locked: Bool) {
+        guard !closed else { return }
+        lockNote = nil
+        guard lockQueue.request(confirmed: lockConfirmed(), target: locked, now: clock.nowMs, stoppedOnly: true) else { return }
+        pumpLock()
+    }
+
+    /// One look at a waiting tap: each refresh, and at once after a tap.
+    private func pumpLock() {
+        guard !closed, lockQueue.waiting, let app, let c = app.connection else { return }
+        let now = clock.nowMs
+        let ready = c.phase == .ready
+        let moving = CapabilityResolver.text(.moving)
+        let s = c.session
+        let still = RidingFrames.still(stationary: s?.stationary ?? false, liveKmh: liveKmh(s, now: now))
+        if ready {
+            if lockQueue.stoppedGateClosed(stopped: snapshot.stoppedShown, moving) == .revert { lockNote = lockQueue.takeFailure(); return }
+            switch lockQueue.untilStill(now: now, still: still, moving) {
+            case .hold: return
+            case .revert: lockNote = lockQueue.takeFailure(); return
+            default: break
+            }
+        }
+        let bar = c.controls.lock
+        switch lockQueue.step(now: now, ready: ready, confirmed: lockConfirmed(), lockPending: bar.pending, gate: .open) {
+        case .send:
+            let target = lockQueue.requestedTarget ?? false
+            lockQueue.sending(true)
+            lockQueue.sent()
+            let request = c.lock(target)
+            lockQueue.sending(false)
+            switch request {
+            case .refused(_, let words), .invalid(let words): lockQueue.refused(); lockNote = words; return
+            default: break
+            }
+            if !lockQueue.waiting { lockNote = c.controls.lock.note }
+        case .revert:
+            lockNote = lockQueue.takeFailure()
+        default:
+            break
+        }
+    }
+
     func chipSamples(_ content: String) -> [String] {
         let product = app?.connection?.session.map { ModelRegistry.driveModeLabelProduct($0.descriptor) } ?? 0
-        let clocks = RidingFocus.CLOCK_SAMPLES.map { hms -> String in
+        let clocks = RidingHighlightSize.CLOCK_SAMPLES.map { hms -> String in
             var day = Calendar(identifier: .gregorian)
             day.timeZone = zone()
             let start = day.startOfDay(for: Date(timeIntervalSince1970: Double(wall()) / 1000))
@@ -344,6 +405,7 @@ final class RidingModel: ObservableObject {
                    awake: KeepScreenOn.wanted(resumed: true, keepAwakeSetting: true, recording: recording, ridingShown: true),
                    holdOrientation: RidingRotation.locks(settings.string(forKey: RidingRotation.KEY)))
         if next != snapshot { snapshot = next }
+        pumpLock()
         onRefresh?(now)
     }
 

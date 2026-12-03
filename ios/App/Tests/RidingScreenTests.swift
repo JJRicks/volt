@@ -118,6 +118,8 @@ final class RidingScreenTests: XCTestCase {
         let m = RidingModel(app: app, clock: clock, settings: settings, phone: owner, wall: { [unowned self] in wall + self.clock.nowMs },
                             zone: { zone })
         m.start()
+        // Range at this pace's learned prior answers from the recorder's queue: let it land before anything is compared.
+        app.rides.drain(); settle()
         return m
     }
 
@@ -506,7 +508,8 @@ final class RidingScreenTests: XCTestCase {
             let samples = m.chipSamples(content)
             XCTAssertGreaterThan(samples.count, 1, content)
             var value = RidingShown(); value.rungs = ["M"]
-            value.main = content == RidingLayout.DRIVE_MODE ? "SPORT" : content == RidingLayout.BATTERY_TEMPERATURE ? "23 °C" : "7:01 AM"
+            // The clock in the rider's own format (the samples' first is 10:58 in it).
+            value.main = content == RidingLayout.DRIVE_MODE ? "SPORT" : content == RidingLayout.BATTERY_TEMPERATURE ? "23 °C" : samples[0]
             let open = RidingChipMeasure.widths([dash], .large, samples: [samples])
             let later = RidingChipMeasure.widths([value], .large, samples: [samples])
             XCTAssertEqual(open, later, "\(content): the same width before and after its value arrives")
@@ -563,5 +566,66 @@ final class RidingScreenTests: XCTestCase {
         XCTAssertFalse(host.maybeAutoOpen(app, active: true, covered: false, pageClear: RidingHost.clearForRiding([.settings])))
         XCTAssertTrue(host.maybeAutoOpen(app, active: true, covered: false, pageClear: RidingHost.clearForRiding([.controls])))
         host.drop()
+    }
+
+    // MARK: Lock on the stopped controls (Home's lock path, riding mode's stopped-only queue)
+
+    private func lockFrames() -> [MutationFrame] { transport.all.flatMap { $0.changes } }
+
+    /// A tap while still rolling waits for a complete stop, then goes out once, through Home's gated lock path.
+    func testALockTapWhileRollingWaitsForAStopThenGoesOutOnce() {
+        connect()
+        let m = open()
+        standStill(m)
+        let wasLocked = app.connection?.controls.lock.state == .locked
+        // Rolling under 1 mph: the stopped controls stay, but the scooter isn't still.
+        transport.ride(speedTenths: 8); clock.advance(500); settle()
+        m.lockTap(!wasLocked); settle()
+        XCTAssertTrue(m.lockQueue.waiting, "held until a complete stop")
+        XCTAssertTrue(lockFrames().isEmpty, "nothing while rolling")
+        clock.advance(1_000); settle()
+        XCTAssertTrue(lockFrames().isEmpty)
+        // Stopped: it goes out, once.
+        transport.ride(speedTenths: 0); clock.advance(1_000); settle()
+        clock.advance(1_000); settle()
+        XCTAssertEqual(lockFrames().count, 1, "\(lockFrames())")
+        XCTAssertEqual(lockFrames().first?.target, wasLocked ? 0 : 1, "the side tapped")
+        XCTAssertEqual(lockFrames().first?.request.feature, "lock")
+        clock.advance(3_000); settle()
+        XCTAssertEqual(lockFrames().count, 1, "never again")
+        XCTAssertEqual(app.connection?.controls.lock.state, wasLocked ? .unlocked : .locked, "the readback decides, as on Home")
+        m.close()
+    }
+
+    /// Rolling past LockTapQueue.holdMs: the tap is dropped with the moving words, and nothing goes out.
+    func testALockTapStillRollingAfterTheHoldIsDropped() {
+        connect()
+        let m = open()
+        standStill(m)
+        let wasLocked = app.connection?.controls.lock.state == .locked
+        transport.ride(speedTenths: 8); clock.advance(500); settle()
+        m.lockTap(!wasLocked); settle()
+        XCTAssertTrue(m.lockQueue.waiting)
+        for _ in 0..<7 { transport.ride(speedTenths: 8); clock.advance(1_000); settle() }
+        XCTAssertFalse(m.lockQueue.waiting)
+        XCTAssertEqual(m.lockNote, CapabilityResolver.text(.moving), "Home's words for moving")
+        transport.ride(speedTenths: 0); clock.advance(2_000); settle()
+        XCTAssertTrue(lockFrames().isEmpty, "dropped as Android drops it: never sent late")
+        m.close()
+    }
+
+    /// Leaving riding mode with a tap waiting: nothing goes out afterwards.
+    func testNothingGoesOutAfterLeavingWithATapWaiting() {
+        connect()
+        let m = open()
+        standStill(m)
+        let before = app.connection?.controls.lock.state
+        transport.ride(speedTenths: 8); clock.advance(500); settle()
+        m.lockTap(before != .locked); settle()
+        XCTAssertTrue(m.lockQueue.waiting)
+        m.close()
+        transport.ride(speedTenths: 0); for _ in 0..<5 { clock.advance(1_000); settle() }
+        XCTAssertTrue(lockFrames().isEmpty)
+        XCTAssertEqual(app.connection?.controls.lock.state, before)
     }
 }
