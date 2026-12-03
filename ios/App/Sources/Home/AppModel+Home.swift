@@ -1,0 +1,112 @@
+// Clean Home's model side (HubSubjects.summary, HomeQuickActions' storage, CleanHomeScreen's quick actions): the
+// subjects' one-line summaries from the connection, and the four quick actions per scooter under Android's key
+// home_quick_v1_<profile id> (the saved scooter's id). The stored four are never rewritten because the iPhone lacks
+// something: they travel in a backup and come back to Android intact. A simulation keeps its four in memory only.
+
+import Foundation
+import ObjectiveC
+import VoltKit
+
+extension AppModel {
+    // MARK: Subjects (HubSubjects.summary)
+
+    /// The connection Home shows: the simulation while one runs, else the active scooter's.
+    var homeConnection: ScooterConnection? {
+        guard let c = connection else { return nil }
+        if c.isSimulated { return c }
+        return c.scooterID == activeScooter?.id ? c : nil
+    }
+
+    /// A control offered as an ordinary row (not only as a Lab try) and its value as the row reads it (live, else last seen).
+    private func ordinaryRow(_ key: String) -> ControlPanel.Row? {
+        homeConnection?.controls.sections.lazy.flatMap(\.rows).first { $0.key == key && $0.kind != .experimental }
+    }
+
+    func batterySummary() -> String? {
+        guard let c = homeConnection else { return nil }
+        let r = c.readings
+        let percent: Int? = r.batteryLive ? r.batteryPercent : nil
+        let limitRow = ordinaryRow("charge_limit")
+        // HubSubjects.chargeLimit through ordinaryValue: a value the model's variant doesn't define (the OEM limit's 0)
+        // is unknown, never "Limit 0%" (HubSummaries.known), then 0-100 only.
+        let variant: FeatureVariant? = c.session?.decision("charge_limit").variant
+        let known: Int? = HubSummaries.known(variant, limitRow?.current)
+        let limit: Int? = known.flatMap { (0...100).contains($0) ? $0 : nil }
+        guard let b = HubSummaries.battery(limitOffered: limitRow != nil, limit: limit, level: percent, charging: r.charging) else { return nil }
+        return HubSummaryText.battery(b)
+    }
+
+    func controlsSummary() -> String? {
+        guard let c = homeConnection, c.phase == .ready else { return nil }
+        guard let cruise = HubSummaries.cruise(ordinaryRow("cruise_control")?.current) else { return nil }
+        guard c.readings.driveModeLive, let mode = HubSummaries.driveMode(c.readings.driveMode) else { return nil }
+        return HubSummaryText.controls(mode: mode, cruiseOn: cruise)
+    }
+
+    func lightsSummary() -> String? {
+        guard homeConnection != nil else { return nil }
+        let auto = ordinaryRow("auto_sensor")
+        guard let l = HubSummaries.lights(autoOffered: auto != nil, tailLight: ordinaryRow("headlight")?.current, autoSensor: auto?.current) else { return nil }
+        return HubSummaryText.lights(l)
+    }
+
+    /// Security's summary needs the PIN and proximity unlock states, which the iPhone doesn't read yet: none (never a guess).
+    func securitySummary() -> String? { nil }
+
+    func serviceSummary() -> String? {
+        guard let s = maintenance.summary(maintenanceScope) else { return nil }
+        return ServiceHomeTileSummary.line(s)
+    }
+
+    func serviceDue() -> Bool { maintenance.summary(maintenanceScope)?.dot == true }
+
+    func rideSummary(now: Date = Date()) -> String? {
+        if let active = rides.active {
+            let elapsed = max(0, Int64(now.timeIntervalSince1970 * 1000) - active.startWallMs)
+            return HubSummaryText.rideRecording(RideFormat.clock(elapsed))
+        }
+        guard rides.history == .loaded else { return nil }
+        guard let last = rides.rides.first else { return HubSummaryText.rideNone }
+        let units = UnitPreferences.units()
+        let distance = RideFormat.distance(last.distanceKm, units: units)
+        let end = Date(timeIntervalSince1970: Double(last.shownEndWallMs) / 1000)
+        let calendar = Calendar.current
+        if calendar.isDateInToday(end) { return HubSummaryText.rideLastToday(distance) }
+        if calendar.isDateInYesterday(end) { return HubSummaryText.rideLastYesterday(distance) }
+        let date = end.formatted(.dateTime.month(.abbreviated).day().locale(AppSettingsState.displayLocale))
+        return HubSummaryText.rideLastOn(distance, date)
+    }
+
+    // MARK: Quick actions (HomeQuickActions, HomeQuickDefaults)
+
+    /// The scooter Home's defaults follow: the open session's model, else the saved scooter's advertised one.
+    var homeDescriptor: DeviceDescriptor? {
+        if let d = homeConnection?.session?.descriptor { return d }
+        guard let saved = activeScooter else { return nil }
+        let pid = saved.advertisedPid
+        return DeviceDescriptor.of(serial: saved.serial, advertisedPid: pid, advertisedWallMs: pid.isEmpty ? 0 : 1)
+    }
+
+    /// The four Home shows: the stored ones (or the defaults) as HomeQuickActions.load reads them.
+    func homeQuickIDs() -> [String] {
+        let defaults = HomeQuickActions.defaults(for: homeDescriptor)
+        if homeConnection?.isSimulated == true { return HomeQuickActions.load(homeQuickSimulation, defaults) }
+        guard let id = activeScooter?.id else { return HomeQuickActions.load(nil, defaults) }
+        return HomeQuickActions.load(settings.string(forKey: HomeQuickActions.key(id.uuidString)), defaults)
+    }
+
+    /// Edit Home's save: this scooter's four (a simulation's stay in memory, never a real scooter's).
+    func saveHomeQuick(_ ids: [String]) {
+        objectWillChange.send()
+        if homeConnection?.isSimulated == true { homeQuickSimulation = HomeQuickActions.encode(ids); return }
+        guard let id = activeScooter?.id else { return }
+        settings.set(HomeQuickActions.encode(ids), forKey: HomeQuickActions.key(id.uuidString))
+    }
+
+    private static var simulationQuickKey: UInt8 = 0
+    /// The simulation's four, in memory (on this model object: no stored property needed in AppModel.swift).
+    var homeQuickSimulation: String? {
+        get { objc_getAssociatedObject(self, &AppModel.simulationQuickKey) as? String }
+        set { objc_setAssociatedObject(self, &AppModel.simulationQuickKey, newValue, .OBJC_ASSOCIATION_COPY_NONATOMIC) }
+    }
+}

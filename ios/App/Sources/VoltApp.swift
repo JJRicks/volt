@@ -67,35 +67,8 @@ struct VoltApp: App {
     }
 }
 
-/// The pages under Home (Android's HubPages.PARENTS: Home is the root; Settings, and My scooters and Units under it;
-/// Controls and Data's readings under Home). Only the pages the iPhone has (work/ios-port/nav-STATE.md lists the rest).
-enum Route: Hashable {
-    /// Settings › My scooters (HubPages.SETTINGS_SCOOTERS): the switcher, Add a scooter, Connect automatically.
-    case scooters
-    case add
-    case addKey(UUID)
-    /// Data's readings (the iPhone's More readings).
-    case moreReadings
-    case controls
-    /// Battery & charging (HubPages.BATTERY).
-    case battery
-    /// HubPages.SETTINGS.
-    case settings
-    /// Settings › Units (HubPages.SETTINGS_UNITS).
-    case units
-    /// Settings › Developer options (HubPages.SETTINGS_DEVELOPER): where Android enters Simulation.
-    case developer
-    /// HubPages.RIDE: the Ride page (RidesScreen's summary).
-    case ride
-    /// HubPages.RIDE_RIDES (All rides & compare) and a ride's details.
-    case rides
-    case rideDetail(String)
-    /// Settings › About & permissions (HubPages.SETTINGS_ABOUT).
-    case about
-    /// Service (HubPages.SERVICE) and its Maintenance reminders (HubPages.SERVICE_MAINTENANCE).
-    case service
-    case maintenance
-}
+// The pages, their routes (Route, in Areas/AreaRegistry.swift) and the sheets over the whole app are declared per area
+// (Areas/*Area.swift): a new page touches no shared file.
 
 final class Router: ObservableObject {
     @Published var path: [Route] = [] {
@@ -105,10 +78,9 @@ final class Router: ObservableObject {
     /// The owner-key forms' entries (what's typed), kept here rather than in the page, so a rebuild of the page stack
     /// (Settings › Text size or Language) never clears a half-typed key or name.
     private var ownerKeyEntries: [UUID: OwnerKeyEntry] = [:]
-    /// Settings' open sheet, presented from the root (SettingsSheetView), so a rebuilt page stack never closes it.
-    @Published var settingsSheet: SettingsSheet?
-    /// Maintenance's open sheet, held here for the same reason.
-    @Published var maintenanceSheet: MaintenanceSheet?
+    /// The areas' open sheets over the whole app (Settings' SettingsSheetView, Maintenance's), by area, kept here so a
+    /// rebuilt page stack never closes them. Each area reads and writes its own (Router extensions in Areas/).
+    @Published var sheets: [String: AnyHashable] = [:]
 
     func ownerKeyEntry(_ sighting: UUID) -> OwnerKeyEntry {
         if let entry = ownerKeyEntries[sighting] { return entry }
@@ -129,37 +101,14 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        NavigationStack(path: $router.path) {
-            HomeScreen()
-                .navigationDestination(for: Route.self) { route in
-                    switch route {
-                    case .scooters: ScootersView()
-                    case .add: AddScooterView()
-                    case .addKey(let id): OwnerKeyView(sightingID: id)
-                    case .moreReadings: MoreReadingsView()
-                    case .controls: ControlsView()
-                    case .battery: BatteryView()
-                    case .settings: SettingsView()
-                    case .units: UnitsSettingsView()
-                    case .developer: DeveloperOptionsView()
-                    case .ride: RidePageView()
-                    case .rides: AllRidesView()
-                    case .rideDetail(let id): RideDetailView(id: id)
-                    case .about: AboutView()
-                    case .service: ServiceView()
-                    case .maintenance: MaintenanceScreenView()
-                    }
-                }
-        }
-        .modifier(AppSettingsRoot())
-        .sheet(item: $router.settingsSheet) { SettingsSheetView(which: $0) }
-        .sheet(item: $router.maintenanceSheet) { MaintenanceSheetView(which: $0) }
+        AreaRegistry.shared.wrapRoot(AnyView(
+            NavigationStack(path: $router.path) {
+                HomeScreen()
+                    .navigationDestination(for: Route.self) { AreaRegistry.shared.view(for: $0) }
+            }
+            .modifier(AppSettingsRoot())
+        ))
         .environmentObject(router)
-        // The short-ride Undo bar and the ride messages, over every page (ShortRideUndoBar sits in the window's decor).
-        .overlay(alignment: .bottom) { RideOverlay() }
-        // A missed scheduled start, on whichever page Volt is showing (MainActivity.maybeShowMissedStart).
-        .modifier(MissedStartAlert(hub: model.chargeSchedule))
-        .modifier(NoticeTaps(notices: model.notices, model: model, router: router)) // a tapped notice's page
         // Volt in front or not (Android's onResume/onPause: ScooterService.applyVisibility). Opening the app connects to
         // the active scooter when auto_connect is on (connectLast while visible and disconnected); leaving it with no
         // work and Background connection off ends the connection after ten seconds. Renders never connect on their own.
@@ -174,7 +123,10 @@ struct RootView: View {
             if phase == .active && !model.stoppedForBackup { model.chargeSchedule.cameToFront() }
         }
         #if DEBUG
-        .onAppear { RenderSetup.current?.prepare(model: model, router: router) }
+        .onAppear {
+            RenderSetup.current?.prepare(model: model, router: router)
+            if let page = AreaRegistry.openOnLaunch(), let stack = AreaRegistry.shared.stack(to: page) { router.path = stack }
+        }
         #endif
     }
 }

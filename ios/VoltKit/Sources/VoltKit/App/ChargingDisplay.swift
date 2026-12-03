@@ -179,3 +179,17 @@ public enum ChargeFrames {
                                      linked: linkUp)
     }
 }
+
+extension ChargingDisplay {
+    /// Clean Home's top area is one height for every moment (CleanHomeScreen's top: the Lock bar never moves when
+    /// charging starts or ends). Laid out unseen beside the battery card, this charging view (two time readings, a limit
+    /// marker, the pill's limit words) gives the area its height. Never shown.
+    public static func layoutStandIn() -> ChargingDisplay {
+        let reading = { (target: Double) in
+            ChargeTimeReading(labels: labels(target, noChargeLimit: false), value: "≈ 10h 59m", valueRungs: ["≈ 10h 59m"], muted: false,
+                              tag: nil, minutes: 659, status: nil)
+        }
+        return ChargingDisplay(level: 100, limit: 80, pill: .limit, pillRungs: [ChargingText.chargingLimit("100")],
+                               watts: ChargingText.watts("888"), readings: [reading(80), reading(100)])
+    }
+}
