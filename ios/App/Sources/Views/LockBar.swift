@@ -72,7 +72,7 @@ struct LockBarView: View {
             ZStack(alignment: .leading) {
                 if compact {
                     HomeLockDrawing(bar: bar, geometry: geometry, position: position, size: proxy.size, dragging: dragPosition != nil,
-                                    resting: restingPosition)
+                                    resting: restingPosition, textScale: compactScale)
                 } else {
                     Capsule().fill(trackFill)
                     Capsule().strokeBorder(bar.state == .unlocked && !bar.pending ? VoltPalette.accent.opacity(0.45) : VoltPalette.outline,
@@ -101,11 +101,14 @@ struct LockBarView: View {
     }
 
     /// CleanHomeScreen.lockHeight: 64 pt grown with large text (Volt's size times the iPhone's), less its 10 pt gap.
-    private var compactHeight: CGFloat {
+    private var compactHeight: CGFloat { CGFloat(HomeLockBarFit.heightDp(scale: Float(compactScale))) }
+
+    /// Android's text scale for the switch (Volt's text size times the system's): the iPhone's text size capped at
+    /// Android's largest font scale, 2.0, so the bar and its word never grow past what Android's do.
+    private var compactScale: CGFloat {
         let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
-        let system: CGFloat = UIFontMetrics(forTextStyle: .body).scaledValue(for: 1, compatibleWith: traits)
-        let scale: CGFloat = system * VoltTextScale.factor(for: .body)
-        return CGFloat(HomeLockBarFit.heightDp(scale: Float(scale)))
+        let system: CGFloat = min(2, UIFontMetrics(forTextStyle: .body).scaledValue(for: 1, compatibleWith: traits))
+        return system * VoltTextScale.factor
     }
 
     /// Where the knob rests: the confirmed side, or the side a waiting change asked for.
@@ -311,6 +314,8 @@ private struct HomeLockDrawing: View {
     let size: CGSize
     let dragging: Bool
     let resting: Float
+    /// Android's sp scale for the word (CleanHomeScreen.lockHeight's scale).
+    let textScale: CGFloat
     @Environment(\.colorScheme) private var scheme
 
     /// Ui's danger and dim (Android): the unlocked word and arrow, the unavailable thumb.
@@ -362,11 +367,15 @@ private struct HomeLockDrawing: View {
 
     /// The state word ("Locked", "Unlocked"): 15 pt semibold, 13 where 15 doesn't fit, one line.
     private func word(locked: Bool, unlocked: Bool, available: Bool) -> some View {
+        // While a change waits the switch keeps the state word of the side asked for (lockRungs of the shown value); the
+        // spinner on the thumb says it's waiting.
+        let shown: String = bar.pending ? (locked ? ControlsText.lockLocked : ControlsText.lockUnlocked) : bar.word
         let color: Color = !available ? HomeLockDrawing.dim : unlocked ? HomeLockDrawing.danger : VoltPalette.text
         return ViewThatFits(in: .horizontal) {
-            Text(bar.word).font(VoltTypeSpec(.semibold, CGFloat(HomeLockBarFit.wordSp), .body).font).lineLimit(1).fixedSize()
-            Text(bar.word).font(VoltTypeSpec(.semibold, CGFloat(HomeLockBarFit.smallWordSp), .body).font).lineLimit(1).fixedSize()
-            Text(bar.word).font(VoltTypeSpec(.semibold, CGFloat(HomeLockBarFit.smallWordSp), .body).font).lineLimit(1).minimumScaleFactor(0.5)
+            Text(shown).font(.custom(Saira.Weight.semibold.rawValue, fixedSize: CGFloat(HomeLockBarFit.wordSp) * textScale)).lineLimit(1).fixedSize()
+            Text(shown).font(.custom(Saira.Weight.semibold.rawValue, fixedSize: CGFloat(HomeLockBarFit.smallWordSp) * textScale)).lineLimit(1).fixedSize()
+            Text(shown).font(.custom(Saira.Weight.semibold.rawValue, fixedSize: CGFloat(HomeLockBarFit.smallWordSp) * textScale))
+                .lineLimit(1).minimumScaleFactor(0.5)
         }
         .foregroundStyle(color)
     }

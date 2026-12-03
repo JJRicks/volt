@@ -38,6 +38,14 @@ final class HomeArea: VoltArea {
             model.startSimulation(charge: SimulationScene.Charge(startPercent: screen == "home-charging-76" ? 76 : 41.5, limit: 100))
             router.path = []
         }
+        r.scene(["home-parked", "home-parked-readings"]) { screen, model, router in
+            // Connected and not charging (Android's Parked scene): the battery card with the model's photo; -readings
+            // shows Voltage and Battery temperature as the overview readings.
+            let c = model.startSimulation(charge: SimulationScene.Charge(startPercent: 78, limit: 100))
+            c.simulationScene?.pluggedIn = false
+            if screen == "home-parked-readings" { model.chooseHomeReading(1, "voltage_v") }
+            router.path = []
+        }
         r.scene(["home-style"]) { _, model, router in
             model.startSimulation()
             router.path = [.settings, Route(HubPages.settingsHome)]

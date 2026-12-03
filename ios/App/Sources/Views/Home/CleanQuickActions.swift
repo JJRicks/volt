@@ -86,7 +86,6 @@ private struct RoundAction: View {
                 if item.pending { ProgressView().scaleEffect(1.4).tint(VoltPalette.accentText) }
             }
             .frame(width: circle, height: circle)
-            .opacity(dimmed ? 0.65 : 1) // QuickAccessGrid: a last-known or blocked circle at 65%
             if let text = name.text {
                 Text(text)
                     // Sized here already (Dynamic Type, Volt's text size, the row's one scale): no second scaling.
@@ -96,6 +95,8 @@ private struct RoundAction: View {
                     .fixedSize()
             }
         }
+        // QuickAccessGrid: a last-known or blocked action (its circle and its name) at 65%.
+        .opacity(dimmed ? 0.65 : 1)
         .frame(maxWidth: .infinity, minHeight: 48, alignment: .top)
         .contentShape(Rectangle())
         .onTapGesture(perform: tap)

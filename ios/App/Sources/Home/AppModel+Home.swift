@@ -82,6 +82,10 @@ extension AppModel {
     /// The scooter Home's defaults follow: the open session's model, else the saved scooter's advertised one.
     var homeDescriptor: DeviceDescriptor? {
         if let d = homeConnection?.session?.descriptor { return d }
+        // A simulation that ended keeps its model (Android: the simulated one while simulating decides the photo).
+        if homeConnection?.isSimulated == true {
+            return DeviceDescriptor.of(serial: nil, advertisedPid: SimulationScene.advertisedPid, advertisedWallMs: 1)
+        }
         guard let saved = activeScooter else { return nil }
         let pid = saved.advertisedPid
         return DeviceDescriptor.of(serial: saved.serial, advertisedPid: pid, advertisedWallMs: pid.isEmpty ? 0 : 1)
