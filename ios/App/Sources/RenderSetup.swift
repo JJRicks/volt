@@ -22,6 +22,11 @@
 //                                                               stand-in transport): its connection ended by the
 //                                                               background stop (last readings, "Paused in background"),
 //                                                               and connected again with a refused attempt's held note
+//   -voltRender rides-empty | rides-three | rides-recording | rides-loading | home-recording | home-undo
+//                                                               the Ride page with no rides, with four synthetic rides
+//                                                               (three shown), while recording, while a slow library loads
+//                                                               (placeholder rows, then the progress line); Home with the
+//                                                               recording moment, and with the short-ride Undo bar
 //   -voltRender settings-about                                Settings › About & permissions
 //   -voltRender service | service-off | maintenance | maintenance-off | maintenance-detail | maintenance-done |
 //               maintenance-add | maintenance-add-manual        Service and Maintenance with made-up reminders
@@ -54,8 +59,16 @@ struct RenderSetup {
         // Renders keep their settings (the active scooter, auto_connect) off the real ones.
         let settings = UserDefaults(suiteName: "volt-render")!
         settings.removePersistentDomain(forName: "volt-render")
-        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings)
-        if ["scooters", "forget", "home-offline", "home-connecting", "settings", "settings-sim",
+        let rides = screen.hasPrefix("rides-") || ["home-recording", "home-undo"].contains(screen)
+        let ridesRoot = FileManager.default.temporaryDirectory.appendingPathComponent("volt-render-rides", isDirectory: true)
+        if rides { try? FileManager.default.removeItem(at: ridesRoot) }
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+                             ridesRoot: rides ? ridesRoot : nil)
+        if rides {
+            if screen == "rides-three" || screen == "rides-loading" { RenderRides.seed(ridesRoot) }
+            if screen == "rides-loading" { model.rides.beforeEachRead = { Thread.sleep(forTimeInterval: 1.2) } }
+        }
+        if rides || ["scooters", "forget", "home-offline", "home-connecting", "settings", "settings-sim",
             "bluetooth-off", "bluetooth-denied", "bluetooth-unsupported", "home-paused", "home-note"].contains(screen)
             || screen.hasPrefix("service") || screen.hasPrefix("maintenance") {
             model.store.put(SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01",
@@ -179,6 +192,28 @@ struct RenderSetup {
             if s == "maintenance-done" { router.maintenanceSheet = .markDone("brakes") }
             if s == "maintenance-add" { router.maintenanceSheet = .add(nil) }
             if s == "maintenance-add-manual" { router.maintenanceSheet = .add(MaintenanceDefaults.brakes) }
+        case let s where s.hasPrefix("rides-") || s == "home-recording" || s == "home-undo":
+            // A saved scooter answered by a simulated one, riding: its speed and odometer pushed every second.
+            guard let saved = model.activeScooter, let peripheral = saved.peripheralID else { break }
+            var transport: RenderSimulatedTransport?
+            model.makeTransport = { _, scheduler in
+                let t = RenderSimulatedTransport(scheduler: scheduler, peripheral: peripheral)
+                transport = t
+                return t
+            }
+            model.connect(saved.id)
+            model.rides.open()
+            router.path = s.hasPrefix("rides-") ? [.ride] : []
+            var odometer = 12_340
+            let pushes = Timer(timeInterval: 1, repeats: true) { _ in
+                odometer += 1
+                transport?.ride(speedTenths: s == "home-undo" ? 0 : 184, odometerTenths: odometer)
+                model.rides.linkChanged()
+            }
+            RunLoop.main.add(pushes, forMode: .common)
+            func at(_ seconds: Double, _ work: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work) }
+            if s == "rides-recording" || s == "home-recording" || s == "home-undo" { at(1.5) { model.rides.start() } }
+            if s == "home-undo" { at(3) { model.rides.stop() } }
         case "forget":
             router.path = [.settings, .scooters]
             #if DEBUG
@@ -210,6 +245,52 @@ final class RenderSimulatedTransport: ConnectionTransport {
     }
     func attach(_ session: Session) { scooter?.session = session }
     func shutdown() { scooter?.close() }
+    /// A 0x92 ride report: speed (0.1 km/h) and odometer (0.1 km).
+    func ride(speedTenths: Int, odometerTenths: Int) {
+        var d = [UInt8](repeating: 0, count: 19)
+        d[1] = 67
+        d[2] = speedTenths > 0 ? 1 : 0
+        d[3] = UInt8(speedTenths & 255)
+        d[4] = UInt8((speedTenths >> 8) & 255)
+        let odo = UInt32(odometerTenths)
+        d[13] = UInt8(odo & 255)
+        d[14] = UInt8((odo >> 8) & 255)
+        for i in 0..<4 {
+            let shift = UInt32(8 * i)
+            d[15 + i] = UInt8((odo >> shift) & 255)
+        }
+        scooter?.push(0x92, d)
+    }
+}
+
+/// Renders only: four synthetic finished rides (today, yesterday, three days ago and twelve days ago), each a few
+/// minutes of made-up readings, so the Ride page shows its three recent rides and every totals tile.
+enum RenderRides {
+    static func seed(_ root: URL) {
+        guard let library = try? RideLibrary(directory: root.appendingPathComponent("rides", isDirectory: true),
+                                             heldDirectory: root.appendingPathComponent("rides-held", isDirectory: true)) else { return }
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let day: Int64 = 86_400_000
+        let starts: [Int64] = [now - 2 * 3_600_000, now - day - 5 * 3_600_000, now - 3 * day, now - 12 * day]
+        let minutes = [14, 22, 9, 31]
+        for (i, start) in starts.enumerated() {
+            guard (try? library.start(scooterId: "render-scooter", label: "", wallMs: start, monoMs: 0)) != nil else { continue }
+            let seconds = minutes[i] * 60
+            for t in stride(from: 0, to: seconds, by: 2) {
+                let ms = Int64(t) * 1000
+                let km = 100.0 + Double(t) * 0.0055
+                let battery = 80.0 - Double(t) / Double(seconds) * Double(6 + i * 3)
+                let readings: [(key: String, reading: RideJournal.Reading?)] = [
+                    ("speed_kmh", RideJournal.Reading(number: 19.8, sourceCmd: 0x92, updatedMonoMs: ms)),
+                    ("odometer_km", RideJournal.Reading(number: km, sourceCmd: 0x92, updatedMonoMs: ms)),
+                    ("battery_percent", RideJournal.Reading(number: battery.rounded(), sourceCmd: 0x72, updatedMonoMs: ms)),
+                    ("voltage_v", RideJournal.Reading(number: 52.1, unit: "V", sourceCmd: 0x72, updatedMonoMs: ms)),
+                    ("current_a", RideJournal.Reading(number: 6.4, unit: "A", sourceCmd: 0x72, updatedMonoMs: ms))]
+                try? library.sample(wallMs: start + ms, monoMs: ms, readings: readings)
+            }
+            _ = try? library.stop(wallMs: start + Int64(seconds) * 1000, monoMs: Int64(seconds) * 1000)
+        }
+    }
 }
 
 /// Renders only: a transport whose Bluetooth is off, not allowed or missing (what CoreBluetooth reports).

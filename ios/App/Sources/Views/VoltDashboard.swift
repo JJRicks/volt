@@ -29,6 +29,7 @@ struct VoltDashboard: View {
             VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
                 if state.isSimulated { SimulationBanner(exit: exitSimulation) }
                 header
+                if state.charging == nil { HomeRecordingMoment() }
                 if state.busy || state.stoppedReason != nil || state.bluetooth != nil { statusTile }
                 if let note = state.heldNote { noteTile(note) }
                 if let charging = state.charging {
@@ -51,6 +52,7 @@ struct VoltDashboard: View {
                               label: L.charging, value: ValueText(text: state.chargingText, live: state.r.charging != nil), isText: true)
                 }
                 .id("reading-tiles") // renders: -voltScroll reading-tiles
+                linkTile(L.ridePage, symbol: "point.topleft.down.to.point.bottomright.curvepath", route: .ride)
                 linkTile(L.batteryTitle, symbol: "battery.75percent", route: .battery)
                 linkTile(L.controlsTitle, symbol: "cellularbars", route: .controls)
                 ServiceHomeTile()

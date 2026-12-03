@@ -6,7 +6,8 @@
 #   2. a tampered Swift line must be caught (exit 1), naming the file and field without printing a journal line;
 #   3. a file the process can't read is reported as an error (exit 1), never as a match; a work folder inside the input
 #      or left from an earlier run is refused (exit 2);
-#   4. rides: Java and Swift must agree on every ride journal (kept, discarded, unfinished, recovered, damaged), also when
+#   4. rides: Java and Swift must agree on every ride journal (kept, discarded, unfinished, recovered, damaged, and one the
+#      iPhone app recorded: tests/fixtures/ios-app-ride), also when
 #      Swift reads them through RideLibrary's saved summaries (--summaries): the first pass writes an entry for each
 #      finished ride, the second serves every one of them from its entry, and both still match Java.
 #   5. backups (Mac only; the Linux test build has no backup encryption): Java and Swift must stage every Java-written backup file the same way (refusals included); then VoltKit
@@ -27,6 +28,9 @@ swift build -c release --package-path "$REPO/ios" --product volt-digest >"$SCRAT
 source "$REPO/build.sh"
 navee_find_java
 java -cp "${NAVEE_BUILD_DIR:-$REPO/.local/build}/core-tests/classes" com.jjricks.volt.RealDataFixtures "$SCRATCH/charges" "$SCRATCH/rides" "$SCRATCH/backups"
+# A ride the iPhone app recorded through its own path (RideRecordingTests' whole ride, against a simulated scooter):
+# Android's Java must read it as the iPhone does.
+cp "$REPO"/tests/fixtures/ios-app-ride/*.csv "$SCRATCH/rides/"
 
 # A read-only running journal: the library's work copy must still take the recovery append.
 chmod a-w "$SCRATCH/charges/00000007-0000-4000-8000-000000000000.active"

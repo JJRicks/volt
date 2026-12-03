@@ -13,6 +13,8 @@ public final class RideLibrary {
     private let files = FileManager.default
     private let makeId: () -> String
     private var active: RideStore.Accumulator?
+    /// The recording's last row (wall and monotonic times as the journal has them), or nil with none recording.
+    public var activeLast: (wall: Int64, mono: Int64)? { active.map { ($0.lastWall, $0.lastMono) } }
     private var defaultDirection = RideStore.CurrentDirection.UNCONFIRMED
     /// Finished journals' analyses by id (RideStore.analysisCache): the summary always, the preview until trimmed.
     private var cache: [String: CachedAnalysis] = [:]
@@ -258,6 +260,15 @@ public final class RideLibrary {
         return Listing(rides: result.sorted { a, b in a.startWallMs != b.startWallMs ? a.startWallMs > b.startWallMs : a.id < b.id },
                        unreadable: unreadable)
     }
+    /// Removes a torn trailing record from the recording's journal (RideStore.repairTail), before a retried write appends
+    /// after it. iPhone-only: Android's stop appends STOP after whatever the failed write left.
+    public func repairActiveTail() throws {
+        guard let active else { return }
+        try RideJournal.repair(file: file(active.id))
+    }
+
+    /// The journals' ride ids, unordered (a loader reads them one get(_:) at a time, then listing() from memory).
+    public func journalIds() throws -> [String] { try journals().map { $0.0 } }
     /// Every readable ride (listing().rides).
     public func list() throws -> [RideStore.Summary] { try listing().rides }
 
