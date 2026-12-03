@@ -17,9 +17,15 @@ final class FakeNoticeCenter: NoticeCenter {
     private(set) var delivered: [String: NoticeRequest] = [:]
     private(set) var pending: [String: NoticeRequest] = [:]
     private(set) var adds = 0
-    var tapped: ((NoticeKind, String) -> Void)?
+    var tapped: ((NoticeKind, String, String, String) -> Void)?
+    /// iOS's first answer held back (it comes a moment after launch) until `answer()`.
+    var holdPermission = false
+    private var held: [(NoticePermission) -> Void] = []
 
-    func permission(_ reply: @escaping (NoticePermission) -> Void) { reply(permissionNow) }
+    func permission(_ reply: @escaping (NoticePermission) -> Void) {
+        if holdPermission { held.append(reply) } else { reply(permissionNow) }
+    }
+    func answerHeld() { holdPermission = false; let h = held; held = []; h.forEach { $0(permissionNow) } }
     func ask(_ reply: @escaping (Bool) -> Void) {
         prompts += 1
         if permissionNow == .notAsked { permissionNow = answer }
@@ -40,13 +46,15 @@ final class FakeNoticeCenter: NoticeCenter {
         for (id, r) in pending {
             guard let at = r.at, let date = calendar.date(from: at), Int64(date.timeIntervalSince1970 * 1000) <= wall else { continue }
             pending[id] = nil
-            delivered[id] = NoticeRequest(kind: r.kind, scope: r.scope, title: r.title, body: r.body)
+            var shown = NoticeRequest(kind: r.kind, scope: r.scope, title: r.title, body: r.body)
+            shown.tag = r.tag
+            delivered[id] = shown
         }
     }
     /// The rider taps a notice that is showing (auto-cancel).
     func tap(_ id: String) {
         guard let r = delivered.removeValue(forKey: id) else { return XCTFail("not showing: " + id) }
-        tapped?(r.kind, r.scope)
+        tapped?(r.kind, r.scope, r.title, r.body)
     }
     var all: Set<String> { Set(delivered.keys).union(pending.keys) }
 }
@@ -295,11 +303,12 @@ final class NotificationsTests: XCTestCase {
         }
         poster.plan()
         let id = NoticeRequest.id(.maintenance, "A")
-        let at = center.pending[id]?.at
+        XCTAssertEqual(planned("A").count, 1)
+        let at = planned("A").first?.at
         // Feb 15 + 30 days = Mar 17, after the change to daylight time on Mar 8: still noon local.
         XCTAssertEqual(at?.month, 3); XCTAssertEqual(at?.day, 17); XCTAssertEqual(at?.hour, 12); XCTAssertEqual(at?.minute, 0)
         XCTAssertNil(at?.timeZone, "local fields: noon wherever the phone is that day")
-        XCTAssertEqual(center.pending[id]?.title, L.maintenanceNoticeTitle(1, name: "Scoot"))
+        XCTAssertEqual(planned("A").first?.title, L.maintenanceNoticeTitle(1, name: "Scoot"))
         XCTAssertEqual(jobs.last, true, "a time reminder asks for the daily check")
         XCTAssertTrue(center.delivered.isEmpty)
         // A relaunch: a new poster over the same storage plans the same notice, once.
@@ -309,17 +318,17 @@ final class NotificationsTests: XCTestCase {
         XCTAssertEqual(center.pending, before)
         // iOS shows it at noon on the day; Volt opens a day later and its check finds it due: one notice, replaced in place.
         center.fire(upTo: wall(2026, 3, 17, 12, 0), zone: zone)
-        XCTAssertNotNil(center.delivered[id])
+        XCTAssertEqual(center.delivered.count, 1)
         now = wall(2026, 3, 18)
         poster.check("A")
-        XCTAssertEqual(center.delivered.count, 1)
-        XCTAssertNil(center.pending[id], "nothing more is due later")
+        XCTAssertEqual(Array(center.delivered.keys), [id], "Volt's check stands for the one iOS showed: one notice")
+        XCTAssertTrue(planned("A").isEmpty, "nothing more is due later")
         // Marked done on the page: the quiet check takes the notice back and plans the next one.
         book.keeper.listener = { scope, forgotten in poster.changed(scope, forgotten: forgotten) }
         book.keeper.update("A") { s in MaintenancePolicy.markDone(&s.reminders[0], doneWall: now, accKmThen: .nan, nowWall: now) }
         XCTAssertNil(center.delivered[id], "a reminder marked done doesn't leave its notice behind")
-        XCTAssertEqual(center.pending[id]?.at?.month, 4)
-        XCTAssertEqual(center.pending[id]?.at?.day, 17)
+        XCTAssertEqual(planned("A").first?.at?.month, 4)
+        XCTAssertEqual(planned("A").first?.at?.day, 17)
         // Deleted: nothing planned, and the daily check is dropped.
         book.keeper.update("A") { $0.reminders.removeAll() }
         XCTAssertTrue(center.all.isEmpty)
@@ -350,8 +359,104 @@ final class NotificationsTests: XCTestCase {
         book.keeper.update("A") { s in MaintenancePolicy.snooze(&s.reminders[0], days: 3, nowWall: now, accKmNow: .nan, zone: zone) }
         poster.changed("A", forgotten: false)
         XCTAssertNil(center.delivered[id], "snoozed: the notice goes")
-        let at = center.pending[id]?.at
+        let at = planned("A").first?.at
         XCTAssertEqual(at?.day, 12); XCTAssertEqual(at?.hour, 18); XCTAssertEqual(at?.minute, 30)
+    }
+
+    /// The planned maintenance notices of a scooter, nearest first.
+    private func planned(_ scope: String) -> [NoticeRequest] {
+        let prefix = NoticeRequest.id(.maintenance, scope) + "@"
+        return center.pending.filter { $0.key.hasPrefix(prefix) }.sorted { $0.key < $1.key }.map(\.value)
+    }
+
+    /// #721 r1 gate 1: every future due moment is planned, each with what is due then; the launch after they showed
+    /// leaves one notice for the scooter.
+    func testEveryFutureDueMomentIsPlannedAndOneNoticeRemainsAfterTheNextLaunch() {
+        let storage = Prefs()
+        var now = wall(2026, 4, 3)
+        let book = timeBook(storage, now: { now })
+        let n = notices()
+        let poster = MaintenanceNotices(notices: n, book: book, name: { _ in "Scoot" }, saved: { ["A"] })
+        book.keeper.update("A") { s in
+            s.on = true
+            _ = MaintenanceView.add(&s, task: "brakes", name: "", km: nil, days: 2, months: 0, notify: true, baseWall: now, typedRawKm: .nan, nowWall: now)
+            _ = MaintenanceView.add(&s, task: "lights", name: "", km: nil, days: 7, months: 0, notify: true, baseWall: now + 1, typedRawKm: .nan, nowWall: now + 1)
+        }
+        poster.plan()
+        let plans = planned("A")
+        XCTAssertEqual(plans.map { $0.at?.day }, [5, 10], "the 5th and the 10th, both")
+        XCTAssertEqual(plans.map(\.title), [L.maintenanceNoticeTitle(1, name: "Scoot"), L.maintenanceNoticeTitle(2, name: "Scoot")],
+                       "each says what is due then")
+        // Volt stays closed from the 3rd to the 12th: iOS shows both.
+        center.fire(upTo: wall(2026, 4, 12), zone: zone)
+        XCTAssertEqual(center.delivered.count, 2)
+        // The next launch (a new layer over the same center): one notice stands for the scooter.
+        now = wall(2026, 4, 12)
+        let n2 = Notices(center: center, defaults: defaults)
+        let poster2 = MaintenanceNotices(notices: n2, book: timeBook(storage, now: { now }), name: { _ in "Scoot" }, saved: { ["A"] })
+        n2.maintenance = poster2
+        n2.tidy(saved: ["A"]) { fired in
+            for scope in fired { poster2.check(scope) }
+            poster2.plan()
+        }
+        XCTAssertEqual(Array(center.delivered.keys), [NoticeRequest.id(.maintenance, "A")])
+        XCTAssertEqual(center.delivered.values.first?.title, L.maintenanceNoticeTitle(2, name: "Scoot"))
+        XCTAssertTrue(center.pending.isEmpty)
+    }
+
+    /// Inside iOS's limit, shared fairly: each scooter gets its share, the rest goes to the nearest moments.
+    func testThePlanStaysInsideTheBudgetSharedBetweenScooters() {
+        let saved = MaintenanceNotices.budget
+        defer { MaintenanceNotices.budget = saved }
+        MaintenanceNotices.budget = 4
+        let storage = Prefs()
+        let now = wall(2026, 4, 3)
+        let book = timeBook(storage, now: { now })
+        let poster = MaintenanceNotices(notices: notices(), book: book, name: { _ in "" }, saved: { ["A", "B", "C"] })
+        for (k, scope) in ["A", "B", "C"].enumerated() {
+            book.keeper.update(scope) { s in
+                s.on = true
+                for (i, days) in [2 + k, 9, 20].enumerated() {
+                    _ = MaintenanceView.add(&s, task: ["brakes", "lights", "steering"][i], name: "", km: nil, days: days, months: 0,
+                                            notify: true, baseWall: now + Int64(i), typedRawKm: .nan, nowWall: now + Int64(i))
+                }
+            }
+        }
+        poster.plan()
+        XCTAssertEqual(center.pending.count, 4)
+        for scope in ["A", "B", "C"] { XCTAssertGreaterThanOrEqual(planned(scope).count, 1, scope) }
+        XCTAssertEqual(planned("A").map { $0.at?.day }, [5, 12], "the spare one is the nearest left: A's 12th")
+    }
+
+    /// #721 r1 gate 4: the first plan waits for iOS's first answer.
+    func testTheFirstPlanWaitsForIOSsAnswer() throws {
+        let storage = InMemoryScooterListStorage()
+        let book = MaintenanceBook(storage: UserDefaultsMaintenanceStorage(defaults))
+        let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:0D", advertisedPid: SimulationScene.advertisedPid)
+        let scope = scooter.id.uuidString
+        let real = Int64(Date().timeIntervalSince1970 * 1000), day: Int64 = 86_400_000
+        // Due three days ago, seen then with notifications off; snoozed for a day two days ago: the snooze has ended.
+        book.keeper.update(scope) { s in
+            s.on = true
+            _ = MaintenanceView.add(&s, task: "brakes", name: "", km: nil, days: 7, months: 0, notify: true, baseWall: real - 10 * day,
+                                    typedRawKm: .nan, nowWall: real - 10 * day)
+        }
+        center.permissionNow = .denied
+        MaintenanceNotify.check(book.keeper, scope, real - 3 * day, .current, quiet: false, live: { true },
+                                poster: MaintenanceNotices(notices: Notices(center: center, defaults: defaults), book: book, name: { _ in "" }, saved: { [] }))
+        book.keeper.update(scope) { s in MaintenancePolicy.snooze(&s.reminders[0], days: 1, nowWall: real - 2 * day, accKmNow: .nan, zone: .current) }
+        let seenBefore = book.keeper.seen(scope)
+        // Allowed in Settings since; Volt launches and iOS answers a moment later.
+        center.permissionNow = .allowed
+        center.holdPermission = true
+        AppModel.makeNoticeCenter = { [center] in center! }
+        let model = AppModel(storage: storage, secrets: InMemorySecretBackend(), settings: defaults, policyClock: ManualScheduler())
+        model.store.put(scooter)
+        XCTAssertEqual(model.maintenance.keeper.seen(scope), seenBefore, "nothing checked before the answer")
+        XCTAssertTrue(center.delivered.isEmpty)
+        center.answerHeld()
+        XCTAssertEqual(center.delivered[NoticeRequest.id(.maintenance, scope)]?.title, L.maintenanceNoticeTitle(1, name: model.displayName(scooter)),
+                       "the ended snooze's check posts once iOS has said yes")
     }
 
     // MARK: a ride's automatic end
@@ -382,6 +487,12 @@ final class NotificationsTests: XCTestCase {
         // A new ride withdraws it.
         rides.began()
         XCTAssertTrue(center.all.isEmpty)
+        // #721 r1 gate 5: a plan from an earlier run survives a launch that recovers nothing (a background refresh).
+        rides.countdown(deadline)
+        let later = Notices(center: center, defaults: defaults)
+        later.tidy(saved: ["A"])
+        XCTAssertNotNil(center.pending[id], "left for recovery")
+        rides.countdown(nil)
         // Too short to keep: nothing says it was saved, and the planned notice goes.
         rides.countdown(deadline)
         center.fire(upTo: deadline, zone: zone)
@@ -440,6 +551,21 @@ final class NotificationsTests: XCTestCase {
         XCTAssertEqual(opened?.scope, aScope)
         if let opened { NoticeTaps.route(opened, model: model, router: router) }
         XCTAssertEqual(router.path, [.service, .maintenance])
+        // #721 r1 gates 2 and 3: a schedule-test tap clears open sheets and, in a process with no result (iOS ended
+        // Volt), shows the result from the notice's own words, for the scooter it is about.
+        model.select(a.id)
+        router.maintenanceSheet = .add(nil)
+        router.settingsSheet = .language
+        router.path = []
+        model.notices.post(NoticeRequest(kind: .scheduleTest, scope: aScope, title: "Scheduled charging works", body: "The result."))
+        center.tap(NoticeRequest.id(.scheduleTest, aScope))
+        NoticeTaps.route(model.notices.opened!, model: model, router: router)
+        XCTAssertNil(router.maintenanceSheet); XCTAssertNil(router.settingsSheet)
+        XCTAssertEqual(router.path, [.battery])
+        XCTAssertEqual(model.chargeSchedule.testDialog?.title, "Scheduled charging works")
+        XCTAssertEqual(model.chargeSchedule.testDialog?.text, "The result.")
+        model.select(b.id)
+        XCTAssertNil(model.chargeSchedule.testDialog, "never on another scooter's page")
         // A scooter no longer saved: Volt as it was.
         router.path = []
         NoticeTaps.route(Notices.Opened(kind: .maintenance, scope: UUID().uuidString), model: model, router: router)
@@ -455,7 +581,7 @@ final class NotificationsTests: XCTestCase {
         model.notices.post(NoticeRequest(kind: .chargeDone, scope: s, title: "t", body: "b"))
         model.notices.post(NoticeRequest(kind: .missedStart, scope: s, title: "t", body: "b"))
         model.notices.post(NoticeRequest(kind: .maintenance, scope: s, title: "t", body: "b"))
-        XCTAssertTrue(model.forget(a.id, ownerConfirmedSaved: true))
+        XCTAssertTrue(model.forget(a.id), "a scooter without a key goes at once")
         XCTAssertTrue(center.all.isEmpty, "forgetting a scooter withdraws all its notices")
         // The book's check points: the first reading of a connection, a reading that changed the count, the end.
         var points: [String] = []
