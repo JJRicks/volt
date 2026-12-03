@@ -109,14 +109,26 @@ final class RideRecordingTests: XCTestCase {
     }
 
     /// Lets the rides queue finish and the main thread take its hand-backs.
+    /// Runs the rides queue dry, then the main queue up to everything the queue posted to it (a step's outcome, an
+    /// automatic stop), however slowly the runner gets there. It once ran the main thread for a fixed 10 ms instead:
+    /// eleven minutes of ticks post 660 card updates and the stop comes last, so a slow runner returned before the stop
+    /// and `recording` was still true (testNoMotionForTenMinutesEndsTheRide on GitHub, Dec 2).
     private func settle(_ until: () -> Bool = { true }, timeout: TimeInterval = 30) {
         let end = Date().addingTimeInterval(timeout)
         repeat {
             model.rides.drain()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            runMainQueue(until: end)
         } while !until() && Date() < end
         model.rides.drain()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        runMainQueue(until: end)
+    }
+
+    /// Runs the main thread until a block posted to the main queue now has run: every block posted before it has run
+    /// too (the main queue is first in, first out). The deadline is only a ceiling against a hang.
+    private func runMainQueue(until end: Date) {
+        var reached = false
+        DispatchQueue.main.async { reached = true }
+        while !reached && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     }
 
     /// Runs the main thread until `until` holds, without waiting on the rides queue (which a test may hold at a read).

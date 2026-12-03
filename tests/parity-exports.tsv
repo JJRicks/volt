@@ -26,5 +26,6 @@ riding	ParityExportRiding.build
 riding-chips	ParityExportRidingChips.build
 riding-night	ParityExportRidingNight.build
 settings	ParityExportSettings.build
+setup	ParityExportSetup.build
 text	ParityExportText.build
 units	ParityExportUnits.units

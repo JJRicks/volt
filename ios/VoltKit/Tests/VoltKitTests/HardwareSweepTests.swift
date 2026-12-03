@@ -631,14 +631,31 @@ final class HardwareSweepTests: XCTestCase {
 
     // MARK: #698 follow-ups
 
+    private static let salt: [UInt8] = Array(0..<16)
+    private func tag(_ text: String) throws -> String { HardwareSweep.addressTag(try XCTUnwrap(HardwareAddress(text: text)), salt: Self.salt) }
+
     func testAnAddressTagIsTheSameInEitherByteOrderAndHidesTheAddress() throws {
         let a = try XCTUnwrap(HardwareAddress(text: "AA:BB:CC:DD:EE:01"))
-        let reversed = try XCTUnwrap(HardwareAddress(text: "01:EE:DD:CC:BB:AA"))
-        let other = try XCTUnwrap(HardwareAddress(text: "AA:BB:CC:DD:EE:02"))
-        XCTAssertEqual(HardwareSweep.addressTag(a), HardwareSweep.addressTag(reversed))
-        XCTAssertNotEqual(HardwareSweep.addressTag(a), HardwareSweep.addressTag(other))
-        XCTAssertEqual(HardwareSweep.addressTag(a).count, 8)
-        XCTAssertFalse(HardwareSweep.addressTag(a).lowercased().contains("ddee"), "no run of the address in the tag")
+        XCTAssertEqual(try tag("AA:BB:CC:DD:EE:01"), try tag("01:EE:DD:CC:BB:AA"))
+        XCTAssertNotEqual(try tag("AA:BB:CC:DD:EE:01"), try tag("AA:BB:CC:DD:EE:02"))
+        XCTAssertEqual(try tag("AA:BB:CC:DD:EE:01").count, 8)
+        XCTAssertFalse(try tag("AA:BB:CC:DD:EE:01").lowercased().contains("ddee"), "no run of the address in the tag")
+        // #726 F04: salted per install, so a known address (or prefix) can't be searched for without this phone's salt.
+        XCTAssertNotEqual(HardwareSweep.addressTag(a, salt: Self.salt), HardwareSweep.addressTag(a, salt: Array(repeating: 7, count: 16)))
+        XCTAssertNotEqual(HardwareSweep.addressTag(a, salt: Self.salt), HardwareSweep.addressTag(a, salt: []))
+    }
+
+    func testTheAddressSaltIsMadeOnceAtRandomAndKept() throws {
+        let suite = "sweep-salt-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = HardwareSweep.addressSalt(defaults)
+        XCTAssertEqual(first.count, 16)
+        XCTAssertEqual(HardwareSweep.addressSalt(defaults), first, "kept")
+        let otherSuite = "sweep-salt-\(UUID().uuidString)"
+        let other = try XCTUnwrap(UserDefaults(suiteName: otherSuite))
+        defer { other.removePersistentDomain(forName: otherSuite) }
+        XCTAssertNotEqual(HardwareSweep.addressSalt(other), first, "another install draws its own")
     }
 
     /// Item 1: forgotten and added again (a new saved id), the scooter's earlier trail is still its own: by the serial's
@@ -656,16 +673,18 @@ final class HardwareSweepTests: XCTestCase {
         XCTAssertTrue(refused.verdict.hasPrefix("REFUSED"), refused.verdict)
         XCTAssertEqual(bySerial.trail.entries, [old])
 
-        // Acknowledged: the old id's entry is cleared, and the run's own entries are cleared after each restore.
+        // Acknowledged: the run goes ahead and its own entries are cleared after each restore. #726 F05: a serial-only
+        // match (four characters another scooter may share) is never cleared: the next run asks again.
         let acked = Rig()
         acked.trail.entries = [old]
         let ran = acked.run(.init(mode: .run, acknowledgeUnfinished: true)).report
         XCTAssertTrue(ran.verdict.hasPrefix("PASS"), HardwareSweep.text(ran))
-        XCTAssertEqual(acked.trail.entries, [])
+        XCTAssertEqual(acked.trail.entries, [old])
+        XCTAssertEqual(acked.run(.init(mode: .run)).report.unfinished, old, "it still asks")
 
         // By address tag, before connecting (the entry's serial ending differs: the tag decides).
         let address = try XCTUnwrap(HardwareAddress(text: "AA:BB:CC:DD:EE:01"))
-        let tag = HardwareSweep.addressTag(address)
+        let tag = HardwareSweep.addressTag(address, salt: Self.salt)
         var tagged = old
         tagged.serialLast4 = "0000"
         tagged.addressTag = tag
@@ -674,10 +693,16 @@ final class HardwareSweepTests: XCTestCase {
         byTag.trail.entries = [tagged]
         XCTAssertEqual(byTag.run(.init(mode: .run)).report.unfinished, tagged)
         XCTAssertTrue(byTag.changes.isEmpty)
+        // A tag match is sure: acknowledged, it is cleared.
+        let byTagAcked = Rig()
+        byTagAcked.ref = byTag.ref
+        byTagAcked.trail.entries = [tagged]
+        _ = byTagAcked.run(.init(mode: .run, acknowledgeUnfinished: true))
+        XCTAssertEqual(byTagAcked.trail.entries, [])
 
         // A different address rules it out, even with the same serial ending: shown, never blocking.
         var elsewhere = old
-        elsewhere.addressTag = HardwareSweep.addressTag(try XCTUnwrap(HardwareAddress(text: "AA:BB:CC:DD:EE:02")))
+        elsewhere.addressTag = try self.tag("AA:BB:CC:DD:EE:02")
         let other = Rig()
         other.ref = HardwareSweep.ScooterRef(id: "scooter-NEW", name: "Commuter", addressTag: tag)
         other.trail.entries = [elsewhere]
@@ -826,6 +851,62 @@ final class HardwareSweepTests: XCTestCase {
         XCTAssertTrue(report.readingsNotReread.contains(HardwareSweep.chargeStartReading), "\(report.readingsNotReread)")
         XCTAssertFalse(report.readingsAfter.isEmpty, "the re-read status's readings are kept")
         XCTAssertTrue(Set(report.readingsAfter.keys).isDisjoint(with: report.readingsNotReread))
+    }
+
+    /// #726 F05: clearing (and saving) on a file trail removes only entries surely this scooter's (its id or tag); an
+    /// entry matching by the serial's last 4 alone stays, and still asks.
+    func testTheFileTrailNeverClearsASerialOnlyMatch() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("sweep-trail-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let trail = FileHardwareSweepTrail(url: url)
+        let me = HardwareSweep.ScooterRef(id: "NEW", name: "Commuter", serialLast4: "4567", addressTag: try tag("AA:BB:CC:DD:EE:01"))
+        let serialOnly = HardwareSweep.TrailEntry(scooterID: "OTHER", scooterName: "Spare", serialLast4: "4567", control: "headlight",
+                                                  original: 1, originalLabel: "On", target: 0, targetLabel: "Off", startedUTC: "x")
+        var byTag = serialOnly
+        byTag.scooterID = "OLD"; byTag.serialLast4 = "9999"; byTag.addressTag = me.addressTag
+        try trail.save(serialOnly)
+        try trail.save(byTag)
+        XCTAssertEqual(trail.load(), [serialOnly, byTag])
+        XCTAssertEqual(serialOnly.match(me), .serial)
+        XCTAssertTrue(serialOnly.belongs(to: me))
+        XCTAssertFalse(serialOnly.surelyBelongs(to: me))
+        try trail.clear(me)
+        XCTAssertEqual(trail.load(), [serialOnly], "the tag match is cleared; the serial-only one stays")
+        let mine = HardwareSweep.TrailEntry(scooterID: "NEW", scooterName: "Commuter", serialLast4: "4567", addressTag: me.addressTag,
+                                            control: "turn_sound", original: 0, originalLabel: "Off", target: 1, targetLabel: "On", startedUTC: "y")
+        try trail.save(mine)
+        XCTAssertEqual(trail.load(), [serialOnly, mine], "saving replaces only this scooter's sure entry")
+    }
+
+    /// #726 F06: with no full status at all, the charging start time's reading (compared, never written) is listed as
+    /// having no original, not left out.
+    func testTheChargingStartReadingIsListedWhenNoFullStatusArrives() {
+        let rig = Rig { s in s.replies[.vehicle] = Array(s.replies[.vehicle]![0..<26]) }
+        let report = rig.run(.init(mode: .run)).report
+        XCTAssertNil(report.settingsBefore[HardwareSweep.chargeStartReading])
+        XCTAssertNil(report.settingsAfter[HardwareSweep.chargeStartReading])
+        XCTAssertTrue(report.noOriginal.contains(HardwareSweep.chargeStartReading), "\(report.noOriginal)")
+        XCTAssertTrue(report.verdict.hasPrefix("CHECK"), report.verdict)
+    }
+
+    /// #726 F08: readingsNotReread names the readings the before-snapshot had and the after-snapshot didn't re-read,
+    /// not whatever the session holds at the end.
+    func testReadingsNotReReadComeFromTheBeforeSnapshot() {
+        var shortened = false, pushed = false
+        let rig = Rig()
+        rig.watch = { r in
+            // Mid-sweep, one home report (new readings the before-snapshot never had, never re-read after).
+            if !pushed && !r.changes.isEmpty { pushed = true; r.scooter.push(0x90, [0, 0, 1, 80, 0, 0, 30]) }
+            if !shortened, let runner = r.runner, !runner.report.plan.steps.isEmpty, runner.report.steps.count == runner.report.plan.steps.count {
+                shortened = true
+                r.scooter.replies[.vehicle] = Array(r.scooter.replies[.vehicle]![0..<26])
+            }
+        }
+        let report = rig.run(.init(mode: .run)).report
+        XCTAssertTrue(pushed)
+        XCTAssertFalse(report.readingsNotReread.contains("remaining_range_km"), "\(report.readingsNotReread)")
+        XCTAssertEqual(Set(report.readingsNotReread), Set(report.readingsBefore.keys).subtracting(report.readingsAfter.keys))
+        XCTAssertTrue(Set(report.readingsNotReread).isSubset(of: Set(report.readingsBefore.keys)))
     }
 }
 #endif
