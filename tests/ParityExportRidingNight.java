@@ -98,7 +98,9 @@ final class ParityExportRidingNight {
         for (int i = 0; i < 600; i++) {
             double lat = random.nextDouble() * 180 - 90, lon = random.nextDouble() * 360 - 180;
             long t = 1_700_000_000_000L + (long) (random.nextDouble() * 4e10);
-            out.open('[').num(t).dbl(lat).dbl(lon).dbl(SunTimes.altitude(t, lat, lon)).close(']');
+            // In micro-degrees: Math.sin and friends may round a last bit differently from one JVM run to the next (JIT
+            // intrinsics against the interpreter), so the raw double isn't a stable golden value.
+            out.open('[').num(t).dbl(lat).dbl(lon).num(Math.round(SunTimes.altitude(t, lat, lon) * 1e6)).close(']');
         }
         out.close(']');
         out.key("nights").open('[');
