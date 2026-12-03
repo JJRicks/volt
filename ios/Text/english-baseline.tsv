@@ -3,6 +3,7 @@
 file	count	why
 ios/App/Sources/Backup/AppBackupHost.swift	1	log message (os Logger interpolation), not shown
 ios/App/Sources/Connection/ScooterConnection.swift	2	log messages (os Logger interpolation), not shown
+ios/App/Sources/Rides/RideAutoExportRunner.swift	1	Java's own Unavailable message (RideAutoExportFolder.find), not shown: the row and notice say it
 ios/App/Sources/Theme.swift	4	font names
 ios/VoltKit/Sources/VoltKit/App/DashboardReadings.swift	1	Telemetry group id compared, not shown
 ios/VoltKit/Sources/VoltKit/App/HardwareAddress.swift	1	debug description
