@@ -14,8 +14,9 @@ public protocol HistoryDatabase {
     func validate(_ database: URL) throws
     /// Storage.historyProfiles: the profile IDs (`profiles.name` rows) of a validated database, in its order.
     func profiles(_ database: URL) throws -> [String]
-    /// Storage.mergeHistory: a closed, checked copy of `live` (may be nil) plus `incoming`'s rows, remapped source →
-    /// destination profile, this phone's rows winning. Used by the restore (next pull request), not by staging.
+    /// Storage.mergeHistory: a closed, checked and flushed copy of `live` (may be nil) plus `incoming`'s rows, remapped
+    /// source → destination profile, this phone's rows winning; `live` is never touched. The restore validates it and
+    /// flushes it again (F_FULLFSYNC) before it replaces the live database. Not used by staging.
     func merge(live: URL?, incoming: URL, mapping: [String: String], out: URL) throws
 }
 

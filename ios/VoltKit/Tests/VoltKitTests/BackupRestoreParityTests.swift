@@ -490,4 +490,143 @@ final class BackupRestoreParityTests: XCTestCase {
         XCTAssertFalse(BackupRecovery.needed(store, rides: store.rides))
         XCTAssertThrowsError(try BackupTransaction.apply(store, plan, planner: GoldenPlanner(plan)), "a removed staging cannot be applied")
     }
+
+    // MARK: - durability and protection (review F06, F04, F01, F03)
+
+    /// Records every flush and every live-protection call (the platform's own call, through a wrapper).
+    final class Watch: BackupPlatform {
+        let inner: BackupPlatform, root: String
+        var flushed: [String: Int] = [:], live: [String] = [], platformLive: [String] = []
+        init(_ inner: BackupPlatform, root: URL) { self.inner = inner; self.root = root.standardizedFileURL.path + "/" }
+        func relative(_ path: String) -> String {
+            let p = URL(fileURLWithPath: path).standardizedFileURL.path
+            return p.hasPrefix(root) ? String(p.dropFirst(root.count)) : p
+        }
+        func event(_ e: Durable.Event) {
+            switch e {
+            case .flushed(let p): flushed[relative(p), default: 0] += 1
+            case .live(let p): live.append(relative(p))
+            }
+        }
+        func pbkdf2SHA256(password: [UInt8], salt: [UInt8], iterations: Int, length: Int) throws -> [UInt8] { try inner.pbkdf2SHA256(password: password, salt: salt, iterations: iterations, length: length) }
+        func sealGCM(key: [UInt8], nonce: [UInt8], aad: [UInt8], plain: UnsafeRawBufferPointer) throws -> [UInt8] { try inner.sealGCM(key: key, nonce: nonce, aad: aad, plain: plain) }
+        func openGCM(key: [UInt8], nonce: [UInt8], aad: [UInt8], sealed: [UInt8]) -> [UInt8]? { inner.openGCM(key: key, nonce: nonce, aad: aad, sealed: sealed) }
+        func sha256() -> BackupHasher { inner.sha256() }
+        func md5(_ bytes: [UInt8]) -> [UInt8] { inner.md5(bytes) }
+        func protectPrivateFolder(_ url: URL) { inner.protectPrivateFolder(url) }
+        func protectLive(_ url: URL) throws { platformLive.append(relative(url.path)); try inner.protectLive(url) }
+    }
+    func watching<T>(_ root: URL, _ body: (Watch) throws -> T) rethrows -> T {
+        let saved = Backup.platform
+        let watch = Watch(saved, root: root)
+        Backup.platform = watch
+        Durable.observer = { watch.event($0) }
+        defer { Backup.platform = saved; Durable.observer = nil }
+        return try body(watch)
+    }
+    func goldenFiles(_ state: [String: String], _ prefix: String) -> [String] { state.keys.filter { $0.hasPrefix(prefix) }.sorted() }
+
+    /// Every file the transaction writes and relies on gets one full flush; every file moved into live storage gets the
+    /// live class, through the platform.
+    func testApplyFlushesEveryRecordAndMakesMovedFilesLive() throws {
+        for item in cases {
+            let mode = item["mode"] as! String
+            let (store, plan) = try phone(item, "flush-" + mode)
+            let stage = "no_backup/app-data-transfer/stage-" + BackupRestoreStore.stageId
+            let t = "no_backup/app-data-transfer/transaction/"
+            let watch = try watching(store.root) { w -> Watch in try BackupTransaction.apply(store, plan, planner: GoldenPlanner(plan)); return w }
+            var expected = [stage + "/prefs.bin": 1, t + "scope.bin": 1, t + "previous/prefs.bin": 1, t + "additions.bin": 1, t + "state.tmp": 2]
+            if plan.history { expected[t + "previous/database/telemetry-history.db"] = 1 }
+            if plan.history && !plan.replace { expected[stage + "/merged.db"] = 1 }
+            for path in goldenFiles(map(json["phone"]).filter { $0.value != "" }, "files/") where plan.replace {
+                expected[t + "previous/" + path] = 1   // the snapshot of every replaced folder's file
+            }
+            for (path, n) in expected { XCTAssertEqual(watch.flushed[path], n, "\(mode): \(path) flushed \(watch.flushed[path] ?? 0) times") }
+            XCTAssertEqual(watch.live, watch.platformLive, "every live call reaches the platform")
+            for path in plan.additions { XCTAssertTrue(watch.live.contains(t + "incoming/data/files/" + path), "\(mode): \(path) made live before its move") }
+            if plan.replace {
+                let moved = goldenFiles(map(item["staged"]).filter { $0.value != "" }, "data/files/")
+                XCTAssertFalse(moved.isEmpty, "the staged folders hold files")
+                for path in moved {
+                    XCTAssertTrue(watch.live.contains(t + "incoming/" + path), "\(mode): \(path) made live before its folder moved")
+                }
+                if plan.history { XCTAssertTrue(watch.live.contains(t + "incoming/data/database/telemetry-history.db"), mode) }
+            } else if plan.history {
+                XCTAssertTrue(watch.live.contains(t + "incoming/merged.db"), "\(mode): the merged database made live")
+            }
+            XCTAssertEqual(try store.state(), map(item["after"]), mode)
+        }
+    }
+
+    /// A rollback flushes every file it puts back, and gives each the live class.
+    func testRollbackFlushesAndMakesRestoredFilesLive() throws {
+        let item = cases.first { ($0["mode"] as! String) == "replace" }!
+        let (store, plan) = try phone(item, "rollback-flush")
+        store.crashStep = "preferences"
+        let planner = GoldenPlanner(plan)
+        guard case .died = store.run({ try BackupTransaction.apply(store, plan, planner: planner) }) else { return XCTFail("no death") }
+        let reopened = try BackupRestoreStore(store.root)
+        let watch = try watching(store.root) { w -> Watch in XCTAssertTrue(try BackupTransaction.recover(reopened)); return w }
+        let restored = goldenFiles(map(json["phone"]).filter { $0.value != "" }, "files/")
+        XCTAssertFalse(restored.isEmpty)
+        for path in restored {
+            XCTAssertEqual(watch.flushed[path], 1, "\(path) flushed once as it is put back")
+            XCTAssertTrue(watch.live.contains(path), "\(path) made live as it is put back")
+        }
+        if plan.history {
+            XCTAssertEqual(watch.flushed["databases/telemetry-history.db"], 1)
+            XCTAssertTrue(watch.live.contains("databases/telemetry-history.db"))
+        }
+        XCTAssertEqual(watch.flushed["no_backup/app-data-transfer/transaction/state.tmp"], 2, "re-armed, then committed")
+        XCTAssertEqual(watch.live, watch.platformLive)
+        XCTAssertEqual(try reopened.state(), map(item["before"]))
+    }
+
+    /// A marker that reads as neither state: recovery refuses and keeps everything (Java's BackupTransaction.recover
+    /// throws backupEngineRestoreRecoveryRecordUnreadableKeep the same way); once the marker is readable it rolls back.
+    func testUnreadableMarkerKeepsEverything() throws {
+        let item = cases[0]
+        let death = (item["deaths"] as! [[String: Any]]).first { ($0["point"] as! String) == "active" }!
+        let store = try BackupRestoreStore(scratch.appendingPathComponent("marker"))
+        try store.materialise(pairs(death["tree"]), blobs: blobs)
+        try fillIdentities(store.work.appendingPathComponent("transaction/additions.bin"), live: store.files,
+                           staged: store.work.appendingPathComponent("transaction/incoming/data/files"))
+        let marker = store.work.appendingPathComponent("transaction/state")
+        for garbage in ["", "activ", "committed\n", "ACTIVE"] {
+            try Data(garbage.utf8).write(to: marker)
+            let before = try store.tree()
+            XCTAssertThrowsError(try BackupTransaction.recover(store)) { XCTAssertEqual(($0 as? BackupError)?.key, "backup_engine_restore_recovery_record_unreadable_keep") }
+            XCTAssertEqual(try store.tree(), before, "\(garbage.debugDescription): nothing touched")
+        }
+        try Data("active".utf8).write(to: marker)
+        XCTAssertTrue(try BackupTransaction.recover(store))
+        XCTAssertEqual(try store.state(), map(item["before"]))
+    }
+
+    /// A plan whose settings namespaces are not in the registry's order still records the scope in that order, so its
+    /// rollback works.
+    func testPlanInAnotherNamespaceOrderRollsBack() throws {
+        let item = cases[0]
+        for crash in ["active", "preferences", "finish"] {
+            let (store, plan) = try phone(item, "order-" + crash)
+            var reordered = BackupPrefs()
+            let keys = plan.preferences.keys
+            XCTAssertTrue(keys.contains("profiles") && keys.contains("app_settings"))
+            for name in ["profiles"] + keys.filter({ $0 != "profiles" }) { reordered.put(name, plan.preferences[name]!) }
+            XCTAssertNotEqual(reordered.keys, BackupPreferences.namespaces.filter { keys.contains($0) })
+            let odd = BackupPlan(prepared: plan.prepared, categories: plan.categories, replace: plan.replace, mapping: plan.mapping,
+                                 historyMapping: plan.historyMapping, additions: plan.additions, lines: plan.lines, preferences: reordered, history: plan.history)
+            let planner = GoldenPlanner(odd)
+            if crash == "finish" {
+                try BackupTransaction.apply(store, odd, planner: planner)
+                XCTAssertEqual(try store.state(), map(item["after"]))
+                continue
+            }
+            store.crashStep = crash
+            guard case .died = store.run({ try BackupTransaction.apply(store, odd, planner: planner) }) else { XCTFail("no death at \(crash)"); continue }
+            let reopened = try BackupRestoreStore(store.root)
+            XCTAssertTrue(try BackupTransaction.recover(reopened), crash)
+            XCTAssertEqual(try reopened.state(), map(item["before"]), "\(crash): rolled back")
+        }
+    }
 }

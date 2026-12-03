@@ -13,6 +13,11 @@
 // The caller pauses every writer of app data (recorders, the history database, settings) before `apply`, and runs
 // `BackupRecovery.atLaunch` before anything reads a setting, a scooter, a ride or a recording.
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 /// What the restore needs from the app's live data (BackupArchive.Storage, the restore's half). The third pull request
 /// gives the iPhone's stores; `BackupTestStore` (tests) gives a folder with faults.
@@ -94,7 +99,9 @@ public enum BackupTransaction {
         let roots = approved.replace ? FOLDERS : []
         let live = try storage.preferences()
         var previousPrefs = BackupPrefs()
-        for name in approved.preferences.keys { previousPrefs.put(name, live[name] ?? OrderedMap()) }
+        // In the registry's order whatever the plan's order: scope.bin lists these names and rollback requires them equal
+        // to the snapshot's, which BackupPreferences.encode writes in that order.
+        for name in BackupPreferences.namespaces where approved.preferences[name] != nil { previousPrefs.put(name, live[name] ?? OrderedMap()) }
         var previousBytes = try BackupPreferences.encode(previousPrefs, namespaces: previousPrefs.keys)
         defer { previousBytes.wipe() }
         // Free space for the merged copy and the rollback snapshot, checked before any write.
@@ -108,6 +115,8 @@ public enum BackupTransaction {
             if history && !approved.replace {
                 try storage.history.merge(live: databaseExisted ? database : nil, incoming: incomingDatabase, mapping: approved.historyMapping.dictionary, out: merged)
                 try storage.history.validate(merged)
+                // Closed, checked and flushed before it can replace the live database.
+                try Durable.syncFile(merged)
             }
             var bytes = try BackupPreferences.encode(approved.preferences, namespaces: approved.preferences.keys)
             try Durable.writeFile(prepared.directory.appendingPathComponent("prefs.bin"), &bytes)
@@ -119,7 +128,10 @@ public enum BackupTransaction {
         let transaction = storage.work.appendingPathComponent("transaction")
         let previous = transaction.appendingPathComponent("previous"), incoming = transaction.appendingPathComponent("incoming")
         try BackupArchive.ensureNoTransaction(storage)
-        try BackupFiles.mkdir(transaction)
+        // Created exclusively: two restores can never share one record (mkdir(2) fails when it exists).
+        guard mkdir(transaction.path, 0o700) == 0 else {
+            throw BackupError(errno == EEXIST ? "backup_engine_reopen_volt_finish_recovering" : "backup_engine_could_not_prepare_restore")
+        }
         var active = false
         do {
             var scope = JavaDataWriter()
@@ -161,6 +173,7 @@ public enum BackupTransaction {
                 let target = storage.files.appendingPathComponent(path), source = try BackupFiles.contained(data, "files/" + path)
                 try BackupFiles.mkdir(target.deletingLastPathComponent())
                 let owned = try Durable.identity(source)
+                try Durable.makeLive(source)
                 // Same file system; never replaces an existing name (nor one differing only in case), and the file keeps its identity.
                 try Durable.moveNew(source, target)
                 guard owned == (try Durable.identity(target)) else { throw BackupError("backup_engine_recording_storage_changed_during") }
@@ -170,6 +183,7 @@ public enum BackupTransaction {
                 let target = storage.files.appendingPathComponent(root), source = data.appendingPathComponent("files/" + root)
                 try BackupFiles.deleteTree(target)
                 if isDirectory(source) {
+                    try Durable.makeLive(source)
                     do { try FileManager.default.moveItem(at: source, to: target) } catch { throw BackupError("backup_engine_could_not_prepare_restore") }
                 } else { try BackupFiles.mkdir(target) }
                 try storage.step("root:" + root)
@@ -179,6 +193,7 @@ public enum BackupTransaction {
                 let replacement = approved.replace ? data.appendingPathComponent("database/" + DATABASE) : incoming.appendingPathComponent("merged.db")
                 if BackupFiles.isFile(replacement) {
                     try BackupFiles.mkdir(database.deletingLastPathComponent())
+                    try Durable.makeLive(replacement)
                     try Durable.replace(replacement, database)
                 } else { try BackupFiles.deleteTree(database) }
                 try storage.step("database")
@@ -292,11 +307,15 @@ public enum BackupTransaction {
             try BackupFiles.deleteTree(target); try BackupFiles.mkdir(target)
             guard let children = try? FileManager.default.contentsOfDirectory(atPath: source.path) else { throw BackupError("backup_engine_restore_snapshot_incomplete_keep") }
             for child in children { try Durable.copyFile(source.appendingPathComponent(child), target.appendingPathComponent(child), limit: BackupContainer.MAX_FILE_BYTES) }
+            try Durable.makeLive(target)
         }
         if history {
             let database = storage.database
             for suffix in ["", "-journal", "-wal", "-shm"] { try BackupFiles.deleteTree(URL(fileURLWithPath: database.path + suffix)) }
-            if databaseExisted { try Durable.copyFile(previous.appendingPathComponent("database/" + DATABASE), database, limit: BackupArchive.HISTORY_BYTES) }
+            if databaseExisted {
+                try Durable.copyFile(previous.appendingPathComponent("database/" + DATABASE), database, limit: BackupArchive.HISTORY_BYTES)
+                try Durable.makeLive(database)
+            }
         }
         if !prefs.isEmpty { try storage.setPreferences(prefs) }
         try syncLive(storage)
@@ -401,9 +420,10 @@ enum LegacyRestore {
             for file in (try? FileManager.default.contentsOfDirectory(atPath: from.path)) ?? [] {
                 try Durable.copyFile(from.appendingPathComponent(file), target.appendingPathComponent(file), limit: BackupContainer.MAX_FILE_BYTES)
             }
+            try Durable.makeLive(target)
         }
         let db = source.appendingPathComponent("database/" + BackupTransaction.DATABASE)
-        if FileManager.default.fileExists(atPath: db.path) { try Durable.copyFile(db, storage.database, limit: 64 * 1024 * 1024) }
+        if FileManager.default.fileExists(atPath: db.path) { try Durable.copyFile(db, storage.database, limit: 64 * 1024 * 1024); try Durable.makeLive(storage.database) }
         try storage.setPreferences(prefs)
         for name in BackupTransaction.FOLDERS { try storage.syncDirectory(storage.files.appendingPathComponent(name)) }
         try storage.syncDirectory(storage.files)

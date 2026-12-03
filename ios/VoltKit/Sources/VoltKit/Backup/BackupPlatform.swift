@@ -27,6 +27,8 @@ protocol BackupPlatform {
     func md5(_ bytes: [UInt8]) -> [UInt8]
     /// Keep a private folder out of device backups and iCloud, and protect its files while the phone is locked.
     func protectPrivateFolder(_ url: URL)
+    /// Give a file (or folder) moving into the app's live storage the live class: readable after the first unlock.
+    func protectLive(_ url: URL) throws
 }
 
 /// An incremental SHA-256.
@@ -83,6 +85,12 @@ struct ApplePlatform: BackupPlatform {
         try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUnlessOpen], ofItemAtPath: url.path)
         #endif
     }
+    func protectLive(_ url: URL) throws {
+        #if os(iOS)
+        do { try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path) }
+        catch { throw BackupError("backup_engine_could_not_prepare_restore") }
+        #endif
+    }
 }
 
 final class SHA256Hasher: BackupHasher {
@@ -105,6 +113,7 @@ struct LinuxTestPlatform: BackupPlatform {
     func sha256() -> BackupHasher { LinuxTestSHA256Hasher() }
     func md5(_ bytes: [UInt8]) -> [UInt8] { LinuxTestMD5.hash(bytes) }
     func protectPrivateFolder(_ url: URL) {}
+    func protectLive(_ url: URL) throws {}
 }
 
 final class LinuxTestSHA256Hasher: BackupHasher {

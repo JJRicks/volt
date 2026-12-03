@@ -14,6 +14,11 @@ import Glibc
 #endif
 
 enum Durable {
+    /// What the tests watch: each file flushed (by path), each file given the live protection class.
+    enum Event: Equatable { case flushed(String), live(String) }
+    /// Test seam only (nil in the app).
+    nonisolated(unsafe) static var observer: ((Event) -> Void)?
+
     /// Flushes an open descriptor to stable storage.
     static func sync(_ fd: Int32) -> Bool {
         #if canImport(Darwin)
@@ -40,6 +45,18 @@ enum Durable {
             throw BackupError("backup_engine_there_not_enough_available")
         }
         close(fd)
+        observer?(.flushed(url.path))
+    }
+    /// A file (or every file in a folder, and the folder) moving into live storage gets the live class: readable after
+    /// the first unlock, so the recorders can open restored rides and charges with the phone locked. Staging's
+    /// completeUnlessOpen would otherwise travel with the file, as a rename keeps a file's class.
+    static func makeLive(_ url: URL) throws {
+        if BackupTransaction.isDirectory(url) && !BackupFiles.isLink(url) {
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: url.path) else { throw BackupError("backup_engine_restore_storage_cannot_read") }
+            for name in names.sorted() { try makeLive(url.appendingPathComponent(name)) }
+        }
+        try Backup.platform.protectLive(url)
+        observer?(.live(url.path))
     }
     /// Writes a whole small file and syncs it, then wipes the caller's bytes (BackupTransaction.writeFile).
     static func writeFile(_ url: URL, _ bytes: inout [UInt8]) throws {

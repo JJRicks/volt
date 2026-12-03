@@ -96,6 +96,7 @@ extension RideArchive {
                 try BackupFiles.mkdir(target.deletingLastPathComponent())
                 let source = try contained(incoming, path)
                 let owned = try Durable.identity(source)
+                try Durable.makeLive(source)
                 // The private data directories share a file system: a complete staged file moves into place without
                 // replacing an existing name (or one differing only in case); its identity survives.
                 try Durable.moveNew(source, target)
