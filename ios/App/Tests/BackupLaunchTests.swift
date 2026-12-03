@@ -77,6 +77,20 @@ final class BackupLaunchTests: XCTestCase {
         XCTAssertNil(model.keys.keyText(for: id))
     }
 
+    /// #724 r2: VoltApp.init makes the session, its model and VoltAppDelegate.model before it returns (didFinishLaunching
+    /// comes next and makes the one Bluetooth central from that model), with backup recovery first.
+    func testVoltAppInitMakesTheModelBeforeLaunchFinishes() throws {
+        let kept = VoltAppDelegate.model
+        defer {
+            VoltAppDelegate.model = kept
+            if let kept { AppBackupHost.register(kept) } // the host app's own model writes again
+        }
+        VoltAppDelegate.model = nil
+        _ = VoltApp()
+        XCTAssertNotNil(VoltAppDelegate.model, "set while VoltApp.init ran, not when SwiftUI first reads the session")
+        XCTAssertNotNil(AppBackupHost.storage, "backup recovery ran first")
+    }
+
     /// #724 review 1: a pending new key (typed on Add, waiting for its owner check) is in no backup, so a backup of the
     /// saved key doesn't cover it: Forget waits for the owner's word that it's saved. A pending key alone (no saved key
     /// left) asks the same.

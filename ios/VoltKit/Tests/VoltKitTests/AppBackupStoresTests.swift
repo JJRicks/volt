@@ -396,6 +396,22 @@ final class AppBackupStoresTests: XCTestCase {
 
     // MARK: - #718 review
 
+    /// #724 r2: a profile restored as a shared user's (role 1) whose owner key this iPhone holds (typed before its first
+    /// owner check turned it into the owner's) is guarded like an owner's: Replace everything with a backup lacking it is
+    /// refused until a saved backup holds that key.
+    func testReplaceGuardsARoleOneProfileWhoseKeyThisPhoneHolds() throws {
+        let p = try phone("role-one")
+        let c = try withScooterC(p)
+        p.defaults.set([c.uuidString: "{\"role\":1}"], forKey: AppBackupStorage.EXTRAS)
+        let before = try snapshot(p)
+        XCTAssertThrowsError(try AppBackup.plan(p.storage, try staged(p), BackupArchive.CATEGORIES, replace: true, chosen: nil)) {
+            XCTAssertEqual(($0 as? BackupError)?.key, "backup_engine_replace_owner_key_unsaved")
+        }
+        XCTAssertEqual(try snapshot(p), before)
+        UserDefaultsPrefStorage(p.defaults).set(.string(KeyBackups.value(KeyBackups.fingerprint(c.uuidString, keyC), 1)), "app_settings", KeyBackups.key(c.uuidString))
+        XCTAssertNoThrow(try AppBackup.plan(p.storage, try staged(p), BackupArchive.CATEGORIES, replace: true, chosen: nil))
+    }
+
     /// A pending key that differs from the saved one is in no backup: Replace everything is refused with Android's words
     /// while the backup lacks that scooter, even with the saved key backed up; a pending key equal to the saved one is the
     /// saved one; an Add never touches a pending key, and its rollback finds it in place.

@@ -11,7 +11,10 @@ struct VoltApp: App {
     init() {
         // Before anything opens a store or reads a setting, a scooter, a ride or a recording (AppBackupHost).
         AppBackupHost.launch()
-        _session = StateObject(wrappedValue: AppSession(make: VoltApp.makeModel))
+        // Made now, not when SwiftUI first reads it (StateObject's wrappedValue is an autoclosure): the model, and with it
+        // VoltAppDelegate.model, must exist before didFinishLaunching makes the one Bluetooth central (#732).
+        let session = AppSession(make: VoltApp.makeModel)
+        _session = StateObject(wrappedValue: session)
     }
 
     /// The app's one Bluetooth hub (its central carries the restore identifier, so there is only ever one): a model

@@ -69,10 +69,12 @@ enum KeyBackups {
         guard let time = ChargeJava.parseLong(String(text.dropFirst(FINGERPRINT_DIGITS))) else { return 0 }
         return max(0, time)
     }
-    /// Owner keys on this phone that replacing everything with `incoming` would remove.
+    /// Owner keys on this phone that replacing everything with `incoming` would remove. Android guards role 0 profiles
+    /// only; the iPhone guards every profile it holds a key for (#724 r2): a key typed for a profile restored as a shared
+    /// user's is saved before its role turns to the owner's at the first owner check, and it is an owner key all the same.
     static func dropped(_ live: BackupPrefs, _ incoming: [BackupProfile]) -> [BackupProfile] {
         var result: [BackupProfile] = []
-        for p in BackupProfiles.readable(live["profiles"]?["items"]) where guarded(p.role) && p.configured {
+        for p in BackupProfiles.readable(live["profiles"]?["items"]) where p.configured {
             let kept = incoming.contains { q in
                 guarded(q.role) && q.configured && JavaText.equalsIgnoreCase(q.identity, p.identity) && (q.id == p.id || p.sameScooter(q) || sameAddress(p, q))
             }
