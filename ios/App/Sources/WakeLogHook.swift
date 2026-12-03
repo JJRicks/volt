@@ -1,5 +1,6 @@
-// DEBUG builds only: the wake log's app side (VoltKit's WakeLog holds the rules). Installed from the hardware sweep's
-// DEBUG hook; does nothing unless launched with one of:
+// DEBUG builds only: the wake log's app side (VoltKit's WakeLog holds the rules). Installed at launch (RestorationDebug,
+// which also hands a background relaunch the last launch's arguments) and from the hardware sweep's DEBUG hook; does
+// nothing unless launched with one of:
 //
 //   -VoltWakeLog               write Documents/wake-log-<UTC>.txt (state, link, rx/tx by command and kind, timer,
 //                              bg-left), appended and flushed line by line, capped at 5 MB
@@ -32,9 +33,9 @@ final class WakeLogHook {
     private var identityWatch: AnyCancellable?
 
     /// The app's one call (HardwareSweepHook's onAppear): once per launch.
-    static func install(_ model: AppModel) {
+    static func install(_ model: AppModel, arguments: [String] = ProcessInfo.processInfo.arguments) {
         guard current == nil else { return }
-        let options = WakeLogOptions.parse(ProcessInfo.processInfo.arguments)
+        let options = WakeLogOptions.parse(arguments)
         guard options.any else { return }
         // The sleep-inclusive clock (Android's elapsedRealtime): time asleep counts, in the ms column, the 20 s wait
         // and the quiet window.

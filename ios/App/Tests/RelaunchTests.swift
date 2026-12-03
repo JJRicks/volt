@@ -1,0 +1,310 @@
+// Bluetooth state restoration's relaunch (RestorationHost over VoltKit's Relaunch), against a simulated scooter. Each
+// "process" has its own ManualScheduler: ending one is simply never advancing it again, as iOS ending Volt runs nothing
+// more; the next starts where the system's clock would be. Covered: a ride recorded across a termination and relaunch
+// (one ride, its gap recorded as Android records a restart), a hold, a pending connect with nothing holding (the
+// ten-second stop), nothing restored, another scooter's peripheral (let go, no key offered), a Keychain locked before
+// the first unlock, two relaunches in a row (one ride, one session, one central). Synthetic data only.
+
+import UIKit
+import XCTest
+import VoltKit
+@testable import Volt
+
+/// ProtocolTest's identity (tests/ProtocolTest.java); no other key material appears in these tests.
+private let testKey = "860012345678"
+
+private final class RelaunchTransport: ConnectionTransport {
+    weak var events: TransportEvents?
+    let scheduler: ManualScheduler
+    var candidate: ScooterCandidate?
+    var advertisedPid: String? = "25382"
+    private(set) var scooter: SimulatedScooter?
+    private(set) var opens = 0
+
+    init(scheduler: ManualScheduler, candidate: ScooterCandidate?) { self.scheduler = scheduler; self.candidate = candidate }
+    var link: ScooterLink { scooter! }
+    var isSimulated: Bool { false }
+    func open() {
+        opens += 1
+        scooter = SimulatedScooter(owner: testKey, style: .aes, serial: "N2538000US0000001", scheduler: scheduler)
+        events?.transportConnecting()
+        scheduler.after(100) { [weak self] in self?.events?.transportReady() }
+    }
+    func attach(_ session: Session) { scooter?.session = session }
+    func shutdown() { scooter?.close() }
+
+    func ride(speedTenths: Int, odometerTenths: Int) {
+        var d = [UInt8](repeating: 0, count: 19)
+        d[1] = 67
+        d[2] = speedTenths > 0 ? 1 : 0
+        d[3] = UInt8(speedTenths & 255); d[4] = UInt8((speedTenths >> 8) & 255)
+        for i in 0..<4 { d[15 + i] = UInt8((UInt32(odometerTenths) >> (8 * UInt32(i))) & 255) }
+        scooter?.push(0x92, d)
+    }
+}
+
+/// A Keychain that refuses reads until unlocked (errSecInteractionNotAllowed before the first unlock).
+private final class LockableSecrets: SecretBackend {
+    var locked = false
+    private var items: [String: Data] = [:]
+    func read(account: String) throws -> Data? {
+        if locked { throw SecretStoreError.keychain(-25308) }
+        return items[account]
+    }
+    func write(_ data: Data, account: String) throws { items[account] = data }
+    func delete(account: String) throws { items[account] = nil }
+}
+
+final class RelaunchTests: XCTestCase {
+    /// One app process: its clock, model and transports.
+    private final class Process {
+        let clock: ManualScheduler
+        let model: AppModel
+        var transports: [RelaunchTransport] = []
+        var released: [UUID] = []
+        init(clock: ManualScheduler, model: AppModel) { self.clock = clock; self.model = model }
+        var transport: RelaunchTransport? { transports.last }
+    }
+
+    private var suite: String!
+    private var settings: UserDefaults!
+    private var storage: InMemoryScooterListStorage!
+    private var secrets: LockableSecrets!
+    private var root: URL!
+    private var scooter: SavedScooter!
+    private var odometer = 12_000
+    private let base: Int64 = 1_791_806_400_000
+
+    override func setUp() {
+        suite = "volt-relaunch-tests-\(UUID().uuidString)"
+        settings = UserDefaults(suiteName: suite)!
+        storage = InMemoryScooterListStorage()
+        secrets = LockableSecrets()
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("volt-relaunch-tests-\(UUID().uuidString)", isDirectory: true)
+        scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+    }
+
+    override func tearDown() {
+        settings.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    /// A process starting at `startMs` on the system's clock (sleep-inclusive, so it goes on across processes).
+    private func process(startMs: Int64 = 1_000) -> Process {
+        let clock = ManualScheduler(startMs: startMs)
+        let m = AppModel(storage: storage, secrets: secrets, settings: settings, makeScheduler: { clock }, policyClock: clock, ridesRoot: root)
+        let p = Process(clock: clock, model: m)
+        m.rides.timerTicks = false
+        m.rides.autoStartPolicy = AutoStartPolicy()
+        m.rides.timeZone = { TimeZone(identifier: "UTC")! }
+        m.rides.wallClock = { [base] in base + clock.nowMs }
+        m.makeTransport = { [unowned self, unowned p] _, _ in
+            let t = RelaunchTransport(scheduler: clock, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
+            p.transports.append(t)
+            return t
+        }
+        m.restoration.isBackground = { true }
+        m.restoration.backgroundTime = nil
+        m.restoration.releaseRestored = { [unowned p] id in p.released.append(id) }
+        if m.store.scooter(scooter.id) == nil {
+            m.store.put(scooter)
+            try? m.keys.save(testKey, for: scooter.id)
+        }
+        return p
+    }
+
+    private func settle(_ p: Process, _ until: () -> Bool = { true }) {
+        let end = Date().addingTimeInterval(30)
+        repeat {
+            p.model.rides.drain()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        } while !until() && Date() < end
+        p.model.rides.drain()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    }
+
+    private func ride(_ p: Process, seconds: Int) {
+        for i in 0..<seconds {
+            if i % 20 == 0 { odometer += 1 }
+            p.transport?.ride(speedTenths: 180, odometerTenths: odometer)
+            p.clock.advance(1_000)
+            p.model.rides.tick()
+        }
+        settle(p)
+    }
+
+    /// Volt on screen, connected, a ride recording, then out of sight (the ride keeps the link).
+    private func recordingProcess() throws -> Process {
+        let p = process()
+        p.model.appVisible(true)
+        p.clock.advance(3_000)
+        settle(p) { p.model.rides.storageReady }
+        XCTAssertEqual(p.model.connection?.phase, .ready)
+        XCTAssertEqual(p.model.rides.start(), .started)
+        ride(p, seconds: 30)
+        p.model.appVisible(false)
+        return p
+    }
+
+    /// iOS ends `old` (it simply never runs again) and relaunches Volt `afterMs` later with these peripherals restored.
+    private func relaunch(after old: Process, afterMs: Int64 = 20_000, restored: [UUID]) -> Process {
+        let p = process(startMs: old.clock.nowMs + afterMs)
+        p.model.restoration.relaunched(restored: restored)
+        settle(p) { p.model.restoration.lastPlan != nil }
+        p.clock.advance(3_000)
+        settle(p)
+        return p
+    }
+
+    private func savedRides() throws -> [RideStore.Summary] {
+        try RideLibrary(directory: root.appendingPathComponent("rides"), heldDirectory: root.appendingPathComponent("rides-held")).list()
+    }
+
+    // MARK: a ride across a termination
+
+    func testARideRecordedAcrossATerminationAndRelaunchIsOneRideWithOneGap() throws {
+        let first = try recordingProcess()
+        let id = try XCTUnwrap(first.model.rides.active?.id)
+        let p = relaunch(after: first, restored: [scooter.peripheralID!])
+        XCTAssertEqual(p.model.restoration.relaunches, 1)
+        XCTAssertEqual(p.model.restoration.lastPlan, Relaunch.Plan(adopt: scooter.peripheralID!, release: [], connect: true))
+        XCTAssertEqual(p.model.rides.active?.id, id, "the same ride goes on (RideController's recovery)")
+        XCTAssertEqual(p.model.connection?.phase, .ready, "the scooter is taken back: owner check, then the session")
+        XCTAssertTrue(p.model.workReasons.recording)
+        ride(p, seconds: 30)
+        p.clock.advance(15_000)
+        XCTAssertEqual(p.model.connection?.phase, .ready, "a recording ride keeps the link out of sight")
+        XCTAssertEqual(p.model.rides.stop(), .stopped)
+        settle(p)
+        let saved = try savedRides()
+        XCTAssertEqual(saved.count, 1, "one ride")
+        let s = try XCTUnwrap(saved.first)
+        XCTAssertEqual(s.id, id)
+        // One hole, recorded as Android's restarted service records it: RECOVER ("Recorder process restarted") where the
+        // old process stopped, then a GAP ("Bluetooth disconnected") at the first tick while the scooter is being taken
+        // back; the summary counts both rows (RideStore's gapCount, held to the Java by the replay kit's fixture).
+        XCTAssertEqual(s.gapCount, 2)
+        XCTAssertTrue(s.recovered)
+        let events = try String(contentsOf: root.appendingPathComponent("rides/\(id).csv"), encoding: .utf8)
+            .components(separatedBy: "\n").compactMap { line -> String? in
+                let cols = line.split(separator: ",", omittingEmptySubsequences: false)
+                guard cols.count > 2, ["RECOVER", "GAP", "STOP", "START"].contains(String(cols[1])) else { return nil }
+                return String(cols[1])
+            }
+        XCTAssertEqual(events, ["START", "RECOVER", "GAP", "STOP"])
+        XCTAssertGreaterThan(s.sampleCount, 55)
+        let text = try String(contentsOf: root.appendingPathComponent("rides/\(id).csv"), encoding: .utf8)
+        XCTAssertTrue(text.contains("Recorder process restarted"))
+        XCTAssertEqual(text.components(separatedBy: "\n").filter { $0.contains(",STOP,") }.count, 1)
+        // The replay kit's fixture (tests/fixtures/ios-app-relaunch-ride): Java must read this journal as the iPhone does.
+        let keep = FileManager.default.temporaryDirectory.appendingPathComponent("volt-relaunch-ride-journal", isDirectory: true)
+        try? FileManager.default.removeItem(at: keep)
+        try FileManager.default.createDirectory(at: keep, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: root.appendingPathComponent("rides/\(id).csv"), to: keep.appendingPathComponent("\(id).csv"))
+    }
+
+    // MARK: holds and the ten-second stop
+
+    func testAPendingConnectWithNothingHoldingReconnectsThenEndsAfterTenSeconds() throws {
+        let first = process()
+        first.model.appVisible(true)
+        first.clock.advance(3_000)
+        let p = relaunch(after: first, restored: [scooter.peripheralID!])
+        XCTAssertEqual(p.model.connection?.phase, .ready, "the pending connect completes")
+        XCTAssertFalse(p.model.workReasons.keepsWorking)
+        XCTAssertFalse(p.model.chargeSchedule.holding, "a measuring window ends with its process, as Android's ends with its service")
+        p.clock.advance(7_500) // ten seconds after the relaunch
+        XCTAssertEqual(p.model.connection?.phase, .closed, "exactly as after leaving Volt")
+        XCTAssertEqual(p.model.connection?.pausedInBackground, true)
+        XCTAssertEqual(p.transports.count, 1)
+    }
+
+    func testAHoldKeepsTheRestoredLinkOutOfSight() throws {
+        let first = process()
+        let p = process(startMs: first.clock.nowMs + 5_000)
+        // A hold of WorkReasons' kind (a measuring window or a schedule test that the new process has, Live charging...).
+        p.model.workReasonsSource = { WorkReasons(holding: true) }
+        p.model.restoration.relaunched(restored: [scooter.peripheralID!])
+        settle(p) { p.model.restoration.lastPlan != nil }
+        p.clock.advance(30_000)
+        XCTAssertEqual(p.model.connection?.phase, .ready)
+        p.model.workReasonsSource = nil
+        p.model.applyWorkPolicy()
+        XCTAssertEqual(p.model.connection?.phase, .closed, "the hold ends: out of sight with nothing keeping it")
+    }
+
+    func testTheBackgroundConnectionKeepsTheRestoredLink() throws {
+        settings.set(true, forKey: AppModel.backgroundConnectionKey)
+        let p = relaunch(after: process(), restored: [scooter.peripheralID!])
+        p.clock.advance(30_000)
+        XCTAssertEqual(p.model.connection?.phase, .ready)
+    }
+
+    func testNothingRestoredAndNothingHoldingConnectsNothing() throws {
+        let p = relaunch(after: process(), restored: [])
+        XCTAssertEqual(p.model.restoration.lastPlan, Relaunch.Plan(adopt: nil, release: [], connect: false))
+        XCTAssertNil(p.model.connection)
+        XCTAssertTrue(p.transports.isEmpty, "no Bluetooth at all")
+    }
+
+    // MARK: the key boundary
+
+    func testAnotherScootersRestoredPeripheralIsLetGoAndOfferedNoKey() throws {
+        let stranger = UUID()
+        let p = relaunch(after: process(), restored: [stranger])
+        XCTAssertEqual(p.released, [stranger])
+        XCTAssertNil(p.model.connection)
+        XCTAssertTrue(p.transports.isEmpty, "nothing connects, so no key is offered to anything")
+    }
+
+    func testAKeychainLockedBeforeTheFirstUnlockWaitsAndNeverLooksLikeNoKey() throws {
+        let first = process()
+        secrets.locked = true
+        let p = relaunch(after: first, restored: [scooter.peripheralID!])
+        let c = try XCTUnwrap(p.model.connection, "a locked key still counts: connectLast isn't notConfigured")
+        XCTAssertTrue(c.waitingForKey)
+        XCTAssertNil(c.heldNote, "no 'no key' stop")
+        XCTAssertNotEqual(c.phase, .ready)
+        if case .stopped = c.phase { XCTFail("stopped while locked") }
+        XCTAssertTrue(p.model.keys.hasKey(for: scooter.id), "nothing reads as forgotten")
+        let sent = p.transport?.scooter?.written ?? []
+        XCTAssertTrue(sent.isEmpty, "nothing is sent while the key can't be read")
+        secrets.locked = false
+        NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+        p.clock.advance(3_000)
+        XCTAssertEqual(c.phase, .ready, "the owner check goes out once the phone is unlocked")
+    }
+
+    // MARK: no duplicates
+
+    func testTwoRelaunchesInARowKeepOneRideOneSessionAndOneCentral() throws {
+        let first = try recordingProcess()
+        let id = try XCTUnwrap(first.model.rides.active?.id)
+        let second = relaunch(after: first, restored: [scooter.peripheralID!])
+        ride(second, seconds: 10)
+        let third = relaunch(after: second, afterMs: 5_000, restored: [scooter.peripheralID!])
+        XCTAssertEqual(third.model.rides.active?.id, id)
+        XCTAssertEqual(third.model.connection?.phase, .ready)
+        XCTAssertEqual(third.transports.count, 1, "one connection, one session")
+        ride(third, seconds: 10)
+        XCTAssertEqual(third.model.rides.stop(), .stopped)
+        settle(third)
+        let saved = try savedRides()
+        XCTAssertEqual(saved.map(\.id), [id], "one recording")
+        XCTAssertEqual(saved.first?.gapCount, 4, "RECOVER and GAP for each restart")
+        // A second relaunch call in the same process is the same plan, and still one connection.
+        third.model.restoration.relaunched(restored: [scooter.peripheralID!])
+        settle(third) { third.model.restoration.relaunches == 2 }
+        third.clock.advance(1_000)
+        XCTAssertEqual(third.transports.count, 1)
+    }
+
+    func testTheHubMakesOneCentralPerProcess() {
+        let hub = BluetoothHub()
+        let before = BluetoothHub.centralsMade
+        hub.start()
+        hub.start()
+        hub.startAtLaunch()
+        XCTAssertEqual(BluetoothHub.centralsMade - before, 1)
+    }
+}

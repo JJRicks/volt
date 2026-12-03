@@ -6,6 +6,7 @@ import VoltKit
 @main
 struct VoltApp: App {
     @StateObject private var model: AppModel
+    @UIApplicationDelegateAdaptor(VoltAppDelegate.self) private var appDelegate
 
     init() {
         let model: AppModel
@@ -21,6 +22,7 @@ struct VoltApp: App {
         #else
         model = AppModel(storage: UserDefaultsScooterListStorage(), secrets: KeychainSecretBackend())
         #endif
+        VoltAppDelegate.model = model // its didFinishLaunching makes the one Bluetooth central (Connection/Restoration.swift)
         _model = StateObject(wrappedValue: model)
     }
 

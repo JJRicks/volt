@@ -68,6 +68,7 @@ public enum Relaunch {
         public var release: [UUID]
         /// Connect to the active scooter now (connectLast).
         public var connect: Bool
+        public init(adopt: UUID?, release: [UUID], connect: Bool) { self.adopt = adopt; self.release = release; self.connect = connect }
     }
 
     /// The relaunch's plan. A restored peripheral is kept only when its identifier is the active scooter's saved one;
