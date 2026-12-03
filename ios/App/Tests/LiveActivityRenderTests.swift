@@ -46,15 +46,15 @@ final class LiveActivityRenderTests: XCTestCase {
                     let card = VoltLiveLockScreen(key: "volt:render", state: state, stale: stale, only: only)
                         .environment(\.dynamicTypeSize, size)
                     let renderer = ImageRenderer(content: card)
-                    renderer.proposedSize = ProposedViewSize(width: 343, height: VoltLiveStyle.lockHeight)
+                    renderer.proposedSize = ProposedViewSize(width: 343, height: nil)
                     renderer.scale = 1
                     return try XCTUnwrap(renderer.uiImage, name).size.height
                 }
-                // What iOS draws (the first layout that fits), and the last layout alone: the card always fits.
-                let drawn = try height(nil), last = try height(.limited)
+                // Each layout at its own height: iOS draws the first that fits (ViewThatFits), and the last always fits.
+                let last = try height(.limited)
                 let whole = try [VoltLiveLockScreen.Layout.beside, .buttonUp, .buttonUpNoName].map { try height($0) }
-                report.append("\(name) \(size): drawn \(Int(drawn)), layouts \(whole.map { Int($0) }), limited \(Int(last))")
-                XCTAssertLessThanOrEqual(drawn, VoltLiveStyle.lockHeight, "\(name) at \(size)")
+                let drawn = whole.first { $0 <= VoltLiveStyle.lockHeight } ?? last
+                report.append("\(name) \(size): layouts \(whole.map { Int($0) }), limited \(Int(last)), drawn \(Int(drawn))")
                 XCTAssertLessThanOrEqual(last, VoltLiveStyle.lockHeight, "\(name) at \(size): the last layout")
                 // At the default size nothing is cut: one of the whole layouts fits.
                 if size == .large { XCTAssertLessThanOrEqual(whole.min() ?? .infinity, VoltLiveStyle.lockHeight, "\(name) at the default size") }

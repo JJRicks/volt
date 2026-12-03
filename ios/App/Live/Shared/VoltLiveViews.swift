@@ -10,7 +10,7 @@ enum VoltLiveStyle {
     static let islandLargest = DynamicTypeSize.xxxLarge
     /// The lock-screen card's text stops growing here, so it stays inside iOS's ~160 pt lock-screen height
     /// (LiveActivityRenderTests measures every state); the default size is unchanged.
-    static let lockLargest = DynamicTypeSize.xxxLarge
+    static let lockLargest = DynamicTypeSize.xxLarge
     /// iOS's lock-screen height for a Live Activity (about 160 pt).
     static let lockHeight: CGFloat = 160
     static let accent = Color(red: 0xD3 / 255, green: 0x25 / 255, blue: 0x2A / 255)
@@ -52,7 +52,8 @@ extension VoltLiveAttributes.ContentState {
 /// The lock screen (and the banner). iOS gives it about 160 pt of height (`lockHeight`), so the first of these layouts
 /// that fits there is drawn (ViewThatFits): the details and the button side by side under a full-width title; the
 /// button beside the title and the details full width under it; the same without the scooter's name; and last, at the
-/// largest sizes only, the title and the details limited in lines (ending in "…", never a word broken). The type stops
+/// largest sizes only, the first arrangement without the name and with the title and the details limited to two lines
+/// each (ending in "…", never a word broken). The type stops
 /// growing at `lockLargest`; the default size is Android's.
 struct VoltLiveLockScreen: View {
     enum Layout: CaseIterable { case beside, buttonUp, buttonUpNoName, limited }
@@ -63,20 +64,21 @@ struct VoltLiveLockScreen: View {
     var only: Layout?
 
     var body: some View {
-        Group {
-            if let only {
-                card(only)
-            } else {
-                ViewThatFits(in: .vertical) { ForEach(Layout.allCases, id: \.self) { card($0) } }
-            }
+        if let only {
+            // Tests: one layout at its own height.
+            card(only).dynamicTypeSize(...VoltLiveStyle.lockLargest)
+        } else {
+            ViewThatFits(in: .vertical) { ForEach(Layout.allCases, id: \.self) { card($0) } }
+                .frame(maxHeight: VoltLiveStyle.lockHeight, alignment: .top)
+                .dynamicTypeSize(...VoltLiveStyle.lockLargest)
         }
-        .frame(maxHeight: VoltLiveStyle.lockHeight, alignment: .top)
-        .dynamicTypeSize(...VoltLiveStyle.lockLargest)
     }
 
     private func card(_ layout: Layout) -> some View {
         let limit: Int? = layout == .limited ? 2 : nil
-        let up = layout != .beside
+        // The button beside the title only in the middle two: the last keeps the title full width, so with its lines
+        // limited no word is ever broken.
+        let up = layout == .buttonUp || layout == .buttonUpNoName
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 10) {
                 Image(systemName: state.bare(stale) ? "exclamationmark.triangle" : state.symbol)
