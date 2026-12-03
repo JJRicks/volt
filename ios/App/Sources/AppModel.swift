@@ -39,6 +39,7 @@ final class AppModel: ObservableObject {
     private var connectionWatch: AnyCancellable?
     /// Scheduled charging and Charge done by (the Battery & charging page): one controller, a record per scooter.
     private(set) lazy var chargeSchedule = ChargeScheduleHub(model: self, defaults: settings)
+    private(set) lazy var notices: Notices = makeNotices() // notifications (Notifications/NoticeWiring.swift)
     private var refreshTimer: Timer?
     private let log = Logger(subsystem: "com.jjricks.volt", category: "app")
 
@@ -60,6 +61,7 @@ final class AppModel: ObservableObject {
         rides.onRecordingChanged = { [weak self] in self?.objectWillChange.send(); self?.applyWorkPolicy() }
         rides.backgroundTime = { [weak self] in self?.holdBackgroundTime }
         _ = chargeSchedule // follows every connection from launch (observe only: it never writes at connect)
+        _ = notices // the launch replan and a tap that opened Volt (Notifications/NoticeWiring.swift)
     }
 
     #if DEBUG
