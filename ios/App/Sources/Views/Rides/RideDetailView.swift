@@ -45,7 +45,7 @@ private struct RideDetailContent: View {
             }
         }
         .accessibilityIdentifier("ride-detail")
-        .defaultScrollAnchor(showsTop ? nil : .bottom)
+        .defaultScrollAnchor(renderAnchor ?? (showsTop ? nil : .bottom))
         .onAppear(perform: load)
         .onAppear { if RideExportRender.scene != nil { RideExportRender.seed(id, in: rides); openExport() } }
         // Leaving the page drops a chart preview still being read.
@@ -74,6 +74,15 @@ private struct RideDetailContent: View {
     }
 
     /// The heading, chart and tiles; a render of the lower sections (-voltScroll bottom, DEBUG only) leaves them out.
+    /// Renders only (DEBUG): -voltScroll <fraction> opens the page that far down (the Phone & route render).
+    private var renderAnchor: UnitPoint? {
+        #if DEBUG
+        return UserDefaults.standard.string(forKey: "voltScroll").flatMap(Double.init).map { UnitPoint(x: 0.5, y: $0) }
+        #else
+        return nil
+        #endif
+    }
+
     private var showsTop: Bool {
         #if DEBUG
         return UserDefaults.standard.string(forKey: "voltScroll") != "bottom"
