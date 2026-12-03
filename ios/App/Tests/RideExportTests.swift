@@ -233,4 +233,44 @@ final class RideExportTests: XCTestCase {
         rides.stopped(nil)
         XCTAssertFalse(rides.staleRetry)
     }
+
+    /// The full chart reads every kept point (RideStore.fullTrend), not the 600-point preview, off the rides queue.
+    func testTheFullChartReadsEveryPointOffTheRidesQueue() throws {
+        let id = try seed(rows: 1500)
+        let hold = DispatchSemaphore(value: 0)
+        RideController.chartQueue.async { hold.wait() }
+        var got: [RideChartData.Series]?, done = false
+        let load = rides.loadFullChart(id, miles: false, inferRegen: false) { got = $0; done = true }
+        rides.queue.sync { }
+        rides.queue.sync { }                  // the replay waits on the chart queue, not here
+        XCTAssertFalse(done)
+        hold.signal()
+        spin { done }
+        _ = load
+        let power = try XCTUnwrap(got?.first)
+        XCTAssertEqual(power.values.count, 1500, "every kept point")
+        let preview = try XCTUnwrap(try RideLibrary(directory: root.appendingPathComponent("rides")).trend(id))
+        XCTAssertLessThanOrEqual(preview.count, RideStore.maxTrendPoints)
+    }
+
+    /// Leaving the full chart cancels its read without a late answer.
+    func testLeavingTheFullChartDropsItsAnswer() throws {
+        let id = try seed()
+        let hold = DispatchSemaphore(value: 0)
+        RideController.chartQueue.async { hold.wait() }
+        var answered = false
+        let load = rides.loadFullChart(id, miles: false, inferRegen: false) { _ in answered = true }
+        load.cancel()
+        hold.signal()
+        RideController.chartQueue.sync { }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertFalse(answered)
+    }
+
+    /// A ride still recording has no full chart yet (RideStore.fullTrend: "Ride is still recording").
+    func testTheRecordingHasNoFullChart() throws {
+        let library = try RideLibrary(directory: root.appendingPathComponent("rides"))
+        let id = try library.start(scooterId: "UT5", label: "Ride", wallMs: 1_791_806_400_000, monoMs: 0)
+        XCTAssertThrowsError(try library.fullTrendSource(id)) { XCTAssertEqual($0 as? RideLibrary.FullTrendFailure, .stillRecording) }
+    }
 }

@@ -58,6 +58,7 @@ final class ParityExportRideExport {
                 cases.add(new Case("phone: one fix", normal, single(), motion(0)));
                 cases.add(new Case("phone: motion without a fix", normal, motionOnly(), motion(3)));
                 cases.add(new Case("phone only: no scooter journal", null, track(), motion(5)));
+                cases.add(new Case("unsigned current, braking: regen inferred over the full ride", unsignedBraking(), null, null));
                 // PhoneRideStoreTest's recordings (moved to the open Pacific), each as a phone-only ride.
                 for (Map.Entry<String, String> e : phoneStoreTests().entrySet()) cases.add(new Case("PhoneRideStoreTest: " + e.getKey(), null, e.getValue(), null));
                 for (Case c : cases) c.id = String.format(Locale.ROOT, "%08x-0000-4000-8000-%012d", 0x5eed0000 + n, n++);
@@ -89,6 +90,23 @@ final class ParityExportRideExport {
                 text(out.key("journal"), journal); text(out.key("phone"), c.phone); text(out.key("motionFile"), c.motion);
                 out.key("summaryJson"); text(out, summary == null ? null : summary.toJson());
                 out.key("stem").str(stem);
+                // The full chart's power line (RidesScreen.java:1379): RideStore.fullTrend, every kept point, with regen
+                // inferred over the whole of it on an unsigned ride.
+                if (summary != null) {
+                    out.key("fullChart").open('{');
+                    try {
+                        List<RideStore.Point> full = rides.fullTrend(c.id);
+                        RideChartData.Series power = RideChartData.build(full, null, false, true, summary.unsignedCurrent()).get(0);
+                        out.key("points").num(full.size()).key("inferred").bool(power.directionInferred).key("power").open('[');
+                        for (RideChartData.Value v : power.values) {
+                            out.open('[').num(v.time); if (v.value == null) out.nul(); else out.dbl(v.value); out.num(v.segment).close(']');
+                        }
+                        out.close(']');
+                    } catch (IOException unavailable) {
+                        out.key("unavailable").bool(true);
+                    }
+                    out.close('}');
+                }
                 out.key("recorded").bool(phone != null && phone.recorded());
                 out.key("listed").open('[');
                 for (RideExportFiles.Format f : RideExportFiles.listed(phone)) out.str(f.id);
@@ -249,6 +267,37 @@ final class ParityExportRideExport {
             }
             store.stop(START + 121000L, 121000L, "");
             steps.run(store, id);
+            return read(new File(folder, id + ".csv"));
+        } finally { remove(folder); }
+    }
+    /**
+     * An unsigned-current ride (current_sign_state 254, the GT3 Max) of 900 half-second samples, longer than the
+     * 600-point preview: speed rises and falls, braking raises the voltage, so the full chart infers regen (StrictMath:
+     * the same journal on every machine).
+     */
+    private static String unsignedBraking() throws Exception {
+        File folder = Files.createTempDirectory("volt-parity-export-ride-").toFile();
+        try {
+            RideStore store = new RideStore(folder);
+            store.setCurrentDirection(RideStore.CurrentDirection.POSITIVE_IS_DRAW);
+            String id = store.start(PROFILE, "Synthetic", START, 0, "America/Denver");
+            Random random = new Random(1379);
+            for (int i = 0; i < 900; i++) {
+                long mono = i * 500L;
+                double speed = Math.max(0, 18 + 12 * StrictMath.sin(i / 15.0)), next = 18 + 12 * StrictMath.sin((i + 1) / 15.0);
+                boolean braking = next < speed - 0.2, resting = i % 70 < 8;
+                double amps = resting ? 0.4 : braking ? 3 + random.nextInt(600) / 100.0 : 6 + random.nextInt(1400) / 100.0;
+                double volts = 50.5 - i * 0.002 + (braking && !resting ? amps * 0.09 : -amps * 0.09);
+                Map<String, RideStore.Sample> values = new LinkedHashMap<>();
+                values.put("battery_percent", new RideStore.Sample(Math.ceil(80 - i / 90.0), "", "", 0x70, mono));
+                values.put("odometer_km", new RideStore.Sample(100 + i * 0.002, "", "", 0x92, mono));
+                values.put("speed_kmh", new RideStore.Sample(resting ? 0 : Math.round(speed * 10) / 10.0, "", "", 0x92, mono));
+                values.put("voltage_v", new RideStore.Sample(Math.round(volts * 100) / 100.0, "", "", 0x72, mono));
+                values.put("current_a", new RideStore.Sample(Math.round(amps * 100) / 100.0, "", "", 0x72, mono));
+                values.put("current_sign_state", new RideStore.Sample(254.0, "254 (raw)", "", 0x79, mono));
+                store.sample(START + mono, mono, values);
+            }
+            store.stop(START + 450500L, 450500L, "");
             return read(new File(folder, id + ".csv"));
         } finally { remove(folder); }
     }

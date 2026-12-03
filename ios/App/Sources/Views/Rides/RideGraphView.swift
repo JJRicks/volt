@@ -14,6 +14,8 @@ struct RideChartPanel: View {
     let units: String
     /// Where ride_chart_series lives (the app's settings: a string set, as Android's and the registry's).
     let settings: UserDefaults
+    /// Opens the full chart (RidesScreen's Expand); nil hides the button.
+    var expand: (() -> Void)? = nil
     @State private var chosen: Set<String> = []
     @State private var from = 0.0
     @State private var to = 1.0
@@ -49,7 +51,15 @@ struct RideChartPanel: View {
         let selected = series.filter { chosen.contains($0.key) && $0.available }
         let duration = max(1, Double(series.map(\.endTime).max() ?? 1))
         VStack(alignment: .leading, spacing: 8) {
-            Text(L.readingsTitle).font(VoltType.scooterName.font).foregroundStyle(VoltPalette.text).accessibilityAddTraits(.isHeader)
+            HStack(alignment: .center, spacing: 8) {
+                Text(L.readingsTitle).font(VoltType.scooterName.font).foregroundStyle(VoltPalette.text).accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let expand, points != nil {
+                    Button(action: expand) { Label(L.ridesExpand, systemImage: "arrow.up.left.and.arrow.down.right") }
+                        .buttonStyle(VoltSecondaryButtonStyle()).fixedSize()
+                        .accessibilityIdentifier("ride-chart-expand")
+                }
+            }
             if points == nil {
                 RoundedRectangle(cornerRadius: 12).fill(VoltPalette.raised).frame(height: 280)
                     .overlay(Text(L.ridesLoading).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted))

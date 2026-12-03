@@ -362,6 +362,25 @@ public final class RideLibrary {
     /// The journal file of a ride (it may not exist).
     public func journal(_ id: String) throws -> URL { try file(checked: id) }
 
+    /// Why the full chart's journal couldn't be read (RideStore.fullTrend's IOExceptions).
+    public enum FullTrendFailure: Error, Equatable { case stillRecording, unavailable, changed }
+    /// RideStore.fullTrend's first step, on the library's queue: the finished ride's journal and its size and time
+    /// now; the long replay (fullTrend(file:)) then runs anywhere, never holding this queue.
+    public func fullTrendSource(_ id: String) throws -> (url: URL, length: Int64, modified: Int64) {
+        if let active, active.id == id { throw FullTrendFailure.stillRecording }
+        let url = try file(checked: id)
+        guard let (length, modified) = RideFileTime.of(url) else { throw FullTrendFailure.unavailable }
+        return (url, length, modified)
+    }
+    /// RideStore.fullTrend: every kept point of a finished ride (not the 600-point preview), for the full chart.
+    public static func fullTrend(_ source: (url: URL, length: Int64, modified: Int64), id: String) throws -> [RideStore.Point] {
+        guard let replay = try RideJournal.replay(file: source.url, id: id, keepAllPoints: true), replay.stopped else {
+            throw FullTrendFailure.unavailable
+        }
+        guard let after = RideFileTime.of(source.url), after == (source.length, source.modified) else { throw FullTrendFailure.changed }
+        return replay.points
+    }
+
     /// A ride's chart preview (RideStore.trend): the recording's from memory; a finished ride's full-size (600-point)
     /// preview from memory, else from its saved entry, else a replay that caches and saves it. A smaller `maxPoints`
     /// is spread from a replay, as Android does. Empty when there is no such journal.
