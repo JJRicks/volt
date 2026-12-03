@@ -40,7 +40,7 @@ struct VoltDashboard: View {
     @State private var readingsHeight: CGFloat = 0
     @State private var measuredGrowth: Float = 0
     /// The fit the grown sizes didn't fit (a line would give way): it stays at the 344 dp sizes until something changes.
-    @State private var grownCostsLines: String? = nil
+    @State private var grownCostsLines: FitKey? = nil
     @State private var showingCarry = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -161,8 +161,13 @@ struct VoltDashboard: View {
     }
 
     /// What the battery card's fit depends on: a change of any of it fits the grown sizes again.
-    private var fitKey: String {
-        "\(areaTarget)|\(Int(cardWidth.rounded()))|\(textScale)|\(state.rangeLine ?? "")|\(model.homeReadingKeys())|\(ParkedPhoto.image(for: model.homeDescriptor) != nil)"
+    private struct FitKey: Equatable {
+        let area: Int, width: Int, scale: Float, line: String?, keys: [String], photo: Bool
+    }
+
+    private var fitKey: FitKey {
+        FitKey(area: areaTarget, width: Int(cardWidth.rounded()), scale: textScale, line: state.rangeLine,
+               keys: model.homeReadingKeys(), photo: ParkedPhoto.image(for: model.homeDescriptor) != nil)
     }
 
     /// OverviewCard.onMeasure's choice for Clean: the content grown with the card from the 344 dp phone, unless that would
