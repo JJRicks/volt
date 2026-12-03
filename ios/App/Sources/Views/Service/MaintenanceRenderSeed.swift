@@ -6,7 +6,7 @@ import Foundation
 import VoltKit
 
 enum MaintenanceRenderSeed {
-    static func seed(_ model: AppModel, on: Bool = true) {
+    static func seed(_ model: AppModel, on: Bool = true, reminders: Bool = true) {
         let scope: String = model.maintenanceScope
         let now: Int64 = model.maintenance.now()
         let zone: TimeZone = model.maintenance.zone()
@@ -16,6 +16,7 @@ enum MaintenanceRenderSeed {
             _ = x.distance.observe(2009.4, 32, now - 40 * day)
             _ = x.distance.observe(2347.5, 32, now - 2 * 3_600_000)
             let acc: Double = x.distance.accumulatedKm
+            guard reminders else { return }
             func add(_ r: MaintenancePolicy.Reminder?) { if let r { _ = MaintenancePolicy.add(&x.reminders, r) } }
             add(MaintenancePolicy.create(id: "brakes", task: MaintenanceDefaults.brakes, name: "", km: 482.8032, days: 0, months: 0,
                                          notify: true, baseWall: now - 60 * day, baseAccKm: acc - 500, nowWall: now - 60 * day))

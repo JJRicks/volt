@@ -227,7 +227,9 @@ private struct DueCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            let head: AnyLayout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+            head {
                 Text(MaintenanceView.name(reminder))
                     .font(VoltType.cardHeading.font)
                     .foregroundStyle(VoltPalette.text)
@@ -316,22 +318,17 @@ private struct ReminderRow: View {
     let units: String
     let now: Int64
     @EnvironmentObject private var router: Router
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button { router.maintenanceSheet = .detail(reminder.id) } label: {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 8) {
-                    Text(MaintenanceView.name(reminder))
-                        .font(VoltType.body.font)
-                        .foregroundStyle(VoltPalette.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if status.state == .soon { MaintenanceBadge(text: L.maintenanceBadgeSoon, color: ServicePalette.orange) }
-                    if status.state == .snoozed { MaintenanceBadge(text: L.maintenanceBadgeSnoozed, color: VoltPalette.muted) }
-                    Image(systemName: "chevron.right")
-                        .voltSymbol(13, weight: .semibold)
-                        .foregroundStyle(VoltPalette.muted)
-                        .accessibilityHidden(true)
+                if typeSize.isAccessibilitySize {
+                    // The largest sizes: the name gets the whole line, the badge and chevron the next.
+                    name
+                    HStack(spacing: 8) { badge; Spacer(minLength: 0); chevron }.padding(.top, 4)
+                } else {
+                    HStack(spacing: 8) { name; badge; chevron }
                 }
                 MaintenanceProgress(status: status).frame(height: 6).padding(.top, 8).padding(.bottom, 6)
                 ViewThatFits(in: .horizontal) {
@@ -352,6 +349,26 @@ private struct ReminderRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(reminder.id)
+    }
+
+    private var name: some View {
+        Text(MaintenanceView.name(reminder))
+            .font(VoltType.body.font)
+            .foregroundStyle(VoltPalette.text)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var badge: some View {
+        if status.state == .soon { MaintenanceBadge(text: L.maintenanceBadgeSoon, color: ServicePalette.orange) }
+        if status.state == .snoozed { MaintenanceBadge(text: L.maintenanceBadgeSnoozed, color: VoltPalette.muted) }
+    }
+
+    private var chevron: some View {
+        Image(systemName: "chevron.right")
+            .voltSymbol(13, weight: .semibold)
+            .foregroundStyle(VoltPalette.muted)
+            .accessibilityHidden(true)
     }
 
     private var interval: some View {

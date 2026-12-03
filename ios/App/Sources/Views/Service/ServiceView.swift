@@ -46,36 +46,69 @@ struct ServiceRow: View {
 
     var body: some View {
         NavigationLink(value: route) {
-            HStack(spacing: VoltMetrics.rowIconGap) {
-                VoltIconSquare(symbol: symbol)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(VoltType.rowTitle.font)
-                        .foregroundStyle(VoltPalette.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if !value.isEmpty {
-                        Text(value)
-                            .font(VoltType.caption.font)
-                            .foregroundStyle(VoltPalette.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                Spacer(minLength: 8)
-                if dot {
-                    Circle().fill(ServicePalette.orange).frame(width: 8, height: 8).accessibilityHidden(true)
-                }
-                Image(systemName: "chevron.right")
-                    .voltSymbol(13, weight: .semibold)
-                    .foregroundStyle(VoltPalette.muted)
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
-            .padding(.vertical, VoltMetrics.rowPaddingVertical)
-            .frame(minHeight: VoltMetrics.rowMinHeight)
-            .contentShape(Rectangle())
+            ServiceLinkLabel(symbol: symbol, title: title, value: value, dot: dot)
+                .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+                .padding(.vertical, VoltMetrics.rowPaddingVertical)
+                .frame(minHeight: VoltMetrics.rowMinHeight)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("service-row-maintenance")
+    }
+}
+
+/// A link's icon, words, dot and chevron. At the accessibility sizes the icon, dot and chevron go on a line of their
+/// own above the words, so the title gets the row's whole width and no word breaks.
+struct ServiceLinkLabel: View {
+    let symbol: String
+    let title: String
+    let value: String
+    let dot: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: VoltMetrics.rowIconGap) {
+                    VoltIconSquare(symbol: symbol)
+                    Spacer(minLength: 8)
+                    marks
+                }
+                words
+            }
+        } else {
+            HStack(spacing: VoltMetrics.rowIconGap) {
+                VoltIconSquare(symbol: symbol)
+                words
+                Spacer(minLength: 8)
+                marks
+            }
+        }
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(VoltType.rowTitle.font)
+                .foregroundStyle(VoltPalette.text)
+                .fixedSize(horizontal: false, vertical: true)
+            if !value.isEmpty {
+                Text(value)
+                    .font(VoltType.caption.font)
+                    .foregroundStyle(VoltPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    @ViewBuilder private var marks: some View {
+        if dot {
+            Circle().fill(ServicePalette.orange).frame(width: 8, height: 8).accessibilityHidden(true)
+        }
+        Image(systemName: "chevron.right")
+            .voltSymbol(13, weight: .semibold)
+            .foregroundStyle(VoltPalette.muted)
+            .accessibilityHidden(true)
     }
 }
 
@@ -101,28 +134,8 @@ private struct ServiceHomeTileBody: View {
         let summary: MaintenanceView.Summary? = book.summary(scope)
         NavigationLink(value: Route.service) {
             VoltTile(padding: 0) {
-                HStack(spacing: VoltMetrics.rowIconGap) {
-                    VoltIconSquare(symbol: "wrench.and.screwdriver")
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L.service)
-                            .font(VoltType.rowTitle.font)
-                            .foregroundStyle(VoltPalette.text)
-                        if let line = summary.map(ServiceHomeTileSummary.line) {
-                            Text(line)
-                                .font(VoltType.caption.font)
-                                .foregroundStyle(VoltPalette.muted)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    if summary?.dot == true {
-                        Circle().fill(ServicePalette.orange).frame(width: 8, height: 8).accessibilityHidden(true)
-                    }
-                    Image(systemName: "chevron.right")
-                        .voltSymbol(13, weight: .semibold)
-                        .foregroundStyle(VoltPalette.muted)
-                        .accessibilityHidden(true)
-                }
+                ServiceLinkLabel(symbol: "wrench.and.screwdriver", title: L.service,
+                                 value: summary.map(ServiceHomeTileSummary.line) ?? "", dot: summary?.dot == true)
                 .padding(.horizontal, VoltMetrics.cardPadding)
                 .padding(.vertical, VoltMetrics.rowPaddingVertical)
                 .frame(minHeight: VoltMetrics.rowMinHeight)

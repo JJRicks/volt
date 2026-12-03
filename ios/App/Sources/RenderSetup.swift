@@ -25,6 +25,7 @@
 //   -voltRender settings-about                                Settings › About & permissions
 //   -voltRender service | service-off | maintenance | maintenance-off | maintenance-detail | maintenance-done |
 //               maintenance-add | maintenance-add-manual        Service and Maintenance with made-up reminders
+//   -voltRender maintenance-manual                            Maintenance on with no reminders: the manual's intervals
 //   -voltSettingsSheet appearance | textSize | language       with -voltRender settings: that sheet open over Settings
 //   -units mi | km | dual, -temperature_unit c | f            the unit settings (UserDefaults' argument domain); likewise
 //   -theme, -text_scale, -time_format, -app_language          Settings' choices (renders pass -theme system)
@@ -170,7 +171,7 @@ struct RenderSetup {
             }
         case let s where s.hasPrefix("service") || s.hasPrefix("maintenance"):
             // Service and Maintenance with made-up reminders (MaintenanceRenderSeed); "-off" with reminders off.
-            MaintenanceRenderSeed.seed(model, on: !s.hasSuffix("-off"))
+            MaintenanceRenderSeed.seed(model, on: !s.hasSuffix("-off"), reminders: s != "maintenance-manual")
             router.path = s.hasPrefix("service") ? [.service] : [.service, .maintenance]
             if s == "maintenance-detail" { router.maintenanceSheet = .detail("brakes") }
             if s == "maintenance-done" { router.maintenanceSheet = .markDone("brakes") }
