@@ -16,10 +16,19 @@ protocol LiveActivityCenter: AnyObject {
     func end(key: String)
     /// The keys of the activities now up, an earlier run's included.
     func running() -> [String]
+    /// The state an activity up now shows (an earlier run's included), nil for none.
+    func shown(key: String) -> VoltLiveAttributes.ContentState?
+    /// Called (on the main queue) when iOS ends one Volt still holds (eight hours) or the rider dismisses it; never for
+    /// one Volt ended itself.
+    var onEnded: ((String) -> Void)? { get set }
 }
 
 final class SystemLiveActivityCenter: LiveActivityCenter {
-    private var activities: [String: Activity<VoltLiveAttributes>] = [:]
+    private var activities: [String: Activity<VoltLiveAttributes>] = [:] {
+        didSet { for (key, activity) in activities where watched[activity.id] == nil { watch(key, activity) } }
+    }
+    private var watched: [String: Task<Void, Never>] = [:]
+    var onEnded: ((String) -> Void)?
 
     var enabled: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
 
@@ -53,6 +62,29 @@ final class SystemLiveActivityCenter: LiveActivityCenter {
             activities[activity.attributes.key] = activity
         }
         return Array(activities.keys)
+    }
+
+    func shown(key: String) -> VoltLiveAttributes.ContentState? {
+        guard let activity = activities[key] ?? (adopt(key) ? activities[key] : nil) else { return nil }
+        return activity.content.state
+    }
+
+    /// Follows one activity's state: ended or dismissed by iOS or the rider while still Volt's for its key, it is
+    /// dropped and reported, so the next hold gets a new one.
+    private func watch(_ key: String, _ activity: Activity<VoltLiveAttributes>) {
+        let id = activity.id
+        watched[id] = Task { [weak self] in
+            for await state in activity.activityStateUpdates where state == .ended || state == .dismissed {
+                await MainActor.run {
+                    guard let self else { return }
+                    self.watched[id] = nil
+                    guard self.activities[key]?.id == id else { return }
+                    self.activities[key] = nil
+                    self.onEnded?(key)
+                }
+                return
+            }
+        }
     }
 
     /// An earlier run's activity for this key, taken over.

@@ -7,10 +7,13 @@
 //   about to leave the screen (willResignActive) with a hold active. A hold that begins out of sight gets none.
 // - Updating: on every change the app hears (the scooter's reports wake Volt about once a second while the link is up),
 //   paced: a change of state (title, action, kind) goes out at once; readings alone at most every `gapMs`. Each update
-//   carries a stale date `staleMs` ahead, so when Volt stops running iOS draws the stale form (Android's lost-link
-//   words, no reading as current, the clock stopped). Elapsed time is a timer text from the ride's start.
+//   carries a stale date `staleMs` ahead, so when Volt stops running iOS draws the stale form: what is known ("last
+//   seen 9:41 PM", "Disconnected" only once the link really dropped), no reading as current. A ride keeps its title,
+//   running clock and Stop recording there, as Android's notice does whatever the link does; only its distance shows
+//   as last seen. Elapsed time is a timer text from the ride's start.
 // - Ending: at once when the hold ends; at launch an earlier run's activity is kept if its hold is still going (a
-//   recovered ride) and ended if not. A simulation never starts one.
+//   recovered ride) and ended if not; one iOS ended or the rider dismissed is forgotten, so the next hold gets a new
+//   one. A simulation never starts one.
 
 import Combine
 import Foundation
@@ -37,10 +40,21 @@ final class LiveActivities {
     private var actionInFlight: String?
     private var actionAtMs: Int64 = 0
     static let actionSettleMs: Int64 = 5_000
+    /// When the scooter's link was last up as a state was made: the stale form's "last seen" time.
+    private var lastHeardMs: Int64 = 0
 
     init(center: LiveActivityCenter, model: AppModel) {
         self.center = center
         self.model = model
+        center.onEnded = { [weak self] key in self?.endedOutside(key) }
+    }
+
+    /// iOS ended the activity (eight hours) or the rider dismissed it: it is no longer up, so the next hold starts one.
+    func endedOutside(_ key: String) {
+        guard current?.key == key else { return }
+        log.append("gone " + key)
+        current = nil
+        actionInFlight = nil
     }
 
     /// At launch: an earlier run's activity stays only if its hold is still going (after ride recovery: `recovered`).
@@ -70,10 +84,11 @@ final class LiveActivities {
         let next = state(f)
         let changedState = next.kind != cur.state.kind || next.title != cur.state.title || next.actionLabel != cur.state.actionLabel
             || next.action != cur.state.action || next.saving != cur.state.saving || next.text != cur.state.text && cur.state.reading == nil
+            || next.linkDown != cur.state.linkDown
         if next.kind != cur.state.kind || next.actionLabel != cur.state.actionLabel { actionInFlight = nil }
         current = (cur.key, next)
-        // With the link down nothing is renewed but a change of state: the stale date runs out and iOS draws the lost
-        // link's words, so a reading the scooter no longer confirms never stays drawn as current.
+        // The link dropping is a change of state, sent at once (the stale form, a ride's clock and Stop kept). With the
+        // link down nothing else is renewed, so a reading the scooter no longer confirms never stays drawn as current.
         if !f.linked && !changedState { return }
         send(force: changedState)
     }
@@ -158,15 +173,30 @@ final class LiveActivities {
         }
         var reading: String?
         if c.kind == .rideActive { reading = OngoingNotice.distanceText(f.rideDistanceKm, units: f.units) }
-        else if c.kind == .connected, let b = f.battery { reading = String(Int((b + 0.5).rounded(.down))) + "%" }
-        let lost = TextCatalog.string("ble_status_disconnected")
-        let spoken = [c.title, c.text].compactMap { $0 }.joined(separator: ", ")
+        else if c.kind == .connected, let b = f.battery { reading = L.percentText(String(Int((b + 0.5).rounded(.down)))) }
+        // The stale form says what is known: the text as last seen at the last update while the link was up (Volt
+        // asleep), "Disconnected" once the link really dropped. A ride's distance is always the last seen one: its
+        // recording goes on whatever the link does.
+        let t = now()
+        if f.linked || lastHeardMs == 0 { lastHeardMs = t }
+        let heard = L.clock(lastHeardMs)
+        let keeps = f.recording
+        let staleText: String
+        if !f.linked && !keeps { staleText = TextCatalog.string("ble_status_disconnected") }
+        else if keeps && c.kind != .rideActive, let text = c.text { staleText = text }
+        else if let text = c.text { staleText = TextCatalog.string("main_status_last_seen", text, heard) }
+        else { staleText = TextCatalog.string("dashboard_last_seen", heard) }
+        // VoiceOver: the ride's elapsed time as the Ride page says it, after the title.
+        let elapsed = c.clockStartWallMs.map { L.rideElapsedSpoken(RideFormat.duration(t - $0)) }
+        let spoken = [c.title, elapsed, c.text].compactMap { $0 }.joined(separator: ", ")
+        let staleSpoken = [c.title, keeps ? elapsed : nil, staleText].compactMap { $0 }.joined(separator: ", ")
         return VoltLiveAttributes.ContentState(
             kind: c.kind.rawValue, symbol: symbol, title: c.title, text: c.text,
             clockStart: c.clockStartWallMs.map { Date(timeIntervalSince1970: Double($0) / 1000) },
             saving: c.progressIndeterminate, reading: reading, action: c.action.rawValue, actionLabel: c.actionLabel,
             actionAccessibility: c.actionLabel.map { $0 + ", " + c.title },
-            staleTitle: c.title, staleText: lost, scooterName: f.scooterName, accessibility: spoken)
+            staleTitle: c.title, staleText: staleText, staleKeeps: keeps, linkDown: !f.linked, scooterName: f.scooterName,
+            accessibility: spoken, staleAccessibility: staleSpoken)
     }
 
     // MARK: the button (VoltLiveActionIntent)
@@ -177,7 +207,7 @@ final class LiveActivities {
     @MainActor
     func perform(action raw: String, key: String) -> String? {
         guard let model, let action = OngoingNotice.Action(rawValue: raw) else { return nil }
-        let refuse: (String) -> String = { [weak self] words in self?.showRefusal(words); return words }
+        let refuse: (String) -> String = { [weak self] words in self?.showRefusal(words, key: key); return words }
         guard key == holdKey(), let f = facts() else { return refuse(L.scheduleConnectYourScooter) }
         let offered = OngoingNotice.content(f)
         guard offered.action == action, offered.actionLabel != nil else { return refuse(L.scheduleConnectYourScooter) }
@@ -207,10 +237,27 @@ final class LiveActivities {
         return nil
     }
 
-    private func showRefusal(_ words: String) {
-        guard var cur = current else { return }
-        cur.state.text = words
-        current = cur
-        send(force: true)
+    /// The refusal's words on the activity tapped. With no activity of Volt's up in this process (a cold launch for
+    /// the tap), the one on screen is updated as it stands, its button gone: this process cannot act for it.
+    private func showRefusal(_ words: String, key: String) {
+        if var cur = current, cur.key == key {
+            cur.state.text = words
+            cur.state.staleText = words
+            cur.state.accessibility = [cur.state.title, words].joined(separator: ", ")
+            cur.state.staleAccessibility = cur.state.accessibility
+            current = cur
+            send(force: true)
+            return
+        }
+        guard var shown = center.shown(key: key) else { return }
+        shown.text = words
+        shown.staleText = words
+        shown.staleKeeps = false
+        shown.actionLabel = nil
+        shown.actionAccessibility = nil
+        shown.accessibility = [shown.title, words].joined(separator: ", ")
+        shown.staleAccessibility = shown.accessibility
+        log.append("refused " + key)
+        center.update(key: key, state: shown, staleDate: Date(timeIntervalSince1970: Double(now() + LiveActivities.staleMs) / 1000))
     }
 }

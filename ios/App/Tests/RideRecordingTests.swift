@@ -860,8 +860,12 @@ final class FakeLiveActivityCenter: LiveActivityCenter {
     }
     func end(key: String) { if up.removeValue(forKey: key) != nil { ends += 1 } }
     func running() -> [String] { Array(up.keys) }
+    func shown(key: String) -> VoltLiveAttributes.ContentState? { up[key]?.state }
+    var onEnded: ((String) -> Void)?
     /// An earlier run's activity, left up when that process ended.
     func leave(_ key: String, _ state: VoltLiveAttributes.ContentState) { up[key] = (state, Date()) }
+    /// iOS ends one (eight hours) or the rider dismisses it.
+    func endOutside(_ key: String) { if up.removeValue(forKey: key) != nil { onEnded?(key) } }
 }
 
 /// The ongoing notice as a Live Activity, on the stand-in center and the injected clocks (LiveActivities).
@@ -908,14 +912,31 @@ extension RideRecordingTests {
         let f = try XCTUnwrap(live.facts())
         XCTAssertEqual(shown.title, OngoingNotice.content(f).title)
         XCTAssertEqual(shown.clockStart, Date(timeIntervalSince1970: Double(try XCTUnwrap(model.rides.active).startWallMs) / 1000))
-        XCTAssertEqual(shown.staleText, TextCatalog.string("ble_status_disconnected"), "the stale form's words: Android's lost link")
-        // The link drops while Volt keeps running: nothing renews the activity, so iOS turns it stale (never a frozen
-        // reading drawn as current).
+        // Stale with the link up (Volt asleep): the distance as last seen, never "Disconnected"; the ride keeps the rest.
+        XCTAssertTrue(shown.staleText.hasPrefix(try XCTUnwrap(shown.text)), shown.staleText)
+        XCTAssertNotEqual(shown.staleText, TextCatalog.string("ble_status_disconnected"))
+        XCTAssertTrue(shown.staleKeeps)
+        XCTAssertFalse(shown.bare(true), "a ride's stale form keeps its clock and Stop recording")
+        // The link drops while Volt keeps running: the drop goes out at once, and nothing else renews the activity.
+        // The ride is still being recorded, so its title, clock and Stop recording stay (Android's notice 71); only
+        // the distance shows as last seen, at the link's last time.
+        let heardAt = base + clock.nowMs
         let updatesBeforeDrop = center.updates
         transport.dropWithBluetoothOff()
         for _ in 0..<60 { clock.advance(1_000); model.rides.tick(); model.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.001)); live.refresh() }
         settle()
-        XCTAssertLessThanOrEqual(center.updates - updatesBeforeDrop, 1, "at most the change of state itself")
+        XCTAssertTrue(model.rides.recording, "the ride goes on")
+        XCTAssertEqual(center.updates - updatesBeforeDrop, 1, "the drop itself, at once, and nothing after")
+        let dropped = try XCTUnwrap(center.up[key]?.state)
+        XCTAssertTrue(dropped.linkDown)
+        XCTAssertEqual(dropped.staleTitle, TextCatalog.string("service_notice_ride_active"))
+        XCTAssertEqual(dropped.actionLabel, TextCatalog.string("service_action_stop_recording"))
+        XCTAssertEqual(dropped.clockStart, shown.clockStart)
+        XCTAssertFalse(dropped.bare(false))
+        XCTAssertFalse(dropped.bare(true))
+        let distance = try XCTUnwrap(dropped.text)
+        XCTAssertTrue(stride(from: -3_000, through: 3_000, by: 1_000).contains { dropped.staleText == TextCatalog.string("main_status_last_seen", distance, L.clock(heardAt + $0)) },
+                      dropped.staleText)
         let staleAt = try XCTUnwrap(center.up[key]?.stale)
         XCTAssertLessThan(staleAt, Date(timeIntervalSince1970: Double(base + clock.nowMs) / 1000), "stale by now")
         transport.bluetoothOff = false
@@ -1012,5 +1033,100 @@ extension RideRecordingTests {
         }
         XCTAssertNil(model.connection, "nothing connected, nothing queued")
         XCTAssertTrue(center.up.isEmpty)
+    }
+
+    /// F06: a tap on an earlier run's activity after a cold launch refuses, and the activity shows it (no button).
+    @MainActor
+    func testARefusedTapAfterAColdLaunchShowsTheRefusalOnTheActivity() throws {
+        defer { AppModel.makeLiveActivityCenter = { SystemLiveActivityCenter() } }
+        let base: Int64 = 1_800_000_000_000
+        let center = FakeLiveActivityCenter()
+        model = liveModel(center, base: base)
+        model.select(scooter.id)
+        let key = "volt:" + scooter.id.uuidString
+        let live = try XCTUnwrap(model.notices.live)
+        var f = OngoingNotice.Facts()
+        f.recording = true; f.rideDistanceKm = 3; f.rideStartWallMs = base - 60_000; f.linked = true; f.scooterName = "UT5 MAX"
+        center.leave(key, live.state(f))
+        XCTAssertNil(live.current, "a cold launch: nothing of this process's own")
+        let words = try XCTUnwrap(live.perform(action: OngoingNotice.Action.stopRecording.rawValue, key: key))
+        let shown = try XCTUnwrap(center.up[key]?.state)
+        XCTAssertEqual(shown.text, words)
+        XCTAssertEqual(shown.staleText, words)
+        XCTAssertNil(shown.actionLabel, "no button this process can't act for")
+        XCTAssertTrue(shown.bare(true))
+        XCTAssertEqual(center.updates, 1)
+        XCTAssertNil(model.connection, "nothing connected, nothing queued")
+    }
+
+    /// F03: an activity iOS ended or the rider dismissed is forgotten, so the next hold gets a new one.
+    @MainActor
+    func testAnActivityEndedByIOSLetsTheNextHoldStartOne() throws {
+        defer { AppModel.makeLiveActivityCenter = { SystemLiveActivityCenter() } }
+        let center = FakeLiveActivityCenter()
+        model = liveModel(center, base: 1_800_000_000_000)
+        try openAndConnect()
+        let live = try XCTUnwrap(model.notices.live)
+        let key = "volt:" + scooter.id.uuidString
+        model.backgroundConnection = true
+        live.leaving()
+        XCTAssertEqual(center.starts, 1)
+        center.endOutside(key)
+        XCTAssertNil(live.current)
+        live.refresh()
+        XCTAssertEqual(center.updates, 0, "nothing sent to an ended activity")
+        XCTAssertEqual(model.rides.start(), .started)
+        live.riderStartedRecording()
+        XCTAssertEqual(center.starts, 2, "the next hold has its own")
+        XCTAssertEqual(center.up[key]?.state.kind, OngoingNotice.Kind.rideActive.rawValue)
+        // One Volt ended itself is never reported back.
+        var reported = false
+        let wired = center.onEnded
+        center.onEnded = { reported = true; wired?($0) }
+        model.backgroundConnection = false
+        _ = model.rides.stop(); settle()
+        XCTAssertNil(center.up[key])
+        XCTAssertFalse(reported)
+        XCTAssertEqual(transport.scooter?.changes.count ?? 0, 0)
+    }
+
+    /// F05, F04, F01: the stale form says what is known; the reading is the catalog's percent; VoiceOver hears the time.
+    func testTheStaleFormSaysWhatIsKnownAndTheSpokenTextHasTheRidesTime() throws {
+        let center = FakeLiveActivityCenter()
+        let live = LiveActivities(center: center, model: makeModelForLive())
+        var t: Int64 = 1_800_000_000_000
+        live.now = { t }
+        var f = OngoingNotice.Facts()
+        f.linked = true; f.scooterName = "UT5 MAX"; f.battery = 82
+        // A kept connection, link up: stale says last seen, never "Disconnected" under "Scooter connected".
+        let kept = live.state(f)
+        XCTAssertEqual(kept.reading, TextCatalog.string("fmt_percent", "82"))
+        XCTAssertFalse(kept.linkDown)
+        XCTAssertEqual(kept.staleText, TextCatalog.string("main_status_last_seen", try XCTUnwrap(kept.text), L.clock(t)))
+        XCTAssertNotEqual(kept.staleText, TextCatalog.string("ble_status_disconnected"))
+        XCTAssertTrue(kept.bare(true), "not a ride: the stale form has no button")
+        // Measuring with the link really down: "Disconnected", drawn at once.
+        var m = OngoingNotice.Facts()
+        m.measureActive = true; m.measureMinutesLeft = 7; m.scooterName = "UT5 MAX"
+        let measuring = live.state(m)
+        XCTAssertTrue(measuring.linkDown)
+        XCTAssertEqual(measuring.staleText, TextCatalog.string("ble_status_disconnected"))
+        XCTAssertTrue(measuring.bare(false))
+        // A ride: twelve minutes in, then the link drops for a minute: the time is spoken; the distance as last seen.
+        var r = OngoingNotice.Facts()
+        r.recording = true; r.linked = true; r.rideDistanceKm = 4.8; r.rideStartWallMs = t - 720_000; r.scooterName = "UT5 MAX"
+        let heard = t
+        let riding = live.state(r)
+        let elapsed = L.rideElapsedSpoken(RideFormat.duration(720_000))
+        XCTAssertEqual(riding.accessibility, [riding.title, elapsed, try XCTUnwrap(riding.text)].joined(separator: ", "))
+        t += 60_000
+        r.linked = false
+        let lost = live.state(r)
+        XCTAssertTrue(lost.linkDown)
+        XCTAssertTrue(lost.staleKeeps)
+        XCTAssertFalse(lost.bare(false))
+        XCTAssertEqual(lost.staleText, TextCatalog.string("main_status_last_seen", try XCTUnwrap(lost.text), L.clock(heard)))
+        XCTAssertTrue(lost.staleAccessibility.contains(L.rideElapsedSpoken(RideFormat.duration(780_000))), lost.staleAccessibility)
+        XCTAssertTrue(lost.staleAccessibility.contains(lost.staleText))
     }
 }

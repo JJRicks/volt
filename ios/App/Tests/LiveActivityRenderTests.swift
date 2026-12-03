@@ -25,6 +25,9 @@ final class LiveActivityRenderTests: XCTestCase {
         out.append(("testing", live.state(f { $0.testStatus = L.testStatus(.waiting, leftMs: 125_000) }), false))
         out.append(("connected", live.state(f { $0.battery = 82 }), false))
         out.append(("stale", live.state(f { $0.recording = true; $0.rideDistanceKm = 4.8; $0.rideStartWallMs = start }), true))
+        out.append(("stale-connected", live.state(f { $0.battery = 82 }), true))
+        out.append(("lost-measuring", live.state(f { $0.linked = false; $0.measureActive = true; $0.measureMinutesLeft = 7 }), false))
+        out.append(("lost-ride", live.state(f { $0.linked = false; $0.recording = true; $0.rideDistanceKm = 4.8; $0.rideStartWallMs = start }), false))
         out.append(("longname", live.state(f { $0.recording = true; $0.rideDistanceKm = 12.3; $0.rideStartWallMs = start
             $0.scooterName = "Grandpa's very long scooter name for the weekend rides" }), false))
         return out
@@ -52,7 +55,7 @@ final class LiveActivityRenderTests: XCTestCase {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
                                 VoltLiveIcon(state: state, stale: stale).font(.title2)
-                                Text(stale ? state.staleTitle : state.title).font(VoltLiveStyle.saira(16, "Saira-SemiBold", relativeTo: .headline)).lineLimit(2)
+                                Text(state.lost(stale) ? state.staleTitle : state.title).font(VoltLiveStyle.saira(16, "Saira-SemiBold", relativeTo: .headline)).lineLimit(2)
                                 Spacer()
                                 VoltLiveCompactReading(state: state, stale: stale)
                             }

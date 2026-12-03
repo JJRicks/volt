@@ -6,7 +6,7 @@ import ActivityKit
 import Foundation
 
 struct VoltLiveAttributes: ActivityAttributes {
-    /// What the activity is for, and its one owner: "ride:<ride id>" or "hold:<scooter id>". One activity per key.
+    /// The scooter it holds, "volt:<scooter id>". One activity per key.
     var key: String
 
     struct ContentState: Codable, Hashable {
@@ -27,13 +27,21 @@ struct VoltLiveAttributes: ActivityAttributes {
         var actionLabel: String?
         /// What VoiceOver says for the button ("Stop recording, Ride recording is active").
         var actionAccessibility: String?
-        /// Shown once iOS marks the activity stale (Volt stopped running: the link is lost and iOS suspended it), in
-        /// Android's words for a lost link; no reading is shown as current then, and the clock stops running.
+        /// Shown once iOS marks the activity stale (no update for a while: Volt is asleep or the link is lost) or the
+        /// link is down: what is known, never a reading drawn as current. "7.5 mi · last seen 9:41 PM" while the link
+        /// was up at the last update, "Disconnected" once it really dropped (a ride keeps its last-seen distance).
         var staleTitle: String
         var staleText: String
+        /// A ride being recorded: its stale form keeps the title, the running clock and Stop recording (Android's notice
+        /// keeps them whatever the link does); only the distance shows as not confirmed (staleText).
+        var staleKeeps: Bool
+        /// The scooter's link was down when this was sent: drawn as the stale form at once.
+        var linkDown: Bool
         /// The scooter's shown name (never a serial, an address or a key).
         var scooterName: String
-        /// VoiceOver's reading of the whole activity, with units in words.
+        /// VoiceOver's reading of the whole activity (the ride's elapsed time included), with units in words; and of
+        /// the stale form.
         var accessibility: String
+        var staleAccessibility: String
     }
 }

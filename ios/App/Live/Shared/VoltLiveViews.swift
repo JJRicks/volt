@@ -14,6 +14,13 @@ enum VoltLiveStyle {
     }
 }
 
+extension VoltLiveAttributes.ContentState {
+    /// What the view draws: the stale form when iOS says stale or the link was down when sent; `bare` when that form
+    /// drops the clock and the button (every hold but a ride being recorded).
+    func lost(_ stale: Bool) -> Bool { stale || linkDown }
+    func bare(_ stale: Bool) -> Bool { lost(stale) && !staleKeeps }
+}
+
 /// The lock screen and the expanded island's body.
 struct VoltLiveLockScreen: View {
     let key: String
@@ -26,7 +33,7 @@ struct VoltLiveLockScreen: View {
         if typeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 12) {
                 row(button: false)
-                if !stale { VoltLiveButton(key: key, state: state) }
+                if !state.bare(stale) { VoltLiveButton(key: key, state: state) }
             }
             .padding(16)
         } else {
@@ -36,13 +43,13 @@ struct VoltLiveLockScreen: View {
 
     private func row(button: Bool) -> some View {
         HStack(alignment: .center, spacing: 12) {
-            Image(systemName: stale ? "exclamationmark.triangle" : state.symbol)
+            Image(systemName: state.bare(stale) ? "exclamationmark.triangle" : state.symbol)
                 .font(.title3.weight(.semibold))
-                .foregroundStyle(stale ? Color.secondary : VoltLiveStyle.accent)
+                .foregroundStyle(state.bare(stale) ? Color.secondary : VoltLiveStyle.accent)
                 .frame(minWidth: 32)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(stale ? state.staleTitle : state.title)
+                Text(state.lost(stale) ? state.staleTitle : state.title)
                     .font(VoltLiveStyle.saira(16, "Saira-SemiBold", relativeTo: .headline))
                     .fixedSize(horizontal: false, vertical: true)
                 VoltLiveDetail(state: state, stale: stale)
@@ -53,31 +60,39 @@ struct VoltLiveLockScreen: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-                if state.saving && !stale { ProgressView().progressViewStyle(.linear).tint(VoltLiveStyle.accent) }
+                if state.saving && !state.lost(stale) { ProgressView().progressViewStyle(.linear).tint(VoltLiveStyle.accent) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(stale ? state.staleTitle + ", " + state.staleText : state.accessibility)
-            if button && !stale { VoltLiveButton(key: key, state: state) }
+            .accessibilityLabel(state.lost(stale) ? state.staleAccessibility : state.accessibility)
+            if button && !state.bare(stale) { VoltLiveButton(key: key, state: state) }
         }
     }
 }
 
-/// The line under the title: the clock and the reading, the hold's text, or (stale) the lost link's words.
+/// The line under the title: the clock and the reading, the hold's text, or (stale) what is known; a ride keeps its
+/// running clock then, with its distance as last seen.
 struct VoltLiveDetail: View {
     let state: VoltLiveAttributes.ContentState
     let stale: Bool
 
     var body: some View {
+        let text = state.lost(stale) ? state.staleText : state.text
         Group {
-            if stale {
+            if state.bare(stale) {
                 Text(state.staleText)
+            } else if let start = state.clockStart, state.lost(stale) {
+                // The ride's clock runs on; the distance, last seen, on its own line.
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(timerInterval: start...Date.distantFuture, countsDown: false).monospacedDigit()
+                    Text(state.staleText)
+                }
             } else if let start = state.clockStart {
                 HStack(spacing: 6) {
                     Text(timerInterval: start...Date.distantFuture, countsDown: false).monospacedDigit()
-                    if let text = state.text { Text("·"); Text(text) }
+                    if let text { Text("·"); Text(text) }
                 }
-            } else if let text = state.text {
+            } else if let text {
                 Text(text)
             }
         }
@@ -108,15 +123,15 @@ struct VoltLiveButton: View {
     }
 }
 
-/// The compact island's trailing reading (or the clock), and nothing when stale.
+/// The compact island's trailing reading (or the clock); stale, a ride's clock and otherwise a warning sign.
 struct VoltLiveCompactReading: View {
     let state: VoltLiveAttributes.ContentState
     let stale: Bool
 
     var body: some View {
-        if stale {
+        if state.bare(stale) {
             Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary).accessibilityLabel(state.staleText)
-        } else if let reading = state.reading {
+        } else if let reading = state.reading, !state.lost(stale) {
             Text(reading).font(VoltLiveStyle.saira(14, "Saira-SemiBold", relativeTo: .footnote)).monospacedDigit().lineLimit(1)
         } else if let start = state.clockStart {
             Text(timerInterval: start...Date.distantFuture, countsDown: false)
@@ -129,9 +144,9 @@ struct VoltLiveIcon: View {
     let state: VoltLiveAttributes.ContentState
     let stale: Bool
     var body: some View {
-        Image(systemName: stale ? "exclamationmark.triangle" : state.symbol)
-            .foregroundStyle(stale ? Color.secondary : VoltLiveStyle.accent)
-            .accessibilityLabel(stale ? state.staleTitle : state.title)
+        Image(systemName: state.bare(stale) ? "exclamationmark.triangle" : state.symbol)
+            .foregroundStyle(state.bare(stale) ? Color.secondary : VoltLiveStyle.accent)
+            .accessibilityLabel(state.lost(stale) ? state.staleTitle : state.title)
     }
 }
 
@@ -154,14 +169,14 @@ struct VoltLiveExpandedBottom: View {
         if stacked {
             VStack(alignment: .leading, spacing: 8) {
                 words
-                if !stale { VoltLiveButton(key: key, state: state) }
+                if !state.bare(stale) { VoltLiveButton(key: key, state: state) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             HStack(alignment: .center, spacing: 12) {
                 words.fixedSize(horizontal: true, vertical: false)
                 Spacer(minLength: 0)
-                if !stale { VoltLiveButton(key: key, state: state) }
+                if !state.bare(stale) { VoltLiveButton(key: key, state: state) }
             }
         }
     }
