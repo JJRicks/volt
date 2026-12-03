@@ -124,13 +124,28 @@ extension AppModel {
 enum MaintenanceJob {
     static let identifier = "com.jjricks.volt.maintenance-check"
     private static var registered = false
+    /// The current model's check. iOS takes one handler per process, so it calls whichever model is current: after Back
+    /// up & restore builds the model again (AppSession.restart), the new one's.
+    /// It calls `done` once its check has finished (after iOS's first permission answer: #721 r1 gate 4).
+    private(set) static var run: ((_ done: @escaping () -> Void) -> Void)?
+
+    /// While Back up & restore is open no check runs (the model under it is stopped, AppModel.stopForBackup).
+    static var paused = false
 
     static func register(_ run: @escaping (_ done: @escaping () -> Void) -> Void) {
+        MaintenanceJob.run = run
+        paused = false
         guard !registered else { return }
         registered = true
         BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { task in
-            run { task.setTaskCompleted(success: true) }
+            fire { task.setTaskCompleted(success: true) }
         }
+    }
+
+    /// The background refresh ran: the current model's check; `done` when it has finished (at once when paused).
+    static func fire(_ done: @escaping () -> Void = {}) {
+        guard !paused, let run else { done(); return }
+        run(done)
     }
 
     static func schedule(_ needed: Bool) {
