@@ -25,13 +25,14 @@ final class BackupScreensTests: XCTestCase {
 
     struct Phone { let storage: AppBackupStorage; let secrets: InMemorySecretBackend; let defaults: UserDefaults; let suite: String }
 
-    func phone(_ name: String, versionCode: Int32 = 36, secrets: InMemorySecretBackend = InMemorySecretBackend(), suite: String? = nil) throws -> Phone {
+    func phone(_ name: String, versionCode: Int32 = 36, secrets: InMemorySecretBackend = InMemorySecretBackend(), suite: String? = nil,
+               layouts: DashboardLayoutReader = FixtureLayoutReader()) throws -> Phone {
         let suite = suite ?? "volt-backup-screens-" + UUID().uuidString
         suites.append(suite)
         let defaults = UserDefaults(suiteName: suite)!
         let storage = try AppBackupStorage(root: root.appendingPathComponent(name), defaults: defaults,
                                            scooters: SavedScooterStore(storage: UserDefaultsScooterListStorage(defaults: defaults)), secrets: secrets,
-                                           versionCode: versionCode, history: FixtureHistoryDatabase(), layouts: FixtureLayoutReader())
+                                           versionCode: versionCode, history: FixtureHistoryDatabase(), layouts: layouts)
         return Phone(storage: storage, secrets: secrets, defaults: defaults, suite: suite)
     }
     func flow(_ p: Phone, _ mode: BackupFlow.Mode, preselect: String? = nil) -> BackupFlow {
@@ -356,5 +357,40 @@ final class BackupScreensTests: XCTestCase {
         f.createBackup(password: Self.password, repeated: Self.password)
         XCTAssertEqual(f.status, L.backupChooseWhat)
         XCTAssertNil(f.exported)
+    }
+
+    // MARK: - the screens' gates from #718's review
+
+    /// Layout files are refused, with Android's words, until DashboardLayout's checks are ported (the app's host reader).
+    func testALayoutFileIsRefusedUntilItsChecksArePorted() throws {
+        let p = try phone("layout", layouts: RefusingLayoutReader())
+        let before = try snapshot(p)
+        let f = flow(p, .restore)
+        f.picked(try file("layout.json"))
+        XCTAssertEqual(f.page, .restore)
+        XCTAssertEqual(f.status, TextCatalog.string("backup_engine_not_dashboard_layout_file"))
+        XCTAssertEqual(try snapshot(p), before)
+    }
+
+    /// An old owner file (this one a shared user's, role 1): scooter access only, said on the categories and the review;
+    /// the shared user's scooter is said plainly not to connect from this iPhone yet, and a scooter with no Bluetooth
+    /// address would be said to be out of reach until Find it nearby.
+    func testAnOwnerFileSaysWhatItCantDo() throws {
+        let p = try phone("owner")
+        let f = flow(p, .restore)
+        f.picked(try file("owner.json"))
+        XCTAssertEqual(f.page, .categories, f.status)
+        XCTAssertEqual(f.fileLine, L.backupFileOwner)
+        XCTAssertTrue(f.ownerOnly)
+        f.next()
+        if f.page == .scooters { f.reviewChoices() }
+        XCTAssertEqual(f.page, .review, f.status)
+        XCTAssertTrue(f.ownerOnly)
+        let staged = try XCTUnwrap(f.staged)
+        let noAddress = staged.profiles.filter { HardwareAddress(text: $0.mac) == nil }.map(\.name)
+        XCTAssertEqual(f.reviewNotes.filter { n in noAddress.contains { n.hasPrefix($0) } }.count, noAddress.count, "\(f.reviewNotes)")
+        let shared = staged.profiles.filter { $0.role == 1 }
+        XCTAssertEqual(shared.count, 1)
+        XCTAssertTrue(f.reviewNotes.contains(L.backupSharedUser(shared[0].name)), "\(f.reviewNotes)")
     }
 }

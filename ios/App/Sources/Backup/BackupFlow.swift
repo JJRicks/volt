@@ -60,6 +60,8 @@ final class BackupFlow: ObservableObject {
     @Published private(set) var onlySkip = false
     @Published private(set) var reviewLines: [String] = []
     @Published private(set) var reviewReplace = false
+    /// Scooters the restore adds that this iPhone can't connect to yet (no address, a shared user), said plainly.
+    @Published private(set) var reviewNotes: [String] = []
     @Published private(set) var askingPassword = false
     @Published var passwordError: String?
     @Published var repeatError: String?
@@ -117,7 +119,7 @@ final class BackupFlow: ObservableObject {
     private func done(_ message: String) { busy = false; terminal = true; status = message; page = page == .counting ? .ended : page }
     private func reset(_ title: String, _ page: Page) {
         self.title = title; self.page = page; status = ""; categories = []; selectAllShown = false; replaceAll = nil
-        destinations = []; reviewLines = []; askingPassword = false; passwordError = nil; repeatError = nil; fileNote = nil; ownerOnly = false
+        destinations = []; reviewLines = []; reviewNotes = []; askingPassword = false; passwordError = nil; repeatError = nil; fileNote = nil; ownerOnly = false
     }
     private static func refusal(_ error: Error) -> String {
         if let e = error as? BackupError { return e.message }
@@ -399,7 +401,7 @@ final class BackupFlow: ObservableObject {
             let selection = accountChoice ? 0 : d.suggested == nil ? ids.count - 1 : max(0, ids.firstIndex(of: d.suggested) ?? 0)
             let isLayout = d.source == BackupArchive.LAYOUT_SOURCE
             let prompt = accountChoice ? L.backupDestinationSetup : isLayout ? L.backupDestinationLayout : L.backupDestinationData(d.name)
-            let spoken = isLayout && d.name == "Layout file" ? L.backupFileLayout : d.name
+            let spoken = isLayout && d.name == TextCatalog.render("backup_file_layout", language: "en") ? L.backupFileLayout : d.name
             return Destination(source: d.source, prompt: prompt, ownerChoice: accountChoice, targets: ids, names: names, selection: selection, spokenName: spoken)
         }
         onlySkip = allSkip
@@ -443,6 +445,8 @@ final class BackupFlow: ObservableObject {
         ownerOnly = owner
         reviewLines = plan.lines
         reviewReplace = plan.replace
+        let cant = BackupScreenText.cantConnectYet(plan)
+        reviewNotes = cant.noAddress.map(L.backupNoAddress) + cant.sharedUser.map(L.backupSharedUser)
         if let note { status = note }
     }
     /// applyRestore: the approved plan, applied with every writer paused. A changed phone gets a fresh review, never the

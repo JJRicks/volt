@@ -176,6 +176,7 @@ struct BackupPage: View {
             .padding(.top, 14)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("restore-preview")
+            ForEach(flow.reviewNotes, id: \.self) { note in paragraph(note, color: VoltPalette.text, id: "restore-cant-connect") }
             if flow.ownerOnly { paragraph(L.backupOwnerOnlyReview, id: "restore-owner-only") }
             paragraph(L.backupClosesWhenDone)
         }
@@ -323,5 +324,29 @@ struct BackupPage: View {
             .buttonStyle(VoltPrimaryButtonStyle())
             .disabled(flow.busy || !enabled)
             .accessibilityIdentifier(id)
+    }
+}
+
+/// Launch recovery couldn't finish (AppBackupHost.recoveryError): nothing else runs, no store opens, and the page says
+/// what Android's says (BackupActivity's recovery page: "Recovery failed. Free space, reopen. Don't clear storage.").
+struct RecoveryFailedPage: View {
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(L.backupRecoveringTitle)
+                    .font(VoltType.backupHeading.font)
+                    .foregroundStyle(VoltPalette.text)
+                    .accessibilityAddTraits(.isHeader)
+                Text(L.backupRecoveryFailed)
+                    .font(VoltType.backupParagraph.font)
+                    .foregroundStyle(VoltPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("backup-recovery-failed")
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 32)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(VoltPalette.background.ignoresSafeArea())
     }
 }

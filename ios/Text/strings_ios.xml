@@ -112,4 +112,6 @@
     <string name="ios_schedule_measure_body">Volt didn\'t see this charge begin, so it would plan for a fresh charger, which usually finishes early. Watching the charger for about 10 minutes lets it plan closer to your time, still with the 20-minute buffer. Volt stays connected and shows the result on the Battery &amp; charging page when you open it again.</string>
     <string name="ios_schedule_measure_body_foreground">Volt didn\'t see this charge begin, so it would plan for a fresh charger, which usually finishes early. Watching the charger for about 10 minutes lets it plan closer to your time, still with the 20-minute buffer. Volt stays connected, even in the background, and shows the result on the Battery &amp; charging page when you open it again.</string>
     <string name="ios_backup_owner_only_review">Scooter access only. This file contains no rides or other app data.</string>
+    <string name="ios_backup_no_address">%1$s has no Bluetooth address in this file, so this iPhone can\'t find it yet. It can connect once Find it nearby comes to the iPhone.</string>
+    <string name="ios_backup_shared_user">%1$s is set up as a shared user. This iPhone connects only as the owner for now, so it won\'t connect to this scooter yet.</string>
 </resources>

@@ -10,7 +10,8 @@ final class AppSession: ObservableObject {
     /// The one session (the app's); nil in tests that build views without it.
     private(set) static weak var current: AppSession?
 
-    @Published private(set) var model: AppModel
+    /// The app's model; nil while launch recovery needs attention (only the recovery page runs, no store opens).
+    @Published private(set) var model: AppModel?
     /// Bumped by restart, so every page is built again over the new model.
     @Published private(set) var generation = 0
     /// The open Back up & restore page, if any.
@@ -22,14 +23,13 @@ final class AppSession: ObservableObject {
 
     init(make: @escaping () -> AppModel) {
         self.make = make
-        model = make()
+        model = AppBackupHost.recoveryError == nil ? make() : nil
         AppSession.current = self
     }
 
     /// The page closed: a fresh model reads every store again (the old one's connection already ended at the pause).
     func restart() {
-        let old = model
-        old.dropConnection()
+        model?.dropConnection()
         model = make()
         generation += 1
     }
@@ -66,6 +66,7 @@ final class AppSession: ObservableObject {
         guard let storage = AppBackupHost.storage else {
             prompt = .refused(TextCatalog.string("service_maintenance_failed")); return nil
         }
+        guard let model else { return nil }
         if let reason = AppBackupHost.busy(model) { prompt = .refused(TextCatalog.string(reason)); return nil }
         let opened = BackupFlow(mode: restore ? .restore : .backUp, storage: storage, preselect: preselect)
         opened.onClose = { [weak self, weak opened] in
@@ -96,11 +97,15 @@ struct AppSessionRoot: View {
     @ObservedObject var session: AppSession
 
     var body: some View {
+        if let model = session.model { app(model) } else { RecoveryFailedPage().modifier(AppSettingsRoot()) }
+    }
+
+    private func app(_ model: AppModel) -> some View {
         RootView()
-            .environmentObject(session.model)
-            .environmentObject(session.model.bluetooth)
+            .environmentObject(model)
+            .environmentObject(model.bluetooth)
             #if DEBUG
-            .hardwareSweepHook(session.model)
+            .hardwareSweepHook(model)
             #endif
             .id(session.generation)
             .modifier(BackupPrompts(session: session))

@@ -41,4 +41,26 @@ public enum BackupScreenText {
         }
     }
     public static func hasItems(_ counts: [Int64]) -> Bool { counts[0] > 0 || counts[1] > 0 }
+
+    /// The scooters a reviewed restore puts on this phone that it can't connect to yet: no Bluetooth address (the iPhone
+    /// finds a scooter by the address it advertises; Find it nearby isn't on the iPhone yet), or a shared user's profile
+    /// (role 1: the iPhone connects only as the owner so far). Each name once, in the backup's order.
+    public static func cantConnectYet(_ plan: BackupPlan) -> (noAddress: [String], sharedUser: [String]) {
+        var noAddress: [String] = [], shared: [String] = []
+        for p in plan.prepared.profiles {
+            let added = plan.replace || plan.mapping[p.id] == p.id
+            guard added else { continue }
+            if HardwareAddress(text: p.mac) == nil { noAddress.append(p.name) }
+            if p.role == 1 { shared.append(p.name) }
+        }
+        return (noAddress, shared)
+    }
+}
+
+/// Layout files until DashboardLayout's checks (DashboardConfig.parseTransfer, validateTransferWidgets, readWidgets) are
+/// ported: refused with Android's words for a layout it won't take, so nothing unchecked replaces a saved dashboard.
+/// (Layouts inside a backup's settings travel as Android wrote them.)
+public struct RefusingLayoutReader: DashboardLayoutReader {
+    public init() {}
+    public func layout(_ json: String) throws -> [String?]? { throw BackupError("backup_engine_not_dashboard_layout_file") }
 }

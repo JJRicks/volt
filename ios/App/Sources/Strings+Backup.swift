@@ -95,6 +95,10 @@ extension L {
     static var restoreFailed: String { TextCatalog.string("common_restore_failed") }
     static func backupCategorySpoken(_ label: String, _ detail: String) -> String { TextCatalog.string("backup_category_spoken", label, detail) }
 
+    static func backupNoAddress(_ name: String) -> String { TextCatalog.string("ios_backup_no_address", name) }
+    static func backupSharedUser(_ name: String) -> String { TextCatalog.string("ios_backup_shared_user", name) }
+    static var backupRecoveringTitle: String { TextCatalog.string("backup_recovering_title") }
+    static var backupRecoveryFailed: String { TextCatalog.string("backup_recovery_failed") }
     static var forgetBody: String { TextCatalog.string("more_scooters_forget_body") }
     static var forgetOwnerWarning: String { TextCatalog.string("more_scooters_forget_owner_warning") }
     static func forgetBackedUp(_ date: String) -> String { TextCatalog.string("more_scooters_forget_backed_up", date) }
