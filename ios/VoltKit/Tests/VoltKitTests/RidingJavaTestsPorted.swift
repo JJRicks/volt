@@ -769,5 +769,248 @@ final class RidingJavaTestsPorted: XCTestCase {
         XCTAssertEqual(sunBefore.night, sunAfter.night, "the sun doesn't care about the zone: same place, same instant")
         XCTAssertEqual(sunBefore.nextMs, sunAfter.nextMs)
     }
-}
 
+    // ---------------------------------------------------------------- RidingChipFitTest
+
+    private typealias Fit = RidingChipFit
+    private static let GAP = 8
+
+    private func expectChoose(_ widths: [[Int]], _ room: Int, _ count: Int, _ rung: Int, _ name: String) {
+        let fit = Fit.choose(widths, gap: Self.GAP, room: room)
+        XCTAssert(fit.count == count && fit.rung == rung, "\(name): room \(room) gave \(fit.count) chips at rung \(fit.rung), expected \(count) at rung \(rung)")
+        for i in fit.shown.indices { XCTAssertEqual(fit.shown[i], i < count, "\(name): a row shows its first chips only") }
+    }
+
+    func testChipFitRungsInOrder() {
+        let THREE = [[96, 90, 104], [90, 90, 104], [90, 90, 104], [90, 90, 104], [90, 66, 80], [76, 52, 66]]
+        expectChoose(THREE, 306, 3, Fit.FULL, "exact fit stays full")
+        expectChoose(THREE, 305, 3, Fit.NO_SPACING, "one short loses letter spacing first")
+        expectChoose(THREE, 300, 3, Fit.NO_SPACING, "exact fit without spacing keeps the icons")
+        expectChoose(THREE, 299, 3, Fit.NO_ICONS, "one short of that loses the icons")
+        expectChoose(THREE, 252, 3, Fit.NO_ICONS, "exact fit without icons keeps the padding")
+        expectChoose(THREE, 251, 3, Fit.TIGHT, "one short of that tightens the padding")
+        expectChoose(THREE, 210, 3, Fit.TIGHT, "exact fit at the tightest rung keeps all three")
+        expectChoose(THREE, 209, 2, Fit.FULL, "the last chip goes only after every rung")
+        expectChoose(THREE, 194, 2, Fit.FULL, "two chips, exact fit")
+        expectChoose(THREE, 193, 2, Fit.NO_SPACING, "two chips tighten the same way")
+        expectChoose(THREE, 187, 2, Fit.NO_ICONS, "two chips lose icons next")
+        expectChoose(THREE, 163, 2, Fit.TIGHT, "two chips tighten the padding last")
+        expectChoose(THREE, 136, 2, Fit.TIGHT, "two chips, exact at the tightest rung")
+        expectChoose(THREE, 135, 1, Fit.FULL, "then one chip")
+        expectChoose(THREE, 95, 1, Fit.NO_SPACING, "one chip without spacing")
+        expectChoose(THREE, 89, 1, Fit.TIGHT, "one chip at the tightest rung")
+        expectChoose(THREE, 75, 0, Fit.FULL, "no room shows nothing rather than a cut chip")
+        expectChoose(THREE, Int(Int32.max), 3, Fit.FULL, "an unbounded row shows everything as designed")
+        let two = [[90, 104], [90, 104], [90, 104], [90, 104], [66, 80], [52, 66]]
+        expectChoose(two, 154, 2, Fit.NO_ICONS, "the two left fit exactly with one gap")
+        expectChoose(two, 153, 2, Fit.TIGHT, "one short of that tightens the padding")
+        let wide = [[190, 170, 180], [190, 170, 180], [130, 120, 140], [120, 110, 140], [120, 110, 140], [104, 94, 124]]
+        expectChoose(wide, 556, 3, Fit.FULL, "three wide chips at full names")
+        expectChoose(wide, 555, 3, Fit.SHORT_NAMES, "one short of full names: short names, not a lost chip")
+        expectChoose(wide, 406, 3, Fit.SHORT_NAMES, "exact at short names")
+        expectChoose(wide, 405, 3, Fit.ICON_NAMES, "then icons for names")
+        expectChoose(wide, 386, 3, Fit.ICON_NAMES, "exact at icon names")
+        expectChoose(wide, 385, 3, Fit.TIGHT, "then tight padding")
+        expectChoose(wide, 338, 3, Fit.TIGHT, "exact at tight")
+        expectChoose(wide, 337, 2, Fit.SHORT_NAMES, "then the last chip goes, and the two left widen back")
+        expectChoose(wide, 368, 3, Fit.TIGHT, "three at tight beat two at a wider rung")
+        expectChoose([[], [], [], [], [], []], 300, 0, Fit.FULL, "no wanted chips")
+        let big = Int(Int32.max) / 2 + 1
+        expectChoose([[Int]](repeating: [big, big], count: Fit.RUNGS), Int(Int32.max), 1, Fit.FULL, "huge widths don't overflow")
+    }
+
+    private func stack(_ widths: [[Int]], _ room: Int, _ shown: [Bool], _ rung: Int, _ name: String) {
+        let fit = Fit.stack(widths, room: room)
+        XCTAssert(fit.shown == shown && fit.rung == rung, "\(name): room \(room) gave \(fit.shown) at rung \(fit.rung)")
+        XCTAssertEqual(fit.count, shown.filter { $0 }.count, name)
+        for i in shown.indices where shown[i] { XCTAssertLessThanOrEqual(widths[rung][i], room, "\(name): chip \(i) shown wider than the room") }
+    }
+
+    func testChipFitStacks() {
+        let two = [[150, 104], [150, 104], [110, 104], [96, 104], [96, 80], [82, 66]]
+        stack(two, 150, [true, true], Fit.FULL, "both fit as designed")
+        stack(two, 149, [true, true], Fit.SHORT_NAMES, "the wide one shortens its name")
+        stack(two, 103, [true, true], Fit.NO_ICONS, "then the decorative icon goes, one rung for both")
+        stack(two, 81, [false, true], Fit.NO_ICONS, "the first is too wide at every rung: the second shows alone")
+        stack(two, 65, [false, false], Fit.FULL, "nothing fits: nothing shows")
+        stack([[300, 90], [300, 90], [300, 90], [300, 90], [300, 66], [290, 52]], 100, [false, true], Fit.FULL, "a chip too wide steps aside alone")
+        stack([[200, 200], [200, 200], [90, 200], [200, 90], [200, 200], [200, 200]], 100, [true, false], Fit.SHORT_NAMES, "no shared rung: the later chip goes")
+        stack([[], [], [], [], [], []], 100, [], Fit.FULL, "no chips")
+        stack(two, 0, [false, false], Fit.FULL, "no room")
+    }
+
+    private func step(_ marks: Fit.Marks, _ contents: [String?], _ chip: Int, _ rung: Int, _ expected: Int, _ name: String) {
+        XCTAssertEqual(Fit.nameStep(marks, contents, nil, chip, rung), expected, "\(name): chip \(chip) at rung \(rung)")
+    }
+
+    func testChipFitNames() {
+        let speed = Fit.iconMark("speed"), route = Fit.iconMark("route"), clock = Fit.iconMark("clock")
+        let marks: Fit.Marks = [["Average speed", "Avg", speed], ["Max speed", "Max", speed], [nil, nil, clock]]
+        let contents: [String?] = ["average_speed", "max_speed", "clock"]
+        step(marks, contents, 0, Fit.FULL, Fit.NAME_FULL, "full names first")
+        step(marks, contents, 0, Fit.NO_SPACING, Fit.NAME_FULL, "spacing rung keeps full names")
+        step(marks, contents, 0, Fit.SHORT_NAMES, Fit.NAME_SHORT, "short name")
+        step(marks, contents, 0, Fit.ICON_NAMES, Fit.NAME_SHORT, "shared speedometer: Avg keeps its short name")
+        step(marks, contents, 1, Fit.TIGHT, Fit.NAME_SHORT, "and Max keeps its own")
+        step(marks, contents, 2, Fit.ICON_NAMES, -1, "the clock names itself")
+        let alone: Fit.Marks = [["Average speed", "Avg", speed], ["Trip", "Trip", route], [nil, nil, clock]]
+        let aloneContents: [String?] = ["average_speed", "trip", "clock"]
+        step(alone, aloneContents, 0, Fit.ICON_NAMES, Fit.NAME_ICON, "a unique icon replaces the name")
+        step(alone, aloneContents, 0, Fit.TIGHT, Fit.NAME_ICON, "and keeps it at the tight rung")
+        step([["Ride time", "Time", clock], [nil, nil, clock]], ["ride_time", "clock"], 0, Fit.ICON_NAMES, Fit.NAME_SHORT, "a decorative icon counts as taken")
+        let ranges: Fit.Marks = [["Range at this pace", "Range", route], ["Volt's range", "Range", route]]
+        step(ranges, ["range_at_pace", "range_volt"], 0, Fit.TIGHT, Fit.NAME_FULL, "two ranges never both say Range")
+        step(ranges, ["range_at_pace", "range_volt"], 1, Fit.SHORT_NAMES, Fit.NAME_FULL, "either of them")
+        step([["Average speed", "Avg", speed], ["Average speed", "Avg", speed]], ["average_speed", "average_speed"], 1, Fit.ICON_NAMES, Fit.NAME_ICON, "a repeated reading")
+        step([["Voltage", "Voltage", nil]], ["voltage"], 0, Fit.TIGHT, Fit.NAME_SHORT, "no icon keeps the name")
+        step([[nil, nil, nil]], ["odometer"], 0, Fit.TIGHT, -1, "no names yet")
+        step([nil, ["Trip", "Trip", route]], [nil, "trip"], 1, Fit.TIGHT, Fit.NAME_ICON, "a null neighbour")
+        step([[]], ["trip"], 0, Fit.TIGHT, -1, "an empty mark list")
+        XCTAssert(Fit.iconMark(nil) == nil && Fit.iconMark("speed") != "speed", "an icon mark never equals a name")
+    }
+
+    private func named(_ byStep: [[Int]]) -> Fit.Widths {
+        { chip, rung, step in byStep[chip][step + 1] - (rung == Fit.TIGHT ? 14 : 0) - (rung >= Fit.NO_ICONS && step < 0 ? 24 : 0) }
+    }
+
+    private func fair(_ name: String, _ marks: Fit.Marks, _ contents: [String?], _ fit: Fit) {
+        for chip in marks.indices {
+            guard fit.shown[chip], fit.steps[chip] >= 0, let own = marks[chip] else { continue }
+            let asked = min(Fit.nameStep(fit.rung), own.count - 1)
+            if fit.steps[chip] + 1 > asked { continue }
+            for k in (fit.steps[chip] + 1)...asked {
+                guard let mark = own[k] else { continue }
+                var held = false
+                for other in marks.indices {
+                    guard other != chip, fit.shown[other], let theirs = marks[other], contents[other] != contents[chip] else { continue }
+                    if theirs[0] == nil && fit.rung >= Fit.NO_ICONS { continue }
+                    for m in theirs where m == mark { held = true }
+                }
+                XCTAssert(held, "\(name): chip \(chip) kept step \(fit.steps[chip]) at rung \(fit.rung) for no shown chip")
+            }
+        }
+        for a in marks.indices {
+            for b in marks.indices where b > a {
+                if !fit.shown[a] || !fit.shown[b] || fit.steps[a] < 0 || fit.steps[b] < 0 || contents[a] == contents[b] { continue }
+                XCTAssertNotEqual(marks[a]![fit.steps[a]], marks[b]![fit.steps[b]], "\(name): chips \(a) and \(b) look alike")
+            }
+        }
+    }
+
+    private func sweepRow(_ name: String, _ marks: Fit.Marks, _ contents: [String?], _ byStep: [[Int]]) {
+        let widths = named(byStep)
+        var last = Int.max
+        for room in stride(from: 1000, through: 0, by: -1) {
+            let fit = Fit.row(marks, contents, widths, Self.GAP, room), again = Fit.row(marks, contents, widths, Self.GAP, room)
+            XCTAssert(fit.rung == again.rung && fit.shown == again.shown && fit.steps == again.steps, "\(name) at \(room): not the same twice")
+            XCTAssertLessThanOrEqual(fit.count, last, "\(name) at \(room): a chip came back")
+            last = fit.count
+            var used = Self.GAP * max(0, fit.count - 1)
+            for chip in marks.indices where fit.shown[chip] { used += widths(chip, fit.rung, fit.steps[chip]) }
+            XCTAssertLessThanOrEqual(used, room, "\(name) at \(room)")
+            fair("\(name) at \(room)", marks, contents, fit)
+        }
+    }
+
+    private func sweepColumn(_ name: String, _ marks: Fit.Marks, _ contents: [String?], _ byStep: [[Int]]) {
+        let widths = named(byStep)
+        for room in stride(from: 1000, through: 0, by: -1) {
+            let fit = Fit.column(marks, contents, widths, room), again = Fit.column(marks, contents, widths, room)
+            XCTAssert(fit.rung == again.rung && fit.shown == again.shown && fit.steps == again.steps, "\(name) at \(room): not the same twice")
+            for chip in marks.indices where fit.shown[chip] { XCTAssertLessThanOrEqual(widths(chip, fit.rung, fit.steps[chip]), room, "\(name) at \(room): chip \(chip)") }
+            fair("\(name) at \(room)", marks, contents, fit)
+        }
+    }
+
+    func testChipFitNamesAmongShown() {
+        let route = Fit.iconMark("route"), battery = Fit.iconMark("battery"), clock = Fit.iconMark("clock")
+        let marks: Fit.Marks = [["Volt's range", "Range", route], ["Battery", "Battery", battery], ["Scooter's range", "Range", route]]
+        let contents: [String?] = ["range_volt", "battery", "range_scooter"]
+        let byStep = [[0, 150, 90, 70], [0, 100, 100, 60], [0, 160, 90, 70]]
+        var fit = Fit.row(marks, contents, named(byStep), Self.GAP, 140)
+        XCTAssert(fit.count == 2 && fit.rung == Fit.ICON_NAMES && fit.steps[0] == Fit.NAME_ICON && fit.steps[2] == -1,
+                  "ranges row at 140: \(fit.count) chips at rung \(fit.rung) steps \(fit.steps)")
+        fit = Fit.row(marks, contents, named(byStep), Self.GAP, 1000)
+        XCTAssert(fit.count == 3 && fit.steps[0] == Fit.NAME_FULL && fit.steps[2] == Fit.NAME_FULL)
+        sweepRow("ranges", marks, contents, byStep)
+        let times: Fit.Marks = [["Ride time", "Time", clock], [nil, nil, clock]]
+        let timeContents: [String?] = ["ride_time", "clock"]
+        XCTAssert(Fit.nameStep(times, timeContents, [true, true], 0, Fit.ICON_NAMES) == Fit.NAME_SHORT
+                  && Fit.nameStep(times, timeContents, [true, true], 0, Fit.NO_ICONS) == Fit.NAME_ICON
+                  && Fit.nameStep(times, timeContents, [true, true], 0, Fit.TIGHT) == Fit.NAME_ICON, "a decorative icon is taken only while it shows")
+        sweepRow("times", times, timeContents, [[0, 100, 60, 44], [90, 0, 0, 0]])
+        let two: Fit.Marks = [marks[0], marks[2]]
+        let twoContents: [String?] = ["range_volt", "range_scooter"]
+        let twoBy = [byStep[0], byStep[2]]
+        fit = Fit.column(two, twoContents, named(twoBy), 100)
+        XCTAssert(fit.shown == [true, false] && fit.rung == Fit.SHORT_NAMES && fit.steps[0] == Fit.NAME_SHORT, "ranges column at 100: \(fit.shown) \(fit.rung) \(fit.steps)")
+        sweepColumn("ranges column", two, twoContents, twoBy)
+        let three: Fit.Marks = [["Recording time", "Rec", clock], marks[0], marks[2]]
+        sweepColumn("mixed column", three, ["recording_time", "range_volt", "range_scooter"], [[0, 400, 380, 360], byStep[0], byStep[2]])
+    }
+
+    // ---------------------------------------------------------------- PowerSignTest (PowerSign is VoltKit's own, Rides/)
+
+    func testPowerSign() {
+        let none = PowerSign()
+        XCTAssert(none.signedNow && none.signedRide, "no sign state is signed")
+        var positive = PowerSign(); positive.current(5)
+        XCTAssert(positive.signedNow && positive.signedRide)
+        for state in [0.0, 1.0] { var known = PowerSign(); known.signState(state); XCTAssert(known.signedNow && known.signedRide) }
+        var gt3 = PowerSign(); gt3.signState(254)
+        XCTAssert(!gt3.signedNow && !gt3.signedRide, "254 without a negative current is unsigned")
+        gt3.current(12.5); gt3.current(0); gt3.current(-0.0)
+        XCTAssert(!gt3.signedNow && !gt3.signedRide, "positive currents, and -0, leave it unsigned")
+        var negative = PowerSign(); negative.current(-3); negative.signState(254)
+        XCTAssert(negative.signedNow && negative.signedRide)
+        var later = PowerSign(); later.signState(254); later.current(-0.5)
+        XCTAssert(later.signedNow && later.signedRide)
+        var invalid = PowerSign(); invalid.signState(1); invalid.current(-8); invalid.signState(254)
+        XCTAssertFalse(invalid.signedNow)
+        XCTAssert(invalid.signedRide)
+        invalid.current(-9); XCTAssertFalse(invalid.signedNow, "a negative under a stale sign is no evidence")
+        invalid.signState(0); XCTAssert(invalid.signedNow, "a known sign returning is signed again")
+        var afterKnown = PowerSign(); afterKnown.signState(254); afterKnown.signState(1); afterKnown.current(-4)
+        XCTAssertFalse(afterKnown.sawNegative)
+        var beforeKnown = PowerSign(); beforeKnown.signState(254); beforeKnown.current(-4); beforeKnown.signState(1)
+        XCTAssert(beforeKnown.sawNegative)
+        XCTAssert(!none.present && !none.latestUnknown && !none.everKnown)
+        XCTAssert(gt3.present && gt3.latestUnknown && !gt3.everKnown)
+        XCTAssert(invalid.everKnown && !invalid.latestUnknown)
+        for original in [gt3, later, invalid, none] {
+            let restored = PowerSign(state: original.state)
+            XCTAssert(restored.state == original.state && restored.signedRide == original.signedRide && restored.signedNow == original.signedNow)
+        }
+    }
+
+    // ---------------------------------------------------------------- RideAutoEndsTest.boundedAcrossManyEnds
+
+    private final class AutoEndsStore: RideAutoEnds.Store {
+        var count: Int64 = 0
+        var counted: String?
+        func save(count: Int64, counted: String) { self.count = count; self.counted = counted }
+    }
+
+    /// The rest of RideAutoEndsTest drives Android's recorder and journal (process deaths, failed writes); those belong to
+    /// the recorder's own tests and golden cases (RidesParityTests.testRideAutoEndsMatchesJava).
+    func testRideAutoEndsBoundedAcrossManyEnds() {
+        // java.util.UUID.nameUUIDFromBytes isn't on the iPhone; any 20,000 distinct ids test the same bound.
+        let ids = (0..<20_000).map { "ride-\($0)-\(($0 &* 2_654_435_761) % 1_000_003)" }
+        let prefs = AutoEndsStore(), ends = RideAutoEnds(store: prefs)
+        for i in 0..<2_000 { ends.stopped(ids[i]) }
+        XCTAssertLessThanOrEqual(prefs.counted!.count, 1_368, "the record is a fixed size")
+        XCTAssertEqual(ends.count, 2_000)
+        ends.reconcile(Array(ids[0..<2_000]))
+        XCTAssertEqual(ends.count, 2_000, "and no counted ride is counted again")
+        let first = AutoEndsStore(), load = RideAutoEnds(store: first)
+        load.reconcile(Array(ids[0..<300]))
+        XCTAssertEqual(load.count, 300)
+        load.reconcile(Array(ids[0..<300]))
+        XCTAssertEqual(load.count, 300)
+        var missed: Int64 = 0
+        for i in 300..<20_000 { let had = load.count; load.reconcile([ids[i]]); if load.count == had { missed += 1 } }
+        XCTAssertLessThanOrEqual(first.counted!.count, 1_368)
+        load.reconcile(ids)
+        XCTAssertEqual(load.count, 20_000 - missed, "after 20,000 no ride counts twice, the filter full or not")
+    }
+}
