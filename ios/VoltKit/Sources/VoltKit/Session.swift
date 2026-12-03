@@ -242,7 +242,10 @@ public final class Session {
 
     #if DEBUG
     /// DEBUG only (WakeLog): frames in and out by command and kind, the poll timer, the end; never a payload byte.
-    public var wakeTap: WakeTap?
+    public var wakeTap: WakeTap? {
+        // The window's end moves the watchdog's start to that moment (Volt back in front ends it between ticks).
+        didSet { wakeTap?.onQuietEnd = { [weak self] in guard let self else { return }; self.wakeQuietEndMs = self.scheduler.awakeMs } }
+    }
     private var wakePollFrames: [OutboundFrame] = [], wakeInPoll = false, wakeQuietEndMs: Int64 = -1
     #endif
 
@@ -389,7 +392,7 @@ public final class Session {
         observe(f)
         delegate?.sessionReadingsChanged(self)
         // Driven by replies too: a status reply that arrives after the interval brings the next poll forward.
-        if f.cmd == 0x70 && scheduler.awakeMs - lastPollMs >= Session.pollIntervalMs { pollTick() }
+        if f.cmd == 0x70 && scheduler.awakeMs - lastPollMs >= Session.pollIntervalMs { pollTick(byReply: true) }
     }
 
     private func feed(_ f: Frame) {
@@ -661,21 +664,28 @@ public final class Session {
         send(.read(.vehicle))
     }
 
-    private func pollTick() {
+    private func pollTick(byReply: Bool = false) {
         guard authenticated, !state.isTerminal else { return }
         let now = scheduler.awakeMs
+        var frameFrom: Int64 = lastFrameMs, statusFrom: Int64 = lastStatusMs
         #if DEBUG
-        // WakeLog's quiet window: the timer fires and nothing is polled; the silence watchdog waits it out.
-        wakeTap?.pollTimer()
-        if wakeTap?.withholdPoll() == true { wakeQuietEndMs = now; schedulePoll(); return }
-        if now - max(lastFrameMs, wakeQuietEndMs) > Session.silenceLimitMs { fail(.signalLost); return }
-        if lastStatusMs > 0 && now - max(lastStatusMs, wakeQuietEndMs) > Session.silenceLimitMs { fail(.signalLost); return }
+        // WakeLog's quiet window: nothing is polled (queued poll reads are dropped too), and the silence watchdog counts
+        // from the window's last tick, so the window itself never ends the link.
+        wakeTap?.pollStarted(byReply: byReply)
+        if wakeTap?.withholdPoll() == true {
+            wakeQuietEndMs = now
+            queue.removeAll { wakePollFrames.contains($0) }
+            wakePollFrames.removeAll()
+            schedulePoll(); return
+        }
+        frameFrom = max(frameFrom, wakeQuietEndMs)
+        if statusFrom > 0 { statusFrom = max(statusFrom, wakeQuietEndMs) }
         wakeInPoll = true
         defer { wakeInPoll = false }
         #endif
         // As BleController.silentLink: no frame at all, or no status read, for the limit. Pushes alone don't keep a
         // stale status looking live.
-        if now - lastFrameMs > Session.silenceLimitMs || (lastStatusMs > 0 && now - lastStatusMs > Session.silenceLimitMs) {
+        if now - frameFrom > Session.silenceLimitMs || (statusFrom > 0 && now - statusFrom > Session.silenceLimitMs) {
             fail(.signalLost); return
         }
         let policy = currentPolicy()
@@ -790,6 +800,10 @@ public final class ManualScheduler: SessionScheduler {
     /// The device sleeps: the continuous clock jumps, the awake clock doesn't, and nothing runs. Timers due in between
     /// run at the next advance, late, as a woken device runs them.
     public func sleep(_ ms: Int64) { nowMs += ms; slept += ms }
+
+    /// The app is suspended (the device stays awake): both clocks move and nothing runs. Timers due in between run at
+    /// the next advance, late, as a resumed app runs them.
+    public func suspend(_ ms: Int64) { nowMs += ms }
 
     public func after(_ delayMs: Int64, _ work: @escaping () -> Void) {
         counter += 1

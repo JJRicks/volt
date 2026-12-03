@@ -1,6 +1,7 @@
 // The app's one Bluetooth central (VoltBLE's BluetoothScooterLink): the Add screen's foreground scan and the one
-// active scooter connection. Created on first use, so Bluetooth permission is asked only when the owner adds or opens a
-// real scooter, never for the simulation.
+// active scooter connection. Created at launch once Bluetooth is allowed (so iOS can restore it: state restoration),
+// else on first use, so Bluetooth permission is asked only when the owner adds or opens a real scooter, never for the
+// simulation. It carries a fixed restore identifier and is the only central the app ever makes.
 
 import Combine
 import CoreBluetooth
@@ -31,12 +32,31 @@ final class BluetoothHub: ObservableObject {
     private var seen: [UUID: ScanSighting] = [:]
     private var scanWanted = false
     private weak var active: BluetoothTransport?
+    /// State restoration's identifier for the one central (CBCentralManagerOptionRestoreIdentifierKey).
+    static let restoreIdentifier = "com.jjricks.volt.central"
+    /// iOS relaunched Volt and restored these peripherals (their per-app identifiers): AppModel decides.
+    var onRestored: (([UUID]) -> Void)?
+    #if DEBUG
+    /// Every central this process made: one at most (tests and the relaunch proofs check it).
+    private(set) static var centralsMade = 0
+    #endif
 
-    /// Creates the central (iOS asks for Bluetooth permission the first time).
+    /// At launch: the central now, so iOS can hand back what it kept for Volt (willRestoreState), but only once
+    /// Bluetooth is allowed (making it earlier would ask for permission at launch).
+    func startAtLaunch() {
+        guard CBManager.authorization == .allowedAlways else { return }
+        start()
+    }
+
+    /// Creates the central (iOS asks for Bluetooth permission the first time). Once per process.
     func start() {
         guard link == nil else { return }
-        let l = BluetoothScooterLink(queue: .main)
+        let l = BluetoothScooterLink(queue: .main, restoreIdentifier: BluetoothHub.restoreIdentifier)
+        #if DEBUG
+        BluetoothHub.centralsMade += 1
+        #endif
         link = l
+        l.onRestore = { [weak self] restored in self?.restored(restored) }
         l.onBluetoothReady = { [weak self] in self?.bluetoothReady() }
         l.onBluetoothUnavailable = { [weak self] error in self?.bluetoothUnavailable(error) }
         l.onSighting = { [weak self] s in self?.sighted(s) }
@@ -89,7 +109,18 @@ final class BluetoothHub: ObservableObject {
 
     func stopSearchUnlessScanning() { if !scanWanted { link?.stopScan() } }
 
+    /// A restored peripheral that isn't the active scooter's: its connection is cancelled, nothing sent.
+    func release(_ id: UUID) {
+        link?.release(id)
+        peripherals[id] = nil
+    }
+
     // MARK: link callbacks
+
+    private func restored(_ restored: [CBPeripheral]) {
+        for p in restored { peripherals[p.identifier] = p }
+        onRestored?(restored.map(\.identifier))
+    }
 
     private func bluetoothReady() {
         availability = .ready

@@ -25,6 +25,7 @@ struct VoltApp: App {
         model = AppModel(storage: UserDefaultsScooterListStorage(), secrets: KeychainSecretBackend())
         #endif
         AppBackupHost.register(model)
+        VoltAppDelegate.model = model // its didFinishLaunching makes the one Bluetooth central (Connection/Restoration.swift)
         _model = StateObject(wrappedValue: model)
     }
 
