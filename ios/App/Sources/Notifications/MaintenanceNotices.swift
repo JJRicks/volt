@@ -33,10 +33,14 @@ final class MaintenanceNotices: MaintenanceNotify.Poster {
 
     func post(_ scope: String, _ due: [MaintenancePolicy.Reminder]) {
         guard !due.isEmpty else { return }
+        notices.supersedePlanned(.maintenance, scope, upTo: book.now())
         notices.post(request(scope, due, at: nil))
     }
 
-    func cancel(_ scope: String) { notices.withdrawShowing(.maintenance, scope) }
+    func cancel(_ scope: String) {
+        notices.supersedePlanned(.maintenance, scope, upTo: book.now())
+        notices.withdrawShowing(.maintenance, scope)
+    }
 
     func request(_ scope: String, _ due: [MaintenancePolicy.Reminder], at: DateComponents?) -> NoticeRequest {
         NoticeRequest(kind: .maintenance, scope: scope,
@@ -79,7 +83,7 @@ final class MaintenanceNotices: MaintenanceNotify.Poster {
     func plan() -> Bool {
         let scopes = saved()
         let needed = MaintenanceNotify.replan(book.keeper, scopes, book.now(), book.zone(), live: { true }, poster: self)
-        for scope in scopes { planDue(scope) }
+        planAll()
         jobNeeded?(needed)
         return needed
     }
@@ -94,32 +98,73 @@ final class MaintenanceNotices: MaintenanceNotify.Poster {
         return posted
     }
 
-    /// The notice owed at the next moment a reminder falls due by time (or a snooze ends), planned for that moment; none
-    /// owed, nothing planned. Never for a simulation (its scope is never saved).
-    func planDue(_ scope: String) {
-        guard !MaintenanceKeeper.simulation(scope) else { return }
-        guard let next = nextDue(scope) else { notices.withdrawPlanned(.maintenance, scope); return }
-        notices.plan(request(scope, next.due, at: MaintenanceNotices.fields(next.wall, zone: book.zone())))
-    }
+    /// How many of iOS's 64 pending notifications (for the whole app) maintenance may hold: the rest leaves room for a
+    /// ride's planned end and a margin.
+    static var budget = 60
 
-    /// The first moment after now at which a check would post for this scooter, with what would be due then.
-    func nextDue(_ scope: String) -> (wall: Int64, due: [MaintenancePolicy.Reminder])? {
-        let s = book.keeper.load(scope), now = book.now(), zone = book.zone()
-        guard s.on else { return nil }
-        let seen = MaintenanceNotify.decodeSeen(book.keeper.seen(scope))
-        var moments: [Int64] = []
-        for r in s.reminders where r.notify {
-            if r.snoozeUntil > now { moments.append(r.snoozeUntil) }
-            if r.byTime {
-                let noon = MaintenanceNotices.noon(MaintenancePolicy.dueWall(r, zone), zone: zone)
-                if noon > now { moments.append(noon) }
+    /// Every future moment a reminder falls due by time (or a snooze ends), each planned with what would be due then
+    /// (#721 r1 gate 1: a second reminder due later, while Volt stays closed, is announced on its day too). Nearest first,
+    /// inside `budget`, shared fairly between the saved scooters: each gets an equal share first, what is left goes to
+    /// the nearest moments of any. Never for a simulation (its scope is never saved). `scope` is kept for the callers'
+    /// sake: the share needs every scooter, so all are planned again.
+    func planDue(_ scope: String) { planAll() }
+
+    func planAll() {
+        let scopes = saved().filter { !MaintenanceKeeper.simulation($0) }
+        var lists: [(scope: String, moments: [(wall: Int64, due: [MaintenancePolicy.Reminder])])] = []
+        for scope in scopes { lists.append((scope, moments(scope))) }
+        let budget = MaintenanceNotices.budget
+        let quota = Swift.max(1, budget / Swift.max(1, scopes.count))
+        var chosen: [(scope: String, wall: Int64, due: [MaintenancePolicy.Reminder])] = []
+        var rest: [(scope: String, wall: Int64, due: [MaintenancePolicy.Reminder])] = []
+        for list in lists {
+            for (i, m) in list.moments.enumerated() {
+                if i < quota { chosen.append((list.scope, m.wall, m.due)) } else { rest.append((list.scope, m.wall, m.due)) }
             }
         }
-        for wall in Set(moments).sorted() {
-            let result = MaintenanceNotify.evaluate(s, seen, wall, zone, quiet: false)
-            if result.post { return (wall, result.due) }
+        chosen.sort { $0.wall < $1.wall }
+        if chosen.count > budget { chosen = Array(chosen.prefix(budget)) }
+        rest.sort { $0.wall < $1.wall }
+        chosen += rest.prefix(Swift.max(0, budget - chosen.count))
+        let zone = book.zone()
+        var keep = Set<String>()
+        for c in chosen {
+            var r = request(c.scope, c.due, at: MaintenanceNotices.fields(c.wall, zone: zone))
+            r.tag = String(c.wall)
+            keep.insert(r.id)
+            notices.plan(r)
         }
-        return nil
+        // Planned moments no longer owed go; ones whose time has come wait for the next check to supersede them.
+        let now = book.now()
+        for id in notices.plannedIDs where id.hasPrefix("volt.maintenance.") && !keep.contains(id) {
+            if let at = id.split(separator: "@").last.flatMap({ Int64($0) }), at <= now { continue }
+            notices.withdrawPlanned(id: id)
+        }
+    }
+
+    /// The next moment a check would post for this scooter, with what would be due then (tests).
+    func nextDue(_ scope: String) -> (wall: Int64, due: [MaintenancePolicy.Reminder])? { moments(scope).first }
+
+    /// Each future moment a check would post for this scooter, with what would be due then: the bookkeeping a check
+    /// would write at one moment is the one the next moment starts from, so each says only what is new by then.
+    func moments(_ scope: String) -> [(wall: Int64, due: [MaintenancePolicy.Reminder])] {
+        let s = book.keeper.load(scope), now = book.now(), zone = book.zone()
+        guard s.on else { return [] }
+        var seen = MaintenanceNotify.decodeSeen(book.keeper.seen(scope))
+        var walls: [Int64] = []
+        for r in s.reminders where r.notify {
+            if r.snoozeUntil > now { walls.append(r.snoozeUntil) }
+            if r.byTime {
+                let noon = MaintenanceNotices.noon(MaintenancePolicy.dueWall(r, zone), zone: zone)
+                if noon > now { walls.append(noon) }
+            }
+        }
+        var out: [(wall: Int64, due: [MaintenancePolicy.Reminder])] = []
+        for wall in Set(walls).sorted() {
+            let result = MaintenanceNotify.evaluate(s, seen, wall, zone, quiet: false)
+            if result.post { out.append((wall, result.due)); seen = result.seen }
+        }
+        return out
     }
 
     /// Noon of the day a wall time falls on (never in a daylight-saving gap; Android's picked days count from noon too).

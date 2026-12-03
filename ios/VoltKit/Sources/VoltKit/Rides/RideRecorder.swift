@@ -225,6 +225,19 @@ public final class RideRecorder {
         return try stop(reason: reason, wallMs: last.wall, monoMs: last.mono)
     }
 
+    /// At launch, a recovered ride whose automatic end was announced (the iPhone planned "Ride ended automatically" for
+    /// its countdown's deadline before iOS ended Volt) is finished as of that deadline once it has passed, so the ride
+    /// file bears out what the notice said: the went-quiet reason finishStaleRecovery writes, at the deadline, never
+    /// before the last row. A deadline still ahead resumes the ride (the notice is taken back). iPhone-only.
+    public func finishAnnouncedEnd(deadlineWallMs: Int64, nowWallMs: Int64) throws -> StopOutcome? {
+        guard let last = library.activeLast, nowWallMs >= deadlineWallMs else { return nil }
+        let at = Swift.max(deadlineWallMs, last.wall)
+        let (later, overflow) = at.subtractingReportingOverflow(last.wall)
+        let mono = overflow ? last.mono : last.mono &+ later
+        let reason: String = RideStore.quietStopReason(disconnectCode: -1, phoneBluetoothOff: false)
+        return try stop(reason: reason, wallMs: at, monoMs: mono)
+    }
+
     /// A write to the recording failed: the next stop repairs the journal's tail first.
     public var repairBeforeStop = false
 

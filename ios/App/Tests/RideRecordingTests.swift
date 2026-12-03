@@ -493,6 +493,90 @@ final class RideRecordingTests: XCTestCase {
         XCTAssertLessThan(s.elapsedMs, 60_000 + RideAutoStopPolicy.quietLongMs + 5_000, "the late reading never lengthens it")
     }
 
+    // MARK: #721 r1 gates 6 and 7: the planned "Ride ended automatically" and the ride agree
+
+    /// A countdown running out of sight with a stand-in notification center: returns its deadline (wall) and the center.
+    private func countdownOutOfSight(base: Int64) throws -> (deadline: Int64, center: FakeNoticeCenter, id: String) {
+        let center = FakeNoticeCenter()
+        center.permissionNow = .allowed
+        AppModel.makeNoticeCenter = { center }
+        model = makeModel()
+        model.rides.wallClock = { [unowned self] in base + self.clock.nowMs }
+        model.notices.visibleSource = { false }
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        let id = try XCTUnwrap(model.rides.active?.id)
+        ride(seconds: 60)
+        transport.dropWithBluetoothOff()
+        for _ in 0..<2 { clock.advance(1_000); model.rides.tick() }
+        settle()
+        XCTAssertTrue(model.rides.recording)
+        let deadline = try XCTUnwrap(model.notices.rides?.deadlineWall, "a countdown runs")
+        XCTAssertNotNil(center.pending[NoticeRequest.id(.autoStop, scooter.id.uuidString)], "planned out of sight")
+        return (deadline, center, id)
+    }
+
+    private func relaunch(base: Int64) -> AppModel {
+        let relaunched = makeModel()
+        relaunched.rides.wallClock = { [unowned self] in base + self.clock.nowMs }
+        relaunched.rides.open()
+        let end = Date().addingTimeInterval(30)
+        while !relaunched.rides.storageReady && Date() < end { relaunched.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        relaunched.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        return relaunched
+    }
+
+    func testAnAnnouncedEndIsWhatRecoveryFindsAfterItsDeadline() throws {
+        let base: Int64 = 1_800_000_000_000
+        defer { AppModel.makeNoticeCenter = { SystemNoticeCenter() } }
+        let (deadline, center, id) = try countdownOutOfSight(base: base)
+        // iOS ends Volt before the deadline; the planned notice shows; Volt opens a second after it, when the journal's
+        // last row is still inside recovery's own bound (which alone would resume the ride).
+        center.fire(upTo: deadline, zone: .current)
+        clock.advance(deadline - (base + clock.nowMs) + 1_000)
+        let relaunched = relaunch(base: base)
+        XCTAssertNil(relaunched.rides.active, "the ride the notice announced is ended, not resumed")
+        let s = try XCTUnwrap(try savedRides().first { $0.id == id })
+        XCTAssertTrue(s.stopReason?.hasPrefix("AUTO_QUIET") == true)
+        XCTAssertLessThanOrEqual(s.endWallMs, deadline, "as of the deadline at the latest: the file bears the notice out")
+        let notice = try XCTUnwrap(center.delivered[NoticeRequest.id(.autoStop, scooter.id.uuidString)])
+        XCTAssertEqual(notice.title, L.rideAutoStopTitle, "the stop's own notice replaces the planned one")
+        XCTAssertNil(settings.string(forKey: RideNotices.announcedKey))
+    }
+
+    func testARideRecoveredBeforeItsAnnouncedEndResumesAndTheNoticeIsTakenBack() throws {
+        let base: Int64 = 1_800_000_000_000
+        defer { AppModel.makeNoticeCenter = { SystemNoticeCenter() } }
+        let (deadline, center, id) = try countdownOutOfSight(base: base)
+        // A background launch (no recovery) leaves the plan alone (gate 5).
+        let background = makeModel()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        _ = background
+        XCTAssertNotNil(center.pending[NoticeRequest.id(.autoStop, scooter.id.uuidString)], "kept for recovery")
+        clock.advance(deadline - (base + clock.nowMs) - 60_000)
+        let relaunched = relaunch(base: base)
+        XCTAssertEqual(relaunched.rides.active?.id, id, "before the deadline the ride resumes")
+        XCTAssertTrue(center.all.isEmpty, "and the notice that would have said it ended is taken back")
+        XCTAssertNil(settings.string(forKey: RideNotices.announcedKey))
+    }
+
+    func testAStepInFlightWhenTheRideStopsNeverPutsItsCountdownBack() throws {
+        defer { AppModel.makeNoticeCenter = { SystemNoticeCenter() } }
+        let base: Int64 = 1_800_000_000_000
+        let (_, center, _) = try countdownOutOfSight(base: base)
+        // One more step is queued; the rider ends the ride before its hand-back runs.
+        clock.advance(1_000); model.rides.tick()
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        var reported: [Int64?] = []
+        let hook = model.rides.onCountdown
+        model.rides.onCountdown = { reported.append($0); hook?($0) }
+        settle()
+        XCTAssertTrue(reported.allSatisfy { $0 == nil }, "the stopped ride's step never reports its countdown")
+        XCTAssertNil(model.notices.rides?.deadlineWall)
+        model.notices.rides?.wentOffScreen()
+        XCTAssertNil(center.pending[NoticeRequest.id(.autoStop, scooter.id.uuidString)], "nothing planned for a ride ended by hand")
+    }
+
     /// F13: a ride too short to keep, ended out of sight, keeps its Undo until Volt is back; the bar's time starts then.
     func testAnUndoOfferMadeOutOfSightWaitsForVoltToComeBack() throws {
         try openAndConnect()

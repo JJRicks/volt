@@ -34,10 +34,14 @@ extension AppModel {
         let rideNotices = RideNotices(notices: notices,
                                       scope: { [weak self] in self?.rideFacts().profile ?? "" },
                                       visible: { [weak notices] in notices?.visibleSource() ?? false },
-                                      zone: { TimeZone.current })
+                                      zone: { TimeZone.current },
+                                      rideId: { [weak self] in self?.rides.active?.id },
+                                      defaults: settings)
         notices.rides = rideNotices
         rides.onCountdown = { [weak rideNotices] wall in rideNotices?.countdown(wall) }
         rides.onStopped = { [weak rideNotices] outcome in rideNotices?.stopped(outcome) }
+        rides.announcedEnd = { [weak rideNotices] ride in rideNotices?.announcedEnd(ride) }
+        rides.onRecovered = { [weak rideNotices] resumed in rideNotices?.recovered(resumed) }
         // A ride's end checks maintenance (what it rode may have made a check due); a ride's start withdraws the last
         // automatic end's notice.
         let recordingChanged = rides.onRecordingChanged
@@ -71,13 +75,23 @@ extension AppModel {
 
         // The daily check's background refresh: registered before launch ends (iOS requires it), iOS's center only.
         if notices.center is SystemNoticeCenter {
-            MaintenanceJob.register { [weak maintenanceNotices] in maintenanceNotices?.checkAll() }
+            MaintenanceJob.register { [weak notices, weak maintenanceNotices] done in
+                guard let notices else { return done() }
+                notices.afterFirstAnswer { maintenanceNotices?.checkAll(); done() }
+            }
             maintenanceNotices.jobNeeded = { MaintenanceJob.schedule($0) }
         }
-        // At launch: a ride's plan from an earlier run goes (the recovery decides afresh), notices about scooters no
-        // longer saved go, and maintenance is planned again (MaintenanceNotices.plan in ScooterService.onCreate).
-        notices.tidy(saved: Set(saved.map(\.id.uuidString)))
-        maintenanceNotices.plan()
+        // At launch, once iOS has said whether notifications are allowed: notices about scooters no longer saved go
+        // (a ride's plan waits for recovery), a scooter whose planned maintenance notices iOS showed meanwhile is
+        // checked so one notice stands for them, and maintenance is planned again (MaintenanceNotices.plan in
+        // ScooterService.onCreate).
+        notices.afterFirstAnswer { [weak self, weak notices, weak maintenanceNotices] in
+            guard let self, let notices else { return }
+            notices.tidy(saved: Set(self.saved.map(\.id.uuidString))) { fired in
+                for scope in fired.sorted() { maintenanceNotices?.check(scope) }
+                maintenanceNotices?.plan()
+            }
+        }
         return notices
     }
 }
@@ -89,12 +103,11 @@ enum MaintenanceJob {
     static let identifier = "com.jjricks.volt.maintenance-check"
     private static var registered = false
 
-    static func register(_ run: @escaping () -> Void) {
+    static func register(_ run: @escaping (_ done: @escaping () -> Void) -> Void) {
         guard !registered else { return }
         registered = true
         BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { task in
-            run()
-            task.setTaskCompleted(success: true)
+            run { task.setTaskCompleted(success: true) }
         }
     }
 
