@@ -40,6 +40,8 @@ struct BackupPage: View {
         .scrollDismissesKeyboard(.interactively)
         // Renders only (-voltScroll bottom): the step's buttons in sight at the largest text.
         .defaultScrollAnchor(UserDefaults.standard.string(forKey: "voltScroll") == "bottom" ? .bottom : nil)
+        // Scrolled text stops below the status bar instead of running under the clock.
+        .clipped()
         .background(VoltPalette.background.ignoresSafeArea())
         .fileImporter(isPresented: $flow.picking, allowedContentTypes: [.item], allowsMultipleSelection: false) { result in
             flow.picked(try? result.get().first)
@@ -225,14 +227,15 @@ struct BackupPage: View {
         return Button { toggle(!checked) } label: {
             Group {
                 if typeSize.isAccessibilitySize {
-                    // The largest sizes: the detail under the name, so neither breaks inside a word.
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        box
-                        VStack(alignment: .leading, spacing: 2) {
-                            name
+                    // The largest sizes: the name across the whole row, then the box with the detail beside it, so
+                    // no word ("Dashboards", "preferences") breaks inside itself.
+                    VStack(alignment: .leading, spacing: 4) {
+                        name.frame(maxWidth: .infinity, alignment: .leading)
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            box
                             if !detail.isEmpty { value.multilineTextAlignment(.leading) }
+                            Spacer(minLength: 0)
                         }
-                        Spacer(minLength: 0)
                     }
                     .padding(.vertical, 8)
                 } else {
