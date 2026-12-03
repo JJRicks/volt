@@ -203,6 +203,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private var lastPushSeen: Int64 = 0
     /// Asked before a dropped link reopens by itself: false while the off-reconnect hold is active (AppModel+OffHold).
     var mayReconnect: () -> Bool = { true }
+    /// The battery alerts' level Home counts down to at this battery percentage (ChargeAlertPolicy.countdownLevel), or
+    /// nil; set by ChargeAlertHub.
+    var chargeAlertLevel: ((Double?) -> Int?)?
+
     /// Tests: each frame the estimator observes, in order.
     var onChargeFrame: ((ChargeEstimator.Frame) -> Void)?
 
@@ -602,7 +606,12 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let estimate = estimator.estimate(frame)
         planningEstimate = estimate.computed
         let shown = isSimulated ? estimate.computed : estimate.shown
-        let next = ChargingDisplay.make(shown, level: frame.soc, noChargeLimit: noChargeLimit, alertsOffered: chargeAlertsOffered,
+        // The countdown to a charge alert's level (ScooterService.chargeAlertEstimate): only this estimate's target.
+        let alert = chargeAlertLevel?(frame.soc).map { level -> ChargingEstimate.Result? in
+            let e = estimator.estimate(frame, target: Double(level), useTarget: true)
+            return isSimulated ? e.computed : e.shown
+        } ?? nil
+        let next = ChargingDisplay.make(shown, alert: alert, level: frame.soc, noChargeLimit: noChargeLimit, alertsOffered: chargeAlertsOffered,
                                         slowdown: estimator.slowdownState(now),
                                         fahrenheit: UnitPreferences.temperature() == "f")
         if next != charging { charging = next }

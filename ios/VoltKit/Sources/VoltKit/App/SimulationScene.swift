@@ -45,10 +45,14 @@ public final class SimulationScene {
     /// The pack's rated capacity (the battery read's 13.00 Ah).
     static let ratedAh = 13.0
 
-    public init(scheduler: SessionScheduler, charge: Charge = Charge()) {
+    /// The serial the scene's scooter reports: the UT5 MAX's, unless a test asks for another model's.
+    public let scooterSerial: String
+
+    public init(scheduler: SessionScheduler, charge: Charge = Charge(), serial: String = SimulationScene.serial) {
         self.charge = charge
+        scooterSerial = serial
         battery = max(0, min(100, charge.startPercent))
-        scooter = SimulatedScooter(owner: SimulationScene.ownerKey, style: .aes, serial: SimulationScene.serial, scheduler: scheduler)
+        scooter = SimulatedScooter(owner: SimulationScene.ownerKey, style: .aes, serial: serial, scheduler: scheduler)
         // One notification per frame: pushes and poll replies sent at the same moment must not interleave their chunks.
         scooter.chunkSize = 255
         // A UT5 MAX's usual settings (US): top speed 50 km/h, energy recovery Low, traction control on, kick-start 3 km/h,
@@ -134,7 +138,7 @@ public final class SimulationScene {
     var rangeKm: Int { Int(battery * 10) * 42 / 1000 }
 
     private func refreshReplies() {
-        var replies = SimulatedScooter.standardReplies(serial: SimulationScene.serial)
+        var replies = SimulatedScooter.standardReplies(serial: scooterSerial)
         // The settings the scooter holds (writes the session sent and the simulator applied) stay: it starts locked,
         // with the scene's charge limit, and a charge limit written from Controls moves where charging stops.
         if let kept = scooter.replies[.vehicle] { replies[.vehicle] = kept }

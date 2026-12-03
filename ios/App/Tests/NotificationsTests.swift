@@ -6,6 +6,7 @@
 
 import XCTest
 import VoltKit
+import UserNotifications
 @testable import Volt
 
 /// iOS's notification center as the tests see it: what is showing, what waits for its time, and the prompt.
@@ -26,7 +27,10 @@ final class FakeNoticeCenter: NoticeCenter {
         if holdPermission { held.append(reply) } else { reply(permissionNow) }
     }
     func answerHeld() { holdPermission = false; let h = held; held = []; h.forEach { $0(permissionNow) } }
-    func ask(_ reply: @escaping (Bool) -> Void) {
+    /// The options each prompt asked for.
+    private(set) var askedOptions: [UNAuthorizationOptions] = []
+    func ask(_ options: UNAuthorizationOptions, _ reply: @escaping (Bool) -> Void) {
+        askedOptions.append(options)
         prompts += 1
         if permissionNow == .notAsked { permissionNow = answer }
         reply(permissionNow == .allowed)
@@ -140,7 +144,9 @@ final class NotificationsTests: XCTestCase {
         n.askFromTap()
         n.allowTapped()
         XCTAssertEqual(center.prompts, 1, "iOS's prompt once, ever")
+        XCTAssertEqual(center.askedOptions, [[.alert, .sound]], "alerts and sounds (the battery alarm's), no badge")
         n.post(request())
+        XCTAssertFalse(center.delivered["volt.charge_done.A"]?.sound ?? true, "a notice that sets no sound stays quiet")
         XCTAssertEqual(center.all, ["volt.charge_done.A"])
         // A relaunch (a new layer over the same settings) never asks again either.
         let again = Notices(center: center, defaults: defaults)
