@@ -24,6 +24,7 @@ extension RideController {
     /// is refused. Drops it from the comparison's choice. True when deleted.
     @discardableResult
     func deleteRide(_ id: String) -> Bool {
+        rangeGeneration += 1
         let deleted: Bool = queue.sync { () -> Bool in
             guard let library else { return false }
             return (try? library.delete(id)) ?? false

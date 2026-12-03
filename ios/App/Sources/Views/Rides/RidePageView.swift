@@ -62,8 +62,11 @@ private struct RidePageBody: View {
                              disconnected: !linkUp, end: { rides.stop() },
                              reconnect: { if let id = model.activeScooter?.id { model.connect(id) } })
             }
-            RecordTile(look: RideRecordLook.of(recording: rides.recording, simulating: simulating),
-                       storage: rides.storageReady, ready: ready, tap: tapRecord)
+            HStack(alignment: .top, spacing: 8) {
+                RidingModeTile()
+                RecordTile(look: RideRecordLook.of(recording: rides.recording, simulating: simulating),
+                           storage: rides.storageReady, ready: ready, tap: tapRecord)
+            }
             if !ready && !rides.recording {
                 Button(L.rideConnectToRecord) { if let id = model.activeScooter?.id { model.connect(id) } }
                     .buttonStyle(VoltSecondaryButtonStyle())
