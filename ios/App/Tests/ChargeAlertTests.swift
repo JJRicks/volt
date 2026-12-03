@@ -86,6 +86,7 @@ final class ChargeAlertTests: XCTestCase {
         center = FakeNoticeCenter()
         center.permissionNow = .allowed
         AppModel.makeNoticeCenter = { [unowned self] in self.center }
+        AppModel.makeLiveActivityCenter = { FakeLiveActivityCenter() }
         scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: pid)
         makeModel()
         model.store.put(scooter)
@@ -115,6 +116,7 @@ final class ChargeAlertTests: XCTestCase {
         model.connection?.close()
         settings.removePersistentDomain(forName: suite)
         AppModel.makeNoticeCenter = { SystemNoticeCenter() }
+        AppModel.makeLiveActivityCenter = { SystemLiveActivityCenter() }
     }
 
     private var hub: ChargeAlertHub { model.chargeAlerts }
@@ -195,6 +197,48 @@ final class ChargeAlertTests: XCTestCase {
                                     open: { opened.append($0) }, alerts: hub)
         XCTAssertTrue(hub.sheetShown)
         XCTAssertEqual(opened, [])
+        XCTAssertTrue(transport.allChanges.isEmpty)
+    }
+
+    func testALevelChangedWithVoiceOverSavesAtOnceAndADragWhenItEnds() {
+        var drag: Double?
+        XCTAssertEqual(LevelCommit.changed(85, drag: &drag), 85, "VoiceOver's adjust: no drag running, saved now")
+        XCTAssertNil(LevelCommit.editing(true, value: 85, drag: &drag), "a finger goes down")
+        XCTAssertNil(LevelCommit.changed(90, drag: &drag))
+        XCTAssertNil(LevelCommit.changed(95, drag: &drag), "held while the drag runs")
+        XCTAssertEqual(LevelCommit.editing(false, value: 85, drag: &drag), 95, "saved when it lets go")
+        XCTAssertNil(drag)
+        XCTAssertEqual(LevelCommit.changed(70, drag: &drag), 70)
+    }
+
+    func testHomeCountsDownToTheAlertLevel() throws {
+        alertsOn(chargeAt: 80)
+        let c = try connect()
+        run(30_000)
+        let shown = try XCTUnwrap(c.charging, "charging at 76%")
+        XCTAssertTrue(shown.two, "the time to the alert level beside the time to full, as Android's hero")
+        XCTAssertTrue(hub.set(ChargeAlertPolicy.Settings(false, 80, false, 20, true, false)))
+        run(5_000)
+        XCTAssertFalse(c.charging?.two ?? true, "no countdown with the charge alert off")
+    }
+
+    @MainActor
+    func testABackgroundWatchShowsInTheLiveActivityWithStopWatching() throws {
+        alertsOn()
+        try connect()
+        let live = try XCTUnwrap(model.notices.live)
+        let f = try XCTUnwrap(live.facts(), "a watched charge holds the scooter: the activity shows it")
+        XCTAssertTrue(f.watching)
+        XCTAssertEqual(f.watchTitle, ChargeAlertPolicy.watchTitle(80))
+        let content = OngoingNotice.content(f)
+        XCTAssertEqual(content.kind, .watching)
+        XCTAssertEqual(content.action, .stopAlertWatch)
+        let key = try XCTUnwrap(live.holdKey())
+        XCTAssertNil(live.perform(action: OngoingNotice.Action.stopAlertWatch.rawValue, key: key))
+        run(2_000)
+        XCTAssertFalse(hub.watching, "Stop watching: no charge alert for the rest of this charge")
+        charge(to: 81)
+        XCTAssertNil(center.delivered[alertId])
         XCTAssertTrue(transport.allChanges.isEmpty)
     }
 
@@ -424,6 +468,21 @@ final class ChargeAlertTests: XCTestCase {
         XCTAssertEqual(pending.title, ChargeAlertPolicy.alertTitle(.charge, 80))
         XCTAssertNil(center.delivered[alertId], "in sight it is Volt's dialog")
         hub.dialogClosed()
+        XCTAssertNil(hub.pending)
+    }
+
+    func testClosingAnOldDialogKeepsANewerAlert() throws {
+        inSight = true
+        alertsOn(notify: true, alarm: false)
+        try connect()
+        charge(to: 80)
+        let first = try XCTUnwrap(hub.pending)
+        hub.renderAlert(name: "Newer") // a newer alert queued behind the open dialog
+        let newer = try XCTUnwrap(hub.pending)
+        XCTAssertNotEqual(first, newer)
+        hub.dialogClosed(first)
+        XCTAssertEqual(hub.pending, newer, "the old dialog's OK leaves the newer alert for its own dialog")
+        hub.dialogClosed(newer)
         XCTAssertNil(hub.pending)
     }
 

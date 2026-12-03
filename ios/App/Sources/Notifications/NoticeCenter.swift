@@ -66,8 +66,8 @@ enum NoticePermission: Equatable {
 
 protocol NoticeCenter: AnyObject {
     func permission(_ answer: @escaping (NoticePermission) -> Void)
-    /// Shows iOS's one prompt (alert and list only: no sound, no badge).
-    func ask(_ answer: @escaping (Bool) -> Void)
+    /// Shows iOS's one prompt with these options (Notices.askOptions: alerts and sounds, no badge).
+    func ask(_ options: UNAuthorizationOptions, _ answer: @escaping (Bool) -> Void)
     /// Posts now, or plans for `at`; a request with the same id replaces the one waiting.
     func add(_ request: NoticeRequest)
     /// Removes what is showing.
@@ -115,8 +115,8 @@ final class SystemNoticeCenter: NSObject, NoticeCenter, UNUserNotificationCenter
         }
     }
 
-    func ask(_ answer: @escaping (Bool) -> Void) {
-        center.requestAuthorization(options: [.alert]) { ok, _ in DispatchQueue.main.async { answer(ok) } }
+    func ask(_ options: UNAuthorizationOptions, _ answer: @escaping (Bool) -> Void) {
+        center.requestAuthorization(options: options) { ok, _ in DispatchQueue.main.async { answer(ok) } }
     }
 
     func add(_ request: NoticeRequest) {

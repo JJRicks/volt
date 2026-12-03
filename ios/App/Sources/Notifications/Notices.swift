@@ -14,9 +14,14 @@
 import Combine
 import Foundation
 import UIKit
+import UserNotifications
 import VoltKit
 
 final class Notices: ObservableObject {
+    /// What the one prompt asks for: alerts, and sounds for the battery alarm (a notice plays one only where it sets its
+    /// own sound, so every other notice stays quiet). No badge.
+    static let askOptions: UNAuthorizationOptions = [.alert, .sound]
+
     @Published private(set) var permission: NoticePermission = .notAsked
     /// A tapped notice waiting for the root to open its page (NoticeTaps).
     @Published var opened: Opened?
@@ -98,7 +103,7 @@ final class Notices: ObservableObject {
     func askFromTap(_ then: ((Bool) -> Void)? = nil) {
         guard permission == .notAsked, !defaults.bool(forKey: Notices.promptedKey) else { then?(allowed); return }
         defaults.set(true, forKey: Notices.promptedKey)
-        center.ask { [weak self] _ in self?.refresh { then?(self?.allowed ?? false) } }
+        center.ask(Notices.askOptions) { [weak self] _ in self?.refresh { then?(self?.allowed ?? false) } }
     }
 
     /// The "Notifications are off" state's action: the prompt if iOS never asked, else iOS's Settings for Volt.

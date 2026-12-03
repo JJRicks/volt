@@ -229,9 +229,10 @@ struct ChargeAlertSheet: View {
     private func levelSlider(value: Double, range: ClosedRange<Int>, label: String, shown: String, low: String, high: String,
                              drag: Binding<Double?>, id: String, commit: @escaping (Int) -> Void) -> some View {
         VStack(spacing: 2) {
-            Slider(value: Binding(get: { drag.wrappedValue ?? value }, set: { drag.wrappedValue = $0 }),
+            Slider(value: Binding(get: { drag.wrappedValue ?? value },
+                                  set: { if let level = LevelCommit.changed($0, drag: &drag.wrappedValue) { commit(level) } }),
                    in: Double(range.lowerBound)...Double(range.upperBound), step: Double(ChargeAlertPolicy.STEP)) { editing in
-                if !editing, let chosen = drag.wrappedValue { drag.wrappedValue = nil; commit(Int(chosen)) }
+                if let level = LevelCommit.editing(editing, value: value, drag: &drag.wrappedValue) { commit(level) }
             }
             .tint(VoltPalette.accent)
             .accessibilityLabel(label)
@@ -248,6 +249,23 @@ struct ChargeAlertSheet: View {
         }
         .padding(.horizontal, 4)
         .padding(.bottom, 8)
+    }
+}
+
+/// When a level slider saves (Android's onStopTrackingTouch): a finger's drag when it lets go; any other change at once,
+/// VoiceOver's swipe up or down included, which moves the value with no drag at all.
+enum LevelCommit {
+    /// A drag began (the shown level is held while it runs) or ended (the level to save).
+    static func editing(_ on: Bool, value: Double, drag: inout Double?) -> Int? {
+        if on { if drag == nil { drag = value }; return nil }
+        defer { drag = nil }
+        return drag.map { Int($0) }
+    }
+
+    /// The value moved: held while a drag runs, else saved now.
+    static func changed(_ value: Double, drag: inout Double?) -> Int? {
+        if drag != nil { drag = value; return nil }
+        return Int(value)
     }
 }
 
@@ -291,7 +309,7 @@ private struct ChargeAlertPresenter: UIViewControllerRepresentable {
                 return later(alert, sounding)
             }
             let a = UIAlertController(title: alert.title, message: alert.text, preferredStyle: .alert)
-            a.addAction(UIAlertAction(title: sounding ? L.alertStopAlarm : L.ok, style: .default) { [weak hub] _ in hub?.dialogClosed() })
+            a.addAction(UIAlertAction(title: sounding ? L.alertStopAlarm : L.ok, style: .default) { [weak hub] _ in hub?.dialogClosed(alert) })
             shownAlert = a; showing = alert
             top.present(a, animated: true)
         }

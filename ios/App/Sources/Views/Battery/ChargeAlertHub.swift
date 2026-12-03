@@ -29,6 +29,8 @@ final class ChargeAlertHub: ObservableObject {
         let percent: Int
         let scooter: String
         let scope: String
+        /// When it fired (session clock), so a dialog closing clears only its own alert.
+        var firedMono: Int64 = 0
         var title: String { ChargeAlertPolicy.alertTitle(event, level) }
         var text: String { ChargeAlertPolicy.alertText(event, scooter, percent) }
     }
@@ -59,6 +61,7 @@ final class ChargeAlertHub: ObservableObject {
     private var alarmEndMono: Int64 = 0
     private var alarmSoundedMono: Int64 = 0
     private var connectionWatch: AnyCancellable?, modelWatch: AnyCancellable?, noticeWatch: AnyCancellable?
+    private var liveWatch: AnyCancellable?
     private var timer: Timer?
     private var lastVisible: Bool?
     private var observers: [NSObjectProtocol] = []
@@ -72,6 +75,9 @@ final class ChargeAlertHub: ObservableObject {
         self.model = model
         self.defaults = defaults
         model.notices.alarmAction = { [weak self] scope, dismissed in self?.alarmAction(scope, dismissed) }
+        // The Live Activity follows the watch and the alarm (its facts read them). Wired here, not in NoticeWiring: the
+        // notices are built before this hub, and building it from there would build the notices again.
+        liveWatch = objectWillChange.sink { [weak model] _ in model?.notices.live?.changed() }
         modelWatch = model.$connection.sink { [weak self] next in DispatchQueue.main.async { self?.attach(next) } }
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -116,6 +122,9 @@ final class ChargeAlertHub: ObservableObject {
 
     func nowMono() -> Int64 { monoSource?() ?? connection?.nowMs ?? SessionClock.continuousMs() }
     func nowWall() -> Int64 { wallSource?() ?? Int64((Date().timeIntervalSince1970 * 1000).rounded(.down)) }
+
+    /// The battery percentage the watch last saw and whether it is fresh (the Live Activity's watch words).
+    var watchPercent: (percent: Int?, fresh: Bool) { (policy?.percent(), policy?.percentFresh() ?? false) }
 
     /// The notices the sheet's permission line follows.
     var noticesForSheet: Notices? { notices }
@@ -166,6 +175,11 @@ final class ChargeAlertHub: ObservableObject {
     // MARK: following the connection
 
     private func attach(_ next: ScooterConnection?) {
+        // Home's time to the alert level (ScooterService.chargeAlertEstimate), for the selected scooter's own choices.
+        next?.chargeAlertLevel = { [weak self] soc in
+            guard let self, !self.simulating else { return nil }
+            return ChargeAlertPolicy.countdownLevel(self.offered, self.settings, soc)
+        }
         connectionWatch = next?.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { self?.update() } }
         timer?.invalidate()
         timer = next == nil ? nil : Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.update() }
@@ -256,7 +270,8 @@ final class ChargeAlertHub: ObservableObject {
         guard let policy else { return }
         let choice = policy.settings
         let level = event == .low ? choice.lowBelow : event == .full ? 100 : choice.chargeAt
-        let alert = Shown(event: event, level: level, percent: policy.percent() ?? level, scooter: name, scope: here)
+        let alert = Shown(event: event, level: level, percent: policy.percent() ?? level, scooter: name, scope: here,
+                          firedMono: nowMono())
         shown = alert
         if choice.alarm { startAlarm() }
         // In sight: Volt's dialog; the alarm is the sounding notice's sound alone (the system center shows no banner
@@ -317,7 +332,9 @@ final class ChargeAlertHub: ObservableObject {
     }
 
     /// The in-app dialog closed (MainActivity.maybeShowChargeAlert's dismiss): the alert is shown and the alarm ends.
-    func dialogClosed() {
+    /// Only the alert that dialog showed: a newer one waiting behind it stays, with its alarm (nil: whatever waits).
+    func dialogClosed(_ alert: Shown? = nil) {
+        guard alert == nil || pending == alert else { return }
         pending = nil
         stopAlarm()
     }
@@ -338,7 +355,8 @@ final class ChargeAlertHub: ObservableObject {
     /// Renders: the alert at the chosen level as it fires in sight, the alarm sounding (no notice, no sound).
     func renderAlert(name: String) {
         let here = scope()
-        pending = Shown(event: .charge, level: settings.chargeAt, percent: settings.chargeAt, scooter: name, scope: here)
+        pending = Shown(event: .charge, level: settings.chargeAt, percent: settings.chargeAt, scooter: name, scope: here,
+                        firedMono: nowMono() + 1)
         sounding = settings.alarm
     }
     #endif
