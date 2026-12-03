@@ -5,6 +5,7 @@ ios/App/Sources/Areas/AreaRegistry.swift	2	precondition messages for a programmi
 ios/App/Sources/Backup/AppBackupHost.swift	2	log message (os Logger interpolation) and an assertion message, not shown
 ios/App/Sources/Backup/BackupFlow.swift	1	iOS's Documents/Inbox folder name (a path), not shown
 ios/App/Sources/Connection/ScooterConnection.swift	2	log messages (os Logger interpolation), not shown
+ios/App/Sources/Rides/RideAutoExportRunner.swift	1	Java's own Unavailable message (RideAutoExportFolder.find), not shown: the row and notice say it
 ios/App/Sources/Theme.swift	4	font names
 ios/App/Sources/Views/Home/CleanHomeQuick.swift	3	Quick access ids ("section:Line lights"): Android's stored ids, never shown
 ios/VoltKit/Sources/VoltKit/App/DashboardReadings.swift	1	Telemetry group id compared, not shown
@@ -60,6 +61,7 @@ ios/VoltKit/Sources/VoltKit/Replay/ReplayDigest+Rides.swift	1	replay kit digest 
 ios/VoltKit/Sources/VoltKit/Replay/ReplayDigest.swift	3	replay kit JSON field names for tools/ios/replay-compare.sh, not shown in the app
 ios/VoltKit/Sources/VoltKit/Rides/LearnedRangeEstimate.swift	15	range estimate reasons: English in Java too (LearnedRangeEstimate); move with Android
 ios/VoltKit/Sources/VoltKit/Rides/PhoneTrack.swift	3	GPX markup and its "Ride <id>" track name, Android's file bytes (PhoneRideStore.toGpx), not shown
+ios/VoltKit/Sources/VoltKit/Rides/RideAutoExport.swift	1	Java's own Unavailable message (RideAutoExport.run), not shown: the row and notice say it
 ios/VoltKit/Sources/VoltKit/Rides/RideChargeRule.swift	1	stored state encoding
 ios/VoltKit/Sources/VoltKit/Rides/RideExportEverything.swift	2	Java's own IOException text (RideExportEverything.write), not shown: the sheet says rides_toast_export_failed
 ios/VoltKit/Sources/VoltKit/Rides/RideJournal.swift	1	Java number spellings (Infinity)
