@@ -38,7 +38,7 @@ What is skipped when (both workflows; paths include every renamed file's old pat
 
 | Check | Skipped when | Otherwise |
 | --- | --- | --- |
-| `swift`, `app` (iPhone workflow) | The run's commit is no longer the head of its branch or pull request (never for pushes to main: main's run is the backstop, and a later non-iPhone merge starts no run of this workflow), or another run for the same commit started earlier, hasn't finished, hasn't failed a job and hasn't skipped its Mac job (a re-run counts from when it was re-run). The run then cancels itself, so it never ends green. | They run. |
+| `swift`, `app` (iPhone workflow) | The run's commit is no longer the head of its branch or pull request (for a push to main, only when a commit after it, up to the head, has a run of this workflow that is still going or finished successfully past its plan: main's run is the backstop, a later non-iPhone merge starts none, and a cancelled or stood-down run checked nothing), or another run for the same commit started earlier, hasn't finished, hasn't failed a job and hasn't skipped its Mac job (a re-run counts from when it was re-run). The run then cancels itself, so it never ends green. | They run. |
 | `app` | A pull request changes only `src/`, `tests/`, `docs/`, `ios/Parity/` or Markdown outside `ios/App/`, and none of it can change the backup parity data or the replay kit's backups (`ios/Parity/backup-*`, `src/com/jjricks/volt/Backup*.java`, `AppDataArchive`, `AppDataBackup`, `RideArchive`, `RideBackup`, `KeyBackups`, `tests/ParityExportBackup*.java`, `tests/RealData*.java`, `tests/Backup*.java`). | It runs, and always for pushes to main, hand-started runs, an unreadable or empty file list, or one at GitHub's 3000-file limit. |
 | `english-proof` (core workflow, `tests.yml`) | A pull request changes only `ios/`, `tests/ParityExport*.java` or `tests/parity-exports.tsv`. It shows as skipped. | It runs, under the same always-run cases. A release still proves zero English fallback over the whole app. |
 
@@ -227,7 +227,22 @@ xcodebuild -project Volt.xcodeproj -scheme Volt -destination 'platform=iOS Simul
   and `mac.txt`, deleted once imported; a refused import's files move to `dev-import/refused/<time>-<n>-key.txt`, never over an earlier one and never deleted, and a marker stops the same file being retried), a dashboard look switch (A, Volt; B, native iOS, for comparison), and
   `-voltRender <screen>` launch arguments that open a screen with made-up data for simulator renders. None of it is in
   a Release build.
-- **DEBUG wake log** (`App/Sources/WakeLogHook.swift`, `VoltKit/App/WakeLog.swift`): `-VoltWakeLog` writes `Documents/wake-log-<UTC>.txt` (app state, link, `rx <cmd> <bytes>`, `tx <kind>`, the poll timer, `bg-left`; never a payload, key, full serial or address), `-VoltWakeHold` keeps the link out of sight for that launch (a DEBUG work reason, the saved setting untouched), `-VoltWakeQuiet <seconds>` withholds polls for that long after 20 s in the background. Not in a Release build.
+- **DEBUG wake log** (`App/Sources/WakeLogHook.swift`, `VoltKit/App/WakeLog.swift`):
+  - **`-VoltWakeLog`** writes `Documents/wake-log-<UTC>.txt`. The milliseconds column uses the sleep-inclusive clock, so time asleep counts. The events are:
+    - `state`;
+    - `link connecting|ready|lost: <failure>`, and `link failed: <failure>` for a failure before the link is ready;
+    - `scooter <model> …<last 4>` when another saved scooter connects, and `session simulated`;
+    - `rx <cmd> <bytes>` and `tx <kind>`;
+    - `timer` (the poll timer fired) and `poll-on-reply` (a late status reply brought the poll forward);
+    - `bg-left`.
+
+    Never a payload, key, full serial or address.
+  - **`-VoltWakeHold`** keeps the link out of sight for that launch, through a DEBUG work reason; the saved setting is untouched.
+  - **`-VoltWakeQuiet <seconds>`** withholds polls for that long after 20 s in the background, and drops poll reads already queued. The silence watchdog counts from the window's end. The window ends at once when Volt comes back to the front.
+  - **While a quiet window runs, controls are refused:** a change needs a status no older than seven seconds, and the window withholds the status read.
+  - **Reading a quiet run:** with no `quiet end` line, nothing woke the app during the window. iOS runs no timers in a suspended app, and the tool takes no background time on purpose, so the app runs again only when the scooter sends something. That absence is the result.
+
+  Not in a Release build.
 
 ## Parity kit
 

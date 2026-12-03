@@ -231,7 +231,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     #if DEBUG
     /// DEBUG only (WakeLogHook): each new session, before its first frame, so the wake log can tap it.
-    static var debugSessionStarted: ((Session) -> Void)?
+    static var debugSessionStarted: ((Session, ScooterConnection) -> Void)?
     #endif
 
     func transportReady() {
@@ -258,7 +258,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         // The last readings stay (dimmed) until this session opens and publishes its own: see adopt(_:).
         transport.attach(s)
         #if DEBUG
-        ScooterConnection.debugSessionStarted?(s)
+        ScooterConnection.debugSessionStarted?(s, self)
         #endif
         s.linkReady()
         catchUp()
