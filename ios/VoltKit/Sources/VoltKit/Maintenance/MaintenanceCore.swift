@@ -7,6 +7,9 @@ import Foundation
 /// Java's Math.round(double): the closest long, ties toward positive infinity (floor(x + 0.5), computed exactly).
 func maintenanceJavaRound(_ x: Double) -> Double {
     if x.isNaN { return 0 }
+    // Java saturates at the long's range (an infinite odometer reading shows Long.MAX_VALUE / 1000).
+    if x >= Double(Int64.max) { return Double(Int64.max) }
+    if x <= Double(Int64.min) { return Double(Int64.min) }
     let floor: Double = x.rounded(.down)
     let rest: Double = x - floor
     return rest >= 0.5 ? floor + 1 : floor

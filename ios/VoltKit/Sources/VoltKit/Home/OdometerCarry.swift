@@ -258,3 +258,131 @@ public final class OdometerCarry {
     /// The record in this text, or a fresh one.
     public static func decode(_ text: String?) -> OdometerCarry { read(text) ?? OdometerCarry() }
 }
+
+extension OdometerCarry {
+    /// A forgotten profile's record, by the scooter's serial (Keeper.forget): device only, never backed up.
+    public static func keptKey(_ serial: String) -> String { "odometer_kept" + serial }
+
+    /// Android's OdometerCarry.Keeper: reads and writes the records. Each reading updates the record in memory; it is
+    /// written when worthSaving says so, and by flush when the connection ends. Simulation scopes never write.
+    public final class Keeper {
+        private let storage: MaintenanceKeeper.Storage
+        private var memory: [String: OdometerCarry] = [:]
+        /// The stored text each memory copy was made on: a record replaced meanwhile (a restore) drops the copy.
+        private var memoryOn: [String: String?] = [:]
+        private var unwrittenIds: Set<String> = []
+
+        public init(_ storage: MaintenanceKeeper.Storage) { self.storage = storage }
+
+        private static func real(_ profileId: String?) -> Bool {
+            guard let profileId else { return false }
+            return !profileId.isEmpty && !MaintenanceKeeper.simulation(profileId)
+        }
+
+        /// The latest record for a profile, with what was counted since the last write. A copy.
+        public func load(_ profileId: String?) -> OdometerCarry {
+            guard Self.real(profileId), let profileId else { return OdometerCarry() }
+            let text = storage.read(OdometerCarry.key(profileId))
+            if let kept = memory[profileId], let on = memoryOn[profileId], on == text { return kept.copy() }
+            drop(profileId)
+            return OdometerCarry.decode(text)
+        }
+
+        /// One reading for a real scooter's profile; nil (and nothing written) for a simulation scope.
+        @discardableResult
+        public func observe(_ profileId: String?, _ rawKm: Double, bits: Int, extended: Bool = true, frame: Int64, wall: Int64) -> Step? {
+            guard Self.real(profileId), let profileId else { return nil }
+            let text = storage.read(OdometerCarry.key(profileId))
+            let c = load(profileId)
+            let step = c.observe(rawKm, bits: bits, extended: extended, frame: frame, wall: wall)
+            if c.worthSaving(OdometerCarry.read(text)) { store(profileId, c) } else {
+                memory[profileId] = c; memoryOn[profileId] = text; unwrittenIds.insert(profileId)
+            }
+            return step
+        }
+
+        /// Writes what was counted since the last write (the connection ended).
+        public func flush(_ profileId: String?) {
+            guard let profileId, unwrittenIds.contains(profileId) else { return }
+            let c = load(profileId)
+            if unwrittenIds.contains(profileId) { store(profileId, c) }
+            unwrittenIds.remove(profileId)
+        }
+
+        public func unwritten(_ profileId: String) -> Bool { unwrittenIds.contains(profileId) }
+
+        /// The rider opened the explanation.
+        @discardableResult public func acknowledge(_ profileId: String?) -> Bool { change(profileId) { $0.acknowledge() } }
+
+        /// Removes the latest carry-over.
+        @discardableResult public func undo(_ profileId: String?) -> Bool { change(profileId) { $0.undo() } }
+
+        private func change(_ profileId: String?, _ edit: (OdometerCarry) -> Bool) -> Bool {
+            guard Self.real(profileId), let profileId else { return false }
+            let c = load(profileId)
+            guard edit(c) else { return false }
+            store(profileId, c)
+            return true
+        }
+
+        /// A forgotten scooter: its record goes; one that has read the odometer is kept under the scooter's serial.
+        public func forget(_ profileId: String?, serial: String?) {
+            guard Self.real(profileId), let profileId else { return }
+            let c = load(profileId)
+            if let serial, !serial.isEmpty, c.hasBaseline { storage.write(OdometerCarry.keptKey(serial), OdometerCarry.encode(c)) }
+            drop(profileId)
+            storage.remove(OdometerCarry.key(profileId))
+        }
+
+        /// The connected scooter's serial is matched: a record kept when a profile for the same scooter was forgotten
+        /// replaces this profile's own unless the own shows as high a total. The kept copy goes either way.
+        @discardableResult
+        public func adopt(_ profileId: String?, serial: String?) -> Bool {
+            guard Self.real(profileId), let profileId, let serial, !serial.isEmpty,
+                  let text = storage.read(OdometerCarry.keptKey(serial)) else { return false }
+            let kept = OdometerCarry.read(text)
+            storage.remove(OdometerCarry.keptKey(serial))
+            guard let kept, !Self.keepsOwn(load(profileId), kept) else { return false }
+            store(profileId, kept)
+            return true
+        }
+
+        /// The owner's rule: the higher total wins; the kept copy only when more than the jitter above the own one's.
+        public static func keepsOwn(_ own: OdometerCarry, _ kept: OdometerCarry) -> Bool {
+            if !kept.hasBaseline { return own.hasBaseline }
+            if !own.hasBaseline { return false }
+            return MaintenanceDistance.round(kept.totalKm - own.totalKm) <= MaintenanceDistance.jitterKm
+        }
+
+        private func store(_ profileId: String, _ c: OdometerCarry) {
+            let text = OdometerCarry.encode(c)
+            storage.write(OdometerCarry.key(profileId), text)
+            memory[profileId] = c; memoryOn[profileId] = text; unwrittenIds.remove(profileId)
+        }
+
+        private func drop(_ profileId: String) { memory[profileId] = nil; memoryOn[profileId] = nil; unwrittenIds.remove(profileId) }
+    }
+}
+
+/// Android's OdometerAttention: how Home draws attention to an odometer number after a carry-over the rider hasn't
+/// opened: a small orange dot at the number's top-end corner with a sonar ring, the still dot with motion off or while
+/// the scooter reports speed, nothing in riding mode or off screen.
+public enum OdometerAttention {
+    public enum Style: String, Sendable { case NONE, SONAR, DOT }
+    public static let ringMs: Int64 = 1400
+    public static let ringReach: Float = 3
+
+    public static func style(unacknowledged: Bool, opens: Bool, motion: Bool, riding: Bool, moving: Bool) -> Style {
+        if !unacknowledged || !opens || riding { return .NONE }
+        return motion && !moving ? .SONAR : .DOT
+    }
+
+    public static func ring(_ ms: Int64) -> Float { Float(((ms % ringMs) + ringMs) % ringMs) / Float(ringMs) }
+
+    public static func ringRadius(dot: Float, reach: Float, progress: Float) -> Float {
+        let p = max(0, min(1, progress)), out = 1 - (1 - p) * (1 - p) * (1 - p)
+        return dot + (max(dot, reach) - dot) * out
+    }
+
+    public static func ringAlpha(_ progress: Float) -> Float { 1 - max(0, min(1, progress)) }
+}
