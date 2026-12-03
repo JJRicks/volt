@@ -21,5 +21,6 @@ rides	ParityExportRides.rides
 rides-recorder	ParityExportRideRecorder.build
 rides-summary	ParityExportRideSummary.build
 settings	ParityExportSettings.build
+setup	ParityExportSetup.build
 text	ParityExportText.build
 units	ParityExportUnits.units
