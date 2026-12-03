@@ -12,7 +12,8 @@
 #      finished ride, the second serves every one of them from its entry, and both still match Java.
 #   5. backups (Mac only; the Linux test build has no backup encryption): Java and Swift must stage every Java-written backup file the same way (refusals included); then VoltKit
 #      writes each readable one again (volt-digest rewrite) and Java must read the iPhone's files the same way, with every
-#      file and setting entry byte-identical to the Java-written original;
+#      file and setting entry byte-identical to the Java-written original and every manifest field but the creation
+#      time equal (the older full backup, written again as version 2, keeps only its app version code);
 #   6. neither digest tool may create its output over an existing file or inside the input folder.
 set -euo pipefail
 umask 077
@@ -168,6 +169,7 @@ python3 -I - "$SCRATCH/out-backups/java.jsonl" "$SCRATCH/out-rewritten/java.json
 import json, sys
 original = {r["name"]: r for r in (json.loads(line) for line in open(sys.argv[1], encoding="utf-8"))}
 rewritten = {r["name"]: r for r in (json.loads(line) for line in open(sys.argv[2], encoding="utf-8"))}
+manifests = 0; tableless = []
 for name, r in rewritten.items():
     assert r["readable"], f"Java could not read the iPhone's {name}: {r['digest'].get('refusal')}"
     o = original[name]["digest"]; d = r["digest"]
@@ -182,7 +184,29 @@ for name, r in rewritten.items():
     if o["kind"] == "v2":
         prefs = lambda dd: {k: v for k, v in dd.items() if k.startswith("entry prefs/")}
         assert prefs(d) == prefs(o), f"{name}: a settings file is not byte-identical"
-print(f"rewritten: {len(rewritten)} files read back by Java, entries identical")
+    # The manifest, field by field: everything but the creation time (the moment it was written again) must match. The
+    # older full backup's manifest is a different format, so none of its fields can: written again it is a version 2
+    # manifest (format volt-app-data, version 2, with a registry version, complete flag, categories and scooter count the
+    # older one never had, and entries/total counting one settings file per category instead of preferences.bin), and
+    # its app version code is not kept either: staging an older backup (Java's and VoltKit's alike) keeps no app version
+    # code, so the rewrite writes 1, the lowest valid one. One version 2 field can't always match either: the scooter
+    # count. Android's writer takes the scooter table from the phone's own scooter list (BackupArchive.profiles(live)),
+    # whatever was picked; the rewrite's "phone" is the staged backup, which holds that list only when the backed-up
+    # settings include it. Without it the rewrite writes no table (history-charges.voltbackup: 2 → 0), never a
+    # different one.
+    manifest = lambda dd: {k: v for k, v in dd.items() if k.startswith("manifest") and k != "manifest created"}
+    assert "manifest created" in o and "manifest created" in d and manifest(o).get("manifest") != "unreadable", name
+    if o["kind"] == "v1":
+        assert o["manifest format"] == "volt-full-app-data" and d["manifest appVersionCode"] == "1", name
+        assert d["manifest format"] == "volt-app-data" and d["manifest version"] == "2", name
+    else:
+        if d.get("manifest profiles") == "0" and o.get("manifest complete") == "false":
+            d = {k: v for k, v in d.items() if k != "manifest profiles"}; o = {k: v for k, v in o.items() if k != "manifest profiles"}
+            tableless.append(name)
+        assert manifest(d) == manifest(o), f"{name}: manifest differs after the iPhone wrote it: " + \
+            ", ".join(k for k in sorted(set(manifest(d)) | set(manifest(o))) if manifest(d).get(k) != manifest(o).get(k))
+    manifests += 1
+print(f"rewritten: {len(rewritten)} files read back by Java, entries identical, {manifests} manifests field by field (scooter table not carried: {tableless or 'none'})")
 PY
 fi
 

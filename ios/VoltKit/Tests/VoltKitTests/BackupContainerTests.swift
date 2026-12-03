@@ -151,6 +151,24 @@ final class BackupContainerTests: XCTestCase {
         XCTAssertEqual(try BackupFiles.readBounded(reader, 100), Array("hello".utf8))
     }
 
+    /// A compressed charge journal inflating past ChargeSessionStore.MAX_FILE_BYTES + 1024 is "too large" for Java's open:
+    /// plainLength gives up (-1) and the file travels as it is; one at the bound is measured.
+    func testCompressedChargeLengthIsBoundedAsJava() throws {
+        let bound = Int(ChargeSessionStore.MAX_FILE_BYTES) + 1024
+        for (size, expect) in [(bound, Int64(bound)), (bound + 1, Int64(-1)), (bound + 70000, Int64(-1))] {
+            let plain = Data(repeating: 0x61, count: size)
+            let gz = try XCTUnwrap(ChargeGzip.write(plain, comment: ""))
+            let url = scratch.appendingPathComponent("charge-\(size).csv")
+            try gz.write(to: url)
+            XCTAssertEqual(BackupArchive.plainLength(url), expect, "\(size) plain bytes")
+            if expect < 0 {
+                XCTAssertThrowsError(try BackupFiles.copy(try GzipSource(file: url), MemorySink(), limit: .max)) {
+                    XCTAssertEqual("\($0)", "ZipException: Charge journal too large")
+                }
+            }
+        }
+    }
+
     /// F01: a failed rewrite (volt-digest rewrite) removes its work folder and leaves no output.
     func testFailedRewriteRemovesItsWorkFolder() throws {
         let input = scratch.appendingPathComponent("notes.txt"), output = scratch.appendingPathComponent("out.voltbackup")

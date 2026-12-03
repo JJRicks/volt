@@ -24,15 +24,18 @@ func fail(_ message: String, _ code: Int32) -> Never {
     exit(code)
 }
 
-/// The process's peak resident memory so far, in bytes (macOS reports ru_maxrss in bytes).
+/// The process's peak resident memory so far, in bytes (macOS reports ru_maxrss in bytes, Linux in kilobytes).
 func peakBytes() -> Int64 {
     var usage = rusage()
     #if canImport(Darwin)
     getrusage(RUSAGE_SELF, &usage)
-    #else
-    getrusage(__rusage_who_t(RUSAGE_SELF.rawValue), &usage)   // Linux CI (reports kilobytes; standard error only)
-    #endif
     return Int64(usage.ru_maxrss)
+    #else
+    // Linux CI: ru_maxrss is in kilobytes there.
+    getrusage(__rusage_who_t(RUSAGE_SELF.rawValue), &usage)
+    let kilobytes = Int64(usage.ru_maxrss)
+    return kilobytes * 1024
+    #endif
 }
 
 #if !canImport(ObjectiveC)

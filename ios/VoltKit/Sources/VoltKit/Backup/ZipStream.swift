@@ -266,12 +266,15 @@ final class ZipWriter {
 }
 
 /// A gzip file inflated as it is read (ChargeSessionStore.open's GZIPInputStream): zlib checks the header, the CRC and the
-/// length; a corrupt or cut-short file throws Java's ZipException or EOFException text.
+/// length; a corrupt or cut-short file throws Java's ZipException or EOFException text. Bounded as Java's open bounds it
+/// (ChargeSessionStore.MAX_FILE_BYTES + 1024 plain bytes, "Charge journal too large"), so plainLength gives up past that
+/// size and the file travels as it is.
 final class GzipSource: ByteReading {
     private let source: ByteSource
     private let stream = UnsafeMutablePointer<z_stream>.allocate(capacity: 1)
     private let input = UnsafeMutableRawBufferPointer.allocate(byteCount: 65536, alignment: 1)
     private var initialised = false, finished = false
+    private var left: Int64 = ChargeSessionStore.MAX_FILE_BYTES + 1024
 
     init(file: URL) throws {
         source = try ByteSource(file: file)
@@ -299,6 +302,8 @@ final class GzipSource: ByteReading {
             stream.pointee.avail_out = uInt(buffer.count)
             let status = inflate(stream, Z_NO_FLUSH)
             let produced = buffer.count - Int(stream.pointee.avail_out)
+            left -= Int64(produced)
+            if left < 0 { throw BackupError.zip("Charge journal too large") }
             if status == Z_STREAM_END { finished = true; return produced }
             if status != Z_OK && status != Z_BUF_ERROR {
                 throw BackupError.zip(stream.pointee.msg.map { String(cString: $0) } ?? "Invalid ZLIB data format")
