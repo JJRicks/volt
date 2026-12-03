@@ -92,5 +92,23 @@ final class WakeLogCoreTests: XCTestCase {
         let size = try FileManager.default.attributesOfItem(atPath: file.url.path)[.size] as? Int
         XCTAssertLessThanOrEqual(size ?? .max, WakeLog.capBytes)
     }
+
+    /// #722 review 5: a write that fails (here a handle that can't be written) never raises: append says no, and
+    /// logging stops quietly.
+    func testAFailedWriteStopsLoggingWithoutRaising() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("wake-ro-\(UUID().uuidString).txt")
+        XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: nil))
+        defer { try? FileManager.default.removeItem(at: url) }
+        let file = WakeLogFile(url: url, handle: try XCTUnwrap(FileHandle(forReadingAtPath: url.path)))
+        XCTAssertFalse(file.failed)
+        XCTAssertFalse(file.append("one"))
+        XCTAssertTrue(file.failed)
+        XCTAssertFalse(file.append("two"), "stays stopped")
+        let sink = Lines()
+        let l = WakeLog(options: WakeLogOptions.parse(["-VoltWakeLog"]), sink: file, monoMs: { 0 }, wallMs: { 0 }, backgroundLeft: { 1 })
+        l.received(cmd: 0x70, count: 44) // no throw, no crash
+        XCTAssertTrue(sink.lines.isEmpty)
+        XCTAssertEqual(try Data(contentsOf: url).count, 0)
+    }
 }
 #endif

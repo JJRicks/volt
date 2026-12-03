@@ -71,9 +71,12 @@ final class WakeLogTests: XCTestCase {
         settings.removePersistentDomain(forName: suite)
     }
 
+    /// Time the phone spent asleep: the hook's clock (sleep-inclusive in the app) runs ahead of the session's by this.
+    private var sleptMs: Int64 = 0
+
     private func hook(_ arguments: [String]) -> WakeLogHook {
         let h = WakeLogHook(model: model, options: WakeLogOptions.parse(arguments), sink: lines,
-                            monoMs: { [unowned self] in self.clock.nowMs },
+                            monoMs: { [unowned self] in self.clock.nowMs + self.sleptMs },
                             wallMs: { [unowned self] in 1_764_720_000_000 + self.clock.nowMs },
                             backgroundLeft: { [unowned self] in self.bgLeft })
         h.start(state: .active, notifications: false)
@@ -289,6 +292,46 @@ final class WakeLogTests: XCTestCase {
         XCTAssertTrue(events.contains { $0.hasSuffix(" …0042") }, events.joined(separator: "\n"))
         XCTAssertFalse(lines.lines.joined().contains("N2418000US0000042"))
         c.close()
+    }
+
+    /// #722 review 2: the elapsed column and the quiet window run on the hook's clock (SessionClock.continuousMs in the
+    /// app, which keeps counting while the phone sleeps), not the session's awake clock. 25 s asleep in the background:
+    /// the column jumps, and the window begins at the next tick although the session's clock moved only 2 s.
+    func testTheElapsedColumnAndTheQuietWindowCountTimeAsleep() throws {
+        let h = hook(["Volt", "-VoltWakeLog", "-VoltWakeHold", "-VoltWakeQuiet", "10"])
+        model.appVisible(true)
+        clock.advance(3_000)
+        let c = try XCTUnwrap(model.connection)
+        h.log.setState(.background); model.appVisible(false)
+        let backgroundAt = clock.nowMs
+        sleptMs = 25_000
+        clock.advance(2_100)
+        let begin = try XCTUnwrap(events.first { $0.hasSuffix(" quiet begin") }, events.suffix(10).joined(separator: "\n"))
+        XCTAssertLessThan(clock.nowMs - backgroundAt, WakeLog.quietAfterMs, "the session's clock alone wouldn't start it")
+        XCTAssertGreaterThanOrEqual(Int64(begin.split(separator: " ")[0])!, backgroundAt + 25_000)
+        XCTAssertEqual(c.phase, .ready)
+    }
+
+    /// #722 review 8: poll reads already queued when the window begins are dropped, not sent into it. Slow writes keep
+    /// each tick's reads queued past the next tick.
+    func testPollsAlreadyQueuedDontGoOutAsQuietBegins() throws {
+        let h = hook(["Volt", "-VoltWakeLog", "-VoltWakeHold", "-VoltWakeQuiet", "10"])
+        model.appVisible(true)
+        clock.advance(3_000)
+        let c = try XCTUnwrap(model.connection)
+        h.log.setState(.background); model.appVisible(false)
+        clock.advance(17_000)
+        transport!.scooter!.writeDelayMs = 1_500
+        clock.advance(9_000)
+        let window = Array(events.drop { !$0.hasSuffix(" quiet begin") }.dropFirst())
+        XCTAssertFalse(window.isEmpty, events.suffix(20).joined(separator: "\n"))
+        XCTAssertFalse(window.contains { $0.hasSuffix(" quiet end") })
+        XCTAssertTrue(window.contains { $0.hasSuffix(" timer") }, window.joined(separator: "\n"))
+        XCTAssertFalse(window.contains { $0.hasSuffix(" tx poll") }, window.joined(separator: "\n"))
+        transport!.scooter!.writeDelayMs = 5
+        clock.advance(10_000)
+        XCTAssertTrue(events.drop { !$0.hasSuffix(" quiet end") }.contains { $0.hasSuffix(" tx poll") }, "polls resume")
+        XCTAssertEqual(c.phase, .ready)
     }
 }
 #endif

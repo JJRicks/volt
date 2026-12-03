@@ -194,6 +194,9 @@ public final class WakeLogFile: WakeLogSink {
     /// Set once a write fails (a full disk): logging stops quietly.
     public private(set) var failed = false
 
+    /// Tests: an already-open handle (one that can't be written, to show a failed write stops logging quietly).
+    init(url: URL, handle: FileHandle) { self.url = url; self.handle = handle; size = 0 }
+
     public init?(folder: URL, startedAtMs: Int64) {
         let stamp = WakeLog.utc(startedAtMs).replacingOccurrences(of: ":", with: "-")
         url = folder.appendingPathComponent("wake-log-\(stamp).txt")
