@@ -1,0 +1,415 @@
+// The wake case (owner's iPhone, Dec 3 2:11 AM): Volt opened with the scooter switched off shows "Connecting", leaves
+// the screen, iOS suspends it, and the scooter is switched on later. Android decides what happens:
+// - Background connection off and no work reason: MainActivity.onPause → ScooterService.applyVisibility arms the ten
+//   seconds (WorkReasons.skipsTenSecondStop false), backgroundStop → stopIdleWork → BleController.suspend closes the gatt
+//   (wanted=false, every callback removed): nothing reconnects out of sight, so the scooter coming on wakes nothing.
+//   Opening Volt again connects (applyWorkPolicy(true) → connectLast).
+// - The setting on, or a reason (a recording): no stop is armed and BleController keeps reconnecting out of sight
+//   (failed → reconnect 1 … 60 s while wanted && workAllowed()). On the iPhone that is CoreBluetooth's pending connect,
+//   which never times out and wakes a suspended Volt when the scooter appears.
+// The transport here is a pending connect: it completes only while pending and only once the scooter is on, and a
+// shutdown is its cancelPeripheralConnection. Suspension is the scripted clock moving with nothing run
+// (ManualScheduler.suspend): timers due meanwhile run late, at the next wake.
+
+import XCTest
+import VoltKit
+@testable import Volt
+
+/// ProtocolTest's identity (tests/ProtocolTest.java); no other key material appears in these tests.
+private let testKey = "860012345678"
+private let testSerial = "N2538000US0000001"
+
+/// CoreBluetooth's connect(peripheral) to the saved scooter, as BluetoothTransport makes it.
+private final class PendingConnectTransport: ConnectionTransport {
+    weak var events: TransportEvents?
+    let scheduler: ManualScheduler
+    let candidate: ScooterCandidate?
+    var advertisedPid: String? = "25382"
+    /// The scooter is switched on (it advertises and accepts a connection).
+    private(set) var scooterOn = false
+    /// A connect is pending in CoreBluetooth (made and not cancelled, not yet connected).
+    private(set) var pending = false
+    private(set) var connects = 0
+    private(set) var cancels = 0
+    private(set) var scooter: SimulatedScooter?
+
+    init(scheduler: ManualScheduler, candidate: ScooterCandidate?) { self.scheduler = scheduler; self.candidate = candidate }
+
+    var link: ScooterLink { scooter! }
+    var isSimulated: Bool { false }
+
+    func open() {
+        connects += 1
+        pending = true
+        events?.transportConnecting()
+        if scooterOn { completeSoon() }
+    }
+
+    /// The owner presses the scooter's power button. True when a pending connect completes, which is what makes iOS
+    /// wake (or relaunch) Volt; false when nothing was pending, so iOS has nothing to deliver.
+    @discardableResult
+    func switchOn() -> Bool {
+        scooterOn = true
+        guard pending else { return false }
+        completeSoon()
+        return true
+    }
+
+    private func completeSoon() {
+        scheduler.after(100) { [weak self] in
+            guard let self, self.pending, self.scooterOn else { return }
+            self.pending = false
+            self.scooter = SimulatedScooter(owner: testKey, style: .aes, serial: testSerial, scheduler: self.scheduler)
+            self.events?.transportReady()
+        }
+    }
+
+    func attach(_ session: Session) { scooter?.session = session }
+
+    func shutdown() {
+        if pending { cancels += 1 }
+        pending = false
+        scooter?.close()
+    }
+}
+
+final class WakeConnectionTests: XCTestCase {
+    private var suite: String!
+    private var settings: UserDefaults!
+    private var clock: ManualScheduler!
+    private var model: AppModel!
+    private var scooter: SavedScooter!
+    private var transport: PendingConnectTransport!
+
+    override func setUp() {
+        suite = "volt-wake-connection-tests-\(UUID().uuidString)"
+        settings = UserDefaults(suiteName: suite)!
+        clock = ManualScheduler()
+        transport = nil
+        model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+                         makeScheduler: { [unowned self] in self.clock }, policyClock: clock)
+        scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382", serial: testSerial)
+        model.store.put(scooter)
+        try? model.keys.save(testKey, for: scooter.id)
+        model.makeTransport = { [unowned self] _, _ in
+            // One scooter, one CoreBluetooth: a later connection object reaches the same peripheral (switched on or not).
+            if let t = self.transport { return t }
+            let t = PendingConnectTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
+            self.transport = t
+            return t
+        }
+    }
+
+    override func tearDown() {
+        #if DEBUG
+        ScooterConnection.debugSessionStarted = nil
+        #endif
+        settings.removePersistentDomain(forName: suite)
+    }
+
+    /// Runs what the app queued on the main queue (a connection change's bookkeeping), and the ride library's queue.
+    private func flushMain() {
+        var done = false
+        DispatchQueue.main.async { done = true }
+        let end = Date().addingTimeInterval(30)
+        while !done && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        model.rides.drain()
+    }
+
+    private func ridesOpened() {
+        let end = Date().addingTimeInterval(30)
+        while model.rides.opening_ && Date() < end { model.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    }
+
+    /// Volt opens with the scooter switched off: auto_connect makes the pending connect, which waits.
+    private func openWithTheScooterOff() throws -> ScooterConnection {
+        model.appVisible(true)
+        ridesOpened()
+        flushMain()
+        clock.advance(2_000)
+        flushMain()
+        let c = try XCTUnwrap(model.connection)
+        XCTAssertEqual(c.phase, .connecting)
+        XCTAssertTrue(transport.pending, "connect(peripheral) is pending")
+        return c
+    }
+
+    /// iOS suspends Volt and the owner switches the scooter on minutes later. Returns whether iOS had a pending connect
+    /// to complete (a wake); then the woken app runs its due work, late timers first.
+    private func suspendThenSwitchOn(afterMs: Int64 = 150_000) -> Bool {
+        flushMain()
+        clock.suspend(afterMs)
+        let woke = transport.switchOn()
+        flushMain()
+        if woke { clock.advance(3_000); flushMain() }
+        return woke
+    }
+
+    // MARK: Background connection off, no reason (the owner's case): Android doesn't reconnect, and neither does Volt
+
+    func testTheTenSecondStopCancelsThePendingConnectAndTheScooterComingOnWakesNothing() throws {
+        let c = try openWithTheScooterOff()
+        model.appVisible(false)
+        flushMain()
+        clock.advance(9_999)
+        flushMain()
+        XCTAssertTrue(transport.pending, "within ScooterService's ten seconds the attempt goes on")
+        clock.advance(1)
+        flushMain()
+        XCTAssertFalse(transport.pending, "BleController.suspend: the gatt closes, so no pending connect is left")
+        XCTAssertEqual(transport.cancels, 1)
+        XCTAssertEqual(c.phase, .closed)
+        XCTAssertTrue(c.pausedInBackground, "Paused in background")
+        XCTAssertEqual(c.closeCause, .backgroundStop)
+        XCTAssertFalse(suspendThenSwitchOn(), "nothing pending: iOS has no event for Volt, as Android's stopped service")
+        clock.advance(60_000)
+        flushMain()
+        XCTAssertEqual(c.phase, .closed)
+        XCTAssertEqual(transport.connects, 1, "no attempt out of sight")
+        // Opening Volt again: applyWorkPolicy(true) → connectLast, and the scooter (now on) answers.
+        model.appVisible(true)
+        flushMain()
+        XCTAssertEqual(c.phase, .connecting)
+        clock.advance(3_000)
+        flushMain()
+        XCTAssertEqual(c.phase, .ready)
+        XCTAssertEqual(transport.connects, 2)
+    }
+
+    func testIOSEndingTheBackgroundTimeFirstCancelsThePendingConnectThen() throws {
+        var expire: (() -> Void)?
+        model.holdBackgroundTime = { expired in expire = expired; return {} }
+        let c = try openWithTheScooterOff()
+        model.appVisible(false)
+        flushMain()
+        clock.advance(7_000)
+        XCTAssertTrue(transport.pending)
+        expire?() // iOS is about to suspend Volt before the ten seconds are up
+        flushMain()
+        XCTAssertFalse(transport.pending, "ended early, never late: no connect left behind in a suspended Volt")
+        XCTAssertEqual(c.phase, .closed)
+        XCTAssertFalse(suspendThenSwitchOn())
+        XCTAssertEqual(c.phase, .closed)
+    }
+
+    func testNoBackgroundTimeAtAllCancelsThePendingConnectOnLeaving() throws {
+        model.holdBackgroundTime = { _ in nil }
+        let c = try openWithTheScooterOff()
+        model.appVisible(false)
+        flushMain()
+        XCTAssertFalse(transport.pending, "the ten-second timer couldn't run in a suspended Volt")
+        XCTAssertEqual(c.phase, .closed)
+        XCTAssertFalse(suspendThenSwitchOn())
+    }
+
+    func testComingBackWithinTheTenSecondsKeepsThePendingConnect() throws {
+        let c = try openWithTheScooterOff()
+        model.appVisible(false)
+        flushMain()
+        clock.advance(6_000)
+        model.appVisible(true)
+        flushMain()
+        clock.advance(30_000)
+        XCTAssertTrue(transport.pending)
+        XCTAssertEqual(transport.connects, 1, "the same attempt, not a new one")
+        XCTAssertEqual(transport.cancels, 0)
+        transport.switchOn()
+        clock.advance(3_000)
+        flushMain()
+        XCTAssertEqual(c.phase, .ready)
+    }
+
+    // MARK: where Android keeps reconnecting out of sight, the pending connect stays and wakes Volt
+
+    func testWithTheSettingOnThePendingConnectSurvivesSuspensionAndOpensTheLinkInTheBackground() throws {
+        model.backgroundConnection = true
+        let c = try openWithTheScooterOff()
+        model.appVisible(false)
+        flushMain()
+        clock.advance(5_000) // iOS suspends Volt a few seconds after it leaves the screen
+        XCTAssertTrue(transport.pending)
+        XCTAssertTrue(suspendThenSwitchOn(), "the pending connect completes: iOS wakes Volt")
+        XCTAssertEqual(c.phase, .ready, "linked out of sight, as Android's reconnect is")
+        XCTAssertEqual(transport.cancels, 0)
+        XCTAssertEqual(transport.connects, 1, "one connect, never cancelled and remade")
+        clock.advance(60_000)
+        flushMain()
+        XCTAssertEqual(c.phase, .ready, "the setting keeps it")
+    }
+
+    func testWithARecordingThePendingConnectSurvivesSuspensionAndOpensTheLinkInTheBackground() throws {
+        model.workReasonsSource = { WorkReasons(recording: true) }
+        let c = try openWithTheScooterOff()
+        model.appVisible(false)
+        flushMain()
+        clock.advance(5_000)
+        XCTAssertTrue(suspendThenSwitchOn())
+        XCTAssertEqual(c.phase, .ready)
+        XCTAssertEqual(transport.cancels, 0)
+    }
+
+    func testEveryReasonKeepsThePendingConnect() throws {
+        for reasons in [WorkReasons(recording: true), WorkReasons(chargeRecording: true), WorkReasons(holding: true),
+                        WorkReasons(chargeAlertHold: true), WorkReasons(chargeLiveHold: true), WorkReasons(phoneSaving: true)] {
+            setUp()
+            model.workReasonsSource = { reasons }
+            _ = try openWithTheScooterOff()
+            model.appVisible(false)
+            flushMain()
+            clock.advance(30_000)
+            flushMain()
+            XCTAssertTrue(transport.pending, "\(reasons)")
+            XCTAssertEqual(transport.cancels, 0, "\(reasons)")
+            tearDown()
+        }
+    }
+
+    func testTheSettingTurnedOffOutOfSightCancelsThePendingConnectAtOnce() throws {
+        model.backgroundConnection = true
+        let c = try openWithTheScooterOff()
+        model.appVisible(false)
+        flushMain()
+        clock.advance(30_000)
+        XCTAssertTrue(transport.pending)
+        model.backgroundConnection = false // applyWorkPolicy: !workAllowed() → stopIdleWork() at once
+        flushMain()
+        XCTAssertFalse(transport.pending)
+        XCTAssertEqual(c.phase, .closed)
+        XCTAssertFalse(suspendThenSwitchOn())
+    }
+
+    // MARK: the wake log names the pending connect and its cancel
+
+    #if DEBUG
+    private final class Lines: WakeLogSink {
+        var lines: [String] = []
+        func append(_ line: String) -> Bool { lines.append(line); return true }
+    }
+
+    func testTheWakeLogNamesThePendingConnectAndTheBackgroundStopThatCancelsIt() throws {
+        let sink = Lines()
+        let h = WakeLogHook(model: model, options: WakeLogOptions.parse(["Volt", "-VoltWakeLog"]), sink: sink,
+                            monoMs: { [unowned self] in self.clock.nowMs }, wallMs: { [unowned self] in 1_764_720_000_000 + self.clock.nowMs },
+                            backgroundLeft: { 29.5 })
+        h.start(state: .active, notifications: false)
+        _ = try openWithTheScooterOff()
+        h.log.setState(.background)
+        model.appVisible(false)
+        flushMain()
+        clock.advance(10_000)
+        flushMain()
+        let links = sink.lines.dropFirst(2).map { $0.split(separator: " ", maxSplits: 1).dropFirst().joined() }.filter { $0.contains(" link ") }
+        XCTAssertEqual(links.map { String($0.split(separator: " ", maxSplits: 2)[2]) },
+                       ["link connecting", "link cancelled: background-stop"], "\(sink.lines)")
+        withExtendedLifetime(h) {}
+    }
+
+    func testTheWakeLogNamesAnOwnersCancelAndASearch() throws {
+        let sink = Lines()
+        let h = WakeLogHook(model: model, options: WakeLogOptions.parse(["Volt", "-VoltWakeLog"]), sink: sink,
+                            monoMs: { [unowned self] in self.clock.nowMs }, wallMs: { [unowned self] in 1_764_720_000_000 + self.clock.nowMs },
+                            backgroundLeft: { 29.5 })
+        h.start(state: .active, notifications: false)
+        _ = try openWithTheScooterOff()
+        model.disconnect() // Cancel on Home
+        h.phase(.searching)
+        let links = sink.lines.dropFirst(2).map { String($0.split(separator: " ", maxSplits: 3)[3]) }.filter { $0.hasPrefix("link ") }
+        XCTAssertEqual(links, ["link connecting", "link cancelled: owner", "link searching"], "\(sink.lines)")
+        withExtendedLifetime(h) {}
+    }
+    #endif
+}
+
+/// Telemetry refresh in the app (Android's poll_interval_ms): a saved scooter's session reads the battery at the chosen
+/// interval, every 2 s while a ride or charge records or a measuring hold runs (BleController's recording flag), and a
+/// change applies at the next poll tick, as BleController.pollTick reads the setting each time.
+final class TelemetryRefreshAppTests: XCTestCase {
+    private var suite: String!
+    private var settings: UserDefaults!
+    private var clock: ManualScheduler!
+    private var model: AppModel!
+    private var transport: PendingConnectTransport!
+    private var reasons = WorkReasons.none
+
+    override func setUp() {
+        suite = "volt-refresh-app-tests-\(UUID().uuidString)"
+        settings = UserDefaults(suiteName: suite)!
+        clock = ManualScheduler()
+        model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+                         makeScheduler: { [unowned self] in self.clock }, policyClock: clock)
+        let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382", serial: testSerial)
+        model.store.put(scooter)
+        try? model.keys.save(testKey, for: scooter.id)
+        transport = PendingConnectTransport(scheduler: clock, candidate: ScooterCandidate(peripheralID: scooter.peripheralID!))
+        transport.switchOn()
+        model.makeTransport = { [unowned self] _, _ in self.transport }
+        model.workReasonsSource = { [unowned self] in self.reasons }
+    }
+
+    override func tearDown() { settings.removePersistentDomain(forName: suite) }
+
+    private func flushMain() {
+        var done = false
+        DispatchQueue.main.async { done = true }
+        let end = Date().addingTimeInterval(30)
+        while !done && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        model.rides.drain()
+    }
+
+    /// Connected and open; returns the battery reads (0x72) the session sent in each of the next `seconds / 2` polls.
+    private func batteryPolls(seconds: Int, change: ((Int) -> Void)? = nil) throws -> [Bool] {
+        if model.connection?.phase != .ready {
+            model.appVisible(true)
+            let end = Date().addingTimeInterval(30)
+            while model.rides.opening_ && Date() < end { model.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            flushMain()
+            clock.advance(1_500)
+            flushMain()
+        }
+        let c = try XCTUnwrap(model.connection)
+        XCTAssertEqual(c.phase, .ready)
+        let scooter = try XCTUnwrap(transport.scooter)
+        var out: [Bool] = []
+        var seen = scooter.written.count
+        for second in 1...seconds {
+            change?(second)
+            clock.advance(1_000)
+            let fresh = scooter.written.dropFirst(seen).compactMap { f -> ReadCommand? in if case .read(let r) = f.kind { return r } else { return nil } }
+            seen = scooter.written.count
+            if fresh.contains(.vehicle) { out.append(fresh.contains(.battery)) }
+        }
+        return out
+    }
+
+    func testEachChoiceSetsTheSessionsBatteryInterval() throws {
+        for (ms, every) in [(2000, 1), (5000, 3), (10000, 5)] {
+            setUp()
+            model.refreshMs = ms
+            XCTAssertEqual(settings.object(forKey: "poll_interval_ms") as? Int, ms)
+            let polls = try batteryPolls(seconds: 40)
+            XCTAssertEqual(polls.count, 20, "status every 2 s (\(ms))")
+            XCTAssertEqual(polls.filter { $0 }.count, (20 + every - 1) / every, "\(ms): \(polls)")
+            tearDown()
+        }
+    }
+
+    func testRecordingReadsEveryTwoSecondsWhateverTheChoice() throws {
+        model.refreshMs = 10000
+        for r in [WorkReasons(recording: true), WorkReasons(chargeRecording: true), WorkReasons(holding: true)] {
+            reasons = r
+            let polls = try batteryPolls(seconds: 20)
+            XCTAssertTrue(polls.allSatisfy { $0 }, "\(r): \(polls)")
+        }
+        reasons = WorkReasons(chargeAlertHold: true) // not BleController's recording flag
+        let polls = try batteryPolls(seconds: 20)
+        XCTAssertLessThan(polls.filter { $0 }.count, polls.count, "a charge alert's hold keeps the chosen 10 s")
+    }
+
+    func testAChangeAppliesAtTheNextTickWithoutReconnecting() throws {
+        model.refreshMs = 10000
+        let polls = try batteryPolls(seconds: 40, change: { [unowned self] second in if second == 21 { self.model.refreshMs = 2000 } })
+        XCTAssertEqual(polls.prefix(10).filter { $0 }.count, 2, "10 s at first: \(polls)")
+        XCTAssertTrue(polls.suffix(8).allSatisfy { $0 }, "2 s from the next tick: \(polls)")
+        XCTAssertEqual(transport.connects, 1, "the same connection: nothing reconnects")
+    }
+}

@@ -288,6 +288,13 @@ final class AppModel: ObservableObject {
         c.onOdometer = { [weak maintenance] km, bits in maintenance?.observe(id.uuidString, km: km, bits: bits) }
         wireOffHold(c, id)
         wireOdometerCarry(c, id)
+        // Telemetry refresh, read at every poll tick (BleController.pollTick): BleController's recording flag is
+        // isRecording() || isChargeRecording() || holding() (ScooterService.bleVisibility's argument).
+        c.batteryReadIntervalMs = { [weak self] in
+            let r = self?.workReasons ?? .none
+            return ConnectionSettings.batteryReadIntervalMs(storedMs: ConnectionSettings.refreshMs(settings),
+                                                            recording: r.recording || r.chargeRecording || r.holding)
+        }
         c.onStopped = { failure in
             // A new key is dropped only when the scooter refused it; any other stop (another scooter, unsupported
             // firmware...) keeps it for the next attempt and shows the real failure. The saved key was never touched.
@@ -359,7 +366,7 @@ final class AppModel: ObservableObject {
     func dropConnection() {
         if stoppedForBackup { return }
         maintenance.flush()
-        connection?.close()
+        connection?.close(.replaced)
         connection = nil
         connectionWatch = nil
         refreshTimer?.invalidate()
@@ -427,6 +434,16 @@ final class AppModel: ObservableObject {
             Prefs(UserDefaultsPrefStorage(settings)).set(PrefsRegistry.App.backgroundConnection, newValue)
             objectWillChange.send()
             applyWorkPolicy()
+        }
+    }
+
+    /// Android's poll_interval_ms (My scooters › Connection & recording › Telemetry refresh): 2000, 5000 or 10000 ms.
+    /// Saved at once under Android's key; the session reads it at its next poll tick, as BleController does.
+    var refreshMs: Int {
+        get { ConnectionSettings.refreshMs(settings) }
+        set {
+            ConnectionSettings.setRefreshMs(settings, newValue)
+            objectWillChange.send()
         }
     }
 

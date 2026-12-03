@@ -203,6 +203,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private var lastPushSeen: Int64 = 0
     /// Asked before a dropped link reopens by itself: false while the off-reconnect hold is active (AppModel+OffHold).
     var mayReconnect: () -> Bool = { true }
+    /// The battery reads' interval for each session (Telemetry refresh: ConnectionSettings.batteryReadIntervalMs), read
+    /// at every poll tick. Nil (the simulation, whose Android counterpart doesn't poll): every tick, as before.
+    var batteryReadIntervalMs: (() -> Int64)?
     /// The battery alerts' level Home counts down to at this battery percentage (ChargeAlertPolicy.countdownLevel), or
     /// nil; set by ChargeAlertHub.
     var chargeAlertLevel: ((Double?) -> Int?)?
@@ -246,11 +249,20 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         transport.open()
     }
 
+    /// Why a connection was closed (the wake log names it on a cancelled pending connect): the owner's Disconnect or
+    /// Cancel, the ten-second background stop (BleController.suspend), the off-reconnect hold (applyHold), or another
+    /// connection replacing this one.
+    enum CloseCause: String { case owner, backgroundStop = "background-stop", offHold = "off-hold", replaced }
+    /// The last close's cause, nil until one.
+    private(set) var closeCause: CloseCause?
+
     /// The owner disconnects (or cancels): no reconnect. The last readings, lock state and notes stay, dimmed, as
-    /// Android's last-known values do, until a new session opens.
-    func close() {
+    /// Android's last-known values do, until a new session opens. Any close cancels a pending connect (the transport's
+    /// shutdown), so nothing wakes Volt for this scooter afterwards.
+    func close(_ cause: CloseCause = .owner) {
         endFind()
         guard phase != .closed else { return }
+        closeCause = cause
         keepLastKnown(force: true)
         userClosed = true
         waitingForKey = false
@@ -270,9 +282,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         // its message and Try again.
         case .idle, .closed, .stopped: return
         // Waiting for Bluetooth: the wait ends (Android's wanted=false), quietly, so nothing connects out of sight.
-        case .waitingForBluetooth: close()
+        case .waitingForBluetooth: close(.backgroundStop)
         default:
-            close()
+            // A pending connect (the scooter off or away) is cancelled too, as suspend closes Android's gatt: with no
+            // reason and the setting off, Android doesn't reconnect out of sight, so the scooter coming on wakes nothing.
+            close(.backgroundStop)
             pausedInBackground = true
         }
     }
@@ -336,6 +350,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let s = Session(owner: owner, expectedSerial: saved()?.serial, advertisedPid: transport.advertisedPid ?? saved()?.advertisedPid,
                         link: transport.link, scheduler: scheduler)
         s.delegate = self
+        s.batteryReadIntervalMs = batteryReadIntervalMs
         session = s
         panel.attach(s)
         // The last readings stay (dimmed) until this session opens and publishes its own: see adopt(_:).
@@ -408,7 +423,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         // A find's link ended before its serial was compared: never retried at that address.
         if findPick != nil && !opened { return stop(findUnchecked) }
         // Held after a ride ended with the scooter off, out of sight: no reconnect until the rider connects or Volt opens.
-        guard mayReconnect() else { close(); return }
+        guard mayReconnect() else { close(.offHold); return }
         phase = .reconnecting
         // A pending connect: CoreBluetooth keeps it until the scooter is back, in the background too.
         transport.open()
