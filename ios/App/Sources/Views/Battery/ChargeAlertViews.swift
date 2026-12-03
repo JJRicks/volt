@@ -33,7 +33,6 @@ private struct ChargeAlertRowsContent: View {
             }
             #if DEBUG
             .onAppear { if ChargeAlertRenders.opensSheet { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { hub.showSheet() } } }
-            .background(ChargeAlertRenders.scrollsToRows ? ChargeAlertRenders.ScrollToBottom() : nil)
             #endif
         }
     }
@@ -325,27 +324,6 @@ private struct ChargeAlertPresenter: UIViewControllerRepresentable {
 ///   alerts-dialog       the in-app alert at 85% with the alarm sounding
 enum ChargeAlertRenders {
     static var opensSheet: Bool { RenderSetup.current?.screen == "alerts-sheet" }
-    /// -voltScroll bottom: the page scrolled to the rows, so they show at the largest text sizes.
-    static var scrollsToRows: Bool {
-        RenderSetup.current?.screen.hasPrefix("alerts-") == true && UserDefaults.standard.string(forKey: "voltScroll") == "bottom"
-    }
-
-    /// Scrolls the page that holds the rows until they show, once laid out.
-    struct ScrollToBottom: UIViewRepresentable {
-        func makeUIView(context: Context) -> UIView {
-            let view = UIView()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                var next = view.superview
-                while let v = next, !(v is UIScrollView) { next = v.superview }
-                guard let scroll = next as? UIScrollView else { return }
-                // Just enough to show the rows (their background's frame), never past the page's end.
-                scroll.scrollRectToVisible(view.convert(view.bounds, to: scroll).insetBy(dx: 0, dy: -24), animated: false)
-            }
-            return view
-        }
-        func updateUIView(_ uiView: UIView, context: Context) {}
-    }
-
     static func prepare(_ screen: String, model: AppModel, router: Router) {
         let saved = SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01",
                                  advertisedPid: "24182", serial: "N2418000US0000001")
