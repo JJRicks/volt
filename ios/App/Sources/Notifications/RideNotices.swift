@@ -25,9 +25,42 @@ final class RideNotices {
     /// The scope of the last notice posted (Android's single id 72: a new ride withdraws it whatever the scooter).
     private var postedScope: String?
 
-    init(notices: Notices, scope: @escaping () -> String, visible: @escaping () -> Bool, zone: @escaping () -> TimeZone) {
+    /// The ride being recorded (its id), nil with none.
+    private let rideId: () -> String?
+    /// Where the announced end is kept, so it outlives the process: recovery ends the ride as of that deadline once it
+    /// has passed (RideController.announcedEnd), or takes the notice back when the ride resumes before it.
+    private let defaults: UserDefaults?
+    static let announcedKey = "ios_ride_end_announced"
+
+    init(notices: Notices, scope: @escaping () -> String, visible: @escaping () -> Bool, zone: @escaping () -> TimeZone,
+         rideId: @escaping () -> String? = { nil }, defaults: UserDefaults? = nil) {
         self.notices = notices; self.scope = scope; self.visible = visible; self.zone = zone
+        self.rideId = rideId; self.defaults = defaults
     }
+
+    /// The announced end kept for a ride: its deadline, nil when none was announced for it.
+    func announcedEnd(_ ride: String) -> Int64? {
+        guard let kept = announced, kept.ride == ride else { return nil }
+        return kept.deadline
+    }
+
+    /// Recovery at launch is done: the ride that resumed (nil for none). A ride that resumed before its announced end
+    /// takes the planned notice back (its countdown went with the old process); one ended as of it already posted the
+    /// stop's notice (stopped). Either way the kept plan goes. A launch that recovers nothing (a background refresh)
+    /// never gets here, so a plan for a ride still counting down is left alone (#721 r1 gate 5).
+    func recovered(_ resumed: String?) {
+        guard let kept = announced else { return }
+        if resumed == kept.ride || resumed == nil { notices.withdrawPlanned(.autoStop, kept.scope) }
+        forgetAnnounced()
+    }
+
+    private var announced: (ride: String, deadline: Int64, scope: String)? {
+        guard let text = defaults?.string(forKey: RideNotices.announcedKey) else { return nil }
+        let parts = text.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 3, let deadline = Int64(parts[1]), !parts[0].isEmpty else { return nil }
+        return (parts[0], deadline, parts[2])
+    }
+    private func forgetAnnounced() { defaults?.removeObject(forKey: RideNotices.announcedKey) }
 
     /// Each recording step: the running countdown's deadline (nil when none runs). Out of sight it is planned at once; a
     /// countdown that stopped (the ride went on) takes its plan back.
@@ -44,6 +77,7 @@ final class RideNotices {
     /// A ride began (beginRide: cancelAutoStopNotice).
     func began() {
         withdrawPlan()
+        forgetAnnounced()
         for s in Set([postedScope, scope()].compactMap { $0 }) where !s.isEmpty { notices.withdraw(.autoStop, s) }
         postedScope = nil
     }
@@ -55,8 +89,9 @@ final class RideNotices {
     }
     /// A stop: its reason ("" for the rider's), the ride read back, and whether it was too short to keep.
     func stopped(reason: String, ride: RideStore.Summary?, discarded: Bool) {
-        let planned = plannedScope
+        let planned = plannedScope ?? announced?.scope
         withdrawPlan()
+        forgetAnnounced()
         deadlineWall = nil
         guard !reason.isEmpty, reason != RideStore.stopCharging else { return }
         let rideScope = ride?.scooterId ?? planned ?? scope()
@@ -75,13 +110,16 @@ final class RideNotices {
         guard !s.isEmpty else { return }
         if let old = plannedScope, old != s { notices.withdrawPlanned(.autoStop, old) }
         plannedScope = s
+        if let ride = rideId() { defaults?.set(ride + "|" + String(wall) + "|" + s, forKey: RideNotices.announcedKey) }
         notices.plan(NoticeRequest(kind: .autoStop, scope: s, title: L.rideEndedAutoTitle, body: "",
                                    at: MaintenanceNotices.fields(wall, zone: zone())))
     }
 
+    /// Takes back the plan this process made (one kept from an earlier run waits for recovery).
     private func withdrawPlan() {
         guard let s = plannedScope else { return }
         plannedScope = nil
+        forgetAnnounced()
         notices.withdrawPlanned(.autoStop, s)
     }
 }

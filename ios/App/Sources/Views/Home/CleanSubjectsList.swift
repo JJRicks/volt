@@ -52,8 +52,8 @@ private struct SubjectRow: View {
         let title: String = HubPages.title(id) ?? id
         NavigationLink(value: subject.route) {
             HStack(spacing: 12) {
-                Image(systemName: CleanSubjectsList.symbol(HubPages.icon(id)))
-                    .voltSymbol(18)
+                // Android's line glyph (Ui.drawSymbol), 18 pt on the 33 pt raised tile, in the accent's text colour.
+                VoltLineIcon(key: HubPages.icon(id), size: tile * 18 / 33, fallback: CleanSubjectsList.symbol(HubPages.icon(id)))
                     .foregroundStyle(VoltPalette.accentText)
                     .frame(width: tile, height: tile)
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(VoltPalette.raised))
