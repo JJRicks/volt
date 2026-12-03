@@ -417,4 +417,30 @@ final class BackupScreensTests: XCTestCase {
         XCTAssertEqual(paused, [false], "the writers paused once, off the main thread")
         XCTAssertEqual(onMain, [], "no transaction boundary ran on the main thread")
     }
+
+    /// #724 review 6, 9 and 13: the rules count UTF-16 units (four emoji are eight, as Android's field and the backup
+    /// engine count them), the repeat must be the same bytes, and the 128-unit cut never splits a character.
+    func testPasswordsCountUTF16UnitsAndCompareBytes() throws {
+        let p = try phone("passwords")
+        _ = try withScooterC(p)
+        let f = backUpFlow(p)
+        XCTAssertEqual(f.page, .backUp)
+        let emoji = "😀😀😀😀"
+        XCTAssertEqual(emoji.utf16.count, 8)
+        f.createBackup(password: "short", repeated: "short")
+        XCTAssertEqual(f.passwordError, L.backupPasswordShort)
+        f.createBackup(password: emoji, repeated: emoji + "x")
+        XCTAssertNil(f.passwordError, "four emoji are long enough")
+        XCTAssertEqual(f.repeatError, L.backupPasswordsDiffer)
+        let composed = "caf\u{e9} au lait", decomposed = "cafe\u{301} au lait"
+        XCTAssertEqual(composed, decomposed, "Swift calls them equal")
+        f.createBackup(password: composed, repeated: decomposed)
+        XCTAssertNil(f.passwordError)
+        XCTAssertEqual(f.repeatError, L.backupPasswordsDiffer, "different bytes, different keys")
+        let long = String(repeating: "😀", count: 65)
+        XCTAssertEqual(BackupFlow.cutPassword(long).utf16.count, 128)
+        XCTAssertEqual(BackupFlow.cutPassword("a" + long).utf16.count, 127, "a character's two units stay together")
+        XCTAssertEqual(BackupFlow.cutPassword(emoji), emoji)
+    }
+
 }

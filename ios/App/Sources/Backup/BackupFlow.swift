@@ -205,8 +205,10 @@ final class BackupFlow: ObservableObject {
         passwordError = nil; repeatError = nil
         let chosen = selected()
         if chosen.isEmpty { status = L.backupChooseWhat; return }
-        if password.count < 8 { passwordError = L.backupPasswordShort; return }
-        if password != repeated { repeatError = L.backupPasswordsDiffer; return }
+        // Counted in UTF-16 units, as Android's field and the backup engine count them.
+        if password.utf16.count < 8 { passwordError = L.backupPasswordShort; return }
+        // The bytes, not Swift's canonical equality: two spellings of one accent derive different keys.
+        if Array(password.utf8) != Array(repeated.utf8) { repeatError = L.backupPasswordsDiffer; return }
         exportedComplete = Set(chosen).isSuperset(of: BackupArchive.CATEGORIES)
         selectAllFrozen = true
         for i in categories.indices { categories[i].enabled = false }
@@ -282,15 +284,24 @@ final class BackupFlow: ObservableObject {
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 var failure: Error?
                 NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: nil) { readable in
-                    do { try FileManager.default.copyItem(at: readable, to: copy) } catch { failure = error }
+                    do {
+                        // The header first, in place: a file that isn't Volt's is refused without a copy.
+                        let handle = try FileHandle(forReadingFrom: readable)
+                        head = [UInt8](try handle.read(upToCount: 64) ?? Data())
+                        try? handle.close()
+                        if BackupArchive.sniff(head) != .unsupported { try FileManager.default.copyItem(at: readable, to: copy) }
+                    } catch { failure = error }
                 }
                 if let failure { throw failure }
-                let handle = try FileHandle(forReadingFrom: copy)
-                head = [UInt8](try handle.read(upToCount: 64) ?? Data())
-                try? handle.close()
+                // iOS's own copy of a file opened in Volt (Documents/Inbox) goes once the page has its copy.
+                if Self.inInbox(url) { try? FileManager.default.removeItem(at: url) }
             } catch {
                 try? FileManager.default.removeItem(at: copy)
                 show { self.refuseFile(L.backupFileUnopenable) }
+                return
+            }
+            if BackupArchive.sniff(head) == .unsupported {
+                show { self.refuseFile(L.backupChooseVoltFile) }
                 return
             }
             show {
@@ -304,6 +315,37 @@ final class BackupFlow: ObservableObject {
             }
         }
     }
+    /// Android's 128-character field counts UTF-16 units (InputFilter.LengthFilter): cut there, never inside a
+    /// character's two units.
+    static func cutPassword(_ text: String) -> String {
+        guard text.utf16.count > 128 else { return text }
+        var out = String.UnicodeScalarView(), units = 0
+        for scalar in text.unicodeScalars {
+            let width = scalar.utf16.count
+            if units + width > 128 { break }
+            out.append(scalar)
+            units += width
+        }
+        return String(out)
+    }
+
+    /// Whether a file is iOS's copy in the app's Documents/Inbox (a file handed to Volt from Mail or another app).
+    static func inInbox(_ url: URL) -> Bool {
+        guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return false }
+        let inbox = documents.appendingPathComponent("Inbox", isDirectory: true).resolvingSymlinksInPath().standardizedFileURL.path
+        return url.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(inbox + "/")
+    }
+
+    /// The private folders of pages an ended Volt left behind (a picked owner file in plain text, a written backup):
+    /// removed at launch and whenever the page closes (AppBackupHost.recover).
+    static func removeStaleSessions(in temporary: URL = FileManager.default.temporaryDirectory) {
+        let fm = FileManager.default
+        for name in (try? fm.contentsOfDirectory(atPath: temporary.path)) ?? []
+        where name.hasPrefix("volt-backup-") && UUID(uuidString: String(name.dropFirst("volt-backup-".count))) != nil {
+            try? fm.removeItem(at: temporary.appendingPathComponent(name))
+        }
+    }
+
     /// A file refused before any password: a password step left from an earlier file would blame the password.
     private func refuseFile(_ message: String) {
         if askingPassword { reset(L.backupRestoreTitle, .restore) }
@@ -317,7 +359,7 @@ final class BackupFlow: ObservableObject {
     func open(password: String) {
         guard !busy, !terminal, picked != nil, askingPassword else { return }
         passwordError = nil
-        if password.count < 8 { passwordError = L.backupPasswordShort; return }
+        if password.utf16.count < 8 { passwordError = L.backupPasswordShort; return }
         setBusy(L.backupCheckingBackup)
         stageFile(password)
     }
@@ -394,7 +436,7 @@ final class BackupFlow: ObservableObject {
         submit { [self] in
             do {
                 let needed = try AppBackup.destinations(storage, staged, chosen)
-                let local = storage.scooters.scooters.map { ($0.id.uuidString, $0.name) }
+                let local = storage.scooters.scooters.map { ($0.id.uuidString, AppModel.displayName($0)) }
                 show { if needed.isEmpty { self.review(replace: false, chosen: OrderedMap(), note: nil) } else { self.scooters(needed, local) } }
             } catch { show { self.retry(Self.refusal(error)) } }
         }

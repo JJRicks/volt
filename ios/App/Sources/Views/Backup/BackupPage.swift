@@ -267,7 +267,7 @@ struct BackupPage: View {
                 .textContentType(.password)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
-                .onChange(of: text.wrappedValue) { _, v in if v.utf16.count > 128 { text.wrappedValue = String(v.prefix(128)) } }
+                .onChange(of: text.wrappedValue) { _, v in if v.utf16.count > 128 { text.wrappedValue = BackupFlow.cutPassword(v) } }
                 .padding(.horizontal, 4)
                 .frame(minHeight: 56)
                 .overlay(alignment: .bottom) { Rectangle().fill(error == nil ? VoltPalette.outline : VoltPalette.accent).frame(height: 1) }

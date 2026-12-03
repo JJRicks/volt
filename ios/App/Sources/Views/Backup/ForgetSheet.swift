@@ -3,7 +3,7 @@
 // own scooter): the owner-key warning, then either "Backup with this key saved <date>." with Forget, or "Save a backup
 // with this key first" with Save backup first (Back up with Scooters chosen) and Cancel, and no Forget. The tap checks
 // again, so a key changed since the sheet opened asks again. A pending new key (iPhone only: typed again, waiting for its
-// owner check) is shown to copy before it goes with the scooter.
+// owner check) is never in a backup: it is shown to copy, and Forget waits for the owner's word that it's saved.
 import SwiftUI
 import UniformTypeIdentifiers
 import VoltKit
@@ -14,6 +14,7 @@ struct ForgetSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var revealed = false
     @State private var copied: String?
+    @State private var pendingSaved = false
 
     var body: some View {
         let owner = model.keys.hasKey(for: row.id)
@@ -35,6 +36,16 @@ struct ForgetSheet: View {
                     }
                 }
                 ForEach(pending, id: \.key) { item in pendingKey(item.key) }
+                if !pending.isEmpty {
+                    // No backup holds a pending key: the owner confirms they've saved it (as Add's replace sheet asks).
+                    Toggle(isOn: $pendingSaved) {
+                        Text(L.savedKeyConfirm)
+                            .font(VoltType.body.weight(.semibold).font)
+                            .foregroundStyle(VoltPalette.text)
+                    }
+                    .tint(VoltPalette.accent)
+                    .accessibilityIdentifier("forget-pending-saved")
+                }
             } bottom: {
                 VStack(spacing: 10) {
                     if owner && saved == 0 {
@@ -50,9 +61,10 @@ struct ForgetSheet: View {
                         }
                         Button(L.forget) {
                             // Checked again at the tap: a key changed since the sheet opened needs its own backup.
-                            if model.forget(row.id) { dismiss() }
+                            if model.forget(row.id, pendingKeySaved: pendingSaved) { dismiss() }
                         }
                         .buttonStyle(VoltPrimaryButtonStyle())
+                        .disabled(!pending.isEmpty && !pendingSaved)
                         .accessibilityIdentifier("forget-confirm")
                         Button(L.cancel) { dismiss() }
                             .font(VoltType.body.weight(.semibold).font)

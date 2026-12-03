@@ -159,7 +159,7 @@ struct RootView: View {
             #endif
             if model.holdBackgroundTime == nil { model.holdBackgroundTime = VoltApp.holdBackgroundTime }
             model.appVisible(phase == .active)
-            if phase == .active { model.chargeSchedule.cameToFront() }
+            if phase == .active && !model.stoppedForBackup { model.chargeSchedule.cameToFront() }
         }
         #if DEBUG
         .onAppear { RenderSetup.current?.prepare(model: model, router: router) }

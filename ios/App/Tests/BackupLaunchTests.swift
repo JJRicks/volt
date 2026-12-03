@@ -77,6 +77,65 @@ final class BackupLaunchTests: XCTestCase {
         XCTAssertNil(model.keys.keyText(for: id))
     }
 
+    /// #724 review 1: a pending new key (typed on Add, waiting for its owner check) is in no backup, so a backup of the
+    /// saved key doesn't cover it: Forget waits for the owner's word that it's saved. A pending key alone (no saved key
+    /// left) asks the same.
+    func testForgetWaitsForThePendingKeysOwnerConfirmation() throws {
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, ridesRoot: folder)
+        let id = UUID(uuidString: "A0000000-0000-4000-8000-00000000000A")!
+        model.store.put(SavedScooter(id: id, name: "Test", hardwareAddress: "02:00:00:00:00:0A", serial: nil))
+        try model.keys.save("0A1B2C3D4E5F", for: id)
+        AppBackup.recordSaved(settings: settings, keys: model.keys, id)
+        try model.keys.savePending("1A2B3C4D5E6F", for: id)
+        XCTAssertTrue(model.backupHoldsKeys(id), "the backup holds the saved key")
+        XCTAssertTrue(model.pendingKeyAtRisk(id))
+        XCTAssertFalse(model.forget(id), "a backup of the old key isn't enough for the new one")
+        XCTAssertTrue(model.keys.hasPending(for: id))
+        XCTAssertTrue(model.forget(id, pendingKeySaved: true))
+        XCTAssertNil(model.store.scooter(id))
+
+        let lone = UUID(uuidString: "B0000000-0000-4000-8000-00000000000B")!
+        model.store.put(SavedScooter(id: lone, name: "Lone", hardwareAddress: "02:00:00:00:00:0B", serial: nil))
+        try model.keys.savePending("2A2B3C4D5E6F", for: lone)
+        XCTAssertFalse(model.keys.hasKey(for: lone))
+        XCTAssertFalse(model.forget(lone), "only a pending key: still the owner's confirmation")
+        XCTAssertTrue(model.forget(lone, pendingKeySaved: true))
+    }
+
+    /// #724 review 3: a profile restored as a shared user's (role 1) becomes an owner profile once its owner key passes
+    /// the owner check, so a later backup writes role 0 and Replace everything guards the key.
+    func testASharedProfileBecomesTheOwnersWhenItsKeyIsAccepted() throws {
+        let id = UUID(uuidString: "C0000000-0000-4000-8000-00000000000C")!
+        settings.set([id.uuidString: "{\"role\":1,\"firmware_seen\":\"1.2\"}"], forKey: "volt.backup.profileExtras.v1")
+        AppBackupStorage.ownerKeyAccepted(defaults: settings, id)
+        let extras = try XCTUnwrap(settings.dictionary(forKey: "volt.backup.profileExtras.v1") as? [String: String])
+        XCTAssertEqual(extras[id.uuidString], "{\"role\":0,\"firmware_seen\":\"1.2\"}")
+        // An owner profile, or one with no kept fields, is left as it is.
+        AppBackupStorage.ownerKeyAccepted(defaults: settings, id)
+        AppBackupStorage.ownerKeyAccepted(defaults: settings, UUID())
+        XCTAssertEqual(settings.dictionary(forKey: "volt.backup.profileExtras.v1") as? [String: String], extras)
+    }
+
+    /// #724 review 5 and 8: closing the page runs launch recovery again before the model is rebuilt, and recovery removes
+    /// pages' private folders an ended Volt left behind (only "volt-backup-<UUID>" ones).
+    func testRestartRecoversThenRebuilds() throws {
+        var made = 0, recovered = 0
+        let session = AppSession(make: { made += 1; return AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: self.settings, ridesRoot: self.folder) })
+        session.recover = { recovered += 1 }
+        let first = session.model
+        session.restart()
+        XCTAssertEqual(recovered, 1)
+        XCTAssertEqual(made, 2)
+        XCTAssertFalse(session.model === first)
+
+        let temp = folder.appendingPathComponent("temp", isDirectory: true)
+        let stale = temp.appendingPathComponent("volt-backup-" + UUID().uuidString), other = temp.appendingPathComponent("volt-backup-screens-x")
+        for f in [stale, other] { try FileManager.default.createDirectory(at: f, withIntermediateDirectories: true) }
+        BackupFlow.removeStaleSessions(in: temp)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stale.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: other.path))
+    }
+
     /// The app's host takes Android's version code (AppBackup.ANDROID_VERSION_CODE), not the iPhone's build number: a
     /// backup carrying Android's current version code stages through AppBackupHost.makeStorage's path, and the iPhone's own
     /// backups carry it; one from a newer Android is refused with Android's words.

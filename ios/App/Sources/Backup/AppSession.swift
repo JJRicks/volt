@@ -27,10 +27,15 @@ final class AppSession: ObservableObject {
         AppSession.current = self
     }
 
-    /// The page closed: a fresh model reads every store again (the old one's connection already ended at the pause).
+    /// Launch recovery again (tests stand in for it).
+    var recover: () -> Void = { AppBackupHost.recover() }
+
+    /// The page closed: launch recovery runs again (a restore whose rollback failed is finished or rolled back, as at
+    /// a start), then a fresh model reads every store again. The old one stopped when the page opened.
     func restart() {
         model?.dropConnection()
-        model = make()
+        recover()
+        model = AppBackupHost.recoveryError == nil ? make() : nil
         generation += 1
     }
 
@@ -74,6 +79,9 @@ final class AppSession: ObservableObject {
             self.flow = nil
             self.restart()
         }
+        // Android stops its service while BackupActivity is up: this model connects to nothing and writes nothing until
+        // the page closes and restart replaces it.
+        model.stopForBackup()
         flow = opened
         if let file { opened.picked(file) }
         return opened

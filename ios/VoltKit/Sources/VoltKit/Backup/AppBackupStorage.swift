@@ -304,6 +304,18 @@ public final class AppBackupStorage: BackupRestoreStorage {
         guard let data = defaults.data(forKey: Self.CARRIED) else { return BackupPrefs() }
         return try BackupPreferences.decode([UInt8](data), subset: true)
     }
+    /// The owner check passed with this scooter's owner key: a profile restored as a shared user's (role 1) is an owner
+    /// profile from now on, so Replace everything guards its key (BackupPlanner.guarded) like any owner scooter's.
+    public static func ownerKeyAccepted(defaults: UserDefaults, _ id: UUID) {
+        var extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
+        guard let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case var .object(more) = parsed,
+              more.contains("role") else { return }
+        if case .long(0)? = more["role"] { return }
+        more.put("role", .long(0))
+        extras[id.uuidString] = MaintenanceJson.write(.object(more))
+        defaults.set(extras, forKey: EXTRAS)
+    }
+
     private func profileExtras() -> [String: String] { (defaults.dictionary(forKey: Self.EXTRAS) as? [String: String]) ?? [:] }
 
     static func backupValue(_ v: PrefValue) -> BackupValue {
