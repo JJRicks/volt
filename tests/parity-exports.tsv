@@ -21,6 +21,9 @@ ride-history	ParityExportRideHistory.build
 rides	ParityExportRides.rides
 rides-recorder	ParityExportRideRecorder.build
 rides-summary	ParityExportRideSummary.build
+riding	ParityExportRiding.build
+riding-chips	ParityExportRidingChips.build
+riding-night	ParityExportRidingNight.build
 settings	ParityExportSettings.build
 text	ParityExportText.build
 units	ParityExportUnits.units
