@@ -87,7 +87,8 @@ final class WakeConnectionTests: XCTestCase {
         clock = ManualScheduler()
         transport = nil
         model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
-                         makeScheduler: { [unowned self] in self.clock }, policyClock: clock)
+                         makeScheduler: { [unowned self] in self.clock }, policyClock: clock,
+                         ridesRoot: FileManager.default.temporaryDirectory.appendingPathComponent("volt-wake-\(UUID().uuidString)"))
         scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382", serial: testSerial)
         model.store.put(scooter)
         try? model.keys.save(testKey, for: scooter.id)
@@ -336,7 +337,8 @@ final class TelemetryRefreshAppTests: XCTestCase {
         settings = UserDefaults(suiteName: suite)!
         clock = ManualScheduler()
         model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
-                         makeScheduler: { [unowned self] in self.clock }, policyClock: clock)
+                         makeScheduler: { [unowned self] in self.clock }, policyClock: clock,
+                         ridesRoot: FileManager.default.temporaryDirectory.appendingPathComponent("volt-wake-\(UUID().uuidString)"))
         let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382", serial: testSerial)
         model.store.put(scooter)
         try? model.keys.save(testKey, for: scooter.id)
@@ -411,5 +413,230 @@ final class TelemetryRefreshAppTests: XCTestCase {
         XCTAssertEqual(polls.prefix(10).filter { $0 }.count, 2, "10 s at first: \(polls)")
         XCTAssertTrue(polls.suffix(8).allSatisfy { $0 }, "2 s from the next tick: \(polls)")
         XCTAssertEqual(transport.connects, 1, "the same connection: nothing reconnects")
+    }
+}
+
+/// A saved scooter of a model Volt can't tell from its serial: its advertisement carries `advertises` (the model ID,
+/// nil for none) once the link is closed and a search runs, as a real scooter advertises only while unconnected.
+private final class IdentifyTransport: ConnectionTransport {
+    weak var events: TransportEvents?
+    let scheduler: ManualScheduler
+    let candidate: ScooterCandidate?
+    let serial: String
+    /// What the scooter's advertisement carries: the model ID and its marker.
+    var advertises: (pid: String, marker: Int)?
+    /// What this phone has read from an advertisement (BluetoothHub.lastSighting): nothing until a search sees one.
+    private(set) var advertisedPid: String?
+    private(set) var advertisedMarker = -1
+    private(set) var searching = false
+    private(set) var opens = 0, identifies = 0, closes = 0
+    private(set) var scooters: [SimulatedScooter] = []
+    private var scooter: SimulatedScooter?
+
+    init(scheduler: ManualScheduler, candidate: ScooterCandidate?, serial: String) {
+        self.scheduler = scheduler; self.candidate = candidate; self.serial = serial
+    }
+
+    var link: ScooterLink { scooter! }
+    var isSimulated: Bool { false }
+
+    func open() {
+        opens += 1
+        searching = false
+        events?.transportConnecting()
+        connectSoon()
+    }
+
+    private func connectSoon() {
+        scheduler.after(100) { [weak self] in
+            guard let self, !self.searching else { return }
+            let s = SimulatedScooter(owner: testKey, style: .aes, serial: self.serial, scheduler: self.scheduler)
+            self.scooter = s
+            self.scooters.append(s)
+            self.events?.transportReady()
+        }
+    }
+
+    func identify() {
+        identifies += 1
+        scooter?.close()
+        closes += 1
+        searching = true
+        events?.transportSearching()
+        // The first packet carrying a model ID, 300 ms into the search; none at all if the scooter carries none.
+        scheduler.after(300) { [weak self] in
+            guard let self, self.searching, let ad = self.advertises else { return }
+            self.searching = false
+            self.advertisedPid = ad.pid
+            self.advertisedMarker = ad.marker
+            self.events?.transportConnecting()
+            self.connectSoon()
+        }
+    }
+
+    func attach(_ session: Session) { scooter?.session = session }
+    func shutdown() { closes += 1; searching = false; scooter?.close() }
+}
+
+/// Android's Identify (BleController.identifyModel): offered on the Controls page's limited-model banner while the
+/// model can't be told; refusals in Android's order; then an intentional disconnect, an 8 s search for the scooter's
+/// advertised model ID, the ordinary keyed reconnect, and "Model ID captured" (or "not captured" when the search runs
+/// out, which reconnects anyway). Identify writes nothing to the scooter: only the reconnect's owner check and reads.
+final class IdentifyModelAppTests: XCTestCase {
+    private let unknownSerial = "N3990000US0000001"
+    private var suite: String!
+    private var settings: UserDefaults!
+    private var clock: ManualScheduler!
+    private var model: AppModel!
+    private var scooter: SavedScooter!
+    private var transport: IdentifyTransport!
+
+    override func setUp() {
+        suite = "volt-identify-tests-\(UUID().uuidString)"
+        settings = UserDefaults(suiteName: suite)!
+        clock = ManualScheduler()
+        model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+                         makeScheduler: { [unowned self] in self.clock }, policyClock: clock,
+                         ridesRoot: FileManager.default.temporaryDirectory.appendingPathComponent("volt-wake-\(UUID().uuidString)"))
+        scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "", serial: unknownSerial)
+        model.store.put(scooter)
+        try? model.keys.save(testKey, for: scooter.id)
+        transport = IdentifyTransport(scheduler: clock, candidate: ScooterCandidate(peripheralID: scooter.peripheralID!), serial: unknownSerial)
+        model.makeTransport = { [unowned self] _, _ in self.transport }
+    }
+
+    override func tearDown() { settings.removePersistentDomain(forName: suite) }
+
+    private func flushMain() {
+        var done = false
+        DispatchQueue.main.async { done = true }
+        let end = Date().addingTimeInterval(30)
+        while !done && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        model.rides.drain()
+    }
+
+    private func connected() throws -> ScooterConnection {
+        model.appVisible(true)
+        let end = Date().addingTimeInterval(30)
+        while model.rides.opening_ && Date() < end { model.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        flushMain()
+        clock.advance(2_000)
+        flushMain()
+        let c = try XCTUnwrap(model.connection)
+        XCTAssertEqual(c.phase, .ready)
+        return c
+    }
+
+    /// Every frame the scooters were sent: owner checks and reads only, never a change or a lock.
+    private func assertNothingWritten(file: StaticString = #filePath, line: UInt = #line) {
+        for s in transport.scooters {
+            for f in s.written {
+                switch f.kind {
+                case .ownerCheck, .challengeReply, .read: continue
+                default: XCTFail("written: \(f)", file: file, line: line)
+                }
+            }
+        }
+    }
+
+    func testTheBannerAndItsPillForAModelVoltCantTell() throws {
+        let c = try connected()
+        XCTAssertTrue(model.limitedModel(c), "limitedModel: ready, not the UT5 MAX layer")
+        XCTAssertTrue(model.identifyOffered(c), "modelUnidentified: shared layer, no conflict, no advertised ID")
+        XCTAssertEqual(IdentifyModel.bannerWords, "Limited controls on this model")
+        XCTAssertEqual(IdentifyModel.pillWords, "Identify")
+        XCTAssertEqual(IdentifyModel.pillDescription, "Identify scooter model")
+    }
+
+    func testIdentifyReadsTheModelIdAndReconnects() throws {
+        transport.advertises = ("39901", 1)
+        let c = try connected()
+        let opensBefore = transport.opens
+        XCTAssertNil(model.identifyModel())
+        XCTAssertEqual(c.phase, .searching, "the intentional disconnect, then the scan")
+        XCTAssertTrue(c.identifying)
+        XCTAssertEqual(transport.identifies, 1)
+        XCTAssertEqual(model.riderDisconnects, 1, "intentionalDisconnectSequence++")
+        clock.advance(300)
+        XCTAssertEqual(c.phase, .connecting, "a packet with the model ID: connect")
+        clock.advance(2_000)
+        flushMain()
+        XCTAssertEqual(c.phase, .ready)
+        XCTAssertFalse(c.identifying)
+        XCTAssertEqual(model.rides.message?.text, "Model ID captured")
+        XCTAssertEqual(c.session?.descriptor.advertisedPid, "39901", "the session goes by the model ID read")
+        XCTAssertEqual(model.store.scooter(scooter.id)?.advertisedPid, "39901", "saved with the serial check passed")
+        XCTAssertFalse(model.identifyOffered(c), "identified: the pill goes")
+        XCTAssertEqual(transport.opens, opensBefore, "connected from the search, not the timeout's open")
+        assertNothingWritten()
+    }
+
+    func testNoModelIdInEightSecondsReconnectsAndSaysNotCaptured() throws {
+        transport.advertises = nil
+        let c = try connected()
+        model.identifyModel()
+        clock.advance(7_999)
+        XCTAssertEqual(c.phase, .searching, "BleController.scan(mac): 8 s")
+        clock.advance(1)
+        XCTAssertEqual(c.phase, .connecting, "the timeout: connectLast")
+        XCTAssertEqual(model.rides.message?.text, "Model ID not captured")
+        clock.advance(2_000)
+        flushMain()
+        XCTAssertEqual(c.phase, .ready)
+        XCTAssertTrue(model.identifyOffered(c), "still unknown: Identify stays offered")
+        assertNothingWritten()
+    }
+
+    func testAFallbackIdThatDisagreesWithTheSerialIsNotCaptured() throws {
+        transport.advertises = ("25382", -1) // a fallback ID (marker -1) another family than the serial's 3990
+        let c = try connected()
+        model.identifyModel()
+        clock.advance(3_000)
+        flushMain()
+        XCTAssertEqual(c.phase, .ready)
+        XCTAssertEqual(model.rides.message?.text, "Model ID not captured", "FindNearby.captureModelId")
+        XCTAssertEqual(model.store.scooter(scooter.id)?.advertisedPid, "", "a stray ID is never saved (remember())")
+    }
+
+    func testRefusalsInAndroidsOrder() throws {
+        let c = try connected()
+        model.workReasonsSource = { WorkReasons(recording: true) }
+        XCTAssertEqual(model.identifyModel(), .recording)
+        XCTAssertEqual(model.rides.message?.text, "Stop recording first")
+        model.workReasonsSource = { WorkReasons(holding: true) }
+        XCTAssertEqual(model.identifyModel(), .recording, "BleController's recording flag counts a measuring hold")
+        model.workReasonsSource = nil
+        XCTAssertEqual(c.phase, .ready, "a refusal leaves the link alone")
+        XCTAssertEqual(transport.identifies, 0)
+        XCTAssertEqual(IdentifyModel.refusal(simulating: false, recording: false, changing: true, configured: true, known: true), .changeInProgress)
+        XCTAssertEqual(IdentifyModel.Refusal.changeInProgress.words, "Wait for the current change to finish.")
+        XCTAssertEqual(IdentifyModel.refusal(simulating: false, recording: false, changing: false, configured: false, known: true), .noScooter)
+        XCTAssertEqual(IdentifyModel.Refusal.noScooter.words, "No scooter set up")
+        XCTAssertEqual(IdentifyModel.refusal(simulating: false, recording: false, changing: false, configured: true, known: false), .connectFirst)
+        XCTAssertEqual(IdentifyModel.Refusal.connectFirst.words, "Connect first")
+        XCTAssertEqual(IdentifyModel.refusal(simulating: true, recording: true, changing: true, configured: false, known: false), .simulation)
+    }
+
+    func testTheSimulationIsNeverOffered() {
+        model.appVisible(true)
+        let end = Date().addingTimeInterval(30)
+        while model.rides.opening_ && Date() < end { model.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        let sim = model.startSimulation()
+        clock.advance(3_000)
+        XCTAssertFalse(model.limitedModel(sim))
+        XCTAssertFalse(model.identifyOffered(sim))
+        XCTAssertEqual(model.identifyModel(), .simulation)
+    }
+
+    func testAUT5MaxIsNeitherLimitedNorOffered() throws {
+        let ut5 = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "25382", serial: testSerial)
+        model.store.put(ut5)
+        try? model.keys.save(testKey, for: ut5.id)
+        transport = IdentifyTransport(scheduler: clock, candidate: ScooterCandidate(peripheralID: ut5.peripheralID!), serial: testSerial)
+        model.select(ut5.id)
+        let c = try connected()
+        XCTAssertEqual(c.scooterID, ut5.id)
+        XCTAssertFalse(model.limitedModel(c))
+        XCTAssertFalse(model.identifyOffered(c))
     }
 }

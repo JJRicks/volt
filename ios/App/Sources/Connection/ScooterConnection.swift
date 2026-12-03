@@ -29,12 +29,19 @@ protocol ConnectionTransport: AnyObject {
     func attach(_ session: Session)
     /// Stops for good: cancels a pending connect and closes the link.
     func shutdown()
+    /// Identify (BleController.identifyModel): the link or pending connect closes, then a search for this saved scooter
+    /// that connects only to an advertisement carrying a model ID. The simulation has none (never offered there).
+    func identify()
+    /// The marker of the model ID read with the advertised one (AdvertisedIdentity: -1 a fallback ID), if seen.
+    var advertisedMarker: Int { get }
     /// Find it nearby ended: forget the confirmed target; unless it was found (now the saved scooter), its peripheral too.
     func endFind(found: Bool)
 }
 
 extension ConnectionTransport {
     func endFind(found: Bool) {}
+    func identify() { open() }
+    var advertisedMarker: Int { -1 }
 }
 
 /// Transport events, delivered on the main queue.
@@ -256,11 +263,48 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// The last close's cause, nil until one.
     private(set) var closeCause: CloseCause?
 
+    /// Identify is under way (BleController.identifying): its search, then the reconnect whose ready link says whether
+    /// the model ID was captured.
+    private(set) var identifying = false
+    private var identifyToken = 0
+    /// Identify's outcome (true: "Model ID captured"), on the reconnect's ready link or when the search runs out.
+    var onIdentified: ((Bool) -> Void)?
+
+    /// Identify after its refusals (AppModel.identifyModel): an intentional disconnect, a search of IdentifyModel.scanMs
+    /// for this scooter's advertisement with a model ID, then the ordinary keyed connection (Session reads the new ID
+    /// through the transport's advertisedPid). The search running out connects to the saved scooter anyway (Android's
+    /// scan timeout: connectLast, "Model ID not captured"). Nothing is sent to the scooter by Identify itself.
+    func identify() {
+        guard !transport.isSimulated else { return }
+        endFind()
+        keepLastKnown(force: true)
+        waitingForKey = false
+        let s = session
+        session = nil
+        s?.close()
+        userClosed = false
+        pausedInBackground = false
+        opened = false
+        if case .stopped = phase { phase = .idle }
+        identifying = true
+        identifyToken += 1
+        let token = identifyToken
+        phase = .searching
+        transport.identify()
+        scheduler.after(IdentifyModel.scanMs) { [weak self] in
+            guard let self, self.identifyToken == token, self.identifying, self.phase == .searching, !self.userClosed else { return }
+            self.identifying = false
+            self.transport.open()
+            self.onIdentified?(false)
+        }
+    }
+
     /// The owner disconnects (or cancels): no reconnect. The last readings, lock state and notes stay, dimmed, as
     /// Android's last-known values do, until a new session opens. Any close cancels a pending connect (the transport's
     /// shutdown), so nothing wakes Volt for this scooter afterwards.
     func close(_ cause: CloseCause = .owner) {
         endFind()
+        identifying = false
         guard phase != .closed else { return }
         closeCause = cause
         keepLastKnown(force: true)
@@ -432,8 +476,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     func transportUnavailable(_ why: BluetoothAvailability) {
         guard !userClosed, !isStopped else { return }
         // Bluetooth went off or was refused: the find is dropped (Android's findAt with connect() refusing first), so the
-        // connection that comes back with Bluetooth goes to the saved scooter.
+        // connection that comes back with Bluetooth goes to the saved scooter. Identify ends too (Android refuses it
+        // with Bluetooth off), so the later connection says nothing about a model ID.
         endFind()
+        identifying = false
         keepLastKnown(force: true)
         session?.linkLost()
         session = nil
@@ -459,10 +505,22 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             }
             ownerCheckVariant = s.ownerCheckVariant
             serial = s.serial
+            // Identify's reconnect: the model ID read by its search is kept only for the saved serial (remember()).
+            let identified: Bool? = identifying
+                ? IdentifyModel.captured(advertisedPid: transport.advertisedPid, marker: transport.advertisedMarker,
+                                         serial: s.serial, savedSerial: saved()?.serial)
+                : nil
+            identifying = false
             opened = true
             adopt(s)
             phase = .ready
-            if let serial = s.serial { onOpened?(serial, transport.candidate, transport.advertisedPid) }
+            // The advertised model ID is kept unless it's a fallback ID that disagrees with the serial (remember()'s
+            // FindNearby.captureModelId), so Identify reading a stray ID never saves it.
+            let pid = transport.advertisedPid.flatMap {
+                FindNearby.captureModelId($0, marker: transport.advertisedMarker, serial: s.serial) ? $0 : nil
+            }
+            if let serial = s.serial { onOpened?(serial, transport.candidate, pid) }
+            if let identified { onIdentified?(identified) }
             // The serial matched and the link is ready (its status read): onOpened saved the new address. Android's
             // notice (foundAtNewAddress) shows on Home as the held note; the find is over.
             if findPick != nil {
@@ -779,6 +837,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
 
     private func stop(_ why: String, failure: SessionFailure? = nil) {
+        identifying = false
         if findPick != nil && !opened { findNotice = why }
         endFind()
         let s = session

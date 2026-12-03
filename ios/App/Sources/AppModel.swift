@@ -248,7 +248,7 @@ final class AppModel: ObservableObject {
         use(makeConnection(id, addPick: nil))
     }
 
-    private func makeConnection(_ id: UUID, addPick: UUID?, findAt: UUID? = nil) -> ScooterConnection {
+    func makeConnection(_ id: UUID, addPick: UUID?, findAt: UUID? = nil) -> ScooterConnection {
         let scooter = store.scooter(id)!
         dropConnection()
         let store = self.store, keys = self.keys, settings = self.settings
@@ -288,6 +288,7 @@ final class AppModel: ObservableObject {
         c.onOdometer = { [weak maintenance] km, bits in maintenance?.observe(id.uuidString, km: km, bits: bits) }
         wireOffHold(c, id)
         wireOdometerCarry(c, id)
+        wireIdentify(c) // Connection/AppModel+Identify.swift
         // Telemetry refresh, read at every poll tick (BleController.pollTick): BleController's recording flag is
         // isRecording() || isChargeRecording() || holding() (ScooterService.bleVisibility's argument).
         c.batteryReadIntervalMs = { [weak self] in
@@ -342,6 +343,9 @@ final class AppModel: ObservableObject {
         connection.close()
     }
 
+    /// Identify's disconnect is an intentional one too (BleController.identifyModel: intentionalDisconnectSequence++).
+    func countIntentionalDisconnect() { riderDisconnects += 1 }
+
     /// Back up & restore is open (Android stops its service for BackupActivity's whole life, prepareDataMaintenance):
     /// the connection ends now, and from here this model connects to nothing and writes nothing (no maintenance
     /// write-out, no ride store, no background check) until the page closes and a new model replaces it.
@@ -373,7 +377,7 @@ final class AppModel: ObservableObject {
         refreshTimer = nil
     }
 
-    private func use(_ c: ScooterConnection) {
+    func use(_ c: ScooterConnection) {
         connection = c
         // The scooter list shows the connection's state.
         connectionWatch = c.objectWillChange.sink { [weak self] _ in
