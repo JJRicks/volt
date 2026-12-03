@@ -18,6 +18,9 @@ public protocol WakeTap: AnyObject {
     /// Whether this poll is withheld (WakeLog's quiet window).
     func withholdPoll() -> Bool
     func ended(_ failure: SessionFailure)
+    /// Set by the session: called the moment a quiet window ends (its last withheld tick, or Volt back in front), so the
+    /// silence watchdog counts from then, not from an earlier withheld tick.
+    var onQuietEnd: (() -> Void)? { get set }
 }
 
 /// A sent frame's kind, never its bytes: poll (marked by Session), read, change, lock, owner-check.
@@ -150,8 +153,11 @@ public final class WakeLog: WakeTap {
     private func endQuiet() {
         quietBeganMs = nil
         quietDone = true
+        onQuietEnd?()
         event("quiet end")
     }
+
+    public var onQuietEnd: (() -> Void)?
 
     // MARK: lines
 

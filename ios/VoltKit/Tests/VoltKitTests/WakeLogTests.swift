@@ -110,5 +110,32 @@ final class WakeLogCoreTests: XCTestCase {
         XCTAssertTrue(sink.lines.isEmpty)
         XCTAssertEqual(try Data(contentsOf: url).count, 0)
     }
+
+    /// #726 F09: Volt back in front ends a quiet window between ticks, after a suspension in which nothing ran (no
+    /// withheld tick, no frame). The silence watchdog counts from that moment, so the next poll goes out and the link
+    /// stays.
+    func testAWindowEndedOnReturnAfterASuspensionKeepsTheLink() throws {
+        let clock = ManualScheduler(startMs: 0)
+        let scooter = SimulatedScooter(owner: testOwner, style: .aes, serial: "N2538000US1234567", scheduler: clock)
+        let session = Session(owner: OwnerIdentity(hex: testOwner)!, expectedSerial: "N2538000US1234567", advertisedPid: "2538",
+                              link: scooter, scheduler: clock)
+        scooter.session = session
+        let sink = Lines()
+        let l = WakeLog(options: WakeLogOptions.parse(["-VoltWakeLog", "-VoltWakeQuiet", "120"]), sink: sink,
+                        monoMs: { clock.nowMs }, wallMs: { clock.nowMs }, backgroundLeft: { 1 })
+        session.wakeTap = l
+        session.linkReady()
+        clock.advance(3_000)
+        XCTAssertEqual(session.state, .ready)
+        l.setState(.background)
+        clock.advance(22_000) // the window begins at a tick after 20 s
+        XCTAssertTrue(sink.lines.contains { $0.hasSuffix(" quiet begin") })
+        clock.suspend(30_000) // suspended: no tick, no frame
+        l.setState(.active)
+        XCTAssertTrue(sink.lines.last?.hasSuffix(" quiet end") == true)
+        clock.advance(2_500)
+        XCTAssertEqual(session.state, .ready, sink.lines.suffix(6).joined(separator: "\n"))
+        XCTAssertTrue(sink.lines.suffix(6).contains { $0.hasSuffix(" tx poll") }, "polls resume")
+    }
 }
 #endif
