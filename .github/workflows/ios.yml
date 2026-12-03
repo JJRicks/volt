@@ -105,6 +105,10 @@ on:
       - 'src/com/jjricks/volt/BackupRegistry.java'
       - 'src/com/jjricks/volt/BackupException.java'
       - 'src/com/jjricks/volt/RideArchive.java'
+      # The restore transaction (tests/ParityExportBackupPlan.java): Android's transaction and the store it replays.
+      - 'tests/ParityExportBackupPlan.java'
+      - 'src/com/jjricks/volt/BackupTransaction.java'
+      - 'src/com/jjricks/volt/RideStore.java'
       - 'res/values/strings_backup_engine.xml'
       - 'src/com/jjricks/volt/ChargeAutoRecordPolicy.java'
       # The text catalog (ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings.json) and its cases come from Android's strings.

@@ -12,11 +12,15 @@ public enum RideArchive {
     private static let phonePath = BackupFiles.whole("phone-rides/" + BackupFiles.UUID_PATTERN + "-(phone|motion)\\.csv")
 
     /// RideArchive.Prepared.
-    public struct Prepared {
+    public final class Prepared {
         public let directory: URL
         public let createdAtMs, bytes: Int64
         public let profiles: OrderedMap<String>
         public let rides: [RideStore.Summary]
+        public internal(set) var consumed = false
+        init(directory: URL, createdAtMs: Int64, bytes: Int64, profiles: OrderedMap<String>, rides: [RideStore.Summary]) {
+            self.directory = directory; self.createdAtMs = createdAtMs; self.bytes = bytes; self.profiles = profiles; self.rides = rides
+        }
     }
     private struct Entry { let path: String; let size: Int64; let hash: [UInt8] }
 
