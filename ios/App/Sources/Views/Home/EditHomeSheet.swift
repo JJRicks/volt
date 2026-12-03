@@ -46,13 +46,21 @@ struct EditHomeSheet: View {
         .accessibilityIdentifier("home-edit")
     }
 
+    /// HomeQuickEditor.fullName: the entry's own name, with the Widgets pill's capitals ("RIDE") read as the name Clean
+    /// shows ("Ride").
+    static func fullName(_ entry: QuickAccessActions.Entry) -> String {
+        let round = HomeRoundNames.ladder(entry).compactMap { $0 }.first(where: { !$0.isEmpty })
+        if let round, round != entry.label, round.lowercased() == entry.label.lowercased() { return round }
+        return entry.label
+    }
+
     private func slot(_ index: Int, _ id: String) -> some View {
         let entry = HomeQuickActions.entry(id)
-        let name = entry?.label ?? id
+        let name = entry.map(EditHomeSheet.fullName) ?? id
         return Button { picking = index } label: {
             HStack(spacing: 12) {
                 Image(systemName: CleanQuickActions.symbol(entry?.icon ?? "tune", open: false))
-                    .voltSymbol(20).foregroundStyle(VoltPalette.accent).accessibilityHidden(true)
+                    .voltSymbol(20).foregroundStyle(VoltPalette.accent).frame(width: 28).accessibilityHidden(true)
                 Text(name).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.right").voltSymbol(13, weight: .semibold).foregroundStyle(VoltPalette.muted)
@@ -82,6 +90,8 @@ private struct QuickActionPicker: View {
         out.append((TextCatalog.string("hub_subject_ride"), own))
         for entry in QuickAccessActions.catalog() where !(own.contains { $0.id == entry.id }) {
             if let key = entry.featureKey, let d, !HomeQuickActions.controlOffered(d, key) { continue }
+            // A shortcut to a page the iPhone doesn't have yet (Search, Experimental controls, Data storage) isn't offered.
+            if let page = HubRoutes.pageFor(entry.id), !AreaRegistry.shared.hasPage(page) { continue }
             if let i = out.firstIndex(where: { $0.0 == entry.group }) { out[i].1.append(entry) } else { out.append((entry.group, [entry])) }
         }
         return out
@@ -98,8 +108,9 @@ private struct QuickActionPicker: View {
                             Button { pick(entry.id) } label: {
                                 HStack(spacing: 12) {
                                     Image(systemName: CleanQuickActions.symbol(entry.icon, open: false))
-                                        .voltSymbol(18).foregroundStyle(VoltPalette.accentText).accessibilityHidden(true)
-                                    Text(entry.label).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
+                                        .voltSymbol(18).foregroundStyle(VoltPalette.accentText).frame(width: 28)
+                                        .accessibilityHidden(true)
+                                    Text(EditHomeSheet.fullName(entry)).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                     if entry.id == current {
                                         Image(systemName: "checkmark").foregroundStyle(VoltPalette.accentText).accessibilityHidden(true)
