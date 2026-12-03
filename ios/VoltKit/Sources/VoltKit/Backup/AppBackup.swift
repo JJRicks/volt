@@ -61,8 +61,21 @@ public enum AppBackup {
     public static func destinations(_ storage: AppBackupStorage, _ prepared: BackupPrepared, _ categories: [String]) throws -> [BackupDestination] {
         try BackupArchive.destinations(storage, prepared, categories)
     }
+    /// Planning an Add re-associates the staged journals in place (onto the chosen scooters). Replace everything installs
+    /// the staged files as they are, so before a Replace is planned every staged ride and charge journal is put back to
+    /// the scooter the backup holds it under (#716's gate for the screens: Add previewed, then Replace on one file).
     public static func plan(_ storage: AppBackupStorage, _ prepared: BackupPrepared, _ categories: [String], replace: Bool, chosen: OrderedMap<String>?) throws -> BackupPlan {
-        try BackupArchive.plan(storage, prepared, categories, replace: replace, chosen: chosen)
+        if replace { try putJournalsBack(prepared) }
+        return try BackupArchive.plan(storage, prepared, categories, replace: replace, chosen: chosen)
+    }
+    static func putJournalsBack(_ prepared: BackupPrepared) throws {
+        for (recordings, charges) in [(prepared.rides, false), (prepared.charges, true)] {
+            for recording in recordings where recording.readable {
+                let journal = try BackupFiles.contained(prepared.data, "files/" + recording.path)
+                guard try BackupArchive.current(journal, charges) != recording.profile else { continue }
+                if charges { try BackupArchive.reassignCharge(journal, recording.profile) } else { try RideArchive.reassignJournal(journal, recording.profile) }
+            }
+        }
     }
     /// The approved plan, applied with every writer paused (refused, with Android's words, while a ride or a charge is
     /// being recorded). The transaction itself refuses to start unless the writers are paused.

@@ -570,7 +570,7 @@ extension BackupArchive {
         if unreadable > 0 { lines.append(plural(unreadable, noun) + " skipped · unreadable") }
         if let orphans, !orphans.isEmpty { lines.append(enPlural("backup_engine_plan_phone_files_skipped", orphans.count, orphans.count)) }
     }
-    private static func current(_ journal: URL, _ charge: Bool) throws -> String {
+    static func current(_ journal: URL, _ charge: Bool) throws -> String {
         if charge {
             guard let data = try? Data(contentsOf: journal), let j = ChargeLibrary.inspectJournal(data) else { throw BackupError("backup_engine_backup_contains_unreadable_ride") }
             return j.profile

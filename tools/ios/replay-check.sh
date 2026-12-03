@@ -16,7 +16,9 @@
 #      time equal (the older full backup, written again as version 2, keeps only its app version code);
 #      Then VoltKit restores the complete and the Scooters backup into the iPhone's own stores (AppBackupStorage, volt-digest
 #      stores) and writes a backup from them: Java must read both with every field (but the creation time) and every
-#      entry size equal, rides attached to the backup's scooters;
+#      entry size equal, rides attached to the backup's scooters; and Java applies the complete one (IphoneBackupRestore) as Add
+#      onto a phone with the same scooters under Android's own IDs (no second copy; everything lands under Android's IDs)
+#      and as Replace everything (everything under the restored scooters);
 #   6. neither digest tool may create its output over an existing file or inside the input folder.
 set -euo pipefail
 umask 077
@@ -244,6 +246,8 @@ for name, r in stores.items():
     assert sizes(d) == sizes(o), f"{name}: entries differ"
 print(f"stores: {len(stores)} backups restored into the iPhone's stores, written again and read by Java; every field and entry size equal")
 PY
+echo "== the way back: Java applies the backup the iPhone's stores wrote (Add onto Android's own scooters, and Replace everything)"
+java -cp "${NAVEE_BUILD_DIR:-$REPO/.local/build}/core-tests/classes" com.jjricks.volt.IphoneBackupRestore "$SCRATCH/stores/complete.voltbackup" "$SCRATCH/way-back"
 fi
 
 echo "== a digest never creates its output over a file or inside the input folder"

@@ -181,6 +181,31 @@ final class AppBackupStoresTests: XCTestCase {
         XCTAssertFalse(AppBackup.mayForget(r.storage, UUID(uuidString: "C0000000-0000-4000-8000-00000000000C")!), "no saved backup holds C's key")
     }
 
+    /// Add previewed onto this phone's own scooter, then Replace everything on the same staged file: the Replace installs
+    /// what the file holds (the journals under the backup's scooters, byte for byte), not what the Add preview rewrote.
+    func testReplaceAfterAnAddPreviewInstallsTheFileAsItIs() throws {
+        let p = try phone("add-then-replace")
+        let c = try withScooterC(p)
+        UserDefaultsPrefStorage(p.defaults).set(.string(KeyBackups.value(KeyBackups.fingerprint(c.uuidString, keyC), 1)), "app_settings", KeyBackups.key(c.uuidString))
+        let prepared = try staged(p)
+        let files = prepared.data.appendingPathComponent("files")
+        var original: [String: Data] = [:]
+        for r in prepared.rides + prepared.charges { original[r.path] = try Data(contentsOf: files.appendingPathComponent(r.path)) }
+        var chosen = try suggested(p, prepared)
+        chosen.put(A, c.uuidString)
+        _ = try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: false, chosen: chosen)
+        let moved = try prepared.rides.filter { try Data(contentsOf: files.appendingPathComponent($0.path)) != original[$0.path] }
+        XCTAssertFalse(moved.isEmpty, "the Add preview re-associated A's journals onto C in the staged copy")
+        let plan = try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: true, chosen: nil)
+        for r in prepared.rides + prepared.charges { XCTAssertEqual(try Data(contentsOf: files.appendingPathComponent(r.path)), original[r.path], r.path) }
+        try AppBackup.apply(p.storage, plan)
+        let q = try reopen(p, "add-then-replace")
+        XCTAssertEqual(Set(try RideLibrary(directory: q.storage.files.appendingPathComponent("rides")).list().map(\.scooterId)), [A, B])
+        for r in prepared.rides where FileManager.default.fileExists(atPath: q.storage.files.appendingPathComponent(r.path).path) {
+            XCTAssertEqual(try Data(contentsOf: q.storage.files.appendingPathComponent(r.path)), original[r.path], "installed as the file holds it: \(r.path)")
+        }
+    }
+
     // MARK: - deaths at the storage's own boundaries
 
     /// A process death at each boundary this storage adds (a key written, a namespace's pending copy saved, the scooter
