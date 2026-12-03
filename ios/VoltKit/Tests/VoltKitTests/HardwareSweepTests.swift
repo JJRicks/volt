@@ -9,7 +9,10 @@
 // - the trail on disk, and refusing after an unfinished step;
 // - a missing after-snapshot is a failure;
 // - list mode writes nothing;
-// - lock runs only when asked for, with fresh parked, not-charging and lock reports.
+// - lock runs only when asked for, with fresh parked, not-charging and lock reports;
+// - #698 follow-ups: a trail survives forget and re-add; one charging window; an unrestored lock stays first after two
+//   drops; a hand-changed lock is labelled from the first snapshot; a full first status, and settings with no original
+//   listed; readingsAfter holds only re-read values.
 // No radio.
 #if DEBUG
 import XCTest
@@ -766,6 +769,63 @@ final class HardwareSweepTests: XCTestCase {
         XCTAssertEqual(report.leftChanged.first?.originalLabel, "Locked")
         XCTAssertEqual(firstLine(report), "Electronic lock (lock) may be left changed: it was Locked before the sweep, and it now reads Unlocked. "
                        + "Set it back by hand.")
+    }
+
+    /// Item 5: a short first status (no charge limit, no charging start). The before-snapshot waits for the next, full one.
+    func testTheBeforeSnapshotWaitsForAFullStatus() {
+        var full: [UInt8] = []
+        let rig = Rig { s in full = s.replies[.vehicle]!; s.replies[.vehicle] = Array(full[0..<26]) }
+        rig.watch = { r in if r.runner != nil, r.scooter.replies[.vehicle]!.count < full.count { r.scooter.replies[.vehicle] = full } }
+        let report = rig.run(.init(mode: .run)).report
+        XCTAssertNotNil(report.settingsBefore["charge_limit"], "\(report.settingsBefore)")
+        XCTAssertNotNil(report.settingsBefore[HardwareSweep.chargeStartReading])
+        XCTAssertEqual(report.noOriginal, [])
+        XCTAssertTrue(report.verdict.hasPrefix("PASS"), HardwareSweep.text(report))
+    }
+
+    /// Item 5: a status that stays short until the sweep has begun: the settings with no original are listed, never
+    /// skipped, and the verdict doesn't claim every setting matched.
+    func testASettingWithNoOriginalIsListedNotSkipped() {
+        var full: [UInt8] = []
+        let rig = Rig { s in full = s.replies[.vehicle]!; s.replies[.vehicle] = Array(full[0..<26]) }
+        rig.watch = { r in
+            if let runner = r.runner, !runner.report.settingsBefore.isEmpty, r.scooter.replies[.vehicle]!.count < full.count {
+                r.scooter.replies[.vehicle] = full
+            }
+        }
+        let report = rig.run(.init(mode: .run)).report
+        XCTAssertNil(report.settingsBefore["charge_limit"])
+        XCTAssertNotNil(report.settingsAfter["charge_limit"])
+        XCTAssertTrue(report.noOriginal.contains("charge_limit"), "\(report.noOriginal)")
+        XCTAssertTrue(report.noOriginal.contains(HardwareSweep.chargeStartReading), "\(report.noOriginal)")
+        XCTAssertTrue(report.verdict.hasPrefix("CHECK"), report.verdict)
+        XCTAssertTrue(report.verdict.contains("\(report.noOriginal.count) setting(s) with no original reading."), report.verdict)
+        let text = HardwareSweep.text(report)
+        XCTAssertFalse(text.contains("every setting equals its original"), text)
+        XCTAssertTrue(text.contains("No original recorded (not compared): ") && text.contains("charge_limit"), text)
+        // List mode names them too.
+        let lister = Rig { s in s.replies[.vehicle] = Array(s.replies[.vehicle]![0..<26]) }
+        let listed = lister.run(.init(mode: .list)).report
+        XCTAssertTrue(listed.noOriginal.contains("charge_limit"), "\(listed.noOriginal)")
+        XCTAssertTrue(listed.verdict.contains("with no original reading"), listed.verdict)
+    }
+
+    /// Item 6: readingsAfter holds only readings re-read after the last step; the rest are named, not shown with old values.
+    func testReadingsAfterLeaveOutValuesNotReRead() {
+        var shortened = false
+        let rig = Rig()
+        rig.watch = { r in
+            if !shortened, let runner = r.runner, !runner.report.plan.steps.isEmpty, runner.report.steps.count == runner.report.plan.steps.count {
+                shortened = true
+                r.scooter.replies[.vehicle] = Array(r.scooter.replies[.vehicle]![0..<26])
+            }
+        }
+        let report = rig.run(.init(mode: .run)).report
+        XCTAssertNotNil(report.readingsBefore[HardwareSweep.chargeStartReading])
+        XCTAssertNil(report.readingsAfter[HardwareSweep.chargeStartReading], "\(report.readingsAfter)")
+        XCTAssertTrue(report.readingsNotReread.contains(HardwareSweep.chargeStartReading), "\(report.readingsNotReread)")
+        XCTAssertFalse(report.readingsAfter.isEmpty, "the re-read status's readings are kept")
+        XCTAssertTrue(Set(report.readingsAfter.keys).isDisjoint(with: report.readingsNotReread))
     }
 }
 #endif

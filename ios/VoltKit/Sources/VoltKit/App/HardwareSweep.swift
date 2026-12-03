@@ -271,6 +271,11 @@ public enum HardwareSweep {
         public var otherUnfinished: [TrailEntry] = []
         /// Settings the after-snapshot couldn't re-read after the last step: listed, never counted as equal.
         public var notReread: [String] = []
+        /// Settings with no original recorded (the first snapshot didn't have them, even after waiting for a full
+        /// status): listed, never compared.
+        public var noOriginal: [String] = []
+        /// Readings left out of readingsAfter: none of them was re-read after the last step.
+        public var readingsNotReread: [String] = []
         /// An unfinished step an earlier sweep left on disk, what it reads now (if known), and whether this run was
         /// told to go ahead anyway.
         public var unfinished: TrailEntry?
@@ -306,10 +311,18 @@ public enum HardwareSweep {
         return out
     }
 
-    public static func readings(_ s: Session) -> [String: String] {
+    /// The readings with a value (only those read after `sinceMs`, when given).
+    public static func readings(_ s: Session, since sinceMs: Int64? = nil) -> [String: String] {
         var out: [String: String] = [:]
-        for m in s.telemetry.metrics where reportable(m.key) { if let v = m.value { out[m.key] = v } }
+        for m in s.telemetry.metrics where reportable(m.key) && (sinceMs.map { m.updatedMs > $0 } ?? true) {
+            if let v = m.value { out[m.key] = v }
+        }
         return out
+    }
+
+    /// Settings the resolver offers with a readable field that has no value now (a short status leaves them out).
+    static func unread(_ s: Session) -> [String] {
+        s.decisions().filter { $0.feature != "pin" && $0.variant?.readable == true && current(s, $0.feature) == nil }.map(\.feature).sorted()
     }
 
     /// A control's value by its newest report (the lock by the newer of its status read and push).
@@ -441,12 +454,15 @@ public enum HardwareSweep {
         lines.append("Skipped:")
         for s in r.plan.skipped { lines.append("  \(s.control): \(s.reason)") }
         lines.append("")
+        if r.mode == .list && !r.noOriginal.isEmpty {
+            lines.append("No original recorded (the first snapshot didn't have them): " + r.noOriginal.joined(separator: ", "))
+        }
         if r.mode == .run {
             if r.afterMissing {
                 lines.append("Before and after: the after-snapshot is MISSING, so nothing was compared. Check the swept controls by hand.")
             } else if r.settingsBefore.isEmpty {
                 lines.append("Before and after: no snapshot was taken (nothing was changed).")
-            } else if r.differences.isEmpty && r.notReread.isEmpty {
+            } else if r.differences.isEmpty && r.notReread.isEmpty && r.noOriginal.isEmpty {
                 lines.append("Before and after: every setting equals its original.")
             } else if r.differences.isEmpty {
                 lines.append("Before and after: every re-read setting equals its original.")
@@ -454,6 +470,7 @@ public enum HardwareSweep {
             if !r.afterMissing && !r.notReread.isEmpty {
                 lines.append("  Not re-read after the last step (not compared): " + r.notReread.joined(separator: ", "))
             }
+            if !r.noOriginal.isEmpty { lines.append("  No original recorded (not compared): " + r.noOriginal.joined(separator: ", ")) }
             for d in r.differences {
                 lines.append("  " + (d.swept ? "SWEPT, NOT RESTORED: " : "Changed (not swept): ")
                              + "\(d.control) before \(d.before.map(String.init) ?? "unknown"), after \(d.after.map(String.init) ?? "unknown")")
@@ -611,7 +628,13 @@ public final class HardwareSweepRunner {
             // A parked motion report before the plan: every step needs one.
             self.waitFor(HardwareSweep.waitForAvailableMs, { s.stationary || s.moving }) { _ in
                 guard let s = self.ready() else { return self.stop("The connection ended before the plan; nothing was changed.") }
-                self.begin(s)
+                // The first snapshot from a full status: one with every readable setting, else (bounded) the next status;
+                // a setting still missing then is listed as having no original.
+                let since = s.status.observedMs
+                self.waitFor(HardwareSweep.waitForAvailableMs, { HardwareSweep.unread(s).isEmpty || s.status.observedMs > since }) { _ in
+                    guard let s = self.ready() else { return self.stop("The connection ended before the plan; nothing was changed.") }
+                    self.begin(s)
+                }
             }
         }
     }
@@ -621,6 +644,7 @@ public final class HardwareSweepRunner {
         report.model = ModelNames.modelName(s.identity)
         report.serialLast4 = String((s.serial ?? "").suffix(4))
         report.settingsBefore = HardwareSweep.settings(s)
+        report.noOriginal = HardwareSweep.unread(s)
         report.readingsBefore = HardwareSweep.readings(s)
         report.plan = HardwareSweep.plan(s, options: options, nowMs: host.sweepNowMs)
         for p in report.plan.steps { progress("Plan: \(p.control) \(p.fromLabel) -> \(p.toLabel)") }
@@ -972,8 +996,12 @@ public final class HardwareSweepRunner {
                     after[HardwareSweep.chargeStartReading] = nil
                 }
                 self.report.settingsAfter = after
-                self.report.readingsAfter = HardwareSweep.readings(s)
+                // Readings too: only those read after the last step; the rest are named, not shown with old values.
+                self.report.readingsAfter = HardwareSweep.readings(s, since: mark)
+                self.report.readingsNotReread = HardwareSweep.readings(s).keys.filter { self.report.readingsAfter[$0] == nil }.sorted()
                 self.report.notReread = self.report.settingsBefore.keys.filter { after[$0] == nil }.sorted()
+                let noOriginal = Set(self.report.noOriginal).union(after.keys.filter { self.report.settingsBefore[$0] == nil })
+                self.report.noOriginal = noOriginal.sorted()
                 self.compare()
             } else {
                 self.report.afterMissing = true
@@ -1061,13 +1089,15 @@ public final class HardwareSweepRunner {
         if report.mode == .list {
             let base = report.settingsBefore.isEmpty ? "LIST FAILED: no readings."
                 : "LIST: \(report.plan.steps.count) would change, \(report.plan.skipped.count) skipped; nothing was sent."
+                    + (report.noOriginal.isEmpty ? "" : " \(report.noOriginal.count) setting(s) with no original reading.")
             return report.unfinished == nil ? base : base + " An earlier sweep left a step unfinished: read the first lines."
         }
         if report.settingsBefore.isEmpty {
             return report.unfinished != nil && !report.unfinishedAcknowledged
                 ? "REFUSED: an earlier sweep left a step unfinished. Read the first lines." : "STOPPED: nothing was changed. \(report.stopReason)"
         }
-        let notReread = report.notReread.isEmpty ? "" : " \(report.notReread.count) setting(s) not re-read."
+        var notReread = report.notReread.isEmpty ? "" : " \(report.notReread.count) setting(s) not re-read."
+        if !report.noOriginal.isEmpty { notReread += " \(report.noOriginal.count) setting(s) with no original reading." }
         let notRestored = report.steps.filter { !$0.restored }.count
         if !report.leftChanged.isEmpty || notRestored > 0 {
             return "FAIL: \(max(report.leftChanged.count, notRestored)) control(s) may be left changed. Read the first lines." + notReread
@@ -1076,7 +1106,7 @@ public final class HardwareSweepRunner {
         let unconfirmed = report.steps.filter { !$0.changeConfirmed && $0.restoreNote != "Nothing was sent." }.count
         let other = report.differences.filter { !$0.swept }.count
         if report.stopped { return "STOPPED: \(report.steps.count) step(s) run, all restored. \(report.stopReason)" + notReread }
-        if unconfirmed > 0 || other > 0 || !report.notReread.isEmpty {
+        if unconfirmed > 0 || other > 0 || !report.notReread.isEmpty || !report.noOriginal.isEmpty {
             return "CHECK: \(report.steps.count) changed and restored; \(unconfirmed) not confirmed, \(other) other setting(s) changed."
                 + notReread
         }
