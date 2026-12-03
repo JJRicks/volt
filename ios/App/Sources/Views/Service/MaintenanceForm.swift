@@ -1,0 +1,277 @@
+// The add and edit sheet (Android's MaintenanceScreen.edit): what to check (a name or one of the tasks), Distance,
+// Time or Either, the distance in the rider's units, the time as days, weeks or months, Counting from (new reminders:
+// now, or an earlier day and odometer reading), Notify me, and Save. The checks are Android's, in its order.
+
+import SwiftUI
+import VoltKit
+
+struct ReminderForm: View {
+    let editing: String?
+    /// A manual's task (the page's Add on a manual row): its interval fills the form.
+    let task: String?
+    /// The active scooter's model, whose manual the task's interval comes from.
+    let modelName: String
+    @ObservedObject var book: MaintenanceBook
+    let scope: String
+    let units: String
+    @EnvironmentObject private var router: Router
+
+    @State private var loaded = false
+    @State private var chosenTask = ""
+    @State private var name = ""
+    /// 0 Distance, 1 Time, 2 Either.
+    @State private var mode = 0
+    @State private var distance = ""
+    @State private var time = ""
+    @State private var unit = MaintenanceView.week
+    @State private var earlier = false
+    @State private var day = Date()
+    @State private var picked = false
+    @State private var odometer = ""
+    @State private var notify = true
+    @State private var nameError: String?
+    @State private var distanceError: String?
+    @State private var timeError: String?
+    @State private var odometerError: String?
+
+    var body: some View {
+        if let s = book.load(scope) {
+            let existing: MaintenancePolicy.Reminder? = editing.flatMap { s.find($0) }
+            if editing == nil || existing != nil {
+                form(s, existing)
+                    .onAppear { if !loaded { start(s, existing) } }
+            }
+        }
+    }
+
+    // MARK: The form
+
+    @ViewBuilder private func form(_ s: MaintenanceStore.Settings, _ existing: MaintenancePolicy.Reminder?) -> some View {
+        let note: MaintenanceView.DistanceNote = MaintenanceView.distanceNote(s.distance, existing, book.now())
+        MaintenanceSheetPage(title: existing == nil ? L.maintenanceAddTitle : L.maintenanceEditTitle) {
+            MaintenanceFieldLabel(text: L.maintenanceWhat)
+            TextField(L.maintenanceNameHint, text: Binding(get: { name }, set: typed))
+                .font(VoltType.body.font)
+                .padding(.horizontal, 12).frame(minHeight: 48)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(VoltPalette.surface))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(nameError == nil ? VoltPalette.outline : VoltPalette.accent, lineWidth: 1))
+                .accessibilityIdentifier("maintenance_name")
+            if let nameError { errorText(nameError) }
+            MaintenanceChips(items: MaintenanceDefaults.tasks.map { ($0, MaintenanceView.taskName($0)) }, selected: chosenTask) { t in
+                chosenTask = t
+                name = MaintenanceView.taskName(t)
+                nameError = nil
+            }
+            MaintenanceFieldLabel(text: L.maintenanceRemindAfter)
+            MaintenanceChips(items: [("0", L.maintenanceByDistance), ("1", L.maintenanceByTime), ("2", L.maintenanceByEither)],
+                             selected: String(mode)) { mode = Int($0) ?? 0 }
+            if mode != 1, note != .none {
+                caption(note == .stale ? L.maintenanceStale(MaintenanceDates.text(s.distance.lastWall)) : L.maintenanceDistanceNext)
+            }
+            if mode == 2 { caption(L.maintenanceEitherNote) }
+            if mode != 1 { distanceBox(s) }
+            if mode != 0 { timeBox }
+            if existing == nil { fromBox(s) }
+            SettingsToggleRow(title: L.maintenanceNotify, subtitle: L.maintenanceNotifyDetail, isOn: $notify)
+                .padding(.horizontal, -VoltMetrics.groupCardPaddingHorizontal)
+                .accessibilityIdentifier("maintenance_notify")
+            MaintenanceAction(title: L.maintenanceSave, symbol: nil, primary: true) { save(existing) }
+                .padding(.top, 18)
+                .accessibilityIdentifier("maintenance_save")
+        }
+        .animation(.default, value: mode)
+        .animation(.default, value: earlier)
+    }
+
+    @ViewBuilder private func distanceBox(_ s: MaintenanceStore.Settings) -> some View {
+        MaintenanceFieldLabel(text: L.maintenanceDistanceField(MaintenanceView.unit(units)))
+        MaintenanceNumberField(text: $distance, error: distanceError, identifier: "maintenance_distance")
+        let chips: [(String, String)] = MaintenanceView.distanceChips.map { v in
+            (String(v), TextCatalog.string("fmt_quantity", ReminderForm.grouped(v), MaintenanceView.unit(units)))
+        }
+        MaintenanceChips(items: chips, selected: "") { distance = $0; distanceError = nil }
+        if s.distance.bits == MaintenanceDistance.bits8 { caption(L.maintenanceWholeKm) }
+    }
+
+    @ViewBuilder private var timeBox: some View {
+        MaintenanceFieldLabel(text: L.maintenanceTimeField)
+        MaintenanceNumberField(text: $time, error: timeError, identifier: "maintenance_time")
+        let units3: [(String, String)] = [(String(MaintenanceView.day), L.maintenanceUnitDays),
+                                          (String(MaintenanceView.week), L.maintenanceUnitWeeks),
+                                          (String(MaintenanceView.month), L.maintenanceUnitMonths)]
+        MaintenanceChips(items: units3, selected: String(unit)) { unit = Int($0) ?? MaintenanceView.week }
+        let shortcuts: [(String, String)] = MaintenanceView.timeChips.map { c in ("\(c.0)x\(c.1)", MaintenanceView.count(c.0, c.1)) }
+        MaintenanceChips(items: shortcuts, selected: "") { key in
+            let parts: [Int] = key.split(separator: "x").compactMap { Int($0) }
+            guard parts.count == 2 else { return }
+            time = String(parts[0]); unit = parts[1]; timeError = nil
+        }
+    }
+
+    @ViewBuilder private func fromBox(_ s: MaintenanceStore.Settings) -> some View {
+        MaintenanceFieldLabel(text: L.maintenanceCountingFrom)
+        MaintenanceChips(items: [("now", L.maintenanceWhenNow), ("earlier", L.maintenanceWhenEarlier)],
+                         selected: earlier ? "earlier" : "now") { earlier = $0 == "earlier"; if !earlier { picked = false } }
+        if earlier {
+            MaintenanceFieldLabel(text: L.maintenanceDate)
+            DatePicker(L.maintenanceDate, selection: $day, in: ...Date(), displayedComponents: .date)
+                .labelsHidden()
+                .environment(\.locale, AppSettingsState.displayLocale)
+                .onChange(of: day) { picked = true }
+            if s.distance.hasBaseline {
+                MaintenanceFieldLabel(text: L.maintenanceOdometerThen(MaintenanceView.unit(units)))
+                MaintenanceNumberField(text: $odometer, error: odometerError, identifier: "maintenance_odometer")
+                caption(L.maintenanceOdometerThenNote)
+            }
+        }
+    }
+
+    private func caption(_ text: String) -> some View {
+        Text(text).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func errorText(_ text: String) -> some View {
+        Text(text).font(VoltType.caption.font).foregroundStyle(VoltPalette.accentText).fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Android's grouped integer in Locale.US ("1,000"), as its chips show.
+    static func grouped(_ value: Int) -> String {
+        let f = NumberFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.numberStyle = .decimal
+        f.usesGroupingSeparator = true
+        f.groupingSeparator = ","
+        f.groupingSize = 3
+        return f.string(from: NSNumber(value: value)) ?? String(value)
+    }
+
+    /// The owner's own words: no suggested task any more (Android's TextWatcher). Cut at the name's most units.
+    private func typed(_ text: String) {
+        var cut: String = text
+        while cut.utf16.count > MaintenancePolicy.maxName { cut.removeLast() }
+        if cut != name { chosenTask = "" }
+        name = cut
+        nameError = nil
+    }
+
+    // MARK: Start and save
+
+    private func start(_ s: MaintenanceStore.Settings, _ existing: MaintenancePolicy.Reminder?) {
+        loaded = true
+        let suggested: MaintenancePolicy.Reminder? = task.flatMap { t in
+            MaintenanceDefaults.forModel(modelName).intervals.first { $0.task == t }.map { MaintenanceView.suggestion($0) }
+        }
+        let shown: MaintenancePolicy.Reminder? = existing ?? suggested
+        chosenTask = existing?.task ?? task ?? ""
+        notify = existing?.notify ?? true
+        mode = shown == nil ? (s.distance.everRead ? 0 : 1) : !(shown!.byDistance) ? 1 : shown!.byTime ? 2 : 0
+        guard let shown else { return }
+        name = MaintenanceView.name(shown)
+        if let km = shown.km { distance = MaintenanceView.editNumber(MaintenanceView.fromKm(km, units)) }
+        if shown.byTime {
+            unit = shown.months > 0 ? MaintenanceView.month : shown.days % MaintenanceView.week == 0 ? MaintenanceView.week : MaintenanceView.day
+            let count: Int = shown.months > 0 ? shown.months : unit == MaintenanceView.week ? shown.days / MaintenanceView.week : shown.days
+            time = String(count)
+        }
+    }
+
+    private func save(_ existing: MaintenancePolicy.Reminder?) {
+        let typedName: String = name.trimmingCharacters(in: MaintenancePolicy.javaTrimmed)
+        if chosenTask.isEmpty, typedName.isEmpty { nameError = L.maintenanceNameEmpty; return }
+        var km: Double? = nil
+        var days = 0, months = 0
+        if mode != 1 {
+            let value: Double = MaintenanceBackdate.parse(distance)
+            let inKm: Double = value.isNaN ? .nan : MaintenanceView.toKm(value, units)
+            if inKm.isNaN || inKm <= 0 || inKm > MaintenancePolicy.maxKm { distanceError = L.maintenanceNumberInvalid; return }
+            km = inKm
+        }
+        if mode != 0 {
+            let value: Double = MaintenanceBackdate.parse(time)
+            let count: Int = value.isNaN || value > 1e6 ? 0 : Int(value.rounded(.toNearestOrAwayFromZero))
+            if unit == MaintenanceView.month { months = count } else { days = count * unit }
+            if count <= 0 || months > MaintenancePolicy.maxMonths || days > MaintenancePolicy.maxDays { timeError = L.maintenanceNumberInvalid; return }
+        }
+        var typedKm = Double.nan
+        if existing == nil, earlier, !odometer.isEmpty, book.load(scope)?.distance.hasBaseline == true {
+            let raw: Double = MaintenanceBackdate.parse(odometer)
+            if raw.isNaN { odometerError = L.maintenanceNumberInvalid; return }
+            typedKm = MaintenanceView.toKm(raw, units)
+        }
+        let customName: String = chosenTask.isEmpty ? typedName : ""
+        let now: Int64 = book.now()
+        let base: Int64 = earlier && picked ? min(MaintenanceBackdate.noon(day), now) : now
+        let taskNow: String = chosenTask, notifyOn: Bool = notify, atKm: Double = typedKm
+        var refused: MaintenanceDistance.Backdate?
+        let saved: Bool = book.change(scope) { x in
+            if let existing {
+                MaintenanceView.edit(&x, id: existing.id, task: taskNow, name: customName, km: km, days: days, months: months, notify: notifyOn)
+            } else {
+                refused = MaintenanceView.add(&x, task: taskNow, name: customName, km: km, days: days, months: months,
+                                              notify: notifyOn, baseWall: base, typedRawKm: atKm, nowWall: now)
+            }
+        }
+        if let refused { odometerError = MaintenanceBackdate.error(refused); return }
+        if saved { router.maintenanceSheet = nil }
+    }
+}
+
+/// A wrapping row of chips, one of which may be chosen (Android's Flow of Ui.chip).
+struct MaintenanceChips: View {
+    let items: [(String, String)]
+    let selected: String
+    let pick: (String) -> Void
+
+    var body: some View {
+        MaintenanceFlow(spacing: 6) {
+            ForEach(items, id: \.0) { item in
+                let on: Bool = item.0 == selected
+                Button { pick(item.0) } label: {
+                    Text(item.1)
+                        .font(VoltType.button.font)
+                        .foregroundStyle(on ? VoltPalette.accentText : VoltPalette.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .frame(minHeight: 40)
+                        .background(Capsule().fill(on ? VoltPalette.accent.opacity(0.14) : VoltPalette.surface))
+                        .overlay(Capsule().strokeBorder(on ? VoltPalette.accent.opacity(0.6) : VoltPalette.outline, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityIdentifier("maintenance_chip_" + item.0)
+            }
+        }
+        .padding(.top, 4)
+    }
+}
+
+/// Lays its children out left to right, wrapping to a new line when the next doesn't fit (Android's Flow). A child
+/// wider than the line gets the whole line.
+struct MaintenanceFlow: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width: CGFloat = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0, widest: CGFloat = 0
+        for view in subviews {
+            let size: CGSize = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            if x > 0, x + size.width > width { y += line + spacing; x = 0; line = 0 }
+            x += size.width + spacing
+            line = max(line, size.height)
+            widest = max(widest, x - spacing)
+        }
+        return CGSize(width: proposal.width ?? widest, height: y + line)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x: CGFloat = bounds.minX, y: CGFloat = bounds.minY, line: CGFloat = 0
+        for view in subviews {
+            let size: CGSize = view.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            if x > bounds.minX, x + size.width > bounds.maxX { y += line + spacing; x = bounds.minX; line = 0 }
+            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: min(size.width, bounds.width), height: size.height))
+            x += size.width + spacing
+            line = max(line, size.height)
+        }
+    }
+}

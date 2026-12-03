@@ -1,0 +1,78 @@
+// The app's maintenance reminders (Android's ScooterService.maintenance and MaintenanceScreen's load and change): one
+// MaintenanceKeeper over UserDefaults under Android's key names (maintenance_v1_<profile>, maintenance_seen_<profile>),
+// fed by the connected scooter's odometer. Which document a page shows is Android's maintenanceScope: the active
+// scooter's, or "simulation<id>" (kept in memory, never written) while the simulation runs.
+
+import Combine
+import Foundation
+import VoltKit
+
+/// The keeper's storage: the app's settings (Android's app_settings SharedPreferences).
+final class UserDefaultsMaintenanceStorage: MaintenanceKeeper.Storage {
+    private let defaults: UserDefaults
+    init(_ defaults: UserDefaults) { self.defaults = defaults }
+    func read(_ key: String) -> String? { defaults.string(forKey: key) }
+    func write(_ key: String, _ value: String) { defaults.set(value, forKey: key) }
+    func remove(_ key: String) { defaults.removeObject(forKey: key) }
+}
+
+final class MaintenanceBook: ObservableObject {
+    let keeper: MaintenanceKeeper
+    /// Bumped on every change, so pages showing a document redraw (Android's host.redraw()).
+    @Published private(set) var revision = 0
+    /// The scope the odometer last fed (Android's maintenanceFed): written out when the connection ends or moves on.
+    private(set) var fed = ""
+    /// Tests and renders: the clock and the zone (Android's System.currentTimeMillis and ZoneId.systemDefault).
+    var now: () -> Int64 = { Int64((Date().timeIntervalSince1970 * 1000).rounded(.down)) }
+    var zone: () -> TimeZone = { TimeZone.current }
+
+    init(storage: MaintenanceKeeper.Storage) { keeper = MaintenanceKeeper(storage) }
+
+    /// Android's maintenanceScope(): "" without an active scooter.
+    static func scope(active: UUID?, simulating: Bool) -> String {
+        guard let id = active?.uuidString else { return "" }
+        return simulating ? MaintenanceKeeper.simulationScope(id) : id
+    }
+
+    func load(_ scope: String) -> MaintenanceStore.Settings? { scope.isEmpty ? nil : keeper.load(scope) }
+
+    /// Applies a change to a scope's document and redraws; false without a scope.
+    @discardableResult
+    func change(_ scope: String, _ change: (inout MaintenanceStore.Settings) -> Void) -> Bool {
+        guard !scope.isEmpty else { return false }
+        keeper.update(scope, change)
+        revision += 1
+        return true
+    }
+
+    func summary(_ scope: String) -> MaintenanceView.Summary? {
+        scope.isEmpty ? nil : keeper.summary(scope, now(), zone())
+    }
+
+    /// One new odometer reading of the connected scooter (Android's observeMaintenance). A reading for another scope
+    /// first writes out what the last one counted.
+    @discardableResult
+    func observe(_ scope: String, km: Double, bits: Int) -> MaintenanceDistance.Outcome? {
+        guard !scope.isEmpty else { flush(); return nil }
+        if scope != fed { flush(); fed = scope }
+        let outcome = keeper.observe(scope, km, bits, now())
+        if outcome != nil { revision += 1 }
+        return outcome
+    }
+
+    /// The connection ended: writes the distance counted and not yet written (Android's flushMaintenance).
+    func flush() {
+        guard !fed.isEmpty else { return }
+        keeper.flush(fed)
+        fed = ""
+    }
+
+    /// The app left the screen: writes what was counted, and goes on counting on the same scope.
+    func writeOut() { if !fed.isEmpty { keeper.flush(fed) } }
+
+    /// A forgotten scooter's reminders go with it (Android's MaintenanceKeeper.forget on Forget).
+    func forget(_ id: UUID) {
+        keeper.forget(id.uuidString)
+        revision += 1
+    }
+}

@@ -260,7 +260,7 @@ public enum MaintenancePolicy {
     }
 
     /// String.trim(): every character up to U+0020.
-    static let javaTrimmed = CharacterSet(charactersIn: Unicode.Scalar(0)...Unicode.Scalar(0x20))
+    public static let javaTrimmed = CharacterSet(charactersIn: Unicode.Scalar(0)...Unicode.Scalar(0x20))
 
     public static func create(id: String, task: String?, name: String?, km: Double?, days: Int, months: Int, notify: Bool,
                               baseWall: Int64, baseAccKm: Double, nowWall: Int64) -> Reminder? {

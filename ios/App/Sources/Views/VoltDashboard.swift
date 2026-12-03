@@ -52,6 +52,7 @@ struct VoltDashboard: View {
                 }
                 .id("reading-tiles") // renders: -voltScroll reading-tiles
                 linkTile(L.controlsTitle, symbol: "cellularbars", route: .controls)
+                ServiceHomeTile()
                 moreReadings
             }
             .padding(.horizontal, VoltMetrics.pageSide)
