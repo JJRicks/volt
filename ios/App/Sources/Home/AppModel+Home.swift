@@ -27,7 +27,11 @@ extension AppModel {
         let r = c.readings
         let percent: Int? = r.batteryLive ? r.batteryPercent : nil
         let limitRow = ordinaryRow("charge_limit")
-        let limit: Int? = limitRow?.current.flatMap { (0...100).contains($0) ? $0 : nil }
+        // HubSubjects.chargeLimit through ordinaryValue: a value the model's variant doesn't define (the OEM limit's 0)
+        // is unknown, never "Limit 0%" (HubSummaries.known), then 0-100 only.
+        let variant: FeatureVariant? = c.session?.decision("charge_limit").variant
+        let known: Int? = HubSummaries.known(variant, limitRow?.current)
+        let limit: Int? = known.flatMap { (0...100).contains($0) ? $0 : nil }
         guard let b = HubSummaries.battery(limitOffered: limitRow != nil, limit: limit, level: percent, charging: r.charging) else { return nil }
         return HubSummaryText.battery(b)
     }
