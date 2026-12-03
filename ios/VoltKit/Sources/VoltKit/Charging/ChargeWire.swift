@@ -178,7 +178,8 @@ public enum ChargeWirePulses {
     }
 
     /// The system's animation speed as a divisor of the animation's time: the scale, or 1 where it is 0 or unknown.
-    /// (iOS has no animator duration scale; the app passes 1, or 0 to stop, as Reduce Motion asks.)
+    /// (iOS has no animator duration scale; the app passes 1. A scale of 0 runs at normal speed, as Java's does: the view
+    /// stops the pulses itself under Reduce Motion, as ChargeWireView does with Ui.motionEnabled.)
     public static func timeScale(_ scale: Float) -> Double { scale > 0 && !scale.isInfinite ? Double(scale) : 1 }
 
     /// The animation's time (s) from the frame clock (ms) under a duration scale that can change while it runs.

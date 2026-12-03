@@ -68,15 +68,16 @@ enum AppBackupHost {
             // asked again. A pause on the main thread would miss it, so it's a programming error.
             assert(!Thread.isMainThread, "Back up & restore must run off the main thread")
             onMain { model?.dropConnection() }
-            if !Thread.isMainThread { model?.rides.drain() }
+            if !Thread.isMainThread { model?.rides.drain(); model?.charges.drain() }
         }))
     }
 
     /// ScooterService.dataMaintenanceUnavailable's checks the iPhone has, in its order.
     static func busy(_ model: AppModel) -> String? {
         if model.rides.awaitingLibrary { return "service_maintenance_in_progress" }
-        if model.rides.recording { return "service_stop_recording_first" }
+        if model.rides.recording || model.charges.recording { return "service_stop_recording_first" }
         let schedule = model.chargeSchedule
+        if model.charges.exporting { return "service_finish_charge_export" }
         if schedule.controller.busy() { return "service_wait_charging_schedule" }
         if schedule.measure.measuring() { return "service_wait_measuring" }
         if schedule.controller.testing() { return "service_wait_schedule_test" }

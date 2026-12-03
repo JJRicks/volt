@@ -26,6 +26,8 @@ final class AppModel: ObservableObject {
     private let policyClock: SessionScheduler
     /// The ten-second stop's state (ScooterService.applyVisibility and backgroundStop).
     private(set) var backgroundStop = BackgroundStop()
+    /// Android's OffReconnectHold: no automatic reconnect out of sight after a ride ended with the scooter off.
+    let offHold = OffReconnectHold()
     /// Each armed stop's timer carries this; a later arm or a cancel makes older ones do nothing.
     private var stopToken = 0
     /// iOS suspends an app soon after it leaves the screen, and a suspended app's timers don't run: the ten seconds are
@@ -39,6 +41,8 @@ final class AppModel: ObservableObject {
     private var connectionWatch: AnyCancellable?
     /// Scheduled charging and Charge done by (the Battery & charging page): one controller, a record per scooter.
     private(set) lazy var chargeSchedule = ChargeScheduleHub(model: self, defaults: settings)
+    /// Charge recording, Charge history and what the saved charges teach (ChargeRecordingController; AppModel+Charging).
+    private(set) lazy var charges = makeCharges()
     private(set) lazy var notices: Notices = makeNotices() // notifications (Notifications/NoticeWiring.swift)
     private(set) lazy var restoration = RestorationHost(model: self) // Bluetooth state restoration (Connection/Restoration.swift)
     private var refreshTimer: Timer?
@@ -61,7 +65,9 @@ final class AppModel: ObservableObject {
         rides.facts = { [weak self] in self?.rideFacts() ?? RideController.Facts() }
         rides.onRecordingChanged = { [weak self] in self?.objectWillChange.send(); self?.applyWorkPolicy() }
         rides.backgroundTime = { [weak self] in self?.holdBackgroundTime }
+        rides.onAutoEnded = { [weak self] in self?.rideEndedAutomatically($0) }
         _ = chargeSchedule // follows every connection from launch (observe only: it never writes at connect)
+        charges.open() // Android opens its charge store when its service starts: an interrupted recording is closed now
         _ = notices // the launch replan and a tap that opened Volt (Notifications/NoticeWiring.swift)
     }
 
@@ -173,6 +179,8 @@ final class AppModel: ObservableObject {
         try? keys.remove(for: id)
         LastKnownStore(defaults: settings).remove(id)
         maintenance.forget(id)
+        // Its odometer record goes, kept by serial so setting the same scooter up again still carries a reset over.
+        odometerCarry.forget(id.uuidString, serial: store.scooter(id)?.serial)
         store.remove(id)
         return true
     }
@@ -189,6 +197,8 @@ final class AppModel: ObservableObject {
         // never ends a recording.
         let changing: Bool = connection.map { $0.scooterID != id } ?? (activeScooter?.id != id)
         if changing, refuseScooterChange() { return nil }
+        // The rider connects: automatic reconnects resume (BleController.resumeReconnects).
+        offHoldReleased(id)
         select(id)
         if let connection, connection.scooterID == id, !fresh {
             if connection.phase == .closed || connection.phase == .idle || isStopped(connection.phase) { connection.start() }
@@ -240,6 +250,8 @@ final class AppModel: ObservableObject {
         if let kept = lastKnown.load(id) { c.restore(kept) }
         c.onLastKnown = { lastKnown.save($0, for: id) }
         c.onOdometer = { [weak maintenance] km, bits in maintenance?.observe(id.uuidString, km: km, bits: bits) }
+        wireOffHold(c, id)
+        wireOdometerCarry(c, id)
         c.onStopped = { failure in
             // A new key is dropped only when the scooter refused it; any other stop (another scooter, unsupported
             // firmware...) keeps it for the next attempt and shows the real failure. The saved key was never touched.
@@ -318,7 +330,7 @@ final class AppModel: ObservableObject {
             self?.objectWillChange.send()
             // A Bluetooth event that wakes a suspended app runs an overdue background stop (the timer couldn't), after
             // this change has been published.
-            DispatchQueue.main.async { self?.checkBackgroundStopOnWake(); self?.rides.linkChanged() }
+            DispatchQueue.main.async { self?.checkBackgroundStopOnWake(); self?.charges.linkChanged(); self?.rides.linkChanged() }
         }
         // The charging rule ages its readings: re-read them every few seconds even if nothing arrives.
         refreshTimer?.invalidate()
@@ -382,7 +394,7 @@ final class AppModel: ObservableObject {
     var workReasons: WorkReasons {
         if let workReasonsSource { return workReasonsSource() }
         return WorkReasons(recording: rides.recording, // isRecording(): ride recording
-                    chargeRecording: false,  // isChargeRecording(): charge recording
+                    chargeRecording: charges.recording, // isChargeRecording(): charge recording
                     holding: chargeSchedule.holding, // holding(): Charge done by measuring, a schedule test (no keep-on yet)
                     chargeAlertHold: false,  // chargeAlertHold(): a watched charge alert
                     chargeLiveHold: false,   // chargeLiveHold(): Live charging
@@ -410,6 +422,8 @@ final class AppModel: ObservableObject {
         if !visible { maintenance.writeOut() }
         // Android opens its ride store and warms the ride list when its service starts: here when Volt first comes up.
         if visible { rides.open(); rides.cameOnScreen() } else { rides.wentOffScreen() }
+        // Volt opened again: every off-reconnect hold ends (BleController.visibility).
+        if visible { offHold.releaseAll() }
         let shown = backgroundStop.setVisible(visible, nowMs: policyClock.nowMs, reasons: workReasons,
                                               backgroundConnection: policyBackgroundConnection)
         switch shown {
@@ -421,6 +435,8 @@ final class AppModel: ObservableObject {
         case .none:
             if visible { autoConnectOnOpen() } else { cancelBackgroundStop() }
         }
+        // Leaving sight with a hold recorded applies it to the link as it stands.
+        if !visible { applyOffHold() }
     }
 
     /// Android's applyWorkPolicy(false) after a reason or the setting changed.

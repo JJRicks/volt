@@ -26,7 +26,7 @@ private struct ServiceList: View {
     var body: some View {
         let summary: MaintenanceView.Summary? = book.summary(scope)
         let value: String = summary.map { MaintenanceView.rowValue($0) } ?? ""
-        VoltPage(title: L.service) {
+        VoltPage(title: L.service, page: HubPages.service) {
             SettingsGroup {
                 ServiceRow(title: L.maintenanceTitle, symbol: "gearshape", value: value, dot: summary?.dot == true,
                            route: .maintenance)

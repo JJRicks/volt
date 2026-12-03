@@ -67,6 +67,13 @@ final class HomeArea: VoltArea {
             model.startSimulation()
             router.path = HubPages.path(page).dropFirst().filter { AreaRegistry.shared.hasPage($0) }.map { Route($0) }
         }
+        r.scene(where: { $0.hasPrefix("pagestale@") }) { screen, model, router in
+            // A page of the tree after the simulation's link ended: its header's connection line (HubPages.headerConnectionLine).
+            let page = String(screen.dropFirst("pagestale@".count))
+            let c = model.startSimulation()
+            router.path = HubPages.path(page).dropFirst().filter { AreaRegistry.shared.hasPage($0) }.map { Route($0) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { c.close() }
+        }
         r.scene(["dashboard", "lock-locked", "home-connection"]) { _, model, router in
             model.startSimulation()
             router.path = []
@@ -100,6 +107,23 @@ final class HomeArea: VoltArea {
             } else {
                 at(2) { transport?.peripheral = peripheral; model.connect(saved.id) }
             }
+        }
+        r.scene(["home-odometer-carry", "home-odometer-carry-sheet"], savedScooters: true) { _, model, _ in
+            // A saved scooter whose record last read 1,500 km two days ago, answered by a simulated one reading less:
+            // its first two readings carry the difference over (synthetic numbers only).
+            guard let saved = model.activeScooter, let peripheral = saved.peripheralID else { return }
+            let wall = Int64(Date().timeIntervalSince1970 * 1000) - 2 * 86_400_000
+            model.odometerCarry.observe(saved.id.uuidString, 1500, bits: MaintenanceDistance.bits32, frame: 1, wall: wall)
+            var transport: RenderSimulatedTransport?
+            model.makeTransport = { _, scheduler in
+                let t = RenderSimulatedTransport(scheduler: scheduler, peripheral: peripheral)
+                transport = t
+                return t
+            }
+            model.connect(saved.id)
+            // Parked: its odometer reported every second (1,234.0 km), so the first two readings confirm the drop.
+            let pushes = Timer(timeInterval: 1, repeats: true) { _ in transport?.ride(speedTenths: 0, odometerTenths: 12_340) }
+            RunLoop.main.add(pushes, forMode: .common)
         }
         r.scene(["home-offline"], savedScooters: true) { _, _, _ in }
         r.scene(["home-connecting"], savedScooters: true) { _, model, _ in

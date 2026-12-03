@@ -183,5 +183,19 @@ final class HomeFollowupsTests: XCTestCase {
         XCTAssertTrue(stored.isEmpty, "a simulation never writes")
     }
 
+    /// #735 F01: with no scooter saved, Home style has no Quick actions or Overview readings rows (HomeStyleScreen's are
+    /// null then), so no choice is offered that couldn't be kept; with one saved they show and a choice is kept.
+    func testHomeStyleRowsOnlyWithAScooter() {
+        let clock = ManualScheduler()
+        let model = makeModel(clock)
+        XCTAssertFalse(HomeStylePage.showsScooterRows(model))
+        let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:09", advertisedPid: "25382")
+        model.store.put(scooter)
+        model.select(scooter.id)
+        XCTAssertTrue(HomeStylePage.showsScooterRows(model))
+        model.chooseHomeReading(1, "voltage_v")
+        XCTAssertEqual(model.homeReadingKeys(), [HomeReadings.odometer, "voltage_v"], "kept for the saved scooter")
+    }
+
     private func settings(_ model: AppModel) -> UserDefaults { model.settings }
 }
