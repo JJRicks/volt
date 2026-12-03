@@ -144,4 +144,33 @@ final class OffReconnectHoldAppTests: XCTestCase {
         XCTAssertTrue(AppModel.attemptOpen(.checkingOwner) && AppModel.attemptOpen(.ready))
         XCTAssertFalse(AppModel.attemptOpen(.closed) || AppModel.waitingToReconnect(.ready))
     }
+
+    // FOLLOWUPS #740 r1 F03 (+F02): a link that passed the owner check (opening its readings) counts as authenticated, so
+    // the hold never closes it.
+    func testALinkPastTheOwnerCheckCountsAsAuthenticated() {
+        XCTAssertTrue(AppModel.passedOwnerCheck(.opening))
+        XCTAssertTrue(AppModel.passedOwnerCheck(.ready))
+        for phase: ScooterConnection.Phase in [.connecting, .checkingOwner, .reconnecting, .searching, .closed, .idle] {
+            XCTAssertFalse(AppModel.passedOwnerCheck(phase), "\(phase)")
+        }
+        XCTAssertEqual(OffReconnectHold.drop(gattOpen: true, authenticated: AppModel.passedOwnerCheck(.opening), waiting: false), .none)
+    }
+
+    // FOLLOWUPS #740 r1 F04: Bluetooth switched off under the hold, out of sight, ends the connection instead of waiting,
+    // so Bluetooth coming back doesn't reopen it; in sight it waits as before.
+    func testBluetoothOffUnderTheHoldDoesNotWaitToReopen() throws {
+        let c = try openAndConnect()
+        c.powerJudged = true
+        model.appVisible(false)
+        autoEnd(seenOff: true)
+        XCTAssertEqual(c.phase, .ready)
+        transport.events?.transportUnavailable(.off)
+        XCTAssertEqual(c.phase, .closed, "held out of sight: no wait for Bluetooth")
+        model.appVisible(true)
+        clock.advance(3_000)
+        XCTAssertFalse(model.offHold.held(scooter.id.uuidString), "Volt opened: the hold ends")
+        let shown = try XCTUnwrap(model.connection)
+        shown.transportUnavailable(.off)
+        XCTAssertEqual(shown.phase, .waitingForBluetooth(.off), "in sight, a Bluetooth wait as before")
+    }
 }

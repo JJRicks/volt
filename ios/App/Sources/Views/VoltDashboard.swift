@@ -312,6 +312,13 @@ struct VoltDashboard: View {
         }
     }
 
+    /// VoiceOver's words for a carried odometer: both units when both are drawn (ValueText.joined), with the
+    /// carry-over's spoken cue until it's been opened.
+    static func carriedOdometerSpoken(_ value: ValueText, cue: Bool) -> String {
+        let reading = L.odometer + ", " + value.joined
+        return cue ? TextCatalog.string("dashboard_odometer_carry_spoken", reading) : reading
+    }
+
     /// A line's width (pt) at a type spec's current size.
     static func width(of text: String, _ spec: VoltTypeSpec) -> Float {
         let size: CGFloat = UIFontMetrics(forTextStyle: .body).scaledValue(for: spec.size * VoltTextScale.factor(for: spec.style))
@@ -333,8 +340,7 @@ struct VoltDashboard: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(style == .NONE ? Text(L.odometer + ", " + pair.value.number + " " + pair.value.unit)
-                                : Text(TextCatalog.string("dashboard_odometer_carry_spoken", L.odometer + ", " + pair.value.number + " " + pair.value.unit)))
+            .accessibilityLabel(Text(VoltDashboard.carriedOdometerSpoken(pair.value, cue: style != .NONE)))
             .sheet(isPresented: $showingCarry) { OdometerCarrySheet() }
         } else {
             pair

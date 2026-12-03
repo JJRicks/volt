@@ -11,6 +11,7 @@ struct HomeStylePage: View {
     @AppStorage(PrefsRegistry.App.homeMomentCharging.name) private var chargingMoment = true
     @AppStorage(PrefsRegistry.App.homeMomentRecording.name) private var recordingMoment = true
     @State private var picking: ReadingSlot?
+    @State private var showingCarry = false
 
     var body: some View {
         VoltPage(title: TextCatalog.string("home_style_title")) {
@@ -34,7 +35,33 @@ struct HomeStylePage: View {
                 SettingsDivider()
                 SettingsToggleRow(title: TextCatalog.string("hub_moment_recording"), isOn: $recordingMoment)
             }
+            if HomeStylePage.showsScooterRows(model), let line = HomeStylePage.carryLine(model.odometerRecord, odometer: HomeStylePage.odometerText) {
+                SettingsGroup {
+                    Button { showingCarry = true } label: {
+                        HStack(spacing: 12) {
+                            VoltLineIcon(key: "route", size: 20).foregroundStyle(VoltPalette.accentText)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(line.title).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
+                                Text(line.includes).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(VoltPalette.muted)
+                        }
+                        .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal).padding(.vertical, 8)
+                        .frame(minHeight: 60)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(line.title + ", " + line.includes)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityIdentifier("home-style-odometer-carry")
+                }
+                .padding(.top, 12)
+            }
         }
+        .sheet(isPresented: $showingCarry) { OdometerCarrySheet() }
         .sheet(item: $picking) { which in
             ReadingPicker(slot: which.id, current: model.homeReadingKeys()[which.id]) { key in
                 model.chooseHomeReading(which.id, key)
@@ -44,10 +71,30 @@ struct HomeStylePage: View {
     }
 
     /// HomeStyleScreen: the Quick actions and Overview readings rows only with a scooter saved (an active profile).
-    static func showsScooterRows(_ model: AppModel) -> Bool { model.activeScooter != nil }
+    /// A running simulation keeps its own four and two in memory, so they show then too.
+    static func showsScooterRows(_ model: AppModel) -> Bool {
+        model.activeScooter != nil || model.homeConnection?.isSimulated == true
+    }
+
+    /// DashboardScreen.readingChooser's odometerCarry: while a carry-over exists, the way to its explanation and Remove
+    /// below the Overview readings ("Odometer carried over" over what is carried), offered whichever two Home shows,
+    /// so it's never stranded when the odometer isn't one of them. Nil without a carry-over.
+    static func carryLine(_ record: OdometerCarry?, odometer: (Double) -> String) -> (title: String, includes: String)? {
+        guard let record, let last = record.last, record.carriedKm > 0 else { return nil }
+        let carried = odometer(record.carriedKm), day = OdometerCarrySheet.date(last.wall)
+        let includes = record.carries.count == 1 ? TextCatalog.string("dashboard_odometer_carry_includes", carried, day)
+            : TextCatalog.string("dashboard_odometer_carry_includes_many", carried, day)
+        return (TextCatalog.string("dashboard_odometer_carry_title"), includes)
+    }
 
     private var quickNames: String {
         model.homeQuickIDs().compactMap { HomeQuickActions.entry($0).map(EditHomeSheet.fullName) }.joined(separator: ", ")
+    }
+
+    /// An odometer distance as Home writes one, in the unit settings.
+    static func odometerText(_ km: Double) -> String {
+        ReadingText.dashboard(key: "odometer_km", number: km, units: UnitPreferences.units(), temperature: UnitPreferences.temperature())
+            ?? JavaFormat.fixed(km, 1)
     }
 
     /// A reading's name as the battery card labels it.

@@ -33,7 +33,7 @@ extension AppModel {
     func applyOffHold() {
         guard let c = connection, !c.isSimulated, let id = c.scooterID,
               offHold.held(id.uuidString, visible: backgroundStop.visible) else { return }
-        switch OffReconnectHold.drop(gattOpen: AppModel.attemptOpen(c.phase), authenticated: c.phase == .ready,
+        switch OffReconnectHold.drop(gattOpen: AppModel.attemptOpen(c.phase), authenticated: AppModel.passedOwnerCheck(c.phase),
                                      waiting: AppModel.waitingToReconnect(c.phase)) {
         case .closeAttempt, .stopWaiting: c.close()
         case .none: break
@@ -56,6 +56,15 @@ extension AppModel {
     static func attemptOpen(_ p: ScooterConnection.Phase) -> Bool {
         switch p {
         case .connecting, .checkingOwner, .opening, .ready: return true
+        default: return false
+        }
+    }
+
+    /// Android's authenticated: the owner check has passed, so the link is opening its readings or ready. A link past
+    /// the owner check is never closed by the hold.
+    static func passedOwnerCheck(_ p: ScooterConnection.Phase) -> Bool {
+        switch p {
+        case .opening, .ready: return true
         default: return false
         }
     }
