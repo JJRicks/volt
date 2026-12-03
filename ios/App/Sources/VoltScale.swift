@@ -222,3 +222,12 @@ extension View {
         modifier(VoltSymbolSize(size, relativeTo: style, weight: weight))
     }
 }
+
+extension VoltTypeSpec {
+    /// The UIKit font this role draws with at a Dynamic Type size (Volt's text size included, VoltTextScale.drawnSize),
+    /// for measuring text before laying it out (RideTotalsView's ladder measures the real strings at each rung).
+    func uiFont(_ size: DynamicTypeSize) -> UIFont {
+        let points: CGFloat = VoltTextScale.drawnSize(self, at: size)
+        return UIFont(name: weight.rawValue, size: points) ?? .systemFont(ofSize: points)
+    }
+}

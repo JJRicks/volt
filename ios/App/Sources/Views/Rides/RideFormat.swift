@@ -1,0 +1,82 @@
+// The ride screens' number and time formats, as RidesScreen.java writes them (duration, clock, change, longDate,
+// distance) and the Ride page's loading line's timing.
+
+import Foundation
+import VoltKit
+
+enum RideFormat {
+    /// RidesScreen.duration: "1h 02m", "20m 00s", "45s".
+    static func duration(_ ms: Int64) -> String {
+        let s = max(0, ms) / 1000
+        if s >= 3600 { return String(format: "%dh %02dm", s / 3600, s % 3600 / 60) }
+        if s >= 60 { return String(format: "%dm %02ds", s / 60, s % 60) }
+        return "\(s)s"
+    }
+
+    /// RidesScreen.clock (and RidingFocus.clockText): "12:48", "1:02:05".
+    static func clock(_ ms: Int64) -> String {
+        let s = max(0, ms) / 1000
+        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+    }
+
+    /// RidesScreen.change: the battery's drop as "−12%", a gain as "+3%", none as "0%"; nil when unmeasured.
+    static func change(_ drop: Double?) -> String? {
+        guard let drop, drop.isFinite else { return nil }
+        let points = Int64(abs(drop).rounded())
+        return points == 0 ? L.percentText(String(points)) : (drop >= 0 ? "−" : "+") + L.percentText(String(points))
+    }
+
+    /// RidesScreen.distance: the units' distance with two decimals, or "Not measured".
+    static func distance(_ km: Double?, units: String) -> String {
+        guard let km else { return L.rideNotMeasured }
+        return RideText.distance(km, units: units).text
+    }
+
+    /// The units' word for a distance with no number yet (the live card's "—" stat).
+    static func distanceUnit(_ units: String) -> String { units == "km" ? L.unitKm : L.unitMi }
+
+    /// Volt's clock choice (time_format, else the phone's), as DisplayTime.is24Hour.
+    static func uses24Hour(_ settings: UserDefaults = .standard) -> Bool {
+        let phone = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("H") ?? false
+        return RideNames.is24Hour(timeFormat: settings.string(forKey: RideNames.timeFormatKey), phone24Hour: phone)
+    }
+
+    /// DisplayTime.clock: "9:41 AM" or "21:41".
+    static func timeOfDay(_ wallMs: Int64, use24: Bool) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = use24 ? "HH:mm" : "h:mm a"
+        return f.string(from: Date(timeIntervalSince1970: Double(wallMs) / 1000))
+    }
+
+    /// RidesScreen.longDate: "Wed, Dec 2 · 9:41 AM" (English's legacy pattern, as Android keeps for English).
+    static func longDate(_ wallMs: Int64, use24: Bool) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        // RIDE_DAY_DATE, "EEE, MMM d": pattern letters, not words.
+        let weekday = "EEE", month = "MMM"
+        f.dateFormat = weekday + ", " + month + " d"
+        return f.string(from: Date(timeIntervalSince1970: Double(wallMs) / 1000)) + " · " + timeOfDay(wallMs, use24: use24)
+    }
+
+    /// RideText.numberAndRest: "12.34 mi" as ("12.34", "mi").
+    static func numberAndRest(_ text: String) -> (String, String) {
+        guard let space = text.firstIndex(of: " ") else { return (text, "") }
+        return (String(text[..<space]), String(text[text.index(after: space)...]))
+    }
+
+    /// PageRows.rideLine: the parts that are there, joined by " · ".
+    static func rideLine(_ parts: [String?]) -> String {
+        parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+/// The Ride page's loading line (iPhone-only for now): shown under the placeholder rows once the load has run 1.5 s.
+enum RideLoadingLine {
+    static let delayMs: Int64 = 1500
+    /// The words, or nil while the load is younger than 1.5 s, not running, or has nothing counted yet.
+    static func text(progress: RideController.LoadProgress, startedMs: Int64, nowMs: Int64) -> String? {
+        guard startedMs >= 0, nowMs - startedMs >= delayMs, progress.total > 0 else { return nil }
+        return L.ridesLoadingProgress(progress.read, progress.total)
+    }
+}

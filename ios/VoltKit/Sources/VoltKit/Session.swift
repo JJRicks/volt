@@ -184,6 +184,9 @@ public final class Session {
     private var statusSeen = false
     private var pendingSerial: Frame?, pendingStatus: Frame?
     private var lastFrameMs: Int64 = 0, lastPollMs: Int64 = 0, lastBatteryMs: Int64 = -1
+    /// The last frame and the last push on the clock that counts sleep (BleController's lastFrameMs and pushMs, now()):
+    /// what a ride's automatic end judges them on (rideLink).
+    private var lastFrameNowMs: Int64 = 0, lastPushNowMs: Int64 = 0
     /// When the last status read (BleController.statusRead) arrived, on the awake clock (the silence watchdog); 0 before the first.
     private var lastStatusMs: Int64 = 0
     /// When the latest status read arrived, on the clock that counts sleep (what its freshness is judged on).
@@ -230,6 +233,7 @@ public final class Session {
     public func linkReady() {
         guard state == .idle else { return }
         lastFrameMs = scheduler.awakeMs
+        lastFrameNowMs = scheduler.nowMs
         authenticate()
     }
 
@@ -288,6 +292,7 @@ public final class Session {
 
     private func handle(_ f: Frame) {
         lastFrameMs = scheduler.awakeMs
+        lastFrameNowMs = scheduler.nowMs
         if f.flag != 0 { fail(.unsupportedFirmware); return }
         if f.cmd == Opcode.auth {
             if f.error != 0 { fail(.ownerRejected(f.error)); return }
@@ -417,6 +422,19 @@ public final class Session {
         return motionMs > 0 && now >= motionMs && now - motionMs < Session.motionFreshMs && speedRaw == 0 && driving == 0
     }
 
+    /// What a ride's automatic end sees of this link (ScooterService.autoStopLink's up side, from BleController's facts):
+    /// `profile` is the saved scooter it is bound to, `transport` a number that changes with each new link. The serial
+    /// only once the owner check passed (currentTransportSerial). Times on the clock that counts sleep (nowMs).
+    public func rideLink(profile: String?, transport: Int) -> RideAutoStopPolicy.Link {
+        let verdict = powerVerdict()
+        let armed = ScooterPowerState.armed(ModelRegistry.ut5Max(descriptor), pushesSeen)
+        return .up(profile: profile, serial: state == .ready ? (serial ?? "") : "", transport: transport, frameMono: lastFrameNowMs,
+                   motionMono: motionMs, speedRaw: motionMs > 0 ? speedRaw : -1, driving: motionMs > 0 ? driving : -1, switchedOff: verdict.off,
+                   awaitingPush: state == .ready && power.awaitingPush(verdict, armed: armed), pushMono: lastPushNowMs)
+    }
+    /// The speed push (0.1 km/h, -1 before one) and its time on nowMs (BleController.speedRaw, motionSampleMs).
+    public var speedSample: (raw: Int, ms: Int64) { (motionMs > 0 ? speedRaw : -1, motionMs) }
+
     /// A current motion report showing speed or a driving state (the DEBUG hardware sweep stops on it).
     public var moving: Bool {
         let now = scheduler.nowMs
@@ -535,6 +553,7 @@ public final class Session {
             speedRaw = Int(f.data[3]) * (f.cmd == 0x91 ? 10 : 1) + (f.cmd == 0x92 ? Int(f.data[4]) << 8 : 0)
             motionMs = now
         }
+        if f.error == 0 && ScooterPowerState.pushes.contains(f.cmd) { lastPushNowMs = now }
         if f.error == 0 && power.frame(f.cmd, scheduler.awakeMs) && !pushesSeen {
             pushesSeen = true
             event("Scooter pushes its own reports: judged for being switched off from now on")

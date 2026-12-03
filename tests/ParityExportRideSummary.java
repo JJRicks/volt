@@ -122,6 +122,63 @@ final class ParityExportRideSummary {
         return out.toString();
     }
 
+    /**
+     * The committed file against a fresh one. The deflated preview (in "entry" and "deflatedPreview") comes from the
+     * JDK's zlib, which another build may compress to different valid bytes, so each entry is compared with its
+     * preview inflated (and that section's checksum checked against its own deflated bytes); every other byte, the
+     * header, the state section and its checksum included, must be the same.
+     */
+    static boolean matches(byte[] committed, byte[] wanted) {
+        try {
+            return normalise(new String(committed, StandardCharsets.UTF_8)).equals(normalise(new String(wanted, StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+    private static final java.util.regex.Pattern ENTRY = java.util.regex.Pattern.compile("\"entry\":\"([A-Za-z0-9+/=]*)\""),
+            DEFLATED = java.util.regex.Pattern.compile("\"deflatedPreview\":\"([0-9a-f]*)\"");
+    private static String normalise(String json) throws Exception {
+        StringBuilder out = new StringBuilder();
+        java.util.regex.Matcher m = ENTRY.matcher(json);
+        int at = 0;
+        while (m.find()) {
+            out.append(json, at, m.start()).append("\"entry\":\"").append(inflated(Base64.getDecoder().decode(m.group(1)))).append('"');
+            at = m.end();
+        }
+        out.append(json.substring(at));
+        String text = out.toString();
+        out.setLength(0);
+        m = DEFLATED.matcher(text);
+        at = 0;
+        while (m.find()) {
+            out.append(text, at, m.start()).append("\"deflatedPreview\":\"").append(hex(RideSummaryStore.inflate(unhex(m.group(1))))).append('"');
+            at = m.end();
+        }
+        return out.append(text.substring(at)).toString();
+    }
+    /** The entry as hex up to its preview section, then the inflated preview; throws when a checksum is wrong. */
+    private static String inflated(byte[] entry) throws Exception {
+        DataInputStream in = new DataInputStream(new ByteArrayInputStream(entry));
+        in.readInt(); in.readInt(); in.readInt(); in.readInt();
+        in.readUTF();
+        in.readLong(); in.readLong();
+        byte[] state = new byte[in.readInt()];
+        in.readFully(state);
+        if (in.readLong() != crc(state)) throw new IllegalStateException("state checksum");
+        int head = entry.length - in.available();
+        byte[] preview = new byte[in.readInt()];
+        in.readFully(preview);
+        if (in.readLong() != crc(preview)) throw new IllegalStateException("preview checksum");
+        if (in.read() != -1) throw new IllegalStateException("trailing");
+        return hex(java.util.Arrays.copyOf(entry, head)) + ":" + hex(RideSummaryStore.inflate(preview));
+    }
+    private static long crc(byte[] data) { java.util.zip.CRC32 crc = new java.util.zip.CRC32(); crc.update(data, 0, data.length); return crc.getValue(); }
+    private static byte[] unhex(String hex) {
+        byte[] bytes = new byte[hex.length() / 2];
+        for (int i = 0; i < bytes.length; i++) bytes[i] = (byte) Integer.parseInt(hex.substring(2 * i, 2 * i + 2), 16);
+        return bytes;
+    }
+
     /** The entry's state section and its still-deflated preview section, checked as RideSummaryStore reads them. */
     private static byte[][] sections(byte[] entry, String id) throws Exception {
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(entry));

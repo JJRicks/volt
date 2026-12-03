@@ -70,6 +70,7 @@ struct ScootersView: View {
                 Divider().overlay(VoltPalette.outline).padding(.leading, 18)
                 SettingsToggleRow(title: L.backgroundConnection, subtitle: L.backgroundConnectionSub,
                                   isOn: Binding(get: { model.backgroundConnection }, set: { model.backgroundConnection = $0 }))
+                RideSwitchRows()
             }
         }
         .navigationTitle("")
@@ -85,6 +86,9 @@ struct ScootersView: View {
             KeySaveSheet.forget(row: row, keys: model.keysToSaveBeforeForgetting(row.id)) { confirmed in
                 model.forget(row.id, ownerConfirmedSaved: confirmed)
             }
+            // The sheet covers the window's overlay: "Stop the recording first" shows on the sheet itself.
+            .overlay(alignment: .bottom) { RideOverlay() }
+            .environmentObject(model)
         }
     }
 }
