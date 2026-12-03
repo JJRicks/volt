@@ -77,6 +77,8 @@
 	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Volt uses the camera only to read an owner key from a QR code.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Volt connects to your scooter over Bluetooth to read and change its settings.</string>
 	<key>UIAppFonts</key>
@@ -106,6 +108,8 @@
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 </dict>
 </plist>

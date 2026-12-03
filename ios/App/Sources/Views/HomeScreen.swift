@@ -21,8 +21,8 @@ struct HomeScreen: View {
     }
 }
 
-/// No saved scooter: Android opens on setup's Welcome ("Your scooter, no cloud", Get started). Its paths to an owner key
-/// are Android's own (USB, Shizuku, a backup); the iPhone's one path is Add a scooter, so Get started opens it.
+/// No saved scooter: Android opens on setup's Welcome ("Your scooter, no cloud", Get started). Get started opens setup's
+/// "How would you like to set up?" (Views/Setup) with the iPhone's ways to an owner key.
 /// Settings stays reachable for Units and Developer options' Simulation, as Android's Skip leads to Home's gear.
 struct EmptyHome: View {
     @EnvironmentObject private var router: Router
@@ -31,7 +31,10 @@ struct EmptyHome: View {
         VoltPage(title: L.welcomeTitle, subtitle: L.emptyScooters) {
             EmptyView()
         } bottom: {
-            Button(L.getStarted) { router.path = [.add] }
+            Button(L.getStarted) {
+                SetupSession.shared.reset()
+                router.path = [.setup(.path)]
+            }
                 .buttonStyle(VoltPrimaryButtonStyle())
         }
         .toolbar {

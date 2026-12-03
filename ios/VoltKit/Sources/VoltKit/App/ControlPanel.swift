@@ -37,6 +37,15 @@ public final class ControlPanel {
         /// The confirmed state changed this many times (haptics follow it).
         public let confirmations: Int
 
+        /// The bar with a tap LockTapQueue still holds (riding mode's stopped-only wait, LockControl.shown()): the queued
+        /// side with the waiting spinner, and the next tap toward the confirmed side, which takes the queued one back.
+        /// Unchanged when nothing is queued or a change is already in flight.
+        public func holding(_ queued: Bool?) -> LockBar {
+            guard let queued, !pending else { return self }
+            return LockBar(state: state, live: live, pending: true, pendingLocks: queued, target: !queued, note: nil,
+                           confirmations: confirmations)
+        }
+
         /// The bar's state word: Locked, Unlocked, Updating…, a last-known word, or Lock state unknown.
         public var word: String {
             if pending { return ControlsText.lockUpdating }

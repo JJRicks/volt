@@ -30,12 +30,12 @@ final class RidesArea: VoltArea {
         }) { s, model, router in
             // All rides & compare's scenes (RenderRides.seedHistory): the list, a ride's details and chart, a comparison.
             model.rides.open()
-            model.rides.settings.set(s == "ride-graph" ? ["power_w", "speed_kmh", "voltage_v"] : ["power_w", "speed_kmh"], forKey: "ride_chart_series")
+            model.rides.settings.set(s == "ride-graph" || s.hasSuffix("-several") ? ["power_w", "speed_kmh", "voltage_v"] : s.hasSuffix("-one") ? ["power_w"] : ["power_w", "speed_kmh"], forKey: "ride_chart_series")
             if s == "ride-compare" { model.rides.comparisonChoice = Array(RenderRides.historyIds.prefix(2)); RenderRides.openComparison = true }
-            let detail = s == "ride-detail" || s == "ride-graph" || s.hasPrefix("ride-export")
+            let detail = s == "ride-detail" || s == "ride-graph" || s.hasPrefix("ride-export") || s.hasPrefix("ride-chart-full")
             router.path = detail ? [.ride, .rides, .rideDetail(RenderRides.historyIds.first ?? "")] : [.ride, .rides]
         }
-        r.scene(where: { $0.hasPrefix("rides-") || $0 == "home-recording" || $0 == "home-undo" }, savedScooters: true, options: { screen in
+        r.scene(where: { ($0.hasPrefix("rides-") && $0 != "rides-all") || $0 == "home-recording" || $0 == "home-undo" }, savedScooters: true, options: { screen in
             try? FileManager.default.removeItem(at: ridesRoot)
             return AreaRegistry.ModelOptions(ridesRoot: ridesRoot) { model in
                 if screen == "rides-three" || screen == "rides-loading" { RenderRides.seed(ridesRoot) }

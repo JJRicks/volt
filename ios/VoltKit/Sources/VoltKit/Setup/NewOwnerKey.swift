@@ -65,14 +65,39 @@ public enum NewOwnerKey {
         guard let address, !address.isEmpty else { return .ELSEWHERE }
         let t = tie(record)
         if t.isEmpty { return .TIE }
-        return JavaText.equalsIgnoreCase(t, address) ? .SEND : .ELSEWHERE
+        return FindNearby.sameAddress(t, address) ? .SEND : .ELSEWHERE
+    }
+
+    /// The saved address `offer` may trust: only one an owner check has accepted (a serial is saved only then). The
+    /// iPhone saves the scan's address when a scooter is added, before any owner check, so a made key's profile has an
+    /// address before its scooter accepted the key; that address counts as none, so the first offer still ties the key.
+    /// An accepted profile whose advertisement carried no address still counts as accepted (its serial stands in).
+    public static func acceptedAddress(saved: String?, serial: String?) -> String? {
+        guard let serial, !serial.isEmpty else { return nil }
+        guard let saved, !saved.isEmpty else { return serial }
+        return saved
+    }
+
+    /// The tie for a scooter whose advertisement carries no hardware address: this phone's identifier for it (iPhone
+    /// only; CoreBluetooth exposes no MAC).
+    public static func peripheralAddress(_ identifier: String) -> String { "peripheral " + identifier }
+
+    /// The made keys' records in this phone's preferences (app_settings, as Android keeps them).
+    public final class PrefRecords: Records {
+        private let prefs: Prefs
+        public init(_ prefs: Prefs) { self.prefs = prefs }
+        public func get(_ key: String) -> String? {
+            if case .string(let v)? = prefs.raw("app_settings", key) { return v }
+            return nil
+        }
+        public func write(_ key: String, _ value: String?) throws -> Bool { prefs.setRaw(value.map { .string($0) }, "app_settings", key) }
     }
 
     /// The record after an owner-check refusal from `address`: the tie goes (still offered); anything else unchanged.
     public static func afterRefusal(_ record: String?, address: String?) -> String? {
         let t = tie(record)
         guard let address else { return record }
-        return !t.isEmpty && JavaText.equalsIgnoreCase(t, address) ? OFFERED : record
+        return !t.isEmpty && FindNearby.sameAddress(t, address) ? OFFERED : record
     }
 
     /// The made keys' records as Android's SharedPreferences holds them: an edit changes memory first, and the write

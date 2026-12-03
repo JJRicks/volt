@@ -48,6 +48,16 @@ public final class RideRecorder {
         public let summary: RideStore.Summary?
         /// Too short to keep: held for Undo (undoOffer names it).
         public let discarded: Bool
+        /// The ride's scooter (the automatic end's policy profile), nil for a stop with no automatic end armed.
+        public var profile: String? = nil
+        /// The automatic end saw the scooter off on a live link (RideAutoStopPolicy.seenOffWhileLinked): OffReconnectHold.
+        public var seenOffWhileLinked = false
+
+        public init(rideId: String, reason: String, summary: RideStore.Summary?, discarded: Bool, profile: String? = nil,
+                    seenOffWhileLinked: Bool = false) {
+            self.rideId = rideId; self.reason = reason; self.summary = summary; self.discarded = discarded
+            self.profile = profile; self.seenOffWhileLinked = seenOffWhileLinked
+        }
         /// Parked, went quiet, no motion or charging: counts for RideAutoEnds, kept or not.
         public var endedByItself: Bool { summary?.endedByItself ?? false }
     }
@@ -201,6 +211,7 @@ public final class RideRecorder {
         // After a failed write, a torn last record is removed first (RideStore.repairTail), so STOP never follows half a
         // row, whichever stop this is (the rider's, an automatic end, a charge). iPhone-only: Android's stop appends after it.
         if repairBeforeStop { try library.repairActiveTail() }
+        let ended = autoStop
         autoStop = nil
         // The rider's own stop is the only one that holds auto-record, set before anything could start a new recording.
         if reason.isEmpty { autoStart.riderStoppedRecording() }
@@ -209,7 +220,8 @@ public final class RideRecorder {
         let discarded = library.lastStopDiscarded
         if discarded { undoOffer = id; undoOfferedAt = monoMs }
         library.hold.purge(nowWallMs: wallMs)
-        return StopOutcome(rideId: id, reason: reason, summary: summary, discarded: discarded)
+        return StopOutcome(rideId: id, reason: reason, summary: summary, discarded: discarded, profile: ended?.profile,
+                           seenOffWhileLinked: ended?.seenOffWhileLinked ?? false)
     }
 
     /// At launch, a recovered ride whose last row is older than the longest countdown (by the journal's own times, not

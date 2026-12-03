@@ -1,0 +1,366 @@
+// Android's battery alerts in ScooterService (ensureAlertPolicy to chargeAlarmPlaying, updateChargeAlerts,
+// deliverChargeAlert, alertNotice, alertPausedNotice, startChargeAlarm, stopChargeAlarm), driving VoltKit's
+// ChargeAlertPolicy for the selected scooter. Nothing here sends anything to a scooter: it reads the session's charging
+// state and battery percentage with their own freshness and the link, and posts notices 76 and 77 through Notices.
+//
+// Saved per scooter under Android's names: `charge_alerts_<id>` (the choices, carried by a backup) and
+// `charge_alert_state_<id>` (the charge in progress, this phone only). A simulation never alerts or saves anything.
+//
+// iPhone differences (IOS-ANDROID-DIFFERENCES.md): the alarm is a time-sensitive notification with the default sound,
+// posted again every ALARM_REPEAT_MS while it sounds (Android loops the alarm tone for ALARM_MS); iOS runs no timers
+// in the background, so out of sight the watch, the repeats and the timeout run on each wake (a charging scooter's own
+// reports wake Volt about once a second while the link is up).
+
+import Combine
+import Foundation
+import UIKit
+import VoltKit
+
+final class ChargeAlertHub: ObservableObject {
+    /// ScooterService.ALARM_MS: the alarm sounds for at most a minute.
+    static let ALARM_MS: Int64 = 60_000
+    /// How often the sounding alarm's notice sounds again (iOS plays a notification's sound once).
+    static let ALARM_REPEAT_MS: Int64 = 10_000
+
+    /// An alert as it fired (ScooterService.AlertShown): its words render when shown.
+    struct Shown: Equatable {
+        let event: ChargeAlertPolicy.Event
+        let level: Int
+        let percent: Int
+        let scooter: String
+        let scope: String
+        /// When it fired (session clock), so a dialog closing clears only its own alert.
+        var firedMono: Int64 = 0
+        var title: String { ChargeAlertPolicy.alertTitle(event, level) }
+        var text: String { ChargeAlertPolicy.alertText(event, scooter, percent) }
+    }
+
+    /// The selected scooter's choices (Settings.OFF without one).
+    @Published private(set) var settings = ChargeAlertPolicy.Settings.OFF
+    /// A charge alert is armed for this charge (chargeAlertWatching).
+    @Published private(set) var watching = false
+    /// The alarm sounds now (chargeAlarmPlaying).
+    @Published private(set) var sounding = false
+    /// An alert that fired in sight, for the root's dialog (pendingChargeAlert); the dialog clears it.
+    @Published private(set) var pending: Shown?
+    /// The alerts sheet, presented from the app's root over whatever shows (MainActivity.showChargeAlerts): from the
+    /// Battery page's rows and from Home's Alerts quick action.
+    @Published var sheetShown = false
+
+    private weak var model: AppModel?
+    private let defaults: UserDefaults
+    private var policy: ChargeAlertPolicy?
+    private var policyScope = ""
+    private var updating = false
+    /// chargeAlertHold() as the work policy last saw it.
+    private(set) var held = false
+    /// The last alert (alertShown) and whether Notify me keeps its notice after the alarm (alertNoticeKept).
+    private(set) var shown: Shown?
+    private var noticeKept = false
+    /// When the alarm ends, and when its notice last sounded, on the session clock; 0 when silent.
+    private var alarmEndMono: Int64 = 0
+    private var alarmSoundedMono: Int64 = 0
+    private var connectionWatch: AnyCancellable?, modelWatch: AnyCancellable?, noticeWatch: AnyCancellable?
+    private var liveWatch: AnyCancellable?
+    private var timer: Timer?
+    private var lastVisible: Bool?
+    private var observers: [NSObjectProtocol] = []
+
+    /// Tests: "Volt is on screen" (UIApplication's active state otherwise), and the clocks.
+    var visibleSource: (() -> Bool)?
+    var monoSource: (() -> Int64)?
+    var wallSource: (() -> Int64)?
+
+    init(model: AppModel, defaults: UserDefaults) {
+        self.model = model
+        self.defaults = defaults
+        model.notices.alarmAction = { [weak self] scope, dismissed in self?.alarmAction(scope, dismissed) }
+        // The Live Activity follows the watch and the alarm (its facts read them). Wired here, not in NoticeWiring: the
+        // notices are built before this hub, and building it from there would build the notices again.
+        liveWatch = objectWillChange.sink { [weak model] _ in model?.notices.live?.changed() }
+        modelWatch = model.$connection.sink { [weak self] next in DispatchQueue.main.async { self?.attach(next) } }
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.visibleChanged(true)
+        })
+        observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.visibleChanged(false)
+        })
+    }
+
+    deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+
+    // MARK: what the page, the root and the work policy read
+
+    var visible: Bool { visibleSource?() ?? (UIApplication.shared.applicationState == .active) }
+    private var notices: Notices? { model?.notices }
+    private var connection: ScooterConnection? { model?.connection }
+
+    /// Android's chargeAlertsOffered(): the selected scooter's model has no charge limit of its own, judged on the live
+    /// model while connected to it, else its saved model.
+    var offered: Bool { ChargeAlertPolicy.offered(descriptor()) }
+    /// The scooter they're for: the selected saved scooter (never a simulation).
+    func scope() -> String { model?.activeScooter?.id.uuidString ?? "" }
+
+    /// The live model while this scooter is connected (or the simulation's), else the saved scooter's.
+    func descriptor() -> DeviceDescriptor? {
+        if let c = connection, c.isSimulated { return c.session?.descriptor }
+        guard let saved = model?.activeScooter else { return nil }
+        if let c = connection, c.scooterID == saved.id, c.phase == .ready, let s = c.session, s.state == .ready { return s.descriptor }
+        return DeviceDescriptor.of(serial: saved.serial, advertisedPid: saved.advertisedPid)
+    }
+
+    private var simulating: Bool { connection?.isSimulated == true }
+    /// Android's alertNotificationsAllowed() / alertWatchAllowed(): Volt's notifications allowed.
+    var notificationsAllowed: Bool { notices?.allowed ?? false }
+
+    /// Android's chargeAlertHold(): a watched charge (bounded by the policy) or a sounding alarm keeps the connection.
+    var hold: Bool {
+        guard !simulating, let policy else { return false }
+        return sounding || policy.watching() && notificationsAllowed
+    }
+
+    func nowMono() -> Int64 { monoSource?() ?? connection?.nowMs ?? SessionClock.continuousMs() }
+    func nowWall() -> Int64 { wallSource?() ?? Int64((Date().timeIntervalSince1970 * 1000).rounded(.down)) }
+
+    /// The battery percentage the watch last saw and whether it is fresh (the Live Activity's watch words).
+    var watchPercent: (percent: Int?, fresh: Bool) { (policy?.percent(), policy?.percentFresh() ?? false) }
+
+    /// The notices the sheet's permission line follows.
+    var noticesForSheet: Notices? { notices }
+
+    /// MainActivity.chargeAlertsShortcut and showChargeAlerts (Home's Alerts quick action, the rows): opens the sheet,
+    /// or returns why not in Android's words (no scooter chosen; the resolver's reason where the model has its own
+    /// charge limit or isn't identified).
+    @discardableResult
+    func showSheet() -> String? {
+        guard model?.activeScooter != nil else { return L.alertChooseScooter }
+        if let reason = missing() { return CapabilityResolver.text(reason) }
+        sheetShown = true
+        return nil
+    }
+
+    /// ChargeAlertPolicy.missing on this scooter's descriptor (ScooterService.chargeAlertsMissing); nil when offered.
+    func missing() -> CapabilityResolver.Reason? {
+        guard let d = descriptor() else { return .notConnected }
+        if !d.simulated && d.pidSource == .none { return .modelNotIdentified }
+        return ChargeAlertPolicy.offered(d) ? nil : .modelExcluded
+    }
+
+    // MARK: the owner's choices
+
+    /// setChargeAlerts: saved per scooter at once; a level already passed this charge never alerts on saving.
+    @discardableResult
+    func set(_ next: ChargeAlertPolicy.Settings) -> Bool {
+        let here = scope()
+        guard !here.isEmpty else { return false }
+        ensurePolicy()
+        if let pref = PrefsRegistry.App.chargeAlerts(here) { prefs.set(pref, next.encode()) }
+        policy?.settings(next)
+        saveState()
+        if !next.alarm { stopAlarm() }
+        update()
+        return true
+    }
+
+    /// skipChargeAlert: no charge alert for the rest of this charge; the alert stays on for the next one.
+    func skip() {
+        ensurePolicy()
+        guard let policy else { return }
+        policy.skip()
+        saveState()
+        update()
+    }
+
+    // MARK: following the connection
+
+    private func attach(_ next: ScooterConnection?) {
+        // Home's time to the alert level (ScooterService.chargeAlertEstimate), for the selected scooter's own choices.
+        next?.chargeAlertLevel = { [weak self] soc in
+            guard let self, !self.simulating else { return nil }
+            return ChargeAlertPolicy.countdownLevel(self.offered, self.settings, soc)
+        }
+        connectionWatch = next?.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { self?.update() } }
+        timer?.invalidate()
+        timer = next == nil ? nil : Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.update() }
+        update()
+    }
+
+    private var prefs: Prefs { Prefs(UserDefaultsPrefStorage(defaults)) }
+
+    /// ensureAlertPolicy: the selected scooter's policy, from its saved choices and charge state.
+    private func ensurePolicy() {
+        let id = scope()
+        if id == policyScope && (policy != nil || id.isEmpty) { return }
+        policyScope = id
+        guard !id.isEmpty else { policy = nil; return }
+        let choices = PrefsRegistry.App.chargeAlerts(id).flatMap { prefs.get($0) }
+        let state = PrefsRegistry.App.chargeAlertState(id).flatMap { prefs.get($0) }
+        policy = ChargeAlertPolicy(ChargeAlertPolicy.Settings.decode(choices), ChargeAlertPolicy.State.decode(state))
+    }
+
+    private func saveState() {
+        guard let policy, policy.takeDirty(), !policyScope.isEmpty,
+              let pref = PrefsRegistry.App.chargeAlertState(policyScope) else { return }
+        prefs.set(pref, policy.state.encode())
+    }
+
+    /// The link as the policy sees it (ScooterService.updateChargeAlerts): CONNECTED to this scooter, RECONNECTING after a
+    /// loss being retried, else LOST.
+    private func link(_ here: String) -> ChargeAlertPolicy.Link {
+        guard let c = connection, c.scooterID?.uuidString == here else { return .lost }
+        switch c.phase {
+        case .ready: return c.session?.state == .ready ? .connected : .reconnecting
+        case .searching, .connecting, .reconnecting, .checkingOwner, .opening: return .reconnecting
+        default: return .lost
+        }
+    }
+
+    /// updateChargeAlerts: every reading, connection change and two-second tick (each wake out of sight).
+    func update() {
+        guard !updating, let model else { return }
+        updating = true
+        defer { updating = false }
+        ensurePolicy()
+        let here = scope()
+        if let policy {
+            let offered = self.offered
+            if model.activeScooter == nil || simulating || !policy.settings.any() || !offered {
+                policy.idle()
+            } else {
+                let l = link(here)
+                // This scooter's readings, live or not: each carries its own time, and the policy judges freshness.
+                let t = connection?.scooterID?.uuidString == here ? connection?.session?.telemetry : nil
+                let state = t?.metric("charging_state"), soc = t?.metric("battery_percent")
+                let event = policy.step(nowMono(), nowWall(), true, visible || notificationsAllowed, l,
+                                        state?.numericValue, state?.updatedMs ?? 0, soc?.numericValue, soc?.updatedMs ?? 0)
+                saveState()
+                if event != .none { deliver(event, here) }
+            }
+        }
+        // The alarm's timeout and its repeats run here (each wake).
+        if sounding {
+            let now = nowMono()
+            if now >= alarmEndMono { stopAlarm() }
+            else if now - alarmSoundedMono >= ChargeAlertHub.ALARM_REPEAT_MS { soundAgain(now) }
+        }
+        let nextSettings = policy?.settings ?? .OFF
+        if settings != nextSettings { settings = nextSettings }
+        let nextWatching = !simulating && (policy?.watching() ?? false)
+        if watching != nextWatching { watching = nextWatching }
+        let nextHeld = hold
+        if nextHeld != held {
+            held = nextHeld
+            if nextHeld { notices?.withdraw(.alertPaused, here) }
+            model.applyWorkPolicy()
+        }
+    }
+
+    /// deliverChargeAlert: in sight a dialog (and the alarm, if chosen); out of sight the alert notice and/or the alarm.
+    private func deliver(_ event: ChargeAlertPolicy.Event, _ here: String) {
+        // The scooter's name as Volt shows it (Android's profile name, or its default name's words).
+        let name = model.flatMap { m in m.activeScooter.map(m.displayName) } ?? ""
+        if event == .paused || event == .timeLimit {
+            if !visible {
+                notices?.post(NoticeRequest(kind: .alertPaused, scope: here, title: ChargeAlertPolicy.alertTitle(event, 0),
+                                            body: ChargeAlertPolicy.alertText(event, name, 0)))
+            }
+            return
+        }
+        guard let policy else { return }
+        let choice = policy.settings
+        let level = event == .low ? choice.lowBelow : event == .full ? 100 : choice.chargeAt
+        let alert = Shown(event: event, level: level, percent: policy.percent() ?? level, scooter: name, scope: here,
+                          firedMono: nowMono())
+        shown = alert
+        if choice.alarm { startAlarm() }
+        // In sight: Volt's dialog; the alarm is the sounding notice's sound alone (the system center shows no banner
+        // for it while Volt is in front), taken back when the alarm ends.
+        if visible { pending = alert; if sounding { alertNotice(keep: false) }; return }
+        if choice.notify || sounding { alertNotice(keep: choice.notify) }
+    }
+
+    /// alertNotice: notice 76, time-sensitive with the sound while the alarm sounds (carrying Stop), else active and
+    /// silent; with Notify me off it is only the alarm's and goes when the alarm ends.
+    private func alertNotice(keep: Bool) {
+        noticeKept = keep
+        guard let alert = shown, keep || sounding else { return }
+        var r = NoticeRequest(kind: .chargeAlert, scope: alert.scope, title: alert.title, body: alert.text)
+        r.level = sounding ? .timeSensitive : .active
+        r.sound = sounding
+        notices?.post(r)
+        if sounding { alarmSoundedMono = nowMono() }
+    }
+
+    /// The sounding alarm's notice again, so it sounds again (posting the same request twice is a no-op).
+    private func soundAgain(_ now: Int64) {
+        guard let alert = shown else { return }
+        notices?.withdrawShowing(.chargeAlert, alert.scope)
+        alertNotice(keep: noticeKept)
+        alarmSoundedMono = now
+    }
+
+    /// startChargeAlarm: for at most ALARM_MS; never twice at once.
+    private func startAlarm() {
+        guard !sounding else { return }
+        sounding = true
+        let now = nowMono()
+        alarmEndMono = now + ChargeAlertHub.ALARM_MS
+        alarmSoundedMono = now
+    }
+
+    /// stopChargeAlarm: Stop, the timeout, the swipe, Volt coming to the front, the in-app dialog or the alarm switched
+    /// off. Notify me keeps the notice, silent, if it still shows; alarm only removes it.
+    func stopAlarm() {
+        guard sounding else { return }
+        sounding = false
+        alarmEndMono = 0
+        alarmSoundedMono = 0
+        if let alert = shown, notices?.showing[NoticeRequest.id(.chargeAlert, alert.scope)] != nil {
+            if noticeKept { alertNotice(keep: true) } else { notices?.withdraw(.chargeAlert, alert.scope) }
+        }
+        update()
+    }
+
+    /// The notice's Stop (dismissed false) or its swipe (dismissChargeAlert: gone, kept or not).
+    private func alarmAction(_ scope: String, _ dismissed: Bool) {
+        if dismissed {
+            noticeKept = false
+            notices?.withdraw(.chargeAlert, scope)
+        }
+        stopAlarm()
+    }
+
+    /// The in-app dialog closed (MainActivity.maybeShowChargeAlert's dismiss): the alert is shown and the alarm ends.
+    /// Only the alert that dialog showed: a newer one waiting behind it stays, with its alarm (nil: whatever waits).
+    func dialogClosed(_ alert: Shown? = nil) {
+        guard alert == nil || pending == alert else { return }
+        pending = nil
+        stopAlarm()
+    }
+
+    /// Volt came to the front (ScooterService.setVisible): the alarm ends, a paused or timed-out watch may hold again,
+    /// and the paused notice goes.
+    func visibleChanged(_ nowVisible: Bool) {
+        defer { lastVisible = nowVisible }
+        guard nowVisible, lastVisible != true else { update(); return }
+        stopAlarm()
+        policy?.resume()
+        let here = scope()
+        if !here.isEmpty { notices?.withdraw(.alertPaused, here) }
+        update()
+    }
+
+    #if DEBUG
+    /// Renders: the alert at the chosen level as it fires in sight, the alarm sounding (no notice, no sound).
+    func renderAlert(name: String) {
+        let here = scope()
+        pending = Shown(event: .charge, level: settings.chargeAt, percent: settings.chargeAt, scooter: name, scope: here,
+                        firedMono: nowMono() + 1)
+        sounding = settings.alarm
+    }
+    #endif
+
+    /// The rider tapped Notify me on: iOS's prompt, the first time only (as Android's alerts ask).
+    func askForNotifications() { notices?.askFromTap { [weak self] _ in self?.update() } }
+}

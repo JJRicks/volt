@@ -19,6 +19,16 @@ final class AppModel: ObservableObject {
     let maintenance: MaintenanceBook
     /// Ride recording and the recent rides (RideController).
     let rides: RideController
+    /// The readings history (Android's TelemetryHistory): Application Support/databases/telemetry-history.db, the file a
+    /// backup carries (AppBackupStorage.database). Display data only.
+    let history: TelemetryHistory
+    /// What feeds it from the connection (ScooterService.observeTelemetry and persistHistory); "history_enabled" (Data &
+    /// history's switch, default on) decides the timelines, never the latest snapshot.
+    private(set) lazy var historyObserver: HistoryObserver = { [settings, history] in
+        HistoryObserver(enabled: { Prefs(UserDefaultsPrefStorage(settings)).get(PrefsRegistry.App.historyEnabled) ?? true }) { profile, snapshot, session, enabled in
+            history.record(profile, snapshot, session: session, enabled: enabled)
+        }
+    }()
     /// The rider's Disconnects (BleController.intentionalDisconnectSequence): each cancels a ride's automatic end.
     private(set) var riderDisconnects: Int64 = 0
     private let makeScheduler: () -> SessionScheduler
@@ -26,6 +36,8 @@ final class AppModel: ObservableObject {
     private let policyClock: SessionScheduler
     /// The ten-second stop's state (ScooterService.applyVisibility and backgroundStop).
     private(set) var backgroundStop = BackgroundStop()
+    /// Android's OffReconnectHold: no automatic reconnect out of sight after a ride ended with the scooter off.
+    let offHold = OffReconnectHold()
     /// Each armed stop's timer carries this; a later arm or a cancel makes older ones do nothing.
     private var stopToken = 0
     /// iOS suspends an app soon after it leaves the screen, and a suspended app's timers don't run: the ten seconds are
@@ -39,6 +51,9 @@ final class AppModel: ObservableObject {
     private var connectionWatch: AnyCancellable?
     /// Scheduled charging and Charge done by (the Battery & charging page): one controller, a record per scooter.
     private(set) lazy var chargeSchedule = ChargeScheduleHub(model: self, defaults: settings)
+    private(set) lazy var chargeAlerts = ChargeAlertHub(model: self, defaults: settings) // battery alerts (Views/Battery/ChargeAlertHub.swift)
+    /// Charge recording, Charge history and what the saved charges teach (ChargeRecordingController; AppModel+Charging).
+    private(set) lazy var charges = makeCharges()
     private(set) lazy var notices: Notices = makeNotices() // notifications (Notifications/NoticeWiring.swift)
     private(set) lazy var restoration = RestorationHost(model: self) // Bluetooth state restoration (Connection/Restoration.swift)
     private var refreshTimer: Timer?
@@ -52,6 +67,7 @@ final class AppModel: ObservableObject {
         maintenance = MaintenanceBook(storage: UserDefaultsMaintenanceStorage(settings))
         self.policyClock = policyClock ?? DispatchSessionScheduler()
         rides = RideController(root: ridesRoot ?? RideController.applicationSupport(), settings: settings, clock: self.policyClock)
+        history = TelemetryHistory(file: (ridesRoot ?? RideController.applicationSupport()).appendingPathComponent("databases/" + TelemetryHistory.NAME))
         store = SavedScooterStore(storage: storage)
         keys = OwnerKeyStore(backend: secrets)
         self.bluetooth = bluetooth
@@ -61,7 +77,9 @@ final class AppModel: ObservableObject {
         rides.facts = { [weak self] in self?.rideFacts() ?? RideController.Facts() }
         rides.onRecordingChanged = { [weak self] in self?.objectWillChange.send(); self?.applyWorkPolicy() }
         rides.backgroundTime = { [weak self] in self?.holdBackgroundTime }
+        rides.onAutoEnded = { [weak self] in self?.rideEndedAutomatically($0) }
         _ = chargeSchedule // follows every connection from launch (observe only: it never writes at connect)
+        charges.open() // Android opens its charge store when its service starts: an interrupted recording is closed now
         _ = notices // the launch replan and a tap that opened Volt (Notifications/NoticeWiring.swift)
     }
 
@@ -105,17 +123,17 @@ final class AppModel: ObservableObject {
     /// owner check, so a mistyped key never replaces the one that works. A key already waiting is replaced or dropped
     /// only once the owner confirms they've saved it (pendingKeyAtRisk); otherwise this throws pendingKeyNotSaved.
     @discardableResult
-    func add(_ sighting: ScanSighting, keyText: String, name: String, pendingKeySaved: Bool = false) throws -> SavedScooter {
+    func add(_ sighting: ScanSighting, keyText: String, name: String, pendingKeySaved: Bool = false, id: UUID? = nil) throws -> SavedScooter {
         // MoreScreen.canChangeScooter first: nothing is saved and the active scooter stays while a ride records.
         if let why = scooterChangeUnavailable() { throw AddError.changeUnavailable(why) }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let added = try addScooter(sighting, keyText: keyText, trimmedName: trimmedName, pendingKeySaved: pendingKeySaved)
+        let added = try addScooter(sighting, keyText: keyText, trimmedName: trimmedName, pendingKeySaved: pendingKeySaved, id: id)
         // Android's ScooterProfiles.create selects the new profile: it becomes the one Home shows.
         select(added.id)
         return added
     }
 
-    private func addScooter(_ sighting: ScanSighting, keyText: String, trimmedName: String, pendingKeySaved: Bool) throws -> SavedScooter {
+    private func addScooter(_ sighting: ScanSighting, keyText: String, trimmedName: String, pendingKeySaved: Bool, id: UUID?) throws -> SavedScooter {
         if let existing = ScooterMatcher.match(sighting.candidate, among: store.scooters)?.scooter {
             if pendingKeyAtRisk(sighting, keyText: keyText) != nil,
                !ForgetGate.mayForget(hasKey: true, ownerConfirmedSaved: pendingKeySaved) {
@@ -134,10 +152,14 @@ final class AppModel: ObservableObject {
                 else { try keys.savePending(keyText, for: existing.id) }
             }
             store.record(existing.id, peripheralID: sighting.id, address: sighting.address, advertisedPid: sighting.advertisedPid)
-            if !trimmedName.isEmpty, var s = store.scooter(existing.id) { s.name = trimmedName; store.put(s) }
+            if !trimmedName.isEmpty, var s = store.scooter(existing.id) {
+                s.name = trimmedName; store.put(s)
+                AppBackupStorage.nameTyped(defaults: settings, existing.id)
+            }
             return store.scooter(existing.id) ?? existing
         }
-        let scooter = SavedScooter(name: trimmedName, peripheralID: sighting.id, hardwareAddress: sighting.address?.text,
+        // id: setup's made key has its record written under the new scooter's ID first (NewOwnerKey.recordNew).
+        let scooter = SavedScooter(id: id ?? UUID(), name: trimmedName, peripheralID: sighting.id, hardwareAddress: sighting.address?.text,
                                    advertisedPid: sighting.advertisedPid ?? "")
         try keys.save(keyText, for: scooter.id)
         store.put(scooter)
@@ -172,8 +194,21 @@ final class AppModel: ObservableObject {
         try? keys.remove(for: id)
         LastKnownStore(defaults: settings).remove(id)
         maintenance.forget(id)
+        // Its odometer record goes, kept by serial so setting the same scooter up again still carries a reset over.
+        odometerCarry.forget(id.uuidString, serial: store.scooter(id)?.serial)
         store.remove(id)
         return true
+    }
+
+    /// ScooterService.clearHistory: readings reported before now are never written again for those scooters, then the
+    /// history's rows and snapshots go (nil: every scooter). Home's last readings go with them, as Android's display
+    /// cache does: the kept ones, and an offline connection's.
+    func clearHistory(_ profile: String?, completion: @escaping () -> Void) {
+        historyObserver.cleared(profile, monoNow: connection?.nowMs ?? 0)
+        let lastKnown = LastKnownStore(defaults: settings)
+        if let profile { if let id = UUID(uuidString: profile) { lastKnown.remove(id) } } else { lastKnown.removeAll() }
+        if let c = connection, let id = c.scooterID, profile == nil || profile == id.uuidString { c.historyCleared() }
+        history.clear(profile, completion)
     }
 
     // MARK: connections
@@ -181,19 +216,21 @@ final class AppModel: ObservableObject {
     /// The connection for this saved scooter, starting one if needed. Connecting a scooter makes it the active one
     /// (Android's My scooters: Connect uses that profile), so Home shows it.
     @discardableResult
-    func connect(_ id: UUID, addPick: UUID? = nil, fresh: Bool = false) -> ScooterConnection? {
+    func connect(_ id: UUID, addPick: UUID? = nil, fresh: Bool = false, findAt: UUID? = nil) -> ScooterConnection? {
         if stoppedForBackup { return nil }
         guard store.scooter(id) != nil else { return nil }
         // A change of scooter (not the one connected, or with none, not the selected one) waits for the ride library and
         // never ends a recording.
         let changing: Bool = connection.map { $0.scooterID != id } ?? (activeScooter?.id != id)
         if changing, refuseScooterChange() { return nil }
+        // The rider connects: automatic reconnects resume (BleController.resumeReconnects).
+        offHoldReleased(id)
         select(id)
         if let connection, connection.scooterID == id, !fresh {
             if connection.phase == .closed || connection.phase == .idle || isStopped(connection.phase) { connection.start() }
             return connection
         }
-        let c = makeConnection(id, addPick: addPick)
+        let c = makeConnection(id, addPick: addPick, findAt: findAt) // findAt: Find it nearby's confirmed pick (Views/Setup)
         use(c)
         c.start()
         return c
@@ -206,29 +243,46 @@ final class AppModel: ObservableObject {
         use(makeConnection(id, addPick: nil))
     }
 
-    private func makeConnection(_ id: UUID, addPick: UUID?) -> ScooterConnection {
+    private func makeConnection(_ id: UUID, addPick: UUID?, findAt: UUID? = nil) -> ScooterConnection {
         let scooter = store.scooter(id)!
         dropConnection()
         let store = self.store, keys = self.keys, settings = self.settings
         let scheduler = makeScheduler()
         let transport = makeTransport?(id, scheduler)
-            ?? BluetoothTransport(hub: bluetooth, saved: { store.scooter(id) }, allSaved: { store.scooters })
+            ?? BluetoothTransport(hub: bluetooth, saved: { store.scooter(id) }, allSaved: { store.scooters }, target: findAt)
         let c = ScooterConnection(scooterID: id, title: displayName(scooter), transport: transport, scheduler: scheduler,
                                   saved: { store.scooter(id) }, allSaved: { store.scooters },
                                   keyFor: { keys.keyForOwnerCheck(id) },
-                                  keyUnreadable: { keys.keyStateForOwnerCheck(id) == .unreadable }, addPick: addPick)
-        c.onOpened = { serial, candidate, pid in
+                                  keyUnreadable: { keys.keyStateForOwnerCheck(id) == .unreadable }, addPick: addPick, findPick: findAt)
+        c.madeKeys = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))) // setup screens: the made-key tie
+        // Setup's recovery never removes or strips a scooter whose key passed an owner check (SetupAcceptance).
+        c.onOwnerAccepted = { SetupAcceptance.record(id, settings: settings) }
+        c.onFindRefused = { serial, candidate in
+            FindNearbyModel.otherSaved(id, serial: serial, candidate: candidate, store: store)
+                .map { TextCatalog.string("ble_failed_other_saved", AppModel.displayName($0)) }
+        }
+        c.onOpened = { [weak c] serial, candidate, pid in
+            SetupAcceptance.record(id, settings: settings)
             // The owner check passed: a new key from Add becomes the saved one.
             keys.promotePending(for: id)
             // A profile restored as a shared user's is its owner's from here (Replace everything then guards its key).
             AppBackupStorage.ownerKeyAccepted(defaults: settings, id)
             store.record(id, peripheralID: candidate?.peripheralID, address: candidate?.hardwareAddress, advertisedPid: pid, serial: serial)
+            // Find it nearby: the saved serial answered at the new address, which replaces the old (Views/Setup).
+            if c?.findPick != nil { FindNearbyModel.saveFound(id, serial: serial, candidate: candidate, store: store) }
         }
         // Home's last-known readings (Android's TelemetryHistory "latest"): kept per scooter, shown after a restart.
         let lastKnown = LastKnownStore(defaults: settings)
         if let kept = lastKnown.load(id) { c.restore(kept) }
         c.onLastKnown = { lastKnown.save($0, for: id) }
+        // The readings history (Android's TelemetryHistory, fed as ScooterService.observeTelemetry feeds it).
+        let observer = historyObserver
+        c.onHistory = { metrics, linkUp, mono in
+            observer.observe(profile: id.uuidString, linkUp: linkUp, metrics: metrics, monoNow: mono, wallNow: Int64(Date().timeIntervalSince1970 * 1000))
+        }
         c.onOdometer = { [weak maintenance] km, bits in maintenance?.observe(id.uuidString, km: km, bits: bits) }
+        wireOffHold(c, id)
+        wireOdometerCarry(c, id)
         c.onStopped = { failure in
             // A new key is dropped only when the scooter refused it; any other stop (another scooter, unsupported
             // firmware...) keeps it for the next attempt and shows the real failure. The saved key was never touched.
@@ -287,6 +341,13 @@ final class AppModel: ObservableObject {
         cancelBackgroundStop()
         stoppedForBackup = true
         MaintenanceJob.paused = true
+        // Nothing of this model reacts any more (#724 r2): no replan on a clock or zone change and no "seen" written
+        // (F01), no background refresh cancelled or asked for under the model that replaces it (F03), and a tap waits
+        // for that model (F04).
+        for observer in notices.observers { NotificationCenter.default.removeObserver(observer) }
+        notices.observers = []
+        notices.maintenance?.jobNeeded = nil
+        notices.holdTaps = true
     }
 
     /// Another scooter, a simulation or Forget replaces the connection: the old one closes and goes.
@@ -307,7 +368,7 @@ final class AppModel: ObservableObject {
             self?.objectWillChange.send()
             // A Bluetooth event that wakes a suspended app runs an overdue background stop (the timer couldn't), after
             // this change has been published.
-            DispatchQueue.main.async { self?.checkBackgroundStopOnWake(); self?.rides.linkChanged() }
+            DispatchQueue.main.async { self?.checkBackgroundStopOnWake(); self?.charges.linkChanged(); self?.rides.linkChanged() }
         }
         // The charging rule ages its readings: re-read them every few seconds even if nothing arrives.
         refreshTimer?.invalidate()
@@ -371,9 +432,9 @@ final class AppModel: ObservableObject {
     var workReasons: WorkReasons {
         if let workReasonsSource { return workReasonsSource() }
         return WorkReasons(recording: rides.recording, // isRecording(): ride recording
-                    chargeRecording: false,  // isChargeRecording(): charge recording
+                    chargeRecording: charges.recording, // isChargeRecording(): charge recording
                     holding: chargeSchedule.holding, // holding(): Charge done by measuring, a schedule test (no keep-on yet)
-                    chargeAlertHold: false,  // chargeAlertHold(): a watched charge alert
+                    chargeAlertHold: chargeAlerts.hold,  // chargeAlertHold(): a watched charge alert or its alarm
                     chargeLiveHold: false,   // chargeLiveHold(): Live charging
                     phoneSaving: false)      // phoneSaving(): a phone ride being saved
     }
@@ -399,6 +460,8 @@ final class AppModel: ObservableObject {
         if !visible { maintenance.writeOut() }
         // Android opens its ride store and warms the ride list when its service starts: here when Volt first comes up.
         if visible { rides.open(); rides.cameOnScreen() } else { rides.wentOffScreen() }
+        // Volt opened again: every off-reconnect hold ends (BleController.visibility).
+        if visible { offHold.releaseAll() }
         let shown = backgroundStop.setVisible(visible, nowMs: policyClock.nowMs, reasons: workReasons,
                                               backgroundConnection: policyBackgroundConnection)
         switch shown {
@@ -410,6 +473,8 @@ final class AppModel: ObservableObject {
         case .none:
             if visible { autoConnectOnOpen() } else { cancelBackgroundStop() }
         }
+        // Leaving sight with a hold recorded applies it to the link as it stands.
+        if !visible { applyOffHold() }
     }
 
     /// Android's applyWorkPolicy(false) after a reason or the setting changed.

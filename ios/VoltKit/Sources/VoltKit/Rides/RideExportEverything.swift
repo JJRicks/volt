@@ -97,16 +97,29 @@ enum RideExportEverything {
         return FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) && !directory.boolValue
     }
 
-    /// A buffered UTF-8 writer (Java's BufferedWriter of 64 KB).
+    /// A buffered UTF-8 writer (Java's BufferedWriter of 64 KB). A chunk that fails to write fails the export: the
+    /// first error is kept, nothing more is written, and flush() throws it (Java's BufferedWriter throws on write).
     final class Out {
         private let handle: FileHandle
         private var buffer = Data()
+        private(set) var failure: Error?
+        /// The chunk writer; a test swaps in one that fails.
+        var writeChunk: (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }
         init(_ handle: FileHandle) { self.handle = handle; buffer.reserveCapacity(1 << 16) }
         func write(_ text: String) {
+            if failure != nil { return }
             buffer.append(contentsOf: text.utf8)
-            if buffer.count >= 1 << 16 { try? handle.write(contentsOf: buffer); buffer.removeAll(keepingCapacity: true) }
+            if buffer.count >= 1 << 16 { drain() }
         }
-        func flush() throws { try handle.write(contentsOf: buffer); buffer.removeAll(keepingCapacity: true); try handle.synchronize() }
+        private func drain() {
+            do { try writeChunk(handle, buffer) } catch { failure = error }
+            buffer.removeAll(keepingCapacity: true)
+        }
+        func flush() throws {
+            if failure == nil { drain() }
+            if let failure { throw failure }
+            try handle.synchronize()
+        }
     }
 
     // MARK: the scooter sensor journal

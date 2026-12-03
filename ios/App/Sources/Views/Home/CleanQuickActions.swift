@@ -17,6 +17,8 @@ struct CleanQuickItem: Identifiable {
     let pending: Bool
     /// What VoiceOver says after the name ("On", "Locked"), if anything.
     let spokenState: String?
+    /// Drawn at 65% though it has no state look of its own (a charge action that can't act now: QuickAccessGrid's alpha).
+    var dimmed = false
 }
 
 struct CleanQuickActions: View {
@@ -71,7 +73,7 @@ private struct RoundAction: View {
         let look = item.state?.look ?? .off
         let on = look == .on
         let unknown = look == .unknown
-        let dimmed = item.state?.dimmed == true
+        let dimmed = item.state?.dimmed == true || item.dimmed
         VStack(spacing: CGFloat(QuickActionLayout.nameGapDp)) {
             ZStack {
                 if unknown {
@@ -79,13 +81,13 @@ private struct RoundAction: View {
                 } else {
                     Circle().fill(on ? VoltPalette.accent : VoltPalette.raised)
                 }
-                Image(systemName: CleanQuickActions.symbol(item.entry.icon, open: item.state?.open == true))
-                    .font(.system(size: 22, weight: .regular))
+                // Android's line glyph, 22 pt in the circle; a speedometer that isn't Ride has the max marker (roundGlyph).
+                VoltLineIcon(key: CleanQuickActions.glyph(item), size: 22,
+                             fallback: CleanQuickActions.symbol(item.entry.icon, open: item.state?.open == true))
                     .foregroundStyle(on ? Color.white : unknown ? VoltPalette.muted : VoltPalette.text)
                 if item.pending { ProgressView().scaleEffect(1.4).tint(VoltPalette.accentText) }
             }
             .frame(width: circle, height: circle)
-            .opacity(dimmed ? 0.55 : 1)
             if let text = name.text {
                 Text(text)
                     // Sized here already (Dynamic Type, Volt's text size, the row's one scale): no second scaling.
@@ -95,6 +97,8 @@ private struct RoundAction: View {
                     .fixedSize()
             }
         }
+        // QuickAccessGrid: a last-known or blocked action (its circle and its name) at 65%.
+        .opacity(dimmed ? 0.65 : 1)
         .frame(maxWidth: .infinity, minHeight: 48, alignment: .top)
         .contentShape(Rectangle())
         .onTapGesture(perform: tap)
@@ -112,6 +116,12 @@ private struct RoundAction: View {
 }
 
 extension CleanQuickActions {
+    /// The line glyph a round action draws: the lock open while unlocked, Cruise's speedometer with the max marker.
+    static func glyph(_ item: CleanQuickItem) -> String {
+        let icon = item.entry.icon == "lock" && item.state?.open == true ? "unlock" : item.entry.icon
+        return HomeQuickActions.roundGlyph(item.id, icon)
+    }
+
     /// The SF Symbol for an entry's icon key (Android's Ui glyphs, as QuickAccessGrid draws them).
     static func symbol(_ icon: String, open: Bool) -> String {
         switch icon {

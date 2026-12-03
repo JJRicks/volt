@@ -196,6 +196,15 @@ public final class SavedScooterStore {
         put(s)
     }
 
+    /// Find it nearby (FindNearby's MATCH): the scooter answered with the saved serial at a new address, so that
+    /// address replaces the saved one. Only after the serial check: never from a scan alone.
+    public func found(_ id: UUID, at address: HardwareAddress) {
+        reload()
+        guard var s = scooter(id) else { return }
+        s.hardwareAddress = address.text
+        put(s)
+    }
+
     private func persist() {
         if let data = try? JSONEncoder().encode(scooters) { storage.save(data) }
         onChange?()

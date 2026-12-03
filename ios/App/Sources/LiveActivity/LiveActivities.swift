@@ -171,9 +171,19 @@ final class LiveActivities {
         f.scooterName = model.activeScooter.map(model.displayName) ?? ""
         if linked, let m = connection?.session?.telemetry.metric("battery_percent"), let v = m.numericValue, m.updatedMs > 0,
            let nowMs = connection?.nowMs, nowMs - m.updatedMs <= ChargeScheduleHub.readingFreshMs { f.battery = v }
-        // Android holds (reasons()): a recording, measuring, a test, or the background connection while linked.
+        // Battery alerts (ScooterService.alarmPlaying, alertWatchShown): the sounding alarm, else a watched charge that
+        // holds the connection, each with Stop.
+        let alerts = model.chargeAlerts
+        f.alarming = alerts.sounding
+        f.alarmTitle = alerts.shown?.title ?? ""
+        f.alarmText = alerts.shown?.text ?? ""
+        f.watching = alerts.hold && alerts.watching && !alerts.sounding
+        f.watchTitle = ChargeAlertPolicy.watchTitle(alerts.settings.chargeAt)
+        f.watchText = ChargeAlertPolicy.watchText(alerts.watchPercent.percent, alerts.watchPercent.fresh, alerts.settings.chargeAt)
+        // Android holds (reasons()): a recording, measuring, a test, the battery alerts, or the background connection while
+        // linked.
         let kept = model.backgroundConnection && linked
-        guard f.recording || f.measureActive || f.testStatus != nil || kept else { return nil }
+        guard f.recording || f.measureActive || f.testStatus != nil || f.alarming || f.watching || kept else { return nil }
         return f
     }
 
@@ -200,7 +210,8 @@ final class LiveActivities {
         else if lastHeardMs == 0 { lastHeardMs = Swift.min(lastRideRowWall() ?? t, t) }
         let heard = L.clock(lastHeardMs)
         var staleTextShort: String?
-        let keeps = f.recording
+        // A ride, or a watched charge (its Stop watching stays through the reconnect window), keeps the card as it was.
+        let keeps = f.recording || f.watching
         let staleText: String
         if !f.linked && !keeps { staleText = TextCatalog.string("ble_status_disconnected") }
         else if keeps && c.kind != .rideActive, let text = c.text { staleText = text }
@@ -279,7 +290,13 @@ final class LiveActivities {
             // The testing dialog's Cancel test (ChargeScheduleHub.cancelTest).
             guard hub.liveSession() != nil, hub.controller.testing() else { actionInFlight = nil; return refuse(L.scheduleConnectTheScooter) }
             hub.cancelTest()
-        case .stopChargeAlarm, .stopAlertWatch, .stopChargeRecording:
+        case .stopChargeAlarm:
+            // The alarm notice's Stop (ChargeAlertHub.stopAlarm).
+            model.chargeAlerts.stopAlarm()
+        case .stopAlertWatch:
+            // Stop watching: no charge alert for the rest of this charge (ChargeAlertHub.skip, Android's skipChargeAlert).
+            model.chargeAlerts.skip()
+        case .stopChargeRecording:
             actionInFlight = nil
             return nil
         }

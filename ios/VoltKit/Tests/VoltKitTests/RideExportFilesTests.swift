@@ -160,4 +160,43 @@ final class RideExportFilesTests: XCTestCase {
                                                        sources: RideExportFiles.Sources(journal: journal, phoneRaw: raw, motion: nil),
                                                        track: nil, appVersion: "1.0", to: out, cancelled: { true }))
     }
+
+    /// #729 F04: a chunk that fails to write fails the export (Java's BufferedWriter): flush() throws the first error and
+    /// nothing after it is written.
+    func testAFailedChunkFailsTheExport() throws {
+        struct Full: Error {}
+        let url = root.appendingPathComponent("out.json")
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        let out = RideExportEverything.Out(handle)
+        var chunks = 0
+        out.writeChunk = { _, _ in chunks += 1; throw Full() }
+        out.write(String(repeating: "x", count: 70_000))
+        out.write(String(repeating: "y", count: 70_000))
+        XCTAssertThrowsError(try out.flush()) { XCTAssertTrue($0 is Full) }
+        XCTAssertEqual(chunks, 1, "nothing written after the first failure")
+        XCTAssertEqual(try Data(contentsOf: url).count, 0)
+    }
+
+    /// #729 F05: a gap marker left by a kill between STOP and its removal goes at the next open when no ride is
+    /// recording (rides backups refuse it); a recording's own marker stays for its recovery.
+    func testAnOrphanedGapMarkerGoesAtOpen() throws {
+        let dir = root.appendingPathComponent("rides", isDirectory: true)
+        let marker = dir.appendingPathComponent(".recording-gap")
+        let (id, _, _, _) = try ride()
+        try Data((id + ",PHONE_BLUETOOTH_OFF").utf8).write(to: marker)
+        _ = try RideLibrary(directory: dir)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "no ride recording: the marker goes")
+        let library = try RideLibrary(directory: dir)
+        let active = try library.start(scooterId: "PROFILE-1", label: "Ride", wallMs: 1_762_500_000_000, monoMs: 1000)
+        try library.sample(wallMs: 1_762_500_000_500, monoMs: 1500, readings: [
+            ("speed_kmh", RideJournal.Reading(number: 18, text: "18", unit: "", sourceCmd: 0x92, updatedMonoMs: 1500))])
+        try library.markGap(wallMs: 1_762_500_001_000, monoMs: 2000, reason: "Bluetooth disconnected", kind: "PHONE_BLUETOOTH_OFF")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path))
+        let reopened = try RideLibrary(directory: dir)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path), "a recording keeps its marker")
+        XCTAssertEqual(reopened.recoveredTail?.gapKind, "PHONE_BLUETOOTH_OFF")
+        _ = active
+    }
 }

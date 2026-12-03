@@ -20,9 +20,25 @@ struct VoltDashboard: View {
     var openSettings: (() -> Void)? = nil
     /// Clean Home's four quick actions (CleanHomeQuick), built over the connection.
     var quickActions: AnyView? = nil
+    /// The connection the status line's details describe (MainActivity.showConnectionDetails), and Allow Bluetooth.
+    var connection: ScooterConnection? = nil
+    var allowBluetooth: () -> Void = {}
+    @State private var showingDetails = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject private var model: AppModel
     @AppStorage(PrefsRegistry.App.homeMomentRecording.name) private var recordingMomentOn = true
+    @AppStorage(PrefsRegistry.App.homeMomentCharging.name) private var chargingMomentOn = true
+    /// The top area's height (the charging view's, which sets it) and the battery card's content width: the photo's
+    /// measures (ParkedCardFit, TopArea.parkedPhotoDp).
+    @State private var areaHeight: CGFloat = 0
+    @State private var cardWidth: CGFloat = 0
+    /// The battery card's top row (the percentage and range line) and the whole card, for the photo's height
+    /// (TopArea.parkedPhotoHeight): the words' height at least, growing into the area's spare height up to its side.
+    @State private var rowHeight: CGFloat = 0
+    @State private var showingCarry = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var tileHeight: CGFloat = 0
+    @State private var photoShownHeight: CGFloat = 0
 
     static let lockBarID = "lock-bar"
     private var columns: Int { typeSize.isAccessibilitySize ? 1 : typeSize >= .xxLarge ? 2 : 3 }
@@ -37,7 +53,7 @@ struct VoltDashboard: View {
                 if let note = state.heldNote { noteTile(note) }
                 topArea
                 LockBarView(bar: state.controls.lock, connect: state.canConnect ? retry : nil, connectTitle: state.connectTitle, toggle: lock,
-                            cancel: state.busy && !state.isSimulated ? cancel : nil)
+                            cancel: state.busy && !state.isSimulated ? cancel : nil, compact: true)
                     .id(VoltDashboard.lockBarID)
                     .padding(.top, 12 - VoltMetrics.cardGap)
                 if let quickActions { quickActions.padding(.top, 12 - VoltMetrics.cardGap) }
@@ -50,6 +66,13 @@ struct VoltDashboard: View {
                 // Renders of the lock bar (and of the Bluetooth states' lock card with -voltScrollLock YES): bring it on screen
                 // once the readings (and the charging view above it) are in.
                 // Renders of Home's subjects (a check due: Service's dot) bring the list's foot on screen.
+                // The connection details over Home (renders).
+                if RenderSetup.current?.screen == "home-odometer-carry-sheet" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) { showingCarry = true }
+                }
+                if RenderSetup.current?.screen == "home-connection" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { showingDetails = true }
+                }
                 if RenderSetup.current?.screen == "home-due" {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { proxy.scrollTo("home-subjects", anchor: .bottom) }
                 }
@@ -79,30 +102,41 @@ struct VoltDashboard: View {
     /// height for both (the taller of the two, the charging view sized by a stand-in while hidden), so the Lock bar and
     /// everything under it never move when charging starts or ends.
     private var topArea: some View {
-        let charging = state.charging
-        // HomeMoment: charging first, then the ride being recorded, else the battery card.
-        let recording = charging == nil && recordingMomentOn && model.rides.recording
-        return ZStack(alignment: .top) {
-            batteryTile
-                .opacity(charging == nil && !recording ? 1 : 0)
-                .accessibilityHidden(charging != nil || recording)
-            if recording { HomeRecordingMoment() }
-            ChargingHero(display: charging ?? .layoutStandIn(), preferred: state.chargeTimePreferred, switchTime: switchChargeTime)
-                .opacity(charging == nil ? 0 : 1)
-                .allowsHitTesting(charging != nil)
-                .accessibilityHidden(charging == nil)
+        // Observes the ride controller itself, so a recovered recording reaches the top area as it starts.
+        RidesObserver(rides: model.rides) { recording in
+            topArea(recording: recording)
         }
         .id("charging") // renders: -voltScroll charging
     }
 
+    private func topArea(recording: Bool) -> some View {
+        // HomeMoment.choose: charging first (while its switch is on), then the ride being recorded, else the battery card.
+        let moment = HomeMoment.choose(chargingOn: chargingMomentOn, charging: state.charging != nil, recordingOn: recordingMomentOn,
+                                       rideOn: false, recording: recording, lastRideId: nil, lastRideEndWall: 0, dismissedId: nil, now: 0)
+        let charging: ChargingDisplay? = moment == .charging ? state.charging : nil
+        return ZStack(alignment: .top) {
+            batteryTile
+                .opacity(moment == .parked ? 1 : 0)
+                .accessibilityHidden(moment != .parked)
+            if moment == .recording { HomeRecordingMoment() }
+            ChargingHero(display: charging ?? .layoutStandIn(), preferred: state.chargeTimePreferred, switchTime: switchChargeTime)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { areaHeight = $0 }
+                .opacity(charging == nil ? 0 : 1)
+                .allowsHitTesting(charging != nil)
+                .accessibilityHidden(charging == nil)
+        }
+    }
+
     private var header: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Circle().fill(state.live ? VoltPalette.ok : VoltPalette.muted).frame(width: 8, height: 8).accessibilityHidden(true)
-                Text(state.live ? state.status + " · " + state.ownerCheck : state.statusLine)
+            // A tap opens the connection's details (Android's status line is a button).
+            Button { showingDetails = connection != nil } label: {
+                HomeStatusText(state: state).frame(maxWidth: .infinity, minHeight: 32, alignment: .leading).contentShape(Rectangle())
             }
-            .font(VoltType.homeStatus.font)
-            .foregroundStyle(VoltPalette.muted)
+            .buttonStyle(.plain)
+            .sheet(isPresented: $showingDetails) {
+                if let connection { ConnectionDetailsSheet(connection: connection, connect: retry, allowBluetooth: allowBluetooth) }
+            }
             HStack(alignment: .center, spacing: 8) {
                 if let openScooters {
                     Button(action: openScooters) { name.frame(maxWidth: .infinity, minHeight: VoltMetrics.buttonMinHeight, alignment: .leading).contentShape(Rectangle()) }
@@ -198,43 +232,138 @@ struct VoltDashboard: View {
                         chargingPill
                     }
                 }
-                HStack(alignment: .firstTextBaseline, spacing: 2) {
-                    Text(state.batteryText)
-                        .font(VoltType.heroPercent.font)
-                        .monospacedDigit()
-                        // Saira's line box is tall: pull the hero's empty space in a little.
-                        .padding(.vertical, -6)
-                    if state.r.batteryPercent != nil {
-                        Text("%").font(VoltType.heroPercentSign.font)
+                HStack(alignment: .center, spacing: CGFloat(ParkedCardFit.photoGapDp)) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        percentAndRange
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = $0 }
+                    parkedPhoto
                 }
-                .foregroundStyle(state.r.batteryLive ? VoltPalette.text : VoltPalette.muted)
-                .minimumScaleFactor(0.6)
-                .lineLimit(1)
-                .accessibilityElement(children: .combine)
-                .accessibilityValue(L.staleAccessibility(live: state.r.batteryLive, hasValue: state.r.batteryPercent != nil))
-                if let line = state.rangeLine {
-                    // The range estimate ages by its own rule too: a stale one is fainter and read as last known.
-                    Text(line)
-                        .font(VoltType.rangeLine.font)
-                        .foregroundStyle(state.r.range.live ? VoltPalette.muted : VoltPalette.stale(drawing: VoltType.rangeLine, at: typeSize))
-                        .accessibilityValue(state.r.range.live ? "" : L.lastKnown)
-                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { cardWidth = $0 }
                 ChargeBar(fraction: Double(state.r.batteryPercent ?? 0) / 100, charging: state.r.charging == true)
                     .padding(.top, VoltMetrics.batteryBarAbove)
+                // The two overview readings (Settings › Home style; Odometer and Drive mode unless changed).
+                let keys = model.homeReadingKeys()
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: 16) {
-                        Pair(label: L.odometer, value: ValueText(state.r.odometer)).frame(maxWidth: .infinity, alignment: .leading)
-                        Pair(label: L.driveMode, value: modeValue, accent: true).frame(maxWidth: .infinity, alignment: .leading)
+                        ForEach(keys, id: \.self) { readingCell($0).frame(maxWidth: .infinity, alignment: .leading) }
                     }
                     VStack(alignment: .leading, spacing: 8) {
-                        Pair(label: L.odometer, value: ValueText(state.r.odometer))
-                        Pair(label: L.driveMode, value: modeValue, accent: true)
+                        ForEach(keys, id: \.self) { readingCell($0) }
                     }
                 }
                 .padding(.top, VoltMetrics.batteryBarAbove)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tileHeight = $0 }
+    }
+
+    /// The percentage and the range line, left of the photo (the battery card's top row).
+    @ViewBuilder private var percentAndRange: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 2) {
+            Text(state.batteryText)
+                .font(VoltType.heroPercent.font)
+                .monospacedDigit()
+                // Saira's line box is tall: pull the hero's empty space in a little.
+                .padding(.vertical, -6)
+            if state.r.batteryPercent != nil {
+                Text("%").font(VoltType.heroPercentSign.font)
+            }
+        }
+        .foregroundStyle(state.r.batteryLive ? VoltPalette.text : VoltPalette.muted)
+        .minimumScaleFactor(0.6)
+        .lineLimit(1)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(L.staleAccessibility(live: state.r.batteryLive, hasValue: state.r.batteryPercent != nil))
+        if let line = state.rangeLine {
+            // The range estimate ages by its own rule too: a stale one is fainter and read as last known.
+            Text(line)
+                .font(VoltType.rangeLine.font)
+                .foregroundStyle(state.r.range.live ? VoltPalette.muted : VoltPalette.stale(drawing: VoltType.rangeLine, at: typeSize))
+                .accessibilityValue(state.r.range.live ? "" : L.lastKnown)
+        }
+    }
+
+    /// The model's photo right of the words (TopArea.parkedPhotoDp: 144 pt on the 344 dp phone, growing with the card,
+    /// while the words keep their room); nothing for a model without one, or where there's no room.
+    @ViewBuilder private var parkedPhoto: some View {
+        let d = model.homeDescriptor
+        if let image = ParkedPhoto.image(for: d), cardWidth > 0 {
+            let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
+            let scale: CGFloat = UIFontMetrics(forTextStyle: .body).scaledValue(for: 1, compatibleWith: traits) * VoltTextScale.factor(for: .body)
+            let card: Float = areaHeight > 0 ? Float(areaHeight - 2 * VoltMetrics.cardPadding) : ParkedCardFit.baseHeightDp
+            let words: Float = state.rangeLine.map { VoltDashboard.width(of: $0, VoltType.rangeLine) } ?? 0
+            let side = ParkedCardFit.photoSideDp(contentDp: Float(cardWidth), cardDp: card, textScale: Float(scale), textGrowth: 1, wordsDp: words)
+            if side > 0 {
+                // TopArea.parkedPhotoHeight: the row's height at least, growing into what the top area (the charging
+                // view's height) has spare beyond the card without that growth, up to the side; never taller.
+                let row = Int(rowHeight.rounded())
+                let grown = max(0, photoShownHeight - rowHeight)
+                let spare = areaHeight > 0 && tileHeight > 0 ? Int((areaHeight - (tileHeight - grown)).rounded(.down)) : 0
+                let height = ParkedCardFit.photoHeight(row: row, spare: spare, side: side)
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: CGFloat(side), height: CGFloat(height))
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { photoShownHeight = $0 }
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    /// A line's width (pt) at a type spec's current size.
+    static func width(of text: String, _ spec: VoltTypeSpec) -> Float {
+        let size: CGFloat = UIFontMetrics(forTextStyle: .body).scaledValue(for: spec.size * VoltTextScale.factor(for: spec.style))
+        let font = UIFont(name: spec.weight.rawValue, size: size) ?? .systemFont(ofSize: size)
+        return Float(ceil((text as NSString).size(withAttributes: [.font: font]).width))
+    }
+
+    /// One overview reading: Odometer and Drive mode as before; any other as Data's readings show it (MoreReadingsView).
+    /// A battery-card reading; the odometer, while anything is carried over from before a reset, opens the
+    /// explanation on a tap and, until opened once, has the orange cue (DashboardScreen.markOdometer).
+    @ViewBuilder private func readingCell(_ key: String) -> some View {
+        let pair = reading(key)
+        if key == HomeReadings.odometer, let record = model.odometerRecord, record.carriedKm > 0 {
+            let moving = state.r.speed.live && (state.r.speed.raw ?? 0) > 0
+            let style = OdometerAttention.style(unacknowledged: record.unacknowledged, opens: true, motion: !reduceMotion, riding: false, moving: moving)
+            Button { showingCarry = true } label: {
+                Pair(label: pair.label, value: pair.value, accent: pair.accent, cue: style)
+                    .frame(minHeight: 48, alignment: .topLeading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(style == .NONE ? Text(L.odometer + ", " + pair.value.number + " " + pair.value.unit)
+                                : Text(TextCatalog.string("dashboard_odometer_carry_spoken", L.odometer + ", " + pair.value.number + " " + pair.value.unit)))
+            .sheet(isPresented: $showingCarry) { OdometerCarrySheet() }
+        } else {
+            pair
+        }
+    }
+
+    private func reading(_ key: String) -> Pair {
+        if key == HomeReadings.odometer { return Pair(label: L.odometer, value: ValueText(state.r.odometer)) }
+        if key == HomeReadings.driveMode { return Pair(label: L.driveMode, value: modeValue, accent: true) }
+        let readings = connection?.readings
+        let metric = readings?.groups.lazy.flatMap(\.metrics).first { $0.key == key }
+        guard let metric, let readings else { return Pair(label: HomeStylePage.name(key), value: ValueText(text: L.noReading, live: false)) }
+        let text = VoltDashboard.readingValue(metric, signed: readings.currentSigned)
+        return Pair(label: VoltDashboard.readingLabel(metric, signed: readings.currentSigned),
+                    value: ValueText(text: text, live: readings.liveKeys.contains(key)))
+    }
+
+    /// A reading's name and value as Data's readings show them (MoreReadingsView's ReadingsList.label and .value):
+    /// a direction-less current or power says so and shows its magnitude; units from the unit settings.
+    static func readingLabel(_ m: Metric, signed: Bool) -> String {
+        guard !signed, m.key == "current_a" || m.key == "power_w" else { return ScooterReadingLabels.label(m.key, fallback: m.label) }
+        return (m.key == "current_a" ? L.current : L.power) + " (" + L.directionUnknown + ")"
+    }
+
+    static func readingValue(_ m: Metric, signed: Bool) -> String {
+        var raw: String? = m.value
+        if !signed, m.key == "current_a" || m.key == "power_w", let v = m.value, v.hasPrefix("-") { raw = String(v.dropFirst()) }
+        return ReadingText.liveStats(key: m.key, value: raw ?? L.noReading, number: m.numericValue, units: UnitPreferences.units(),
+                                     temperature: UnitPreferences.temperature()) ?? L.noReading
     }
 
     private var modeValue: ValueText { ValueText(text: state.r.driveMode ?? L.noReading, live: state.r.driveModeLive) }
@@ -260,6 +389,13 @@ struct VoltDashboard: View {
 
 }
 
+/// Redraws its content whenever the ride controller changes (a recording started, stopped or recovered).
+private struct RidesObserver<Content: View>: View {
+    @ObservedObject var rides: RideController
+    @ViewBuilder let content: (Bool) -> Content
+    var body: some View { content(rides.recording) }
+}
+
 struct VoltTile<Content: View>: View {
     var padding: CGFloat = VoltMetrics.cardPadding
     @ViewBuilder let content: Content
@@ -276,6 +412,9 @@ private struct Pair: View {
     let label: String
     let value: ValueText
     var accent = false
+    /// The odometer carry-over's cue (OdometerSonar): just past the number's end, level with the top of its digits.
+    var cue: OdometerAttention.Style = .NONE
+    @ScaledMetric(relativeTo: .title3) private var capHeight: CGFloat = 15
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -285,11 +424,18 @@ private struct Pair: View {
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(value.number).font(VoltType.readingValue.font).monospacedDigit()
                 if !value.unit.isEmpty { Text(value.unit).font(VoltType.unit(of: VoltType.readingValue).font) }
+                if cue != .NONE {
+                    // Just past the number's end, its top level with the digits' top (cap height above the baseline).
+                    OdometerCarryDot(ringing: cue == .SONAR)
+                        .alignmentGuide(.firstTextBaseline) { $0[.top] + capHeight }
+                        .padding(.leading, 1)
+                }
             }
             .foregroundStyle(!value.live ? VoltPalette.muted
                              : accent && value.number != L.noReading ? VoltPalette.accentText : VoltPalette.text)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
+
             // Both units: the metric reading on its own line under the imperial one, its unit small too.
             if let second = value.secondary {
                 SecondaryReading(value: second, size: VoltType.secondaryReading.size, unitSize: VoltType.unit(of: VoltType.secondaryReading).size)

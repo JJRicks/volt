@@ -113,6 +113,15 @@ final class RelaunchTests: XCTestCase {
         return p
     }
 
+    /// Runs every block the main queue holds so far (it's FIFO: a marker queued now runs after them), then the recorder's.
+    private func flushMain(_ p: Process) {
+        var done = false
+        DispatchQueue.main.async { done = true }
+        let end = Date().addingTimeInterval(30)
+        while !done && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        p.model.rides.drain()
+    }
+
     private func settle(_ p: Process, _ until: () -> Bool = { true }) {
         let end = Date().addingTimeInterval(30)
         repeat {
@@ -151,9 +160,27 @@ final class RelaunchTests: XCTestCase {
         let p = process(startMs: old.clock.nowMs + afterMs)
         p.model.restoration.relaunched(restored: restored)
         settle(p) { p.model.restoration.lastPlan != nil }
+        // The reconnect that decide() started queued its link change on the main queue (AppModel.use: linkChanged, async).
+        // It must run before the scripted clock moves, as it does on a phone, where the scooter takes real time to answer:
+        // otherwise the first tick sees the link already back, and no GAP is recorded (a slow CI runner's order).
+        flushMain(p)
         p.clock.advance(3_000)
+        // The advance queues more link changes (the session, the owner check); their tick at +3 s is the first sample.
+        // Run them all before ride() moves the clock again: a single settle pass can miss them on a slow runner, and
+        // then the first sample lands at +4 s, more than RideStore.maxIntegrationIntervalMs after the GAP: an extra gap.
+        flushMain(p)
         settle(p)
         return p
+    }
+
+    /// The journal's event rows (not its samples), as written (event, wall and monotonic clocks, details), joined by " | ".
+    private func eventRows(_ id: String) -> String {
+        let text = (try? String(contentsOf: root.appendingPathComponent("rides/\(id).csv"), encoding: .utf8)) ?? ""
+        let events: Set<String> = ["START", "RECOVER", "GAP", "HEARTBEAT", "STOP"]
+        return text.components(separatedBy: "\n").filter { line in
+            let cols = line.split(separator: ",", omittingEmptySubsequences: false)
+            return cols.count > 2 && events.contains(String(cols[1]))
+        }.joined(separator: " | ")
     }
 
     private func savedRides() throws -> [RideStore.Summary] {
@@ -291,7 +318,9 @@ final class RelaunchTests: XCTestCase {
         settle(third)
         let saved = try savedRides()
         XCTAssertEqual(saved.map(\.id), [id], "one recording")
-        XCTAssertEqual(saved.first?.gapCount, 4, "RECOVER and GAP for each restart")
+        // On a mismatch the message names every START/RECOVER/GAP/HEARTBEAT/STOP row with its clocks, so a rare extra
+        // count says which row it was (or, with none extra, that RideStore counted a long interval or a clock step).
+        XCTAssertEqual(saved.first?.gapCount, 4, "RECOVER and GAP for each restart; rows: " + eventRows(id))
         // A second relaunch call in the same process is the same plan, and still one connection.
         third.model.restoration.relaunched(restored: [scooter.peripheralID!])
         settle(third) { third.model.restoration.relaunches == 2 }

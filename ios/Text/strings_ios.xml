@@ -39,7 +39,6 @@
     <string name="ios_scan_name_changes">A scooter\'s advertised name can change. Volt recognises yours by its Bluetooth address and serial number.</string>
     <string name="ios_scan_already_saved">Already saved</string>
     <string name="ios_qr_title">Scan a QR code</string>
-    <string name="ios_qr_later">Coming later: scan the key from Volt\'s pairing page.</string>
     <string name="ios_key_placeholder">12 characters</string>
     <string name="ios_key_hint">12 characters, 0–9 and A–F. Spaces, colons and dashes are fine.</string>
     <string name="ios_key_invalid">That isn\'t an owner key: it needs exactly 12 characters, 0–9 and A–F.</string>
@@ -70,6 +69,8 @@
     <string name="ios_owner_check_challenge">Owner check passed (challenge)</string>
     <string name="ios_owner_check_simple">Owner check passed (simple challenge)</string>
     <string name="ios_owner_check_free">Owner check passed (no challenge)</string>
+    <string name="ios_connection_owner_check">Owner check</string>
+    <string name="ios_connection_bluetooth_off_hint">Turn Bluetooth on in Control Center or in Settings › Bluetooth.</string>
     <string name="ios_owner_check_pending">Owner check not done yet</string>
     <string name="ios_lock_switch_locked">Electronic lock, locked</string>
     <string name="ios_lock_switch_unlocked">Electronic lock, unlocked</string>
@@ -112,6 +113,8 @@
     <!-- A notification planned for the moment a ride's automatic end falls due while iOS keeps Volt suspended: the ride is
          ended as of then at Volt's next wake. It says only that the ride ended; the notice for the stop replaces it. -->
     <string name="ios_ride_ended_auto_notice">Ride ended automatically</string>
+    <string name="ios_alert_alarm_detail">A loud notification with your sound, repeated for up to a minute. Silent mode and Focus can still keep it quiet.</string>
+    <string name="ios_alert_background">While a charge alert waits, Volt stays connected in the background for up to 12 hours. The low battery alert needs Volt to be connected already.</string>
     <string name="ios_schedule_measure_body">Volt didn\'t see this charge begin, so it would plan for a fresh charger, which usually finishes early. Watching the charger for about 10 minutes lets it plan closer to your time, still with the 20-minute buffer. Volt stays connected and shows the result on the Battery &amp; charging page when you open it again.</string>
     <string name="ios_schedule_measure_body_foreground">Volt didn\'t see this charge begin, so it would plan for a fresh charger, which usually finishes early. Watching the charger for about 10 minutes lets it plan closer to your time, still with the 20-minute buffer. Volt stays connected, even in the background, and shows the result on the Battery &amp; charging page when you open it again.</string>
     <string name="ios_backup_owner_only_review">Scooter access only. This file contains no rides or other app data.</string>
@@ -121,4 +124,14 @@
          to a folder the rider picks. Android's words name Android's Save dialog and folder picker. -->
     <string name="ios_rides_export_hint_one">Your iPhone\'s share sheet opens for the file.</string>
     <string name="ios_rides_export_hint_several">Your iPhone asks for a folder, and Volt saves each file there.</string>
+    <!-- First-run setup (Views/Setup): the iPhone's QR code route, which takes Android's computer routes' place. -->
+    <string name="ios_setup_qr_detail">A key shown as a QR code · camera</string>
+    <string name="ios_setup_qr_body">Hold the QR code that shows your owner key inside the frame.</string>
+    <string name="ios_setup_qr_ask">Volt uses the camera only to read the QR code. Nothing is recorded or sent.</string>
+    <string name="ios_setup_qr_allow">Allow camera</string>
+    <string name="ios_setup_qr_denied">Camera access is off for Volt. Turn it on in Settings, or enter the key instead.</string>
+    <string name="ios_setup_qr_no_camera">This iPhone has no camera Volt can use. Enter the key instead.</string>
+    <string name="ios_setup_qr_not_key">That QR code doesn\'t hold an owner key.</string>
+    <string name="ios_setup_shared_unsupported">Shared-rider keys can\'t be used on iPhone yet. Use the owner\'s key.</string>
+    <string name="ios_setup_pick_saved">Already saved. Use it from My scooters.</string>
 </resources>
