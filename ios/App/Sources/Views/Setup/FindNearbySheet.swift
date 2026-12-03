@@ -93,7 +93,10 @@ struct FindNearbySheet: View {
                 .buttonStyle(VoltPrimaryButtonStyle())
                 .disabled(chosen == nil)
         }
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button(SetupText.cancel) { dismiss() } } }
+        .toolbar {
+            // As a sheet: Cancel closes it (as a page, Back does).
+            if !asPage { ToolbarItem(placement: .cancellationAction) { Button(SetupText.cancel) { dismiss() } } }
+        }
         .alert(FindText.confirmTitle(name), isPresented: $confirming) {
             Button(SetupText.cancel, role: .cancel) {}
             Button(FindText.connect) { connect(chosen, scooter: scooter, confirmed: true) }
