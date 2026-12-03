@@ -131,8 +131,18 @@ final class Notices: ObservableObject {
         for kind in NoticeKind.allCases { withdraw(kind, scope) }
     }
 
-    /// A tap (auto-cancel, as Android's setAutoCancel): it is no longer showing; the root opens its page.
+    /// The sounding alarm's Stop (dismissed false) or its notice swiped away (true): the battery alerts' hub ends it.
+    var alarmAction: ((_ scope: String, _ dismissed: Bool) -> Void)?
+
+    /// A tap (auto-cancel, as Android's setAutoCancel): it is no longer showing; the root opens its page. The alarm's Stop
+    /// and swipe arrive with their scope prefixed and open nothing.
     func tapped(_ kind: NoticeKind, _ scope: String) {
+        for (prefix, dismissed) in [(SystemNoticeCenter.stopPrefix, false), (SystemNoticeCenter.dismissPrefix, true)] where scope.hasPrefix(prefix) {
+            let found = String(scope.dropFirst(prefix.count))
+            if dismissed { showing[NoticeRequest.id(kind, found)] = nil }
+            alarmAction?(found, dismissed)
+            return
+        }
         showing[NoticeRequest.id(kind, scope)] = nil
         opened = Opened(kind: kind, scope: scope)
     }

@@ -87,10 +87,18 @@ final class SystemNoticeCenter: NSObject, NoticeCenter, UNUserNotificationCenter
     /// A tap that launched Volt before anyone listened.
     private var heldTap: (NoticeKind, String)?
 
+    /// The sounding battery alarm's notice: Stop (ScooterService's STOP_CHARGE_ALARM) and its swipe (DISMISS_CHARGE_ALERT).
+    static let alarmCategory = "volt.alarm"
+    /// A Stop or swipe reaches `tapped` with its scope prefixed (Notices.tapped tells them from a tap that opens Volt).
+    static let stopPrefix = "stop:", dismissPrefix = "dismiss:"
+
     override init() {
         super.init()
         // Set at launch, before the app finishes launching, so a tap that opened Volt is heard.
         center.delegate = self
+        let stop = UNNotificationAction(identifier: "stop", title: L.alarmStop, options: [])
+        center.setNotificationCategories([UNNotificationCategory(identifier: SystemNoticeCenter.alarmCategory, actions: [stop],
+                                                                 intentIdentifiers: [], options: [.customDismissAction])])
     }
 
     func permission(_ answer: @escaping (NoticePermission) -> Void) {
@@ -147,8 +155,11 @@ final class SystemNoticeCenter: NSObject, NoticeCenter, UNUserNotificationCenter
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
-        if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-           let raw = info["kind"] as? String, let kind = NoticeKind(rawValue: raw), let scope = info["scope"] as? String {
+        let prefix: String? = response.actionIdentifier == UNNotificationDefaultActionIdentifier ? ""
+            : response.actionIdentifier == "stop" ? SystemNoticeCenter.stopPrefix
+            : response.actionIdentifier == UNNotificationDismissActionIdentifier ? SystemNoticeCenter.dismissPrefix : nil
+        if let prefix, let raw = info["kind"] as? String, let kind = NoticeKind(rawValue: raw), let found = info["scope"] as? String {
+            let scope = prefix + found
             DispatchQueue.main.async {
                 if let tapped = self.tapped { tapped(kind, scope) } else { self.heldTap = (kind, scope) }
             }
