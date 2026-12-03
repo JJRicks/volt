@@ -71,10 +71,7 @@ public enum ChargeChartData {
     public static let OBSERVED_FINISH = "observed_finish", OBSERVED_COUNTDOWN = "observed_countdown"
     static let KEYS = [POWER, BATTERY, FINISH, COUNTDOWN, VOLTAGE, CURRENT, TEMPERATURE, LIMIT_FINISH, LIMIT_COUNTDOWN, LIMIT,
                        OBSERVED_FINISH, OBSERVED_COUNTDOWN]
-    /// Java's LABELS: the English names a series keeps (Series.label).
-    static let LABELS = ["Power", "Battery %", "Est. finish time", "Est. countdown time", "Voltage", "Current", "Temperature",
-                         "Est. finish at limit", "Est. countdown to limit", "Charge limit", "Observed finish", "Actual countdown"]
-    /// The legend's catalog keys, by index (Java's LABEL_IDS).
+    /// The legend's catalog keys, by index (Java's LABEL_IDS; their English is Java's LABELS, which the tests check).
     static let LABEL_KEYS = ["readings_chart_power", "readings_chart_battery", "readings_chart_est_finish", "readings_chart_est_countdown",
                              "readings_chart_voltage", "readings_chart_current", "readings_chart_temperature", "readings_chart_est_finish_limit",
                              "readings_chart_est_countdown_limit", "readings_chart_charge_limit", "readings_chart_observed_finish",
@@ -87,8 +84,8 @@ public enum ChargeChartData {
     /// One charge chart series: the shared chart's series with its legend name.
     public struct Series {
         public let chart: RideChartData.Series
-        /// Java's English label, and the catalog key the legend shows (in the current language: `legend`).
-        public let label, labelKey: String
+        /// The catalog key the legend shows (Java's labelId); `legend` is its text in the shown language.
+        public let labelKey: String
         public var key: String { chart.key }
         public var legend: String { TextCatalog.string(labelKey) }
     }
@@ -149,7 +146,7 @@ public enum ChargeChartData {
             let unit = unitOf(i, fahrenheit: fahrenheit)
             let scale = i == 2 || i == 10 ? finishScale : i == 3 || i == 11 ? countdownScale : range(KEYS[i], unit, values[i], [])
             let chart = RideChartData.Series(key: KEYS[i], unit: unit, color: COLORS[i], index: i, values: values[i], scale: scale)
-            result.append(Series(chart: chart, label: LABELS[i], labelKey: LABEL_KEYS[i]))
+            result.append(Series(chart: chart, labelKey: LABEL_KEYS[i]))
         }
         return result
     }

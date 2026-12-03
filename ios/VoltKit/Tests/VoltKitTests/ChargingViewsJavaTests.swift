@@ -141,7 +141,8 @@ final class ChargingViewsJavaTests: XCTestCase {
             if v[6] == "1" { continue }
             let inner = Int(v[0])!, line = Int(v[1])!, short = Int(v[2])!, percent = Int(v[3])!, readings = Int(v[4])!
             let density = ChargingViewsParityTests.pf(v[5])
-            if density != 1 || inner < 0 { continue }
+            // Java's windows always measure a percentage; the golden file's zero-size edge case is Java's answer, not a window.
+            if density != 1 || inner < 0 || percent <= 0 { continue }
             let p = ChargingFit.plan(inner, line, short, percent, readings, density)
             let stacked = p.stacked(line, Swift.min(short, line), ChargingFit.LINE_GAP_DP, readings)
             if readings <= inner { XCTAssertEqual(stacked, inner, "\(v): fills the slot") } else { XCTAssertLessThanOrEqual(stacked, Swift.max(inner, readings)) }

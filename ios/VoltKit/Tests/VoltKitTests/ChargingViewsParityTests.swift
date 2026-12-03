@@ -22,8 +22,7 @@ final class ChargingViewsParityTests: XCTestCase {
 
     // MARK: Tokens
 
-    @nonobjc static func pf(_ t: Substring) -> Float { Float(bitPattern: UInt32(t.dropFirst(), radix: 16)!) }
-    @nonobjc static func pf(_ t: String) -> Float { pf(Substring(t)) }
+    static func pf(_ t: String) -> Float { Float(bitPattern: UInt32(t.dropFirst(), radix: 16)!) }
     static func pd(_ t: String) -> Double? { t == "-" ? nil : Double(bitPattern: UInt64(t.dropFirst(), radix: 16)!) }
     static func f(_ x: Float) -> String { let h = String(x.bitPattern, radix: 16); return "f" + String(repeating: "0", count: 8 - h.count) + h }
     static func d(_ x: Double?) -> String {
@@ -36,11 +35,11 @@ final class ChargingViewsParityTests: XCTestCase {
     /// A float computed from a libm value: Java's "g" token.
     static func g(_ x: Float) -> String { x.isFinite ? "g" + String(format: "%.6e", Double(x)) : f(x) }
     static func b(_ x: Bool) -> String { x ? "1" : "0" }
-    @nonobjc static func n(_ x: Int?) -> String { x.map(String.init) ?? "-" }
-    @nonobjc static func n(_ x: Int64?) -> String { x.map { String($0) } ?? "-" }
+    static func n(_ x: Int?) -> String { x.map(String.init) ?? "-" }
+    static func n64(_ x: Int64?) -> String { x.map { String($0) } ?? "-" }
     static func s(_ x: String?) -> String { x ?? "<null>" }
     static func floats(_ a: [Float]) -> String { a.map(f).joined(separator: ",") }
-    static func parseFloats(_ t: String) -> [Float] { t.isEmpty ? [] : t.split(separator: ",").map(pf) }
+    static func parseFloats(_ t: String) -> [Float] { t.isEmpty ? [] : t.split(separator: ",").map { pf(String($0)) } }
     static func parseInts(_ t: String) -> [Int] { t.isEmpty || t == "-" ? [] : t.split(separator: ",").map { Int($0)! } }
     static func bool(_ t: String) -> Bool { t == "1" }
 
@@ -79,8 +78,8 @@ final class ChargingViewsParityTests: XCTestCase {
             let history = Store.HistorySession(id: id, facts: Store.Facts.of(session), session: session)
             for (key, toLimit) in [("full", false), ("limit", true)] {
                 let actual = ChargeEstimateHistory.build(history, toLimit: toLimit).map { p in
-                    [Self.d(p.elapsedMinutes), String(p.wallMs), Self.d(p.remainingMinutes), Self.d(p.actualRemainingMinutes), Self.n(p.predictedFinishWallMs),
-                     Self.n(p.actualFinishWallMs), Self.b(p.gap), Self.b(p.actualGap), p.estimate?.version ?? "-"].joined(separator: " ")
+                    [Self.d(p.elapsedMinutes), String(p.wallMs), Self.d(p.remainingMinutes), Self.d(p.actualRemainingMinutes), Self.n64(p.predictedFinishWallMs),
+                     Self.n64(p.actualFinishWallMs), Self.b(p.gap), Self.b(p.actualGap), p.estimate?.version ?? "-"].joined(separator: " ")
                 }
                 points += actual.count
                 expect(r[key] as! [String], actual, "\(name) \(key)")
@@ -89,10 +88,10 @@ final class ChargingViewsParityTests: XCTestCase {
                 var actual: [String] = []
                 for series in ChargeChartData.build(history, fahrenheit: fahrenheit) {
                     let c = series.chart
-                    actual.append([c.key, series.label, c.unit, String(c.color, radix: 16), String(c.index), Self.e(c.scale.min), Self.e(c.scale.max),
+                    // Java's English label is the legend's English text.
+                    actual.append([c.key, series.legend, c.unit, String(c.color, radix: 16), String(c.index), Self.e(c.scale.min), Self.e(c.scale.max),
                                    Self.b(c.available)].joined(separator: " "))
                     actual.append(c.values.map { "\($0.time):\(Self.d($0.value)):\($0.segment)" }.joined(separator: " "))
-                    XCTAssertFalse(series.legend.isEmpty)
                 }
                 expect(r[key] as! [String], actual, "\(name) \(key)")
             }

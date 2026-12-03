@@ -47,7 +47,7 @@ public enum ChargingFit {
     public static let TILE_LABEL_MIN_SCALE: Float = 0.85
 
     /// What the view shows, and how tall each part is (pixels).
-    public struct Plan: Equatable, Sendable, CustomStringConvertible {
+    public struct Plan: Equatable, Sendable {
         /// The line shows; shortLine: as its one-line short form ("Charging").
         public let line, shortLine: Bool
         /// The percentage shows, at a share of its full size.
@@ -72,10 +72,6 @@ public enum ChargingFit {
             (line ? (shortLine ? shortLineHeight : lineHeight) + lineGap : 0) + stageHeight + (readings ? readingsGap + readingsHeight : 0)
         }
 
-        /// Java's toString (the percent scale as Java prints a float).
-        public var description: String {
-            "line=\(line ? shortLine ? "short" : "full" : "none") percent=\(percent ? ChargeViewText.float(percentScale) : "0") stage=\(stageHeight) photo=\(photoHeight) track=\(track) readings=\(readings) gap=\(readingsGap)"
-        }
     }
 
     /// A height at a share of its size, rounded down so a shrunk percentage never needs more than planned.
@@ -547,13 +543,3 @@ public enum ChargeTrackShape {
     }
 }
 
-/// Java's text for numbers the ports print (Float.toString).
-enum ChargeViewText {
-    /// Java's Float.toString for the plain range the plans print (scales 0 to 1): Swift's description matches it there.
-    static func float(_ x: Float) -> String {
-        if x.isNaN { return "NaN" }
-        if x == 0 { return x.sign == .minus ? "-0.0" : "0.0" }
-        let text = x.description
-        return text.contains(".") || text.contains("e") ? text : text + ".0"
-    }
-}

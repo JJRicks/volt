@@ -188,9 +188,10 @@ public struct LearnedCurveChart: Sendable {
     }
     /// A change worth redrawing: what the card shows, as one string (Java's exact text).
     public func signature() -> String {
-        var out = "\(charger.rawValue):\(recordings):\(finishFrom):[\(runs.map(\.description).joined(separator: ", "))]"
-        out += "\(outsideTemperature):\(jumpFrom)-\(jumpTo):"
-        for at in outsideAt { out += at ? "1" : "0" }
+        let runList = runs.map(\.description).joined(separator: ", ")
+        var parts: [String] = [charger.rawValue, String(recordings), String(finishFrom), "[" + runList + "]" + String(outsideTemperature), String(jumpFrom) + "-" + String(jumpTo)]
+        parts.append(outsideAt.map { $0 ? "1" : "0" }.joined())
+        var out = parts.joined(separator: ":")
         for m in minutes { out += "," + (m.isNaN ? "-" : String(ChargeViewJava.round(m * 100))) }
         return out
     }
