@@ -149,6 +149,13 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// them, key by key, wherever the session hasn't reported yet (Telemetry.displayMerging).
     private var keptTelemetry: Telemetry?
     private var lastKnownWrittenMs: Int64?
+    /// A session on this connection was judged by ScooterPowerState (BleController.powerJudged), kept after it ends.
+    var powerJudged = false
+    /// Each push frame seen (Android's BleController.pushed): the off-reconnect hold ends.
+    var onPush: (() -> Void)?
+    private var lastPushSeen: Int64 = 0
+    /// Asked before a dropped link reopens by itself: false while the off-reconnect hold is active (AppModel+OffHold).
+    var mayReconnect: () -> Bool = { true }
     /// Tests: each frame the estimator observes, in order.
     var onChargeFrame: ((ChargeEstimator.Frame) -> Void)?
 
@@ -302,6 +309,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         session?.linkLost()
         session = nil
         guard !userClosed, !isStopped else { return }
+        // Held after a ride ended with the scooter off, out of sight: no reconnect until the rider connects or Volt opens.
+        guard mayReconnect() else { close(); return }
         phase = .reconnecting
         // A pending connect: CoreBluetooth keeps it until the scooter is back, in the background too.
         transport.open()
@@ -506,6 +515,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         if let state = s.telemetry.metric("current_sign_state"), let n = state.numericValue, n.isFinite { powerSign.signState(n) }
         if let current = s.telemetry.number("current_a"), current.isFinite { powerSign.current(current) }
         lastSeen = Date()
+        if s.powerJudged { powerJudged = true }
+        if s.power.lastPush > 0, s.power.lastPush != lastPushSeen { lastPushSeen = s.power.lastPush; onPush?() }
         keepLastKnown(force: false)
         feedOdometer(s.telemetry)
         // The lock bar and the Controls page follow every report too.

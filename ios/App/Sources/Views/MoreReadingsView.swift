@@ -11,7 +11,7 @@ struct MoreReadingsView: View {
     @EnvironmentObject private var router: Router
 
     var body: some View {
-        VoltPage(title: L.moreReadings) {
+        VoltPage(title: L.moreReadings, page: HubPages.data) {
             if let c = model.connection {
                 ReadingsList(connection: c, exitSimulation: { model.exitSimulation(); router.path = [] })
             } else {
@@ -50,11 +50,15 @@ private struct ReadingsList: View {
         let state = DashboardState(connection, units: units, temperature: temperature)
         let groups = connection.readings.groups
         if state.isSimulated { SimulationBanner(exit: exitSimulation) }
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Circle().fill(state.live ? VoltPalette.ok : VoltPalette.muted).frame(width: 8, height: 8).accessibilityHidden(true)
-            Text(state.live ? state.status : state.statusLine)
-                .font(VoltType.homeStatus.font)
-                .foregroundStyle(VoltPalette.muted)
+        // Not connected, the header's connection line says so (HubPages.headerConnectionLine); connected, Live Stats' title
+        // keeps its live dot.
+        if state.live {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Circle().fill(VoltPalette.ok).frame(width: 8, height: 8).accessibilityHidden(true)
+                Text(state.status)
+                    .font(VoltType.homeStatus.font)
+                    .foregroundStyle(VoltPalette.muted)
+            }
         }
         if groups.isEmpty {
             Text(L.noReadingsYet)

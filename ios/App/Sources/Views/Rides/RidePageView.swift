@@ -56,7 +56,7 @@ private struct RidePageBody: View {
     let linkUp: Bool
 
     var body: some View {
-        VoltPage(title: L.ridePage) {
+        VoltPage(title: L.ridePage, page: HubPages.ride) {
             if let active = rides.active {
                 LiveRideCard(ride: active, latest: rides.latestPoint, error: L.ridePaused(rides.pause, full: true) ?? rides.recordingError, units: units,
                              disconnected: !linkUp, end: { rides.stop() },

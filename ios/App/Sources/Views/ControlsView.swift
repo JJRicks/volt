@@ -17,7 +17,7 @@ struct ControlsView: View {
     @EnvironmentObject private var router: Router
 
     var body: some View {
-        VoltPage(title: page == HubPages.controls ? L.controlsTitle : HubPages.title(page) ?? L.controlsTitle) {
+        VoltPage(title: page == HubPages.controls ? L.controlsTitle : HubPages.title(page) ?? L.controlsTitle, page: page) {
             if page == HubPages.security, let c = model.connection { SecurityLockBar(connection: c) }
             if let c = model.connection {
                 ControlsList(connection: c, page: page, exitSimulation: { model.exitSimulation(); router.path = [] })

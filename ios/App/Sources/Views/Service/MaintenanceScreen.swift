@@ -57,7 +57,7 @@ struct MaintenancePage: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        VoltPage(title: L.maintenanceTitle) {
+        VoltPage(title: L.maintenanceTitle, page: HubPages.serviceMaintenance) {
             if let s = book.load(scope) {
                 content(s)
             } else {

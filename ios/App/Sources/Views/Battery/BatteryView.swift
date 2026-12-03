@@ -17,7 +17,7 @@ struct BatteryView: View {
     @EnvironmentObject private var router: Router
 
     var body: some View {
-        VoltPage(title: L.batteryTitle) {
+        VoltPage(title: L.batteryTitle, page: HubPages.battery) {
             BatteryContent(hub: model.chargeSchedule, connection: model.connection,
                            backgroundConnection: model.backgroundConnection,
                            exitSimulation: { model.exitSimulation(); router.path = [] })
