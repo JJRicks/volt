@@ -96,6 +96,12 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     /// Called once per session when it opens (serial read), to update the saved scooter.
     var onOpened: ((_ serial: String, _ candidate: ScooterCandidate?, _ advertisedPid: String?) -> Void)?
+    /// The scooter took the key (the owner check passed: Android's authenticated), before the serial and status are read.
+    /// Not on a find (its key goes to a scooter not yet proven to be this one).
+    var onOwnerAccepted: (() -> Void)?
+    /// A find's link is ready with the saved serial: words refusing it when another saved scooter has this address or
+    /// serial (BleController.remember's hardwareMatch, FindNearby's OTHER_SAVED), decided before anything is saved.
+    var onFindRefused: ((_ serial: String, _ candidate: ScooterCandidate?) -> String?)?
     /// Called when the connection stops for the owner (a refused key, another scooter, no key), with the failure if the
     /// session gave one. It may return words to show instead of the default.
     var onStopped: ((_ failure: SessionFailure?) -> String?)?
@@ -375,6 +381,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     func transportUnavailable(_ why: BluetoothAvailability) {
         guard !userClosed, !isStopped else { return }
+        // Bluetooth went off or was refused: the find is dropped (Android's findAt with connect() refusing first), so the
+        // connection that comes back with Bluetooth goes to the saved scooter.
+        endFind()
         keepLastKnown(force: true)
         session?.linkLost()
         session = nil
@@ -391,7 +400,13 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         case .opening:
             ownerCheckVariant = s.ownerCheckVariant
             phase = .opening
+            if findPick == nil { onOwnerAccepted?() }
         case .ready:
+            // Another saved scooter's address or serial: the link ends, nothing saved, no retry (Android's
+            // bleFailedOtherSaved), and the find's words are the refusal, never "found".
+            if findPick != nil, let serial = s.serial, let why = onFindRefused?(serial, transport.candidate) {
+                return stop(why)
+            }
             ownerCheckVariant = s.ownerCheckVariant
             serial = s.serial
             opened = true

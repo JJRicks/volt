@@ -27,14 +27,22 @@ enum FindNearbyModel {
         others.contains { ScooterMatcher.match(candidate, among: [$0]) != nil }
     }
 
+    /// Another saved scooter that has this address or serial (ScooterProfiles.hardwareMatch: serials compared
+    /// case-blind), if any.
+    static func otherSaved(_ id: UUID, serial: String, candidate: ScooterCandidate?, store: SavedScooterStore) -> SavedScooter? {
+        let others = store.scooters.filter { $0.id != id }
+        if let candidate, let p = others.first(where: { ScooterMatcher.match(candidate, among: [$0]) != nil }) { return p }
+        guard !serial.isEmpty else { return nil }
+        return others.first { ($0.serial ?? "").caseInsensitiveCompare(serial) == .orderedSame }
+    }
+
     /// The find's last step (BleController.remember on a find): the serial matched at the ready link, so the new
     /// address replaces the saved one, unless another saved scooter has this serial or address (FindNearby's
     /// OTHER_SAVED: one scooter never split across two profiles).
     @discardableResult
     static func saveFound(_ id: UUID, serial: String, candidate: ScooterCandidate?, store: SavedScooterStore) -> FindNearby.Outcome? {
         guard let candidate, let address = candidate.hardwareAddress, let s = store.scooter(id) else { return nil }
-        let others = store.scooters.filter { $0.id != id }
-        let otherSaved = claimed(candidate, by: others) || (!serial.isEmpty && others.contains { ($0.serial ?? "") == serial })
+        let otherSaved = otherSaved(id, serial: serial, candidate: candidate, store: store) != nil
         let f = FindNearby.findOutcome(savedMac: s.hardwareAddress, savedSerial: s.serial, picked: address.text, savedElsewhere: false,
                                        confirmed: true, ownerCheck: .passed, serialReply: [0] + Array(serial.utf8),
                                        statusRead: true, otherSaved: otherSaved)

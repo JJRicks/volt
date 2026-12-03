@@ -36,6 +36,8 @@ private final class SetupTransport: ConnectionTransport {
     func attach(_ session: Session) { scooter?.session = session }
     func shutdown() { scooter?.close() }
     func endFind(found: Bool) { findEnded.append(found) }
+    /// The link drops now (the scooter goes out of range).
+    func drop() { scooter?.close(); events?.transportLost() }
 }
 
 final class SetupScreensTests: XCTestCase {
@@ -202,6 +204,72 @@ final class SetupScreensTests: XCTestCase {
         clock.advance(3_000)
         XCTAssertEqual(m.connection?.phase, .ready)
         XCTAssertEqual(m.connection?.scooterID, second.id)
+    }
+
+    /// Advance until the owner check passed (the session is opening: serial and status not read yet), then drop the link.
+    private func dropAfterOwnerCheck(_ m: AppModel, _ clock: ManualScheduler, _ transport: () -> SetupTransport?) {
+        for _ in 0..<5_000 where m.connection?.phase != .opening { clock.advance(1) }
+        XCTAssertEqual(m.connection?.phase, .opening)
+        transport()?.drop()
+    }
+
+    private func setupTransport(_ m: AppModel, owner: String) -> () -> SetupTransport? {
+        var made: SetupTransport?
+        m.makeTransport = { [sighting] _, scheduler in
+            let t = SetupTransport(scheduler: scheduler as! ManualScheduler, owner: owner, peripheral: sighting.id, address: sighting.address)
+            made = t
+            return t
+        }
+        return { made }
+    }
+
+    /// A typed key passes the owner check, the link drops before the serial is saved, and the rider tries another
+    /// route: the scooter may hold that key, so its entry stays whole (key, identifier, address) and claims the scooter.
+    func testATypedKeyThatPassedIsNeverReleased() {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let session = SetupSession()
+        session.identityText = "8600 1234 5678"
+        let transport = setupTransport(m, owner: "860012345678")
+        let first = SetupConnectView.add(sighting, model: m, session: session)!
+        dropAfterOwnerCheck(m, clock, transport)
+        XCTAssertNil(m.store.scooter(first.id)?.serial, "the serial wasn't saved")
+        session.unownedTicked = true
+        session.makeKey()
+        session.scooterID = nil
+        XCTAssertTrue(SetupConnectView.savedElsewhere(sighting, model: m, session: session))
+        XCTAssertNil(SetupConnectView.add(sighting, model: m, session: session))
+        let kept = m.store.scooter(first.id)!
+        XCTAssertEqual(m.keys.keyText(for: first.id), "860012345678")
+        XCTAssertEqual(kept.peripheralID, sighting.id)
+        XCTAssertEqual(kept.hardwareAddress, sighting.address?.text)
+        XCTAssertEqual(m.saved.count, 1)
+    }
+
+    /// A made key passes the owner check, the link drops before the serial, and the rider types a key instead: the made
+    /// key's entry stays whole, and the next connection to it finishes and brings the write-down popup.
+    func testAMadeKeyThatPassedIsNeverStripped() {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let session = SetupSession()
+        session.unownedTicked = true
+        session.makeKey()
+        let made = session.key!
+        let transport = setupTransport(m, owner: made)
+        let first = SetupConnectView.add(sighting, model: m, session: session)!
+        dropAfterOwnerCheck(m, clock, transport)
+        session.identityText = "8600 1234 5678"
+        session.useTyped()
+        session.scooterID = nil
+        XCTAssertNil(SetupConnectView.add(sighting, model: m, session: session))
+        let kept = m.store.scooter(first.id)!
+        XCTAssertEqual(m.keys.keyText(for: first.id), made)
+        XCTAssertEqual(kept.peripheralID, sighting.id)
+        XCTAssertEqual(kept.hardwareAddress, sighting.address?.text)
+        _ = m.connect(first.id, fresh: true)
+        clock.advance(3_000)
+        XCTAssertEqual(m.connection?.phase, .ready)
+        XCTAssertTrue(MadeKeyPromptHost.due(m.store.scooter(first.id)!, key: made, settings: settings))
     }
 
     /// The made key's record is written before the scooter is saved: a failed scooter save leaves no record behind.
@@ -384,6 +452,40 @@ final class SetupScreensTests: XCTestCase {
         let candidate = ScooterCandidate(peripheralID: UUID(), hardwareAddress: newAddress, advertisedPid: "25382")
         _ = FindNearbyModel.saveFound(s.id, serial: "N2538000US0000001", candidate: candidate, store: m.store)
         XCTAssertEqual(m.store.scooter(s.id)?.hardwareAddress, oldAddress.text)
+    }
+
+    /// The find's serial matches, but another profile holds that serial (any case): the link ends with Android's
+    /// refusal, nothing is saved, and no "found" notice.
+    func testAFindRefusedForAnotherProfilesSerialSavesNothing() {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let s = savedScooter(m)
+        m.store.put(SavedScooter(name: "Twin", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:07", advertisedPid: "25382",
+                                 serial: "n2538000us0000001"))
+        let peripheral = UUID()
+        let transport = findTransport(m, peripheral)
+        let c = m.connect(s.id, fresh: true, findAt: peripheral)!
+        clock.advance(3_000)
+        let refusal = TextCatalog.string("ble_failed_other_saved", "Twin")
+        XCTAssertEqual(c.phase, .stopped(refusal))
+        XCTAssertEqual(c.findNotice, refusal)
+        XCTAssertEqual(m.store.scooter(s.id)?.hardwareAddress, oldAddress.text)
+        XCTAssertNotEqual(m.store.scooter(s.id)?.peripheralID, peripheral)
+        XCTAssertEqual(transport()?.findEnded, [false])
+        XCTAssertEqual(transport()?.opens, 1)
+    }
+
+    /// Bluetooth goes off during a find: the find is dropped, so the connection that comes back with Bluetooth goes to
+    /// the saved scooter.
+    func testBluetoothOffEndsAFind() {
+        let m = model(ManualScheduler())
+        let s = savedScooter(m)
+        let peripheral = UUID()
+        let transport = findTransport(m, peripheral)
+        let c = m.connect(s.id, fresh: true, findAt: peripheral)!
+        c.transportUnavailable(.off)
+        XCTAssertNil(c.findPick)
+        XCTAssertEqual(transport()?.findEnded, [false])
     }
 
     /// Two other profiles at one address: an ambiguous match still counts as claimed.

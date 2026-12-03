@@ -219,7 +219,14 @@ final class AppModel: ObservableObject {
                                   keyFor: { keys.keyForOwnerCheck(id) },
                                   keyUnreadable: { keys.keyStateForOwnerCheck(id) == .unreadable }, addPick: addPick, findPick: findAt)
         c.madeKeys = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))) // setup screens: the made-key tie
+        // Setup's recovery never removes or strips a scooter whose key passed an owner check (SetupAcceptance).
+        c.onOwnerAccepted = { SetupAcceptance.record(id, settings: settings) }
+        c.onFindRefused = { serial, candidate in
+            FindNearbyModel.otherSaved(id, serial: serial, candidate: candidate, store: store)
+                .map { TextCatalog.string("ble_failed_other_saved", AppModel.displayName($0)) }
+        }
         c.onOpened = { [weak c] serial, candidate, pid in
+            SetupAcceptance.record(id, settings: settings)
             // The owner check passed: a new key from Add becomes the saved one.
             keys.promotePending(for: id)
             // A profile restored as a shared user's is its owner's from here (Replace everything then guards its key).

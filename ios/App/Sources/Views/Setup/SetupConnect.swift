@@ -104,8 +104,11 @@ struct SetupConnectView: View {
     }
 
     /// Whether this setup's own scooter is one no owner check accepted yet (Android's created profile with no MAC).
+    /// Not once its key passed an owner check (SetupAcceptance), even when the link ended before the serial was saved:
+    /// the scooter may hold that key, so it is never removed or stripped (no owner-key lockout).
     static func unaccepted(_ id: UUID?, model: AppModel) -> SavedScooter? {
-        guard let id, let p = model.store.scooter(id), (p.serial ?? "").isEmpty else { return nil }
+        guard let id, let p = model.store.scooter(id), (p.serial ?? "").isEmpty,
+              !SetupAcceptance.accepted(id, settings: model.settings) else { return nil }
         return p
     }
 
@@ -345,5 +348,22 @@ struct SetupDoneView: View {
         }
         .navigationTitle("")
         .navigationBarBackButtonHidden(true)
+    }
+}
+
+/// The scooters whose key passed an owner check on this phone (Android's authenticated, before the serial and status are
+/// saved). Setup's recovery (SetupConnectView.reuseOrRelease) treats them as accepted: never removed, never stripped.
+enum SetupAcceptance {
+    static let key = "setup_owner_accepted"
+
+    static func record(_ id: UUID, settings: UserDefaults) {
+        var ids = settings.stringArray(forKey: key) ?? []
+        guard !ids.contains(id.uuidString) else { return }
+        ids.append(id.uuidString)
+        settings.set(ids, forKey: key)
+    }
+
+    static func accepted(_ id: UUID, settings: UserDefaults) -> Bool {
+        (settings.stringArray(forKey: key) ?? []).contains(id.uuidString)
     }
 }
