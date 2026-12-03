@@ -16,9 +16,9 @@ class VoltArea: NSObject {
 /// A page in the navigation stack: its HubPages id (or an iPhone page's own id) and, for pages about one item, its id.
 struct Route: Hashable {
     let page: String
-    let item: UUID?
+    let item: String?
 
-    init(_ page: String, item: UUID? = nil) {
+    init(_ page: String, item: String? = nil) {
         self.page = page
         self.item = item
     }

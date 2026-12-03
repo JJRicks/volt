@@ -22,6 +22,16 @@ public final class RideAutoStopPolicy {
     /// iPhone-only: a recovered ride whose last row is older than this would have ended on Android, whose service
     /// restarts at once.
     public static var longestCountdownMs: Int64 { Swift.max(noMotionMs, quietLongMs, quietSlowMs, disconnectGraceMs) }
+
+    /// The longest countdown that could have been running when a recovered journal's tail was written (iPhone-only).
+    /// With the link up, no motion (10 min). With it already down, the loss's countdown, which arm() chose from the
+    /// speed: at walking speed or below the parked grace (10 s) or the slow one (1 min), the longer taken; faster or
+    /// unknown, the long one (5 min).
+    public static func recoveryBoundMs(linkDown: Bool, lastSpeedKmh: Double?) -> Int64 {
+        guard linkDown else { return longestCountdownMs }
+        if let kmh = lastSpeedKmh, kmh >= 0, kmh * 10 <= Double(walkingRaw) { return Swift.max(quietSlowMs, disconnectGraceMs) }
+        return quietLongMs
+    }
     public static let reconnectCarryMs: Int64 = 60_000
     public static let carryEvidenceMs: Int64 = 30_000
     static let readingAgeMs: Int64 = 3_000

@@ -27,6 +27,9 @@
 //                                                               (three shown), while recording, while a slow library loads
 //                                                               (placeholder rows, then the progress line); Home with the
 //                                                               recording moment, and with the short-ride Undo bar
+//   -voltRender rides-all | ride-detail | ride-graph | ride-compare
+//                                                               All rides & compare over five synthetic rides, the newest's
+//                                                               details (ride-graph: three series chosen), a comparison
 //   -voltRender settings-about                                Settings › About & permissions
 //   -voltRender service | service-off | maintenance | maintenance-off | maintenance-detail | maintenance-done |
 //               maintenance-add | maintenance-add-manual        Service and Maintenance with made-up reminders

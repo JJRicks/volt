@@ -228,6 +228,7 @@ xcodebuild -project Volt.xcodeproj -scheme Volt -destination 'platform=iOS Simul
   `-VoltOpen <HubPages id>` (`battery`, `security`, `controls.assists`), which opens that page on the app's real
   connection for screenshots without a tap (only navigation; ignored with `-voltRender` or `-VoltHardwareSweep`; an
   unknown or hidden page leaves Home). None of it is in a Release build.
+- **DEBUG wake log** (`App/Sources/WakeLogHook.swift`, `VoltKit/App/WakeLog.swift`): `-VoltWakeLog` writes `Documents/wake-log-<UTC>.txt` (app state, link, `rx <cmd> <bytes>`, `tx <kind>`, the poll timer, `bg-left`; never a payload, key, full serial or address), `-VoltWakeHold` keeps the link out of sight for that launch (a DEBUG work reason, the saved setting untouched), `-VoltWakeQuiet <seconds>` withholds polls for that long after 20 s in the background. Not in a Release build.
 
 ## Parity kit
 

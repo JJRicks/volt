@@ -7,16 +7,34 @@ import VoltKit
 extension Route {
     /// HubPages.RIDE: the Ride page (RidesScreen's summary).
     static let ride = Route(HubPages.ride)
+    /// HubPages.RIDE_RIDES: All rides & compare.
+    static let rides = Route(HubPages.rideRides)
+    /// A ride's details (under All rides & compare, or from the Ride page's recent rides).
+    static func rideDetail(_ id: String) -> Route { Route(rideDetailPage, item: id) }
+    static let rideDetailPage = "ride.rides.detail"
 }
 
 final class RidesArea: VoltArea {
     override class func register(_ r: AreaRegistry) {
         r.page(Route.ride.page) { _ in RidePageView() }
+        r.page(Route.rides.page) { _ in AllRidesView() }
+        r.page(Route.rideDetailPage) { route in RideDetailView(id: route.item ?? "") }
         r.subject(HubPages.ride, opens: .ride, summary: { $0.rideSummary() })
         // The short-ride Undo bar and the ride messages, over every page (ShortRideUndoBar sits in the window's decor).
         r.root { content in content.overlay(alignment: .bottom) { RideOverlay() } }
         #if DEBUG
         let ridesRoot = FileManager.default.temporaryDirectory.appendingPathComponent("volt-render-rides", isDirectory: true)
+        r.scene(where: { $0 == "rides-all" || $0.hasPrefix("ride-") }, savedScooters: true, options: { _ in
+            try? FileManager.default.removeItem(at: ridesRoot)
+            return AreaRegistry.ModelOptions(ridesRoot: ridesRoot) { _ in RenderRides.seedHistory(ridesRoot) }
+        }) { s, model, router in
+            // All rides & compare's scenes (RenderRides.seedHistory): the list, a ride's details and chart, a comparison.
+            model.rides.open()
+            UserDefaults.standard.set(s == "ride-graph" ? "power_w,speed_kmh,voltage_v" : "power_w,speed_kmh", forKey: "ride_chart_series")
+            if s == "ride-compare" { model.rides.comparisonChoice = Array(RenderRides.historyIds.prefix(2)); RenderRides.openComparison = true }
+            let detail = s == "ride-detail" || s == "ride-graph"
+            router.path = detail ? [.ride, .rides, .rideDetail(RenderRides.historyIds.first ?? "")] : [.ride, .rides]
+        }
         r.scene(where: { $0.hasPrefix("rides-") || $0 == "home-recording" || $0 == "home-undo" }, savedScooters: true, options: { screen in
             try? FileManager.default.removeItem(at: ridesRoot)
             return AreaRegistry.ModelOptions(ridesRoot: ridesRoot) { model in
@@ -81,4 +99,56 @@ enum RenderRides {
     }
 }
 
+extension RenderRides {
+    /// The history scenes' rides, newest first.
+    nonisolated(unsafe) static var historyIds: [String] = []
+    /// ride-compare: All rides opens with its comparison sheet.
+    nonisolated(unsafe) static var openComparison = false
+
+    /// Renders only: five synthetic rides for All rides & compare, with readings that move (so the chart has shape),
+    /// a Bluetooth gap in the newest, a name on two, and one too short for an energy figure.
+    static func seedHistory(_ root: URL) {
+        guard let library = try? RideLibrary(directory: root.appendingPathComponent("rides", isDirectory: true),
+                                             heldDirectory: root.appendingPathComponent("rides-held", isDirectory: true)) else { return }
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let day: Int64 = 86_400_000
+        let starts: [Int64] = [now - 12 * day, now - 5 * day, now - 3 * day, now - day - 5 * 3_600_000, now - 2 * 3_600_000]
+        let minutes = [31, 1, 9, 22, 14]
+        let names = ["", "", "Hill loop", "", "Commute home"]
+        var ids: [String] = []
+        for (i, start) in starts.enumerated() {
+            guard let id = try? library.start(scooterId: "render-scooter", label: "", wallMs: start, monoMs: 0) else { continue }
+            let seconds = minutes[i] * 60
+            var km = 100.0 + Double(i) * 20
+            var t = 0
+            while t < seconds {
+                // The newest ride loses Bluetooth for 40 s halfway.
+                if i == 4 && t == seconds / 2 {
+                    try? library.markGap(wallMs: start + Int64(t) * 1000, monoMs: Int64(t) * 1000, reason: "Bluetooth disconnected")
+                    t += 40
+                    continue
+                }
+                let ms = Int64(t) * 1000
+                let phase = Double(t)
+                let speed = max(0, 20 + 7 * sin(phase / 45) + 3 * sin(phase / 9))
+                km += speed / 3600 * 2
+                let current = max(-2, 7 + 6 * sin(phase / 30) + 2 * sin(phase / 7))
+                let volts = 53.4 - phase / Double(seconds) * 1.8 - current * 0.05
+                let battery = 84.0 - phase / Double(seconds) * Double(5 + i * 2)
+                let readings: [(key: String, reading: RideJournal.Reading?)] = [
+                    ("speed_kmh", RideJournal.Reading(number: (speed * 10).rounded() / 10, sourceCmd: 0x92, updatedMonoMs: ms)),
+                    ("odometer_km", RideJournal.Reading(number: (km * 100).rounded() / 100, sourceCmd: 0x92, updatedMonoMs: ms)),
+                    ("battery_percent", RideJournal.Reading(number: battery.rounded(), sourceCmd: 0x72, updatedMonoMs: ms)),
+                    ("voltage_v", RideJournal.Reading(number: (volts * 100).rounded() / 100, unit: "V", sourceCmd: 0x72, updatedMonoMs: ms)),
+                    ("current_a", RideJournal.Reading(number: (current * 100).rounded() / 100, unit: "A", sourceCmd: 0x72, updatedMonoMs: ms))]
+                try? library.sample(wallMs: start + ms, monoMs: ms, readings: readings)
+                t += 2
+            }
+            _ = try? library.stop(wallMs: start + Int64(seconds) * 1000, monoMs: Int64(seconds) * 1000)
+            if !names[i].isEmpty { try? library.rename(id: id, name: names[i]) }
+            ids.append(id)
+        }
+        historyIds = ids.reversed()
+    }
+}
 #endif

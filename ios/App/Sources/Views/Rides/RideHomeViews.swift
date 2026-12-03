@@ -90,7 +90,14 @@ private struct MomentContent: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L.rideMomentSpoken(elapsed, problem: problem,
                                                readings: [(L.rideMomentTrip, trip == L.noReading ? "" : trip),
-                                                          (L.rideMomentBattery, battery == L.noReading ? "" : battery)]))
+                                                          (L.rideMomentBattery, spokenBattery(battery, live: batteryLive))]))
+    }
+
+    /// A dimmed (last known) level says so, as Home's battery card does (L.staleAccessibility).
+    private func spokenBattery(_ battery: String, live: Bool) -> String {
+        guard battery != L.noReading else { return "" }
+        let stale: String = L.staleAccessibility(live: live, hasValue: true)
+        return stale.isEmpty ? battery : TextCatalog.string("riding_reading_spoken", battery, stale)
     }
 
     private func dot(_ problem: String?) -> some View {

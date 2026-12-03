@@ -9,7 +9,7 @@ extension Route {
     /// Settings › My scooters (HubPages.SETTINGS_SCOOTERS): the switcher, Add a scooter, Connect automatically.
     static let scooters = Route(HubPages.settingsScooters)
     static let add = Route("settings.scooters.add")
-    static func addKey(_ sighting: UUID) -> Route { Route("settings.scooters.add.key", item: sighting) }
+    static func addKey(_ sighting: UUID) -> Route { Route("settings.scooters.add.key", item: sighting.uuidString) }
     static let settings = Route(HubPages.settings)
     /// Settings › Units (HubPages.SETTINGS_UNITS).
     static let units = Route(HubPages.settingsUnits)
@@ -31,7 +31,7 @@ final class SettingsArea: VoltArea {
     override class func register(_ r: AreaRegistry) {
         r.page(Route.scooters.page) { _ in ScootersView() }
         r.page(Route.add.page) { _ in AddScooterView() }
-        r.page("settings.scooters.add.key") { route in if let id = route.item { OwnerKeyView(sightingID: id) } }
+        r.page("settings.scooters.add.key") { route in if let id = route.item.flatMap(UUID.init(uuidString:)) { OwnerKeyView(sightingID: id) } }
         r.page(Route.settings.page) { _ in SettingsView() }
         r.page(Route.units.page) { _ in UnitsSettingsView() }
         r.page(Route.developer.page) { _ in DeveloperOptionsView() }
