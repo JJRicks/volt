@@ -44,8 +44,10 @@ struct NoticeRequest: Equatable {
     /// The phone's default notification sound (the battery alarm only; never the critical sound, which needs Apple's
     /// permission).
     var sound = false
+    /// Tells apart several planned notices of one kind and scooter (maintenance: the wall time each is for).
+    var tag = ""
 
-    var id: String { NoticeRequest.id(kind, scope) }
+    var id: String { NoticeRequest.id(kind, scope) + (tag.isEmpty ? "" : "@" + tag) }
     static func id(_ kind: NoticeKind, _ scope: String) -> String { "volt." + kind.rawValue + "." + scope }
 }
 
@@ -74,18 +76,18 @@ protocol NoticeCenter: AnyObject {
     func removePending(_ ids: [String])
     /// The ids showing and waiting (to tidy up after a relaunch).
     func current(_ answer: @escaping (_ delivered: [String], _ pending: [String]) -> Void)
-    /// A tap on one of Volt's notices: its kind and scope.
-    var tapped: ((NoticeKind, String) -> Void)? { get set }
+    /// A tap on one of Volt's notices: its kind, scope, title and text.
+    var tapped: ((NoticeKind, String, String, String) -> Void)? { get set }
 }
 
 /// iOS's notification center. The only code that imports UserNotifications' center.
 final class SystemNoticeCenter: NSObject, NoticeCenter, UNUserNotificationCenterDelegate {
     private let center = UNUserNotificationCenter.current()
-    var tapped: ((NoticeKind, String) -> Void)? {
-        didSet { if let held = heldTap, let tapped { heldTap = nil; tapped(held.0, held.1) } }
+    var tapped: ((NoticeKind, String, String, String) -> Void)? {
+        didSet { if let held = heldTap, let tapped { heldTap = nil; tapped(held.0, held.1, held.2, held.3) } }
     }
     /// A tap that launched Volt before anyone listened.
-    private var heldTap: (NoticeKind, String)?
+    private var heldTap: (NoticeKind, String, String, String)?
 
     /// The sounding battery alarm's notice: Stop (ScooterService's STOP_CHARGE_ALARM) and its swipe (DISMISS_CHARGE_ALERT).
     static let alarmCategory = "volt.alarm"
@@ -155,14 +157,17 @@ final class SystemNoticeCenter: NSObject, NoticeCenter, UNUserNotificationCenter
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
-        let info = response.notification.request.content.userInfo
+        let content = response.notification.request.content
+        let info = content.userInfo
+        // A tap opens Volt; the battery alarm's Stop and its swipe come with their scope prefixed (Notices.tapped).
         let prefix: String? = response.actionIdentifier == UNNotificationDefaultActionIdentifier ? ""
             : response.actionIdentifier == "stop" ? SystemNoticeCenter.stopPrefix
             : response.actionIdentifier == UNNotificationDismissActionIdentifier ? SystemNoticeCenter.dismissPrefix : nil
         if let prefix, let raw = info["kind"] as? String, let kind = NoticeKind(rawValue: raw), let found = info["scope"] as? String {
             let scope = prefix + found
             DispatchQueue.main.async {
-                if let tapped = self.tapped { tapped(kind, scope) } else { self.heldTap = (kind, scope) }
+                if let tapped = self.tapped { tapped(kind, scope, content.title, content.body) }
+                else { self.heldTap = (kind, scope, content.title, content.body) }
             }
         }
         completionHandler()

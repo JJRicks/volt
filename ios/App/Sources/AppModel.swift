@@ -75,7 +75,10 @@ final class AppModel: ObservableObject {
 
     // MARK: scooters
 
-    func displayName(_ s: SavedScooter) -> String {
+    func displayName(_ s: SavedScooter) -> String { AppModel.displayName(s) }
+
+    /// The scooter's name as the app shows it: the typed one, else the model's, else "Scooter".
+    static func displayName(_ s: SavedScooter) -> String {
         if !s.name.isEmpty { return s.name }
         let model = s.modelName
         return model.isEmpty ? L.genericScooter : model
@@ -142,23 +145,29 @@ final class AppModel: ObservableObject {
         return scooter
     }
 
-    /// Every key Forget would delete (the saved one, and a pending new one if any), shown so the owner can save them
-    /// first (masked until revealed). Empty: no key stored.
+    /// Every key Forget would delete (the saved one, and a pending new one if any), shown on Forget's sheet to copy
+    /// (masked until revealed).
     func keysToSaveBeforeForgetting(_ id: UUID) -> [(key: String, pending: Bool)] {
-        if backupHoldsKeys(id) { return [] }
         let saved = keys.keyText(for: id)
         return keys.keysForForget(id).map { ($0, $0 != saved) }
     }
 
-    /// Android's evidence for Forget (KeyBackups): a backup saved on this phone holds every key Forget would delete.
-    func backupHoldsKeys(_ id: UUID) -> Bool { AppBackup.backedUpAt(settings: settings, keys: keys, id) > 0 }
+    /// Android's evidence for Forget (KeyBackups): a backup saved on this phone holds the scooter's owner key. Its time
+    /// (ms), else 0.
+    func backupHeldAt(_ id: UUID) -> Int64 { AppBackup.backedUpAt(settings: settings, keys: keys, id) }
+    func backupHoldsKeys(_ id: UUID) -> Bool { backupHeldAt(id) > 0 }
 
-    /// Forgets a scooter and its key. Refused (false) while it has a key the owner hasn't confirmed saving: no path drops
-    /// an owner key without a saved copy (ForgetGate).
+    /// A new owner key typed for this scooter and waiting for its owner check (iPhone only). No backup ever holds it,
+    /// so a backup of the saved key never covers it: Forget needs the owner's word that they've saved it.
+    func pendingKeyAtRisk(_ id: UUID) -> Bool { keysToSaveBeforeForgetting(id).contains { $0.pending } }
+
+    /// Forgets a scooter and its keys. Refused (false) for an owner scooter until a saved backup holds its key
+    /// (MoreScreen.forgetOwner, KeyBackups), and while a pending new key waits until the owner confirms they've saved
+    /// it (pendingKeySaved): no path drops an owner key without a saved copy.
     @discardableResult
-    func forget(_ id: UUID, ownerConfirmedSaved: Bool) -> Bool {
-        let hasAnyKey = keys.hasKey(for: id) || keys.hasPending(for: id)
-        guard ForgetGate.mayForget(hasKey: hasAnyKey, ownerConfirmedSaved: ownerConfirmedSaved || backupHoldsKeys(id)) else { return false }
+    func forget(_ id: UUID, pendingKeySaved: Bool = false) -> Bool {
+        guard AppBackup.mayForget(hasKey: keys.hasKey(for: id), backedUp: backupHoldsKeys(id)) else { return false }
+        guard !pendingKeyAtRisk(id) || pendingKeySaved else { return false }
         if refuseScooterChange() { return false }
         if connection?.scooterID == id { dropConnection() }
         try? keys.remove(for: id)
@@ -174,6 +183,7 @@ final class AppModel: ObservableObject {
     /// (Android's My scooters: Connect uses that profile), so Home shows it.
     @discardableResult
     func connect(_ id: UUID, addPick: UUID? = nil, fresh: Bool = false) -> ScooterConnection? {
+        if stoppedForBackup { return nil }
         guard store.scooter(id) != nil else { return nil }
         // A change of scooter (not the one connected, or with none, not the selected one) waits for the ride library and
         // never ends a recording.
@@ -200,7 +210,7 @@ final class AppModel: ObservableObject {
     private func makeConnection(_ id: UUID, addPick: UUID?) -> ScooterConnection {
         let scooter = store.scooter(id)!
         dropConnection()
-        let store = self.store, keys = self.keys
+        let store = self.store, keys = self.keys, settings = self.settings
         let scheduler = makeScheduler()
         let transport = makeTransport?(id, scheduler)
             ?? BluetoothTransport(hub: bluetooth, saved: { store.scooter(id) }, allSaved: { store.scooters })
@@ -211,6 +221,8 @@ final class AppModel: ObservableObject {
         c.onOpened = { serial, candidate, pid in
             // The owner check passed: a new key from Add becomes the saved one.
             keys.promotePending(for: id)
+            // A profile restored as a shared user's is its owner's from here (Replace everything then guards its key).
+            AppBackupStorage.ownerKeyAccepted(defaults: settings, id)
             store.record(id, peripheralID: candidate?.peripheralID, address: candidate?.hardwareAddress, advertisedPid: pid, serial: serial)
         }
         // Home's last-known readings (Android's TelemetryHistory "latest"): kept per scooter, shown after a restart.
@@ -265,8 +277,22 @@ final class AppModel: ObservableObject {
         connection.close()
     }
 
+    /// Back up & restore is open (Android stops its service for BackupActivity's whole life, prepareDataMaintenance):
+    /// the connection ends now, and from here this model connects to nothing and writes nothing (no maintenance
+    /// write-out, no ride store, no background check) until the page closes and a new model replaces it.
+    private(set) var stoppedForBackup = false
+
+    func stopForBackup() {
+        guard !stoppedForBackup else { return }
+        dropConnection()
+        cancelBackgroundStop()
+        stoppedForBackup = true
+        MaintenanceJob.paused = true
+    }
+
     /// Another scooter, a simulation or Forget replaces the connection: the old one closes and goes.
     func dropConnection() {
+        if stoppedForBackup { return }
         maintenance.flush()
         connection?.close()
         connection = nil
@@ -369,6 +395,7 @@ final class AppModel: ObservableObject {
     /// onPause. Leaving with no reason and the Background connection off ends the connection after ten seconds
     /// (BleController.suspend); coming back cancels that and connects with auto_connect on (applyWorkPolicy(true)).
     func appVisible(_ visible: Bool) {
+        if stoppedForBackup { return }
         // iOS may end a hidden app without notice: the distance counted so far is written first.
         if !visible { maintenance.writeOut() }
         // Android opens its ride store and warms the ride list when its service starts: here when Volt first comes up.
@@ -490,7 +517,7 @@ final class AppModel: ObservableObject {
         // The DEBUG hardware sweep chooses and opens the one connection itself (HardwareSweepScreen).
         if sweepHoldsConnection { return nil }
         #endif
-        guard autoConnect else { return nil }
+        guard autoConnect, !stoppedForBackup else { return nil }
         if let connection, !AppModel.disconnected(connection.phase) { return nil }
         return connectLast()
     }

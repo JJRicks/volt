@@ -380,7 +380,7 @@ final class ChargeAlertTests: XCTestCase {
         alertsOn(notify: true, alarm: true)
         try connect()
         charge(to: 80)
-        center.tapped?(.chargeAlert, SystemNoticeCenter.stopPrefix + scope)
+        center.tapped?(.chargeAlert, SystemNoticeCenter.stopPrefix + scope, "", "")
         XCTAssertFalse(hub.sounding)
         XCTAssertNil(model.notices.opened, "Stop opens nothing")
         XCTAssertEqual(center.delivered[alertId]?.sound, false, "Stop keeps the Notify me notice, silent")
@@ -390,7 +390,7 @@ final class ChargeAlertTests: XCTestCase {
         try connect()
         charge(to: 80)
         XCTAssertTrue(hub.sounding)
-        center.tapped?(.chargeAlert, SystemNoticeCenter.dismissPrefix + scope)
+        center.tapped?(.chargeAlert, SystemNoticeCenter.dismissPrefix + scope, "", "")
         XCTAssertFalse(hub.sounding)
         XCTAssertNil(center.delivered[alertId])
     }
