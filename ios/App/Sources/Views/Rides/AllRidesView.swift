@@ -295,10 +295,11 @@ struct ComparisonSheet: View {
     static func stacks(_ lines: [RideHistoryText.CompareLine], names: [String], width: CGFloat, _ size: DynamicTypeSize) -> Bool {
         if size.isAccessibilitySize { return true }
         guard width > 0 else { return false }
+        // The stack shares its width unevenly (a wrapped title takes a little more), so a word needs some room to spare.
         let column = (width - 2 * VoltMetrics.groupCardPaddingHorizontal - 12) / 3
         let plain = VoltType.rowValue.uiFont(size), bold = VoltType.rowValue.weight(.bold).uiFont(size)
         func fits(_ text: String, _ font: UIFont) -> Bool {
-            text.split(separator: " ").allSatisfy { (String($0) as NSString).size(withAttributes: [.font: font]).width <= column - 1 }
+            text.split(separator: " ").allSatisfy { (String($0) as NSString).size(withAttributes: [.font: font]).width <= column * 0.88 }
         }
         for line in lines where !fits(line.title, plain) || !fits(line.first, bold) || !fits(line.second, bold) { return true }
         return !names.allSatisfy { fits($0, bold) }
