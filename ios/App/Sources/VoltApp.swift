@@ -121,6 +121,8 @@ struct RootView: View {
         }
         .modifier(AppSettingsRoot())
         .environmentObject(router)
+        // A missed scheduled start, on whichever page Volt is showing (MainActivity.maybeShowMissedStart).
+        .modifier(MissedStartAlert(hub: model.chargeSchedule))
         // Volt in front or not (Android's onResume/onPause: ScooterService.applyVisibility). Opening the app connects to
         // the active scooter when auto_connect is on (connectLast while visible and disconnected); leaving it with no
         // work and Background connection off ends the connection after ten seconds. Renders never connect on their own.
@@ -132,6 +134,7 @@ struct RootView: View {
             #endif
             if model.holdBackgroundTime == nil { model.holdBackgroundTime = VoltApp.holdBackgroundTime }
             model.appVisible(phase == .active)
+            if phase == .active { model.chargeSchedule.cameToFront() }
         }
         #if DEBUG
         .onAppear { RenderSetup.current?.prepare(model: model, router: router) }

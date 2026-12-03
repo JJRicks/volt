@@ -122,6 +122,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private(set) var planningEstimate: ChargingEstimate.Result?
     /// Hears every finished change of this connection's sessions (the charge schedule's driver).
     var onChangeFinished: ((Session, ChangeOutcome) -> Void)?
+    /// Hears each change's frame as it goes out (the charge schedule's `sent`).
+    var onChangeSent: ((Session, MutationFrame) -> Void)?
     /// The session clock (readings' updatedMs and the estimator use it).
     var nowMs: Int64 { scheduler.nowMs }
     /// The model facts the charging view needs, from the open session's descriptor.
@@ -322,6 +324,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     func sessionEvent(_ s: Session, _ text: String) {
         log.info("\(text, privacy: .public)")
     }
+
+    func sessionChangeSent(_ s: Session, _ frame: MutationFrame) { onChangeSent?(s, frame) }
 
     func sessionChangeFinished(_ s: Session, _ outcome: ChangeOutcome) {
         // The charge schedule's writes (ChargeScheduleHub) hear every outcome first; they match their own session.

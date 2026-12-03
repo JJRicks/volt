@@ -77,16 +77,12 @@ private struct BatteryContent: View {
             // Android's long toast: about four seconds, then gone (a newer answer replaces it).
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if hub.message == shown { hub.message = nil } }
         }
-        .sheet(isPresented: $doneBySheet) { DoneBySheet(hub: hub, toggle: toggleDoneBy, pickTime: pickDoneTime) }
+        // The finish time's picker opens from inside this sheet (one sheet at a time per view).
+        .sheet(isPresented: $doneBySheet) { DoneBySheet(hub: hub, toggle: toggleDoneBy) }
         .sheet(item: $picking) { pick in TimePickerSheet(pick: pick, done: { picked(pick, $0, $1) }) }
         .alert(alertTitle, isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking,
                actions: alertActions, message: { Text(alertMessage($0)) })
-        .alert(hub.missed.map(L.missedTitle) ?? "", isPresented: Binding(get: { hub.missed != nil && asking == nil }, set: { if !$0 { hub.acknowledgeMissed() } }),
-               presenting: hub.missed, actions: { _ in
-                   Button(L.turnOffSchedule) { hub.turnOffMissed() }
-                   Button(L.ok, role: .cancel) { hub.acknowledgeMissed() }
-               }, message: { Text(L.missedText($0, zone: hub.zone())) })
-        .alert(hub.testResult.map(L.testResultTitle) ?? "", isPresented: Binding(get: { hub.testResult != nil && hub.missed == nil }, set: { if !$0 { hub.testResult = nil } }),
+        .alert(hub.testResult.map(L.testResultTitle) ?? "", isPresented: Binding(get: { hub.testResult != nil }, set: { if !$0 { hub.testResult = nil } }),
                presenting: hub.testResult, actions: { _ in Button(L.ok, role: .cancel) { hub.testResult = nil } },
                message: { Text(L.testResultText($0)) })
     }
@@ -154,27 +150,9 @@ private struct BatteryContent: View {
         return v.busy ? L.scheduleWaitScooterChange : nil
     }
 
-    private func pickDoneTime() {
-        guard connection != nil, let v = hub.view else { hub.message = L.scheduleSelectScooter; return }
-        if let blocked = v.timeBlockedReason { hub.message = ChargeScheduleText.shown(blocked); return }
-        picking = TimePick(kind: .doneBy, scope: hub.scope(), minute: v.doneByMinuteOfDay, wholeHours: false, title: L.doneBy, zone: hub.zone())
-    }
-
     private func picked(_ pick: TimePick, _ hour: Int, _ minute: Int) {
         picking = nil
-        // The selected scooter changed while the picker was open: nothing is sent (mainScheduleScooterChanged).
-        guard hub.scope() == pick.scope else { hub.message = L.scheduleScooterChanged; return }
-        switch pick.kind {
-        case .start:
-            let zone = hub.zone()
-            guard let chosen = try? ChargeScheduleController.nextOccurrence(hub.nowWall(), hour * 60 + (pick.wholeHours ? 0 : minute), zone) else {
-                hub.message = TextCatalog.string("charging_schedule_choose_valid_time"); return
-            }
-            hub.setManualStart(chosen)
-        case .doneBy:
-            let deferred = hub.view?.doneByEnabled == true && hub.liveSession() == nil
-            hub.setDoneTime(hour: hour, minute: minute, savedNext: deferred)
-        }
+        hub.picked(pick, hour: hour, minute: minute)
     }
 
     // MARK: dialogs

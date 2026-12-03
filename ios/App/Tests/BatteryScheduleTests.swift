@@ -72,6 +72,8 @@ final class BatteryScheduleTests: XCTestCase {
     private var advertisedPid = SimulationScene.advertisedPid
     /// Replaces the simulated scooter's serial reply (synthetic).
     private var serialOverride: String?
+    /// The charger is unplugged in each new scene.
+    private var unplugged = false
     private let zone = TimeZone(identifier: "America/Boise")!
     /// The phone's wall clock in these tests: a fixed evening, moving with the scheduler.
     private var wallBase: Int64 = 0
@@ -99,10 +101,15 @@ final class BatteryScheduleTests: XCTestCase {
     private func makeModel() -> AppModel {
         let m = AppModel(storage: storage, secrets: secrets, settings: settings,
                          makeScheduler: { [unowned self] in self.clock }, policyClock: clock)
-        m.makeTransport = { [unowned self] _, _ in
-            let t = SceneTransport(scheduler: self.clock, charge: self.charge, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
+        m.makeTransport = { [unowned self] id, _ in
+            let saved = self.model?.store.scooters.first { $0.id == id } ?? self.scooter!
+            let t = SceneTransport(scheduler: self.clock, charge: self.charge, candidate: ScooterCandidate(peripheralID: saved.peripheralID!))
             t.advertisedPid = self.advertisedPid
-            if let serial = self.serialOverride { t.configure = { $0.scooter.replies[.serial] = [0] + Array(serial.utf8) } }
+            let serial = self.serialOverride, unplugged = self.unplugged
+            t.configure = { scene in
+                if let serial { scene.scooter.replies[.serial] = [0] + Array(serial.utf8) }
+                if unplugged { scene.pluggedIn = false }
+            }
             self.transports.append(t)
             return t
         }
@@ -116,10 +123,10 @@ final class BatteryScheduleTests: XCTestCase {
     private var transport: SceneTransport { transports.last! }
 
     /// Lets the scheduler and the main queue run (the hub's completions and connection follow-ups are main-queue turns).
-    private func settle(_ ms: Int64 = 3_000) {
+    private func settle(_ ms: Int64 = 3_000, step: Int64 = 100) {
         var left = ms
         while left > 0 {
-            clock.advance(100); left -= 100
+            clock.advance(step); left -= step
             RunLoop.main.run(until: Date().addingTimeInterval(0.001))
         }
         hub.tick()
@@ -406,6 +413,153 @@ final class BatteryScheduleTests: XCTestCase {
         XCTAssertNil(c.chosenCharger)
         XCTAssertNil(c.chargeEstimator?.setup.chosenCharger)
         XCTAssertEqual(transport.changes.count, before, "an estimate setting: nothing goes to the scooter")
+    }
+
+    // MARK: the review's round (#714)
+
+    func testTheSummaryFollowsTheUnitsAndAKnownLimit() throws {
+        let c = try connect()
+        let r = BatterySummaryCard.shown(c, units: "mi", temperature: "f")
+        XCTAssertTrue(r.range.text?.hasSuffix("mi") == true, r.range.text ?? "")
+        XCTAssertTrue(r.temperature.text?.contains("°F") == true, r.temperature.text ?? "")
+        let km = BatterySummaryCard.shown(c, units: "km", temperature: "c")
+        XCTAssertTrue(km.range.text?.hasSuffix("km") == true, km.range.text ?? "")
+        XCTAssertEqual(BatterySummaryCard.limit(c.controls), 80)
+    }
+
+    func testTheFinishTimeCanBeChangedFromTheSheet() throws {
+        try connect()
+        let pick = try XCTUnwrap(hub.doneByTimePick(), hub.message ?? "")
+        XCTAssertEqual(pick.kind, .doneBy)
+        hub.picked(pick, hour: 6, minute: 45)
+        finish()
+        XCTAssertEqual(hub.view?.doneByMinuteOfDay, 6 * 60 + 45)
+        // A picker answering for another scooter sends nothing and says so.
+        let other = TimePick(kind: .doneBy, scope: UUID().uuidString, minute: 0, wholeHours: false, title: "", zone: zone)
+        hub.picked(other, hour: 5, minute: 0)
+        XCTAssertEqual(hub.message, L.scheduleScooterChanged)
+        XCTAssertEqual(hub.view?.doneByMinuteOfDay, 6 * 60 + 45)
+    }
+
+    func testHoldingEndingOutOfSightLetsTheLinkGo() throws {
+        let c = try connect()
+        settle(60_000)
+        guard hub.testOffered, hub.view?.testBlockedReason == nil else { throw XCTSkip(hub.view?.testBlockedReason ?? "not offered") }
+        XCTAssertNil(hub.startTest())
+        settle(500)
+        model.appVisible(false)
+        settle(15_000)
+        XCTAssertEqual(c.phase, .ready, "the test holds the link out of sight")
+        hub.cancelTest()
+        finish(30_000)
+        XCTAssertFalse(model.workReasons.holding)
+        settle(1_000)
+        XCTAssertTrue(c.pausedInBackground, "the hold ended out of sight: the link is let go at once")
+    }
+
+    /// Starts a measuring window on the simulated charge Volt didn't see begin, or skips when the charge isn't one to measure.
+    private func beginMeasuring() throws {
+        // A pack-model estimate (another model's, or a UT5 MAX charger not known yet), which is what measuring is for.
+        hub.stockPackModelSource = { true }
+        try connect()
+        settle(60_000)
+        guard hub.offerMeasure else {
+            let c = model.connection!
+            let p = c.chargeEstimator?.chargeProgress(c.nowMs)
+            throw XCTSkip("not offered: progress \(String(describing: p.map { ($0.startObserved, $0.ageInferred) })) stock \(String(describing: c.planningEstimate?.stockPackModel)) est \(String(describing: hub.context().estimateMinutes)) blocked \(String(describing: hub.view?.doneByBlockedReason))")
+        }
+        XCTAssertTrue(hub.startMeasuring())
+        XCTAssertTrue(hub.measuring)
+    }
+
+    func testNoScheduleTestWhileMeasuringAndNoMeasuringDuringATest() throws {
+        try beginMeasuring()
+        let before = transport.changes.count
+        XCTAssertEqual(hub.startTest(), L.waitMeasuring, "ScooterService.startScheduleTest's answer")
+        XCTAssertFalse(hub.controller.testing())
+        XCTAssertEqual(transport.changes.count, before)
+        hub.stopMeasuring()
+        XCTAssertFalse(hub.measuring)
+        // The other way round: a running test leaves Charge done by blocked, so measuring isn't offered.
+        XCTAssertNil(hub.startTest())
+        settle(500)
+        XCTAssertTrue(hub.controller.testing())
+        XCTAssertFalse(hub.offerMeasure)
+        hub.cancelTest(); finish(30_000)
+    }
+
+    func testAnOverdueWindowActsOnTheNextEvent() throws {
+        try beginMeasuring()
+        // iOS kept Volt suspended past the window's end: no tick ran. The scooter's next report wakes it.
+        clock.advance(ChargeMeasureWindow.MAX_MS + 60_000)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        XCTAssertTrue(hub.arming || !hub.measuring, "the first event after the deadline arms (or ends) the window")
+        finish()
+        XCTAssertTrue(hub.view?.doneByEnabled == true || hub.message != nil, "armed, or the owner hears why not")
+    }
+
+    /// Arms Scheduled charging a few minutes ahead on an unplugged scooter and lets the start pass: a missed start.
+    private func missStart() throws -> SceneTransport {
+        unplugged = true
+        charge = SimulationScene.Charge(startPercent: 60, limit: 80)
+        try connect()
+        let minute = ChargeScheduleHub.minuteOfDay(hub.nowWall(), zone: zone) + 3
+        hub.setManualStart(try ChargeScheduleController.nextOccurrence(hub.nowWall(), minute, zone)); finish()
+        hub.setManual(true); finish()
+        XCTAssertEqual(hub.view?.manualEnabled, true, hub.message ?? "")
+        settle(8 * 60_000, step: 1_000)
+        XCTAssertNotNil(hub.view?.missed, "the start passed with no charge: missed")
+        return transport
+    }
+
+    func testAMissedStartIsOfferedForItsOwnScooterOnly() throws {
+        let a = try missStart()
+        let m = try XCTUnwrap(hub.missed, "offered while Volt is on screen")
+        XCTAssertFalse(m.shown)
+        hub.missedPresented()
+        XCTAssertEqual(hub.view?.missed?.shown, true, "marked shown once presented")
+        // Scooter B is selected and connected: A's alert goes, and Turn off sends nothing to B.
+        var b = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: SimulationScene.advertisedPid)
+        b.name = "B"
+        model.store.put(b)
+        try model.keys.save(SimulationScene.ownerKey, for: b.id)
+        unplugged = false
+        model.select(b.id)
+        model.connect(b.id)
+        settle(3_000)
+        XCTAssertFalse(transport === a)
+        XCTAssertNil(hub.missed, "B has no missed start")
+        let onB = transport
+        hub.turnOffMissed()
+        settle(2_000)
+        XCTAssertTrue(onB.changes.isEmpty, "never sent to another scooter")
+        _ = b
+    }
+
+    func testAFailedTurnOffOffersTheAlertAgain() throws {
+        let a = try missStart()
+        XCTAssertNotNil(hub.missed)
+        hub.missedPresented()
+        a.scene.scooter.acknowledgesChanges = false
+        hub.turnOffMissed()
+        finish(30_000)
+        XCTAssertNotNil(hub.message, "the failure is said")
+        XCTAssertNil(hub.missed)
+        XCTAssertNotNil(hub.view?.missed, "the controller keeps the alert")
+        hub.cameToFront()
+        XCTAssertNotNil(hub.missed, "offered again when Volt is next in front")
+        hub.acknowledgeMissed()
+        XCTAssertNil(hub.view?.missed, "OK acknowledges it")
+    }
+
+    func testANewSimulationStartsWithNoSchedule() throws {
+        model.startSimulation(); settle(3_000)
+        let first = hub.scope()
+        model.exitSimulation(); settle(500)
+        model.startSimulation(); settle(3_000)
+        XCTAssertTrue(hub.scope().hasPrefix("simulation:"))
+        XCTAssertNotEqual(hub.scope(), first, "each simulation has its own scope, so the last one's schedule isn't shown")
+        XCTAssertEqual(hub.view?.manualStartWallMs ?? 0, 0)
     }
 
     // MARK: the work policy

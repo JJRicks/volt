@@ -9,9 +9,12 @@ import VoltKit
 struct BatterySummaryCard: View {
     @ObservedObject var connection: ScooterConnection
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// The rider's units, converted as Home converts them (DashboardReadings.shown).
+    @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
+    @AppStorage(UnitPreferences.temperatureKey) private var temperature = UnitPreferences.temperatureDefault
 
     var body: some View {
-        let r = connection.readings
+        let r = BatterySummaryCard.shown(connection, units: units, temperature: temperature)
         if let level = r.batteryPercent {
             VoltCard {
                 VStack(alignment: .leading, spacing: 12) {
@@ -24,12 +27,24 @@ struct BatterySummaryCard: View {
                 }
             }
             .accessibilityElement(children: .combine)
+            // A level kept from the last connection is said to be last known, as Home's battery card says it.
+            .accessibilityValue(r.batteryLive ? "" : L.lastKnown)
         }
     }
 
-    /// The charge limit the scooter reports (the panel's charge limit row), nil when unknown.
-    private var limit: Int? {
-        connection.controls.sections.first { $0.page == ControlsPages.battery }?.rows.first { $0.key == "charge_limit" }?.current
+    /// The charge limit the scooter reports, nil when unknown: the panel's charge limit row, in 1...100
+    /// (an unset limit some models read as 0 is no limit, so the line says plain Charging).
+    private var limit: Int? { BatterySummaryCard.limit(connection.controls) }
+
+    /// The readings in the rider's units, as Home shows them.
+    static func shown(_ c: ScooterConnection, units: String, temperature: String) -> DashboardReadings {
+        c.readings.shown(units: units, temperature: temperature)
+    }
+
+    static func limit(_ controls: ControlPanel.Snapshot) -> Int? {
+        guard let row = controls.sections.first(where: { $0.page == ControlsPages.battery })?.rows.first(where: { $0.key == "charge_limit" }),
+              let value = row.current, value > 0, value <= 100, row.options.contains(where: { $0.value == value }) else { return nil }
+        return value
     }
 
     private func figures(_ level: Int, _ r: DashboardReadings) -> some View {
@@ -314,8 +329,8 @@ struct ScheduleRowLayout<Trailing: View>: View {
 struct DoneBySheet: View {
     @ObservedObject var hub: ChargeScheduleHub
     let toggle: () -> Void
-    let pickTime: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var picking: TimePick?
 
     var body: some View {
         let v = hub.view
@@ -344,7 +359,8 @@ struct DoneBySheet: View {
                         .accessibilityAddTraits(.isButton)
                         Rectangle().fill(VoltPalette.outline).frame(height: 1)
                         ScheduleRow(symbol: "clock", title: L.doneByFinish, value: clock,
-                                    blocked: v?.timeBlockedReason.flatMap(ChargeScheduleText.shown), busy: false, tap: pickTime)
+                                    blocked: v?.timeBlockedReason.flatMap(ChargeScheduleText.shown), busy: false,
+                                    tap: { picking = hub.doneByTimePick() })
                     }
                     .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
                     .padding(.vertical, VoltMetrics.groupCardPaddingVertical)
@@ -359,6 +375,14 @@ struct DoneBySheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
+        .sheet(item: $picking) { pick in
+            TimePickerSheet(pick: pick, done: { hour, minute in picking = nil; hub.picked(pick, hour: hour, minute: minute) })
+        }
+        #if DEBUG
+        .onAppear {
+            if BatteryRenders.opensDoneByTime { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { picking = hub.doneByTimePick() } }
+        }
+        #endif
     }
 }
 
@@ -419,5 +443,25 @@ struct TimePickerSheet: View {
         calendar.timeZone = pick.zone
         let parts = calendar.dateComponents([.hour, .minute], from: date)
         done(parts.hour ?? 0, parts.minute ?? 0)
+    }
+}
+
+// MARK: the missed-start alert (presented from the app's root)
+
+/// MainActivity.maybeShowMissedStart: Turn off schedule, or OK to acknowledge. Only the buttons answer it; the hub marks
+/// it shown once it is presented, and keeps it with the scooter it is about.
+struct MissedStartAlert: ViewModifier {
+    @ObservedObject var hub: ChargeScheduleHub
+
+    func body(content: Content) -> some View {
+        content
+            .alert(hub.missed.map(L.missedTitle) ?? "", isPresented: Binding(get: { hub.missed != nil }, set: { _ in }),
+                   presenting: hub.missed, actions: { _ in
+                       Button(L.turnOffSchedule) { hub.turnOffMissed() }
+                       Button(L.ok, role: .cancel) { hub.acknowledgeMissed() }
+                   }, message: { Text(L.missedText($0, zone: hub.zone())) })
+            .onChange(of: hub.missed?.startWallMs) { _, start in
+                if start != nil { DispatchQueue.main.async { hub.missedPresented() } }
+            }
     }
 }

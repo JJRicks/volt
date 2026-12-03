@@ -46,8 +46,9 @@ extension L {
     static var doneByFinish: String { TextCatalog.string("hub_done_by_finish") }
     static func measuringValue(_ minutes: Int) -> String { TextCatalog.string("main_schedule_measuring_value", String(minutes)) }
     static var measureTitle: String { TextCatalog.string("main_schedule_measure_title") }
-    static var measureBody: String { TextCatalog.string("main_schedule_measure_body") }
-    static var measureBodyForeground: String { TextCatalog.string("main_schedule_measure_body_foreground") }
+    /// iPhone wording: no notification yet, so the result waits on this page (Android's main_schedule_measure_body*).
+    static var measureBody: String { TextCatalog.string("ios_schedule_measure_body") }
+    static var measureBodyForeground: String { TextCatalog.string("ios_schedule_measure_body_foreground") }
     static var measureFirst: String { TextCatalog.string("main_schedule_measure_first") }
     static var scheduleNow: String { TextCatalog.string("main_schedule_schedule_now") }
     static func measuringToast(_ minutes: Int) -> String { TextCatalog.string("main_schedule_measuring_toast", String(minutes)) }
@@ -99,6 +100,7 @@ extension L {
     static var testRow: String { TextCatalog.string("main_schedule_test_row") }
     static var testTitle: String { TextCatalog.string("main_schedule_test_title") }
     static var testIntro: String { TextCatalog.string("main_schedule_test_intro") }
+    static var waitMeasuring: String { TextCatalog.string("service_wait_measuring") }
     static var startTest: String { TextCatalog.string("main_schedule_start_test") }
     static var testingTitle: String { TextCatalog.string("main_schedule_testing_title") }
     static func testBody(_ start: String) -> String { TextCatalog.string("main_schedule_test_body", start) }
@@ -177,12 +179,8 @@ extension L {
 
     // MARK: Times
 
-    /// A wall time as the phone shows clock times (DisplayTime.clock: the locale's 12- or 24-hour form).
+    /// A wall time as Volt shows clock times (DisplayTime.clock: Settings' Time format and language, as Home's last seen).
     static func clock(_ wallMs: Int64, zone: TimeZone = .current) -> String {
-        let f = DateFormatter()
-        f.timeZone = zone
-        f.dateStyle = .none
-        f.timeStyle = .short
-        return f.string(from: Date(timeIntervalSince1970: Double(wallMs) / 1000))
+        DisplayTime.clock(wallMs: wallMs, use24Hour: AppSettingsState.use24Hour, zone: zone, locale: AppSettingsState.displayLocale)
     }
 }

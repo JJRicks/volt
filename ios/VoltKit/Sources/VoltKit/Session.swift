@@ -139,12 +139,15 @@ public protocol SessionDelegate: AnyObject {
     func sessionEvent(_ session: Session, _ text: String)
     /// A change ended (confirmed, rejected, not confirmed or cancelled).
     func sessionChangeFinished(_ session: Session, _ outcome: ChangeOutcome)
+    /// A change's frame is going out now (after the gate's last look): Android's `sent` hook for the charge start.
+    func sessionChangeSent(_ session: Session, _ frame: MutationFrame)
 }
 
 public extension SessionDelegate {
     func sessionReadingsChanged(_ session: Session) {}
     func sessionEvent(_ session: Session, _ text: String) {}
     func sessionChangeFinished(_ session: Session, _ outcome: ChangeOutcome) {}
+    func sessionChangeSent(_ session: Session, _ frame: MutationFrame) {}
 }
 
 public final class Session {
@@ -665,15 +668,18 @@ public final class Session {
         // Last line of defence: only reads, the owner check, its reply and the one admitted change reach the link.
         guard MutationGate.mayTransmit(frame.bytes, mutation?.frame.bytes) else { event("Unadmitted write dropped"); pump(); return }
         if case .read(let command) = frame.kind { policy?.requested(command, nowMs: scheduler.awakeMs) }
-        if case .change = frame.kind, var pending = mutation {
+        var sentChange: MutationFrame?
+        if case .change(let change) = frame.kind, var pending = mutation {
             pending.sent = true
             mutation = pending
+            sentChange = change
             let token = pending.token, session = generation
             scheduler.after(Session.changeTimeoutMs) { [weak self] in
                 guard let self, self.generation == session else { return }
                 self.changeTimedOut(token)
             }
         }
+        if let sentChange { delegate?.sessionChangeSent(self, sentChange) }
         writing = true
         writeOperation += 1
         let operation = writeOperation, session = generation

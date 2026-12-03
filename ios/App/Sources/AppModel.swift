@@ -398,6 +398,9 @@ final class AppModel: ObservableObject {
     }
 
     private func checkBackgroundStopOnWake() {
+        // A Bluetooth event woke Volt: the charge schedule's measuring window checks the clock first, so an overdue window
+        // arms or ends now, and its hold is judged before the stop below.
+        chargeSchedule.tick()
         guard !backgroundStop.visible, backgroundStop.deadlineMs > 0, policyClock.nowMs >= backgroundStop.deadlineMs else { return }
         runBackgroundStop(force: false)
     }

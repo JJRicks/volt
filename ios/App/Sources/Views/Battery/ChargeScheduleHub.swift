@@ -19,8 +19,12 @@ final class ChargeScheduleHub: ObservableObject {
     @Published private(set) var measuring = false
     @Published private(set) var arming = false
     @Published private(set) var measureMinutes = 0
-    /// A Volt-armed start that passed without charging, to show once while Volt is on screen (maybeShowMissedStart).
-    @Published var missed: ChargeScheduleController.Missed?
+    /// A Volt-armed start that passed without charging, offered once per start while Volt is on screen
+    /// (MainActivity.maybeShowMissedStart, from the app's root), with the scope of the scooter it belongs to.
+    @Published private(set) var missed: ChargeScheduleController.Missed?
+    private(set) var missedScope = ""
+    /// The start whose alert was already offered (MainActivity.missedStartOffered).
+    private var missedOffered: Int64 = 0
     /// The schedule test's last result, to show once (maybeShowScheduleTestResult).
     @Published var testResult: ChargeScheduleController.TestResult?
 
@@ -31,12 +35,21 @@ final class ChargeScheduleHub: ObservableObject {
     private weak var model: AppModel?
     private var connectionWatch: AnyCancellable?, modelWatch: AnyCancellable?
     private var tickQueued = false
+    /// holding() as the work policy last saw it: a change runs the policy (Android applies it the moment a reason ends).
+    private var lastHolding = false
+    /// A kept "start sent / safe to disconnect" answer, withdrawn when the plan it speaks for changes (retireStartSentNotice).
+    private var keptStart: (scope: String, start: Int64)?
+    /// Each new simulation gets its own scope, so it never shows the last one's schedule.
+    private var simulationRun = 0
+    private weak var lastSimulation: ScooterConnection?
     private var timer: Timer?
     /// Tests: stands in for "Volt is on screen" (UIApplication's active state otherwise).
     var visibleSource: (() -> Bool)?
     /// Tests: the wall clock and zone the controller reads (the phone's otherwise).
     var wallSource: (() -> Int64)?
     var zoneSource: (() -> TimeZone)?
+    /// Tests: whether the estimate follows the stock pack model (the simulated UT5 MAX's follows its charger reference).
+    var stockPackModelSource: (() -> Bool)?
 
     init(model: AppModel, defaults: UserDefaults) {
         self.model = model
@@ -107,6 +120,8 @@ final class ChargeScheduleHub: ObservableObject {
     func stopMeasuring() { measure.cancel(); tick() }
     func scheduleNow() { measure.scheduleNow(); tick() }
     func startTest() -> String? {
+        // ScooterService.startScheduleTest: never while Charge done by is measuring (the test pauses that charge).
+        if measure.measuring() { return L.waitMeasuring }
         let refused = controller.startTest { [weak self] result in
             self?.testResult = result
             self?.tick()
@@ -115,16 +130,56 @@ final class ChargeScheduleHub: ObservableObject {
         return refused
     }
     func cancelTest() { controller.cancelTest(); tick() }
+    /// The alert's Turn off schedule: only for the scooter the alert is about; never sent to another one.
     func turnOffMissed() {
-        // Failure keeps the alert, so a later visit offers it again.
-        controller.turnOffMissed { [weak self] result in
-            self?.message = result.map { ChargeScheduleText.shown($0) ?? $0 } ?? L.scheduleOff
-            self?.tick()
-        }
+        guard missed != nil else { return }
         missed = nil
+        guard missedScope == scope() else { return }
+        // Failure keeps the controller's alert, so the next time Volt comes to the front offers it again.
+        controller.turnOffMissed { [weak self] result in
+            guard let self else { return }
+            self.message = result.map { ChargeScheduleText.shown($0) ?? $0 } ?? L.scheduleOff
+            if result != nil { self.offerAgainOnReturn = true }
+            self.tick()
+        }
         tick()
     }
-    func acknowledgeMissed() { controller.acknowledgeMissed(); missed = nil; tick() }
+    /// The alert's OK: acknowledged for its own scooter only.
+    func acknowledgeMissed() {
+        guard missed != nil else { return }
+        missed = nil
+        if missedScope == scope() { controller.acknowledgeMissed() }
+        tick()
+    }
+    /// The root shows the alert: it is on screen now (Android's missedStartShown right after dialog.show()).
+    func missedPresented() { if missedScope == scope() { controller.missedShown() }; tick() }
+    /// A failed Turn off: offered again the next time Volt comes to the front, not at once.
+    private var offerAgainOnReturn = false
+    /// Volt came to the front.
+    func cameToFront() { if offerAgainOnReturn { offerAgainOnReturn = false; missedOffered = 0 }; tick() }
+
+    /// The finish time's picker for Charge done by (MainActivity.showChargeDoneTime), or nil with the reason shown.
+    func doneByTimePick() -> TimePick? {
+        guard connection != nil, let v = view ?? Optional(controller.view()) else { message = L.scheduleSelectScooter; return nil }
+        if let blocked = v.timeBlockedReason { message = ChargeScheduleText.shown(blocked); return nil }
+        return TimePick(kind: .doneBy, scope: scope(), minute: v.doneByMinuteOfDay, wholeHours: false, title: L.doneBy, zone: zone())
+    }
+
+    /// A picker answered: the start or the finish time, for the scooter it was opened for only.
+    func picked(_ pick: TimePick, hour: Int, minute: Int) {
+        // The selected scooter changed while the picker was open: nothing is sent (mainScheduleScooterChanged).
+        guard scope() == pick.scope else { message = L.scheduleScooterChanged; return }
+        switch pick.kind {
+        case .start:
+            guard let chosen = try? ChargeScheduleController.nextOccurrence(nowWall(), hour * 60 + (pick.wholeHours ? 0 : minute), zone()) else {
+                message = TextCatalog.string("charging_schedule_choose_valid_time"); return
+            }
+            setManualStart(chosen)
+        case .doneBy:
+            let deferred = view?.doneByEnabled == true && liveSession() == nil
+            setDoneTime(hour: hour, minute: minute, savedNext: deferred)
+        }
+    }
 
     #if DEBUG
     /// Renders only: the measuring row's look (the simulation never measures: Android's measuring needs a real charge).
@@ -140,7 +195,9 @@ final class ChargeScheduleHub: ObservableObject {
     // MARK: following the connection
 
     private func attach(_ next: ScooterConnection?) {
+        if let next, next.isSimulated, next !== lastSimulation { simulationRun += 1; lastSimulation = next }
         driver.connectionChanged()
+        next?.onChangeSent = { [weak self] session, frame in self?.driver.sent(session, frame) }
         connectionWatch = next?.objectWillChange.sink { [weak self] _ in self?.queueTick() }
         next?.onChangeFinished = { [weak self] session, outcome in self?.driver.finished(session, outcome) }
         timer?.invalidate()
@@ -171,10 +228,25 @@ final class ChargeScheduleHub: ObservableObject {
             let minutes = measure.measuring() ? measure.minutesLeft() : 0
             if measureMinutes != minutes { measureMinutes = minutes }
         }
-        if missed == nil, let m = next.missed, !m.shown, visible {
+        // The missed-start alert: offered once per start while Volt is on screen; the root presents it and marks it shown.
+        if missed == nil, let m = next.missed, !next.busy, visible, m.startWallMs != missedOffered {
+            missedOffered = m.startWallMs
+            missedScope = scope()
             missed = m
-            controller.missedShown()
+        } else if let shownFor = missed, missedScope != scope() || next.missed == nil {
+            // Another scooter now, or answered elsewhere: the alert goes (it stays for its own scooter's next visit).
+            _ = shownFor
+            missed = nil
+            missedOffered = 0
         }
+        // A kept "start sent" answer is withdrawn once its plan has changed (retireStartSentNotice).
+        if let kept = keptStart, !controller.startStillPlanned(kept.scope, kept.start) {
+            keptStart = nil
+            message = nil
+        }
+        // The work policy hears the hold as it changes, so a window or test ending out of sight lets the link go.
+        let holdingNow = holding
+        if holdingNow != lastHolding { lastHolding = holdingNow; model?.applyWorkPolicy() }
     }
 
     /// The measuring window's end, as Android's chargeDoneNotice words it (a toast on screen; held for Volt's return
@@ -184,10 +256,11 @@ final class ChargeScheduleHub: ObservableObject {
         switch notice {
         case .startSent(let start):
             text = L.doneStartSent(L.clock(start, zone: zone()))
+            keptStart = (scope(), start)
         case .armed(let measured, let start, let doneBy, let confirmed):
             let a = L.clock(start, zone: zone()), b = L.clock(doneBy, zone: zone())
             var line = measured ? L.measureMeasured(a, b) : L.measurePlanned(a, b)
-            if confirmed > 0 && !visible { line = L.doneSafeToDisconnect(line) }
+            if confirmed > 0 && !visible { line = L.doneSafeToDisconnect(line); keptStart = (scope(), confirmed) }
             text = L.doneToastSet(line)
         case .off: text = L.doneToastNotSet(L.measureOff)
         case .result(let words): text = L.doneToastNotSet(L.measureResult(words))
@@ -215,7 +288,7 @@ final class ChargeScheduleHub: ObservableObject {
     func scope() -> String {
         if let c = connection, c.isSimulated {
             let pid = c.session?.descriptor.advertisedPid ?? ""
-            return "simulation:" + pid
+            return "simulation:\(simulationRun):" + pid
         }
         return model?.activeScooter?.id.uuidString ?? ""
     }
@@ -323,7 +396,7 @@ final class ChargeScheduleHub: ObservableObject {
         private struct Waiting {
             let session: Session
             let feature: String
-            let sent: (() -> Void)?
+            var sent: (() -> Void)?
             let done: (Bool) -> Void
         }
         private var waiting: Waiting?
@@ -362,6 +435,14 @@ final class ChargeScheduleHub: ObservableObject {
             }
         }
 
+        /// The frame is going out (Session.sessionChangeSent): `sent` runs now, as the Java driver's contract says.
+        func sent(_ s: Session, _ frame: MutationFrame) {
+            guard var w = waiting, w.session === s, frame.request.feature == w.feature, let run = w.sent else { return }
+            w.sent = nil
+            waiting = w
+            run()
+        }
+
         /// ScooterConnection passes every finished change of its sessions here first.
         func finished(_ s: Session, _ outcome: ChangeOutcome) {
             guard let w = waiting, w.session === s else { return }
@@ -373,7 +454,7 @@ final class ChargeScheduleHub: ObservableObject {
             case .cancelled(let f, _): guard f == w.feature else { return }; ok = false
             }
             waiting = nil
-            // A cancelled change never went out; any other did.
+            // A cancelled change never went out; any other did (sent already ran when the frame left, if it was seen).
             if case .cancelled = outcome {} else { w.sent?() }
             later(w.done, ok)
         }
@@ -411,7 +492,7 @@ final class ChargeScheduleHub: ObservableObject {
         func progress(_ profile: String, _ mono: Int64) -> ChargeProgressTracker.Progress? {
             hub?.connection?.chargeEstimator?.chargeProgress(mono)
         }
-        var stockPackModel: Bool { hub?.connection?.planningEstimate?.stockPackModel ?? false }
+        var stockPackModel: Bool { hub?.stockPackModelSource?() ?? hub?.connection?.planningEstimate?.stockPackModel ?? false }
         var nowWall: Int64 { hub?.nowWall() ?? 0 }
         var nowMono: Int64 { hub?.nowMono() ?? 0 }
         func measured(_ op: ChargeScheduleController.Op) {}

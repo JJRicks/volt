@@ -19,7 +19,7 @@ enum BatteryRenders {
                 if let start { hub.setManualStart(start) }
             }
             at(5) { hub.setManual(true) }
-        case "battery-doneby", "battery-doneby-sheet": at(3) { hub.setDoneBy(true) }
+        case "battery-doneby", "battery-doneby-sheet", "battery-doneby-time": at(3) { hub.setDoneBy(true) }
         case "battery-measuring": at(2.5) { hub.renderMeasuring(9) }
         case "battery-result": at(2.5) { hub.setManual(true) }
         default: break
@@ -27,6 +27,8 @@ enum BatteryRenders {
     }
 
     /// battery-doneby-sheet: the Charge done by sheet opens over the page.
-    static var opensDoneBySheet: Bool { RenderSetup.current?.screen == "battery-doneby-sheet" }
+    static var opensDoneBySheet: Bool { RenderSetup.current?.screen.hasPrefix("battery-doneby-sheet") == true || opensDoneByTime }
+    /// battery-doneby-time: the finish time's picker opens over the sheet.
+    static var opensDoneByTime: Bool { RenderSetup.current?.screen == "battery-doneby-time" }
 }
 #endif
