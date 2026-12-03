@@ -127,6 +127,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// Called with the readings to keep for Home after the link ends and across restarts (LastKnownReadings): at most
     /// every five seconds while open, and at once when the link ends (ScooterService.persistHistory). Saved scooters only.
     var onLastKnown: ((LastKnownReadings) -> Void)?
+    /// Each new odometer reading of this session, once (Android's ScooterService.observeMaintenance): kilometres and the
+    /// field's width (32 for the simulation, as Android's simulating() gives). Never a restored last-known reading.
+    var onOdometer: ((_ km: Double, _ bits: Int) -> Void)?
+    private var odometerReadingMs: Int64 = -1
     /// The telemetry is a session's (not restored from an earlier one): only that is kept again.
     private var telemetryFromSession = false
     /// The readings kept from before this session (restored, or an earlier session's), all last known: Home shows
@@ -423,6 +427,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         if let shown = telemetry.map({ shownTelemetry($0) }) { keptTelemetry = shown.lastKnownCopy() }
         telemetry = s.telemetry
         telemetryFromSession = true
+        odometerReadingMs = -1
         powerSign = PowerSign()
     }
 
@@ -444,6 +449,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         if let current = s.telemetry.number("current_a"), current.isFinite { powerSign.current(current) }
         lastSeen = Date()
         keepLastKnown(force: false)
+        feedOdometer(s.telemetry)
         // The lock bar and the Controls page follow every report too.
         publishControls()
         guard let telemetry else { return }
@@ -451,6 +457,13 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                                      driveModeProduct: driveModeProduct, currentSigned: powerSign.signedNow)
         if next != readings { readings = next }
         updateCharging(observe: true)
+    }
+
+    private func feedOdometer(_ t: Telemetry) {
+        guard let onOdometer, let m = t.metric(MaintenanceView.odometerKey), let km = m.numericValue,
+              m.updatedMs > 0, m.updatedMs != odometerReadingMs else { return }
+        odometerReadingMs = m.updatedMs
+        onOdometer(km, isSimulated ? MaintenanceDistance.bits32 : t.odometerBits)
     }
 
     /// The owner check gets an answer within ownerCheckDeadlineMs, or this attempt fails and reconnects (a reply lost

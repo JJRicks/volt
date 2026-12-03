@@ -33,7 +33,7 @@ struct SettingsView: View {
     @AppStorage(TextSize.pref.name) private var textScale: Double = Double(TextSize.fallback)
     @AppStorage(PrefsRegistry.App.appLanguage.name) private var language = ""
     @AppStorage(PrefsRegistry.App.hapticsEnabled.name) private var haptics = true
-    @State private var sheet: SettingsSheet?
+    @EnvironmentObject private var router: Router
 
     var body: some View {
         VoltPage(title: L.settings) {
@@ -50,19 +50,18 @@ struct SettingsView: View {
         #if DEBUG
         .onAppear { openRenderSheet() }
         #endif
-        .sheet(item: $sheet) { which in sheetView(which) }
     }
 
     /// The card of app-wide choices (MoreScreen.preferences).
     private var appGroup: some View {
             SettingsGroup {
-                SettingsActionRow(title: L.appearance, value: Appearance.value(theme), identifier: "preference-appearance") { sheet = .appearance }
+                SettingsActionRow(title: L.appearance, value: Appearance.value(theme), identifier: "preference-appearance") { router.settingsSheet = .appearance }
                 SettingsDivider()
                 SettingsLinkRow(title: L.unitsRow, value: unitsValue, route: .units)
                 SettingsDivider()
-                SettingsActionRow(title: L.textSize, value: TextSize.percent(Float(textScale)), identifier: "preference-text-size") { sheet = .textSize }
+                SettingsActionRow(title: L.textSize, value: TextSize.percent(Float(textScale)), identifier: "preference-text-size") { router.settingsSheet = .textSize }
                 SettingsDivider()
-                SettingsActionRow(title: L.language, value: languageValue, identifier: "preference_language") { sheet = .language }
+                SettingsActionRow(title: L.language, value: languageValue, identifier: "preference_language") { router.settingsSheet = .language }
                 SettingsDivider()
                 SettingsToggleRow(title: L.hapticFeedback, isOn: $haptics)
                     .accessibilityIdentifier("setting-haptics")
@@ -89,19 +88,10 @@ struct SettingsView: View {
                 .padding(.vertical, 6)
     }
 
-    @ViewBuilder
-    private func sheetView(_ which: SettingsSheet) -> some View {
-        switch which {
-        case .appearance: AppearanceSheet()
-        case .textSize: TextSizeSheet(stored: Float(textScale))
-        case .language: LanguageSheet()
-        }
-    }
-
     #if DEBUG
     private func openRenderSheet() {
         guard RenderSetup.current != nil, let name = UserDefaults.standard.string(forKey: "voltSettingsSheet") else { return }
-        sheet = SettingsSheet(rawValue: name)
+        router.settingsSheet = SettingsSheet(rawValue: name)
     }
     #endif
 
@@ -128,6 +118,22 @@ struct SettingsDivider: View {
     var body: some View {
         Rectangle().fill(VoltPalette.raised).frame(height: 1).padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
             .accessibilityHidden(true)
+    }
+}
+
+/// Settings' sheets, presented from the app's root, outside the page stack a text-size or language change rebuilds:
+/// a change of the iPhone's text size (which rebuilds the stack while Volt's size is above 100%) keeps the open sheet
+/// and its pending choice.
+struct SettingsSheetView: View {
+    let which: SettingsSheet
+    @AppStorage(TextSize.pref.name) private var textScale: Double = Double(TextSize.fallback)
+
+    var body: some View {
+        switch which {
+        case .appearance: AppearanceSheet()
+        case .textSize: TextSizeSheet(stored: Float(textScale))
+        case .language: LanguageSheet()
+        }
     }
 }
 

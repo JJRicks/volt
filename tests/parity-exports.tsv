@@ -12,6 +12,7 @@ connection	ParityExportConnection.connection
 controls	ParityExportControls.controls
 controls-ui	ParityExportControlsUi.build
 frames	ParityExport.frames
+maintenance	ParityExportMaintenance.build
 models	ParityExport.models
 prefs	ParityExportPrefs.build
 readings	ParityExport.readings

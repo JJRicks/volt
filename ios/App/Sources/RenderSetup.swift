@@ -28,6 +28,9 @@
 //                                                               (placeholder rows, then the progress line); Home with the
 //                                                               recording moment, and with the short-ride Undo bar
 //   -voltRender settings-about                                Settings › About & permissions
+//   -voltRender service | service-off | maintenance | maintenance-off | maintenance-detail | maintenance-done |
+//               maintenance-add | maintenance-add-manual        Service and Maintenance with made-up reminders
+//   -voltRender maintenance-manual                            Maintenance on with no reminders: the manual's intervals
 //   -voltSettingsSheet appearance | textSize | language       with -voltRender settings: that sheet open over Settings
 //   -units mi | km | dual, -temperature_unit c | f            the unit settings (UserDefaults' argument domain); likewise
 //   -theme, -text_scale, -time_format, -app_language          Settings' choices (renders pass -theme system)
@@ -64,7 +67,8 @@ struct RenderSetup {
             if screen == "rides-loading" { model.rides.beforeEachRead = { Thread.sleep(forTimeInterval: 1.2) } }
         }
         if rides || ["scooters", "forget", "home-offline", "home-connecting", "settings", "settings-sim",
-            "bluetooth-off", "bluetooth-denied", "bluetooth-unsupported", "home-paused", "home-note"].contains(screen) {
+            "bluetooth-off", "bluetooth-denied", "bluetooth-unsupported", "home-paused", "home-note"].contains(screen)
+            || screen.hasPrefix("service") || screen.hasPrefix("maintenance") {
             model.store.put(SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01",
                                          advertisedPid: "25382", serial: "N2538000US0000001"))
             model.store.put(SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "23452"))
@@ -178,6 +182,14 @@ struct RenderSetup {
             default:
                 at(1.5) { c.simulationScene?.scooter.acknowledgesChanges = false; c.lock(false) }
             }
+        case let s where s.hasPrefix("service") || s.hasPrefix("maintenance"):
+            // Service and Maintenance with made-up reminders (MaintenanceRenderSeed); "-off" with reminders off.
+            MaintenanceRenderSeed.seed(model, on: !s.hasSuffix("-off"), reminders: s != "maintenance-manual")
+            router.path = s.hasPrefix("service") ? [.service] : [.service, .maintenance]
+            if s == "maintenance-detail" { router.maintenanceSheet = .detail("brakes") }
+            if s == "maintenance-done" { router.maintenanceSheet = .markDone("brakes") }
+            if s == "maintenance-add" { router.maintenanceSheet = .add(nil) }
+            if s == "maintenance-add-manual" { router.maintenanceSheet = .add(MaintenanceDefaults.brakes) }
         case let s where s.hasPrefix("rides-") || s == "home-recording" || s == "home-undo":
             // A saved scooter answered by a simulated one, riding: its speed and odometer pushed every second.
             guard let saved = model.activeScooter, let peripheral = saved.peripheralID else { break }
