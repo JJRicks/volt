@@ -41,6 +41,8 @@ MAC_BACKUP = [
     "tests/RealData*.java",
     # The kit's backup files come from BackupTestStore's rich data, which uses BackupArchiveTest and BackupPlanTest.
     "tests/Backup*.java",
+    # The phone rides in the kit's backups (the encrypted backup replay of tests/fixtures/ios-app-ride) are stored by it.
+    "src/com/jjricks/volt/PhoneRideStore.java",
 ]
 # english-proof may skip a pull request whose every path is one of these: iPhone files and the parity exporters,
 # which the Android app never reads.
@@ -74,14 +76,27 @@ def english_needed(event, paths, file_count):
     return not all(_matches(path, ENGLISH_SKIPPABLE) for path in paths)
 
 
-def is_stale(event, sha, head_sha):
+def is_stale(event, sha, head_sha, later_has_run=False):
     """The run's commit is no longer its pull request's (or branch's) head. Unknown head: not stale.
 
-    Never for a push to main: a push that touches no iPhone file starts no run of this workflow, so main's run for an
+    For a push to main, only when a commit after this one (the head or one before it) has a run of this workflow that
+    counts (run_counts): a push that touches no iPhone file starts no run of this workflow, so main's run for an
     iPhone merge may be the only one even when main has already moved on, and it is the backstop for what the pull
-    request's checks missed.
+    requests' checks missed.
     """
-    return event != "push" and bool(head_sha) and head_sha != sha
+    if not head_sha or head_sha == sha:
+        return False
+    return later_has_run if event == "push" else True
+
+
+def run_counts(run, jobs=()):
+    """Whether a later commit's run checks what this one would: still going (planning included), or finished
+    successfully with a job past its plan. A run cancelled or failed, or one whose plan stood it down (its other jobs
+    skipped), checks nothing."""
+    if run.get("status") != "completed":
+        return True
+    return run.get("conclusion") == "success" and any(
+        j.get("name") != "plan" and j.get("conclusion") == "success" for j in jobs)
 
 
 def _start(run):
@@ -138,6 +153,33 @@ def _head(repo, pr, branch):
     return head if len(head) == 40 and all(c in "0123456789abcdef" for c in head) else ""
 
 
+# The newest commits after this one that a push's plan asks about (GitHub's compare lists up to 250).
+LATER_COMMITS = 20
+
+
+def _later_has_run(repo, sha, head, run_id):
+    """Whether a commit after sha, up to head, has a run of this workflow that counts (run_counts). An unreadable
+    answer is no (the older run then goes ahead)."""
+    try:
+        me = json.loads(_gh(f"repos/{repo}/actions/runs/{run_id}", jq="{path}"))
+        workflow = os.path.basename(me["path"])
+        later = [line.strip() for line in _gh(f"repos/{repo}/compare/{sha}...{head}", jq=".commits[].sha").splitlines()
+                 if line.strip()]
+        for commit in reversed(later[-LATER_COMMITS:]):
+            out = _gh(f"repos/{repo}/actions/workflows/{workflow}/runs?head_sha={commit}&per_page=100",
+                      jq=".workflow_runs[] | {id, status, conclusion}")
+            for run in (json.loads(line) for line in out.splitlines() if line):
+                jobs = []
+                if run.get("status") == "completed" and run.get("conclusion") == "success":
+                    out = _gh(f"repos/{repo}/actions/runs/{run['id']}/jobs", jq=".jobs[] | {name, conclusion}")
+                    jobs = [json.loads(line) for line in out.splitlines() if line]
+                if run_counts(run, jobs):
+                    return True
+        return False
+    except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 def _runs(repo, sha, run_id):
     """(me, other runs of this workflow for the commit, with their jobs), or (None, []) if unreadable."""
     try:
@@ -177,7 +219,9 @@ def main(argv=None):
 
     run = True
     head = _head(repo, args.pr, args.branch)
-    if is_stale(event, args.sha, head):
+    later_has_run = (event == "push" and bool(head) and head != args.sha and
+                     _later_has_run(repo, args.sha, head, os.environ["GITHUB_RUN_ID"]))
+    if is_stale(event, args.sha, head, later_has_run):
         print(f"{args.sha} is no longer the head ({head}): a newer commit's run checks the branch.", file=sys.stderr)
         run = False
     else:

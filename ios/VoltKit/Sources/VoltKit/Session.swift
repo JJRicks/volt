@@ -242,7 +242,10 @@ public final class Session {
 
     #if DEBUG
     /// DEBUG only (WakeLog): frames in and out by command and kind, the poll timer, the end; never a payload byte.
-    public var wakeTap: WakeTap?
+    public var wakeTap: WakeTap? {
+        // The window's end moves the watchdog's start to that moment (Volt back in front ends it between ticks).
+        didSet { wakeTap?.onQuietEnd = { [weak self] in guard let self else { return }; self.wakeQuietEndMs = self.scheduler.awakeMs } }
+    }
     private var wakePollFrames: [OutboundFrame] = [], wakeInPoll = false, wakeQuietEndMs: Int64 = -1
     #endif
 
@@ -797,6 +800,10 @@ public final class ManualScheduler: SessionScheduler {
     /// The device sleeps: the continuous clock jumps, the awake clock doesn't, and nothing runs. Timers due in between
     /// run at the next advance, late, as a woken device runs them.
     public func sleep(_ ms: Int64) { nowMs += ms; slept += ms }
+
+    /// The app is suspended (the device stays awake): both clocks move and nothing runs. Timers due in between run at
+    /// the next advance, late, as a resumed app runs them.
+    public func suspend(_ ms: Int64) { nowMs += ms }
 
     public func after(_ delayMs: Int64, _ work: @escaping () -> Void) {
         counter += 1
