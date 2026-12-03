@@ -67,7 +67,7 @@ public enum FindNearby {
         /// A link failed: counts only an attempt at the profile's saved address that `counts` counts.
         public mutating func failed(_ id: String?, attemptMac: String?, savedMac: String?, reason: Reason, neverConnected: Bool) {
             guard FindNearby.counts(reason, neverConnected: neverConnected) else { return }
-            guard let savedMac, !savedMac.isEmpty, let attemptMac, JavaText.equalsIgnoreCase(savedMac, attemptMac) else { return }
+            guard let savedMac, !savedMac.isEmpty, let attemptMac, sameAddress(savedMac, attemptMac) else { return }
             if !same(id) { start(id) }
             count += 1
             if home && attemptStay == stay { homeCount += 1 }
@@ -98,13 +98,21 @@ public enum FindNearby {
         }
     }
 
+    /// Two address texts name the same scooter: Android's equalsIgnoreCase, and on the iPhone also the same six bytes in
+    /// the other order (HardwareAddress.matches), since the advertised byte order isn't confirmed on hardware yet.
+    public static func sameAddress(_ a: String, _ b: String) -> Bool {
+        if JavaText.equalsIgnoreCase(a, b) { return true }
+        guard let x = HardwareAddress(text: a), let y = HardwareAddress(text: b) else { return false }
+        return x.matches(y)
+    }
+
     // MARK: the ordinary scanner
 
     /// Whether the ordinary scan sheet may connect straight to `picked`: no saved address yet, or the saved address.
     public static func ordinaryConnect(savedMac: String?, picked: String?) -> Bool {
         guard let savedMac, !savedMac.isEmpty else { return true }
         guard let picked else { return false }
-        return JavaText.equalsIgnoreCase(savedMac, picked)
+        return sameAddress(savedMac, picked)
     }
 
     /// A connection to a scanned address: the ordinary rule, or a confirmed find for exactly that address.
@@ -138,7 +146,7 @@ public enum FindNearby {
         guard eligible(savedMac: savedMac, savedSerial: savedSerial), let savedMac, let picked, !picked.isEmpty, !savedElsewhere else {
             return .REFUSE
         }
-        if JavaText.equalsIgnoreCase(savedMac, picked) { return .CONNECT }
+        if sameAddress(savedMac, picked) { return .CONNECT }
         return confirmed ? .FIND : .ASK
     }
 
@@ -180,6 +188,9 @@ public enum FindNearby {
         case MISMATCH
         /// No saved serial (never reached: find mode needs one).
         case NO_SAVED_SERIAL
+        /// The serial matched, but another saved scooter has this address or serial (remember()'s hardwareMatch): the
+        /// link ends, nothing saved.
+        case OTHER_SAVED
     }
 
     public struct Find: Equatable, Sendable {
@@ -203,9 +214,11 @@ public enum FindNearby {
     }
 
     /// A find from the pick to whether the new address is saved. `serialReply` is the 0x74 reply's data (status
-    /// first), nil when none came.
+    /// first), nil when none came. As BleController.remember(), a matching serial saves the address only once
+    /// `statusRead` (the link's settings read arrived, so it is ready) and when `otherSaved` is false (no other saved
+    /// scooter has this address or serial: hardwareMatch).
     public static func findOutcome(savedMac: String?, savedSerial: String?, picked: String?, savedElsewhere: Bool, confirmed: Bool,
-                                   ownerCheck: OwnerCheck, serialReply: [UInt8]?) -> Find {
+                                   ownerCheck: OwnerCheck, serialReply: [UInt8]?, statusRead: Bool, otherSaved: Bool) -> Find {
         let step = pick(savedMac: savedMac, savedSerial: savedSerial, picked: picked, savedElsewhere: savedElsewhere, confirmed: confirmed)
         switch step {
         case .REFUSE: return Find(step: step, sendsKey: false, received: nil, outcome: .REFUSE, savesAddress: false)
@@ -220,8 +233,11 @@ public enum FindNearby {
         }
         let received = receivedSerial(reply)
         let verdict = serial(saved: savedSerial, received: received)
+        if verdict == .MATCH && otherSaved {
+            return Find(step: step, sendsKey: true, received: received, outcome: .OTHER_SAVED, savesAddress: false)
+        }
         let outcome: Outcome = verdict == .MATCH ? .MATCH : verdict == .MISMATCH ? .MISMATCH : .NO_SAVED_SERIAL
-        return Find(step: step, sendsKey: true, received: received, outcome: outcome, savesAddress: verdict == .MATCH)
+        return Find(step: step, sendsKey: true, received: received, outcome: outcome, savesAddress: verdict == .MATCH && statusRead)
     }
 
     // MARK: the sheet
@@ -307,7 +323,7 @@ public enum FindNearby {
         var preselected: String?
         for h in heard {
             guard let h, let mac = h.mac else { continue }
-            let saved = !(savedMac ?? "").isEmpty && JavaText.equalsIgnoreCase(savedMac!, mac)
+            let saved = !(savedMac ?? "").isEmpty && sameAddress(savedMac!, mac)
             if !saved && !sameModel(family: family, pid: h.pid) {
                 hidden += 1
                 continue

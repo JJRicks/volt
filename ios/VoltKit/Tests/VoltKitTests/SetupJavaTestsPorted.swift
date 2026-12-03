@@ -172,7 +172,7 @@ final class SetupJavaTestsPorted: XCTestCase {
         for k in keys {
             texts += [String(describing: NewOwnerKey.offer(k, savedMac: nil, address: "AA"))]
             let find = FindNearby.findOutcome(savedMac: "AA", savedSerial: "S", picked: "BB", savedElsewhere: false, confirmed: true,
-                                              ownerCheck: .passed, serialReply: [0] + Array("S".utf8))
+                                              ownerCheck: .passed, serialReply: [0] + Array("S".utf8), statusRead: true, otherSaved: false)
             texts += [String(describing: find), String(reflecting: find)]
         }
         let recheck = ProximityFollowUp.afterDrop(key: ProximityFollowUp.KEY, sent: true, guided: false, reconnect: true, profileId: "p1",
@@ -762,7 +762,7 @@ final class SetupJavaTestsPorted: XCTestCase {
         let serialReply = [UInt8(0)] + Array(Self.serial.utf8)
         func find(_ picked: String?, confirmed: Bool, owner: FindNearby.OwnerCheck, reply: [UInt8]?, elsewhere: Bool = false) -> FindNearby.Find {
             FindNearby.findOutcome(savedMac: Self.saved, savedSerial: Self.serial, picked: picked, savedElsewhere: elsewhere, confirmed: confirmed,
-                                   ownerCheck: owner, serialReply: reply)
+                                   ownerCheck: owner, serialReply: reply, statusRead: true, otherSaved: false)
         }
         let ok = find(Self.other, confirmed: true, owner: .passed, reply: serialReply)
         XCTAssertTrue(ok.savesAddress && ok.outcome == .MATCH && ok.sendsKey)

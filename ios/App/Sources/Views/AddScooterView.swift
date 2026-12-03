@@ -2,7 +2,7 @@
 // foreground scan, each with its model (from the advertised Model ID) and signal; pick one, then "Enter owner key"
 // (six two-character boxes, masked with a reveal toggle, "Name your scooter", "Save and continue").
 // The order differs from Android's (key first, then the scan) because an iPhone must pick the scooter before a key
-// can be tied to it. The QR route comes later: its place is marked below.
+// can be tied to it. The QR code card opens setup's QR route (Views/Setup).
 
 import Combine
 import SwiftUI
@@ -56,20 +56,26 @@ struct AddScooterView: View {
                 .foregroundStyle(VoltPalette.muted)
                 .padding(.horizontal, 4)
 
-            // QR CODE ROUTE (later): the pairing page will show the owner key as a QR code for the camera to scan, with
-            // the grouped text as the typed fallback (the plan's store-build key routes). Until then this card is a
-            // disabled placeholder.
-            VoltCard(padding: VoltMetrics.cardPadding, outlined: true) {
-                HStack(spacing: VoltMetrics.rowIconGap) {
-                    VoltIconSquare(symbol: "qrcode.viewfinder", tint: VoltPalette.muted)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L.qrTitle).font(VoltType.body.weight(.bold).font).foregroundStyle(VoltPalette.muted)
-                        Text(L.qrComingLater).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
+            // The QR code route: setup's scanner, then its key step and Find your scooter (Views/Setup).
+            NavigationLink(value: Route.setup(.qr)) {
+                VoltCard(padding: VoltMetrics.cardPadding, outlined: true) {
+                    HStack(spacing: VoltMetrics.rowIconGap) {
+                        VoltIconSquare(symbol: "qrcode.viewfinder")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L.qrTitle).font(VoltType.body.weight(.bold).font).foregroundStyle(VoltPalette.text)
+                            Text(SetupText.qrDetail).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                            .voltSymbol(13, weight: .semibold)
+                            .foregroundStyle(VoltPalette.muted)
+                            .accessibilityHidden(true)
                     }
-                    Spacer(minLength: 0)
                 }
+                .accessibilityElement(children: .combine)
             }
-            .accessibilityElement(children: .combine)
+            .buttonStyle(.plain)
+            .simultaneousGesture(TapGesture().onEnded { SetupSession.shared.reset() })
             .padding(.top, 8)
         }
         .onAppear { if RenderMode.isOff { hub.startScan() } }
