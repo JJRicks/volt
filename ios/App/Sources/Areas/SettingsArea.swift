@@ -68,8 +68,10 @@ final class SettingsArea: VoltArea {
             model.startSimulation()
             router.path = [.settings, .developer]
         }
-        r.scene(["forget"], savedScooters: true) { _, model, router in
+        r.scene(["forget", "forget-saved"], savedScooters: true) { screen, model, router in
             router.path = [.settings, .scooters]
+            // forget-saved: a saved backup holds the key (Forget offered, "Backup with this key saved …").
+            if screen == "forget-saved", let first = model.store.scooters.first { AppBackup.recordSaved(settings: model.settings, keys: model.keys, first.id) }
             router.renderForget = model.store.scooters.first?.id
         }
         #endif
