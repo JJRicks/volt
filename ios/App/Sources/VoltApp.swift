@@ -8,6 +8,8 @@ struct VoltApp: App {
     @StateObject private var model: AppModel
 
     init() {
+        // Before anything opens a store or reads a setting, a scooter, a ride or a recording (AppBackupHost).
+        AppBackupHost.launch()
         let model: AppModel
         #if DEBUG
         if let demo = RenderSetup.current {

@@ -93,12 +93,17 @@ public enum AppBackup {
         }
     }
 
-    /// KeyBackups' rule for Forget on an owner scooter: offered only when a saved backup holds its current key (or the
-    /// scooter has no key). Android's evidence: the fingerprint record of this profile ID and key.
+    /// KeyBackups' rule for Forget on an owner scooter (MoreScreen.forgetOwner): offered when the scooter has no key, or a
+    /// saved backup holds every key Forget would delete. Android's evidence: the fingerprint record of this profile ID and
+    /// key, written once a backup holding Scooters reached its file.
     public static func mayForget(_ storage: AppBackupStorage, _ scooter: UUID) -> Bool {
-        guard let key = storage.keys.keyText(for: scooter) else { return true }
-        let app = (try? storage.preferences())?["app_settings"]
-        return KeyBackups.savedAt(app, scooter.uuidString, key) > 0
+        storage.keys.keysForForget(scooter).isEmpty || backedUpAt(storage, scooter) > 0
+    }
+    /// When a saved backup holds this scooter's key: that backup's time (ms since 1970), else 0. A pending new key (one
+    /// waiting for its owner check) is never in a backup, so a scooter holding one answers 0.
+    public static func backedUpAt(_ storage: AppBackupStorage, _ scooter: UUID) -> Int64 {
+        guard let key = storage.keys.keyText(for: scooter), storage.keys.keysForForget(scooter) == [key] else { return 0 }
+        return KeyBackups.savedAt((try? storage.preferences())?["app_settings"], scooter.uuidString, key)
     }
 }
 

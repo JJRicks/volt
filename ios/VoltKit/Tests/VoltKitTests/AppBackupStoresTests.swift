@@ -309,4 +309,55 @@ final class AppBackupStoresTests: XCTestCase {
         XCTAssertFalse(BackupTransaction.needsRecovery(storage))
         _ = before
     }
+
+    // MARK: - and back
+
+    /// A backup written from the restored stores (writers paused, KeyBackups recorded) stages again into the same
+    /// scooters, settings, rides, charges and history; restored on a second phone, everything stays attached to the
+    /// right scooter. Needs backup encryption (the Mac; Linux skips).
+    func testBackupWrittenFromTheStoresRestoresOnAnotherPhone() throws {
+        try XCTSkipUnless(hasBackupCrypto, "The Linux test build has no backup encryption")
+        let p = try phone("source")
+        let prepared = try staged(p)
+        try AppBackup.apply(p.storage, try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: false, chosen: try suggested(p, prepared)))
+        let file = scratch.appendingPathComponent("iphone.voltbackup")
+        let a = UUID(uuidString: A)!
+        XCTAssertFalse(AppBackup.mayForget(p.storage, a), "KeyBackups' records are never restored: no backup saved on this phone yet")
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        // The source phone's settings as written (the golden is a pre-Hub backup, so this phone now also holds Widgets).
+        let written = try p.storage.preferences()
+        XCTAssertEqual(written["app_settings"]?["home_style"], .string("widgets"))
+        try AppBackup.write(p.storage, to: file, password: "a long backup password", categories: BackupArchive.CATEGORIES, now: now)
+        // KeyBackups' record for A (the scooter with a key), a fingerprint and the time, never the key.
+        let record = UserDefaultsPrefStorage(p.defaults).value("app_settings", KeyBackups.key(A), as: .string)
+        XCTAssertEqual(record, .string(KeyBackups.fingerprint(A, keyA) + "1800000000000"))
+        XCTAssertTrue(AppBackup.mayForget(p.storage, a))
+        XCTAssertEqual(AppBackup.backedUpAt(p.storage, a), 1_800_000_000_000)
+        try assertNoKeyOutsideKeychain(p, [keyA])
+        // A pending new key is in no backup: Forget asks again until it is saved and backed up.
+        try p.storage.keys.savePending("0A0B0C0D0E0F", for: a)
+        XCTAssertFalse(AppBackup.mayForget(p.storage, a))
+        p.storage.keys.discardPending(for: a)
+        XCTAssertTrue(AppBackup.mayForget(p.storage, a))
+        let q = try phone("second")
+        let again = try AppBackup.stage(q.storage, file: file, password: "a long backup password")
+        XCTAssertEqual(again.profiles.map(\.id), [A, B])
+        XCTAssertEqual(again.categories.keys, prepared.categories.keys)
+        XCTAssertEqual(again.rides.map(\.profile).sorted(), prepared.rides.map(\.profile).sorted())
+        XCTAssertEqual(again.charges.map(\.profile).sorted(), prepared.charges.map(\.profile).sorted())
+        XCTAssertEqual(again.history, prepared.history)
+        for category in ["dashboards", "preferences", "scooter-preferences"] {
+            XCTAssertEqual(BackupArchive.subset(again.preferences, category), BackupArchive.subset(written, category), category)
+        }
+        try AppBackup.apply(q.storage, try AppBackup.plan(q.storage, again, BackupArchive.CATEGORIES, replace: false, chosen: try suggested(q, again)))
+        XCTAssertEqual(q.storage.scooters.scooters.map(\.id.uuidString), [A, B])
+        XCTAssertEqual(q.storage.keys.keyText(for: UUID(uuidString: A)!), keyA)
+        XCTAssertEqual(Set(try RideLibrary(directory: q.storage.files.appendingPathComponent("rides")).list().map(\.scooterId)), [A, B])
+        XCTAssertEqual(try FixtureHistoryDatabase().profiles(q.storage.database), [A, B])
+        let original = try p.storage.preferences(), copy = try q.storage.preferences()
+        for category in ["dashboards", "preferences", "scooter-preferences"] {
+            XCTAssertEqual(BackupArchive.subset(copy, category), BackupArchive.subset(original, category), "\(category) on the second phone")
+        }
+        try assertNoKeyOutsideKeychain(q, [keyA])
+    }
 }
