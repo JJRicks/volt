@@ -270,3 +270,75 @@ public enum ScooterPhotoFiles {
     /// The photo's file for a scooter (nil: none; the card lays out without it).
     public static func file(for d: DeviceDescriptor?) -> String? { file(ModelRegistry.photo(d)) }
 }
+
+/// HomeMoment.choose: what Clean Home's top area shows. Charging wins while its switch is on (home_moment_charging),
+/// then the ride being recorded while its switch is on (home_moment_recording), then Just back for the ride just saved
+/// (within an hour, unless dismissed; while home_moment_ride is on), else the battery card.
+public enum HomeMoment {
+    public enum Moment: Equatable, Sendable { case parked, charging, justBack, recording }
+    public static let justBackMs: Int64 = 60 * 60 * 1000
+
+    public static func choose(chargingOn: Bool, charging: Bool, recordingOn: Bool, rideOn: Bool, recording: Bool,
+                              lastRideId: String?, lastRideEndWall: Int64, dismissedId: String?, now: Int64) -> Moment {
+        if chargingOn && charging { return .charging }
+        if recordingOn && recording { return .recording }
+        if rideOn && !recording, let lastRideId, !lastRideId.isEmpty, lastRideId != dismissedId,
+           lastRideEndWall > 0, max(0, now - lastRideEndWall) < justBackMs { return .justBack }
+        return .parked
+    }
+}
+
+/// The connection details the status line opens (MainActivity.showConnectionDetails): the state word and its tone, and
+/// the sheet's main action.
+public enum ConnectionDetails {
+    /// The link as the sheet sees it.
+    public enum Link: Equatable, Sendable {
+        case noPermission, starting, ready, retrying, searching, checkingOwner, connecting, bluetoothOff, notConnected
+    }
+    public enum Tone: Equatable, Sendable { case dim, muted, ok, orange }
+    public enum Action: Equatable, Sendable { case disconnect, allowBluetooth, turnOnBluetooth, addScooter, connect }
+
+    /// The state row's word and colour.
+    public static func state(_ link: Link, simulated: Bool, scooterOff: Bool) -> (word: String, tone: Tone) {
+        switch link {
+        case .noPermission: return (TextCatalog.string("main_connection_no_permission"), .dim)
+        case .starting: return (TextCatalog.string("main_connection_starting"), .muted)
+        case .ready where scooterOff: return (TextCatalog.string("ble_status_scooter_off"), .orange)
+        case .ready: return (TextCatalog.string(simulated ? "main_connection_simulated" : "ble_status_connected"), .ok)
+        case .retrying: return (TextCatalog.string("main_connection_retrying"), .orange)
+        case .searching: return (TextCatalog.string("ble_status_searching"), .orange)
+        case .checkingOwner: return (TextCatalog.string("ble_status_checking_owner"), .orange)
+        case .connecting: return (TextCatalog.string("ble_status_connecting"), .orange)
+        case .bluetoothOff: return (TextCatalog.string("ble_bluetooth_off"), .dim)
+        case .notConnected: return (TextCatalog.string("ble_status_not_connected"), .dim)
+        }
+    }
+
+    /// Whether the link is up or on its way (the sheet's Disconnect).
+    public static func active(_ link: Link) -> Bool {
+        switch link {
+        case .ready, .retrying, .searching, .checkingOwner, .connecting: return true
+        default: return false
+        }
+    }
+
+    /// The main action: Disconnect while active; else Allow (permission), Turn on Bluetooth, Add scooter (no scooter
+    /// saved, not simulating) or Connect.
+    public static func action(_ link: Link, savedScooter: Bool, simulated: Bool) -> Action {
+        if active(link) { return .disconnect }
+        if link == .noPermission { return .allowBluetooth }
+        if link == .bluetoothOff { return .turnOnBluetooth }
+        if !savedScooter && !simulated { return .addScooter }
+        return .connect
+    }
+
+    public static func title(_ action: Action) -> String {
+        switch action {
+        case .disconnect: return TextCatalog.string("main_action_disconnect")
+        case .allowBluetooth: return TextCatalog.string("main_action_allow_nearby")
+        case .turnOnBluetooth: return TextCatalog.string("main_connection_turn_on_bluetooth")
+        case .addScooter: return TextCatalog.string("main_connection_add_scooter")
+        case .connect: return TextCatalog.string("main_action_connect")
+        }
+    }
+}

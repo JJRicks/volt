@@ -18,6 +18,9 @@ struct LockBarView: View {
     let toggle: (_ lock: Bool) -> Void
     /// Android's Cancel in the same place while connecting (MainActivity.updateConnectionAction: busy); nil hides it.
     var cancel: (() -> Void)? = nil
+    /// Clean Home's bar (MainActivity.LockControl's compact switch): its height, its 20 pt corners, the state word, the
+    /// arrow beside the thumb and Android's padlock glyph (HomeLockBarFit, LockThumbInk).
+    var compact = false
     /// Android's knob: the bar's 58 dp less 5 dp each side (MainActivity.java:2410).
     @ScaledMetric(relativeTo: .title3) private var scaledKnob: CGFloat = VoltMetrics.lockBarHeight - 2 * VoltMetrics.lockKnobInset
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -60,25 +63,33 @@ struct LockBarView: View {
     private var liveBar: some View {
         GeometryReader { proxy in
             let width = Float(proxy.size.width)
-            let geometry = LockSliderGeometry(width: width, height: Float(proxy.size.height), maximumDiameter: Float(knob + 2 * VoltMetrics.lockKnobInset),
-                                                inset: Float(VoltMetrics.lockKnobInset))
+            let geometry = compact
+                ? LockSliderGeometry(width: width, height: Float(proxy.size.height), maximumDiameter: HomeLockBarFit.maxDiameterDp,
+                                     inset: HomeLockBarFit.insetDp)
+                : LockSliderGeometry(width: width, height: Float(proxy.size.height), maximumDiameter: Float(knob + 2 * VoltMetrics.lockKnobInset),
+                                     inset: Float(VoltMetrics.lockKnobInset))
             let position = dragPosition ?? restingPosition
             ZStack(alignment: .leading) {
-                Capsule().fill(trackFill)
-                Capsule().strokeBorder(bar.state == .unlocked && !bar.pending ? VoltPalette.accent.opacity(0.45) : VoltPalette.outline,
-                                       lineWidth: 1)
-                stateWord(geometry: geometry, width: CGFloat(width))
-                knobView
-                    .frame(width: CGFloat(geometry.radius * 2), height: CGFloat(geometry.radius * 2))
-                    .position(x: CGFloat(geometry.centerFor(position)), y: proxy.size.height / 2)
+                if compact {
+                    HomeLockDrawing(bar: bar, geometry: geometry, position: position, size: proxy.size, dragging: dragPosition != nil,
+                                    resting: restingPosition)
+                } else {
+                    Capsule().fill(trackFill)
+                    Capsule().strokeBorder(bar.state == .unlocked && !bar.pending ? VoltPalette.accent.opacity(0.45) : VoltPalette.outline,
+                                           lineWidth: 1)
+                    stateWord(geometry: geometry, width: CGFloat(width))
+                    knobView
+                        .frame(width: CGFloat(geometry.radius * 2), height: CGFloat(geometry.radius * 2))
+                        .position(x: CGFloat(geometry.centerFor(position)), y: proxy.size.height / 2)
+                }
             }
-            .contentShape(Capsule())
+            .contentShape(RoundedRectangle(cornerRadius: compact ? min(20, proxy.size.height / 2) : proxy.size.height / 2))
             .gesture(slide(geometry: geometry, width: width))
             .onTapGesture { tapped() }
             // A haptic tick as a slide crosses the middle, as Android's.
             .onChange(of: drag.position.map { $0 > 0.5 }) { old, new in if old != nil, new != nil, old != new { ticks += 1 } }
         }
-        .frame(height: knob + 2 * VoltMetrics.lockKnobInset)
+        .frame(height: compact ? compactHeight : knob + 2 * VoltMetrics.lockKnobInset)
         // VoiceOver: a button whose label is the state and whose hint is the action (Lock / Unlock), as TalkBack's
         // double-tap does performClick; the custom actions stay. While a change waits: the state and Updating only.
         .accessibilityElement(children: .ignore)
@@ -87,6 +98,14 @@ struct LockBarView: View {
         .accessibilityHint(bar.accessibilityHint ?? "")
         .accessibilityAddTraits(bar.target != nil ? .isButton : [])
         .modifier(LockActions(target: bar.target, tap: tapped, request: request))
+    }
+
+    /// CleanHomeScreen.lockHeight: 64 pt grown with large text (Volt's size times the iPhone's), less its 10 pt gap.
+    private var compactHeight: CGFloat {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
+        let system: CGFloat = UIFontMetrics(forTextStyle: .body).scaledValue(for: 1, compatibleWith: traits)
+        let scale: CGFloat = system * VoltTextScale.factor(for: .body)
+        return CGFloat(HomeLockBarFit.heightDp(scale: Float(scale)))
     }
 
     /// Where the knob rests: the confirmed side, or the side a waiting change asked for.
@@ -278,5 +297,103 @@ private struct LockActions: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// MainActivity.LockControl.onDraw for the compact (Clean Home) switch: the track with 20 pt corners (the unlocked
+/// accent gradient and outline), the thumb in LockThumbInk's colours with Android's padlock line glyph (a spinner while a
+/// change waits), the arrow 10 pt past the thumb pointing the way it slides, and the state word centred in its lane,
+/// fading as the thumb leaves its side.
+private struct HomeLockDrawing: View {
+    let bar: ControlPanel.LockBar
+    let geometry: LockSliderGeometry
+    let position: Float
+    let size: CGSize
+    let dragging: Bool
+    let resting: Float
+    @Environment(\.colorScheme) private var scheme
+
+    /// Ui's danger and dim (Android): the unlocked word and arrow, the unavailable thumb.
+    static let danger = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0xFF6B6E) : UIColor(hex: 0xC21F2E) })
+    static let dim = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x878982) : UIColor(hex: 0x7A7C76) })
+
+    var body: some View {
+        let available = bar.target != nil || bar.pending
+        let known = bar.state != .unknown
+        let locked = resting == 1
+        let unlocked = !locked && known
+        let dark = scheme == .dark
+        let w = size.width, h = size.height
+        let radius = min(20, h / 2)
+        let knob = CGFloat(geometry.radius)
+        let cx = CGFloat(geometry.centerFor(position))
+        let wordColor: Color = !available ? HomeLockDrawing.dim : unlocked ? HomeLockDrawing.danger.opacity(235.0 / 255) : VoltPalette.muted
+        let alpha = Double(max(0, 1 - 4 * abs(position - resting)))
+        let arrow = available && known && !dragging && !bar.pending
+        let lane: CGFloat = CGFloat(arrow ? HomeLockBarFit.arrowLaneDp : HomeLockBarFit.plainLaneDp)
+        let d = CGFloat(geometry.diameter)
+        let far = CGFloat(HomeLockBarFit.farPaddingDp)
+        let left: CGFloat = locked || !known ? far : d + lane
+        let right: CGFloat = locked || !known ? w - d - lane : w - far
+        return ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(unlocked && available
+                      ? AnyShapeStyle(LinearGradient(colors: [VoltPalette.accent.opacity(82.0 / 255), VoltPalette.accent.opacity(20.0 / 255)],
+                                                     startPoint: .leading, endPoint: .trailing))
+                      : AnyShapeStyle(VoltPalette.surface))
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(unlocked && available ? VoltPalette.accent.opacity(110.0 / 255) : VoltPalette.raised, lineWidth: 1)
+            word(locked: locked, unlocked: unlocked, available: available)
+                .opacity(alpha)
+                .frame(width: max(0, right - left), height: h)
+                .offset(x: left)
+            if arrow {
+                VoltLineIcon(key: locked ? "back" : "chevron", size: CGFloat(HomeLockBarFit.arrowDp))
+                    .foregroundStyle(wordColor)
+                    .opacity(alpha)
+                    .position(x: locked ? cx - knob - CGFloat(HomeLockBarFit.arrowGapDp) : cx + knob + CGFloat(HomeLockBarFit.arrowGapDp), y: h / 2)
+            }
+            thumb(available: available, locked: locked, dark: dark)
+                .frame(width: knob * 2, height: knob * 2)
+                .position(x: cx, y: h / 2)
+        }
+        .frame(width: w, height: h)
+    }
+
+    /// The state word ("Locked", "Unlocked"): 15 pt semibold, 13 where 15 doesn't fit, one line.
+    private func word(locked: Bool, unlocked: Bool, available: Bool) -> some View {
+        let color: Color = !available ? HomeLockDrawing.dim : unlocked ? HomeLockDrawing.danger : VoltPalette.text
+        return ViewThatFits(in: .horizontal) {
+            Text(bar.word).font(VoltTypeSpec(.semibold, CGFloat(HomeLockBarFit.wordSp), .body).font).lineLimit(1).fixedSize()
+            Text(bar.word).font(VoltTypeSpec(.semibold, CGFloat(HomeLockBarFit.smallWordSp), .body).font).lineLimit(1).fixedSize()
+            Text(bar.word).font(VoltTypeSpec(.semibold, CGFloat(HomeLockBarFit.smallWordSp), .body).font).lineLimit(1).minimumScaleFactor(0.5)
+        }
+        .foregroundStyle(color)
+    }
+
+    private func thumb(available: Bool, locked: Bool, dark: Bool) -> some View {
+        let fill: Color
+        switch LockThumbInk.thumb(available: available, locked: locked, dark: dark) {
+        case .dim: fill = HomeLockDrawing.dim
+        case .accent: fill = VoltPalette.accent
+        case .text: fill = VoltPalette.text
+        case .white: fill = .white
+        }
+        let ink: Color
+        switch LockThumbInk.glyph(available: available, locked: locked, dark: dark) {
+        case .surface: ink = VoltPalette.surface
+        case .onAccent: ink = .white
+        case .background: ink = VoltPalette.background
+        }
+        let knob = CGFloat(geometry.radius)
+        return ZStack {
+            Circle().fill(fill)
+            if bar.pending {
+                ProgressView().tint(ink)
+            } else {
+                VoltLineIcon(key: locked ? "lock" : "unlock", size: knob * 0.95).foregroundStyle(ink)
+            }
+        }
+        .accessibilityHidden(true)
     }
 }

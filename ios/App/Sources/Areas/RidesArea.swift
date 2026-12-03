@@ -35,7 +35,7 @@ final class RidesArea: VoltArea {
             let detail = s == "ride-detail" || s == "ride-graph"
             router.path = detail ? [.ride, .rides, .rideDetail(RenderRides.historyIds.first ?? "")] : [.ride, .rides]
         }
-        r.scene(where: { $0.hasPrefix("rides-") || $0 == "home-recording" || $0 == "home-undo" }, savedScooters: true, options: { screen in
+        r.scene(where: { ($0.hasPrefix("rides-") && $0 != "rides-all") || $0 == "home-recording" || $0 == "home-undo" }, savedScooters: true, options: { screen in
             try? FileManager.default.removeItem(at: ridesRoot)
             return AreaRegistry.ModelOptions(ridesRoot: ridesRoot) { model in
                 if screen == "rides-three" || screen == "rides-loading" { RenderRides.seed(ridesRoot) }

@@ -13,7 +13,7 @@ struct VoltLineIcon: View {
     static let drawn: Set<String> = ["speed", "speed_max", "speed_average", "clock", "history", "bulb", "stats", "chart", "analytics",
                                      "battery", "rides", "route", "lock", "unlock", "bolt", "energy", "record", "chevron", "back",
                                      "shield", "bars", "wrench", "gear", "search", "walk", "scooter", "check", "close", "plus", "home",
-                                     "dashboard", "power"]
+                                     "dashboard", "power", "bluetooth", "scan"]
 
     var body: some View {
         if VoltLineIcon.drawn.contains(key) {
@@ -101,6 +101,9 @@ struct VoltLineIcon: View {
             strokes.addLines([CGPoint(x: 14, y: 2), CGPoint(x: 5, y: 14), CGPoint(x: 11, y: 14), CGPoint(x: 10, y: 22), CGPoint(x: 20, y: 10),
                               CGPoint(x: 13, y: 10)])
             strokes.closeSubpath()
+        case "bluetooth", "scan":
+            strokes.addLines([CGPoint(x: 12, y: 2), CGPoint(x: 18, y: 7), CGPoint(x: 6, y: 17)])
+            strokes.addLines([CGPoint(x: 6, y: 7), CGPoint(x: 18, y: 17), CGPoint(x: 12, y: 22), CGPoint(x: 12, y: 2)])
         case "power":
             arc(&strokes, CGRect(x: 4, y: 4, width: 16, height: 16), -45, 270); line(&strokes, 12, 2, 12, 11)
         case "record":

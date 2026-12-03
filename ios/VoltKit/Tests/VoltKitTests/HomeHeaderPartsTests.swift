@@ -207,3 +207,62 @@ final class HomeLockAndPhotoTests: XCTestCase {
         XCTAssertNil(ScooterPhotoFiles.file("unknown"))
     }
 }
+
+/// HomeMoment.choose's order (tests/HomeMomentTest.java's cases for it).
+final class HomeMomentTests: XCTestCase {
+    private func choose(chargingOn: Bool = true, charging: Bool = false, recordingOn: Bool = true, rideOn: Bool = true, recording: Bool = false,
+                        last: String? = nil, end: Int64 = 0, dismissed: String? = nil, now: Int64 = 10_000_000) -> HomeMoment.Moment {
+        HomeMoment.choose(chargingOn: chargingOn, charging: charging, recordingOn: recordingOn, rideOn: rideOn, recording: recording,
+                          lastRideId: last, lastRideEndWall: end, dismissedId: dismissed, now: now)
+    }
+
+    func testOrder() {
+        XCTAssertEqual(choose(), .parked)
+        XCTAssertEqual(choose(charging: true), .charging)
+        XCTAssertEqual(choose(chargingOn: false, charging: true), .parked, "home_moment_charging off: the battery card while charging")
+        XCTAssertEqual(choose(charging: true, recording: true), .charging, "charging wins over a recording")
+        XCTAssertEqual(choose(recording: true), .recording)
+        XCTAssertEqual(choose(recordingOn: false, recording: true), .parked)
+        XCTAssertEqual(choose(last: "r1", end: 10_000_000 - 1_000), .justBack)
+        XCTAssertEqual(choose(rideOn: false, last: "r1", end: 10_000_000 - 1_000), .parked)
+        XCTAssertEqual(choose(last: "r1", end: 10_000_000 - 1_000, dismissed: "r1"), .parked)
+        XCTAssertEqual(choose(last: "r1", end: 10_000_000 - HomeMoment.justBackMs), .parked, "an hour on: the battery card")
+        XCTAssertEqual(choose(recording: true, last: "r1", end: 10_000_000 - 1_000), .recording, "never Just back while recording")
+    }
+}
+
+/// MainActivity.showConnectionDetails' state words, tones and main action, case by case.
+final class ConnectionDetailsTests: XCTestCase {
+    typealias D = ConnectionDetails
+
+    func testStateWords() {
+        XCTAssertEqual(D.state(.noPermission, simulated: false, scooterOff: false).word, "No permission")
+        XCTAssertEqual(D.state(.noPermission, simulated: false, scooterOff: false).tone, .dim)
+        XCTAssertEqual(D.state(.starting, simulated: false, scooterOff: false).tone, .muted)
+        XCTAssertEqual(D.state(.ready, simulated: false, scooterOff: false).word, "Connected")
+        XCTAssertEqual(D.state(.ready, simulated: true, scooterOff: false).word, "Simulated")
+        XCTAssertEqual(D.state(.ready, simulated: false, scooterOff: false).tone, .ok)
+        XCTAssertEqual(D.state(.ready, simulated: false, scooterOff: true).word, "Scooter off")
+        XCTAssertEqual(D.state(.ready, simulated: false, scooterOff: true).tone, .orange)
+        XCTAssertEqual(D.state(.retrying, simulated: false, scooterOff: false).word, "Retrying…")
+        XCTAssertEqual(D.state(.searching, simulated: false, scooterOff: false).word, "Searching…")
+        XCTAssertEqual(D.state(.checkingOwner, simulated: false, scooterOff: false).word, "Checking owner…")
+        XCTAssertEqual(D.state(.connecting, simulated: false, scooterOff: false).word, "Connecting…")
+        XCTAssertEqual(D.state(.bluetoothOff, simulated: false, scooterOff: false).word, "Bluetooth off")
+        XCTAssertEqual(D.state(.notConnected, simulated: false, scooterOff: false).word, "Not connected")
+        XCTAssertEqual(D.state(.notConnected, simulated: false, scooterOff: false).tone, .dim)
+    }
+
+    func testMainAction() {
+        for link in [D.Link.ready, .retrying, .searching, .checkingOwner, .connecting] {
+            XCTAssertEqual(D.action(link, savedScooter: true, simulated: false), .disconnect, "\(link)")
+        }
+        XCTAssertEqual(D.action(.noPermission, savedScooter: true, simulated: false), .allowBluetooth)
+        XCTAssertEqual(D.action(.bluetoothOff, savedScooter: true, simulated: false), .turnOnBluetooth)
+        XCTAssertEqual(D.action(.notConnected, savedScooter: false, simulated: false), .addScooter)
+        XCTAssertEqual(D.action(.notConnected, savedScooter: false, simulated: true), .connect)
+        XCTAssertEqual(D.action(.notConnected, savedScooter: true, simulated: false), .connect)
+        XCTAssertEqual(D.title(.disconnect), "Disconnect")
+        XCTAssertEqual(D.title(.addScooter), "Add scooter")
+    }
+}

@@ -74,6 +74,10 @@ struct DashboardState {
     /// itself is showing (stoppedReason).
     let heldNote: String?
     let ownerCheck: String
+    /// Connected, but the scooter is switched off and only answering, and not charging (BleController.scooterOffShown).
+    let scooterOff: Bool
+    /// The connection is stopped by the background pause (the iPhone's ten-second stop), not by a failure.
+    let paused: Bool
     let isSimulated: Bool
     let lastSeen: Date?
     let r: DashboardReadings
@@ -124,6 +128,9 @@ struct DashboardState {
         }
         lastSeen = c.lastSeen
         ownerCheck = L.ownerCheck(c.ownerCheckVariant)
+        let rt: CapabilityResolver.Runtime? = c.phase == .ready ? c.session?.runtime : nil
+        scooterOff = rt.map { $0.scooterOff && !$0.offWordsSuspended } ?? false
+        if case .closed = c.phase, c.pausedInBackground { paused = true } else { paused = false }
         isSimulated = c.isSimulated
         r = c.readings.shown(units: units, temperature: temperature)
         controls = c.controls
@@ -187,7 +194,8 @@ struct DashboardContent: View {
                                   cancel: { model.disconnect() }, dismissNote: { connection.dismissNote() },
                                   openScooters: { router.path = [.settings, .scooters] },
                                   openSettings: { router.path = [.settings] },
-                                  quickActions: AnyView(CleanHomeQuick(connection: connection, rides: model.rides, schedule: model.chargeSchedule)))
+                                  quickActions: AnyView(CleanHomeQuick(connection: connection, rides: model.rides, schedule: model.chargeSchedule)),
+                                  connection: connection, allowBluetooth: openSettings)
         case .ios: IOSDashboard(state: state, retry: retry, dismissNote: { connection.dismissNote() })
         }
         }

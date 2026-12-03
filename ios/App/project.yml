@@ -31,6 +31,12 @@ targets:
         buildPhase: resources
       - path: ../../res/font/saira_bold.ttf
         buildPhase: resources
+      # The scooter photos Android bundles (ScooterPhotos), shown in Home's battery card; the charging pictures stay out.
+      - path: ../../res/drawable-nodpi
+        buildPhase: resources
+        excludes:
+          - "*_charge.webp"
+          - "*_folded.webp"
     dependencies:
       - package: VoltPackage
         product: VoltKit

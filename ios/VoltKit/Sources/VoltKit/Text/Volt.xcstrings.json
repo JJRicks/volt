@@ -1608,6 +1608,7 @@
 "ios_charging_unknown":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Charging state unknown"}}}},
 "ios_connection_checking_owner":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Checking the owner key"}}}},
 "ios_connection_opening":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Reading the scooter"}}}},
+"ios_connection_owner_check":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Owner check"}}}},
 "ios_connection_reconnecting":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Reconnecting"}}}},
 "ios_connection_searching":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Looking for the scooter"}}}},
 "ios_controls_experimental_not_on_phone":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Tried from Experimental controls, which aren't on iPhone yet."}}}},
