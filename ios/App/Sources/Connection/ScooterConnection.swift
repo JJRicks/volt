@@ -101,6 +101,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private let transport: ConnectionTransport
     private let scheduler: SessionScheduler
     private let keyFor: () -> OwnerIdentity?
+    /// The Keychain refused the read (before the first unlock after a restart): the key is there, not readable yet.
+    private let keyUnreadable: () -> Bool
+    /// The link is ready and the owner check waits for the key to become readable (keyBecameReadable).
+    private(set) var waitingForKey = false
     private let saved: () -> SavedScooter?
     private let allSaved: () -> [SavedScooter]
     private let addPick: UUID?
@@ -158,7 +162,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     ///   - allSaved: every saved scooter, so an ambiguous match (two saved scooters fit equally) gets no key.
     init(scooterID: UUID?, title: String, transport: ConnectionTransport, scheduler: SessionScheduler,
          saved: @escaping () -> SavedScooter?, allSaved: @escaping () -> [SavedScooter] = { [] },
-         keyFor: @escaping () -> OwnerIdentity?, addPick: UUID? = nil, defaults: UserDefaults = .standard) {
+         keyFor: @escaping () -> OwnerIdentity?, keyUnreadable: @escaping () -> Bool = { false }, addPick: UUID? = nil,
+         defaults: UserDefaults = .standard) {
         self.scooterID = scooterID
         self.prefs = Prefs(UserDefaultsPrefStorage(defaults))
         self.title = title
@@ -167,6 +172,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         self.saved = saved
         self.allSaved = allSaved
         self.keyFor = keyFor
+        self.keyUnreadable = keyUnreadable
         self.addPick = addPick
         transport.events = self
         if let pref = chargeTimePref { chargeTimePreferred = ChargeTimeReadings.preferred(prefs.get(pref)) }
@@ -190,6 +196,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         guard phase != .closed else { return }
         keepLastKnown(force: true)
         userClosed = true
+        waitingForKey = false
         session?.close()
         session = nil
         transport.shutdown()
@@ -252,7 +259,13 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                 }
             }
         }
-        guard let owner = keyFor() else { return stop(L.noKey) }
+        guard let owner = keyFor() else {
+            // A locked Keychain is no missing key: nothing is stopped or forgotten, and the owner check goes out once the
+            // phone is unlocked (keyBecameReadable). Nothing is sent meanwhile.
+            if keyUnreadable() { waitingForKey = true; return }
+            return stop(L.noKey)
+        }
+        waitingForKey = false
         let s = Session(owner: owner, expectedSerial: saved()?.serial, advertisedPid: transport.advertisedPid ?? saved()?.advertisedPid,
                         link: transport.link, scheduler: scheduler)
         s.delegate = self
@@ -265,6 +278,13 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         #endif
         s.linkReady()
         catchUp()
+    }
+
+    /// The phone was unlocked (protected data available): an owner check that waited for the key goes out now.
+    func keyBecameReadable() {
+        guard waitingForKey, session == nil else { return }
+        waitingForKey = false
+        transportReady()
     }
 
     func transportReceived(_ bytes: [UInt8]) {
@@ -280,6 +300,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
 
     func transportLost() {
+        waitingForKey = false
         keepLastKnown(force: true)
         session?.linkLost()
         session = nil

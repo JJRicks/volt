@@ -65,7 +65,7 @@ final class RideController: ObservableObject {
     let clock: SessionScheduler
     let settings: UserDefaults
     let queue = DispatchQueue(label: "com.jjricks.volt.rides", qos: .utility)
-    private let root: URL
+    let root: URL
     private let makeLibrary: (URL) throws -> RideLibrary
     /// Queue-only: the library and its recorder.
     private(set) var library: RideLibrary?
@@ -124,14 +124,22 @@ final class RideController: ObservableObject {
 
     /// Opens the library off the main thread (recovering an unfinished ride, as Android's service start does), then
     /// warms the recent rides at low priority. Called when the app becomes active; later calls do nothing.
-    func open(then: (() -> Void)? = nil) {
+    /// `warmRecent` false (a background relaunch for Bluetooth: about ten seconds): only the library and the recovery,
+    /// no recent rides; the next open with it (Volt on screen) warms them.
+    func open(warmRecent: Bool = true, then: (() -> Void)? = nil) {
         // A failed open is tried again (the Ride page, the next time Volt comes up).
-        guard !opening, !storageReady else { then?(); return }
+        guard !opening, !storageReady else {
+            if warmRecent && storageReady && history == .loading && !loading { loadRecent() }
+            then?()
+            return
+        }
         opening = true
         openAsked = true
         let wall = wallClock()
         let autoEnd = autoStopOn
         queue.async { [self] in
+            // Nothing is being exported at launch: a staging folder left is from a run that was ended.
+            RideController.removeLeftoverExports()
             do {
                 let lib = try makeLibrary(root)
                 library = lib
@@ -151,10 +159,10 @@ final class RideController: ObservableObject {
                     active = summary
                     // A failed save there is handled as every failed stop (Retry save), and the ride isn't resumed over
                     // what that save may have written: no record steps until a stop succeeds.
-                    if staleFailed { stepsHeld = true; stopFailed() } else if summary != nil { startTicking() }
+                    if staleFailed { stepsHeld = true; staleRetry = true; stopFailed() } else if summary != nil { startTicking() }
                     if let stale { stopped(stale) }
                     then?()
-                    loadRecent()
+                    if warmRecent { loadRecent() }
                 }
             } catch {
                 DispatchQueue.main.async { [self] in storageFailed = true; opening = false; history = .unreadable; then?() }
@@ -199,9 +207,12 @@ final class RideController: ObservableObject {
         guard recording else { return .notRecording }
         let now = clock.nowMs, wall = wallClock()
         var failed = false
+        // Retry save after a stale recovery's failed save ends the ride where that recovery would have (its last row,
+        // Saved automatically), never now: the hours Volt was closed aren't riding.
+        let asStale = staleRetry
         let outcome = queue.sync { () -> RideRecorder.StopOutcome? in
             guard let recorder else { return nil }
-            do { return try recorder.stop(reason: "", wallMs: wall, monoMs: now) }
+            do { return asStale ? try recorder.finishRecoveredAsStale() : try recorder.stop(reason: "", wallMs: wall, monoMs: now) }
             catch { recorder.repairBeforeStop = true; failed = true; return nil }
         }
         if failed {
@@ -209,9 +220,12 @@ final class RideController: ObservableObject {
             say(L.rideCouldNotStop)
             return .notStopped
         }
+        staleRetry = false
         stopped(outcome)
         return .stopped
     }
+    /// The recovered ride's stale save failed: the next stop (Retry save) ends it as that recovery would have.
+    private(set) var staleRetry = false
 
     /// ScooterService.stopRide's IOException, on any stop path: the ride stays, its error says so, and End becomes
     /// Retry save.

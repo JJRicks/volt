@@ -1,0 +1,44 @@
+// Service (HubPages.SERVICE) and its Maintenance reminders (HubPages.SERVICE_MAINTENANCE). Maintenance's sheets open
+// from the root, so a rebuilt page stack never closes them.
+
+import SwiftUI
+import VoltKit
+
+extension Route {
+    static let service = Route(HubPages.service)
+    static let maintenance = Route(HubPages.serviceMaintenance)
+}
+
+extension Router {
+    /// Maintenance's open sheet, presented from the root.
+    var maintenanceSheet: MaintenanceSheet? {
+        get { sheets["maintenance"]?.base as? MaintenanceSheet }
+        set { sheets["maintenance"] = newValue.map(AnyHashable.init) }
+    }
+}
+
+final class ServiceArea: VoltArea {
+    override class func register(_ r: AreaRegistry) {
+        r.page(Route.service.page) { _ in ServiceView() }
+        r.page(Route.maintenance.page) { _ in MaintenanceScreenView() }
+        r.root { content in MaintenanceRootSheet(content: content) }
+        r.subject(HubPages.service, opens: .service, summary: { $0.serviceSummary() }, dot: { $0.serviceDue() })
+        #if DEBUG
+        r.scene(where: { $0.hasPrefix("service") || $0.hasPrefix("maintenance") }, savedScooters: true) { s, model, router in
+            // Service and Maintenance with made-up reminders (MaintenanceRenderSeed); "-off" with reminders off.
+            MaintenanceRenderSeed.seed(model, on: !s.hasSuffix("-off"), reminders: s != "maintenance-manual")
+            router.path = s.hasPrefix("service") ? [.service] : [.service, .maintenance]
+            if s == "maintenance-detail" { router.maintenanceSheet = .detail("brakes") }
+            if s == "maintenance-done" { router.maintenanceSheet = .markDone("brakes") }
+            if s == "maintenance-add" { router.maintenanceSheet = .add(nil) }
+            if s == "maintenance-add-manual" { router.maintenanceSheet = .add(MaintenanceDefaults.brakes) }
+        }
+        #endif
+    }
+}
+
+private struct MaintenanceRootSheet: View {
+    let content: AnyView
+    @EnvironmentObject private var router: Router
+    var body: some View { content.sheet(item: $router.maintenanceSheet) { MaintenanceSheetView(which: $0) } }
+}

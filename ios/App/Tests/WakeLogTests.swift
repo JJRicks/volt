@@ -333,5 +333,45 @@ final class WakeLogTests: XCTestCase {
         XCTAssertTrue(events.drop { !$0.hasSuffix(" quiet end") }.contains { $0.hasSuffix(" tx poll") }, "polls resume")
         XCTAssertEqual(c.phase, .ready)
     }
+
+    /// #726 F01: after a simulated session, going back to the real scooter names it again.
+    func testBackFromASimulationTheRealScooterIsNamedAgain() throws {
+        let h = hook(["Volt", "-VoltWakeLog"])
+        defer { withExtendedLifetime(h) {} }
+        let sim = ScooterConnection(scooterID: nil, title: "Simulated", transport: SimulatedTransport(scheduler: clock, charge: .init()),
+                                    scheduler: clock, saved: { nil }, keyFor: { OwnerIdentity(hex: SimulationScene.ownerKey) })
+        sim.start()
+        clock.advance(1_000)
+        sim.close()
+        let mark = events.count
+        let saved = scooter!
+        let t = WakeTransport(scheduler: clock, candidate: ScooterCandidate(peripheralID: saved.peripheralID!))
+        let c = ScooterConnection(scooterID: saved.id, title: "Mine", transport: t, scheduler: clock, saved: { saved },
+                                  allSaved: { [saved] }, keyFor: { OwnerIdentity(hex: testKey) })
+        c.start()
+        clock.advance(1_000)
+        XCTAssertTrue(events[mark...].contains { $0.hasSuffix(" scooter UT5 MAX …0001") }, events.joined(separator: "\n"))
+        c.close()
+    }
+
+    /// #726 F03: a scooter new on this phone (no serial saved yet) is named with "…?" before its session reads one, and
+    /// named again with the serial's last 4 once it does.
+    func testANewScootersIdentityIsCompletedOnceItsSerialIsRead() throws {
+        let h = hook(["Volt", "-VoltWakeLog"])
+        defer { withExtendedLifetime(h) {} }
+        let fresh = SavedScooter(name: "", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:03", advertisedPid: "25382", serial: nil)
+        model.store.put(fresh)
+        let t = WakeTransport(scheduler: clock, candidate: ScooterCandidate(peripheralID: fresh.peripheralID!))
+        let c = ScooterConnection(scooterID: fresh.id, title: "Fresh", transport: t, scheduler: clock, saved: { fresh },
+                                  allSaved: { [fresh] }, keyFor: { OwnerIdentity(hex: testKey) })
+        c.start()
+        clock.advance(2_000)
+        XCTAssertEqual(c.phase, .ready)
+        let names = events.filter { $0.contains(" scooter ") }
+        XCTAssertEqual(names.count, 2, names.joined(separator: "\n"))
+        XCTAssertTrue(names[0].hasSuffix("…?"), names[0])
+        XCTAssertTrue(names[1].hasSuffix(" scooter UT5 MAX …0001"), names[1])
+        c.close()
+    }
 }
 #endif

@@ -14,10 +14,12 @@ connection	ParityExportConnection.connection
 controls	ParityExportControls.controls
 controls-ui	ParityExportControlsUi.build
 frames	ParityExport.frames
+home	ParityExportHome.build
 maintenance	ParityExportMaintenance.build
 models	ParityExport.models
 prefs	ParityExportPrefs.build
 readings	ParityExport.readings
+ride-export	ParityExportRideExport.build
 ride-history	ParityExportRideHistory.build
 rides	ParityExportRides.rides
 rides-recorder	ParityExportRideRecorder.build
@@ -26,5 +28,6 @@ riding	ParityExportRiding.build
 riding-chips	ParityExportRidingChips.build
 riding-night	ParityExportRidingNight.build
 settings	ParityExportSettings.build
+setup	ParityExportSetup.build
 text	ParityExportText.build
 units	ParityExportUnits.units

@@ -38,7 +38,7 @@ What is skipped when (both workflows; paths include every renamed file's old pat
 
 | Check | Skipped when | Otherwise |
 | --- | --- | --- |
-| `swift`, `app` (iPhone workflow) | The run's commit is no longer the head of its branch or pull request (never for pushes to main: main's run is the backstop, and a later non-iPhone merge starts no run of this workflow), or another run for the same commit started earlier, hasn't finished, hasn't failed a job and hasn't skipped its Mac job (a re-run counts from when it was re-run). The run then cancels itself, so it never ends green. | They run. |
+| `swift`, `app` (iPhone workflow) | The run's commit is no longer the head of its branch or pull request (for a push to main, only when a commit after it, up to the head, has a run of this workflow that is still going or finished successfully past its plan: main's run is the backstop, a later non-iPhone merge starts none, and a cancelled or stood-down run checked nothing), or another run for the same commit started earlier, hasn't finished, hasn't failed a job and hasn't skipped its Mac job (a re-run counts from when it was re-run). The run then cancels itself, so it never ends green. | They run. |
 | `app` | A pull request changes only `src/`, `tests/`, `docs/`, `ios/Parity/` or Markdown outside `ios/App/`, and none of it can change the backup parity data or the replay kit's backups (`ios/Parity/backup-*`, `src/com/jjricks/volt/Backup*.java`, `AppDataArchive`, `AppDataBackup`, `RideArchive`, `RideBackup`, `KeyBackups`, `tests/ParityExportBackup*.java`, `tests/RealData*.java`, `tests/Backup*.java`). | It runs, and always for pushes to main, hand-started runs, an unreadable or empty file list, or one at GitHub's 3000-file limit. |
 | `english-proof` (core workflow, `tests.yml`) | A pull request changes only `ios/`, `tests/ParityExport*.java` or `tests/parity-exports.tsv`. It shows as skipped. | It runs, under the same always-run cases. A release still proves zero English fallback over the whole app. |
 
@@ -182,6 +182,17 @@ and refuses every such frame.
   status poll doesn't run while out of sight, and the app wakes only when the scooter sends something. None of the
   reasons runs on the iPhone yet (`AppModel.workReasons`, one line each). The simulation is never paused, as
   Android's suspend leaves it.
+- **Bluetooth state restoration (iPhone only).** iOS may end a suspended Volt to free memory. The app's one central
+  carries a restore identifier and is made at launch once Bluetooth is allowed, so iOS keeps Volt's pending connect and
+  status subscription after ending it and relaunches Volt in the background at the scooter's next event
+  (`RestorationHost`, VoltKit's `Relaunch`). The relaunch opens the ride library without the recent rides (iOS allows
+  about ten seconds), recovers an unfinished ride as any launch does, takes back only the active scooter's peripheral
+  by its saved identifier (the same key boundary and owner check as any connect; anything else is let go with no key),
+  and then counts as leaving Volt: the ten-second stop unless something keeps the link. iOS never relaunches after a
+  force quit from the app switcher, after Bluetooth is switched off in Settings, or (since iOS 26) after Control
+  Center's Bluetooth button; after a restart, not until the first unlock (Apple's TN3115). Each of those recovers at
+  the next launch by the usual rules. A Keychain read refused before the first unlock never reads as "no key": the
+  owner check waits for the unlock.
 - **Last-known readings are kept in the app's settings** (one entry per saved scooter), not a Stats history database;
   the iPhone has no Stats history yet. Each save merges key by key over the kept ones, as Android's does; a damaged
   value (not finite, beyond a four-byte field (2^32), a percentage outside 0...100) is dropped on restore.
@@ -225,8 +236,10 @@ xcodebuild -project Volt.xcodeproj -scheme Volt -destination 'platform=iOS Simul
   connect, which never times out. Proved only on hardware (phase 1's exit test).
 - **DEBUG builds only:** a one-time key import for a developer's real-iPhone test (`Documents/dev-import/key.txt`
   and `mac.txt`, deleted once imported; a refused import's files move to `dev-import/refused/<time>-<n>-key.txt`, never over an earlier one and never deleted, and a marker stops the same file being retried), a dashboard look switch (A, Volt; B, native iOS, for comparison), and
-  `-voltRender <screen>` launch arguments that open a screen with made-up data for simulator renders. None of it is in
-  a Release build.
+  `-voltRender <screen>` launch arguments that open a screen with made-up data for simulator renders, and
+  `-VoltOpen <HubPages id>` (`battery`, `security`, `controls.assists`), which opens that page on the app's real
+  connection for screenshots without a tap (only navigation; ignored with `-voltRender` or `-VoltHardwareSweep`; an
+  unknown or hidden page leaves Home). None of it is in a Release build.
 - **DEBUG wake log** (`App/Sources/WakeLogHook.swift`, `VoltKit/App/WakeLog.swift`):
   - **`-VoltWakeLog`** writes `Documents/wake-log-<UTC>.txt`. The milliseconds column uses the sleep-inclusive clock, so time asleep counts. The events are:
     - `state`;
@@ -234,12 +247,19 @@ xcodebuild -project Volt.xcodeproj -scheme Volt -destination 'platform=iOS Simul
     - `scooter <model> …<last 4>` when another saved scooter connects, and `session simulated`;
     - `rx <cmd> <bytes>` and `tx <kind>`;
     - `timer` (the poll timer fired) and `poll-on-reply` (a late status reply brought the poll forward);
-    - `bg-left`.
+    - `bg-left`;
+    - `launch foreground|background [bluetooth]`, `relaunch restored <n> mine <0|1> other <n> connect <0|1> recording <0|1>`,
+      `ride samples <n> gaps <n>` and `kill` (state restoration, below).
 
     Never a payload, key, full serial or address.
   - **`-VoltWakeHold`** keeps the link out of sight for that launch, through a DEBUG work reason; the saved setting is untouched.
   - **`-VoltWakeQuiet <seconds>`** withholds polls for that long after 20 s in the background, and drops poll reads already queued. The silence watchdog counts from the window's end. The window ends at once when Volt comes back to the front.
   - **While a quiet window runs, controls are refused:** a change needs a status no older than seven seconds, and the window withholds the status read.
+  - **`-VoltRestoreKill <seconds>`** ends Volt's own process (SIGKILL, as iOS ends a background app under memory
+    pressure; never a force quit) once it has been out of sight that long, to test state restoration. iOS relaunches
+    an app with no arguments, so `-VoltWakeLog` and `-VoltWakeQuiet` are kept from the last launch that gave them and
+    reused by a launch in the background (a foreground launch without them clears them); `-VoltWakeHold` and
+    `-VoltRestoreKill` are never carried over, so a relaunch keeps the link only by its own reasons.
   - **Reading a quiet run:** with no `quiet end` line, nothing woke the app during the window. iOS runs no timers in a suspended app, and the tool takes no background time on purpose, so the app runs again only when the scooter sends something. That absence is the result.
 
   Not in a Release build.

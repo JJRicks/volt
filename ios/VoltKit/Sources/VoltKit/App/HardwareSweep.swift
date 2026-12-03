@@ -167,11 +167,12 @@ public enum HardwareSweep {
     }
 
     /// A short tag for a hardware address (either byte order gives the same tag): the first 4 bytes of the SHA-256 of
-    /// the address in its lower byte order, as hex. It matches a scooter without putting its address in the trail
-    /// file or the report (many addresses share a tag, so it can't be turned back into one).
-    public static func addressTag(_ address: HardwareAddress) -> String {
+    /// this install's secret salt and the address in its lower byte order, as hex. It matches a scooter without putting
+    /// its address in the trail file or the report, and without the salt (kept on this phone only) it can't be searched
+    /// for from a known address or prefix.
+    public static func addressTag(_ address: HardwareAddress, salt: [UInt8]) -> String {
         let reversed = Array(address.bytes.reversed())
-        let input = address.bytes.lexicographicallyPrecedes(reversed) ? address.bytes : reversed
+        let input = salt + (address.bytes.lexicographicallyPrecedes(reversed) ? address.bytes : reversed)
         #if canImport(CommonCrypto)
         var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
         _ = CC_SHA256(input, CC_LONG(input.count), &digest)
@@ -179,6 +180,18 @@ public enum HardwareSweep {
         let digest = LinuxTestSHA256.hash(input)   // Linux CI only (LinuxTestCrypto.swift)
         #endif
         return Hex.string(Array(digest.prefix(4)))
+    }
+
+    /// Where this install's salt for address tags is kept (DEBUG builds' settings only).
+    public static let addressSaltKey = "debug.sweep.address-salt"
+
+    /// This install's 16-byte salt, made once at random and kept in `defaults`.
+    public static func addressSalt(_ defaults: UserDefaults) -> [UInt8] {
+        if let kept = defaults.data(forKey: addressSaltKey), kept.count == 16 { return [UInt8](kept) }
+        var random = SystemRandomNumberGenerator()
+        let made = (0..<16).map { _ in UInt8.random(in: 0...255, using: &random) }
+        defaults.set(Data(made), forKey: addressSaltKey)
+        return made
     }
 
     public struct TrailEntry: Codable, Equatable, Sendable {
@@ -203,15 +216,21 @@ public enum HardwareSweep {
         public var scooter: ScooterRef {
             ScooterRef(id: scooterID, name: scooterName, serialLast4: serialLast4, addressTag: addressTag ?? "")
         }
-        /// Whether this entry is that scooter's: an unreadable entry is every scooter's; then the saved id; then, so a
-        /// trail survives the scooter being forgotten and added again, the address tag when both know one (a different
-        /// address rules it out), else the serial's last 4 when both know them. A wrong match only asks first; a miss
-        /// would hide a step that may be left changed, so either key is enough.
-        public func belongs(to scooter: ScooterRef) -> Bool {
-            if scooterID == ScooterRef.anyScooter || scooterID == scooter.id { return true }
-            if let tag = addressTag, !tag.isEmpty, !scooter.addressTag.isEmpty { return tag == scooter.addressTag }
-            return !serialLast4.isEmpty && serialLast4 == scooter.serialLast4
+        /// How this entry matches that scooter: an unreadable entry is every scooter's (`.id`); then the saved id; then,
+        /// so a trail survives the scooter being forgotten and added again, the address tag when both know one (a
+        /// different address rules it out), else the serial's last 4 when both know them.
+        public enum Match: Equatable { case id, tag, serial }
+        public func match(_ scooter: ScooterRef) -> Match? {
+            if scooterID == ScooterRef.anyScooter || scooterID == scooter.id { return .id }
+            if let tag = addressTag, !tag.isEmpty, !scooter.addressTag.isEmpty { return tag == scooter.addressTag ? .tag : nil }
+            return !serialLast4.isEmpty && serialLast4 == scooter.serialLast4 ? .serial : nil
         }
+        /// Whether this entry may be that scooter's, so a run asks first: any match (a wrong one only asks; a miss would
+        /// hide a step that may be left changed).
+        public func belongs(to scooter: ScooterRef) -> Bool { match(scooter) != nil }
+        /// Whether this entry is surely that scooter's, so clearing or replacing it is safe: the id or the address tag.
+        /// A serial-only match (four characters another scooter may share) asks, and is never cleared.
+        public func surelyBelongs(to scooter: ScooterRef) -> Bool { match(scooter).map { $0 != .serial } ?? false }
         /// "on Commuter (serial ending 4567)".
         public var whose: String { "on \(scooterName.isEmpty ? "an unknown scooter" : scooterName)" + (serialLast4.isEmpty ? "" : " (serial ending \(serialLast4))") }
     }
@@ -322,7 +341,12 @@ public enum HardwareSweep {
 
     /// Settings the resolver offers with a readable field that has no value now (a short status leaves them out).
     static func unread(_ s: Session) -> [String] {
-        s.decisions().filter { $0.feature != "pin" && $0.variant?.readable == true && current(s, $0.feature) == nil }.map(\.feature).sorted()
+        var out = s.decisions().filter { $0.feature != "pin" && $0.variant?.readable == true && current(s, $0.feature) == nil }.map(\.feature)
+        // The charging start time's reading too (compared, never written), on a model with scheduled charging.
+        if s.decisions().contains(where: { $0.feature == "charge_start" }), s.telemetry.number(chargeStartReading) == nil {
+            out.append(chargeStartReading)
+        }
+        return out.sorted()
     }
 
     /// A control's value by its newest report (the lock by the newer of its status read and push).
@@ -486,7 +510,8 @@ public protocol HardwareSweepTrail: AnyObject {
     func load() -> [HardwareSweep.TrailEntry]
     /// Replaces this entry's scooter's entry.
     func save(_ entry: HardwareSweep.TrailEntry) throws
-    /// Clears this scooter's entry (and an entry that names no readable scooter).
+    /// Clears this scooter's entry (and an entry that names no readable scooter): only one surely this scooter's (its
+    /// id or address tag), never a serial-only match.
     func clear(_ scooter: HardwareSweep.ScooterRef) throws
 }
 
@@ -502,11 +527,11 @@ public final class FileHardwareSweepTrail: HardwareSweepTrail {
                                          original: -1, originalLabel: "unknown", target: -1, targetLabel: "unknown", startedUTC: "unknown")]
     }
     public func save(_ entry: HardwareSweep.TrailEntry) throws {
-        let kept = load().filter { !$0.belongs(to: entry.scooter) }
+        let kept = load().filter { !$0.surelyBelongs(to: entry.scooter) }
         try write(kept + [entry])
     }
     public func clear(_ scooter: HardwareSweep.ScooterRef) throws {
-        let kept = load().filter { !$0.belongs(to: scooter) }
+        let kept = load().filter { !$0.surelyBelongs(to: scooter) }
         if kept.isEmpty {
             if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
         } else {
@@ -528,9 +553,9 @@ public final class MemoryHardwareSweepTrail: HardwareSweepTrail {
     public func load() -> [HardwareSweep.TrailEntry] { entries }
     public func save(_ entry: HardwareSweep.TrailEntry) throws {
         onSave?(entry); events.append("save \(entry.control)")
-        entries = entries.filter { !$0.belongs(to: entry.scooter) } + [entry]
+        entries = entries.filter { !$0.surelyBelongs(to: entry.scooter) } + [entry]
     }
-    public func clear(_ scooter: HardwareSweep.ScooterRef) throws { events.append("clear"); entries.removeAll { $0.belongs(to: scooter) } }
+    public func clear(_ scooter: HardwareSweep.ScooterRef) throws { events.append("clear"); entries.removeAll { $0.surelyBelongs(to: scooter) } }
 }
 
 /// What the sweep runs against: the connection's current session (a new one after a reconnect) and its clock.
@@ -998,7 +1023,7 @@ public final class HardwareSweepRunner {
                 self.report.settingsAfter = after
                 // Readings too: only those read after the last step; the rest are named, not shown with old values.
                 self.report.readingsAfter = HardwareSweep.readings(s, since: mark)
-                self.report.readingsNotReread = HardwareSweep.readings(s).keys.filter { self.report.readingsAfter[$0] == nil }.sorted()
+                self.report.readingsNotReread = self.report.readingsBefore.keys.filter { self.report.readingsAfter[$0] == nil }.sorted()
                 self.report.notReread = self.report.settingsBefore.keys.filter { after[$0] == nil }.sorted()
                 let noOriginal = Set(self.report.noOriginal).union(after.keys.filter { self.report.settingsBefore[$0] == nil })
                 self.report.noOriginal = noOriginal.sorted()
