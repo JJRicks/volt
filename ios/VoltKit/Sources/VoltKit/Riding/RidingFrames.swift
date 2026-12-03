@@ -31,7 +31,7 @@ public enum RidingFrames {
         return Float(Swift.max(0, Swift.min(1, value / top)))
     }
 
-    public static func ringAngle(_ share: Float) -> Float { RING_START_DEG + RING_SWEEP_DEG * Swift.max(0, Swift.min(1, share)) }
+    public static func ringAngle(_ share: Float) -> Float { RING_START_DEG + RING_SWEEP_DEG * RidingFocus.javaMax(0, RidingFocus.javaMin(1, share)) }
 
     /// The trace's runs: a new run after every gap, so no line is drawn across one.
     public static func runs(_ points: [RidingValues.TracePoint]) -> [[RidingValues.TracePoint]] {
