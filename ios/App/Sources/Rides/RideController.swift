@@ -161,6 +161,8 @@ final class RideController: ObservableObject {
                     // what that save may have written: no record steps until a stop succeeds.
                     if staleFailed { stepsHeld = true; staleRetry = true; stopFailed() } else if summary != nil { startTicking() }
                     if let stale { stopped(stale) }
+                    // Rides still waiting for their automatic copy from before (ScooterService's start).
+                    autoExport.start()
                     then?()
                     if warmRecent { loadRecent() }
                 }
@@ -226,6 +228,8 @@ final class RideController: ObservableObject {
     }
     /// The recovered ride's stale save failed: the next stop (Retry save) ends it as that recovery would have.
     internal(set) var staleRetry = false
+    /// Automatic copies (RideAutoExportRunner): each kept ride's Everything file into the chosen folder.
+    lazy var autoExport = RideAutoExportRunner(settings: settings, source: autoExportSource())
 
     /// ScooterService.stopRide's IOException, on any stop path: the ride stays, its error says so, and End becomes
     /// Retry save.
@@ -272,7 +276,8 @@ final class RideController: ObservableObject {
     func undo(_ id: String) {
         if undoOffer?.rideId == id { undoOffer = nil }
         let back = queue.sync { recorder?.undo(id) ?? false }
-        if back { loadRecent() }
+        // As a kept ride: its automatic copy.
+        if back { autoExport.queue(id); autoExport.start(); loadRecent() }
     }
 
     /// The bar was shown for its time and went.
@@ -555,6 +560,8 @@ final class RideController: ObservableObject {
         active = nil; latestPoint = nil
         queue.sync { queueError = nil; lastLink = nil }
         if let outcome {
+            // Saved: the ride waits for its automatic copy (a discarded one only after Undo).
+            if !outcome.discarded { autoExport.queue(outcome.rideId); autoExport.start() }
             if outcome.discarded { undoOffer = UndoOffer(rideId: outcome.rideId, offeredMs: clock.nowMs, onScreen: facts().visible) }
             // Parked, went quiet or no motion: "Ride saved automatically" (a charge's end says nothing).
             else if !outcome.reason.isEmpty, outcome.reason != RideStore.stopCharging { say(L.rideSavedAuto) }
