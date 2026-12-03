@@ -19,7 +19,12 @@ struct ChargingHero: View {
     var body: some View {
         VStack(spacing: VoltMetrics.cardGap) {
             pill
-            percent
+            // Clean's stage (DashboardScreen.ChargingHero, `clean`): the percentage at its top and the bar at its foot,
+            // the stage taking the top area's height the rest leaves (its charging photo is still to come on the iPhone).
+            VStack(spacing: 0) {
+                percent
+                Spacer(minLength: 0)
+            }
             ChargeTrack(level: display.level, limit: display.limit)
                 .padding(.horizontal, 24)
                 .padding(.bottom, 4)
