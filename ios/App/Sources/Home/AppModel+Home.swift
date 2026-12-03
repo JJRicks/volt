@@ -82,6 +82,10 @@ extension AppModel {
     /// The scooter Home's defaults follow: the open session's model, else the saved scooter's advertised one.
     var homeDescriptor: DeviceDescriptor? {
         if let d = homeConnection?.session?.descriptor { return d }
+        // A simulation that ended keeps its model (Android: the simulated one while simulating decides the photo).
+        if homeConnection?.isSimulated == true {
+            return DeviceDescriptor.of(serial: nil, advertisedPid: SimulationScene.advertisedPid, advertisedWallMs: 1)
+        }
         guard let saved = activeScooter else { return nil }
         let pid = saved.advertisedPid
         return DeviceDescriptor.of(serial: saved.serial, advertisedPid: pid, advertisedWallMs: pid.isEmpty ? 0 : 1)
@@ -108,5 +112,29 @@ extension AppModel {
     var homeQuickSimulation: String? {
         get { objc_getAssociatedObject(self, &AppModel.simulationQuickKey) as? String }
         set { objc_setAssociatedObject(self, &AppModel.simulationQuickKey, newValue, .OBJC_ASSOCIATION_COPY_NONATOMIC) }
+    }
+
+    /// The battery card's two overview readings (HomeReadings, Settings › Home style): this scooter's, a simulation's in
+    /// memory, or the defaults (Odometer, Drive mode).
+    func homeReadingKeys() -> [String] {
+        if homeConnection?.isSimulated == true { return homeReadingsSimulation ?? HomeReadings.defaults }
+        guard let id = activeScooter?.id else { return HomeReadings.defaults }
+        return HomeReadings.load({ [settings] in settings.string(forKey: $0) }, id.uuidString)
+    }
+
+    /// Picks a reading for a slot (a reading the other slot shows changes places with this slot's).
+    func chooseHomeReading(_ slot: Int, _ key: String) {
+        objectWillChange.send()
+        let next = HomeReadings.choose(homeReadingKeys(), slot, key)
+        if homeConnection?.isSimulated == true { homeReadingsSimulation = next; return }
+        guard let id = activeScooter?.id else { return }
+        settings.set(next[0], forKey: HomeReadings.key(0, id.uuidString))
+        settings.set(next[1], forKey: HomeReadings.key(1, id.uuidString))
+    }
+
+    private static var simulationReadingsKey: UInt8 = 0
+    var homeReadingsSimulation: [String]? {
+        get { objc_getAssociatedObject(self, &AppModel.simulationReadingsKey) as? [String] }
+        set { objc_setAssociatedObject(self, &AppModel.simulationReadingsKey, newValue, .OBJC_ASSOCIATION_COPY_NONATOMIC) }
     }
 }
