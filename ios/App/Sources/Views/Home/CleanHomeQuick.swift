@@ -158,18 +158,23 @@ enum CleanHomeQuickLogic {
     /// - Parameter alerts: the battery alerts, whose sheet the Alerts action opens (MainActivity.chargeAlertsShortcut).
     static func perform(_ id: String, connection: ScooterConnection, rides: RideController, open: (String) -> Void,
                         ask: (Ask) -> Void = { _ in }, caution: ((String, Int) -> String?)? = nil,
-                        askNotifications: () -> Void = {}, alerts: ChargeAlertHub? = nil) {
+                        askNotifications: @escaping () -> Void = {}, alerts: ChargeAlertHub? = nil) {
         // Battery alerts: the sheet over Home, or why not in Android's words (no scooter, a model with its own limit).
         if id == QuickAccessActions.chargeAlertsId, let alerts {
             if let why = alerts.showSheet() { rides.notify(why) }
             return
         }
         if id == HomeQuickActions.record {
-            let wasRecording = rides.recording
-            let outcome = wasRecording ? rides.stop() : rides.start()
-            if let words = RideController.words(outcome) { rides.notify(words) }
-            // Starting a recording: the one notifications prompt, from the rider's tap (RidePageView.tapRecord).
-            if !wasRecording && rides.recording { askNotifications() }
+            // A start from this tap asks for location first, as the Ride page's Start does (RideController.startFromTap).
+            if rides.recording {
+                if let words = RideController.words(rides.stop()) { rides.notify(words) }
+            } else {
+                rides.startFromTap { outcome in
+                    if let words = RideController.words(outcome) { rides.notify(words) }
+                    // Starting a recording: the one notifications prompt, from the rider's tap (RidePageView.tapRecord).
+                    if rides.recording { askNotifications() }
+                }
+            }
             return
         }
         if id == HomeQuickActions.riding { open(HubPages.ride); return }

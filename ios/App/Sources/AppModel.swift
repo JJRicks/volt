@@ -19,6 +19,8 @@ final class AppModel: ObservableObject {
     let maintenance: MaintenanceBook
     /// Ride recording and the recent rides (RideController).
     let rides: RideController
+    /// The phone's GPS, barometer and motion in a ride (PhoneSensors).
+    let phone: PhoneSensors
     /// The readings history (Android's TelemetryHistory): Application Support/databases/telemetry-history.db, the file a
     /// backup carries (AppBackupStorage.database). Display data only.
     let history: TelemetryHistory
@@ -62,11 +64,14 @@ final class AppModel: ObservableObject {
     init(storage: ScooterListStorage, secrets: SecretBackend, bluetooth: BluetoothHub = BluetoothHub(),
          settings: UserDefaults = .standard,
          makeScheduler: @escaping () -> SessionScheduler = { DispatchSessionScheduler() },
-         policyClock: SessionScheduler? = nil, ridesRoot: URL? = nil) {
+         policyClock: SessionScheduler? = nil, ridesRoot: URL? = nil, phoneHardware: PhoneSensorHardware? = nil) {
         self.settings = settings
         maintenance = MaintenanceBook(storage: UserDefaultsMaintenanceStorage(settings))
         self.policyClock = policyClock ?? DispatchSessionScheduler()
         rides = RideController(root: ridesRoot ?? RideController.applicationSupport(), settings: settings, clock: self.policyClock)
+        phone = PhoneSensors(root: ridesRoot ?? RideController.applicationSupport(), settings: settings, clock: self.policyClock,
+                             hardware: phoneHardware ?? DevicePhoneSensors(clock: self.policyClock))
+        rides.phone = phone
         history = TelemetryHistory(file: (ridesRoot ?? RideController.applicationSupport()).appendingPathComponent("databases/" + TelemetryHistory.NAME))
         store = SavedScooterStore(storage: storage)
         keys = OwnerKeyStore(backend: secrets)
@@ -459,7 +464,7 @@ final class AppModel: ObservableObject {
         // iOS may end a hidden app without notice: the distance counted so far is written first.
         if !visible { maintenance.writeOut() }
         // Android opens its ride store and warms the ride list when its service starts: here when Volt first comes up.
-        if visible { rides.open(); rides.cameOnScreen() } else { rides.wentOffScreen() }
+        if visible { rides.open(); rides.cameOnScreen(); phone.cameOnScreen() } else { rides.wentOffScreen() }
         // Volt opened again: every off-reconnect hold ends (BleController.visibility).
         if visible { offHold.releaseAll() }
         let shown = backgroundStop.setVisible(visible, nowMs: policyClock.nowMs, reasons: workReasons,

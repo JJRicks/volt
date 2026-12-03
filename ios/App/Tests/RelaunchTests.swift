@@ -156,9 +156,9 @@ final class RelaunchTests: XCTestCase {
     }
 
     /// iOS ends `old` (it simply never runs again) and relaunches Volt `afterMs` later with these peripherals restored.
-    private func relaunch(after old: Process, afterMs: Int64 = 20_000, restored: [UUID]) -> Process {
+    private func relaunch(after old: Process, afterMs: Int64 = 20_000, restored: [UUID], linked: Set<UUID> = []) -> Process {
         let p = process(startMs: old.clock.nowMs + afterMs)
-        p.model.restoration.relaunched(restored: restored)
+        p.model.restoration.relaunched(restored: restored, linked: linked)
         settle(p) { p.model.restoration.lastPlan != nil }
         // The reconnect that decide() started queued its link change on the main queue (AppModel.use: linkChanged, async).
         // It must run before the scripted clock moves, as it does on a phone, where the scooter takes real time to answer:
@@ -370,5 +370,90 @@ final class RelaunchTests: XCTestCase {
         XCTAssertFalse(WakeLogOptions.parse(relaunch).hold)
         XCTAssertEqual(RestorationDebug.wakeArguments(["Volt"], background: false, defaults: settings), ["Volt"])
         XCTAssertEqual(RestorationDebug.wakeArguments(["Volt"], background: true, defaults: settings), ["Volt"], "cleared by a plain launch")
+    }
+
+    // MARK: #732's review follow-ups
+
+    /// Holds the rides queue (so the relaunch's library open waits) until the returned gate is opened.
+    private func holdLibrary(_ p: Process) -> DispatchSemaphore {
+        let gate = DispatchSemaphore(value: 0)
+        p.model.rides.queue.async { gate.wait() }
+        return gate
+    }
+
+    /// F01: Volt brought to the front while the library opens isn't then treated as out of sight: no ten-second stop.
+    func testTheRiderOpeningVoltDuringTheOpenKeepsTheLinkOnScreen() throws {
+        let first = process()
+        let p = process(startMs: first.clock.nowMs + 20_000)
+        let gate = holdLibrary(p)
+        p.model.restoration.relaunched(restored: [scooter.peripheralID!])
+        p.model.restoration.isBackground = { false } // the rider opens Volt now
+        p.model.appVisible(true)
+        gate.signal()
+        settle(p) { p.model.restoration.lastPlan != nil }
+        p.clock.advance(3_000)
+        XCTAssertEqual(p.model.connection?.phase, .ready)
+        p.clock.advance(15_000)
+        XCTAssertEqual(p.model.connection?.phase, .ready, "on screen: no ten-second stop")
+        XCTAssertNotEqual(p.model.connection?.pausedInBackground, true)
+    }
+
+    /// F03: the rider's Disconnect or Cancel while the library opens wins over the relaunch's connect.
+    func testARiderDisconnectDuringTheOpenSkipsTheRelaunchsConnect() throws {
+        let first = process()
+        let p = process(startMs: first.clock.nowMs + 20_000)
+        let gate = holdLibrary(p)
+        p.model.restoration.relaunched(restored: [scooter.peripheralID!])
+        p.model.restoration.isBackground = { false }
+        p.model.appVisible(true) // auto_connect: the connection starts on screen
+        let c = try XCTUnwrap(p.model.connection)
+        p.model.disconnect() // ...and the rider cancels it
+        XCTAssertEqual(c.phase, .closed)
+        gate.signal()
+        settle(p) { p.model.restoration.lastPlan != nil }
+        p.clock.advance(3_000)
+        XCTAssertEqual(p.model.restoration.lastPlan?.connect, true, "the plan would connect")
+        XCTAssertEqual(c.phase, .closed, "the rider's cancel stands")
+    }
+
+    /// F05: a recent-rides load asked while the relaunch's library open runs (without one) happens when it's done.
+    func testARecentRidesLoadAskedDuringTheOpenIsKept() throws {
+        let p = process()
+        let gate = holdLibrary(p)
+        p.model.restoration.relaunched(restored: [])
+        p.model.rides.open() // the Ride page appears
+        XCTAssertEqual(p.model.rides.history, .loading)
+        gate.signal()
+        settle(p) { p.model.rides.history == .loaded }
+        XCTAssertEqual(p.model.rides.history, .loaded)
+    }
+
+    /// F02: the rider's manual stop holds auto-record; a relaunch that takes back that scooter's connection keeps the
+    /// hold, a relaunch without it (or a plain launch) doesn't.
+    func testTheRidersAutoRecordHoldSurvivesARelaunchOnItsConnection() throws {
+        let first = try recordingProcess()
+        XCTAssertEqual(first.model.rides.stop(), .stopped)
+        settle(first)
+        XCTAssertTrue(first.model.rides.autoStartPolicy.recordHeld)
+        XCTAssertEqual(settings.string(forKey: RideController.riderHoldKey), scooter.id.uuidString, "kept with its scooter")
+        let id = scooter.peripheralID!
+        let p = relaunch(after: first, restored: [id], linked: [id])
+        XCTAssertTrue(p.model.rides.autoStartPolicy.recordHeld, "the same connection, still linked: still held")
+        // Nothing restored (a policy connect): a new connection, no hold, and the kept one is gone.
+        let q = relaunch(after: p, restored: [])
+        XCTAssertFalse(q.model.rides.autoStartPolicy.recordHeld)
+        XCTAssertNil(settings.string(forKey: RideController.riderHoldKey))
+    }
+
+    /// #733 F01: a relaunch for a pending connect (restored, not linked) is a new connection: the next ride auto-records.
+    func testAPendingConnectRelaunchDoesNotRestoreTheRidersHold() throws {
+        let first = try recordingProcess()
+        XCTAssertEqual(first.model.rides.stop(), .stopped)
+        settle(first)
+        XCTAssertEqual(settings.string(forKey: RideController.riderHoldKey), scooter.id.uuidString)
+        let p = relaunch(after: first, restored: [scooter.peripheralID!], linked: [])
+        XCTAssertEqual(p.model.restoration.lastPlan?.adopt, scooter.peripheralID, "taken back as a pending connect")
+        XCTAssertFalse(p.model.rides.autoStartPolicy.recordHeld, "a pending connect is a new connection")
+        XCTAssertNil(settings.string(forKey: RideController.riderHoldKey), "forgotten, not kept for a later relaunch")
     }
 }

@@ -1,7 +1,8 @@
 // A ride's details (RidesScreen.showDetails: buildOverview, then detailSections), as a page: the date and the name
 // with Rename; the readings chart; Journey and Battery & energy tiles; Electrical energy with its direction chip,
 // rows and split; Measurement quality; the recovered and Saved automatically pills; the note; Export ride data; Delete.
-// The phone sensors card, the route and map wait for the maps lane.
+// A ride with a phone recording adds Phone & route (its fixes, GPS distance, Ascent / descent); the map waits for the
+// maps lane.
 
 import SwiftUI
 import VoltKit
@@ -21,6 +22,8 @@ private struct RideDetailContent: View {
     @State private var ride: RideStore.Summary?
     @State private var missing = false
     @State private var points: [RideStore.Point]?
+    /// The ride's phone recording (GPS, barometer), when it has one.
+    @State private var phone: PhoneTrack?
     @State private var trend: RideController.TrendLoad?
     @State private var renaming = false
     @State private var deleting = false
@@ -45,7 +48,7 @@ private struct RideDetailContent: View {
             }
         }
         .accessibilityIdentifier("ride-detail")
-        .defaultScrollAnchor(showsTop ? nil : .bottom)
+        .defaultScrollAnchor(renderAnchor ?? (showsTop ? nil : .bottom))
         .onAppear(perform: load)
         .onAppear { if RideExportRender.scene != nil { RideExportRender.seed(id, in: rides); openExport() } }
         .onChange(of: points?.count) { _, count in if count != nil, RideExportRender.chartScene { expanding = true } }
@@ -67,7 +70,7 @@ private struct RideDetailContent: View {
         // The full chart: the preview at once, then every kept point (RidesScreen.expand).
         .fullScreenCover(isPresented: $expanding, onDismiss: { chartClosed += 1 }) {
             if let ride, let points {
-                RideChartFullView(id: id, ride: ride, preview: points, units: units, settings: rides.settings, rides: rides)
+                RideChartFullView(id: id, ride: ride, preview: points, phone: phone, units: units, settings: rides.settings, rides: rides)
             }
         }
         .alert(L.rideDeleteTitle(ride?.label ?? ""), isPresented: $deleting) {
@@ -81,6 +84,15 @@ private struct RideDetailContent: View {
     }
 
     /// The heading, chart and tiles; a render of the lower sections (-voltScroll bottom, DEBUG only) leaves them out.
+    /// Renders only (DEBUG): -voltScroll <fraction> opens the page that far down (the Phone & route render).
+    private var renderAnchor: UnitPoint? {
+        #if DEBUG
+        return UserDefaults.standard.string(forKey: "voltScroll").flatMap(Double.init).map { UnitPoint(x: 0.5, y: $0) }
+        #else
+        return nil
+        #endif
+    }
+
     private var showsTop: Bool {
         #if DEBUG
         return UserDefaults.standard.string(forKey: "voltScroll") != "bottom"
@@ -93,6 +105,7 @@ private struct RideDetailContent: View {
         reloadSummary()
         guard points == nil, trend == nil else { return }
         trend = rides.loadTrend(id) { loaded in points = loaded ?? []; trend = nil }
+        rides.loadPhoneTrack(id) { phone = $0 }
     }
 
     private func reloadSummary() {
@@ -106,12 +119,20 @@ private struct RideDetailContent: View {
         return VoltPage(title: "") {
             if showsTop {
                 heading(s, d)
-                RideChartPanel(points: points, ride: s, units: units, settings: rides.settings, expand: { expanding = true }, reread: chartClosed)
+                RideChartPanel(points: points, phone: phone, ride: s, units: units, settings: rides.settings, expand: { expanding = true }, reread: chartClosed)
                 SettingsLabel(text: L.rideJourney)
                 RideStatTiles(tiles: d.journey, reasons: [d.journeyReason, nil, nil, nil], descriptions: [nil, nil, nil, nil]) { rides.notify($0) }
                 SettingsLabel(text: L.rideBatteryEnergy)
                 RideStatTiles(tiles: d.energyTiles, reasons: [nil, d.efficiencyReason, nil, nil],
                               descriptions: [d.batteryDescription, nil, nil, nil]) { rides.notify($0) }
+            }
+            // RidesScreen.phoneRide without its map (the maps lane): the fixes, GPS distance and Ascent / descent.
+            if let phone {
+                let route = PhoneRouteText.section(phone, units: units)
+                SettingsLabel(text: route.title)
+                Text(route.caption).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                    .padding(.horizontal, 4).accessibilityIdentifier("ride-phone-fixes")
+                RideStatTiles(tiles: route.tiles, reasons: [nil, nil], descriptions: [nil, nil]) { rides.notify($0) }
             }
             HStack(alignment: .center, spacing: 4) {
                 SettingsLabel(text: L.rideElectricalEnergy)
@@ -269,6 +290,7 @@ struct RideStatTile: View {
     static func symbol(_ glyph: String) -> String {
         switch glyph {
         case "route": return "point.topleft.down.to.point.bottomright.curvepath"
+        case "hill": return "mountain.2"
         case "clock": return "clock"
         case "speed": return "gauge.with.dots.needle.33percent"
         case "battery": return "battery.75percent"

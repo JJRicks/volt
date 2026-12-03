@@ -12,6 +12,8 @@ extension Route {
     /// A ride's details (under All rides & compare, or from the Ride page's recent rides).
     static func rideDetail(_ id: String) -> Route { Route(rideDetailPage, item: id) }
     static let rideDetailPage = "ride.rides.detail"
+    /// HubPages.RIDE_RECORDING: Recording settings (the phone sensors).
+    static let recording = Route(HubPages.rideRecording)
 }
 
 final class RidesArea: VoltArea {
@@ -19,27 +21,59 @@ final class RidesArea: VoltArea {
         r.page(Route.ride.page) { _ in RidePageView() }
         r.page(Route.rides.page) { _ in AllRidesView() }
         r.page(Route.rideDetailPage) { route in RideDetailView(id: route.item ?? "") }
+        r.page(Route.recording.page) { _ in RecordingSettingsView() }
         r.subject(HubPages.ride, opens: .ride, summary: { $0.rideSummary() })
         // The short-ride Undo bar and the ride messages, over every page (ShortRideUndoBar sits in the window's decor).
         r.root { content in content.overlay(alignment: .bottom) { RideOverlay() } }
         #if DEBUG
         let ridesRoot = FileManager.default.temporaryDirectory.appendingPathComponent("volt-render-rides", isDirectory: true)
-        r.scene(where: { $0 == "rides-all" || $0.hasPrefix("ride-") }, savedScooters: true, options: { _ in
+        r.scene(where: { $0 == "rides-all" || $0.hasPrefix("ride-") }, savedScooters: true, options: { s in
             try? FileManager.default.removeItem(at: ridesRoot)
-            return AreaRegistry.ModelOptions(ridesRoot: ridesRoot) { _ in RenderRides.seedHistory(ridesRoot) }
+            return AreaRegistry.ModelOptions(ridesRoot: ridesRoot) { _ in
+                RenderRides.seedHistory(ridesRoot)
+                // …-phone: the ride has a synthetic phone recording (open ocean), drawn in the full chart.
+                if s.hasSuffix("-phone") { RenderPhoneHardware.seedPhoneRide(ridesRoot) }
+            }
         }) { s, model, router in
             // All rides & compare's scenes (RenderRides.seedHistory): the list, a ride's details and chart, a comparison.
             model.rides.open()
-            model.rides.settings.set(s == "ride-graph" || s.hasSuffix("-several") ? ["power_w", "speed_kmh", "voltage_v"] : s.hasSuffix("-one") ? ["power_w"] : ["power_w", "speed_kmh"], forKey: "ride_chart_series")
+            let chosen: [String] = s == "ride-graph" || s.hasSuffix("-several") ? ["power_w", "speed_kmh", "voltage_v"]
+                : s.hasSuffix("-one") ? ["power_w"] : s.hasSuffix("-phone") ? ["speed_kmh", "gps_speed", "elevation"] : ["power_w", "speed_kmh"]
+            model.rides.settings.set(chosen, forKey: "ride_chart_series")
             if s == "ride-compare" { model.rides.comparisonChoice = Array(RenderRides.historyIds.prefix(2)); RenderRides.openComparison = true }
             let detail = s == "ride-detail" || s == "ride-graph" || s.hasPrefix("ride-export") || s.hasPrefix("ride-chart-full")
             router.path = detail ? [.ride, .rides, .rideDetail(RenderRides.historyIds.first ?? "")] : [.ride, .rides]
         }
-        r.scene(where: { ($0.hasPrefix("rides-") && $0 != "rides-all") || $0 == "home-recording" || $0 == "home-undo" }, savedScooters: true, options: { screen in
+        // Ride › Recording settings' Phone sensors: the defaults with location allowed, both switches off, location refused,
+        // and while a ride records (Next ride). The phone's sensors are a stand-in (RenderPhoneHardware): no real location.
+        // A ride's details with a phone recording (synthetic, open ocean): Phone & route and the chart's GPS speed and
+        // elevation beside wheel speed.
+        r.scene(where: { $0 == "phone-sensors-ride" }, savedScooters: true, options: { _ in
+            try? FileManager.default.removeItem(at: ridesRoot)
+            return AreaRegistry.ModelOptions(ridesRoot: ridesRoot) { model in
+                RenderRides.seedHistory(ridesRoot)
+                RenderPhoneHardware.seedPhoneRide(ridesRoot)
+                RenderPhoneHardware.prepare("phone-sensors-on", model)
+            }
+        }) { _, model, router in
+            model.rides.open()
+            model.rides.settings.set(["speed_kmh", "gps_speed", "elevation"], forKey: "ride_chart_series")
+            router.path = [.ride, .rides, .rideDetail(RenderRides.historyIds.first ?? "")]
+        }
+        r.scene(where: { ["phone-sensors-on", "phone-sensors-off", "phone-sensors-refused"].contains($0) }, savedScooters: true, options: { screen in
+            try? FileManager.default.removeItem(at: ridesRoot)
+            return AreaRegistry.ModelOptions(ridesRoot: ridesRoot) { model in RenderPhoneHardware.prepare(screen, model) }
+        }) { _, model, router in
+            model.rides.open()
+            router.path = [.ride, .recording]
+        }
+        r.scene(where: { ($0.hasPrefix("rides-") && $0 != "rides-all") || $0 == "home-recording" || $0 == "home-undo" || $0 == "phone-sensors-recording" },
+                savedScooters: true, options: { screen in
             try? FileManager.default.removeItem(at: ridesRoot)
             return AreaRegistry.ModelOptions(ridesRoot: ridesRoot) { model in
                 if screen == "rides-three" || screen == "rides-loading" { RenderRides.seed(ridesRoot) }
                 if screen == "rides-loading" { model.rides.beforeEachRead = { Thread.sleep(forTimeInterval: 1.2) } }
+                if screen == "phone-sensors-recording" { RenderPhoneHardware.prepare(screen, model) }
             }
         }) { s, model, router in
             // A saved scooter answered by a simulated one, riding: its speed and odometer pushed every second.
@@ -52,7 +86,7 @@ final class RidesArea: VoltArea {
             }
             model.connect(saved.id)
             model.rides.open()
-            router.path = s.hasPrefix("rides-") ? [.ride] : []
+            router.path = s.hasPrefix("rides-") ? [.ride] : s == "phone-sensors-recording" ? [.ride, .recording] : []
             var odometer = 12_340
             let pushes = Timer(timeInterval: 1, repeats: true) { _ in
                 odometer += 1
@@ -61,7 +95,7 @@ final class RidesArea: VoltArea {
             }
             RunLoop.main.add(pushes, forMode: .common)
             func at(_ seconds: Double, _ work: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work) }
-            if s == "rides-recording" || s == "home-recording" || s == "home-undo" { at(1.5) { model.rides.start() } }
+            if s == "rides-recording" || s == "home-recording" || s == "home-undo" || s == "phone-sensors-recording" { at(1.5) { model.rides.start() } }
             if s == "home-undo" { at(3) { model.rides.stop() } }
         }
         #endif
@@ -69,6 +103,56 @@ final class RidesArea: VoltArea {
 }
 
 #if DEBUG
+/// Renders only: the phone's sensors as a stand-in (location allowed or refused, a barometer, device motion) that never
+/// starts CoreLocation or CoreMotion, so no render can hold a real position.
+final class RenderPhoneHardware: PhoneSensorHardware {
+    let refused: Bool
+    init(refused: Bool) { self.refused = refused }
+    var locationPermitted: Bool { !refused }
+    var locationUndecided: Bool { false }
+    var hasBarometer: Bool { true }
+    var motion: PhoneMotionKind { .device }
+    func locationServicesOn() -> Bool { true }
+    func askLocation(_ answered: @escaping (Bool) -> Void) { answered(!refused) }
+    func start(location: Bool, pressure: Bool, motion: Bool, sink: PhoneSensorSink) {}
+    func startLocation(sink: PhoneSensorSink) {}
+    func stop() {}
+
+    /// The newest history ride's phone journal: a fix and a pressure reading every second, heading north-east at about
+    /// 20 km/h over a gentle rise and fall, in the open ocean near 0.5 N, 160 W (no real place).
+    static func seedPhoneRide(_ root: URL) {
+        guard let id = RenderRides.historyIds.first,
+              let library = try? RideLibrary(directory: root.appendingPathComponent("rides", isDirectory: true),
+                                             heldDirectory: root.appendingPathComponent("rides-held", isDirectory: true)),
+              let ride = (try? library.get(id)) ?? nil,
+              let journal = try? PhoneRideJournal(directory: root.appendingPathComponent("phone-rides", isDirectory: true)) else { return }
+        let w0 = ride.startWallMs, m0 = ride.startMonotonicMs, seconds = Int(ride.elapsedMs / 1000)
+        try? journal.start(id, wallMs: w0 + 800, monoMs: m0 + 800)
+        var rows = ""
+        for t in 1..<max(2, seconds) {
+            let wall = w0 + Int64(t) * 1000, mono = m0 + Int64(t) * 1000
+            let step = Double(t) * 5.5 / 111_195.0
+            let speed = 5.5 + 1.5 * sin(Double(t) / 40)
+            rows += PhoneRideJournal.row("GPS", wall, mono, [.double(0.5 + step), .double(-160.0 + step * 0.6), .double(4.0), .double(speed),
+                                                              .double(0.4), .double(12.0 + 6 * sin(Double(t) / 150)), .double(3.0)])
+            rows += PhoneRideJournal.row("PRESSURE", wall + 100, mono + 100, [.double(1013.25 - 0.7 * sin(Double(t) / 150))])
+        }
+        try? journal.appendBatch(id, journal: rows, motion: "")
+        try? journal.stop(id, wallMs: w0 + Int64(seconds) * 1000, monoMs: m0 + Int64(seconds) * 1000)
+    }
+
+    /// A phone-sensors scene: the stand-in, and the two switches (the page reads the app's defaults, the recorder the
+    /// model's: both).
+    static func prepare(_ screen: String, _ model: AppModel) {
+        model.phone.useRenderHardware(RenderPhoneHardware(refused: screen == "phone-sensors-refused"))
+        let on = screen != "phone-sensors-off"
+        for defaults in [model.settings, UserDefaults.standard] {
+            defaults.set(on, forKey: PrefsRegistry.App.phoneGps.name)
+            defaults.set(on, forKey: PrefsRegistry.App.phoneMotion.name)
+        }
+    }
+}
+
 /// Renders only: four synthetic finished rides (today, yesterday, three days ago and twelve days ago), each a few
 /// minutes of made-up readings, so the Ride page shows its three recent rides and every totals tile.
 enum RenderRides {

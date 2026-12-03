@@ -104,6 +104,7 @@ final class RideController: ObservableObject {
         }
         // Swiped away while recording (ScooterService.onDestroy): the "Service ended" gap. iOS ending a suspended Volt
         // sends nothing; the next launch recovers the ride either way.
+        keepRiderHold()
         terminateWatch = NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             self?.serviceEnded()
         }
@@ -131,7 +132,8 @@ final class RideController: ObservableObject {
     func open(warmRecent: Bool = true, then: (() -> Void)? = nil) {
         // A failed open is tried again (the Ride page, the next time Volt comes up).
         // An open under way: its completion answers this one too (#731 r3 F05).
-        if opening, !storageReady { if let then { openWaiters.append(then) }; return }
+        // Recent rides asked while a background open runs (warmRecent false there): they load when it's done.
+        if opening, !storageReady { if warmRecent { recentAsked = true }; if let then { openWaiters.append(then) }; return }
         guard !storageReady else {
             if warmRecent && storageReady && history == .loading && !loading { loadRecent() }
             then?()
@@ -173,7 +175,7 @@ final class RideController: ObservableObject {
                     // what that save may have written: no record steps until a stop succeeds.
                     if staleFailed {
                         stepsHeld = true; staleRetry = true; staleRetryAnnounced = failedAnnounced; stopFailed()
-                    } else if summary != nil { startTicking() }
+                    } else if summary != nil { startTicking(); phoneStart() }
                     if let stale { stopped(stale) }
                     // Rides still waiting for their automatic copy from before (ScooterService's start).
                     autoExport.start()
@@ -181,7 +183,7 @@ final class RideController: ObservableObject {
                     onRecovered?(summary?.id, staleFailed)
                     then?()
                     answerWaiters()
-                    if warmRecent { loadRecent() }
+                    if warmRecent || recentAsked { recentAsked = false; loadRecent() }
                 }
             } catch {
                 DispatchQueue.main.async { [self] in storageFailed = true; opening = false; history = .unreadable; then?(); answerWaiters() }
@@ -195,6 +197,8 @@ final class RideController: ObservableObject {
     /// An open was asked for and none has succeeded yet (still opening, or failed): scooter changes wait.
     var awaitingLibrary: Bool { openAsked && !storageReady }
     private var openAsked = false
+    /// A recent-rides load asked for while the library was opening without one (F05).
+    private var recentAsked = false
 
     /// Waits until every queued task has run (tests; and Back up & restore's pause, off the main thread, so its second
     /// busy check sees a ride start caught midway: AppBackupHost.register).
@@ -240,7 +244,7 @@ final class RideController: ObservableObject {
                     return try recorder.finishAnnouncedEnd(deadlineWallMs: announced.deadline, nowWallMs: Swift.max(wall, announced.deadline),
                                                            reason: announced.reason)
                 }
-                return asStale ? try recorder.finishRecoveredAsStale() : try recorder.stop(reason: "", wallMs: wall, monoMs: now)
+                return asStale ? try recorder.finishRecoveredAsStale() : try recorder.stop(reason: "", wallMs: wall, monoMs: now, phoneKm: phoneSavedKm())
             }
             catch { recorder.repairBeforeStop = true; failed = true; return nil }
         }
@@ -306,7 +310,10 @@ final class RideController: ObservableObject {
     /// Undo: the held ride comes back as a kept one (ScooterService.undoShortRide).
     func undo(_ id: String) {
         if undoOffer?.rideId == id { undoOffer = nil }
-        let back = queue.sync { recorder?.undo(id) ?? false }
+        // A phone recorder still finishing that ride moves its files first.
+        phone?.drain()
+        let phoneFiles = phone?.files(id) ?? []
+        let back = queue.sync { recorder?.undo(id, phoneFiles: phoneFiles) ?? false }
         // As a kept ride: its automatic copy.
         if back { rangeGeneration += 1; autoExport.queue(id); autoExport.start(); loadRecent() }
     }
@@ -388,7 +395,7 @@ final class RideController: ObservableObject {
         let outcome = queue.sync { () -> RideRecorder.StopOutcome? in
             do {
                 return try recorder?.runPostedChargeEnd(profile: f.profile, live: f.liveCharging, readingMono: f.chargingMono,
-                                                        movingFast: f.movingFast, nowMs: now, wallMs: wall)
+                                                        movingFast: f.movingFast, nowMs: now, wallMs: wall, phoneKm: phoneSavedKm())
             } catch { recorder?.repairBeforeStop = true; failed = true; return nil }
         }
         if failed { stopFailed(); return }
@@ -452,7 +459,46 @@ final class RideController: ObservableObject {
         pause = .none
         refreshActive()
         startTicking()
+        phoneStart()
         onRecordingChanged?()
+    }
+
+    /// The phone's sensors in the ride (PhoneSensors; nil in tests that don't ask for them).
+    var phone: PhoneSensors?
+
+    /// Whether Volt is on screen by iOS's own account: a background relaunch (#732) recovers a ride before the scene
+    /// ever says Volt left the screen. Tests set it.
+    var inForeground: () -> Bool = { UIApplication.shared.applicationState != .background }
+
+    /// startPhoneRecording: the recording (new or recovered) records the phone's sensors too; GPS only on screen.
+    private func phoneStart() {
+        guard let phone, let id = active?.id else { return }
+        let f = facts()
+        phone.rideStarted(id, visible: f.visible && inForeground(), simulating: f.simulating)
+    }
+
+    /// Queue-only. ScooterService.phoneSavedKm: the recording ride's phone GPS distance in km as its saved journal reads
+    /// (PhoneTrack.load, after a flush so the last fixes count), nil for none or an unreadable one: RideStore.kept's
+    /// phone evidence, asked only for a ride the scooter's evidence would discard.
+    func phoneSavedKm() -> () -> Double? {
+        guard let id = library?.activeId else { return { nil } }
+        let phone = self.phone, raw = phoneDirectory.appendingPathComponent(id + "-phone.csv")
+        return {
+            phone?.flush()
+            guard FileManager.default.fileExists(atPath: raw.path), let track = try? PhoneTrack.load(id: id, raw: raw) else { return nil }
+            return track.distanceMeters.map { $0 / 1000 }
+        }
+    }
+
+    /// The rider's own Start (the Ride page's, Home's Record): with GPS route on and location never asked, this tap asks
+    /// first (When In Use, MoreScreen.offerRideLocation), so the ride starts with its route; `then` gets the outcome.
+    /// Auto-record has no tap: Recording settings shows the route as needing location instead.
+    func startFromTap(_ then: @escaping (Outcome) -> Void = { _ in }) {
+        guard !recording, !facts().simulating, let phone else { then(start()); return }
+        phone.askLocationIfNeeded { [weak self] in
+            guard let self else { return }
+            then(self.start())
+        }
     }
 
     /// AppModel: the recording reason changed (WorkReasons.recording), so the work policy runs again.
@@ -467,7 +513,26 @@ final class RideController: ObservableObject {
     var timeZone: () -> TimeZone = { TimeZone.current }
 
     /// The process's auto-record holds (AutoStartPolicy.shared; tests give each model its own).
-    var autoStartPolicy: AutoStartPolicy = .shared
+    var autoStartPolicy: AutoStartPolicy = .shared { didSet { keepRiderHold() } }
+
+    /// The rider's manual-stop hold on auto-record, kept with the scooter whose connection it belongs to (iPhone: a
+    /// Bluetooth relaunch is a new process on the same connection). This phone only, never backed up.
+    static let riderHoldKey = "ios_auto_record_rider_hold"
+    private func keepRiderHold() {
+        let settings = self.settings
+        autoStartPolicy.recordHoldChanged = { [weak self] held in
+            if !held { settings.removeObject(forKey: RideController.riderHoldKey) }
+            else if let profile = self?.linkNow().profile { settings.set(profile, forKey: RideController.riderHoldKey) }
+        }
+    }
+    /// A relaunch took back this scooter's connection: a hold the rider set on it holds again.
+    func restoreRiderHold(for scooter: String) {
+        guard settings.string(forKey: RideController.riderHoldKey) == scooter else { return }
+        let policy = autoStartPolicy
+        queue.async { policy.restoreRiderRecordHold() }
+    }
+    /// A launch that isn't a Bluetooth relaunch starts a new connection: no hold carries over (as Android's new service).
+    func forgetRiderHold() { settings.removeObject(forKey: RideController.riderHoldKey) }
 
     /// A number for each new Session (BleController.connectionGeneration): a new object is a new connection, even at
     /// an address an ended one used.
@@ -497,6 +562,7 @@ final class RideController: ObservableObject {
         let f = facts()
         let now = clock.nowMs, wall = wallClock()
         lastTickMs = now
+        phone?.telemetry(wallMs: wall, nowMono: now, recordsReadings: f.link.recordsReadings, metrics: f.metrics)
         let enabled = autoStopOn
         let epoch = rideEpoch
         // Off the main thread; the card follows when the step is done.
@@ -517,7 +583,7 @@ final class RideController: ObservableObject {
                                      intentionalDisconnects: Int(f.riderDisconnects), odometerKm: f.odometerKm, tripKm: f.tripKm)
             lastLink = f.link
             var outcome: RideRecorder.StopOutcome?
-            do { outcome = try recorder.autoStopDue(nowMs: now, wallMs: wall, link: f.link) }
+            do { outcome = try recorder.autoStopDue(nowMs: now, wallMs: wall, link: f.link, phoneKm: phoneSavedKm()) }
             catch { recorder.repairBeforeStop = true; DispatchQueue.main.async { [self] in stopFailed() } }
             let counting: Bool = outcome == nil && recorder.autoStop?.nextDeadline != nil
             let deadlineWall: Int64? = counting ? recorder.autoStop?.nextDeadline.map { wall + ($0 - now) } : nil
@@ -540,7 +606,7 @@ final class RideController: ObservableObject {
     /// Queue-only: the overdue automatic end (RideRecorder.overdueStop) on the link as last observed.
     private func overdueStop(now: Int64, wall: Int64) -> RideRecorder.StopOutcome? {
         guard let recorder, let last = lastLink, queueError == nil else { return nil }
-        do { return try recorder.overdueStop(nowMs: now, wallMs: wall, lastLink: last) }
+        do { return try recorder.overdueStop(nowMs: now, wallMs: wall, lastLink: last, phoneKm: phoneSavedKm()) }
         catch {
             recorder.repairBeforeStop = true
             DispatchQueue.main.async { [self] in stopFailed() }
@@ -633,8 +699,11 @@ final class RideController: ObservableObject {
         recordingError = nil
         pause = .none
         active = nil; latestPoint = nil
-        queue.sync { queueError = nil; lastLink = nil }
+        let held = queue.sync { () -> RideHold? in queueError = nil; lastLink = nil; return library?.hold }
         rangeGeneration += 1
+        // stopPhoneRecording, then discardPhoneRide for a ride too short to keep: its phone files join it for Undo.
+        phone?.rideStopped(discarded: outcome?.discarded == true ? outcome?.rideId : nil,
+                           hold: { id, files in held?.add(id, files: files) ?? false })
         if let outcome {
             // Counted kept or not: a riding mode open for it closes either way (ScooterService.stopRide's autoEnds.stopped).
             if outcome.endedByItself { autoEnds += 1 }
@@ -654,6 +723,7 @@ final class RideController: ObservableObject {
     func serviceEnded() {
         let now = clock.nowMs, wall = wallClock()
         queue.sync { recorder?.serviceEnded(wallMs: wall, monoMs: now) }
+        phone?.flush()
     }
 
     // MARK: recent rides

@@ -1,6 +1,6 @@
-// Ports of ChartScale.java (viewing ranges) and RideChartData.java's scooter series (the ride chart's data, not its
-// drawing). Not ported yet: the phone's series (GPS speed, elevation, GPS acceleration, GPS accuracy, the GPS distance
-// line), which need PhoneRideStore.
+// Ports of ChartScale.java (viewing ranges) and RideChartData.java's series (the ride chart's data, not its drawing):
+// the scooter's, and the phone's GPS speed, elevation and GPS acceleration aligned to the scooter's timeline
+// (ClockIndex). Not ported yet: the GPS accuracy line and the GPS distance line.
 import Foundation
 
 public enum ChartScale {
@@ -255,14 +255,28 @@ public enum RideChartData {
         return spans
     }
 
-    /// The scooter's series of build() (power, wheel speed, voltage, battery, energy per distance), in KEYS order, with
-    /// the phone's three (GPS speed, elevation, GPS acceleration) present and empty: no phone track yet.
+    /// build(): the eight series in KEYS order: the scooter's (power, wheel speed, voltage, battery, energy per distance)
+    /// and the phone's (GPS speed, elevation, GPS acceleration; empty without a track). A phone fix is placed on the
+    /// scooter's timeline by ClockIndex (dropped when no scooter point within 2 minutes shares its boot); with no scooter
+    /// points, at its own elapsed time. `fullDetail`: every fix, else the track's bounded preview (PhoneTrack.preview).
     /// inferRegen: a ride whose current is unsigned (Summary.unsignedCurrent) plots inferred regen below zero.
-    public static func build(_ scooter: [RideStore.Point], miles: Bool, inferRegen: Bool = false) -> [Series] {
+    public static func build(_ scooter: [RideStore.Point], phone: PhoneTrack? = nil, miles: Bool, fullDetail: Bool = false,
+                             inferRegen: Bool = false) -> [Series] {
         let regen: [RegenInference.Label]? = inferRegen ? regenLabels(scooter) : nil
+        let phonePoints: [PhoneTrack.Point] = phone.map { fullDetail ? $0.points : $0.preview } ?? []
+        let clocks = ClockIndex(scooter)
+        let aligned: [Int64?] = phonePoints.map { clocks.align(monoMs: $0.monoMs, wallMs: $0.wallMs, elapsedMs: $0.elapsedMs) }
         return (0..<keys.count).map { index in
             var values: [Value] = []
-            if index != 2 && index != 5 && index != 6 {
+            if index == 2 || index == 5 || index == 6 {
+                let speedFactor: Double = miles ? 3.6 / RideStore.kmPerMile : 3.6
+                for (position, p) in phonePoints.enumerated() {
+                    var v: Double? = index == 2 ? p.speedMps : index == 5 ? p.relativeAltitudeM : p.gpsAccelerationMps2
+                    if let x = v { v = x * (index == 2 ? speedFactor : index == 5 && miles ? 3.280839895 : 1) }
+                    // Phone capture begins on its own; its clock is aligned to the scooter's timeline.
+                    if let time = aligned[position] { values.append(Value(time: time, value: v, segment: p.segment)) }
+                }
+            } else {
                 for (position, p) in scooter.enumerated() {
                     var v: Double? = index == 0 ? shownPower(p, regen, position) : index == 1 ? p.speedKmh : index == 3 ? p.voltageV : index == 4 ? p.batteryPercent
                         : energyPerDistance(powerW: p.powerW, speedKmh: p.speedKmh, miles: miles)
@@ -275,6 +289,30 @@ public enum RideChartData {
             let series = Series(index: index, unit: unit, values: values)
             series.directionInferred = index == 0 && plotsInferredRegen(scooter, regen)
             return series
+        }
+    }
+
+    /// RideChartData.ClockIndex: the scooter's points by monotonic time; a phone time is placed at the nearest scooter
+    /// point (within 2 minutes, nearest first) whose wall and monotonic differences agree within 3 s (the same boot,
+    /// recovered recordings included).
+    struct ClockIndex {
+        let points: [RideStore.Point]
+        init(_ source: [RideStore.Point]) { points = source.enumerated().sorted { ($0.element.monotonicMs, $0.offset) < ($1.element.monotonicMs, $1.offset) }.map(\.element) }
+        func align(monoMs: Int64, wallMs: Int64, elapsedMs: Int64) -> Int64? {
+            if points.isEmpty { return elapsedMs }
+            var low = 0, high = points.count
+            while low < high { let mid = (low + high) / 2; if points[mid].monotonicMs < monoMs { low = mid + 1 } else { high = mid } }
+            var left = low - 1, right = low
+            while left >= 0 || right < points.count {
+                let ld: Int64 = left < 0 ? Int64.max : abs(monoMs - points[left].monotonicMs)
+                let rd: Int64 = right >= points.count ? Int64.max : abs(monoMs - points[right].monotonicMs)
+                if Swift.min(ld, rd) > 120_000 { break }
+                let p: RideStore.Point
+                if ld <= rd { p = points[left]; left -= 1 } else { p = points[right]; right += 1 }
+                let monoDelta = monoMs - p.monotonicMs
+                if abs((wallMs - p.wallMs) - monoDelta) <= 3000 { return Swift.max(0, p.elapsedMs + monoDelta) }
+            }
+            return nil
         }
     }
 
@@ -334,5 +372,14 @@ public enum RideChartData {
             let index = count <= 1 ? source.count - 1 : Int(Int64(i) * Int64(source.count - 1) / Int64(count - 1))
             return source[index]
         }
+    }
+}
+
+extension PhoneTrack {
+    /// Track.points: the bounded preview the map and the chart's preview use (every stride-th fix, and the last, at most
+    /// about 3000).
+    public var preview: [Point] {
+        let stride = Swift.max(1, (points.count + 2998) / 2999)
+        return points.enumerated().filter { $0.offset % stride == 0 || $0.offset == points.count - 1 }.map(\.element)
     }
 }

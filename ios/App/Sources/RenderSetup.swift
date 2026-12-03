@@ -31,6 +31,9 @@
 //                                                               All rides & compare over five synthetic rides, the newest's
 //                                                               details (ride-graph: three series chosen), a comparison
 //   -voltRender settings-about                                Settings › About & permissions
+//   -voltRender phone-sensors-on | phone-sensors-off | phone-sensors-refused | phone-sensors-recording
+//                                                               Ride › Recording settings' Phone sensors (RidesArea; a
+//                                                               stand-in for the phone's sensors, no real location)
 //   -voltRender service | service-off | maintenance | maintenance-off | maintenance-detail | maintenance-done |
 //               maintenance-add | maintenance-add-manual        Service and Maintenance with made-up reminders
 //   -voltRender maintenance-manual                            Maintenance on with no reminders: the manual's intervals

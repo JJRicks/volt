@@ -275,3 +275,22 @@ extension L {
     static func rideExportSaved(_ count: Int) -> String { TextCatalog.plural("rides_toast_export_saved", count, count) }
     static func rideExportPartial(total: Int, saved: Int) -> String { TextCatalog.plural("rides_toast_export_partial", total, saved, total) }
 }
+
+// MARK: Recording settings › Phone sensors (RidesScreen.phoneSensors)
+extension L {
+    static var recordingSettings: String { TextCatalog.string("hub_page_ride_recording") }
+    static var phoneSensors: String { TextCatalog.string("rides_phone_sensors") }
+    static var nextRide: String { TextCatalog.string("rides_next_ride") }
+    static var changesNextRide: String { TextCatalog.string("rides_changes_next_ride") }
+    static var gpsRoute: String { TextCatalog.string("rides_gps_route") }
+    static var gpsRouteSub: String { TextCatalog.string("rides_gps_route_sub") }
+    static var barometerElevation: String { TextCatalog.string("rides_barometer") }
+    static var barometerAuto: String { TextCatalog.string("rides_barometer_auto") }
+    static var barometerGps: String { TextCatalog.string("rides_barometer_gps") }
+    static var motionSensors: String { TextCatalog.string("rides_motion_sensors") }
+    static var labBadge: String { TextCatalog.string("rides_lab_badge") }
+    static var labDescription: String { TextCatalog.string("rides_lab_description") }
+    static func switchExperimental(_ title: String) -> String { TextCatalog.string("rides_switch_experimental", title) }
+    /// The GPS route row's line while location is refused (the live status's words, rides_sensor_status_no_permission).
+    static var locationNotGranted: String { TextCatalog.string("rides_sensor_status_no_permission") }
+}

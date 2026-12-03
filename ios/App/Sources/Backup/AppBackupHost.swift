@@ -68,7 +68,8 @@ enum AppBackupHost {
             // asked again. A pause on the main thread would miss it, so it's a programming error.
             assert(!Thread.isMainThread, "Back up & restore must run off the main thread")
             onMain { model?.dropConnection() }
-            if !Thread.isMainThread { model?.rides.drain(); model?.charges.drain() }
+            // The phone recorder last: a ride's stop hands it its final batch and STOP, which a backup right after copies.
+            if !Thread.isMainThread { model?.rides.drain(); model?.charges.drain(); model?.phone.drain() }
             // The readings history's file is copied or replaced next: closed, its new work held until resume.
             model?.history.pauseForBackup()
         }, resume: { [weak model] in

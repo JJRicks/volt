@@ -193,6 +193,18 @@ final class WritePathReviewTests: XCTestCase {
         XCTAssertEqual(session.state, .ready)
     }
 
+    #if DEBUG // HardwareSweep is DEBUG-only
+    /// #732 F07: the charging start time's reading is listed as unread only on a model with scheduled charging (its
+    /// model rule), not because the catalog has a charge_start entry for every model.
+    func testTheChargingStartReadingIsOnlyAskedOfAModelWithScheduledCharging() {
+        let (n65, _, _, _) = open(serial: "N2213000US1234567", advertisedPid: "22131", configure: { self.shortStatus($0) })
+        XCTAssertEqual(n65.state, .ready)
+        XCTAssertTrue(n65.decisions().contains { $0.feature == "charge_start" }, "the catalog's entry is there")
+        XCTAssertFalse(n65.decisions().contains { $0.feature == "charge_start" && $0.support == .knownEncoding })
+        XCTAssertFalse(HardwareSweep.unread(n65).contains(HardwareSweep.chargeStartReading))
+    }
+    #endif
+
     // MARK: F03, a model that has pushed is judged for being switched off
 
     func testAnNt5MaxThatPushedIsJudgedSwitchedOff() {

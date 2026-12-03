@@ -159,11 +159,19 @@ public enum HardwareSweep {
         public let name: String
         public var serialLast4: String
         public var addressTag: String
-        public init(id: String, name: String, serialLast4: String = "", addressTag: String = "") {
-            self.id = id; self.name = name; self.serialLast4 = serialLast4; self.addressTag = addressTag
+        /// The same address's tag without the salt (HardwareSweep.addressTag with an empty salt): trails written before
+        /// the salt carry that one, and still match (F06).
+        public var legacyAddressTag: String
+        public init(id: String, name: String, serialLast4: String = "", addressTag: String = "", legacyAddressTag: String = "") {
+            self.id = id; self.name = name; self.serialLast4 = serialLast4; self.addressTag = addressTag; self.legacyAddressTag = legacyAddressTag
         }
         /// A trail entry that names no readable scooter (an unreadable file) belongs to every scooter.
         public static let anyScooter = "*"
+    }
+
+    /// The unfinished entry a run on this scooter shows: one surely its own first, else one that may be (a serial match).
+    static func firstUnfinished(_ entries: [TrailEntry], _ scooter: ScooterRef) -> TrailEntry? {
+        entries.first { $0.surelyBelongs(to: scooter) } ?? entries.first { $0.belongs(to: scooter) }
     }
 
     /// A short tag for a hardware address (either byte order gives the same tag): the first 4 bytes of the SHA-256 of
@@ -222,7 +230,9 @@ public enum HardwareSweep {
         public enum Match: Equatable { case id, tag, serial }
         public func match(_ scooter: ScooterRef) -> Match? {
             if scooterID == ScooterRef.anyScooter || scooterID == scooter.id { return .id }
-            if let tag = addressTag, !tag.isEmpty, !scooter.addressTag.isEmpty { return tag == scooter.addressTag ? .tag : nil }
+            if let tag = addressTag, !tag.isEmpty, !scooter.addressTag.isEmpty {
+                return tag == scooter.addressTag || (!scooter.legacyAddressTag.isEmpty && tag == scooter.legacyAddressTag) ? .tag : nil
+            }
             return !serialLast4.isEmpty && serialLast4 == scooter.serialLast4 ? .serial : nil
         }
         /// Whether this entry may be that scooter's, so a run asks first: any match (a wrong one only asks; a miss would
@@ -343,7 +353,8 @@ public enum HardwareSweep {
     static func unread(_ s: Session) -> [String] {
         var out = s.decisions().filter { $0.feature != "pin" && $0.variant?.readable == true && current(s, $0.feature) == nil }.map(\.feature)
         // The charging start time's reading too (compared, never written), on a model with scheduled charging.
-        if s.decisions().contains(where: { $0.feature == "charge_start" }), s.telemetry.number(chargeStartReading) == nil {
+        // The model rule's support, not the catalog's entry (every model has a charge_start decision).
+        if s.decisions().contains(where: { $0.feature == "charge_start" && $0.support == .knownEncoding }), s.telemetry.number(chargeStartReading) == nil {
             out.append(chargeStartReading)
         }
         return out.sorted()
@@ -511,8 +522,12 @@ public protocol HardwareSweepTrail: AnyObject {
     /// Replaces this entry's scooter's entry.
     func save(_ entry: HardwareSweep.TrailEntry) throws
     /// Clears this scooter's entry (and an entry that names no readable scooter): only one surely this scooter's (its
-    /// id or address tag), never a serial-only match.
-    func clear(_ scooter: HardwareSweep.ScooterRef) throws
+    /// id or address tag), never a serial-only match, unless it is `shown`: the entry the owner acknowledged (F08).
+    func clear(_ scooter: HardwareSweep.ScooterRef, shown: HardwareSweep.TrailEntry?) throws
+}
+
+public extension HardwareSweepTrail {
+    func clear(_ scooter: HardwareSweep.ScooterRef) throws { try clear(scooter, shown: nil) }
 }
 
 /// The trail as one small JSON file (the app's Documents/hardware-sweep-unfinished.json): an array of entries.
@@ -530,8 +545,8 @@ public final class FileHardwareSweepTrail: HardwareSweepTrail {
         let kept = load().filter { !$0.surelyBelongs(to: entry.scooter) }
         try write(kept + [entry])
     }
-    public func clear(_ scooter: HardwareSweep.ScooterRef) throws {
-        let kept = load().filter { !$0.surelyBelongs(to: scooter) }
+    public func clear(_ scooter: HardwareSweep.ScooterRef, shown: HardwareSweep.TrailEntry?) throws {
+        let kept = load().filter { !$0.surelyBelongs(to: scooter) && $0 != shown }
         if kept.isEmpty {
             if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
         } else {
@@ -555,7 +570,9 @@ public final class MemoryHardwareSweepTrail: HardwareSweepTrail {
         onSave?(entry); events.append("save \(entry.control)")
         entries = entries.filter { !$0.surelyBelongs(to: entry.scooter) } + [entry]
     }
-    public func clear(_ scooter: HardwareSweep.ScooterRef) throws { events.append("clear"); entries.removeAll { $0.surelyBelongs(to: scooter) } }
+    public func clear(_ scooter: HardwareSweep.ScooterRef, shown: HardwareSweep.TrailEntry?) throws {
+        events.append("clear"); entries.removeAll { $0.surelyBelongs(to: scooter) || $0 == shown }
+    }
 }
 
 /// What the sweep runs against: the connection's current session (a new one after a reconnect) and its clock.
@@ -610,7 +627,8 @@ public final class HardwareSweepRunner {
     public func start() {
         report.startedUTC = utc()
         let entries = trail.load()
-        var unfinished = entries.first { $0.belongs(to: scooter) }
+        // One surely this scooter's first: a serial-only entry never hides a newer real one (F08).
+        var unfinished = HardwareSweep.firstUnfinished(entries, scooter)
         report.otherUnfinished = entries.filter { !$0.belongs(to: scooter) }
         if let unfinished {
             report.unfinished = unfinished
@@ -625,7 +643,7 @@ public final class HardwareSweepRunner {
             // (forgotten and added again) is this scooter's.
             if let serial = s?.serial, !serial.isEmpty, self.scooter.serialLast4.isEmpty {
                 self.scooter.serialLast4 = String(serial.suffix(4))
-                if unfinished == nil, let found = entries.first(where: { $0.belongs(to: self.scooter) }) {
+                if unfinished == nil, let found = HardwareSweep.firstUnfinished(entries, self.scooter) {
                     unfinished = found
                     self.report.unfinished = found
                     self.report.otherUnfinished = entries.filter { !$0.belongs(to: self.scooter) }
@@ -644,7 +662,7 @@ public final class HardwareSweepRunner {
                 }
                 self.report.earlierNote = words + (self.options.mode == .run ? " Acknowledged with \(HardwareSweep.Options.acknowledgeArgument)." : "")
                 if self.options.mode == .run {
-                    do { try self.trail.clear(self.scooter) } catch {
+                    do { try self.trail.clear(self.scooter, shown: unfinished) } catch {
                         return self.stop("Couldn't clear the earlier sweep's trail; nothing was changed.")
                     }
                 }

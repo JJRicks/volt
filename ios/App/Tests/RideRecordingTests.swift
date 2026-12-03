@@ -10,7 +10,7 @@ import VoltKit
 /// ProtocolTest's identity (tests/ProtocolTest.java); no other key material appears in these tests.
 private let testKey = "860012345678"
 
-private final class RideScooterTransport: ConnectionTransport {
+final class RideScooterTransport: ConnectionTransport {
     weak var events: TransportEvents?
     let scheduler: ManualScheduler
     var candidate: ScooterCandidate?

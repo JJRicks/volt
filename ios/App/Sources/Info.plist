@@ -81,6 +81,10 @@
 	<string>Volt uses the camera only to read an owner key from a QR code.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Volt connects to your scooter over Bluetooth to read and change its settings.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Volt records your ride's route with the phone's GPS, only while a ride records.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>Volt records elevation with the phone's barometer, only while a ride records.</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>saira_regular.ttf</string>
@@ -98,6 +102,7 @@
 	<array>
 		<string>bluetooth-central</string>
 		<string>fetch</string>
+		<string>location</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>

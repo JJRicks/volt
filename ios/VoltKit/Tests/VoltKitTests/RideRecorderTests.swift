@@ -472,4 +472,28 @@ final class RideRecorderTests: XCTestCase {
         let totals = try library.totals(now: 10, zone: TimeZone(identifier: "UTC")!, firstDayOfWeek: 2)
         XCTAssertEqual(totals[RideTotals.today].rides, 1)
     }
+
+    /// #732 F02: the rider's recording hold reports each change (the app keeps it with its connection), and a relaunch on
+    /// that connection restores it; the riding session's end lets it go as before.
+    func testTheRidersRecordHoldReportsItsChangesAndCanBeRestored() {
+        let policy = AutoStartPolicy()
+        var changes: [Bool] = []
+        policy.recordHoldChanged = { changes.append($0) }
+        policy.riderStoppedRecording()
+        policy.riderStoppedRecording()
+        XCTAssertEqual(changes, [true], "only changes")
+        let relaunched = AutoStartPolicy()
+        XCTAssertFalse(relaunched.recordHeld)
+        relaunched.restoreRiderRecordHold()
+        XCTAssertTrue(relaunched.recordHeld)
+        XCTAssertFalse(relaunched.shouldRecord(enabled: true, moving: true, recording: false, chargeRecording: false, simulating: false,
+                                               phoneSaving: false, canStart: true))
+        // The scooter seen switched off and back: the session ended, the hold goes (and says so).
+        let controller = NSObject()
+        policy.observeLink(connected: true, generation: 1, nowMs: 1_000, switchedOff: false, controller: controller, riderDisconnects: 0, ownPause: false)
+        policy.observeLink(connected: true, generation: 1, nowMs: 2_000, switchedOff: true, controller: controller, riderDisconnects: 0, ownPause: false)
+        policy.observeLink(connected: true, generation: 1, nowMs: 3_000, switchedOff: false, controller: controller, riderDisconnects: 0, ownPause: false)
+        XCTAssertFalse(policy.recordHeld)
+        XCTAssertEqual(changes, [true, false])
+    }
 }

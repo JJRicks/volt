@@ -3,8 +3,8 @@
 // (RideTotalsView), and the three most recent rides, with Android's placeholder rows while they load.
 //
 // Left out until the iPhone has them (work/ios-port/ride-screens-STATE.md): the Riding mode tile, the live card's
-// sensor icons, chart and Notes, the rows' ride details, All rides & compare, and the Recording and Riding settings
-// links. Ride backups opens Back up & restore with Rides chosen (BackupFlow).
+// sensor icons, chart and Notes, the rows' ride details, All rides & compare, and the Riding settings link. Ride
+// backups opens Back up & restore with Rides chosen (BackupFlow).
 
 import SwiftUI
 import VoltKit
@@ -33,6 +33,19 @@ struct RidePageContent: View {
 }
 
 extension RidePageContent {
+    /// RidesScreen.tapRecordTile: start, or leave the simulation (the tile says so while simulating).
+    static func recordTapped(_ model: AppModel) {
+        if model.connection?.isSimulated == true && model.connection?.phase != .closed {
+            model.exitSimulation()
+            return
+        }
+        // With GPS route on and location never asked, the rider's tap asks first, so the ride starts with its route.
+        let rides = model.rides
+        rides.startFromTap { _ in
+            if rides.recording { model.notices.askFromTap(); model.notices.live?.riderStartedRecording() } // the prompt, the Live Activity
+        }
+    }
+
     /// The link's facts as values, so the page body redraws when they change.
     private var page: some View {
         let f = model.rideFacts()
@@ -74,8 +87,12 @@ private struct RidePageBody: View {
             // RideTotalsView: gone until the rides are read, and while there are no saved rides.
             if rides.history == .loaded && !rides.rides.isEmpty { RideTotalsTiles(totals: rides.totals(), units: units) }
             RecentRidesSection(rides: rides, units: units)
-            // RidesScreen: Ride backups' one home, the Ride page (Back up & restore with Rides chosen).
+            // HubPages.RIDE's settings link (Riding settings waits for riding mode), and RidesScreen's Ride backups (its
+            // one home, the Ride page: Back up & restore with Rides chosen).
             SettingsGroup {
+                SettingsLinkRow(title: L.recordingSettings, route: .recording)
+                    .accessibilityIdentifier("ride-recording-settings")
+                SettingsDivider()
                 SettingsActionRow(title: L.ridesBackups, identifier: "ride-backups-menu") { AppSession.current?.askBackup(preselect: "rides") }
             }
         }
@@ -83,15 +100,7 @@ private struct RidePageBody: View {
         .onAppear { rides.open() }
     }
 
-    /// RidesScreen.tapRecordTile: start, or leave the simulation (the tile says so while simulating).
-    private func tapRecord() {
-        if model.connection?.isSimulated == true && model.connection?.phase != .closed {
-            model.exitSimulation()
-            return
-        }
-        rides.start()
-        if rides.recording { model.notices.askFromTap(); model.notices.live?.riderStartedRecording() } // the prompt, the Live Activity
-    }
+    private func tapRecord() { RidePageContent.recordTapped(model) }
 }
 
 /// RideRecordTile.Look.

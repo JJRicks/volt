@@ -30,9 +30,12 @@ extension RideController {
     /// RidesScreen.exportSheet's reads, off the main thread: nil (RidesScreen's "recording unavailable") without an analysis.
     func exportRide(_ id: String, zone: TimeZone = .current, done: @escaping (ExportRide?) -> Void) {
         let phoneDir = phoneDirectory
+        let recorder = phone
         // The analysis and the journal's place from the library on the rides queue (quick); the phone recording, which
         // can be long, on the export queue (Android's chartLoader), so a stop's queue.sync never waits behind it.
         queue.async { [self] in
+            // A phone recorder still finishing this ride writes its last batch first.
+            recorder?.drain()
             let summary = (try? library?.get(id)) ?? nil
             let journal = try? library?.journal(id)
             RideController.exportQueue.async {
@@ -49,7 +52,7 @@ extension RideController {
             var phone: RideExportFiles.Phone?
             if FileManager.default.fileExists(atPath: phoneDir.path) {
                 var track: PhoneTrack?, unreadable = false
-                // The iPhone records no phone journal yet, so none is ever still being written.
+                // A stopped ride's phone journal is complete once the recorder's queue has drained (above).
                 if hasRaw || hasMotion {
                     do { track = try PhoneTrack.load(id: id, raw: raw) } catch { unreadable = true }
                 }

@@ -53,22 +53,26 @@ final class RestorationHost {
     /// The app's launch: the central now (when Bluetooth is allowed), so iOS can hand back what it kept for Volt.
     func startAtLaunch() {
         guard let model else { return }
-        model.bluetooth.onRestored = { [weak self] restored in self?.relaunched(restored: restored) }
+        model.bluetooth.onRestored = { [weak self] restored, linked in self?.relaunched(restored: restored, linked: linked) }
         model.bluetooth.startAtLaunch()
     }
 
-    /// iOS relaunched Volt for Bluetooth and restored these peripherals (possibly none).
-    func relaunched(restored: [UUID]) {
+    /// iOS relaunched Volt for Bluetooth and restored these peripherals (possibly none); `linked`: those still
+    /// connected when restored (the rest were pending connects).
+    func relaunched(restored: [UUID], linked: Set<UUID> = []) {
         guard let model else { return }
         relaunches += 1
-        let background = isBackground()
-        if background, model.holdBackgroundTime == nil { model.holdBackgroundTime = backgroundTime }
+        if isBackground(), model.holdBackgroundTime == nil { model.holdBackgroundTime = backgroundTime }
+        // The rider's Disconnects or Cancels so far: one made while the library opens wins over the plan's connect.
+        let disconnects = model.riderDisconnects
         // The library opens first (an unfinished ride recovered, as at any launch); nothing slow on this path.
-        model.rides.open(warmRecent: false) { [weak self] in self?.decide(restored, background: background) }
+        model.rides.open(warmRecent: false) { [weak self] in self?.decide(restored, linked: linked, disconnectsAtRelaunch: disconnects) }
     }
 
-    private func decide(_ restored: [UUID], background: Bool) {
+    private func decide(_ restored: [UUID], linked: Set<UUID>, disconnectsAtRelaunch: Int64) {
         guard let model else { return }
+        // Read now, not at the relaunch: the rider may have opened Volt while the library opened.
+        let background = isBackground()
         let active = model.activeScooter
         let key = active.map { model.keys.keyStateForOwnerCheck($0.id) } ?? .absent
         let facts = Relaunch.Facts(restored: restored, activePeripheral: active?.peripheralID, key: key,
@@ -77,7 +81,16 @@ final class RestorationHost {
         let plan = Relaunch.plan(facts)
         lastPlan = plan
         for id in plan.release { releaseRestored(id) }
-        if plan.connect, let active, model.connection?.isSimulated != true { model.connect(active.id) }
+        let riderActed = model.riderDisconnects != disconnectsAtRelaunch
+        let connects = plan.connect && model.connection?.isSimulated != true && !riderActed
+        // The connection the rider's manual stop held auto-record on is still there (taken back while connected, not a
+        // pending connect or a policy connect): so is the hold. Anything else is a new connection, as on Android: none.
+        if connects, let active, let adopted = plan.adopt, linked.contains(adopted) {
+            model.rides.restoreRiderHold(for: active.id.uuidString)
+        } else {
+            model.rides.forgetRiderHold()
+        }
+        if connects, let active { model.connect(active.id) }
         // Out of sight: as after leaving Volt (the ten-second stop unless something keeps the link).
         if background { model.appVisible(false) }
         onRelaunch?(restored, plan)
@@ -95,6 +108,8 @@ final class VoltAppDelegate: NSObject, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         guard let model = VoltAppDelegate.model, VoltAppDelegate.recovered() else { return true }
+        // Not a Bluetooth relaunch: a new connection, so the rider's auto-record hold from an earlier one goes.
+        if options?[.bluetoothCentrals] == nil { model.rides.forgetRiderHold() }
         #if DEBUG
         if RenderSetup.current != nil { return true } // renders never touch Bluetooth
         // iOS names the centrals it is restoring (bluetoothCentrals) when it relaunched Volt for them.

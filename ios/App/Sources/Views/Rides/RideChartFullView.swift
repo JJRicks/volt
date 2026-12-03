@@ -11,6 +11,8 @@ struct RideChartFullView: View {
     let id: String
     let ride: RideStore.Summary
     let preview: [RideStore.Point]
+    /// The ride's phone recording as the details read it (its preview drawn at once; the full load reads it whole).
+    let phone: PhoneTrack?
     let units: String
     let settings: UserDefaults
     @ObservedObject var rides: RideController
@@ -26,21 +28,29 @@ struct RideChartFullView: View {
     @State private var pinchBase: RideChartViewport?
     @State private var panLast: CGFloat?
 
-    init(id: String, ride: RideStore.Summary, preview: [RideStore.Point], units: String, settings: UserDefaults, rides: RideController) {
-        self.id = id; self.ride = ride; self.preview = preview; self.units = units; self.settings = settings
+    init(id: String, ride: RideStore.Summary, preview: [RideStore.Point], phone: PhoneTrack? = nil, units: String, settings: UserDefaults,
+         rides: RideController) {
+        self.id = id; self.ride = ride; self.preview = preview; self.phone = phone; self.units = units; self.settings = settings
         _rides = ObservedObject(wrappedValue: rides)
         _chosen = State(initialValue: RideChartPanel.readChoice(settings))
     }
 
     private var miles: Bool { units != "km" }
+    /// The preview's series: the ride's preview points and its phone recording's preview, until the full load answers.
+    private var previewSeries: [RideChartData.Series] {
+        RideChartFullView.previewSeries(preview, phone: phone, miles: miles, inferRegen: ride.unsignedCurrent)
+    }
+    static func previewSeries(_ preview: [RideStore.Point], phone: PhoneTrack?, miles: Bool, inferRegen: Bool) -> [RideChartData.Series] {
+        RideChartData.build(preview, phone: phone, miles: miles, inferRegen: inferRegen)
+    }
     /// Every series the chart offers (the chips).
     private var offered: [RideChartData.Series] {
-        let all = full ?? RideChartData.build(preview, miles: miles, inferRegen: ride.unsignedCurrent)
+        let all = full ?? previewSeries
         return all.filter { RideChartPanel.shownKeys.contains($0.key) }
     }
     private var series: [RideChartData.Series] { offered.filter { chosen.contains($0.key) && $0.available } }
     private var duration: Double {
-        let all = full ?? RideChartData.build(preview, miles: miles, inferRegen: ride.unsignedCurrent)
+        let all = full ?? previewSeries
         return max(1, Double(all.map(\.endTime).max() ?? 1))
     }
 
