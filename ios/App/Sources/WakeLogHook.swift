@@ -24,18 +24,22 @@ final class WakeLogHook {
     private var phaseWatch: AnyCancellable?
     private var lastPhase: ScooterConnection.Phase?
     private var timer: Timer?
+    /// The saved scooter the last identity line named (the header's at launch), and whether a simulated session was marked.
+    private var identity: UUID?
 
     /// The app's one call (HardwareSweepHook's onAppear): once per launch.
     static func install(_ model: AppModel) {
         guard current == nil else { return }
         let options = WakeLogOptions.parse(ProcessInfo.processInfo.arguments)
         guard options.any else { return }
-        let launch = ProcessInfo.processInfo.systemUptime
+        // The sleep-inclusive clock (Android's elapsedRealtime): time asleep counts, in the ms column, the 20 s wait
+        // and the quiet window.
+        let launch = SessionClock.continuousMs()
         let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
         let nowWall = Int64(Date().timeIntervalSince1970 * 1000)
         let file = options.log ? folder.flatMap { WakeLogFile(folder: $0, startedAtMs: nowWall) } : nil
         let hook = WakeLogHook(model: model, options: options, sink: file,
-                               monoMs: { Int64((ProcessInfo.processInfo.systemUptime - launch) * 1000) },
+                               monoMs: { SessionClock.continuousMs() - launch },
                                wallMs: { Int64(Date().timeIntervalSince1970 * 1000) },
                                backgroundLeft: { UIApplication.shared.backgroundTimeRemaining })
         hook.start(state: WakeLogHook.state(UIApplication.shared.applicationState))
@@ -57,8 +61,14 @@ final class WakeLogHook {
             + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?") + ")"
         let scooter = model.activeScooter
         log.header(build: build, model: scooter?.modelName ?? "", serial: scooter?.serial)
+        identity = scooter?.id
         log.setState(state)
-        ScooterConnection.debugSessionStarted = { [weak log] session in session.wakeTap = log }
+        log.onFailure = { [weak self] in self?.failed() }
+        ScooterConnection.debugSessionStarted = { [weak self] session, connection in
+            guard let self else { return }
+            self.identify(connection)
+            session.wakeTap = self.log
+        }
         if let session = model.connection?.session { session.wakeTap = log }
         watches.append(model.$connection.sink { [weak self] c in self?.follow(c) })
         if options.hold { holdOutOfSight(model) }
@@ -86,11 +96,31 @@ final class WakeLogHook {
         guard old != new else { return }
         switch new {
         case .connecting, .reconnecting:
-            if old != .connecting && old != .reconnecting && old != .ready { log.link("connecting") }
+            if old != .connecting && old != .reconnecting && old != .ready { log.lastFailure = nil; log.link("connecting") }
             if old == .ready { lost(new); log.link("connecting") }
-        case .ready: log.link("ready")
+        case .ready:
+            log.lastFailure = nil
+            log.link("ready")
         default: if old == .ready { lost(new) }
         }
+    }
+
+    /// A session about to start: a simulated one is marked; another saved scooter gets an identity line (model, the
+    /// serial's last 4).
+    private func identify(_ connection: ScooterConnection) {
+        if connection.isSimulated { log.note("session simulated"); return }
+        guard let id = connection.scooterID, id != identity, let s = model?.store.scooter(id) else { return }
+        identity = id
+        let model = s.modelName.isEmpty ? "?" : s.modelName
+        log.note("scooter \(model) …" + (s.serial.map { String($0.suffix(4)) } ?? "?"))
+    }
+
+    /// A session failure while the link isn't ready (an owner check, a connect) gets its own line now; one that ends a
+    /// ready link is named by the next "link lost" line.
+    private func failed() {
+        guard lastPhase != .ready, let name = log.lastFailure else { return }
+        log.lastFailure = nil
+        log.link("failed: " + name)
     }
 
     private func lost(_ new: ScooterConnection.Phase) {

@@ -63,12 +63,12 @@ final class RideController: ObservableObject {
     // MARK: setup
 
     let clock: SessionScheduler
-    private let settings: UserDefaults
-    private let queue = DispatchQueue(label: "com.jjricks.volt.rides", qos: .utility)
+    let settings: UserDefaults
+    let queue = DispatchQueue(label: "com.jjricks.volt.rides", qos: .utility)
     private let root: URL
     private let makeLibrary: (URL) throws -> RideLibrary
     /// Queue-only: the library and its recorder.
-    private var library: RideLibrary?
+    private(set) var library: RideLibrary?
     private var recorder: RideRecorder?
     /// Queue-only: a write failed; ticks write nothing until a Stop saves (ScooterService.recordingError).
     private var queueError: String?
@@ -130,19 +130,28 @@ final class RideController: ObservableObject {
         opening = true
         openAsked = true
         let wall = wallClock()
+        let autoEnd = autoStopOn
         queue.async { [self] in
             do {
                 let lib = try makeLibrary(root)
                 library = lib
                 let made = RideRecorder(library: lib, autoStart: autoStartPolicy)
                 recorder = made
-                // A ride recovered long after its last row ends as of that row (iPhone-only: see finishStaleRecovery).
-                let stale: RideRecorder.StopOutcome? = try? made.finishStaleRecovery(nowWallMs: wall)
+                // A ride recovered long after its last row ends as of that row (iPhone-only: see finishStaleRecovery),
+                // only while End rides automatically is on (with it off Android resumes and leaves the end to the rider).
+                var stale: RideRecorder.StopOutcome?
+                var staleFailed = false
+                if autoEnd {
+                    do { stale = try made.finishStaleRecovery(nowWallMs: wall) }
+                    catch { made.repairBeforeStop = true; staleFailed = true }
+                }
                 let summary = lib.activeSummary
                 DispatchQueue.main.async { [self] in
                     storageReady = true; storageFailed = false; opening = false
                     active = summary
-                    if summary != nil { startTicking() }
+                    // A failed save there is handled as every failed stop (Retry save), and the ride isn't resumed over
+                    // what that save may have written: no record steps until a stop succeeds.
+                    if staleFailed { stepsHeld = true; stopFailed() } else if summary != nil { startTicking() }
                     if let stale { stopped(stale) }
                     then?()
                     loadRecent()
@@ -160,7 +169,8 @@ final class RideController: ObservableObject {
     var awaitingLibrary: Bool { openAsked && !storageReady }
     private var openAsked = false
 
-    /// Tests: waits until every queued task has run (and the main-thread hand-backs queued before it).
+    /// Waits until every queued task has run (tests; and Back up & restore's pause, off the main thread, so its second
+    /// busy check sees a ride start caught midway: AppBackupHost.register).
     func drain() { queue.sync {} }
 
     // MARK: Start and Stop (RideRecordingControl)
@@ -419,6 +429,9 @@ final class RideController: ObservableObject {
     /// Tests: the once-a-second timer off (they call tick() on their own clock).
     var timerTicks = true
 
+    /// A stale recovered ride whose save failed: nothing more is recorded into it until a stop succeeds.
+    private var stepsHeld = false
+
     private func startTicking() {
         guard timerTicks, tickTimer == nil else { return }
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
@@ -428,7 +441,7 @@ final class RideController: ObservableObject {
 
     /// Once a second while recording: one sample, or a gap and heartbeats; then the automatic ends.
     func tick() {
-        guard recording else { tickTimer?.invalidate(); tickTimer = nil; return }
+        guard recording, !stepsHeld else { tickTimer?.invalidate(); tickTimer = nil; return }
         let f = facts()
         let now = clock.nowMs, wall = wallClock()
         lastTickMs = now
@@ -455,9 +468,11 @@ final class RideController: ObservableObject {
             do { outcome = try recorder.autoStopDue(nowMs: now, wallMs: wall, link: f.link) }
             catch { recorder.repairBeforeStop = true; DispatchQueue.main.async { [self] in stopFailed() } }
             let counting: Bool = outcome == nil && recorder.autoStop?.nextDeadline != nil
+            let deadlineWall: Int64? = counting ? recorder.autoStop?.nextDeadline.map { wall + ($0 - now) } : nil
             let state = activeState()
             DispatchQueue.main.async { [self] in
                 holdBackground(counting)
+                onCountdown?(deadlineWall)
                 if let wrote, epoch == rideEpoch { pause = .storageFull; recordingError = wrote; say(wrote, long: true) }
                 if let outcome { stopped(outcome); return }
                 // A stop or start since this step was queued owns the card now.
@@ -482,6 +497,9 @@ final class RideController: ObservableObject {
     /// While a countdown runs, Volt asks iOS for background time (as the ten-second stop does), so the 1 s tick keeps
     /// running out of sight and the ride ends when it's due; it lets go when none runs.
     var backgroundTime: () -> ((@escaping () -> Void) -> (() -> Void)?)? = { nil }
+    /// The notifications lane: each step's running countdown deadline as a wall time (nil with none), and every stop.
+    var onCountdown: ((Int64?) -> Void)?
+    var onStopped: ((RideRecorder.StopOutcome?) -> Void)?
     private var releaseBackgroundTime: (() -> Void)?
     private func holdBackground(_ want: Bool) {
         if want, releaseBackgroundTime == nil, let hold = backgroundTime() {
@@ -500,6 +518,9 @@ final class RideController: ObservableObject {
     /// Counts starts and stops, so a step queued before one never redraws the card after it.
     private var rideEpoch = 0
 
+    /// The recording was renamed: its card shows the new name.
+    func activeRenamed(_ summary: RideStore.Summary) { if active?.id == summary.id { active = summary } }
+
     private func refreshActive() {
         let state = queue.sync { activeState() }
         active = state.0
@@ -508,6 +529,7 @@ final class RideController: ObservableObject {
 
     /// After any stop: the live card goes, a short ride offers Undo, and the list reloads.
     private func stopped(_ outcome: RideRecorder.StopOutcome?) {
+        stepsHeld = false
         tickTimer?.invalidate(); tickTimer = nil
         holdBackground(false)
         rideEpoch += 1
@@ -521,6 +543,7 @@ final class RideController: ObservableObject {
             // Parked, went quiet or no motion: "Ride saved automatically" (a charge's end says nothing).
             else if !outcome.reason.isEmpty, outcome.reason != RideStore.stopCharging { say(L.rideSavedAuto) }
         }
+        onStopped?(outcome)
         onRecordingChanged?()
         loadRecent()
     }

@@ -38,7 +38,7 @@ let package = Package(
         // Pure Swift, no Bluetooth: frames, the owner check's crypto, readings, the session state machine.
         .target(name: "VoltKit", dependencies: linuxTargets.map { .target(name: $0.name) }, path: "VoltKit/Sources/VoltKit",
                 // The text catalog (Text/TextCatalog.swift), generated from Android's strings and read as is.
-                resources: [.copy("Text/Volt.xcstrings.json")]),
+                resources: [.copy("Text/Volt.xcstrings.json"), .copy("Riding/tz_coords.txt")]),
         // The CoreBluetooth transport behind VoltKit's ScooterLink (iPhone and Mac).
         .target(name: "VoltBLE", dependencies: ["VoltKit"], path: "VoltKit/Sources/VoltBLE"),
         .testTarget(name: "VoltKitTests", dependencies: ["VoltKit"], path: "VoltKit/Tests/VoltKitTests"),

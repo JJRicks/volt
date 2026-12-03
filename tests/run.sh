@@ -168,6 +168,8 @@ done < <(grep -v '^#' "$TEST_DIR/parity-exports.tsv")
 sources+=("$APP_DIR/src/com/jjricks/volt/WorkReasons.java")
 # Its range and rides cases (tests/ParityExportRides.java; LiveRangeScenarios, RideText and RangeFigure come from the lists above and below).
 sources+=("$TEST_DIR/ParityExportRides.java" "$APP_DIR/src/com/jjricks/volt/RangeSource.java" "$APP_DIR/src/com/jjricks/volt/RideChargeRule.java")
+# A ride's details and a comparison (ParityExportRideHistory) say a Saved automatically pill's words.
+sources+=("$APP_DIR/src/com/jjricks/volt/RideAutoStopText.java")
 # Settings' cases (ParityExportSettings) run the language picker as it is.
 sources+=("$APP_DIR/src/com/jjricks/volt/LanguagePicker.java")
 # The replay kit's Java side and its synthetic folders (tools/ios/replay-compare.sh).
@@ -366,6 +368,8 @@ bash "$TEST_DIR/build-version-test.sh"
 python3 -I "$TEST_DIR/validation-manifest-test.py"
 # Which CI jobs run for which changed paths and events, duplicate runs, stale commits (tools/ci/ci_plan.py).
 python3 -I "$TEST_DIR/ci-plan-test.py"
+# The iPhone workflow's trigger paths cover every file its tests depend on (tools/ci/ios_paths_check.py).
+python3 -I "$APP_DIR/tools/ci/ios_paths_check.py" --root "$APP_DIR"
 # Homepage variants: site/build.sh contract, variant markup and CSP check, nginx headers, live switch (site/README.md).
 site_status=0
 wait "$SITE_TEST_PID" || site_status=$?

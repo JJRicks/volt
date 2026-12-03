@@ -107,14 +107,26 @@ final class RideRecordingTests: XCTestCase {
     }
 
     /// Lets the rides queue finish and the main thread take its hand-backs.
+    /// Runs the rides queue dry, then the main queue up to everything the queue posted to it (a step's outcome, an
+    /// automatic stop), however slowly the runner gets there. It once ran the main thread for a fixed 10 ms instead:
+    /// eleven minutes of ticks post 660 card updates and the stop comes last, so a slow runner returned before the stop
+    /// and `recording` was still true (testNoMotionForTenMinutesEndsTheRide on GitHub, Dec 2).
     private func settle(_ until: () -> Bool = { true }, timeout: TimeInterval = 30) {
         let end = Date().addingTimeInterval(timeout)
         repeat {
             model.rides.drain()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            runMainQueue(until: end)
         } while !until() && Date() < end
         model.rides.drain()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        runMainQueue(until: end)
+    }
+
+    /// Runs the main thread until a block posted to the main queue now has run: every block posted before it has run
+    /// too (the main queue is first in, first out). The deadline is only a ceiling against a hang.
+    private func runMainQueue(until end: Date) {
+        var reached = false
+        DispatchQueue.main.async { reached = true }
+        while !reached && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     }
 
     /// Runs the main thread until `until` holds, without waiting on the rides queue (which a test may hold at a read).
@@ -689,5 +701,69 @@ final class RideRecordingTests: XCTestCase {
         settle { self.model.rides.history == .unreadable }
         XCTAssertEqual(model.rides.history, .unreadable, "RidesScreen: Could not read saved rides")
         XCTAssertEqual(L.ridesUnreadable, "Could not read saved rides")
+    }
+
+    // MARK: #711 r3 follow-ups
+
+    private func relaunched(after ms: Int64, base: Int64) -> AppModel {
+        let later = makeModel()
+        later.rides.wallClock = { [unowned self] in base + self.clock.nowMs + ms }
+        later.rides.open()
+        let end = Date().addingTimeInterval(30)
+        while !(later.rides.storageReady && later.rides.history == .loaded) && Date() < end {
+            later.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        return later
+    }
+
+    /// With End rides automatically off, Android resumes a recovered ride and leaves the end to the rider.
+    func testARecoveredRideResumesWithTheAutomaticEndOff() throws {
+        settings.set(false, forKey: "ride_auto_stop")
+        let base: Int64 = 1_800_000_000_000
+        model.rides.wallClock = { [unowned self] in base + self.clock.nowMs }
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 60)
+        let id = try XCTUnwrap(model.rides.active?.id)
+        let later = relaunched(after: 3 * 3_600_000, base: base)
+        XCTAssertEqual(later.rides.active?.id, id)
+    }
+
+    /// The bound comes from the journal's tail: the link already down at riding speed means the five-minute countdown,
+    /// so a relaunch six minutes later ends the ride where a link-up tail (ten minutes) would resume it.
+    func testTheStaleBoundComesFromTheTail() throws {
+        let base: Int64 = 1_800_000_000_000
+        model.rides.wallClock = { [unowned self] in base + self.clock.nowMs }
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 60)
+        transport.dropWithBluetoothOff()
+        for _ in 0..<2 { clock.advance(1_000); model.rides.tick() }
+        settle()
+        let id = try XCTUnwrap(model.rides.active?.id)
+        let later = relaunched(after: 6 * 60_000, base: base)
+        XCTAssertNil(later.rides.active, "past the five minutes the tail allows")
+        XCTAssertEqual(try savedRides().first { $0.id == id }?.active, false)
+        XCTAssertEqual(RideAutoStopPolicy.recoveryBoundMs(linkDown: false, lastSpeedKmh: 18), 600_000)
+        XCTAssertEqual(RideAutoStopPolicy.recoveryBoundMs(linkDown: true, lastSpeedKmh: 18), 300_000)
+        XCTAssertEqual(RideAutoStopPolicy.recoveryBoundMs(linkDown: true, lastSpeedKmh: 0), 60_000)
+        XCTAssertEqual(RideAutoStopPolicy.recoveryBoundMs(linkDown: true, lastSpeedKmh: nil), 300_000)
+    }
+
+    /// A nonsense clock never traps: it counts as stale.
+    func testANonsenseTimeCountsAsStale() throws {
+        let base: Int64 = 1_800_000_000_000
+        model.rides.wallClock = { [unowned self] in base + self.clock.nowMs }
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 60)
+        let later = makeModel()
+        later.rides.wallClock = { Int64.min }
+        later.rides.open()
+        let end = Date().addingTimeInterval(30)
+        while !(later.rides.storageReady && later.rides.history == .loaded) && Date() < end {
+            later.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertNil(later.rides.active)
     }
 }

@@ -13,6 +13,13 @@ public final class RideLibrary {
     private let files = FileManager.default
     private let makeId: () -> String
     private var active: RideStore.Accumulator?
+    /// What the recovered ride's journal showed at its tail, before the RECOVER row: whether the link was already down
+    /// (a gap still open) and the last speed read. Nil when no ride was recovered at this open.
+    public struct RecoveredTail: Sendable, Equatable {
+        public let linkDown: Bool
+        public let lastSpeedKmh: Double?
+    }
+    public private(set) var recoveredTail: RecoveredTail?
     /// The recording's last row (wall and monotonic times as the journal has them), or nil with none recording.
     public var activeLast: (wall: Int64, mono: Int64)? { active.map { ($0.lastWall, $0.lastMono) } }
     private var defaultDirection = RideStore.CurrentDirection.UNCONFIRMED
@@ -74,6 +81,7 @@ public final class RideLibrary {
             let url = file(active.id)
             try RideJournal.repair(file: url)
             try write(url, RideJournal.row("RECOVER", active.lastWall, active.lastMono, details: "Recorder process restarted"), append: true)
+            recoveredTail = RecoveredTail(linkDown: active.gapOpen, lastSpeedKmh: active.lastSpeed >= 0 ? active.lastSpeedKmh : nil)
             active.recover()
         }
         index?.prune(Set(found.map { $0.0 }))

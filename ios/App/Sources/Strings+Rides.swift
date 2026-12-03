@@ -151,3 +151,76 @@ extension L {
         return TextCatalog.string("hub_recording_description", text)
     }
 }
+
+// All rides & compare, a ride's details, the chart and compare (RidesScreen's ALL mode).
+extension L {
+    static var allRidesTitle: String { TextCatalog.string("hub_page_ride_rides") }
+    static var ridesHistoryLabel: String { TextCatalog.string("rides_history") }
+    static var compareTwo: String { TextCatalog.string("rides_compare_two") }
+    static var compareTwoSelectedValue: String { TextCatalog.string("rides_compare_two_selected_value") }
+    static var compareTwoSelected: String { TextCatalog.string("rides_compare_two_selected") }
+    static func compareTwoSavedCount(_ n: Int) -> String { TextCatalog.plural("rides_compare_two_saved_count", n, n) }
+    static var compareTitle: String { TextCatalog.string("rides_compare_title") }
+    static var compareAction: String { TextCatalog.string("rides_compare_action") }
+    static func compareChosenCount(_ n: Int) -> String { TextCatalog.plural("rides_compare_chosen_count", n, n) }
+    static var compareNeedsTwo: String { TextCatalog.string("rides_toast_compare_needs_two") }
+    static var compareSheetRides: String { TextCatalog.string("rides_compare_sheet_rides") }
+    static var compareSheetTitle: String { TextCatalog.string("rides_compare_sheet_title") }
+    static var selectTwo: String { TextCatalog.string("rides_toast_select_two") }
+    static var showMore: String { TextCatalog.string("rides_show_more") }
+    static var rideJourney: String { TextCatalog.string("rides_journey") }
+    static var rideBatteryEnergy: String { TextCatalog.string("rides_battery_energy") }
+    static var rideElectricalEnergy: String { TextCatalog.string("rides_electrical_energy") }
+    static var rideMeasurementQuality: String { TextCatalog.string("rides_measurement_quality") }
+    static var rideNotesSection: String { TextCatalog.string("rides_notes_section") }
+    static var rideRename: String { TextCatalog.string("rides_rename") }
+    static var rideRenameHint: String { TextCatalog.string("rides_rename_hint") }
+    static var rideRenameSave: String { TextCatalog.string("rides_rename_save") }
+    static var rideRenameEmpty: String { TextCatalog.string("rides_rename_empty") }
+    static var rideRenameFailed: String { TextCatalog.string("rides_toast_rename_failed") }
+    static var rideDelete: String { TextCatalog.string("rides_delete_ride") }
+    static func rideDeleteTitle(_ label: String) -> String {
+        label.isEmpty ? TextCatalog.string("rides_delete_title_unnamed") : TextCatalog.string("rides_delete_title", label)
+    }
+    static var rideDeleteMessage: String { TextCatalog.string("rides_delete_message") }
+    static var rideDeleteKeep: String { TextCatalog.string("rides_delete_keep") }
+    static var rideDeleteAction: String { TextCatalog.string("rides_delete_action") }
+    static var rideDeleted: String { TextCatalog.string("rides_toast_deleted") }
+    static var rideDeleteFailed: String { TextCatalog.string("rides_toast_delete_failed") }
+    static var rideUnavailable: String { TextCatalog.string("rides_toast_recording_unavailable") }
+    static var rideUnreadable: String { TextCatalog.string("rides_toast_recording_unreadable") }
+    static var compareFailed: String { TextCatalog.string("rides_toast_compare_failed") }
+    static var readingsTitle: String { TextCatalog.string("rides_readings_title") }
+    static var chartFit: String { TextCatalog.string("rides_chart_fit") }
+    static var chartFitDescription: String { TextCatalog.string("rides_chart_fit_description") }
+    static var chartZoomIn: String { TextCatalog.string("rides_chart_zoom_in") }
+    static var chartZoomOut: String { TextCatalog.string("rides_chart_zoom_out") }
+    static var chartNoSample: String { TextCatalog.string("rides_chart_no_sample") }
+    static var chartChooseReadings: String { TextCatalog.string("maps_chart_choose_readings") }
+    static var chartRide: String { TextCatalog.string("maps_chart_ride") }
+    static func chartCursorAt(_ time: String) -> String { TextCatalog.string("maps_chart_cursor_at", time) }
+    static var chartChipNoData: String { TextCatalog.string("rides_chart_chip_no_data") }
+    static func chartChipFrom(miles: Bool) -> String { TextCatalog.string(miles ? "rides_chart_chip_from_mph" : "rides_chart_chip_from_kmh") }
+    static func chartCellDescription(_ label: String, _ value: String) -> String { TextCatalog.string("rides_chart_cell_description", label, value) }
+    static func chartSeries(_ label: String, available: Bool) -> String {
+        TextCatalog.string(available ? "rides_chart_series" : "rides_chart_series_no_samples", label)
+    }
+    static func chartSeriesOnlyAt(_ label: String, miles: Bool, available: Bool) -> String {
+        TextCatalog.string(miles ? (available ? "rides_chart_series_only_at_mph" : "rides_chart_series_only_at_mph_no_samples")
+                           : (available ? "rides_chart_series_only_at_kmh" : "rides_chart_series_only_at_kmh_no_samples"), label)
+    }
+    /// RideChartData.LABEL_IDS.
+    static func chartLabel(_ key: String) -> String {
+        switch key {
+        case "power_w": return TextCatalog.string("readings_chart_power")
+        case "speed_kmh": return TextCatalog.string("readings_chart_wheel_speed")
+        case "gps_speed": return TextCatalog.string("readings_chart_gps_speed")
+        case "voltage_v": return TextCatalog.string("readings_chart_voltage")
+        case "battery_percent": return TextCatalog.string("readings_chart_battery")
+        case "elevation": return TextCatalog.string("readings_chart_elevation")
+        case "gps_accel": return TextCatalog.string("readings_chart_gps_acceleration")
+        case "wh_per_distance": return TextCatalog.string("readings_chart_energy_distance")
+        default: return TextCatalog.string("readings_chart_distance")
+        }
+    }
+}

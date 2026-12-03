@@ -83,6 +83,7 @@ private struct RidePageBody: View {
             return
         }
         rides.start()
+        if rides.recording { model.notices.askFromTap() } // starting a recording: the one notifications prompt (Notifications/)
     }
 }
 
@@ -167,6 +168,8 @@ struct VoltSecondaryButtonStyle: ButtonStyle {
 
 /// Android's orange (Ui.orange): a gap, a lost link, energy below the coverage per-distance figures need.
 enum RideColors {
+    /// Ui.blue: the Saved automatically pill.
+    static let blue = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x8FC2FF) : UIColor(hex: 0x2F6DB5) })
     static let orange = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 1, green: 0.66, blue: 0.27, alpha: 1)
                                                                        : UIColor(red: 0.71, green: 0.33, blue: 0, alpha: 1) })
 }
@@ -453,6 +456,8 @@ struct RecentRidesSection: View {
                         if i > 0 { Divider().padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal) }
                         RecentRideRow(ride: ride, units: units)
                     }
+                    Divider().padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+                    AllRidesLinkRow()
                 }
             case .loaded:
                 VoltCard {
@@ -460,10 +465,15 @@ struct RecentRidesSection: View {
                         Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
                             .voltSymbol(26).foregroundStyle(VoltPalette.muted).accessibilityHidden(true)
                         Text(L.noRidesYet).font(VoltType.scooterName.font).foregroundStyle(VoltPalette.text)
+                        Divider()
+                        AllRidesLinkRow(inset: false)
                     }
                 }
-            default:
+            case .loading:
                 EmptyView()
+            default:
+                // lonelyAllRidesLink: no history card (no storage, or the list couldn't be read), the link stays reachable.
+                SettingsGroup { AllRidesLinkRow() }
             }
         }
     }
@@ -534,23 +544,55 @@ struct RideSkeleton: View {
     }
 }
 
-/// RidesScreen.recentRideRow: the date and time, then distance · duration · battery change. (Its details page is
-/// still to come, so the row has no chevron and opens nothing yet.)
+/// RidesScreen.allRidesLink: All rides & compare as the recent rides card's last row, in accent text with a chevron.
+struct AllRidesLinkRow: View {
+    var inset = true
+    var body: some View {
+        NavigationLink(value: Route.rides) {
+            HStack(spacing: 8) {
+                Text(L.allRidesTitle).font(VoltType.body.weight(.medium).font).foregroundStyle(VoltPalette.accentText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right").voltSymbol(13, weight: .semibold).foregroundStyle(VoltPalette.muted)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, inset ? VoltMetrics.groupCardPaddingHorizontal : 0)
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("ride-all-rides")
+    }
+}
+
+/// RidesScreen.recentRideRow: the date and time, then distance · duration · battery change, and a chevron; it opens
+/// the ride's details.
 struct RecentRideRow: View {
     let ride: RideStore.Summary
     let units: String
 
     var body: some View {
+        NavigationLink(value: Route.rideDetail(ride.id)) { row }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isButton)
+    }
+
+    @ViewBuilder private var row: some View {
         let use24 = RideFormat.uses24Hour()
         let date = RideFormat.longDate(ride.startWallMs, use24: use24)
         let distance = RideFormat.distance(ride.distanceKm, units: units)
         let duration = RideFormat.duration(ride.shownElapsedMs)
         let battery = RideFormat.change(ride.batteryDropPercent)
-        VStack(alignment: .leading, spacing: 3) {
-            Text(date).font(VoltType.body.font).foregroundStyle(VoltPalette.text).lineLimit(2)
-            Text(RideFormat.rideLine([distance, duration, battery])).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(date).font(VoltType.body.font).foregroundStyle(VoltPalette.text).lineLimit(2)
+                Text(RideFormat.rideLine([distance, duration, battery])).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.right").voltSymbol(13, weight: .semibold).foregroundStyle(VoltPalette.muted)
+                .accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+        .contentShape(Rectangle())
         .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
         .padding(.vertical, 10)
         .accessibilityElement(children: .ignore)
