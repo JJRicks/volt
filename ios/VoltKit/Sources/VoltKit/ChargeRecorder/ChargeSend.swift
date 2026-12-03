@@ -69,7 +69,8 @@ public enum ChargeSend {
     /// or for HOLD_MS; once the app has truly closed (not a rebuild) it is deleted instead.
     public final class Mailbox {
         public static let HOLD_MS: Int64 = 2 * 60_000
-        private let lock = NSLock()
+        /// Java's synchronized methods: one lock, held while a receiver is called (recursive, so a receiver may call back in).
+        private let lock = NSRecursiveLock()
         private var receiver: Receiver?
         private var accepting = true
         private var held: Export?
@@ -78,12 +79,11 @@ public enum ChargeSend {
 
         /// The screen's own: it presents what arrives now, and what waited for it if that is recent.
         public func register(_ receiver: Receiver, _ nowMs: Int64) {
-            lock.lock()
+            lock.lock(); defer { lock.unlock() }
             self.receiver = receiver; accepting = true
-            let waiting = held; held = nil; let at = heldAt
-            lock.unlock()
+            let waiting = held; held = nil
             guard let waiting else { return }
-            if nowMs - at >= 0 && nowMs - at < Self.HOLD_MS { receiver.accept(waiting) } else { waiting.discard() }
+            if nowMs - heldAt >= 0 && nowMs - heldAt < Self.HOLD_MS { receiver.accept(waiting) } else { waiting.discard() }
         }
         /// The screen is going: a rebuild keeps an export arriving meanwhile for the next one; closing drops it.
         public func unregister(_ receiver: Receiver, _ recreating: Bool) {
@@ -96,9 +96,8 @@ public enum ChargeSend {
         /// older one is dropped, its file deleted), else dropped.
         public func deliver(_ export: Export?, _ nowMs: Int64) {
             guard let export, export.file != nil || export.failed || export.attached else { return }
-            lock.lock()
-            if let r = receiver { lock.unlock(); r.accept(export); return }
-            defer { lock.unlock() }
+            lock.lock(); defer { lock.unlock() }
+            if let r = receiver { r.accept(export); return }
             if !accepting { export.discard(); return }
             if let h = held, h !== export, h.file == nil || h.file != export.file { h.discard() }
             held = export; heldAt = nowMs
