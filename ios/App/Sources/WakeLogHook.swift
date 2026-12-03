@@ -1,0 +1,139 @@
+// DEBUG builds only: the wake log's app side (VoltKit's WakeLog holds the rules). Installed from the hardware sweep's
+// DEBUG hook; does nothing unless launched with one of:
+//
+//   -VoltWakeLog               write Documents/wake-log-<UTC>.txt (state, link, rx/tx by command and kind, timer,
+//                              bg-left), appended and flushed line by line, capped at 5 MB
+//   -VoltWakeHold              keep the link when Volt leaves the screen, this launch only (a DEBUG work reason; the
+//                              saved "Stay connected in background" setting is untouched)
+//   -VoltWakeQuiet <seconds>   once Volt has been in the background for 20 s, withhold polls for that long, then resume
+//
+// Ignored in a render launch (-voltRender) and a sweep launch (-VoltHardwareSweep). Nothing here is in a Release build.
+
+#if DEBUG
+import Combine
+import UIKit
+import VoltKit
+
+final class WakeLogHook {
+    private(set) static var current: WakeLogHook?
+
+    let log: WakeLog
+    let options: WakeLogOptions
+    private weak var model: AppModel?
+    private var watches: [AnyCancellable] = []
+    private var phaseWatch: AnyCancellable?
+    private var lastPhase: ScooterConnection.Phase?
+    private var timer: Timer?
+
+    /// The app's one call (HardwareSweepHook's onAppear): once per launch.
+    static func install(_ model: AppModel) {
+        guard current == nil else { return }
+        let options = WakeLogOptions.parse(ProcessInfo.processInfo.arguments)
+        guard options.any else { return }
+        let launch = ProcessInfo.processInfo.systemUptime
+        let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        let nowWall = Int64(Date().timeIntervalSince1970 * 1000)
+        let file = options.log ? folder.flatMap { WakeLogFile(folder: $0, startedAtMs: nowWall) } : nil
+        let hook = WakeLogHook(model: model, options: options, sink: file,
+                               monoMs: { Int64((ProcessInfo.processInfo.systemUptime - launch) * 1000) },
+                               wallMs: { Int64(Date().timeIntervalSince1970 * 1000) },
+                               backgroundLeft: { UIApplication.shared.backgroundTimeRemaining })
+        hook.start(state: WakeLogHook.state(UIApplication.shared.applicationState))
+        current = hook
+    }
+
+    init(model: AppModel, options: WakeLogOptions, sink: WakeLogSink?, monoMs: @escaping () -> Int64,
+         wallMs: @escaping () -> Int64, backgroundLeft: @escaping () -> Double) {
+        self.model = model
+        self.options = options
+        log = WakeLog(options: options, sink: sink, monoMs: monoMs, wallMs: wallMs, backgroundLeft: backgroundLeft)
+    }
+
+    /// Taps every new session, follows the connection's phases and the app's state, and (-VoltWakeHold) adds the
+    /// DEBUG work reason. Tests call it without the notifications' timer.
+    func start(state: WakeLog.AppState, notifications: Bool = true) {
+        guard let model else { return }
+        let build = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?") + " ("
+            + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?") + ")"
+        let scooter = model.activeScooter
+        log.header(build: build, model: scooter?.modelName ?? "", serial: scooter?.serial)
+        log.setState(state)
+        ScooterConnection.debugSessionStarted = { [weak log] session in session.wakeTap = log }
+        if let session = model.connection?.session { session.wakeTap = log }
+        watches.append(model.$connection.sink { [weak self] c in self?.follow(c) })
+        if options.hold { holdOutOfSight(model) }
+        guard notifications else { return }
+        let center = NotificationCenter.default
+        let states: [(Notification.Name, WakeLog.AppState)] = [
+            (UIApplication.didBecomeActiveNotification, .active), (UIApplication.willResignActiveNotification, .inactive),
+            (UIApplication.didEnterBackgroundNotification, .background), (UIApplication.willEnterForegroundNotification, .inactive),
+        ]
+        for (name, new) in states {
+            watches.append(center.publisher(for: name).sink { [weak self] _ in self?.log.setState(new) })
+        }
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.log.tick() }
+    }
+
+    /// The link lines from the connection's phase: connecting, ready, lost (the session's failure, else the phase).
+    private func follow(_ connection: ScooterConnection?) {
+        lastPhase = nil
+        phaseWatch = connection?.$phase.sink { [weak self] phase in self?.phase(phase) }
+    }
+
+    func phase(_ new: ScooterConnection.Phase) {
+        let old = lastPhase
+        lastPhase = new
+        guard old != new else { return }
+        switch new {
+        case .connecting, .reconnecting:
+            if old != .connecting && old != .reconnecting && old != .ready { log.link("connecting") }
+            if old == .ready { lost(new); log.link("connecting") }
+        case .ready: log.link("ready")
+        default: if old == .ready { lost(new) }
+        }
+    }
+
+    private func lost(_ new: ScooterConnection.Phase) {
+        log.link("lost: " + (log.lastFailure ?? WakeLogHook.name(new)))
+        log.lastFailure = nil
+    }
+
+    /// -VoltWakeHold: the app's own reasons, plus the DEBUG one, through the policy's usual path.
+    private func holdOutOfSight(_ model: AppModel) {
+        model.workReasonsSource = { [weak model] in
+            guard let model else { return .none }
+            let mine = model.workReasonsSource
+            model.workReasonsSource = nil
+            var reasons = model.workReasons
+            model.workReasonsSource = mine
+            reasons.debugHold = true
+            return reasons
+        }
+        model.applyWorkPolicy()
+    }
+
+    static func state(_ s: UIApplication.State) -> WakeLog.AppState {
+        switch s {
+        case .active: return .active
+        case .inactive: return .inactive
+        case .background: return .background
+        @unknown default: return .inactive
+        }
+    }
+
+    static func name(_ p: ScooterConnection.Phase) -> String {
+        switch p {
+        case .idle: return "idle"
+        case .closed: return "closed"
+        case .stopped: return "stopped"
+        case .waitingForBluetooth: return "waiting-for-bluetooth"
+        case .searching: return "searching"
+        case .connecting: return "connecting"
+        case .reconnecting: return "reconnecting"
+        case .checkingOwner: return "checking-owner"
+        case .opening: return "opening"
+        case .ready: return "ready"
+        }
+    }
+}
+#endif
