@@ -220,9 +220,23 @@ public enum LearnedCurveWords {
     /// The speed axis' name: "Minutes per 1%".
     public static func axis() -> String { TextCatalog.string("more_learned_axis") }
     /// The axis' top value: "5 min" (whole, or one decimal: niceCeiling's steps).
-    public static func minutes(_ value: Double) -> String {
+    public static func minutes(_ value: Double) -> String { minutes(value, locale: formatLocale()) }
+    /// With the locale Java's Fmt.decimal(Locale.getDefault(), …) formats in: "2.5 min", "2,5 min" (#723 review F05).
+    public static func minutes(_ value: Double, locale: Locale) -> String {
         let whole = abs(value - value.rounded(.toNearestOrEven)) < 1e-6
-        return TextCatalog.string("stats_charge_duration_minutes", whole ? String(ChargeViewJava.round(value)) : JavaFormat.fixed(value, 1))
+        return TextCatalog.string("stats_charge_duration_minutes", whole ? String(ChargeViewJava.round(value)) : decimal(value, 1, locale))
+    }
+    /// Fmt.locale(Locale.getDefault()): the phone's locale while English is shown (Fmt.legacy()), else the shown
+    /// language's display locale (Fmt.displayLocale).
+    static func formatLocale() -> Locale {
+        let shown = TextCatalog.language
+        return shown == "en" ? Locale.current : DisplayLocale.locale(language: shown, current: Locale.current)
+    }
+    /// Fmt.decimal: String.format(locale, "%.Nf", value): Java's half-up rounding, the locale's decimal separator, no grouping.
+    static func decimal(_ value: Double, _ decimals: Int, _ locale: Locale) -> String {
+        let text = JavaFormat.fixed(value, decimals)
+        let separator = locale.decimalSeparator ?? "."
+        return separator == "." ? text : text.replacingOccurrences(of: ".", with: separator)
     }
     /// An axis label: "50%".
     public static func percent(_ value: Int) -> String { TextCatalog.string("fmt_percent", String(value)) }
