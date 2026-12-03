@@ -713,5 +713,59 @@ final class HardwareSweepTests: XCTestCase {
         while rig.clock.nowMs - current.updatedMs <= HardwareSweep.chargingFreshMs { rig.clock.advance(100) }
         XCTAssertFalse(HardwareSweep.charging(session, nowMs: rig.clock.nowMs))
     }
+
+    /// Item 3: the link drops during the lock change, comes back reading the original, and drops again before the
+    /// after-snapshot. The first lines still name the lock, with what was last seen.
+    func testAnUnrestoredLockStaysFirstAfterTwoDrops() {
+        var first = false, second = false
+        let rig = Rig(battery: .idle)
+        rig.watch = { r in
+            if !first && r.changes.contains(where: { $0.request.feature == "lock" }) {
+                first = true
+                r.scooter.replies[.vehicle]![3] = 1 // the next connection reads Locked again
+                r.dropLink()
+            }
+            if first && !second, r.runner?.report.stopped == true {
+                second = true
+                r.reconnect = false
+                r.dropLink()
+            }
+        }
+        let report = rig.run(.init(mode: .run, lock: true)).report
+        XCTAssertTrue(second, HardwareSweep.text(report))
+        XCTAssertEqual(rig.changes.filter { $0.request.feature == "lock" }.count, 1)
+        XCTAssertTrue(report.afterMissing)
+        let lock = try! XCTUnwrap(report.steps.first { $0.control == "lock" })
+        XCTAssertFalse(lock.restored)
+        XCTAssertEqual(lock.lastReported, 1)
+        XCTAssertEqual(report.leftChanged.map(\.control), ["lock"])
+        XCTAssertEqual(report.leftChanged.first?.rereadAtEnd, false)
+        XCTAssertEqual(firstLine(report), "Electronic lock (lock) may be left changed: it was Locked before the sweep, and it last read Locked "
+                       + "(not re-read at the end). Set it back by hand.")
+        XCTAssertTrue(report.verdict.hasPrefix("FAIL: 1 control(s) may be left changed"), report.verdict)
+        XCTAssertEqual(rig.entry?.control, "lock")
+    }
+
+    /// Item 4: the lock is unlocked by hand (the handlebar PIN) after the first snapshot and before the lock step. The
+    /// warning names the first snapshot's value as the original, not the step's starting value.
+    func testAHandChangedLockIsLabelledFromTheFirstSnapshot() {
+        var flipped = false
+        let rig = Rig(battery: .idle)
+        rig.watch = { r in
+            if !flipped, let runner = r.runner, !runner.report.settingsBefore.isEmpty {
+                flipped = true
+                r.scooter.replies[.vehicle]![3] = 0 // unlocked by hand
+            }
+        }
+        let report = rig.run(.init(mode: .run, lock: true)).report
+        XCTAssertEqual(report.settingsBefore["lock"], 1)
+        let lock = try! XCTUnwrap(report.steps.first { $0.control == "lock" }, HardwareSweep.text(report))
+        XCTAssertEqual(lock.from, 0)
+        XCTAssertTrue(lock.restored)
+        XCTAssertEqual(report.settingsAfter["lock"], 0)
+        XCTAssertEqual(report.leftChanged.first?.originalLabel, "Locked")
+        XCTAssertEqual(firstLine(report), "Electronic lock (lock) may be left changed: it was Locked before the sweep, and it now reads Unlocked. "
+                       + "Set it back by hand.")
+    }
 }
 #endif

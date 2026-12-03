@@ -223,6 +223,8 @@ public enum HardwareSweep {
         public let originalLabel: String
         public let now: Int?
         public let nowLabel: String?
+        /// Whether `now` is from the after-snapshot; false: the last value seen before it (or none), not re-read at the end.
+        public var rereadAtEnd = true
     }
 
     public struct StepRecord: Codable, Equatable, Sendable {
@@ -697,7 +699,7 @@ public final class HardwareSweepRunner {
             record.changeMs = self.host.sweepNowMs - started
             var stopWhy: String?
             switch result {
-            case .confirmed: record.changeConfirmed = true
+            case .confirmed: record.changeConfirmed = true; record.lastReported = target
             case .alreadySet:
                 record.changeNote = "The scooter already read the new value: unexpected."
                 stopWhy = "\(key) already read \(record.toLabel) before it was changed: unexpected."
@@ -756,8 +758,9 @@ public final class HardwareSweepRunner {
         if record.restoreNote.isEmpty { record.restoreNote = Self.lockNotResent }
         waitReady(HardwareSweep.waitForReadyMs) { [weak self] s in
             guard let self else { return }
+            // What the next connection reads, else the last value seen (never cleared by a connection that read nothing).
             let now = s.flatMap { HardwareSweep.current($0, "lock") }
-            record.lastReported = now
+            record.lastReported = now ?? record.lastReported
             if appended, let at = self.report.steps.lastIndex(where: { $0.control == "lock" }) { self.report.steps[at] = record }
             else { self.report.steps.append(record) }
             self.stop("The connection dropped during the lock step. The sweep doesn't re-send the lock on a new connection: "
@@ -996,34 +999,46 @@ public final class HardwareSweepRunner {
         if options.mode == .run && !report.settingsBefore.isEmpty { afterSnapshot() } else { finish() }
     }
 
-    /// Every control this run may have left changed: a step not restored (unless it reads its original again), and a
-    /// swept control the after-snapshot found changed.
+    /// Every control this run may have left changed: a step not restored (unless the after-snapshot reads its original
+    /// again: a reading from a connection that dropped before the end doesn't count), and a swept control the
+    /// after-snapshot found changed (its original from the first snapshot, labelled as that value).
     private func leftChanged() -> [HardwareSweep.LeftChanged] {
         var out: [HardwareSweep.LeftChanged] = []
-        func nowLabel(_ step: HardwareSweep.StepRecord, _ v: Int?) -> String? {
+        func shown(_ step: HardwareSweep.StepRecord?, _ key: String, _ v: Int?) -> String? {
             guard let v else { return nil }
+            if key == "lock" { return HardwareSweep.lockLabel(v) }
+            guard let step else { return String(v) }
             return v == step.from ? step.fromLabel : v == step.to ? step.toLabel : String(v)
         }
         for step in report.steps where !step.restored {
-            let now = report.settingsAfter[step.control] ?? step.lastReported
-            if now == step.from { continue }
-            out.append(.init(control: step.control, original: step.from, originalLabel: step.fromLabel, now: now, nowLabel: nowLabel(step, now)))
+            let after = report.settingsAfter[step.control]
+            if after == step.from { continue }
+            let now = after ?? step.lastReported
+            out.append(.init(control: step.control, original: step.from, originalLabel: step.fromLabel, now: now,
+                             nowLabel: shown(step, step.control, now), rereadAtEnd: after != nil))
         }
         for d in report.differences where d.swept && !out.contains(where: { $0.control == d.control }) {
             let step = report.steps.last { $0.control == d.control }
-            out.append(.init(control: d.control, original: d.before ?? -1, originalLabel: step?.fromLabel ?? d.before.map(String.init) ?? "unknown",
-                             now: d.after, nowLabel: step.flatMap { nowLabel($0, d.after) } ?? d.after.map(String.init)))
+            out.append(.init(control: d.control, original: d.before ?? -1, originalLabel: shown(step, d.control, d.before) ?? "unknown",
+                             now: d.after, nowLabel: shown(step, d.control, d.after)))
         }
         return out
+    }
+
+    /// One first line for a control that may be left changed.
+    static func leftChangedLine(_ c: HardwareSweep.LeftChanged) -> String {
+        let now: String
+        if c.rereadAtEnd { now = "it now reads \(c.nowLabel ?? "unknown")" }
+        else if let last = c.nowLabel { now = "it last read \(last) (not re-read at the end)" }
+        else { now = "it wasn't read again" }
+        return "\(HardwareSweep.label(c.control)) (\(c.control)) may be left changed: it was \(c.originalLabel) before the sweep, and \(now). "
+            + "Set it back by hand."
     }
 
     /// The report's first lines, in order: what's left changed, a missing after-snapshot, the stop reason, an earlier step.
     private func composeTrouble() {
         report.leftChanged = leftChanged()
-        var lines = report.leftChanged.map {
-            "\(HardwareSweep.label($0.control)) (\($0.control)) may be left changed: it was \($0.originalLabel) before the sweep, and it now "
-                + "reads \($0.nowLabel ?? "unknown"). Set it back by hand."
-        }
+        var lines = report.leftChanged.map(Self.leftChangedLine)
         if report.afterMissing {
             lines.append("No fresh readings after the sweep: the after-snapshot is missing and nothing was compared. Check the swept controls by hand.")
         }
