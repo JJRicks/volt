@@ -39,6 +39,7 @@ on:
       - 'tests/run.sh'
       - 'build.sh'
       - 'tests/fixtures/ios-app-ride/*.csv'
+      - 'tests/fixtures/ios-app-relaunch-ride/*.csv'
       # The text catalog (ios/VoltKit/Sources/VoltKit/Text/Volt.xcstrings.json) and its cases come from Android's strings.
       - 'res/values*/strings*.xml'
       - 'l10n/lang/**'
