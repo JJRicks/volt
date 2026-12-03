@@ -20,7 +20,7 @@ struct BackupPage: View {
     @ObservedObject var flow: BackupFlow
     @State private var password = ""
     @State private var repeated = ""
-    @AccessibilityFocusState private var statusFocused: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         ScrollView {
@@ -38,6 +38,8 @@ struct BackupPage: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollDismissesKeyboard(.interactively)
+        // Renders only (-voltScroll bottom): the step's buttons in sight at the largest text.
+        .defaultScrollAnchor(UserDefaults.standard.string(forKey: "voltScroll") == "bottom" ? .bottom : nil)
         .background(VoltPalette.background.ignoresSafeArea())
         .fileImporter(isPresented: $flow.picking, allowedContentTypes: [.item], allowsMultipleSelection: false) { result in
             flow.picked(try? result.get().first)
@@ -207,24 +209,39 @@ struct BackupPage: View {
     /// One 48 pt checkbox row; its detail is spoken with its name (BackupActivity.checkRow).
     private func checkRow(id: String, label: String, detail: String, enabled: Bool, checked: Bool, warn: Bool,
                           toggle: @escaping (Bool) -> Void) -> some View {
-        Button { toggle(!checked) } label: {
-            HStack(alignment: .center, spacing: 10) {
-                Image(systemName: checked ? "checkmark.square.fill" : "square")
-                    .font(.title3)
-                    .foregroundStyle(enabled ? (checked ? VoltPalette.accent : VoltPalette.muted) : VoltPalette.muted.opacity(0.5))
-                    .accessibilityHidden(true)
-                Text(label)
-                    .font(VoltType.backupParagraph.font)
-                    .foregroundStyle(enabled ? VoltPalette.text : VoltPalette.muted)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
-                if !detail.isEmpty {
-                    Text(detail)
-                        .font(VoltType.backupDetail.font)
-                        .foregroundStyle(warn ? VoltPalette.accentText : VoltPalette.muted)
-                        .multilineTextAlignment(.trailing)
-                        .fixedSize(horizontal: false, vertical: true)
+        let box = Image(systemName: checked ? "checkmark.square.fill" : "square")
+            .font(.title3)
+            .foregroundStyle(enabled ? (checked ? VoltPalette.accent : VoltPalette.muted) : VoltPalette.muted.opacity(0.5))
+            .accessibilityHidden(true)
+        let name = Text(label)
+            .font(VoltType.backupParagraph.font)
+            .foregroundStyle(enabled ? VoltPalette.text : VoltPalette.muted)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+        let value = Text(detail)
+            .font(VoltType.backupDetail.font)
+            .foregroundStyle(warn ? VoltPalette.accentText : VoltPalette.muted)
+            .fixedSize(horizontal: false, vertical: true)
+        return Button { toggle(!checked) } label: {
+            Group {
+                if typeSize.isAccessibilitySize {
+                    // The largest sizes: the detail under the name, so neither breaks inside a word.
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        box
+                        VStack(alignment: .leading, spacing: 2) {
+                            name
+                            if !detail.isEmpty { value.multilineTextAlignment(.leading) }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.vertical, 8)
+                } else {
+                    HStack(alignment: .center, spacing: 10) {
+                        box
+                        name
+                        Spacer(minLength: 8)
+                        if !detail.isEmpty { value.multilineTextAlignment(.trailing) }
+                    }
                 }
             }
             .frame(minHeight: 48)

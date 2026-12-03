@@ -1,7 +1,7 @@
 # The iPhone's English outside the text catalog (tools/l10n/ios_english_check.py): flagged literals per
 # Swift file. Counts may only go down. Columns: file, count, why it is still there.
 file	count	why
-ios/App/Sources/Backup/AppBackupHost.swift	1	log message (os Logger interpolation), not shown
+ios/App/Sources/Backup/AppBackupHost.swift	2	log message (os Logger interpolation) and an assertion message, not shown
 ios/App/Sources/Connection/ScooterConnection.swift	2	log messages (os Logger interpolation), not shown
 ios/App/Sources/Theme.swift	4	font names
 ios/VoltKit/Sources/VoltKit/App/DashboardReadings.swift	1	Telemetry group id compared, not shown

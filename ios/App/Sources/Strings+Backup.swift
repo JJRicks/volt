@@ -4,6 +4,7 @@ import Foundation
 import VoltKit
 
 extension L {
+    static var ridesBackups: String { TextCatalog.string("rides_backups") }
     static var backupAndRestore: String { TextCatalog.string("more_backup_restore") }
     static var importAllTitle: String { TextCatalog.string("main_import_all_title") }
     static var importAllSummary: String { TextCatalog.string("main_import_all_summary") }

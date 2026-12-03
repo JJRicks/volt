@@ -89,7 +89,20 @@ final class BackupFlow: ObservableObject {
     var worker: (@escaping () -> Void) -> Void = { BackupFlow.queue.async(execute: $0) }
     var toMain: (@escaping () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) }
     var now: () -> Date = Date.init
-    var sizeText: (Int64) -> String = { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
+    var sizeText: (Int64) -> String = BackupFlow.shortSize
+    /// Formatter.formatShortFileSize (FLAG_SHORTER): 1000-based, "0 B", "950 B", "1.2 kB", "34 MB"; under 1 two decimals,
+    /// under 10 one, else none. Units are Android's English symbols.
+    static func shortSize(_ bytes: Int64) -> String {
+        var value = Double(bytes), unit = 0
+        let units = ["B", "kB", "MB", "GB", "TB", "PB"]
+        while value > 900 && unit < units.count - 1 { value /= 1000; unit += 1 }
+        let digits = unit == 0 ? 0 : value < 1 ? 2 : value < 10 ? 1 : 0
+        let number = NumberFormatter()
+        number.locale = AppSettingsState.displayLocale
+        number.minimumFractionDigits = digits
+        number.maximumFractionDigits = digits
+        return (number.string(from: NSNumber(value: value)) ?? String(Int(value))) + " " + units[unit]
+    }
     static let queue = DispatchQueue(label: "volt.backup", qos: .userInitiated)
 
     init(mode: Mode, storage: AppBackupStorage, preselect: String? = nil, folder: URL? = nil) {

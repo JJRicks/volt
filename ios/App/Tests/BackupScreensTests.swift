@@ -393,4 +393,28 @@ final class BackupScreensTests: XCTestCase {
         XCTAssertEqual(shared.count, 1)
         XCTAssertTrue(f.reviewNotes.contains(L.backupSharedUser(shared[0].name)), "\(f.reviewNotes)")
     }
+
+    /// Every backup and restore runs off the main thread (BackupFlow's worker): staging, planning and applying never touch
+    /// the main thread, so the pause can wait for the recorder's queue.
+    func testEveryOperationRunsOffTheMainThread() throws {
+        let p = try phone("threads")
+        var onMain: [String] = []
+        let lock = NSLock()
+        p.storage.boundary = { b in lock.lock(); if Thread.isMainThread { onMain.append(b) }; lock.unlock() }
+        var paused: [Bool] = []
+        p.storage.writers.register(.init(name: "probe", pause: { lock.lock(); paused.append(Thread.isMainThread); lock.unlock() }))
+        let f = BackupFlow(mode: .restore, storage: p.storage, folder: root.appendingPathComponent("session-threads"))
+        func settle(_ until: @escaping () -> Bool) {
+            let deadline = Date().addingTimeInterval(60)
+            while !until() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        }
+        f.picked(try file("complete.voltbackup")); settle { f.askingPassword && !f.running }
+        f.open(password: Self.password); settle { f.page == .categories && !f.running }
+        f.next(); settle { f.page == .review && !f.running }
+        XCTAssertEqual(f.page, .review, f.status)
+        f.apply(); settle { f.terminal && !f.running }
+        XCTAssertEqual(f.status, L.backupRestored)
+        XCTAssertEqual(paused, [false], "the writers paused once, off the main thread")
+        XCTAssertEqual(onMain, [], "no transaction boundary ran on the main thread")
+    }
 }

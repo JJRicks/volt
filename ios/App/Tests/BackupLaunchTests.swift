@@ -33,7 +33,13 @@ final class BackupLaunchTests: XCTestCase {
         let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, ridesRoot: folder)
         AppBackupHost.register(model)
         XCTAssertNil(AppBackupHost.busy(model), "idle: nothing recording, no library opening, no charging schedule work")
-        XCTAssertNoThrow(try storage.writers.whilePaused { XCTAssertTrue(storage.writers.paused) })
+        // Off the main thread, as every backup and restore runs (the pause drains the recorder's queue there).
+        let done = expectation(description: "paused and resumed off the main thread")
+        BackupFlow.queue.async {
+            XCTAssertNoThrow(try storage.writers.whilePaused { XCTAssertTrue(storage.writers.paused) })
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 30)
         XCTAssertFalse(storage.writers.paused)
     }
 

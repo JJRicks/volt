@@ -36,7 +36,10 @@ enum AppBackupHost {
         do { storage = try AppStartup.recoverBeforeStores { try makeStorage() } }
         catch { recoveryError = error; log.error("Backup recovery needs attention: \(String(describing: error), privacy: .public)") }
         #if DEBUG
-        debugActions()
+        // Off the main thread, as every backup and restore runs (BackupFlow's worker); launch waits for it.
+        let done = DispatchSemaphore(value: 0)
+        BackupFlow.queue.async { debugActions(); done.signal() }
+        done.wait()
         #endif
     }
 
@@ -52,8 +55,11 @@ enum AppBackupHost {
             onMain { reason = model.flatMap(busy) }
             return reason
         }, pause: { [weak model] in
+            // Every backup and restore runs off the main thread (BackupFlow's worker): there the pause can wait for the
+            // recorder's queue, and a ride start caught midway has reported itself on the main thread before busy is
+            // asked again. A pause on the main thread would miss it, so it's a programming error.
+            assert(!Thread.isMainThread, "Back up & restore must run off the main thread")
             onMain { model?.dropConnection() }
-            // The recorder's queued work finishes before BackupWriters asks busy again (a ride start caught midway).
             if !Thread.isMainThread { model?.rides.drain() }
         }))
     }

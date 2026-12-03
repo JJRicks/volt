@@ -453,20 +453,30 @@ final class AppBackupStoresTests: XCTestCase {
         XCTAssertEqual(p.storage.keys.keyText(for: b), "0B0B0B0B0B0B")
     }
 
-    /// name_default both ways: Android's own default name becomes the iPhone's empty name; an empty iPhone name is written
-    /// as Android stores one it chose (ScooterProfiles.createWithId); a typed name goes as typed, never with a stale flag.
+    /// name_default both ways. Restored: Android's own name becomes the iPhone's empty name where the iPhone can name the
+    /// model itself (the advertised model id), and stays where it can't (named from the owner's model answer). Written: an
+    /// empty name goes as the model's name when the iPhone knows it, else Android's literal default, with the flag; a typed
+    /// name goes as typed, never with a stale flag.
     func testDefaultNameBothWays() throws {
         let p = try phone("names")
+        let C = "C0000000-0000-4000-8000-00000000000C"
         var prefs = try p.storage.preferences()
         var profiles = prefs["profiles"] ?? OrderedMap()
-        profiles.put("items", .string("[{\"id\":\"\(A)\",\"name\":\"Scooter\",\"identity\":\"\",\"role\":0,\"mac\":\"02:00:00:00:00:A0\",\"serial\":\"\",\"name_default\":true},"
-            + "{\"id\":\"\(B)\",\"name\":\"Spare\",\"identity\":\"\",\"role\":0,\"mac\":\"02:00:00:00:00:B0\",\"serial\":\"\",\"name_default\":false}]"))
+        profiles.put("items", .string("[{\"id\":\"\(A)\",\"name\":\"UT5 MAX\",\"identity\":\"\",\"role\":0,\"mac\":\"02:00:00:00:00:A0\",\"serial\":\"\",\"pid_advertised\":\"25382\",\"name_default\":true},"
+            + "{\"id\":\"\(B)\",\"name\":\"Spare\",\"identity\":\"\",\"role\":0,\"mac\":\"02:00:00:00:00:B0\",\"serial\":\"\",\"name_default\":false},"
+            + "{\"id\":\"\(C)\",\"name\":\"GT5 Max\",\"identity\":\"\",\"role\":0,\"mac\":\"02:00:00:00:00:C0\",\"serial\":\"\",\"owner_model\":\"GT5 Max\",\"name_default\":true}]"))
         prefs.put("profiles", profiles)
         try p.storage.setPreferences(prefs)
-        XCTAssertEqual(p.storage.scooters.scooters.map(\.name), ["", "Spare"])
+        XCTAssertFalse(p.storage.scooters.scooters[0].modelName.isEmpty, "the iPhone names 25382 itself")
+        XCTAssertEqual(p.storage.scooters.scooters.map(\.name), ["", "Spare", "GT5 Max"])
         func items() throws -> [[String: Any]] { try JSONSerialization.jsonObject(with: Data(try p.storage.profileItems().utf8)) as! [[String: Any]] }
-        XCTAssertEqual(try items()[0]["name"] as? String, "Scooter"); XCTAssertEqual(try items()[0]["name_default"] as? Bool, true)
+        XCTAssertEqual(try items()[0]["name"] as? String, p.storage.scooters.scooters[0].modelName); XCTAssertEqual(try items()[0]["name_default"] as? Bool, true)
         XCTAssertEqual(try items()[1]["name"] as? String, "Spare"); XCTAssertEqual(try items()[1]["name_default"] as? Bool, false)
+        XCTAssertEqual(try items()[2]["name"] as? String, "GT5 Max")
+        // An unnamed scooter whose model the iPhone doesn't know: Android's literal default.
+        let d = UUID(uuidString: "D0000000-0000-4000-8000-00000000000D")!
+        p.storage.scooters.put(SavedScooter(id: d, name: "", hardwareAddress: "02:00:00:00:00:D0"))
+        XCTAssertEqual(try items()[3]["name"] as? String, "Scooter"); XCTAssertEqual(try items()[3]["name_default"] as? Bool, true)
         // Named on the iPhone after the restore: the extras' name_default true doesn't travel.
         var a = p.storage.scooters.scooter(UUID(uuidString: A)!)!
         a.name = "Commuter"; p.storage.scooters.put(a)

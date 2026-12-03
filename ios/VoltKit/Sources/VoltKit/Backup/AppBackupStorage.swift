@@ -139,10 +139,10 @@ public final class AppBackupStorage: BackupRestoreStorage {
         for s in scooters.scooters {
             var o = OrderedMap<BackupJsonValue>()
             o.put("id", .string(s.id.uuidString))
-            // ScooterProfiles.createWithId: a scooter its owner didn't name is stored as "Scooter" with name_default, which
-            // Android shows translated (or as the model); a typed name is the rider's (name_default false, whatever the
-            // extras kept from an earlier restore say).
-            o.put("name", .string(s.name.isEmpty ? Self.DEFAULT_NAME : s.name))
+            // A scooter its owner didn't name: Android stores the model's name there with name_default (or its literal
+            // default, "Scooter", when the model isn't known: ScooterProfiles.createWithId), and shows it translated. A
+            // typed name is the rider's (name_default false, whatever the extras kept from an earlier restore say).
+            o.put("name", .string(s.name.isEmpty ? (s.modelName.isEmpty ? Self.DEFAULT_NAME : s.modelName) : s.name))
             let kept = extras[s.id.uuidString].flatMap { try? BackupJson.parse($0, 8) }
             var flagKept = false
             if case let .object(more)? = kept { flagKept = more.contains("name_default") }
@@ -248,9 +248,13 @@ public final class AppBackupStorage: BackupRestoreStorage {
             guard let id = UUID(uuidString: p.id) else { throw BackupError("backup_engine_backup_invalid_scooter_profile_identifiers") }
             let old = scooters.scooter(id)
             let address = HardwareAddress(text: p.mac)?.text
-            // name_default: a name Android chose itself; the iPhone's empty name shows the model or its own default.
-            list.append(SavedScooter(id: id, name: p.nameDefault ? "" : p.name, peripheralID: address == old?.hardwareAddress ? old?.peripheralID : nil,
-                                     hardwareAddress: address, advertisedPid: p.pid, serial: p.serial.isEmpty ? nil : p.serial))
+            // name_default: a name Android chose itself. Where the iPhone can name the model itself (its advertised model
+            // id or serial), the empty name shows that; where it can't (Android named it from the owner's answer to the
+            // model question, which the iPhone doesn't read), Android's stored name stays.
+            var restored = SavedScooter(id: id, name: p.name, peripheralID: address == old?.hardwareAddress ? old?.peripheralID : nil,
+                                        hardwareAddress: address, advertisedPid: p.pid, serial: p.serial.isEmpty ? nil : p.serial)
+            if p.nameDefault && !restored.modelName.isEmpty { restored.name = "" }
+            list.append(restored)
             extras[id.uuidString] = p.extras
         }
         var removed: [UUID] = []
