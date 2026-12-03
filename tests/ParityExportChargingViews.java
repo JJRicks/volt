@@ -128,6 +128,14 @@ final class ParityExportChargingViews {
 
     /** Every saved recording of profile "one" in dir, newest first, with its journal and what each port makes of it. */
     static void emit(ParityExport.Json out, String name, File dir, List<List<String>> lists) throws Exception {
+        // The store names each recording with a random UUID: give them fixed ones in the store's own order, so every export is the same.
+        int index = 0;
+        for (ChargeSessionStore.HistorySession session : new ChargeSessionStore(dir).recordings("one")) {
+            File from = new File(dir, session.id + ".csv"), to = new File(dir, String.format("00000000-0000-4000-8000-%012d.csv", ++index));
+            long modified = from.lastModified();
+            if (!from.renameTo(to)) throw new IllegalStateException("Could not rename " + from);
+            to.setLastModified(modified);
+        }
         ChargeSessionStore store = new ChargeSessionStore(dir);
         List<ChargeSessionStore.HistorySession> sessions = store.recordings("one");
         List<String> charges = new ArrayList<>();
