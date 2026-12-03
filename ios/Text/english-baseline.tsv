@@ -55,6 +55,7 @@ ios/VoltKit/Sources/VoltKit/Replay/ReplayDigest+Rides.swift	1	replay kit digest 
 ios/VoltKit/Sources/VoltKit/Replay/ReplayDigest.swift	3	replay kit JSON field names for tools/ios/replay-compare.sh, not shown in the app
 ios/VoltKit/Sources/VoltKit/Rides/LearnedRangeEstimate.swift	15	range estimate reasons: English in Java too (LearnedRangeEstimate); move with Android
 ios/VoltKit/Sources/VoltKit/Rides/PhoneTrack.swift	3	GPX markup and its "Ride <id>" track name, Android's file bytes (PhoneRideStore.toGpx), not shown
+ios/VoltKit/Sources/VoltKit/Rides/RideAutoExport.swift	1	Java's own Unavailable message (RideAutoExport.run), not shown: the row and notice say it
 ios/VoltKit/Sources/VoltKit/Rides/RideChargeRule.swift	1	stored state encoding
 ios/VoltKit/Sources/VoltKit/Rides/RideExportEverything.swift	2	Java's own IOException text (RideExportEverything.write), not shown: the sheet says rides_toast_export_failed
 ios/VoltKit/Sources/VoltKit/Rides/RideJournal.swift	1	Java number spellings (Infinity)

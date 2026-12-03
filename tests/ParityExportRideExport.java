@@ -184,6 +184,9 @@ final class ParityExportRideExport {
                 out.open('[').str(s).str(RideExportEverything.value(s)).bool(RideExportEverything.isNumber(s)).close(']');
             out.close(']');
 
+            // Automatic copies (RideAutoExport): the waiting list, the row, the notice, names, and scripted passes.
+            auto(out);
+
             // StrictMath (fdlibm) on PhoneRideStore's kind of inputs. Not Math: a JVM may use its own sin and cos (this
             // Mac's arm64 JDK 11 differs from StrictMath by one unit in the last place for about 1 in 10 of these angles,
             // and Android's Math is bionic's libm), so only StrictMath gives the same golden on every machine.
@@ -514,4 +517,148 @@ final class ParityExportRideExport {
     }
     private static byte[] utf8(String s) { return s.getBytes(StandardCharsets.UTF_8); }
     private static void check(boolean ok, String what) { if (!ok) throw new AssertionError("ParityExportRideExport.matches: " + what); }
+
+    // ---- Automatic copies ----------------------------------------------------------------------------------------
+
+    private static void auto(ParityExport.Json out) throws IOException {
+        out.key("auto").open('{');
+        String[] stored = {null, "", "a", "a,b", "b,a,b", ",a,,b,", "a b", "x".replace("x", new String(new char[81]).replace('\0', 'z')),
+                "ok-1,BAD_ID,é,c", "1,2,3"};
+        out.key("lists").open('[');
+        for (String st : stored) {
+            opt(out.open('['), st);
+            out.open('['); for (String id : RideAutoExport.parse(st)) out.str(id); out.close(']');
+            out.str(RideAutoExport.add(st, "new-1")).str(RideAutoExport.add(st, "a")).str(RideAutoExport.add(st, null)).str(RideAutoExport.add(st, "bad id"));
+            out.str(RideAutoExport.remove(st, Arrays.asList("a", "zz"))).close(']');
+        }
+        out.close(']');
+        StringBuilder many = new StringBuilder();
+        for (int i = 0; i < RideAutoExport.MAX_PENDING; i++) { if (i > 0) many.append(','); many.append("r").append(i); }
+        String full = RideAutoExport.add(many.toString(), "last");
+        out.key("full").open('[').num(RideAutoExport.parse(full).size()).str(RideAutoExport.parse(full).get(0)).str(RideAutoExport.parse(full).get(RideAutoExport.MAX_PENDING - 1)).close(']');
+        out.key("rows").open('[');
+        for (boolean on : new boolean[]{false, true}) for (boolean folder : new boolean[]{false, true}) for (boolean granted : new boolean[]{false, true})
+            for (RideAutoExport.Problem p : RideAutoExport.Problem.values())
+                out.open('[').bool(on).bool(folder).bool(granted).str(p.name()).str(RideAutoExport.rowState(on, folder, granted, p).name()).close(']');
+        out.close(']');
+        out.key("notices").open('[');
+        for (RideAutoExport.Problem b : RideAutoExport.Problem.values()) for (RideAutoExport.Problem a : RideAutoExport.Problem.values())
+            for (RideAutoExport.Problem n : RideAutoExport.Problem.values()) for (boolean visible : new boolean[]{false, true})
+                out.open('[').str(b.name()).str(a.name()).str(n.name()).bool(visible).bool(RideAutoExport.notifies(b, a, n, visible))
+                        .str(RideAutoExport.notifiedAfter(b, a, n, visible).name()).close(']');
+        out.close(']');
+        out.key("problems").open('[');
+        for (String st : new String[]{null, "", "folder", "save", "FOLDER", "other"}) opt(out.open('['), st).str(RideAutoExport.Problem.of(st).name()).close(']');
+        out.close(']');
+        out.key("labels").open('[');
+        for (String id : new String[]{null, "", "primary", "primary:", "primary:Download/VoltRides", "primary:Download/VoltRides//", "1234-5678:Rides",
+                "msd:42", "primary:" + new String(new char[121]).replace('\0', 'x'), "a:b:c"})
+            opt(opt(out.open('['), id), RideAutoExport.folderLabel(id)).close(']');
+        out.close(']');
+        out.key("names").open('[');
+        for (long start : new long[]{0, 1800000000000L}) for (String id : new String[]{"5eed0000-0000-4000-8000-000000000001", "abc"}) {
+            String name = RideAutoExport.everythingName(id, start);
+            out.open('[').str(id).num(start).str(name).str(RideAutoExport.temporaryName(name)).close(']');
+        }
+        out.close(']');
+        out.key("normalize").open('[');
+        String[] legacyLabels = {"absent", "TRUE", "FALSE", "string true"};
+        Object[] legacyValues = {null, Boolean.TRUE, Boolean.FALSE, "true"};
+        for (int li = 0; li < legacyValues.length; li++) for (Object on : new Object[]{null, Boolean.FALSE}) {
+            Object legacy = legacyValues[li];
+            Map<String, Object> settings = new LinkedHashMap<>();
+            if (legacy != null) settings.put(RideAutoExport.LEGACY_ROUTE_CSV, legacy);
+            if (on != null) settings.put(RideAutoExport.ON, on);
+            boolean changed = RideAutoExport.normalize(settings);
+            out.open('[').str(legacyLabels[li]).str(String.valueOf(on)).bool(changed).str(String.valueOf(settings.get(RideAutoExport.ON)))
+                    .str(String.valueOf(settings.get(RideAutoExport.LEGACY_ROUTE_CSV))).close(']');
+        }
+        out.close(']');
+        out.key("passes").open('[');
+        for (Object[] pass : passes()) pass(out, pass);
+        out.close(']');
+        out.close('}');
+    }
+
+    /**
+     * Scripted passes: {name, pending ids, the rides' files (id: content; "-" deleted, "!" the source fails), the folder's
+     * files before (name: content), the folder's failures ("none" no folder, "open:<name>" unreachable when that file is
+     * opened, "create:<name>" and "rename:<name>" failing writes)}.
+     */
+    private static Object[][] passes() {
+        return new Object[][]{
+            {"two rides, empty folder", "a,b", "a=alpha;b=beta", "", ""},
+            {"the same bytes already there", "a", "a=alpha", "N(a)=alpha", ""},
+            {"a different file of the name replaced", "a", "a=alpha", "N(a)=old", ""},
+            {"a temporary left by an interrupted pass", "a", "a=alpha", "T(a)=part", ""},
+            {"a deleted ride needs no folder", "a,b", "a=-;b=-", "", "none"},
+            {"no folder stops at the first ride with a file", "a,b,c", "a=-;b=beta;c=gamma", "", "none"},
+            {"the folder gone at the second ride", "a,b,c", "a=alpha;b=beta;c=gamma", "", "open:N(b)"},
+            {"a write that fails keeps that ride and moves on", "a,b", "a=alpha;b=beta", "", "create:T(a)"},
+            {"a rename that fails removes its temporary", "a,b", "a=alpha;b=beta", "", "rename:T(a)"},
+            {"a source that fails keeps that ride", "a,b", "a=!;b=beta", "", ""},
+            {"empty", "", "", "N(a)=alpha", ""},
+        };
+    }
+
+    private static ParityExport.Json opt(ParityExport.Json out, String value) { return value == null ? out.nul() : out.str(value); }
+
+    private static String autoName(String spec) {
+        if (spec.startsWith("N(")) return RideAutoExport.everythingName(spec.substring(2, spec.length() - 1), 1800000000000L);
+        if (spec.startsWith("T(")) return RideAutoExport.temporaryName(RideAutoExport.everythingName(spec.substring(2, spec.length() - 1), 1800000000000L));
+        return spec;
+    }
+
+    private static void pass(ParityExport.Json out, Object[] pass) throws IOException {
+        File dir = Files.createTempDirectory("volt-parity-auto-").toFile();
+        try {
+            Map<String, String> rides = new LinkedHashMap<>();
+            for (String kv : ((String) pass[2]).split(";")) if (!kv.isEmpty()) rides.put(kv.substring(0, kv.indexOf('=')), kv.substring(kv.indexOf('=') + 1));
+            final Map<String, byte[]> files = new TreeMap<>();
+            for (String kv : ((String) pass[3]).split(";")) if (!kv.isEmpty()) files.put(autoName(kv.substring(0, kv.indexOf('='))), kv.substring(kv.indexOf('=') + 1).getBytes(StandardCharsets.UTF_8));
+            String failure = (String) pass[4];
+            String failAt = failure.contains(":") ? autoName(failure.substring(failure.indexOf(':') + 1)) : null;
+            List<String> log = new ArrayList<>();
+            RideAutoExport.Source source = id -> {
+                String content = rides.get(id);
+                if (content == null || content.equals("-")) return null;
+                if (content.equals("!")) throw new IOException("unreadable");
+                File staging = RideExportFiles.newStaging(dir, System.currentTimeMillis());
+                File file = new File(staging, RideAutoExport.everythingName(id, 1800000000000L));
+                Files.write(file.toPath(), content.getBytes(StandardCharsets.UTF_8));
+                return new RideAutoExport.Output(file.getName(), file, staging);
+            };
+            RideAutoExport.Folder folder = failure.equals("none") ? null : new RideAutoExport.Folder() {
+                public java.io.InputStream open(String name) throws IOException {
+                    log.add("open " + name);
+                    if (failure.startsWith("open:") && name.equals(failAt)) throw new RideAutoExport.Unavailable("gone");
+                    byte[] b = files.get(name); return b == null ? null : new java.io.ByteArrayInputStream(b);
+                }
+                public void delete(String name) { log.add("delete " + name); files.remove(name); }
+                public String create(String name, File data) throws IOException {
+                    log.add("create " + name);
+                    if (failure.startsWith("create:") && name.equals(failAt)) throw new IOException("full");
+                    files.put(name, Files.readAllBytes(data.toPath())); return name;
+                }
+                public void rename(String from, String to) throws IOException {
+                    log.add("rename " + from + " " + to);
+                    if (failure.startsWith("rename:") && from.equals(failAt)) throw new IOException("refused");
+                    files.put(to, files.remove(from));
+                }
+            };
+            RideAutoExport.Result result = RideAutoExport.run(RideAutoExport.parse((String) pass[1]), source, folder);
+            out.open('{').key("name").str((String) pass[0]).key("pending").str((String) pass[1]).key("rides").str((String) pass[2])
+                    .key("before").str((String) pass[3]).key("failure").str(failure);
+            out.key("finished").open('['); for (String id : result.finished) out.str(id); out.close(']');
+            out.key("saved").open('['); for (String name : result.saved) out.str(name); out.close(']');
+            out.key("problem").str(result.problem.name());
+            out.key("log").open('['); for (String line : log) out.str(line); out.close(']');
+            out.key("after").open('['); for (Map.Entry<String, byte[]> e : files.entrySet()) out.open('[').str(e.getKey()).str(new String(e.getValue(), StandardCharsets.UTF_8)).close(']'); out.close(']');
+            String[] left = dir.list();
+            out.key("stagingLeft").num(left == null ? 0 : left.length);
+            out.close('}');
+        } finally {
+            remove(dir);
+        }
+    }
 }
