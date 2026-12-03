@@ -100,11 +100,12 @@ final class BackupScreensTests: XCTestCase {
         for key in keys {
             XCTAssertFalse(settings.contains(key), "\(key) in the settings store", file: file, line: line)
             XCTAssertFalse(pasteboard.contains(key), "\(key) on the pasteboard", file: file, line: line)
-            let needles: [Data] = [Data(key.utf8), Data(key.lowercased().utf8), Data(OwnerIdentity(hex: key)!.withBytes { $0 })]
+            let bytes = Data(stride(from: 0, to: key.count, by: 2).map { i -> UInt8 in UInt8(key.dropFirst(i).prefix(2), radix: 16)! })
+            let needles: [Data] = [Data(key.utf8), Data(key.lowercased().utf8), bytes]
             for base in [p.storage.root, root.appendingPathComponent("picked")] {
-                guard let walker = FileManager.default.enumerator(atPath: base!.path) else { continue }
+                guard let walker = FileManager.default.enumerator(atPath: base.path) else { continue }
                 for case let path as String in walker where !path.hasSuffix(".voltbackup") {
-                    guard let data = try? Data(contentsOf: base!.appendingPathComponent(path)) else { continue }
+                    guard let data = try? Data(contentsOf: base.appendingPathComponent(path)) else { continue }
                     for n in needles { XCTAssertNil(data.range(of: n), "\(key) in \(path)", file: file, line: line) }
                 }
             }
@@ -220,7 +221,7 @@ final class BackupScreensTests: XCTestCase {
         f.setReplaceAll(true)
         f.next()
         XCTAssertEqual(f.page, .categories)
-        XCTAssertEqual(f.status, BackupError("backup_engine_replace_owner_key_unsaved").message)
+        XCTAssertEqual(f.status, TextCatalog.string("backup_engine_replace_owner_key_unsaved"))
         // A restore while a ride is being recorded: refused at apply with Android's words, the review kept.
         var recording = true
         p.storage.writers.register(.init(name: "test-rides", busy: { recording ? "service_stop_recording_first" : nil }))
@@ -257,10 +258,10 @@ final class BackupScreensTests: XCTestCase {
         try unlock(f)
         f.setReplaceAll(false)
         f.next(); f.reviewChoices()
-        p.storage.usableSpace = { _ in 0 }
+        p.storage.freeSpace = { _ in 0 }
         f.apply()
         XCTAssertEqual(f.page, .review)
-        XCTAssertEqual(f.status, BackupError("backup_engine_not_enough_free_storage", code: .noSpace).message)
+        XCTAssertEqual(f.status, TextCatalog.string("backup_engine_not_enough_free_storage"))
         XCTAssertEqual(try snapshot(p), before)
     }
 

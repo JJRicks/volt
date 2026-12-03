@@ -77,6 +77,9 @@ public final class AppBackupStorage: BackupRestoreStorage {
     public var layouts: DashboardLayoutReader
     /// Test seam: a named boundary inside this storage (keys written, scooters written), for faults and deaths.
     public var boundary: (String) throws -> Void = { _ in }
+    /// Test seam: the free space a restore checks (default: the volume's, as BackupRestoreStorage gives it).
+    public var freeSpace: ((URL) -> Int64)?
+    public func usableSpace(_ directory: URL) -> Int64 { freeSpace?(directory) ?? BackupSpace.usable(directory) }
 
     /// UserDefaults keys this storage owns (never Android's names): settings an iPhone doesn't register, carried as
     /// they are; a scooter's other profile fields; a namespace write in progress.
