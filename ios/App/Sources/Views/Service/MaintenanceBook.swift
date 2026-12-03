@@ -31,10 +31,11 @@ final class MaintenanceBook: ObservableObject {
 
     init(storage: MaintenanceKeeper.Storage) { keeper = MaintenanceKeeper(storage) }
 
-    /// Android's maintenanceScope(): "" without an active scooter.
+    /// Android's maintenanceScope(): the active scooter's id, or its simulation scope while one runs. A simulation with no
+    /// saved scooter counts on the bare simulation scope ("simulation"), in memory; with neither there is no document.
     static func scope(active: UUID?, simulating: Bool) -> String {
-        guard let id = active?.uuidString else { return "" }
-        return simulating ? MaintenanceKeeper.simulationScope(id) : id
+        if simulating { return MaintenanceKeeper.simulationScope(active?.uuidString) }
+        return active?.uuidString ?? ""
     }
 
     func load(_ scope: String) -> MaintenanceStore.Settings? { scope.isEmpty ? nil : keeper.load(scope) }

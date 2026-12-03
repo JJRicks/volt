@@ -1,0 +1,102 @@
+// Clean Home's seven subjects (CleanSubjects.java), in Home's order (HubPages.SUBJECTS): each row has the subject's
+// icon on a 33 pt raised tile, its name over a one-line summary, and the chevron; it opens the subject's page. While a
+// maintenance check is due an orange dot leads Service's summary. A subject with no known state shows no line and keeps
+// the row's height with its name centred. Each area registers its subject (AreaRegistry.subject); a subject the iPhone
+// doesn't have yet is left out (home-STATE.md lists them).
+
+import SwiftUI
+import VoltKit
+
+struct CleanSubjectsList: View {
+    @EnvironmentObject private var model: AppModel
+
+    /// The SF Symbol standing in for each HubPages.icon key (Android's Ui glyphs).
+    static func symbol(_ icon: String) -> String {
+        switch icon {
+        case "route": return "point.topleft.down.to.point.bottomright.curvepath"
+        case "bolt": return "bolt.fill"
+        case "bars": return "cellularbars"
+        case "bulb": return "lightbulb"
+        case "shield": return "shield"
+        case "wrench": return "wrench.and.screwdriver"
+        case "chart": return "chart.bar"
+        default: return "circle"
+        }
+    }
+
+    var body: some View {
+        let shown: [(String, AreaRegistry.Subject)] = HubPages.subjects.compactMap { id in AreaRegistry.shared.subjects[id].map { (id, $0) } }
+        VoltCard(padding: 0) {
+            VStack(spacing: 0) {
+                ForEach(Array(shown.enumerated()), id: \.element.0) { index, item in
+                    if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
+                    SubjectRow(id: item.0, subject: item.1)
+                }
+            }
+            .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+            .padding(.vertical, VoltMetrics.groupCardPaddingVertical)
+        }
+        .accessibilityIdentifier("home-subjects")
+    }
+}
+
+private struct SubjectRow: View {
+    let id: String
+    let subject: AreaRegistry.Subject
+    @EnvironmentObject private var model: AppModel
+    @ScaledMetric(relativeTo: .body) private var tile: CGFloat = 33
+
+    var body: some View {
+        let summary: String? = subject.summary(model)
+        let dot: Bool = summary != nil && subject.dot(model)
+        let title: String = HubPages.title(id) ?? id
+        NavigationLink(value: subject.route) {
+            HStack(spacing: 12) {
+                Image(systemName: CleanSubjectsList.symbol(HubPages.icon(id)))
+                    .voltSymbol(18)
+                    .foregroundStyle(VoltPalette.accentText)
+                    .frame(width: tile, height: tile)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(VoltPalette.raised))
+                    .accessibilityHidden(true)
+                ZStack(alignment: .leading) {
+                    // The row keeps the height it has with a summary while none is known, its name centred.
+                    words(title: title, summary: summary ?? " ", dot: false).hidden()
+                    words(title: title, summary: summary, dot: dot)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .voltSymbol(13, weight: .semibold)
+                    .foregroundStyle(VoltPalette.muted)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, 5)
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(summary ?? "")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("home-subject-" + id)
+    }
+
+    private func words(title: String, summary: String?, dot: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(VoltTypeSpec(.medium, 15.5, .body).font)
+                .foregroundStyle(VoltPalette.text)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            if let summary {
+                HStack(spacing: 6) {
+                    if dot { Circle().fill(ServicePalette.orange).frame(width: 8, height: 8) }
+                    Text(summary)
+                        .font(VoltTypeSpec(.regular, 13, .subheadline).font)
+                        .foregroundStyle(VoltPalette.muted)
+                        .lineLimit(1)
+                }
+            }
+        }
+    }
+}
