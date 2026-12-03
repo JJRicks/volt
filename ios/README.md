@@ -30,15 +30,31 @@ What runs where in CI:
 
 | Job | Runner | What it does |
 | --- | --- | --- |
-| `plan` | ubuntu | Seconds. Marks a second run for a commit that already has one going as a duplicate (its jobs skip), and decides whether a pull request needs the Mac. |
+| `plan` | ubuntu | Seconds. `tools/ci/ci_plan.py` (cases in `tests/ci-plan-test.py`, run by `tests/run.sh`) decides whether the run has anything to check and whether a pull request needs the Mac. |
 | `swift` | ubuntu, `swift:6.1.2-noble` container (the Swift version of the macOS runner's Xcode), pinned by digest | The text catalog checks (Python), then `swift build --build-tests` and `swift test`: VoltKit, ProbeCore, volt-digest, VoltBLE (empty off Apple platforms), every VoltKitTests and ProbeCoreTests case, parity cases included; then the replay kit (`tools/ios/replay-check.sh`, Java and Swift). Python 3 and OpenJDK 17 come from Ubuntu's packages. Builds and tests run as a plain user, because the storage tests that make a file read-only to fail a write don't fail as root. |
-| `app` | macos-15 | The app for the iOS Simulator (Debug and Release) and its unit tests, then `swift build` and `swift test` on macOS: the whole package, volt-probe and VoltBLE included, with every test, so the Apple code paths that Linux replaces are still tested on each pull request that reaches the Mac. |
+| `app` | macos-15 | The app for the iOS Simulator (Debug and Release) and its unit tests, then `swift build` and `swift test` on macOS: the whole package, volt-probe and VoltBLE included, with every test, so the Apple code paths that Linux replaces are still tested on each pull request that reaches the Mac; then the replay kit (`tools/ios/replay-check.sh`, Temurin 17 via setup-java) with its two backup steps, which only the Mac can run. |
 
-The `app` job skips a pull request whose every changed path (renames' old paths too) is Java (`src/`, `tests/`),
-`docs/`, parity data (`ios/Parity/`, which the Linux job replays) or Markdown outside `ios/App/`. Anything else runs it,
-and so do pushes to main and hand-started runs. Each job's concurrency group is per branch, so a newer commit cancels
-an older commit's waiting or running job, and nothing else does: a hand-started run for a commit that already has a
-run going skips its jobs instead of cancelling that run.
+What is skipped when (both workflows; paths include every renamed file's old path):
+
+| Check | Skipped when | Otherwise |
+| --- | --- | --- |
+| `swift`, `app` (iPhone workflow) | The run's commit is no longer the head of its branch or pull request (never for pushes to main: main's run is the backstop, and a later non-iPhone merge starts no run of this workflow), or another run for the same commit started earlier, hasn't finished, hasn't failed a job and hasn't skipped its Mac job (a re-run counts from when it was re-run). The run then cancels itself, so it never ends green. | They run. |
+| `app` | A pull request changes only `src/`, `tests/`, `docs/`, `ios/Parity/` or Markdown outside `ios/App/`, and none of it can change the backup parity data or the replay kit's backups (`ios/Parity/backup-*`, `src/com/jjricks/volt/Backup*.java`, `AppDataArchive`, `AppDataBackup`, `RideArchive`, `RideBackup`, `KeyBackups`, `tests/ParityExportBackup*.java`, `tests/RealData*.java`, `tests/Backup*.java`). | It runs, and always for pushes to main, hand-started runs, an unreadable or empty file list, or one at GitHub's 3000-file limit. |
+| `english-proof` (core workflow, `tests.yml`) | A pull request changes only `ios/`, `tests/ParityExport*.java` or `tests/parity-exports.tsv`. It shows as skipped. | It runs, under the same always-run cases. A release still proves zero English fallback over the whole app. |
+
+Each job's concurrency group is per branch, so a newer commit cancels an older commit's waiting or running job.
+
+The plan job and the core workflow's `changes` job fail if `tools/ci/ci_plan.py` crashes, and the jobs after them skip
+only on an explicit "false": a missing answer runs them.
+
+Known limits, accepted to keep the workflow readable:
+
+- **Re-run failed jobs** on an old commit doesn't re-run `plan`, so the still-the-head rule isn't applied again; the
+  re-run jobs then join the branch's groups and can cancel the newer commit's. Use it on the head only.
+- **A hand-started run stands down** for an earlier run of its commit whose Mac decision isn't known yet (its `plan`
+  hasn't finished). If that run then skips the Mac job, start the workflow again by hand.
+- **A commit pushed** between `plan` reading the head and the jobs starting isn't seen; the newer commit's own run
+  cancels the older jobs when its jobs start.
 
 Linux-only stand-ins (test-only; never compiled for the iPhone or the Mac):
 
@@ -59,8 +75,8 @@ Linux-only stand-ins (test-only; never compiled for the iPhone or the Mac):
   6.1's `FileManager.replaceItemAt` deletes the original and throws on Linux, so a same-directory `rename(2)` stands in.
 - **autoreleasepool** (`LinuxTestFiles.swift`, used by `RideJournal`; volt-digest has its own copy): Linux has no
   Objective-C runtime, so the pool just runs its body.
-- **volt-digest's memory figures** (standard error only): no Mach task info on Linux, so the footprint reads -1, and
-  `ru_maxrss` is in kilobytes there.
+- **volt-digest's memory figures** (standard error only): no Mach task info on Linux, so the footprint reads -1; the
+  peak converts `ru_maxrss` from kilobytes, as Linux reports it.
 - **Keychain**: `KeychainSecretBackend` is already Apple only; VoltKit's tests use `InMemorySecretBackend`, and the app's
   Keychain test runs in the `app` job.
 
