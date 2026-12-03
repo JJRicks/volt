@@ -113,7 +113,13 @@ final class SystemNoticeCenter: NSObject, NoticeCenter, UNUserNotificationCenter
         let content = UNMutableNotificationContent()
         content.title = request.title
         content.body = request.body
-        content.interruptionLevel = .passive
+        switch request.level {
+        case .passive: content.interruptionLevel = .passive
+        case .active: content.interruptionLevel = .active
+        case .timeSensitive: content.interruptionLevel = .timeSensitive
+        }
+        if request.sound { content.sound = .default }
+        if request.kind == .chargeAlert && request.sound { content.categoryIdentifier = SystemNoticeCenter.alarmCategory }
         content.threadIdentifier = request.kind.rawValue
         content.userInfo = ["kind": request.kind.rawValue, "scope": request.scope]
         let trigger = request.at.map { UNCalendarNotificationTrigger(dateMatching: $0, repeats: false) }
