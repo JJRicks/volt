@@ -187,6 +187,17 @@ final class ChargeAlertTests: XCTestCase {
         XCTAssertFalse(hub.sheetShown)
     }
 
+    func testHomesAlertsActionOpensTheSheet() throws {
+        // Home's default Alerts quick action on a model without a charge limit (F15): the sheet, not the Battery page.
+        let c = try connect()
+        var opened: [String] = []
+        CleanHomeQuickLogic.perform(QuickAccessActions.chargeAlertsId, connection: c, rides: model.rides,
+                                    open: { opened.append($0) }, alerts: hub)
+        XCTAssertTrue(hub.sheetShown)
+        XCTAssertEqual(opened, [])
+        XCTAssertTrue(transport.allChanges.isEmpty)
+    }
+
     func testChoicesAreSavedUnderAndroidsNames() throws {
         alertsOn(notify: true, alarm: true, chargeAt: 85)
         XCTAssertEqual(settings.string(forKey: "charge_alerts_" + scope), "charge=1;at=85;low=0;below=20;notify=1;alarm=1")

@@ -49,6 +49,12 @@ public final class BluetoothScooterLink: NSObject, ScooterLink {
     public var onLost: ((LinkError?) -> Void)?
     /// Checked at the radio boundary for every frame. A frame it refuses is never written (onWriteFinished(false)).
     public var writeFilter: (([UInt8]) -> Bool)?
+    /// iOS relaunched the app and restored these peripherals (state restoration: the pending connect and the
+    /// subscription it kept after ending the app). Called once, before Bluetooth's state, on the link's queue. The
+    /// peripherals are only held: nothing is connected, read or written until the app picks one (connect).
+    public var onRestore: (([CBPeripheral]) -> Void)?
+    /// The restored peripherals, by identifier, until the app takes one or lets it go.
+    public private(set) var restored: [UUID: CBPeripheral] = [:]
 
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
@@ -58,10 +64,16 @@ public final class BluetoothScooterLink: NSObject, ScooterLink {
     private var closed = false
     private let queue: DispatchQueue
 
-    public init(queue: DispatchQueue = .main) {
+    /// - Parameter restoreIdentifier: opts this central in to state restoration (iOS). The app makes one such central per
+    ///   process, before anything else touches Bluetooth; a second one with the same identifier would break restoration.
+    public init(queue: DispatchQueue = .main, restoreIdentifier: String? = nil) {
         self.queue = queue
         super.init()
-        central = CBCentralManager(delegate: self, queue: queue)
+        var options: [String: Any] = [:]
+        #if os(iOS)
+        if let restoreIdentifier { options[CBCentralManagerOptionRestoreIdentifierKey] = restoreIdentifier }
+        #endif
+        central = CBCentralManager(delegate: self, queue: queue, options: options.isEmpty ? nil : options)
     }
 
     /// Foreground scan with no service filter (the scooter doesn't advertise its service). Sightings are reported as
@@ -77,11 +89,54 @@ public final class BluetoothScooterLink: NSObject, ScooterLink {
         central.retrievePeripherals(withIdentifiers: [identifier]).first
     }
 
+    /// Connects, or takes a restored peripheral back: one still connected (with the service, characteristics and
+    /// subscription iOS kept) goes on from the step it needs (RestoredLink.step), never a new command; otherwise a
+    /// pending connect, which never times out.
     public func connect(_ target: CBPeripheral) {
         closed = false
         peripheral = target
         target.delegate = self
-        central.connect(target, options: nil)
+        restored[target.identifier] = nil
+        command = nil
+        statusCharacteristic = nil
+        let service = target.services?.first { $0.uuid == ScooterGATT.service }
+        let cmd = service?.characteristics?.first { $0.uuid == ScooterGATT.command }
+        let status = service?.characteristics?.first { $0.uuid == ScooterGATT.status }
+        let step = RestoredLink.step(Self.state(target.state), hasService: service != nil, hasCharacteristics: cmd != nil && status != nil,
+                                     notifying: status?.isNotifying == true)
+        switch step {
+        case .connect: central.connect(target, options: nil)
+        case .discoverServices:
+            onConnected?()
+            target.discoverServices([ScooterGATT.service])
+        case .discoverCharacteristics:
+            onConnected?()
+            if let service { target.discoverCharacteristics([ScooterGATT.command, ScooterGATT.status], for: service) }
+        case .subscribe, .ready:
+            command = cmd
+            statusCharacteristic = status
+            onConnected?()
+            if step == .ready {
+                queue.async { [weak self] in self?.onReady?() }
+            } else if let status {
+                target.setNotifyValue(true, for: status)
+            }
+        }
+    }
+
+    /// Lets a restored peripheral go (not the app's scooter): its connection is cancelled; nothing is sent to it.
+    public func release(_ identifier: UUID) {
+        guard let p = restored.removeValue(forKey: identifier) else { return }
+        central.cancelPeripheralConnection(p)
+    }
+
+    static func state(_ s: CBPeripheralState) -> RestoredLink.State {
+        switch s {
+        case .connected: return .connected
+        case .connecting: return .connecting
+        case .disconnecting: return .disconnecting
+        default: return .disconnected
+        }
     }
 
     // MARK: ScooterLink
@@ -116,6 +171,19 @@ public final class BluetoothScooterLink: NSObject, ScooterLink {
 }
 
 extension BluetoothScooterLink: CBCentralManagerDelegate {
+    #if os(iOS)
+    /// The first call of a relaunch for Bluetooth: the peripherals iOS kept. Each gets this delegate (so its events
+    /// aren't lost) and waits in `restored` for the app.
+    public func centralManager(_ c: CBCentralManager, willRestoreState dict: [String: Any]) {
+        let peripherals = (dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral]) ?? []
+        for p in peripherals {
+            p.delegate = self
+            restored[p.identifier] = p
+        }
+        onRestore?(peripherals)
+    }
+    #endif
+
     public func centralManagerDidUpdateState(_ c: CBCentralManager) {
         switch c.state {
         case .poweredOn: onBluetoothReady?()
@@ -159,6 +227,7 @@ extension BluetoothScooterLink: CBCentralManagerDelegate {
 
 extension BluetoothScooterLink: CBPeripheralDelegate {
     public func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
+        guard p == peripheral else { return } // a restored peripheral the app hasn't taken back
         guard let service = p.services?.first(where: { $0.uuid == ScooterGATT.service }) else {
             onLost?(.serviceMissing); close(); return
         }
@@ -166,6 +235,7 @@ extension BluetoothScooterLink: CBPeripheralDelegate {
     }
 
     public func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard p == peripheral else { return }
         command = service.characteristics?.first { $0.uuid == ScooterGATT.command }
         statusCharacteristic = service.characteristics?.first { $0.uuid == ScooterGATT.status }
         guard command != nil, let statusCharacteristic else { onLost?(.serviceMissing); close(); return }
@@ -173,23 +243,23 @@ extension BluetoothScooterLink: CBPeripheralDelegate {
     }
 
     public func peripheral(_ p: CBPeripheral, didUpdateNotificationStateFor ch: CBCharacteristic, error: Error?) {
-        guard ch.uuid == ScooterGATT.status else { return }
+        guard p == peripheral, ch.uuid == ScooterGATT.status else { return }
         if let error { onLost?(.notificationsFailed(error.localizedDescription)); close(); return }
         if ch.isNotifying { onReady?() }
     }
 
     public func peripheral(_ p: CBPeripheral, didUpdateValueFor ch: CBCharacteristic, error: Error?) {
-        guard ch.uuid == ScooterGATT.status, error == nil, let value = ch.value else { return }
+        guard p == peripheral, ch.uuid == ScooterGATT.status, error == nil, let value = ch.value else { return }
         onReceive?([UInt8](value))
     }
 
     public func peripheral(_ p: CBPeripheral, didWriteValueFor ch: CBCharacteristic, error: Error?) {
-        guard ch.uuid == ScooterGATT.command else { return }
+        guard p == peripheral, ch.uuid == ScooterGATT.command else { return }
         onWriteFinished?(error == nil)
     }
 
     public func peripheralIsReady(toSendWriteWithoutResponse p: CBPeripheral) {
-        guard awaitingWriteReady else { return }
+        guard p == peripheral, awaitingWriteReady else { return }
         awaitingWriteReady = false
         onWriteFinished?(true)
     }

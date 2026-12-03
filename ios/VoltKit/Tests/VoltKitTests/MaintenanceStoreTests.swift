@@ -136,6 +136,14 @@ final class MaintenanceStoreTests: XCTestCase {
         XCTAssertEqual(s.distance.accumulatedKm, before.distance.accumulatedKm, "the next reading on the new scooter adds nothing")
     }
 
+    /// Java's String.format prints a value that isn't finite as a word; JavaFormat.fixed must too, never trap (#715 review).
+    func testFixedOfNonFiniteIsJavas() {
+        XCTAssertEqual(JavaFormat.fixed(.nan, 1), "NaN")
+        XCTAssertEqual(JavaFormat.fixed(.infinity, 0), "Infinity")
+        XCTAssertEqual(JavaFormat.fixed(-.infinity, 2), "-Infinity")
+        XCTAssertEqual(JavaFormat.fixed(1.25, 1), "1.3")
+    }
+
     func testDefaults() {
         XCTAssertTrue(MaintenanceDefaults.forModel(nil).kind == .unknownModel && MaintenanceDefaults.forModel(" ").kind == .unknownModel, "no model name")
         XCTAssertTrue(MaintenanceDefaults.tasks.count == 8 && Set(MaintenanceDefaults.tasks).count == 8, "eight stable suggested task ids")

@@ -29,17 +29,17 @@
     "tr"
   ],
   "plain":{
-    "en":{"count":3541,"sha256":"7e682d041826d0245ca973d5a1eb51ee2e65ca3b8c8ab142732a1dfa1e054333"},
-    "de":{"count":3541,"sha256":"e4f57f8aefc896c095818bc3eb3191c58a51fd52c2a2e795391215159309007c"},
-    "es":{"count":3541,"sha256":"7943ab3dfc355b07f1afca7533e58c20373d0ee7c909bac401388545d8729ba9"},
-    "fr":{"count":3541,"sha256":"b83df9fd2772e64d8a953035219038687dedbbde0fe1dae5aa630d1f6b4b67f7"},
-    "it":{"count":3541,"sha256":"0023315f7db513c9923452b8fcb4ce33eef3554f063fd5b3e100f2be4304aefd"},
-    "nl":{"count":3541,"sha256":"5b86a714f3cd984b78123d92eafa3ca0c2726104da609eb84433d430ba1ada49"},
-    "pl":{"count":3541,"sha256":"7e0252e894bbbf33a44723a612223aadb06a5b479f1f6ddf64da7b69ec1804fc"},
-    "pt-BR":{"count":3541,"sha256":"6835f670d4e648e1f03013eb4cc3c7f14b4a25289bd464469b1112be43ebbdd4"},
-    "pt-PT":{"count":3541,"sha256":"7ebd3470cf70e38db679debfd02bd4dda934eeb01a5d6ec7c21e099d26857990"},
-    "sv":{"count":3541,"sha256":"7accb547e4e5507c59a11623b3101ff121ffe9e63d593295b1d604404449dc97"},
-    "tr":{"count":3541,"sha256":"6f669f433605f0954ec22802977f5c9e378a4d313f73f6241df33a01b60828c0"}
+    "en":{"count":3543,"sha256":"98577fdb767849ec4f6d7be5df0edbfce778e101185eb92f2b3a28c2eaa03c53"},
+    "de":{"count":3543,"sha256":"d1072090015d411ae859225d9004f91012ffbb0cd0d36adba8ead96193c24427"},
+    "es":{"count":3543,"sha256":"5d49da59367eef4c85efd88257897d9d0baafb859ef312d4a09e015db954be80"},
+    "fr":{"count":3543,"sha256":"dd8b1f40dd27cb00a1af796c737c34e89252ee7d7caaddb68adea68276d0550d"},
+    "it":{"count":3543,"sha256":"925c25f3809c8f207595ffde1328627207ff89996f514a25152f97b3ea0a06a3"},
+    "nl":{"count":3543,"sha256":"44c5e22c76a6049aaf250a5f283e7034164203400fcaedb67221e602af7b7878"},
+    "pl":{"count":3543,"sha256":"a9be3cbdffb85c160b93b96b7e94708c328b48277e66956d541ab8f860acb6dc"},
+    "pt-BR":{"count":3543,"sha256":"75093c0cb46a1d8c02f892e17f35bff8066315d0b488cf2c930b8daf083206fb"},
+    "pt-PT":{"count":3543,"sha256":"5f82aaf6588ed4e383933ac247e08028949ec0f7d5ba3111b16c5f56f146b9b0"},
+    "sv":{"count":3543,"sha256":"c27a646f2cdcdd2e3ac97723c9c5ee3725db05bf4bd3e094c58f1359cd5ef336"},
+    "tr":{"count":3543,"sha256":"080e6297384faa2981b2164c3b9ae30bc7f2cb78d79a4f57fb0a9dfd961fed6c"}
   },
   "readingLabels":[
     {"lang":"en","key":"battery_percent","fallback":"Battery charge (%)","full":"Battery charge (%)","label":"Battery charge (%)","expect":"Charge"},
