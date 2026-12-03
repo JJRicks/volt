@@ -118,6 +118,14 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// This scooter's charging estimate (Android's ScooterService composition): one per connection, its setup from the
     /// saved scooter and the session's model. No learned curves or usable capacity yet: the iPhone keeps no charges.
     private(set) var chargeEstimator: ChargeEstimator?
+    /// The latest computed charging estimate (its planning minutes and pack model), for the charge schedule's context.
+    private(set) var planningEstimate: ChargingEstimate.Result?
+    /// Hears every finished change of this connection's sessions (the charge schedule's driver).
+    var onChangeFinished: ((Session, ChangeOutcome) -> Void)?
+    /// Hears each change's frame as it goes out (the charge schedule's `sent`).
+    var onChangeSent: ((Session, MutationFrame) -> Void)?
+    /// The session clock (readings' updatedMs and the estimator use it).
+    var nowMs: Int64 { scheduler.nowMs }
     /// The model facts the charging view needs, from the open session's descriptor.
     private var noChargeLimit = false, chargeAlertsOffered = false
     /// Whether the estimator last saw the link up, so a drop is observed once (the observers' disconnected/linkLost).
@@ -221,6 +229,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         phase = opened ? .reconnecting : .connecting
     }
 
+    #if DEBUG
+    /// DEBUG only (WakeLogHook): each new session, before its first frame, so the wake log can tap it.
+    static var debugSessionStarted: ((Session) -> Void)?
+    #endif
+
     func transportReady() {
         guard !userClosed, !isStopped else { return }
         // The key boundary.
@@ -244,6 +257,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         panel.attach(s)
         // The last readings stay (dimmed) until this session opens and publishes its own: see adopt(_:).
         transport.attach(s)
+        #if DEBUG
+        ScooterConnection.debugSessionStarted?(s)
+        #endif
         s.linkReady()
         catchUp()
     }
@@ -321,7 +337,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         log.info("\(text, privacy: .public)")
     }
 
+    func sessionChangeSent(_ s: Session, _ frame: MutationFrame) { onChangeSent?(s, frame) }
+
     func sessionChangeFinished(_ s: Session, _ outcome: ChangeOutcome) {
+        // The charge schedule's writes (ChargeScheduleHub) hear every outcome first; they match their own session.
+        onChangeFinished?(s, outcome)
         // The panel's session, even when this connection already let it go (a change ends with its session).
         guard s === panel.session else { return }
         panel.finished(outcome, session: s)
@@ -388,20 +408,36 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         if let pref = chargeTimePref { prefs.set(pref, ChargeTimeReadings.encode(chargeTimePreferred)) }
     }
 
+    /// Charger for estimates (Android's charge_charger_<profile>): nil is Automatic. Saved scooters only.
+    var chosenCharger: ChargeSessionStore.Charger? {
+        guard let id = scooterID, let pref = PrefsRegistry.App.chargeCharger(id.uuidString), let raw = prefs.get(pref) else { return nil }
+        return ChargeSessionStore.Charger(rawValue: raw)
+    }
+
+    /// The owner's choice (nil: Automatic), kept for this scooter; the estimator takes it at once (its reference gate resets).
+    func setChosenCharger(_ charger: ChargeSessionStore.Charger?) {
+        guard let id = scooterID, let pref = PrefsRegistry.App.chargeCharger(id.uuidString) else { return }
+        prefs.set(pref, charger?.rawValue ?? "")
+        if let estimator = chargeEstimator { estimator.setup.chosenCharger = charger }
+        objectWillChange.send()
+        refresh()
+    }
+
     /// The estimator's setup for this session: the saved scooter's profile, the transport's serial, the model's products.
     private func chargeSetup(_ s: Session) -> ChargeEstimator.Setup {
         let d = s.descriptor
         // The simulation's charger is the one its scene plugged in (Android's simulation does the same); a real scooter's
-        // is Automatic: detection, then the learned match (none yet on iPhone).
+        // is the owner's Charger for estimates (chosenCharger), else Automatic: detection, then the learned match (none yet on iPhone).
         return ChargeEstimator.Setup(profile: chargeProfile, serial: s.serial ?? "",
                                      referenceProduct: ModelRegistry.chargeReferenceProduct(d), finishProduct: ModelRegistry.chargeFinishProduct(d),
-                                     chosenCharger: isSimulated ? SimulationScene.charger : nil)
+                                     chosenCharger: isSimulated ? SimulationScene.charger : chosenCharger)
     }
 
     /// One pass of Android's order: the frame through the charge observers (observe: a new reading arrived, or the link
     /// dropped), then the estimate every screen shows, held at plug-in (ChargeEstimator.estimate).
     private func updateCharging(observe: Bool) {
         guard let telemetry, let estimator = chargeEstimator else {
+            planningEstimate = nil
             if charging != nil { charging = nil }
             return
         }
@@ -413,6 +449,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         chargeLinked = linkUp
         // As Android: the plug-in hold ("Estimating time left") never applies while simulating.
         let estimate = estimator.estimate(frame)
+        planningEstimate = estimate.computed
         let shown = isSimulated ? estimate.computed : estimate.shown
         let next = ChargingDisplay.make(shown, level: frame.soc, noChargeLimit: noChargeLimit, alertsOffered: chargeAlertsOffered,
                                         slowdown: estimator.slowdownState(now),

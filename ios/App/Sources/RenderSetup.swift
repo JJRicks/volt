@@ -34,6 +34,8 @@
 //   -voltSettingsSheet appearance | textSize | language       with -voltRender settings: that sheet open over Settings
 //   -units mi | km | dual, -temperature_unit c | f            the unit settings (UserDefaults' argument domain); likewise
 //   -theme, -text_scale, -time_format, -app_language          Settings' choices (renders pass -theme system)
+//   -voltRender battery[-idle|-disconnected|-scheduled|-doneby|-doneby-sheet|-measuring|-result]   Battery & charging
+//                                                               (BatteryRenders)
 //   -dashboardLook volt | ios                                 the dashboard's look (also the DEBUG switch's setting)
 
 #if DEBUG
@@ -217,6 +219,8 @@ struct RenderSetup {
             #if DEBUG
             router.renderForget = model.store.scooters.first?.id
             #endif
+        case let s where s.hasPrefix("battery"):
+            BatteryRenders.prepare(s, model: model, router: router)
         default:
             break
         }

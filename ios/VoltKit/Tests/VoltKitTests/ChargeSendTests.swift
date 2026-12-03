@@ -226,4 +226,19 @@ final class ChargeSendTests: XCTestCase {
         XCTAssertEqual(S.clearLeftovers(dir.appendingPathComponent("missing")), 0)
         try? FileManager.default.removeItem(at: dir)
     }
+
+    /// Java's synchronized mailbox: the receiver is called under the lock, and may call back in (a recursive lock), so a
+    /// screen registering its replacement from inside the hand-over neither deadlocks nor loses an export.
+    func testReceiverMayCallBackIn() throws {
+        let dir = try folder("charge-reentry")
+        let box = S.Mailbox(); var later: [S.Export] = []
+        let next = S.Receiver { later.append($0) }
+        let first = S.Receiver { _ in box.unregister(next, false); box.register(next, 5) }
+        box.register(first, 0)
+        box.deliver(S.Export(file(dir, "a"), "M"), 1)
+        box.deliver(S.Export(file(dir, "b"), "M"), 2)
+        XCTAssertEqual(later.count, 1, "the newest receiver gets what follows")
+        try? FileManager.default.removeItem(at: dir)
+    }
 }
+

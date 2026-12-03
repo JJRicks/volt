@@ -149,6 +149,9 @@ public enum NightPlaces {
             let v = line.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
             if v.count < 6 { continue }
             guard let latitude = JavaText.parseDouble(v[3]), let longitude = JavaText.parseDouble(v[4]), let accuracy = JavaText.parseDouble(v[5]) else { continue }
+            // Not Java's: a NaN coordinate is skipped (the next fix, else the zone's city), where Android's Math.round(NaN)
+            // gives a place at latitude 0 (riding-logic-STATE.md, differences).
+            if !latitude.isFinite || !longitude.isFinite { continue }
             if Swift.abs(latitude) > 90 || Swift.abs(longitude) > 180 || !(accuracy >= 0) || accuracy > ACCURACY_M { continue }
             if latitude == 0 && longitude == 0 { continue }
             return NightSchedule.Place(latitude, longitude, .RIDE)

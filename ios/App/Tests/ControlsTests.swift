@@ -72,7 +72,7 @@ final class ControlsTests: XCTestCase {
         clock.advance(1_500)
         XCTAssertEqual(row(c, "charge_limit")?.current, 90)
         XCTAssertNil(row(c, "charge_limit")?.note, "success says nothing")
-        XCTAssertNil(row(c, "timed_charging"), "Scheduled charging stays off the iPhone page")
+        XCTAssertNil(row(c, "timed_charging"), "Scheduled charging is the Battery page's (ChargeScheduleController), not a panel row")
     }
 
     func testOutOfBoundsValuesAreNeverOffered() {

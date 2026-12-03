@@ -51,18 +51,19 @@ final class RidingNightParityTests: XCTestCase {
             check(day.kind.rawValue == r[5] as! String && day.riseMs == long(r[6]) && day.setMs == long(r[7]),
                   "day \(r[0]) \(r[4]): \(day) vs \(r[5]) \(r[6]) \(r[7])", &failures)
         }
-        // The sun's altitude goes through sin, cos, asin and atan2, where the JDK's intrinsics and Darwin's or glibc's libm
-        // may round a last bit differently: compared to 1e-9 degrees, with the exact count and the largest difference
-        // printed. The times it decides (rise, set, the nights' edges, whole milliseconds) are compared exactly above and below.
-        var exact = 0, largest = 0.0
+        // The sun's altitude goes through sin, cos, asin and atan2, where the JDK (whose intrinsics differ even between
+        // its own JIT and interpreter) and Darwin's or glibc's libm may round a last bit differently: the golden value is
+        // in micro-degrees and may differ by one. The times it decides (rise, set, the nights' edges, whole milliseconds)
+        // are compared exactly above and below.
+        var exact = 0
         for r in rows(s, "altitude") {
             let a = SunTimes.altitude(long(r[0]), d(r[1]), d(r[2]))
+            let micro = RidingValues.round(a * 1e6)
             checked += 1
-            if sameD(a, d(r[3])) { exact += 1 }
-            largest = max(largest, abs(a - d(r[3])))
-            check(abs(a - d(r[3])) <= 1e-9, "altitude \(r[0]) \(d(r[1])) \(d(r[2])): \(a) vs \(d(r[3]))", &failures)
+            if micro == long(r[3]) { exact += 1 }
+            check(abs(micro - long(r[3])) <= 1, "altitude \(r[0]) \(d(r[1])) \(d(r[2])): \(micro) vs \(long(r[3]))", &failures)
         }
-        print("sun altitude: \(exact) of \(rows(s, "altitude").count) bit-equal, largest difference \(largest) degrees")
+        print("sun altitude: \(exact) of \(rows(s, "altitude").count) equal in micro-degrees")
         for r in rows(s, "nights") {
             let got = SunTimes.nights(long(r[4]), long(r[5]), d(r[1]), d(r[2])).flatMap { $0 }
             let want = (r[6] as! [Any]).map { long($0) }

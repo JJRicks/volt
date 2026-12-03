@@ -156,7 +156,14 @@ public enum RidingFocus {
         return a <= b ? a : b
     }
     /// Java's Math.round(float).
-    static func round(_ x: Float) -> Int { x.isNaN ? 0 : Int((Double(x) + 0.5).rounded(.down)) }
+    /// Java's Math.round(float): NaN as 0, clamped to int's range.
+    static func round(_ x: Float) -> Int {
+        if x.isNaN { return 0 }
+        let r: Double = (Double(x) + 0.5).rounded(.down)
+        if r >= 2_147_483_647.0 { return Int(Int32.max) }
+        if r <= -2_147_483_648.0 { return Int(Int32.min) }
+        return Int(r)
+    }
 }
 
 /// RidingNameGroup.java: whether a group of labels shows icons, and what each shows.
