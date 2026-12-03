@@ -23,8 +23,8 @@ enum RidingOrientation {
     }
 }
 
-/// The app delegate's one job: the orientations above (UIApplicationDelegate's supportedInterfaceOrientationsFor).
-final class VoltAppDelegate: NSObject, UIApplicationDelegate {
+/// Riding mode's part of the app delegate (Restoration.swift's VoltAppDelegate): the orientations above.
+extension VoltAppDelegate {
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         RidingOrientation.allowed
     }
