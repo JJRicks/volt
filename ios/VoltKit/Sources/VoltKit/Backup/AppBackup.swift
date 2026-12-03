@@ -119,3 +119,33 @@ extension AppBackupStorage {
         try self.boundary(boundary)
     }
 }
+
+extension AppBackupStorage {
+    /// The `.voltrides` restore's view of the same stores (its own work folder).
+    public var rides: RideRestoreStorage { AppRideView(files: files, work: rideWork) }
+    struct AppRideView: RideRestoreStorage { let files: URL; let work: URL }
+}
+
+/// The app's first call at launch: an interrupted namespace write finished (AppBackupStorage's init) and an interrupted
+/// restore rolled back or cleaned (BackupRecovery.atLaunch), before anything opens a store or reads a setting, a
+/// scooter, a ride or a recording. Returns the storage for later backups; throws when recovery needs attention (the app
+/// then keeps its stores closed).
+public enum AppStartup {
+    /// Set once recovery has run in this process; stores may open only after it (AppStartup.requireRecovered).
+    nonisolated(unsafe) public private(set) static var recovered = false
+    @discardableResult
+    public static func recoverBeforeStores(_ make: () throws -> AppBackupStorage) throws -> AppBackupStorage {
+        let storage = try make()
+        try BackupRecovery.atLaunch(storage, rides: storage.rides)
+        recovered = true
+        return storage
+    }
+    /// For a store's opening: false (and an assertion in DEBUG) when recovery hasn't run first.
+    @discardableResult
+    public static func requireRecovered(_ what: String) -> Bool {
+        assert(recovered, what + " opened before backup recovery")
+        return recovered
+    }
+    /// Tests only.
+    static func reset() { recovered = false }
+}
