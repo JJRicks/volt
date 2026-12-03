@@ -79,13 +79,14 @@ private struct RoundAction: View {
                 } else {
                     Circle().fill(on ? VoltPalette.accent : VoltPalette.raised)
                 }
-                Image(systemName: CleanQuickActions.symbol(item.entry.icon, open: item.state?.open == true))
-                    .font(.system(size: 22, weight: .regular))
+                // Android's line glyph, 22 pt in the circle; a speedometer that isn't Ride has the max marker (roundGlyph).
+                VoltLineIcon(key: CleanQuickActions.glyph(item), size: 22,
+                             fallback: CleanQuickActions.symbol(item.entry.icon, open: item.state?.open == true))
                     .foregroundStyle(on ? Color.white : unknown ? VoltPalette.muted : VoltPalette.text)
                 if item.pending { ProgressView().scaleEffect(1.4).tint(VoltPalette.accentText) }
             }
             .frame(width: circle, height: circle)
-            .opacity(dimmed ? 0.55 : 1)
+            .opacity(dimmed ? 0.65 : 1) // QuickAccessGrid: a last-known or blocked circle at 65%
             if let text = name.text {
                 Text(text)
                     // Sized here already (Dynamic Type, Volt's text size, the row's one scale): no second scaling.
@@ -112,6 +113,12 @@ private struct RoundAction: View {
 }
 
 extension CleanQuickActions {
+    /// The line glyph a round action draws: the lock open while unlocked, Cruise's speedometer with the max marker.
+    static func glyph(_ item: CleanQuickItem) -> String {
+        let icon = item.entry.icon == "lock" && item.state?.open == true ? "unlock" : item.entry.icon
+        return HomeQuickActions.roundGlyph(item.id, icon)
+    }
+
     /// The SF Symbol for an entry's icon key (Android's Ui glyphs, as QuickAccessGrid draws them).
     static func symbol(_ icon: String, open: Bool) -> String {
         switch icon {

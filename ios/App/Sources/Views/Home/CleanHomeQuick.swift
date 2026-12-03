@@ -12,6 +12,8 @@ struct CleanHomeQuick: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var router: Router
     @ObservedObject var rides: RideController
+    /// Charge done by and the other charge actions read the schedule (its blocked reasons dim them).
+    @ObservedObject var schedule: ChargeScheduleHub
 
     var body: some View {
         let ids = model.homeQuickIDs()
@@ -22,7 +24,8 @@ struct CleanHomeQuick: View {
     private func row(_ key: String?) -> ControlPanel.Row? { CleanHomeQuickLogic.row(connection, key) }
 
     private func item(_ id: String, _ entry: QuickAccessActions.Entry) -> CleanQuickItem {
-        CleanHomeQuickLogic.item(id, entry, connection: connection, recording: rides.recording)
+        CleanHomeQuickLogic.item(id, entry, connection: connection, recording: rides.recording,
+                                 plan: schedule.view.map(HomeChargeQuick.Plan.init), measuring: schedule.measuring)
     }
 
     private func perform(_ id: String) {
@@ -40,8 +43,19 @@ enum CleanHomeQuickLogic {
         return connection.controls.sections.lazy.flatMap(\.rows).first { $0.key == key }
     }
 
-    static func item(_ id: String, _ entry: QuickAccessActions.Entry, connection: ScooterConnection, recording: Bool) -> CleanQuickItem {
+    static func item(_ id: String, _ entry: QuickAccessActions.Entry, connection: ScooterConnection, recording: Bool,
+                     plan: HomeChargeQuick.Plan? = nil, measuring: Bool = false) -> CleanQuickItem {
         let live = connection.controls.live
+        if let kind = HomeChargeQuick.kind(id) {
+            // QuickAccessGrid: the schedule's blocked reason dims the circle (Charge done by's plan look); the reason is
+            // what VoiceOver says of it.
+            let ready = connection.phase == .ready
+            let blocked = HomeChargeQuick.blocked(kind, plan: plan, live: ready, measuring: measuring)
+            let look = HomeChargeQuick.look(kind, plan: plan, live: ready, measuring: measuring)
+            let armed = plan?.doneByEnabled == true && kind == .doneBy
+            let spoken: String = blocked ?? TextCatalog.string(armed ? "common_on" : "common_off")
+            return CleanQuickItem(id: id, entry: entry, state: look, pending: plan?.busy == true, spokenState: spoken)
+        }
         if id == HomeQuickActions.record {
             let on = recording
             return CleanQuickItem(id: id, entry: entry, state: QuickActionLayout.State(look: on ? .on : .off, dimmed: false, open: false),

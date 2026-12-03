@@ -1,0 +1,164 @@
+// Android's shared line icons (Ui.drawSymbol), drawn the same way: paths on a 24-unit grid, a 1.8-unit round-capped
+// stroke, and the few filled parts where Android fills them. Home's subjects, quick actions and lock switch use these, so
+// Ride and Cruise show Android's two different speedometers and Battery and Controls Android's outlines. A key Android
+// draws that isn't here yet falls back to the nearest SF Symbol.
+
+import SwiftUI
+
+struct VoltLineIcon: View {
+    let key: String
+    var size: CGFloat
+    var fallback: String? = nil
+
+    static let drawn: Set<String> = ["speed", "speed_max", "speed_average", "clock", "history", "bulb", "stats", "chart", "analytics",
+                                     "battery", "rides", "route", "lock", "unlock", "bolt", "energy", "record", "chevron", "back",
+                                     "shield", "bars", "wrench", "gear", "search", "walk", "scooter", "check", "close", "plus", "home",
+                                     "dashboard", "power"]
+
+    var body: some View {
+        if VoltLineIcon.drawn.contains(key) {
+            Canvas { context, canvas in
+                VoltLineIcon.draw(key, in: &context, side: min(canvas.width, canvas.height))
+            }
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+        } else {
+            Image(systemName: fallback ?? "circle")
+                .font(.system(size: size * 0.8, weight: .regular))
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// One icon into a square of `side` points, in the context's foreground style.
+    static func draw(_ key: String, in context: inout GraphicsContext, side: CGFloat) {
+        let k = side / 24
+        context.scaleBy(x: k, y: k)
+        let shading = GraphicsContext.Shading.foreground
+        let style = StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)
+        var strokes = Path(), fills = Path()
+        switch key {
+        case "home", "dashboard":
+            strokes.addLines([CGPoint(x: 3, y: 10), CGPoint(x: 12, y: 3), CGPoint(x: 21, y: 10)])
+            strokes.addLines([CGPoint(x: 5, y: 9), CGPoint(x: 5, y: 21), CGPoint(x: 10, y: 21), CGPoint(x: 10, y: 15), CGPoint(x: 14, y: 15),
+                              CGPoint(x: 14, y: 21), CGPoint(x: 19, y: 21), CGPoint(x: 19, y: 9)])
+        case "scooter":
+            strokes.addEllipse(in: circle(5, 19, 2.6)); strokes.addEllipse(in: circle(20, 19, 2.6))
+            strokes.addLines([CGPoint(x: 5, y: 17), CGPoint(x: 8, y: 17), CGPoint(x: 11, y: 20), CGPoint(x: 17, y: 20)])
+            strokes.addLines([CGPoint(x: 20, y: 17), CGPoint(x: 16, y: 4), CGPoint(x: 12, y: 4)])
+        case "walk":
+            fills.addEllipse(in: circle(13.5, 3.5, 2))
+            strokes.addLines([CGPoint(x: 6, y: 12), CGPoint(x: 8, y: 8), CGPoint(x: 12, y: 7), CGPoint(x: 15, y: 11), CGPoint(x: 19, y: 12)])
+            strokes.addLines([CGPoint(x: 12, y: 7), CGPoint(x: 10.5, y: 14), CGPoint(x: 7, y: 21)])
+            strokes.addLines([CGPoint(x: 10.5, y: 14), CGPoint(x: 15, y: 16), CGPoint(x: 16.5, y: 21)])
+        case "speed", "speed_average", "speed_max":
+            // The speedometer; Max speed's needle points out to a solid marker past the dial's upper right.
+            let average = key == "speed_average", max = key == "speed_max"
+            arc(&strokes, CGRect(x: 3, y: 4, width: 18, height: 18), 160, 220)
+            strokes.move(to: CGPoint(x: 5, y: 18)); strokes.addLine(to: CGPoint(x: 19, y: 18))
+            strokes.move(to: CGPoint(x: 12, y: 15))
+            strokes.addLine(to: average ? CGPoint(x: 12, y: 8) : max ? CGPoint(x: 16.6, y: 9.2) : CGPoint(x: 17, y: 8))
+            fills.addEllipse(in: circle(12, 15, 1.7))
+            if average { fills.addEllipse(in: circle(12, 4, 2.4)) }
+            if max {
+                var mark = Path()
+                mark.addLines([CGPoint(x: 18.9, y: 6.1), CGPoint(x: 22.5, y: 5.3), CGPoint(x: 19.7, y: 2.5)]); mark.closeSubpath()
+                fills.addPath(mark); strokes.addPath(mark)
+            }
+        case "clock", "history":
+            let history = key == "history"
+            arc(&strokes, CGRect(x: 4, y: 4, width: 17, height: 17), history ? -75 : 0, history ? 305 : 360)
+            strokes.addLines([CGPoint(x: 12.5, y: 8), CGPoint(x: 12.5, y: 13), CGPoint(x: 16, y: 15)])
+            if history { strokes.addLines([CGPoint(x: 2, y: 4), CGPoint(x: 2, y: 10), CGPoint(x: 8, y: 10)]) }
+        case "bulb":
+            strokes.move(to: CGPoint(x: 9, y: 16.5))
+            strokes.addCurve(to: CGPoint(x: 5.5, y: 9), control1: CGPoint(x: 9, y: 13.8), control2: CGPoint(x: 5.5, y: 12.6))
+            strokes.addCurve(to: CGPoint(x: 12, y: 2.5), control1: CGPoint(x: 5.5, y: 5.3), control2: CGPoint(x: 8.4, y: 2.5))
+            strokes.addCurve(to: CGPoint(x: 18.5, y: 9), control1: CGPoint(x: 15.6, y: 2.5), control2: CGPoint(x: 18.5, y: 5.3))
+            strokes.addCurve(to: CGPoint(x: 15, y: 16.5), control1: CGPoint(x: 18.5, y: 12.6), control2: CGPoint(x: 15, y: 13.8))
+            strokes.closeSubpath()
+            line(&strokes, 9.5, 19.5, 14.5, 19.5); line(&strokes, 10.5, 22, 13.5, 22)
+        case "stats", "chart", "analytics":
+            line(&strokes, 4, 3, 4, 20); line(&strokes, 4, 20, 21, 20)
+            strokes.addLines([CGPoint(x: 7, y: 15), CGPoint(x: 11, y: 10), CGPoint(x: 15, y: 13), CGPoint(x: 21, y: 5)])
+        case "battery":
+            strokes.addRoundedRect(in: CGRect(x: 3, y: 6, width: 17, height: 12), cornerSize: CGSize(width: 2, height: 2))
+            line(&strokes, 22, 10, 22, 14)
+            fills.addRoundedRect(in: CGRect(x: 6, y: 9, width: 8, height: 6), cornerSize: CGSize(width: 1, height: 1))
+        case "rides", "route":
+            strokes.addEllipse(in: circle(6, 5, 2.5)); strokes.addEllipse(in: circle(18, 19, 2.5))
+            strokes.move(to: CGPoint(x: 6, y: 8))
+            strokes.addCurve(to: CGPoint(x: 19, y: 12), control1: CGPoint(x: 6, y: 14), control2: CGPoint(x: 19, y: 7))
+            strokes.addCurve(to: CGPoint(x: 9, y: 18), control1: CGPoint(x: 19, y: 16), control2: CGPoint(x: 9, y: 12))
+            strokes.addLine(to: CGPoint(x: 15, y: 18))
+        case "lock", "unlock":
+            strokes.addRoundedRect(in: CGRect(x: 5, y: 10, width: 14, height: 11), cornerSize: CGSize(width: 2, height: 2))
+            var shackle = Path()
+            arc(&shackle, CGRect(x: 8, y: 3, width: 8, height: 12), key == "unlock" ? 210 : 180, key == "unlock" ? 150 : 180)
+            strokes.addPath(shackle)
+            line(&strokes, 12, 14, 12, 17)
+        case "bolt", "energy":
+            strokes.addLines([CGPoint(x: 14, y: 2), CGPoint(x: 5, y: 14), CGPoint(x: 11, y: 14), CGPoint(x: 10, y: 22), CGPoint(x: 20, y: 10),
+                              CGPoint(x: 13, y: 10)])
+            strokes.closeSubpath()
+        case "power":
+            arc(&strokes, CGRect(x: 4, y: 4, width: 16, height: 16), -45, 270); line(&strokes, 12, 2, 12, 11)
+        case "record":
+            strokes.addEllipse(in: circle(12, 12, 8.5)); fills.addEllipse(in: circle(12, 12, 4.5))
+        case "chevron", "back":
+            let back = key == "back"
+            strokes.addLines([CGPoint(x: back ? 15 : 9, y: 5), CGPoint(x: back ? 8 : 16, y: 12), CGPoint(x: back ? 15 : 9, y: 19)])
+        case "search":
+            strokes.addEllipse(in: circle(10.5, 10.5, 6.5)); line(&strokes, 15.5, 15.5, 20.5, 20.5)
+        case "check":
+            strokes.addLines([CGPoint(x: 4, y: 12), CGPoint(x: 9, y: 17), CGPoint(x: 20, y: 6)])
+        case "close":
+            line(&strokes, 5, 5, 19, 19); line(&strokes, 5, 19, 19, 5)
+        case "plus":
+            line(&strokes, 12, 4, 12, 20); line(&strokes, 4, 12, 20, 12)
+        case "shield":
+            strokes.move(to: CGPoint(x: 12, y: 2)); strokes.addLine(to: CGPoint(x: 21, y: 6)); strokes.addLine(to: CGPoint(x: 19, y: 15))
+            strokes.addQuadCurve(to: CGPoint(x: 12, y: 22), control: CGPoint(x: 17, y: 20))
+            strokes.addQuadCurve(to: CGPoint(x: 5, y: 15), control: CGPoint(x: 7, y: 20))
+            strokes.addLine(to: CGPoint(x: 3, y: 6)); strokes.closeSubpath()
+        case "bars":
+            line(&strokes, 4, 20, 4, 16); line(&strokes, 9, 20, 9, 12); line(&strokes, 14, 20, 14, 8); line(&strokes, 19, 20, 19, 4)
+        case "wrench":
+            // An open-jawed head at the top right on a handle to the bottom left: drawn upright, turned 45°.
+            var w = Path()
+            arc(&w, CGRect(x: 7.5, y: 1.5, width: 9, height: 9), -55, 290)
+            w.addLines([CGPoint(x: 9.4, y: 2.3), CGPoint(x: 10.6, y: 5.2), CGPoint(x: 13.4, y: 5.2), CGPoint(x: 14.6, y: 2.3)])
+            w.addRoundedRect(in: CGRect(x: 10.3, y: 10.2, width: 3.4, height: 12.3), cornerSize: CGSize(width: 1.7, height: 1.7))
+            let turn = CGAffineTransform(translationX: 12, y: 12).rotated(by: .pi / 4).translatedBy(x: -12, y: -12)
+            strokes.addPath(w, transform: turn)
+        case "gear":
+            for i in 0..<32 {
+                let angle = Double(i) * .pi / 16 - .pi / 2
+                let radius: Double = i % 4 == 0 || i % 4 == 3 ? 10 : 7.8
+                let p = CGPoint(x: 12 + radius * cos(angle), y: 12 + radius * sin(angle))
+                if i == 0 { strokes.move(to: p) } else { strokes.addLine(to: p) }
+            }
+            strokes.closeSubpath()
+            strokes.addEllipse(in: circle(12, 12, 3.3))
+        default:
+            break
+        }
+        context.fill(fills, with: shading)
+        context.stroke(strokes, with: shading, style: style)
+    }
+
+    private static func circle(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) -> CGRect { CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r) }
+
+    private static func line(_ p: inout Path, _ x1: CGFloat, _ y1: CGFloat, _ x2: CGFloat, _ y2: CGFloat) {
+        p.move(to: CGPoint(x: x1, y: y1)); p.addLine(to: CGPoint(x: x2, y: y2))
+    }
+
+    /// Canvas.drawArc(oval, start, sweep): degrees clockwise from three o'clock, on the oval inside `rect`.
+    private static func arc(_ p: inout Path, _ rect: CGRect, _ start: Double, _ sweep: Double) {
+        var unit = Path()
+        // On screen (y down), angles grow clockwise; SwiftUI's `clockwise: false` draws that way.
+        unit.addArc(center: .zero, radius: 1, startAngle: .degrees(start), endAngle: .degrees(start + sweep), clockwise: false)
+        let t = CGAffineTransform(translationX: rect.midX, y: rect.midY).scaledBy(x: rect.width / 2, y: rect.height / 2)
+        p.addPath(unit, transform: t)
+    }
+}
