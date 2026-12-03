@@ -17,6 +17,7 @@ private struct AllRidesContent: View {
     @State private var visible = 20
     @State private var choosing = false
     @State private var comparing: [RideStore.Summary]?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let stopped = rides.rides
@@ -97,11 +98,8 @@ private struct AllRidesContent: View {
             choosing = true
         } label: {
             HStack(spacing: VoltMetrics.rowIconGap) {
-                Image(systemName: "rectangle.split.2x1")
-                    .voltSymbol(18).foregroundStyle(VoltPalette.accent)
-                    .frame(width: 40, height: 40)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(VoltPalette.raised))
-                    .accessibilityHidden(true)
+                // The words get the row's width at the accessibility sizes, so no word breaks.
+                if !typeSize.isAccessibilitySize { VoltIconSquare(symbol: "rectangle.split.2x1") }
                 Text(L.compareTwo).font(VoltType.body.font)
                     .foregroundStyle(loaded && possible ? VoltPalette.text : VoltPalette.muted)
                 Spacer(minLength: 8)
@@ -247,9 +245,14 @@ struct ComparisonSheet: View {
     let units: String
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var width: CGFloat = 0
 
     var body: some View {
-        NavigationStack {
+        let lines = RideHistoryText.comparison(a, b, units: units)
+        let stacked = Self.stacks(lines, names: [RideHistoryText.name(a), RideHistoryText.name(b)],
+                                  width: width > 0 ? width - 2 * VoltMetrics.pageSide : 0, typeSize)
+        return NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -257,21 +260,27 @@ struct ComparisonSheet: View {
                         Text(L.compareSheetTitle).font(VoltType.pageTitle.font).foregroundStyle(VoltPalette.text)
                             .accessibilityAddTraits(.isHeader)
                     }
-                    HStack(alignment: .top, spacing: 6) {
-                        Color.clear.frame(maxWidth: .infinity).layoutPriority(1.2)
-                        name(a)
-                        name(b)
+                    // The rides' names over their columns; when the rows stack, the names do too.
+                    if stacked {
+                        VStack(alignment: .leading, spacing: 8) { name(a, leading: true); name(b, leading: true) }
+                            .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+                    } else {
+                        HStack(alignment: .top, spacing: 6) {
+                            Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+                            name(a)
+                            name(b)
+                        }
+                        .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
                     }
-                    .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
                     SettingsGroup {
-                        let lines = RideHistoryText.comparison(a, b, units: units)
                         ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
                             if i > 0 { Divider().padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal) }
-                            CompareLineRow(line: line) { reason in model.rides.notify(reason) }
+                            CompareLineRow(line: line, stacked: stacked) { reason in model.rides.notify(reason) }
                         }
                     }
                 }
                 .padding(.horizontal, VoltMetrics.pageSide)
+                .background(GeometryReader { g in Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { _, w in width = w } })
                 .padding(.bottom, 20)
             }
             .background(VoltPalette.background.ignoresSafeArea())
@@ -281,25 +290,39 @@ struct ComparisonSheet: View {
         .accessibilityIdentifier("ride-compare")
     }
 
-    private func name(_ s: RideStore.Summary) -> some View {
-        VStack(alignment: .trailing, spacing: 2) {
+    /// One layout for every line: three columns while each word of every title, value and name fits its column at this
+    /// text size (Volt's own size included), else each line stacked, so no word ever breaks.
+    static func stacks(_ lines: [RideHistoryText.CompareLine], names: [String], width: CGFloat, _ size: DynamicTypeSize) -> Bool {
+        if size.isAccessibilitySize { return true }
+        guard width > 0 else { return false }
+        let column = (width - 2 * VoltMetrics.groupCardPaddingHorizontal - 12) / 3
+        let plain = VoltType.rowValue.uiFont(size), bold = VoltType.rowValue.weight(.bold).uiFont(size)
+        func fits(_ text: String, _ font: UIFont) -> Bool {
+            text.split(separator: " ").allSatisfy { (String($0) as NSString).size(withAttributes: [.font: font]).width <= column - 1 }
+        }
+        for line in lines where !fits(line.title, plain) || !fits(line.first, bold) || !fits(line.second, bold) { return true }
+        return !names.allSatisfy { fits($0, bold) }
+    }
+
+    private func name(_ s: RideStore.Summary, leading: Bool = false) -> some View {
+        VStack(alignment: leading ? .leading : .trailing, spacing: 2) {
             Text(RideHistoryText.name(s)).font(VoltType.rowValue.weight(.bold).font).foregroundStyle(VoltPalette.text)
-                .lineLimit(2).multilineTextAlignment(.trailing)
+                .lineLimit(leading ? nil : 2).multilineTextAlignment(leading ? .leading : .trailing)
             Text(RideFormat.monthDay(s.startWallMs)).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
+        .frame(maxWidth: .infinity, alignment: leading ? .leading : .trailing)
     }
 }
 
 private struct CompareLineRow: View {
     let line: RideHistoryText.CompareLine
+    let stacked: Bool
     let tap: (String) -> Void
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let notMeasured = RideHistoryText.notMeasured
         let content = Group {
-            if typeSize.isAccessibilitySize {
+            if stacked {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(line.title).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.text)
                     Text(line.first).font(VoltType.rowValue.weight(.bold).font)
@@ -310,7 +333,7 @@ private struct CompareLineRow: View {
             } else {
                 HStack(alignment: .center, spacing: 6) {
                     Text(line.title).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.text)
-                        .frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1.2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Text(line.first).font(VoltType.rowValue.weight(.bold).font)
                         .foregroundStyle(line.first == "—" ? VoltPalette.muted : VoltPalette.text)
                         .multilineTextAlignment(.trailing).frame(maxWidth: .infinity, alignment: .trailing)

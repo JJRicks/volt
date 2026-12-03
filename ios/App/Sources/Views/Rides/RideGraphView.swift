@@ -16,6 +16,7 @@ struct RideChartPanel: View {
     @State private var from = 0.0
     @State private var to = 1.0
     @State private var inspected = Double.nan
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// The series this chart offers: the scooter's (RideChartData.build without the phone's).
     static let shownKeys: Set<String> = ["power_w", "speed_kmh", "voltage_v", "battery_percent", "wh_per_distance"]
@@ -36,7 +37,7 @@ struct RideChartPanel: View {
                 chips(series, chosen: chosen, miles: miles)
                 plot(selected, duration: duration)
                     .frame(height: 280)
-                readout(selected)
+                readout(selected, at: cursor(duration))
                 zoomButtons(duration: duration)
             }
         }
@@ -154,11 +155,15 @@ struct RideChartPanel: View {
 
     // MARK: readout
 
-    private func readout(_ selected: [RideChartData.Series]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 0) {
+    /// Where the readout reads: the rider's cursor, else the ride's last sample (as RideChartView starts).
+    private func cursor(_ duration: Double) -> Double { inspected.isFinite ? inspected : duration }
+
+    private func readout(_ selected: [RideChartData.Series], at time: Double) -> some View {
+        // Wraps rather than scrolls sideways, so no chosen series' reading is ever half off the card.
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 280 : 140), spacing: 0, alignment: .topLeading)], alignment: .leading, spacing: 4) {
+            Group {
                 ForEach(selected, id: \.key) { s in
-                    let value = inspected.isFinite ? s.sampleAt(inspected) : nil
+                    let value = s.sampleAt(time) ?? (inspected.isFinite ? nil : s.values.last { $0.value?.isFinite == true })
                     let shown = Self.sampleValue(s, value)
                     let available = value?.value.map(\.isFinite) ?? false
                     VStack(alignment: .leading, spacing: 2) {
@@ -167,7 +172,7 @@ struct RideChartPanel: View {
                         Text(available ? L.chartCursorAt(Self.sampleTime(value!.time)) : "—").font(VoltType.caption.font)
                             .foregroundStyle(VoltPalette.muted).lineLimit(1)
                     }
-                    .frame(minWidth: 124, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(L.chartCellDescription(L.chartLabel(s.key),

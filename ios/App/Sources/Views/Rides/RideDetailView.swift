@@ -40,10 +40,7 @@ private struct RideDetailContent: View {
             }
         }
         .accessibilityIdentifier("ride-detail")
-        #if DEBUG
-        // Renders only (-voltScroll bottom): the lower sections in sight.
-        .defaultScrollAnchor(UserDefaults.standard.string(forKey: "voltScroll") == "bottom" ? .bottom : nil)
-        #endif
+        .defaultScrollAnchor(showsTop ? nil : .bottom)
         .onAppear(perform: load)
         // Leaving the page drops a chart preview still being read.
         .onDisappear { trend?.cancel(); trend = nil }
@@ -69,6 +66,15 @@ private struct RideDetailContent: View {
         }
     }
 
+    /// The heading, chart and tiles; a render of the lower sections (-voltScroll bottom, DEBUG only) leaves them out.
+    private var showsTop: Bool {
+        #if DEBUG
+        return UserDefaults.standard.string(forKey: "voltScroll") != "bottom"
+        #else
+        return true
+        #endif
+    }
+
     private func load() {
         reloadSummary()
         guard points == nil, trend == nil else { return }
@@ -84,13 +90,15 @@ private struct RideDetailContent: View {
     private func page(_ s: RideStore.Summary) -> some View {
         let d = RideHistoryText.details(s, units: units, temperature: temperature)
         return VoltPage(title: "") {
-            heading(s, d)
-            RideChartPanel(points: points, ride: s, units: units)
-            SettingsLabel(text: L.rideJourney)
-            RideStatTiles(tiles: d.journey, reasons: [d.journeyReason, nil, nil, nil], descriptions: [nil, nil, nil, nil]) { rides.notify($0) }
-            SettingsLabel(text: L.rideBatteryEnergy)
-            RideStatTiles(tiles: d.energyTiles, reasons: [nil, d.efficiencyReason, nil, nil],
-                          descriptions: [d.batteryDescription, nil, nil, nil]) { rides.notify($0) }
+            if showsTop {
+                heading(s, d)
+                RideChartPanel(points: points, ride: s, units: units)
+                SettingsLabel(text: L.rideJourney)
+                RideStatTiles(tiles: d.journey, reasons: [d.journeyReason, nil, nil, nil], descriptions: [nil, nil, nil, nil]) { rides.notify($0) }
+                SettingsLabel(text: L.rideBatteryEnergy)
+                RideStatTiles(tiles: d.energyTiles, reasons: [nil, d.efficiencyReason, nil, nil],
+                              descriptions: [d.batteryDescription, nil, nil, nil]) { rides.notify($0) }
+            }
             HStack(alignment: .center, spacing: 4) {
                 SettingsLabel(text: L.rideElectricalEnergy)
                 Button { rides.notify(d.directionReason) } label: {
@@ -396,3 +404,4 @@ struct RenameRideSheet: View {
         save(clean) { ok in saving = false; if ok { dismiss() } }
     }
 }
+
