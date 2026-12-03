@@ -74,6 +74,8 @@ final class RidingScreenTests: XCTestCase {
         // GPS route off: the record disc starts as Home's Record does (startFromTap), and this simulator's location
         // question would otherwise wait for an answer no test gives.
         settings.set(false, forKey: PrefsRegistry.App.phoneGps.name)
+        // The record disc asks for notifications from its tap: a stand-in center, never the simulator's real prompt.
+        AppModel.makeNoticeCenter = { FakeNoticeCenter() }
         clock = ManualScheduler()
         root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
         app = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
@@ -97,6 +99,7 @@ final class RidingScreenTests: XCTestCase {
         settings.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: root)
         RidingModel.reduceMotionOverride = nil
+        AppModel.makeNoticeCenter = { SystemNoticeCenter() }
     }
 
     /// Stands still until the stopped controls show (Android's stopped gate), at most ten scripted seconds.
