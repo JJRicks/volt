@@ -458,6 +458,7 @@ final class NotificationsTests: XCTestCase {
         XCTAssertEqual(planned("A").count, 1, "planned again, tagged")
         // Done: nothing left to fire.
         book.keeper.update("A") { $0.reminders.removeAll() }
+        poster.changed("A", forgotten: false)
         XCTAssertTrue(center.all.isEmpty)
     }
 
