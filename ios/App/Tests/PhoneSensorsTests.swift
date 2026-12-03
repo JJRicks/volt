@@ -79,6 +79,7 @@ final class PhoneSensorsTests: XCTestCase {
         m.rides.wallClock = { [unowned self] in self.w0 + self.clock.nowMs }
         m.phone.wallClock = { [unowned self] in self.w0 + self.clock.nowMs }
         m.phone.timerFlushes = false
+        m.rides.inForeground = { true } // the test host's own state varies with the suite; the scene's visibility decides here
         m.makeTransport = { [unowned self] _, _ in
             let t = RideScooterTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
             self.transport = t
