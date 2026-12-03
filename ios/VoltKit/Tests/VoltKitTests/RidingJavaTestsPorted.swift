@@ -1199,4 +1199,23 @@ final class RidingJavaTestsPorted: XCTestCase {
                            resumed && (riding || setting && recording), "\(bits)")
         }
     }
+
+    /// The review's case: a NaN coordinate in a phone-ride journal is skipped, never a crash and never latitude 0 (Android's
+    /// Math.round(NaN) gives 0 there; the iPhone differs on purpose). Rounding itself follows Java's for NaN and huge values.
+    func testNaNCoordinatesAndJavaRounding() {
+        let journal = "GPS,1,2,NaN,-116.2,5\nGPS,1,2,43.6,NaN,5\nGPS,1,2,43.61,-116.21,5\n"
+        let place = NightPlaces.firstFix(journal)
+        XCTAssertEqual(place?.latitude, 43.6)
+        XCTAssertEqual(place?.longitude, -116.2)
+        XCTAssertNil(NightPlaces.firstFix("GPS,1,2,NaN,NaN,5\n"))
+        XCTAssertEqual(RidingValues.round(.nan), 0)
+        XCTAssertEqual(RidingValues.round(.infinity), Int64.max)
+        XCTAssertEqual(RidingValues.round(-.infinity), Int64.min)
+        XCTAssertEqual(RidingValues.round(1e300), Int64.max)
+        XCTAssertEqual(RidingValues.round(-2.5), -2)
+        XCTAssertEqual(RidingFocus.round(Float.nan), 0)
+        XCTAssertEqual(RidingFocus.round(Float(1e30)), Int(Int32.max))
+        XCTAssertEqual(RidingFocus.round(-Float(1e30)), Int(Int32.min))
+        XCTAssertEqual(NightSchedule.Place(.nan, 10, .ZONE).latitude, 0, "a Place never traps, as Java's")
+    }
 }

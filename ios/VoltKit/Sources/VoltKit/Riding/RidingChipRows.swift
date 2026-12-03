@@ -195,7 +195,9 @@ public enum RidingChipPlace {
         private var chosen: [String: Bool] = [:]
         public init() {}
         public func choose(width: Int, height: Int, units: String?, _ choice: () -> Bool) -> Bool {
-            let key = "\(width)|\(height)|\(units ?? "\u{0}null")"
+            // Units nil and "" stay apart: a present unit is marked with "=", an absent one is NUL alone.
+            let unitsPart: String = units.map { "=" + $0 } ?? "\u{0}"
+            let key: String = String(width) + "|" + String(height) + "|" + unitsPart
             if let was = chosen[key] { return was }
             let now = choice()
             chosen[key] = now; keys.append(key)

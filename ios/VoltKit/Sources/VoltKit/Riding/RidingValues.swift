@@ -361,7 +361,14 @@ public final class RidingValues {
         return Reading(t.value, t.updatedMs, RidingValues.round(t.intervalMs), Swift.max(0, nowMs - t.updatedMs), t.sourceCmd)
     }
     /// Java's Math.round(double).
-    static func round(_ x: Double) -> Int64 { Int64((x + 0.5).rounded(.down)) }
+    /// Java's Math.round(double): floor(x + 0.5), with NaN as 0 and anything past Long's range clamped to it.
+    static func round(_ x: Double) -> Int64 {
+        if x.isNaN { return 0 }
+        let r: Double = (x + 0.5).rounded(.down)
+        if r >= 9_223_372_036_854_775_807.0 { return Int64.max }
+        if r <= -9_223_372_036_854_775_808.0 { return Int64.min }
+        return Int64(r)
+    }
     /// The measured interval of a key, or its nominal before any reading.
     public func intervalMs(_ key: String) -> Int64 { tracks[key].map { RidingValues.round($0.intervalMs) } ?? nominal(key) }
 
