@@ -12,11 +12,17 @@ struct CleanHomeQuick: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var router: Router
     @ObservedObject var rides: RideController
+    @State private var asking: CleanHomeQuickLogic.Ask?
 
     var body: some View {
         let ids = model.homeQuickIDs()
         let items: [CleanQuickItem] = ids.compactMap { id in HomeQuickActions.entry(id).map { item(id, $0) } }
         CleanQuickActions(items: items, tap: perform, edit: { router.homeEdit = .slots })
+            .confirmationDialog(asking?.caution ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+                                titleVisibility: .visible, presenting: asking) { ask in
+                Button(L.continueWord) { connection.change(ask.key, to: ask.value) }
+                Button(L.cancel, role: .cancel) {}
+            }
     }
 
     private func row(_ key: String?) -> ControlPanel.Row? { CleanHomeQuickLogic.row(connection, key) }
@@ -26,10 +32,10 @@ struct CleanHomeQuick: View {
     }
 
     private func perform(_ id: String) {
-        CleanHomeQuickLogic.perform(id, connection: connection, rides: rides) { page in
+        CleanHomeQuickLogic.perform(id, connection: connection, rides: rides, open: { page in
             guard AreaRegistry.shared.hasPage(page) else { return }
             router.path = HubPages.path(page).dropFirst().filter { AreaRegistry.shared.hasPage($0) }.map { Route($0) }
-        }
+        }, ask: { asking = $0 })
     }
 }
 
@@ -67,7 +73,12 @@ enum CleanHomeQuickLogic {
         ControlsPages.specs.first { $0.includes(key) }?.page
     }
 
-    static func perform(_ id: String, connection: ScooterConnection, rides: RideController, open: (String) -> Void) {
+    /// A change waiting for its confirmation (the official app's caution).
+    struct Ask: Identifiable, Equatable { let key: String; let value: Int; let caution: String; var id: String { "\(key)=\(value)" } }
+
+    /// - Parameter caution: the official app's confirmation for a change (ScooterConnection.caution; tests pass their own).
+    static func perform(_ id: String, connection: ScooterConnection, rides: RideController, open: (String) -> Void,
+                        ask: (Ask) -> Void = { _ in }, caution: ((String, Int) -> String?)? = nil) {
         if id == HomeQuickActions.record {
             let outcome = rides.recording ? rides.stop() : rides.start()
             if let words = RideController.words(outcome) { rides.notify(words) }
@@ -86,7 +97,12 @@ enum CleanHomeQuickLogic {
             if entry.directToggle, let r, r.kind == .toggle {
                 // A tap while its change is in flight is the same operation; an unread switch has nothing to flip.
                 guard !r.pending, let current = r.current, let off = r.options.first?.value, let on = r.options.last?.value else { return }
-                connection.change(r.key, to: current == off ? on : off)
+                let target = current == off ? on : off
+                // The official app's confirmation before some changes, as the Controls page asks it (ControlsView.pick;
+                // Android's confirmChange): the change goes only after Continue.
+                let words: String? = caution.map { $0(r.key, target) } ?? connection.caution(r.key, target)
+                if let words { ask(CleanHomeQuickLogic.Ask(key: r.key, value: target, caution: words)); return }
+                connection.change(r.key, to: target)
                 return
             }
             if let page = pageOf(feature.key) { open(page) }
