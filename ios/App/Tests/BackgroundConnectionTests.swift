@@ -459,6 +459,58 @@ final class BackgroundConnectionTests: XCTestCase {
         XCTAssertTrue(later.entries.contains { $0.key == "battery_percent" })
     }
 
+    /// #738 r1 F01: clearing readings history drops Home's last readings too (Android's clearHistory drops the display
+    /// cache): the one on screen now, and the kept ones a relaunch would show. Clear this scooter's and Clear all alike.
+    func testClearingHistoryDropsTheLastReadings() throws {
+        let c = try openAndConnect()
+        model.disconnect()
+        XCTAssertEqual(c.readings.batteryPercent, 67)
+        XCTAssertNotNil(LastKnownStore(defaults: settings).load(scooter.id))
+        let cleared = expectation(description: "cleared")
+        model.clearHistory(scooter.id.uuidString) { cleared.fulfill() }
+        wait(for: [cleared], timeout: 30)
+        XCTAssertNil(c.readings.batteryPercent)
+        XCTAssertNil(c.lastSeen)
+        XCTAssertNil(LastKnownStore(defaults: settings).load(scooter.id))
+        let relaunched = makeModel()
+        relaunched.showIdle(scooter.id)
+        XCTAssertNil(try XCTUnwrap(relaunched.connection).readings.batteryPercent, "nothing kept for a relaunch")
+        // Clear all: every scooter's kept readings, saved or not.
+        let other = UUID()
+        LastKnownStore(defaults: settings).save(LastKnownReadings(capturedWallMs: 1_700_000_000_000, entries: [.init(key: "battery_percent", value: "40 %", number: 40, sourceCmd: 0x72)]), for: other)
+        XCTAssertNotNil(LastKnownStore(defaults: settings).load(other))
+        let all = expectation(description: "all")
+        model.clearHistory(nil) { all.fulfill() }
+        wait(for: [all], timeout: 30)
+        XCTAssertNil(LastKnownStore(defaults: settings).load(other))
+    }
+
+    #if DEBUG
+    /// #738 r1 F04: Data & history's renders keep their history in a folder of their own; the app's real history file
+    /// is untouched by their clear and their made-up rows.
+    func testDataRendersLeaveTheRealHistoryAlone() throws {
+        let real = RideController.applicationSupport().appendingPathComponent("databases/" + TelemetryHistory.NAME)
+        let before = try? Data(contentsOf: real)
+        for name in ["data-storage", "data-storage-empty", "data-storage-off"] {
+            let scene = try XCTUnwrap(AreaRegistry.shared.scene(named: name))
+            let root = try XCTUnwrap(scene.options(name).ridesRoot, name)
+            XCTAssertEqual(root, DataArea.renderRoot)
+            XCTAssertTrue(root.path.hasPrefix(FileManager.default.temporaryDirectory.path))
+            let m = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, ridesRoot: root)
+            m.store.put(SavedScooter(name: "Render", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:09"))
+            scene.prepare(name, m, Router())
+            let done = expectation(description: name)
+            var stored: TelemetryHistory.Storage?
+            m.history.storage { stored = $0; done.fulfill() }
+            wait(for: [done], timeout: 60)
+            if name != "data-storage-empty" { XCTAssertGreaterThan(stored?.detailedRows ?? 0, 0, "the render's own file has its rows") }
+            m.history.close()
+        }
+        XCTAssertEqual(try? Data(contentsOf: real), before, "the real history file as it was")
+        try? FileManager.default.removeItem(at: DataArea.renderRoot)
+    }
+    #endif
+
     func testForgetDropsThem() throws {
         _ = try openAndConnect()
         model.disconnect()

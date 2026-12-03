@@ -9,10 +9,27 @@ final class HistoryObserverTests: XCTestCase {
 
     var calls: [Call] = []
     var enabled = true
-    lazy var observer = HistoryObserver(enabled: { self.enabled }) { self.calls.append(Call(profile: $0, snapshot: $1, session: $2, enabled: $3)) }
+    lazy var observer = HistoryObserver(enabled: { self.enabled }, firstCounter: 0) { self.calls.append(Call(profile: $0, snapshot: $1, session: $2, enabled: $3)) }
 
     func metric(_ key: String, _ number: Double, at mono: Int64, group: String = Telemetry.groupBattery) -> Metric {
         Metric(group: group, key: key, label: key, value: "\(number)", numericValue: number, sourceCmd: 0x70, updatedMs: mono)
+    }
+
+    /// #738 r1 F08: the counter starts at a random non-negative number with each launch (ScooterService's
+    /// new Random().nextLong() & Long.MAX_VALUE), so a relaunch's first session isn't the last launch's; ++ wraps as Java's.
+    func testTheSessionCounterStartsAtRandomAndWraps() {
+        var firsts = Set<Int64>()
+        for _ in 0..<4 {
+            var seen: Int64 = -1
+            let o = HistoryObserver(enabled: { true }) { _, _, session, _ in seen = session }
+            o.observe(profile: "A", linkUp: true, metrics: [metric("battery_percent", 80, at: 1000)], monoNow: 1000, wallNow: 1_800_000_000_000)
+            firsts.insert(seen)
+        }
+        XCTAssertGreaterThan(firsts.count, 1, "four launches, not all the same first session")
+        var seen: Int64 = 0
+        let o = HistoryObserver(enabled: { true }, firstCounter: Int64.max) { _, _, session, _ in seen = session }
+        o.observe(profile: "A", linkUp: true, metrics: [metric("battery_percent", 80, at: 1000)], monoNow: 1000, wallNow: 1_800_000_000_000)
+        XCTAssertEqual(seen, Int64.min, "Long.MAX_VALUE + 1, as Java's ++")
     }
 
     func testSessionsThrottleAndTheLinkEnding() {

@@ -91,8 +91,11 @@ public final class TelemetryHistory {
         }
     }
 
-    private func loadNow(_ db: HistorySQL, _ profile: String) throws -> Snapshot {
+    /// `lenient`: a malformed snapshot (a hand-edited restore) reads as none, so the next write replaces it instead of
+    /// failing every write for that scooter (#738 r1; Android's write throws on it). A database error still throws.
+    private func loadNow(_ db: HistorySQL, _ profile: String, lenient: Bool = false) throws -> Snapshot {
         if let row = try db.query("SELECT data FROM latest WHERE profile=?", [.text(profile)]).first, let data = row[0].text {
+            if lenient { return (try? HistoryJSON.decode(data)) ?? .empty }
             return try HistoryJSON.decode(data)
         }
         return .empty
@@ -121,7 +124,7 @@ public final class TelemetryHistory {
     }
 
     private func write(_ db: HistorySQL, _ profile: String, _ snapshot: Snapshot, _ session: Int64, _ enabled: Bool) throws {
-        let prior = try previous[profile] ?? loadNow(db, profile)
+        let prior = try previous[profile] ?? loadNow(db, profile, lenient: true)
         // A first report can race the async UI cache load; retain other saved metrics.
         var mergedReadings = prior.readings
         mergedReadings.putAll(snapshot.readings)

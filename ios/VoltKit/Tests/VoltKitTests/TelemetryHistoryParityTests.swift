@@ -1,7 +1,7 @@
 // The readings history against Android's TelemetryHistory, run by tools/ios/history-check.sh (golden):
 // ios/Parity/history-v1.json holds a scripted month and a half of readings for two scooters and what Android's own class
 // made of them (every table row, the latest snapshots, the charts' points at every window and over fixed ranges, the
-// storage counts, a clear, and the size-pressure case); ios/Parity/history-android.db is Android's database itself.
+// storage counts, a clear, and the size-pressure case); ios/Parity/history-android-db.bin is Android's database itself.
 // Doubles compare by their bits. Apple platforms only (the Linux build has no SQLite).
 //
 // With VOLT_HISTORY_OUT set (history-check.sh check), the iPhone records the same script, moved to now, into
@@ -181,7 +181,7 @@ final class TelemetryHistoryParityTests: XCTestCase {
     func testAndroidsDatabaseReadsTheSame() throws {
         let g = try Self.golden()
         let file = folder.appendingPathComponent(TelemetryHistory.NAME)
-        try FileManager.default.copyItem(at: Parity.folder.appendingPathComponent("history-android.db"), to: file)
+        try FileManager.default.copyItem(at: Parity.folder.appendingPathComponent("history-android-db.bin"), to: file)
         let clock = Clock()
         clock.now = g.end
         let h = Self.history(file, clock)

@@ -191,9 +191,13 @@ final class AppModel: ObservableObject {
     }
 
     /// ScooterService.clearHistory: readings reported before now are never written again for those scooters, then the
-    /// history's rows and snapshots go (nil: every scooter).
+    /// history's rows and snapshots go (nil: every scooter). Home's last readings go with them, as Android's display
+    /// cache does: the kept ones, and an offline connection's.
     func clearHistory(_ profile: String?, completion: @escaping () -> Void) {
         historyObserver.cleared(profile, monoNow: connection?.nowMs ?? 0)
+        let lastKnown = LastKnownStore(defaults: settings)
+        if let profile { if let id = UUID(uuidString: profile) { lastKnown.remove(id) } } else { lastKnown.removeAll() }
+        if let c = connection, let id = c.scooterID, profile == nil || profile == id.uuidString { c.historyCleared() }
         history.clear(profile, completion)
     }
 

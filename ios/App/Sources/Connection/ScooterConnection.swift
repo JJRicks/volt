@@ -575,6 +575,20 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         refresh()
     }
 
+    /// Clear readings history (Android drops the scooter's display cache): the readings kept from before go, and with no
+    /// link up so do the last session's, so Home shows none until the scooter reports again.
+    func historyCleared() {
+        keptTelemetry = nil
+        lastKnownWrittenMs = nil
+        if phase != .ready {
+            telemetry = nil
+            telemetryFromSession = false
+            lastSeen = nil
+            readings = .empty
+        }
+        refresh()
+    }
+
     /// What Home shows: the session's readings over the kept ones (displayMerging), never the other way round.
     private func shownTelemetry(_ t: Telemetry) -> Telemetry {
         guard let keptTelemetry, keptTelemetry !== t else { return t }

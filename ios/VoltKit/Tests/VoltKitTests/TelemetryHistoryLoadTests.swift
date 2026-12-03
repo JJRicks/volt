@@ -70,6 +70,26 @@ final class TelemetryHistoryLoadTests: XCTestCase {
         XCTAssertEqual(rows, 600 * Int64(Self.keys.count), "nothing lost across the pause")
     }
 
+    /// #738 r1 F09: a malformed latest snapshot (a hand-edited restore) doesn't fail every later write for its scooter:
+    /// the next record replaces it and its rows land.
+    func testAMalformedLatestSnapshotIsReplaced() throws {
+        let file = folder.appendingPathComponent(TelemetryHistory.NAME)
+        let first = TelemetryHistory(file: file, now: { 1_800_000_000_000 }, reply: { $0() })
+        first.record("A", Self.snapshot(1_800_000_000_000, 0), session: 1, enabled: true)
+        try first.worker.sync { try first.database().exec("UPDATE latest SET data='{not json' WHERE profile='A'") }
+        first.close(); first.drain()
+        let h = TelemetryHistory(file: file, now: { 1_800_000_000_000 }, reply: { $0() })
+        h.record("A", Self.snapshot(1_800_000_005_000, 1), session: 1, enabled: true)
+        var snapshot = HistorySnapshot.empty
+        h.load("A") { snapshot = $0 }
+        h.drain()
+        XCTAssertEqual(h.status, TelemetryHistory.STORED)
+        XCTAssertEqual(snapshot.capturedWallMs, 1_800_000_005_000)
+        XCTAssertEqual(snapshot.readings.values.count, Self.keys.count)
+        let rows: Int64 = try h.worker.sync { try h.database().int("SELECT COUNT(*) FROM detail") }
+        XCTAssertEqual(rows, 2 * Int64(Self.keys.count))
+    }
+
     /// A week of detail at Android's rate (a snapshot of eight readings every five seconds), recorded and read back,
     /// prints its numbers. Opt-in (VOLT_HISTORY_WEEK=1): it writes about a million rows and takes a while; it asserts
     /// what was kept, never how long it took.

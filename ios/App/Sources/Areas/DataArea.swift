@@ -12,6 +12,11 @@ extension Route {
 }
 
 final class DataArea: VoltArea {
+    #if DEBUG
+    /// The Data & history renders' own folder (their history database), in the app's temporary folder.
+    static let renderRoot = FileManager.default.temporaryDirectory.appendingPathComponent("volt-render-data", isDirectory: true)
+    #endif
+
     override class func register(_ r: AreaRegistry) {
         r.page(Route.moreReadings.page) { _ in MoreReadingsView() }
         r.page(Route.dataStorage.page) { _ in DataStorageView() }
@@ -21,7 +26,12 @@ final class DataArea: VoltArea {
             model.startSimulation()
             router.path = [.moreReadings]
         }
-        r.scene(["data-storage", "data-storage-empty", "data-storage-off"], savedScooters: true) { screen, model, router in
+        // Data & history's scenes keep their history in a folder of their own (#738 r1), never the app's real one: the
+        // scene clears it and writes made-up rows.
+        r.scene(["data-storage", "data-storage-empty", "data-storage-off"], savedScooters: true, options: { _ in
+            try? FileManager.default.removeItem(at: DataArea.renderRoot)
+            return AreaRegistry.ModelOptions(ridesRoot: DataArea.renderRoot)
+        }) { screen, model, router in
             // Made-up readings for the first saved scooter: about three hours of five-second snapshots, so every tier
             // has rows (an earlier render's history goes first).
             model.history.clear(nil) {}

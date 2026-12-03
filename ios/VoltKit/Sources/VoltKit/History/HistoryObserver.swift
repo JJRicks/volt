@@ -2,8 +2,9 @@
 // scooter is connected, every reading whose source report is new is taken with the wall time of that report; at most
 // every five seconds (and at once when the link ends, the scooter changes or the clocks jump apart by more than two
 // seconds) the snapshot goes to TelemetryHistory.record, each reading marked observed only while it is fresh by its own
-// rule (freshnessMs). A connection is one history session; the counter starts again with the app, as Android's does
-// with its service. Pure: the caller passes the readings, the clocks and where records go. The latest snapshot is kept
+// rule (freshnessMs). A connection is one history session; the counter starts at a random number with the app, as
+// Android's does with its service (ScooterService: new Random().nextLong() & Long.MAX_VALUE), so sessions of two launches
+// never share a number. Pure: the caller passes the readings, the clocks and where records go. The latest snapshot is kept
 // whether or not history is on; "history_enabled" (default on) decides only the timelines.
 import Foundation
 
@@ -25,9 +26,17 @@ public final class HistoryObserver {
     private var dirty = false
     private var clearCutoff: [String: Int64] = [:]
 
-    public init(enabled: @escaping () -> Bool, record: @escaping Record) {
+    /// `firstCounter`: where the session counter starts (random, as Android's; tests pass a fixed one).
+    public init(enabled: @escaping () -> Bool, firstCounter: Int64 = Int64.random(in: 0...Int64.max), record: @escaping Record) {
         self.enabled = enabled
         self.record = record
+        sessionCounter = firstCounter & Int64.max
+    }
+
+    /// Java's ++ on a long: wraps instead of trapping.
+    private func nextSession() -> Int64 {
+        sessionCounter = sessionCounter &+ 1
+        return sessionCounter
     }
 
     /// The current history session (tests).
@@ -47,8 +56,7 @@ public final class HistoryObserver {
             observedProfile = profile
             connected = true
             observedSources.removeAll()
-            sessionCounter += 1
-            session = sessionCounter
+            session = nextSession()
             lastWrite = nil
         }
         var readings = cache[profile]?.readings ?? OrderedMap()
@@ -57,8 +65,7 @@ public final class HistoryObserver {
         var updated = false
         if let last = lastClocks, abs((wallNow - last.wall) - (monoNow - last.mono)) > 2000 {
             persist(force: true, monoNow: monoNow)
-            sessionCounter += 1
-            session = sessionCounter
+            session = nextSession()
         }
         lastClocks = (wallNow, monoNow)
         for m in metrics {

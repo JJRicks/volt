@@ -7,7 +7,7 @@
 # SHA-1, cached in $NAVEE_BUILD_DIR/history-check (default .local/build/history-check).
 #
 #   history-check.sh golden   rewrites ios/Parity/history-v1.json (the script, Android's tables, snapshots, chart points
-#                             and the size-pressure case) and ios/Parity/history-android.db (Android's database)
+#                             and the size-pressure case) and ios/Parity/history-android-db.bin (Android's database)
 #   history-check.sh check    the iPhone records the same script (swift test, TelemetryHistoryParityTests, which writes
 #                             its database and its own reading of it), then Android's TelemetryHistory opens the
 #                             iPhone's database and must read back the same tables, snapshots, keys and points
@@ -39,8 +39,8 @@ JAVA=(java -cp "$BUILD/classes:$CP" com.jjricks.volt.HistoryCheck)
 
 case "${1:-check}" in
   golden)
-    "${JAVA[@]}" golden "$ROOT/ios/Parity/history-v1.json" "$ROOT/ios/Parity/history-android.db"
-    echo "history-check: wrote ios/Parity/history-v1.json and ios/Parity/history-android.db" ;;
+    "${JAVA[@]}" golden "$ROOT/ios/Parity/history-v1.json" "$ROOT/ios/Parity/history-android-db.bin"
+    echo "history-check: wrote ios/Parity/history-v1.json and ios/Parity/history-android-db.bin" ;;
   check)
     OUT="$BUILD/iphone"; rm -rf "$OUT"; mkdir -p "$OUT"
     (cd "$ROOT/ios" && VOLT_HISTORY_OUT="$OUT" swift test -j 4 --filter TelemetryHistoryParityTests 2>&1 | tail -3)
