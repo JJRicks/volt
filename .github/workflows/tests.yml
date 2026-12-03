@@ -132,8 +132,39 @@ jobs:
         run: bash android-tests/build.sh
       - name: Shipped languages through aapt (ship_check.py --aapt required)
         run: python3 tools/l10n/ship_check.py --aapt required
+  changes:
+    # Seconds on ubuntu: does english-proof need to run (tools/ci/ci_plan.py; its cases: tests/ci-plan-test.py)?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      english: ${{ steps.english.outputs.english }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/ci
+      - name: Does english-proof need to run?
+        id: english
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        # pipefail: a crash in the script fails this step instead of passing with no answer; english-proof reads only
+        # an explicit "false" as skip, so a missing answer runs it.
+        run: |
+          set -o pipefail
+          python3 -I tools/ci/ci_plan.py english --pr "$PR" | tee -a "$GITHUB_OUTPUT"
+
   english-proof:
     # Not on the private ARM workers, for the same reasons as android-build.
+    # Skipped (it shows as skipped) for a pull request that changes only iPhone files: everything under ios/, the parity
+    # exporters (tests/ParityExport*.java) and tests/parity-exports.tsv, renames' old paths included. The Android app
+    # reads none of them, so its English-fallback answer can't change. Anything else, pushes to main and hand-started
+    # runs always run it, and a release still proves zero English fallback over the whole app.
+    needs: changes
+    if: needs.changes.outputs.english != 'false'
     runs-on: ubuntu-latest
     # Measured 5.4 to 9.6 minutes over 8 runs (Nov 13 2026). It runs tests/run.sh, which alone has taken
     # up to 9.8 minutes in core-tests, plus three builds; 25 is about twice that slowest case.
