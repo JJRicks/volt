@@ -208,4 +208,29 @@ final class RideExportTests: XCTestCase {
         XCTAssertEqual(wide, "ride-\u{200B}2026-\u{200B}12-\u{200B}02_\u{200B}19-\u{200B}29-\u{200B}ea47eaf7-\u{200B}sensors.csv")
         XCTAssertEqual(wide.replacingOccurrences(of: "\u{200B}", with: ""), "ride-2026-12-02_19-29-ea47eaf7-sensors.csv")
     }
+
+    /// #729 F01: the phone recording is read on the export queue: with that queue held, the rides queue (which a stop
+    /// enters with queue.sync) is free, and the sheet's answer waits.
+    func testTheExportReadLeavesTheRidesQueueFree() throws {
+        let id = try seed()
+        let hold = DispatchSemaphore(value: 0)
+        RideController.exportQueue.async { hold.wait() }
+        var got: RideController.ExportRide?, done = false
+        rides.exportRide(id) { got = $0; done = true }
+        rides.queue.sync { }                  // the rides queue's quick part is done, the rest waits on the export queue
+        rides.queue.sync { }                  // and a stop's queue.sync would not wait behind it
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertFalse(done)
+        hold.signal()
+        spin { done }
+        XCTAssertEqual(got?.id, id)
+    }
+
+    /// #729 F02: every stop path ends Retry save's stale mode (the charge rule's and auto-stop's included): it is
+    /// cleared in stopped(), which they all go through.
+    func testAnyStopEndsTheStaleRetry() {
+        rides.staleRetry = true
+        rides.stopped(nil)
+        XCTAssertFalse(rides.staleRetry)
+    }
 }

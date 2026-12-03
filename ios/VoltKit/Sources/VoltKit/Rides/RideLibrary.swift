@@ -97,6 +97,9 @@ public final class RideLibrary {
             recoveredTail = RecoveredTail(linkDown: active.gapOpen, lastSpeedKmh: active.lastSpeed >= 0 ? active.lastSpeedKmh : nil, gapKind: kind)
             active.recover()
         }
+        // No ride recording: a marker left by a kill between STOP and its removal goes now (rides backups refuse a
+        // file they don't know in the rides folder).
+        if active == nil { try? files.removeItem(at: gapKindFile) }
         index?.prune(Set(found.map { $0.0 }), journalDirectory: directory)
     }
 

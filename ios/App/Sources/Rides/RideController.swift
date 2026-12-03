@@ -225,7 +225,7 @@ final class RideController: ObservableObject {
         return .stopped
     }
     /// The recovered ride's stale save failed: the next stop (Retry save) ends it as that recovery would have.
-    private(set) var staleRetry = false
+    internal(set) var staleRetry = false
 
     /// ScooterService.stopRide's IOException, on any stop path: the ride stays, its error says so, and End becomes
     /// Retry save.
@@ -541,9 +541,11 @@ final class RideController: ObservableObject {
         latestPoint = state.1
     }
 
-    /// After any stop: the live card goes, a short ride offers Undo, and the list reloads.
-    private func stopped(_ outcome: RideRecorder.StopOutcome?) {
+    /// After any stop (the rider's, auto-stop, a charge's end, a stale recovery): the live card goes, a short ride
+    /// offers Undo, Retry save's stale mode ends, and the list reloads.
+    func stopped(_ outcome: RideRecorder.StopOutcome?) {
         stepsHeld = false
+        staleRetry = false
         tickTimer?.invalidate(); tickTimer = nil
         holdBackground(false)
         rideEpoch += 1
