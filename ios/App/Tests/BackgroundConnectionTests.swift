@@ -325,6 +325,49 @@ final class BackgroundConnectionTests: XCTestCase {
         XCTAssertNil(state.heldNote)
     }
 
+    // MARK: Back up & restore stops the model under it (#724 review 2)
+
+    /// Android stops its service for BackupActivity's whole life. While the page is up, locking and unlocking the phone
+    /// or switching apps (during a restore, or after it and before Close Volt) connects to nothing and writes nothing.
+    func testTheBackupPageStopsTheModelUntilItIsReplaced() throws {
+        var transports = 0
+        model.makeTransport = { [unowned self] _, _ in
+            transports += 1
+            let t = SimScooterTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
+            self.transport = t
+            return t
+        }
+        model.appVisible(true)
+        clock.advance(3_000)
+        XCTAssertEqual(model.connection?.phase, .ready)
+        let opened = transports
+        model.stopForBackup()
+        XCTAssertNil(model.connection, "the page's opening ends the connection")
+        let kept = NSDictionary(dictionary: settings.dictionaryRepresentation())
+        let list = storage.load()
+        for _ in 0..<2 {
+            model.appVisible(false)
+            clock.advance(30_000)
+            model.appVisible(true)
+            clock.advance(3_000)
+        }
+        XCTAssertNil(model.connection, "no reconnect while the page is up")
+        XCTAssertNil(model.connect(scooter.id))
+        XCTAssertNil(model.autoConnectOnOpen())
+        XCTAssertEqual(transports, opened, "nothing sent")
+        XCTAssertEqual(NSDictionary(dictionary: settings.dictionaryRepresentation()), kept, "no setting written")
+        XCTAssertEqual(storage.load(), list, "the scooter list untouched")
+        XCTAssertTrue(MaintenanceJob.paused, "no background maintenance check meanwhile")
+        model.dropConnection()
+        XCTAssertEqual(NSDictionary(dictionary: settings.dictionaryRepresentation()), kept, "closing the page writes nothing either")
+        // The rebuilt model's check runs the next background refresh (#724 review 4).
+        var checks: [String] = []
+        MaintenanceJob.register { checks.append("first") }
+        MaintenanceJob.register { checks.append("rebuilt") }
+        MaintenanceJob.fire()
+        XCTAssertEqual(checks, ["rebuilt"])
+    }
+
     // MARK: last-known readings across a restart (Android's TelemetryHistory "latest")
 
     func testTheLastReadingsSurviveARestart() throws {
@@ -365,7 +408,7 @@ final class BackgroundConnectionTests: XCTestCase {
         _ = try openAndConnect()
         model.disconnect()
         XCTAssertNotNil(LastKnownStore(defaults: settings).load(scooter.id))
-        XCTAssertTrue(model.forget(scooter.id, ownerConfirmedSaved: true))
+        XCTAssertTrue(model.forgetAfterBackup(scooter.id))
         XCTAssertNil(LastKnownStore(defaults: settings).load(scooter.id))
     }
 
