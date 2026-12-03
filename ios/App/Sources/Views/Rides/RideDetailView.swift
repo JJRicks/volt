@@ -40,6 +40,10 @@ private struct RideDetailContent: View {
             }
         }
         .accessibilityIdentifier("ride-detail")
+        #if DEBUG
+        // Renders only (-voltScroll bottom): the lower sections in sight.
+        .defaultScrollAnchor(UserDefaults.standard.string(forKey: "voltScroll") == "bottom" ? .bottom : nil)
+        #endif
         .onAppear(perform: load)
         // Leaving the page drops a chart preview still being read.
         .onDisappear { trend?.cancel(); trend = nil }

@@ -232,7 +232,7 @@ public enum RideHistoryText {
     public static func automaticDescription(_ s: RideStore.Summary) -> String {
         if s.noMotionStop { return TextCatalog.string("rides_saved_automatically_no_motion_description") }
         if s.stopSwitchedOff { return TextCatalog.string("rides_saved_automatically_switched_off_description") }
-        if s.stopReasonName != RideStore.stopAutoQuiet { return TextCatalog.string("rides_saved_automatically_description") }
+        if s.stopReason != RideStore.stopAutoQuiet { return TextCatalog.string("rides_saved_automatically_description") }
         return TextCatalog.string(s.stopPhoneBluetoothOff ? "rides_saved_automatically_phone_bluetooth_description"
                                   : "rides_saved_automatically_quiet_description")
     }

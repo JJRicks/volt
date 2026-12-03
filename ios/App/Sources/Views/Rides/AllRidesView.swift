@@ -61,7 +61,18 @@ private struct AllRidesContent: View {
             }
         }
         .accessibilityIdentifier("all-rides")
-        .onAppear { rides.loadRecent() }
+        .onAppear {
+            rides.loadRecent()
+            #if DEBUG
+            if RenderRides.openComparison {
+                RenderRides.openComparison = false
+                let ids = rides.comparisonChoice
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    comparing = ids.compactMap { id in rides.rides.first { $0.id == id } }
+                }
+            }
+            #endif
+        }
         .sheet(isPresented: $choosing) {
             CompareChooser(rides: stopped, units: units, picked: rides.comparisonChoice.filter { id in stopped.contains { $0.id == id } }) { picked in
                 rides.comparisonChoice = picked
