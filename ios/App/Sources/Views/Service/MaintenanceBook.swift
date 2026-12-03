@@ -25,6 +25,9 @@ final class MaintenanceBook: ObservableObject {
     /// Tests and renders: the clock and the zone (Android's System.currentTimeMillis and ZoneId.systemDefault).
     var now: () -> Int64 = { Int64((Date().timeIntervalSince1970 * 1000).rounded(.down)) }
     var zone: () -> TimeZone = { TimeZone.current }
+    /// The notifications lane's check points (ScooterService.observeMaintenance): a scope's first reading of a connection
+    /// or a reading that changed the count (ended false), and the end of the connection that fed it (ended true).
+    var checkPoint: ((_ scope: String, _ ended: Bool) -> Void)?
 
     init(storage: MaintenanceKeeper.Storage) { keeper = MaintenanceKeeper(storage) }
 
@@ -55,9 +58,11 @@ final class MaintenanceBook: ObservableObject {
     @discardableResult
     func observe(_ scope: String, km: Double, bits: Int) -> MaintenanceDistance.Outcome? {
         guard !scope.isEmpty else { flush(); return nil }
-        if scope != fed { flush(); fed = scope }
+        let first = scope != fed
+        if first { flush(); fed = scope }
         let outcome = keeper.observe(scope, km, bits, now())
         if outcome != nil { revision += 1 }
+        if first || outcome != nil { checkPoint?(scope, false) }
         return outcome
     }
 
@@ -65,7 +70,9 @@ final class MaintenanceBook: ObservableObject {
     func flush() {
         guard !fed.isEmpty else { return }
         keeper.flush(fed)
+        let ended = fed
         fed = ""
+        checkPoint?(ended, true)
     }
 
     /// The app left the screen: writes what was counted, and goes on counting on the same scope.

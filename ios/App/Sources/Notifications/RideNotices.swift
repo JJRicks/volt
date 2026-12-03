@@ -1,0 +1,87 @@
+// A ride that ends by itself (Android's ScooterService.autoStopRide and showAutoStopNotice, id 72): the notice when Volt
+// ended a ride automatically, withdrawn when a new ride begins.
+//
+// What iOS can't do and how it's handled: Android's service ticks every second, so a countdown (parked grace, went
+// quiet, no motion) ends the ride on time even out of sight. A suspended iPhone app runs no timers: the ride is ended at
+// the next wake, as of the countdown's deadline (RideController.overdueStop). So while a countdown runs and Volt is out of
+// sight (about to be suspended), a notice is planned for the deadline, saying only that the ride ended ("Ride ended
+// automatically", true whether the ride is then kept or too short to keep); it is withdrawn if the ride goes on. The stop
+// itself, when Volt runs it, posts Android's notice in its place (or withdraws it for a ride too short to keep, which
+// Android doesn't announce).
+
+import Foundation
+import VoltKit
+
+final class RideNotices {
+    private let notices: Notices
+    /// The scooter a ride is being recorded on (its saved id), "" with none.
+    private let scope: () -> String
+    private let visible: () -> Bool
+    private let zone: () -> TimeZone
+    /// The running countdown's deadline as a wall time, nil with none.
+    private(set) var deadlineWall: Int64?
+    /// The scope a planned notice was planned for.
+    private var plannedScope: String?
+    /// The scope of the last notice posted (Android's single id 72: a new ride withdraws it whatever the scooter).
+    private var postedScope: String?
+
+    init(notices: Notices, scope: @escaping () -> String, visible: @escaping () -> Bool, zone: @escaping () -> TimeZone) {
+        self.notices = notices; self.scope = scope; self.visible = visible; self.zone = zone
+    }
+
+    /// Each recording step: the running countdown's deadline (nil when none runs). Out of sight it is planned at once; a
+    /// countdown that stopped (the ride went on) takes its plan back.
+    func countdown(_ wall: Int64?) {
+        deadlineWall = wall
+        if let wall { if !visible() { plan(wall) } } else { withdrawPlan() }
+    }
+
+    /// Volt left the screen (iOS will suspend it soon): a running countdown's end is planned.
+    func wentOffScreen() { if let deadlineWall { plan(deadlineWall) } }
+    /// Volt is in front: its own tick ends the ride on time, so the plan goes.
+    func cameOnScreen() { withdrawPlan() }
+
+    /// A ride began (beginRide: cancelAutoStopNotice).
+    func began() {
+        withdrawPlan()
+        for s in Set([postedScope, scope()].compactMap { $0 }) where !s.isEmpty { notices.withdraw(.autoStop, s) }
+        postedScope = nil
+    }
+
+    /// A ride stopped. An automatic end that kept the ride posts Android's notice; one too short to keep says nothing (and
+    /// a planned notice for it goes).
+    func stopped(_ outcome: RideRecorder.StopOutcome?) {
+        stopped(reason: outcome?.reason ?? "", ride: outcome?.summary, discarded: outcome?.discarded ?? false)
+    }
+    /// A stop: its reason ("" for the rider's), the ride read back, and whether it was too short to keep.
+    func stopped(reason: String, ride: RideStore.Summary?, discarded: Bool) {
+        let planned = plannedScope
+        withdrawPlan()
+        deadlineWall = nil
+        guard !reason.isEmpty, reason != RideStore.stopCharging else { return }
+        let rideScope = ride?.scooterId ?? planned ?? scope()
+        if discarded {
+            if let planned { notices.withdraw(.autoStop, planned) }
+            return
+        }
+        let end = ride.map { L.clock($0.shownEndWallMs, zone: zone()) }
+        notices.post(NoticeRequest(kind: .autoStop, scope: rideScope, title: L.rideAutoStopTitle,
+                                   body: L.rideAutoStopText(reason: reason, ride: ride, shownEnd: end)))
+        postedScope = rideScope
+    }
+
+    private func plan(_ wall: Int64) {
+        let s = scope()
+        guard !s.isEmpty else { return }
+        if let old = plannedScope, old != s { notices.withdrawPlanned(.autoStop, old) }
+        plannedScope = s
+        notices.plan(NoticeRequest(kind: .autoStop, scope: s, title: L.rideEndedAutoTitle, body: "",
+                                   at: MaintenanceNotices.fields(wall, zone: zone())))
+    }
+
+    private func withdrawPlan() {
+        guard let s = plannedScope else { return }
+        plannedScope = nil
+        notices.withdrawPlanned(.autoStop, s)
+    }
+}
