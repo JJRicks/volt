@@ -97,7 +97,11 @@ struct SetupPathView: View {
                                 selected: session.path == path) { session.path = path }
             }
         } bottom: {
-            Button(SetupText.continueLabel) { router.path.append(.setup(Self.step(session.path))) }
+            Button(SetupText.continueLabel) {
+                // Restore Volt backup: the backup screens' Restore over the app (Android's RESTORE opens BackupActivity).
+                if session.path == .restore { AppSession.current?.askBackup(restore: true); return }
+                router.path.append(.setup(Self.step(session.path)))
+            }
                 .buttonStyle(VoltPrimaryButtonStyle())
         }
         .navigationTitle("")
@@ -107,7 +111,7 @@ struct SetupPathView: View {
         switch path {
         case .qr: return .qr
         case .newKey: return .newKey
-        case .identity: return .identity
+        case .identity, .restore: return .identity
         }
     }
 
@@ -115,6 +119,7 @@ struct SetupPathView: View {
         switch path {
         case .qr: return "qrcode.viewfinder"
         case .newKey: return "plus"
+        case .restore: return "square.and.arrow.down"
         case .identity: return "keyboard"
         }
     }
@@ -123,6 +128,7 @@ struct SetupPathView: View {
         switch path {
         case .qr: return SetupText.qrTitle
         case .newKey: return SetupText.newKeyTitle
+        case .restore: return SetupText.restoreTitle
         case .identity: return SetupText.identityTitle
         }
     }
@@ -131,6 +137,7 @@ struct SetupPathView: View {
         switch path {
         case .qr: return SetupText.qrDetail
         case .newKey: return SetupText.newKeyDetail
+        case .restore: return SetupText.restoreDetail
         case .identity: return nil
         }
     }

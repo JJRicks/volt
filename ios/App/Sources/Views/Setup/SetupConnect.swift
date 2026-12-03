@@ -71,8 +71,12 @@ struct SetupConnectView: View {
         if session.made {
             let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
             guard NewOwnerKey.recordNew(records, profileId: scooter.id.uuidString) else {
-                // Never offered to any scooter, accepted by none: setup may take it back (NewOwnerKey.removable).
-                if NewOwnerKey.removable(offered: false, accepted: false) { model.forget(scooter.id, ownerConfirmedSaved: true) }
+                // Never offered to any scooter, accepted by none: the key is on no scooter, so setup takes the profile
+                // back without a backup (NewOwnerKey.removable, OnboardingScreen.mayRemoveCreated). No lockout possible.
+                if NewOwnerKey.removable(offered: false, accepted: false) {
+                    try? model.keys.remove(for: scooter.id)
+                    model.store.remove(scooter.id)
+                }
                 session.error = SetupText.newSaveFailed
                 return nil
             }

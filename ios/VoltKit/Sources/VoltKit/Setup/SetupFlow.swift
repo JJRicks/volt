@@ -5,15 +5,18 @@
 public enum SetupFlow {
     /// The ways to an owner key the iPhone offers, in its order. Android's are WEBADB, NEW_KEY, RESTORE, CAPTURE,
     /// SHIZUKU, BACKUP, TYPED; the three computer and Shizuku routes copy the key off an Android phone, which an iPhone
-    /// can't, so the QR code takes their place (a key shown as a QR code). RESTORE and BACKUP (an owner file) come
-    /// with the backup screens.
+    /// can't, so the QR code takes their place (a key shown as a QR code).
     public enum Path: String, CaseIterable, Sendable {
         case qr
         case newKey = "new_key"
+        /// Restore Volt backup (Android's RESTORE): the backup screens' Restore.
+        case restore
         case identity
     }
 
-    public static func paths(restoreAvailable: Bool = false) -> [Path] { [.qr, .newKey, .identity] }
+    /// Android's order with its Android-only routes left out: the QR code in the copy routes' place, Make a new owner
+    /// key, Restore Volt backup, then the typed key. An owner setup file (Android's BACKUP) has no iPhone route yet.
+    public static func paths() -> [Path] { [.qr, .newKey, .restore, .identity] }
 
     /// What the identity step's status line says.
     public enum Status: Equatable, Sendable {

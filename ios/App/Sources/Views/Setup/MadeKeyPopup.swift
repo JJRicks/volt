@@ -1,11 +1,10 @@
 // "Write down your owner key" (Android's KeyPrompt, MadeKeyPrompt): once, only after the scooter accepted a key Volt
-// made here. The key in big hex with spaces between bytes, "Please write this down!", Save backup file, and Done after
-// about ten seconds (at once after a successful save). The "shown" record (onboarding made_key_shown) is written on
+// made here. The key in big hex with spaces between bytes, "Please write this down!", Save backup file (Back up with
+// Scooters, the backup screens' flow), and Done after about ten seconds (at once once a saved backup holds the key). The "shown" record (onboarding made_key_shown) is written on
 // dismissal, so a crash before it shows the popup again on the next launch. Screenshots and screen recording stay
 // allowed (the owner's call): nothing here hides the key from them. The key is never logged.
 
 import SwiftUI
-import UniformTypeIdentifiers
 import VoltKit
 
 struct MadeKeyItem: Identifiable, Equatable {
@@ -22,10 +21,15 @@ struct MadeKeyPromptHost: ViewModifier {
         content
             .onChange(of: model.saved, initial: true) { _, _ in check() }
             .sheet(item: $item) { shown in
-                MadeKeyPopup(key: shown.key) {
+                MadeKeyPopup(key: shown.key, saved: model.backupHoldsKeys(shown.id), save: {
+                    // Back up & restore's page covers the app: the popup steps aside unrecorded, and shows again when
+                    // the app comes back, with "Backup saved" and Done at once if the backup was saved.
+                    item = nil
+                    DispatchQueue.main.async { AppSession.current?.askBackup(restore: false, preselect: "scooters") }
+                }, done: {
                     Self.recordShown(shown.id, settings: model.settings)
                     item = nil
-                }
+                })
             }
     }
 
@@ -49,17 +53,21 @@ struct MadeKeyPromptHost: ViewModifier {
 
 struct MadeKeyPopup: View {
     let key: String
+    /// A saved backup holds this key (KeyBackups: Android's onboardingKeySaved once savedAt > 0).
+    let saved: Bool
+    /// Save backup file: Back up with Scooters (MainActivity.dataBackup(SCOOTERS), the backup screens' flow).
+    let save: () -> Void
     let done: () -> Void
     @State private var shownAt = Date()
-    @State private var saved = false
-    @State private var askingPassword = false
+    @State private var renderSaved = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         TimelineView(.periodic(from: shownAt, by: 1)) { context in
             let elapsed = Int64(context.date.timeIntervalSince(shownAt) * 1000)
             let left = MadeKeyPrompt.secondsLeft(elapsedMs: elapsed)
-            let enabled = MadeKeyPrompt.doneEnabled(elapsedMs: elapsed, backupSaved: saved)
+            let isSaved = saved || renderSaved
+            let enabled = MadeKeyPrompt.doneEnabled(elapsedMs: elapsed, backupSaved: isSaved)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(SetupText.keyTitle)
@@ -70,9 +78,9 @@ struct MadeKeyPopup: View {
                         .font(VoltType.body.font)
                         .foregroundStyle(VoltPalette.muted)
                     MadeKeyCard(key: key, twoRows: typeSize >= .xxLarge)
-                    Button(saved ? SetupText.keySaved : SetupText.keySave) { askingPassword = true }
+                    Button(isSaved ? SetupText.keySaved : SetupText.keySave, action: save)
                         .buttonStyle(MadeKeySecondaryButtonStyle())
-                        .disabled(saved)
+                        .disabled(isSaved)
                     Button(enabled ? SetupText.done : SetupText.doneWait(left), action: done)
                         .buttonStyle(VoltPrimaryButtonStyle())
                         .disabled(!enabled)
@@ -83,12 +91,9 @@ struct MadeKeyPopup: View {
             .background(VoltPalette.background.ignoresSafeArea())
             .interactiveDismissDisabled(!enabled)
         }
-        .sheet(isPresented: $askingPassword) {
-            MadeKeyBackupForm { saved = true }
-        }
         .onAppear {
             #if DEBUG
-            if UserDefaults.standard.bool(forKey: "voltMadeKeySaved") { saved = true }
+            if UserDefaults.standard.bool(forKey: "voltMadeKeySaved") { renderSaved = true }
             #endif
         }
     }
@@ -134,66 +139,4 @@ struct MadeKeySecondaryButtonStyle: ButtonStyle {
             .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.raised))
             .opacity(configuration.isPressed ? 0.8 : 1)
     }
-}
-
-/// Save backup file: a backup of the scooters (Android's dataBackup(SCOOTERS)), with Android's password rules, saved
-/// through the Files sheet. Only a completed save counts (KeyBackups' record is put back if the rider cancels).
-struct MadeKeyBackupForm: View {
-    let saved: () -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var password = ""
-    @State private var repeated = ""
-    @State private var error: String?
-    @State private var file: VoltBackupFile?
-    @State private var before: [String: Any] = [:]
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                SecureField(SetupText.newPassword, text: $password)
-                SecureField(SetupText.repeatPassword, text: $repeated)
-                Text(SetupText.passwordUnrecoverable).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
-                if let error { Text(error).foregroundStyle(VoltPalette.accentText) }
-            }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(SetupText.cancel) { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button(SetupText.keySave, action: write) }
-            }
-            .fileExporter(isPresented: Binding(get: { file != nil }, set: { if !$0 { file = nil } }), document: file,
-                          contentType: .data, defaultFilename: "volt-scooters.voltbackup") { result in
-                if let url = file?.url { try? FileManager.default.removeItem(at: url) }
-                if case .success = result { saved(); dismiss() } else { restoreRecords() }
-            }
-        }
-    }
-
-    private func write() {
-        if password.count < 8 { error = SetupText.passwordShort; return }
-        if password != repeated { error = SetupText.passwordsDiffer; return }
-        guard let storage = AppBackupHost.storage else { error = L.saveFailed; return }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("volt-scooters.voltbackup")
-        before = storage.defaults.dictionaryRepresentation().filter { $0.key.contains("key_backup") }
-        do {
-            try AppBackup.write(storage, to: url, password: password, categories: ["scooters"])
-            file = VoltBackupFile(url: url)
-            error = nil
-        } catch { self.error = L.saveFailed }
-    }
-
-    /// The rider didn't save the file: the keys aren't backed up after all.
-    private func restoreRecords() {
-        guard let storage = AppBackupHost.storage else { return }
-        for (k, _) in storage.defaults.dictionaryRepresentation() where k.contains("key_backup") && before[k] == nil {
-            storage.defaults.removeObject(forKey: k)
-        }
-        for (k, v) in before { storage.defaults.set(v, forKey: k) }
-    }
-}
-
-struct VoltBackupFile: FileDocument {
-    static var readableContentTypes: [UTType] { [.data] }
-    let url: URL
-    init(url: URL) { self.url = url }
-    init(configuration: ReadConfiguration) throws { throw CocoaError(.featureUnsupported) }
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { try FileWrapper(url: url) }
 }

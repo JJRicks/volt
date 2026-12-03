@@ -14,6 +14,8 @@ enum SetupText {
     static var newKeyTitle: String { t("onboarding_path_new_key") }
     static var newKeyDetail: String { t("onboarding_path_new_key_detail") }
     static var identityTitle: String { t("onboarding_path_identity") }
+    static var restoreTitle: String { t("onboarding_restore_backup") }
+    static var restoreDetail: String { t("onboarding_path_restore_detail") }
     static var continueLabel: String { t("onboarding_continue") }
     static var back: String { t("onboarding_back") }
 
@@ -86,10 +88,5 @@ enum SetupText {
     static var done: String { t("common_done") }
     static func doneWait(_ seconds: Int) -> String { TextCatalog.string("onboarding_key_done_wait", seconds) }
     static func doneWaitSpoken(_ seconds: Int) -> String { TextCatalog.plural("onboarding_key_done_wait_description", seconds, seconds) }
-    static var newPassword: String { t("backup_new_password") }
-    static var repeatPassword: String { t("backup_repeat_password") }
-    static var passwordShort: String { t("backup_password_short") }
-    static var passwordsDiffer: String { t("backup_passwords_differ") }
-    static var passwordUnrecoverable: String { t("backup_password_unrecoverable") }
     static var cancel: String { t("common_cancel") }
 }
