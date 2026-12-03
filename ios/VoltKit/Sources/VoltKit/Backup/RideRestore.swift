@@ -3,6 +3,11 @@
 // no_backup/ride-transfer): paths.bin lists every file it installs with that file's identity, and the state marker is
 // "active" while files move; recovery removes exactly those files (by identity) and nothing else.
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 /// RideArchive.Storage: the app's files folder and the ride transfer work folder.
 public protocol RideRestoreStorage {
@@ -74,7 +79,10 @@ extension RideArchive {
         }
         if current.paths.isEmpty { try discard(storage, current.prepared); return }
         let transaction = storage.work.appendingPathComponent("transaction")
-        try BackupFiles.mkdir(transaction)
+        // Created exclusively: two ride restores can never share one record (mkdir(2) fails when it exists).
+        guard mkdir(transaction.path, 0o700) == 0 else {
+            throw BackupError(errno == EEXIST ? "backup_engine_reopen_volt_finish_ride" : "backup_engine_could_not_prepare_ride")
+        }
         var active = false
         do {
             var list = JavaDataWriter()
