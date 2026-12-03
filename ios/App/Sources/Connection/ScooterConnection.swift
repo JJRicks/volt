@@ -135,6 +135,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// Called with the readings to keep for Home after the link ends and across restarts (LastKnownReadings): at most
     /// every five seconds while open, and at once when the link ends (ScooterService.persistHistory). Saved scooters only.
     var onLastKnown: ((LastKnownReadings) -> Void)?
+    /// Each report while the link is up, and the link's end (linkUp false), for the readings history (Android's
+    /// observeTelemetry): the session's metrics and its clock. Simulations never feed it.
+    var onHistory: ((_ metrics: [Metric], _ linkUp: Bool, _ monoNow: Int64) -> Void)?
     /// Each new odometer reading of this session, once (Android's ScooterService.observeMaintenance): kilometres and the
     /// field's width (32 for the simulation, as Android's simulating() gives). Never a restored last-known reading.
     var onOdometer: ((_ km: Double, _ bits: Int) -> Void)?
@@ -558,6 +561,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
 
     private func keepLastKnown(force: Bool) {
+        if !transport.isSimulated, let onHistory {
+            // force: the link is ending (or the owner closed it); otherwise a report arrived.
+            if force { onHistory([], false, scheduler.nowMs) }
+            else if telemetryFromSession, let telemetry { onHistory(telemetry.metrics, true, scheduler.nowMs) }
+        }
         guard let onLastKnown, !transport.isSimulated, telemetryFromSession, let telemetry, let lastSeen else { return }
         let now = scheduler.nowMs
         if !force, let written = lastKnownWrittenMs, now - written < LastKnownReadings.writeIntervalMs { return }

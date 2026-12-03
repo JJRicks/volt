@@ -64,6 +64,8 @@ enum Route: Hashable {
     case addKey(UUID)
     /// Data's readings (the iPhone's More readings).
     case moreReadings
+    /// Data & history (HubPages.DATA_STORAGE), under Data.
+    case dataStorage
     case controls
     /// Battery & charging (HubPages.BATTERY).
     case battery
@@ -125,6 +127,7 @@ struct RootView: View {
                     case .add: AddScooterView()
                     case .addKey(let id): OwnerKeyView(sightingID: id)
                     case .moreReadings: MoreReadingsView()
+                    case .dataStorage: DataStorageView()
                     case .controls: ControlsView()
                     case .battery: BatteryView()
                     case .settings: SettingsView()

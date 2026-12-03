@@ -10,6 +10,8 @@ struct MoreReadingsView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var router: Router
 
+    @State private var storedSize: String?
+
     var body: some View {
         VoltPage(title: L.moreReadings) {
             if let c = model.connection {
@@ -19,8 +21,13 @@ struct MoreReadingsView: View {
                     .font(VoltType.body.font)
                     .foregroundStyle(VoltPalette.muted)
             }
+            // Under every section: Data's link to Data & history, with the stored history's size (StatsScreen).
+            SettingsGroup {
+                SettingsLinkRow(title: L.dataStorageTitle, value: storedSize, route: .dataStorage)
+            }
         }
         .navigationTitle("")
+        .onAppear { model.history.storage { storedSize = $0.bytes > 0 ? DataStorageView.shownMib($0.bytes) : nil } }
     }
 }
 

@@ -55,6 +55,10 @@ enum AppBackupHost {
             onMain { model?.dropConnection() }
             // The recorder's queued work finishes before BackupWriters asks busy again (a ride start caught midway).
             if !Thread.isMainThread { model?.rides.drain() }
+            // The readings history's file is copied or replaced next: closed, its new work held until resume.
+            model?.history.pauseForBackup()
+        }, resume: { [weak model] in
+            model?.history.resumeAfterBackup()
         }))
     }
 

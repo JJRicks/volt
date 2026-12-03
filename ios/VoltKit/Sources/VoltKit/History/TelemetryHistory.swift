@@ -413,6 +413,29 @@ public final class TelemetryHistory {
     /// Runs the retention rules now, as maintenance would (tests, and the Data & history page's storage line).
     func retainNow() throws { try Self.applyRetention(try database(), now()) }
 
+    // MARK: backups
+
+    private var suspended = false
+    /// A backup or restore is about to copy or replace the file (ScooterService.prepareDataMaintenance closes it): what
+    /// was accepted runs, the connection closes, and new work waits until resumeAfterBackup. The snapshots this
+    /// instance remembered are dropped, so a restored file's are read afresh.
+    public func pauseForBackup() {
+        lock.lock()
+        if suspended || closed { lock.unlock(); return }
+        suspended = true
+        lock.unlock()
+        worker.sync { db?.close(); db = nil; previous.removeAll() }
+        worker.suspend()
+    }
+
+    public func resumeAfterBackup() {
+        lock.lock()
+        guard suspended else { lock.unlock(); return }
+        suspended = false
+        lock.unlock()
+        worker.resume()
+    }
+
     // MARK: closing
 
     public func close() {

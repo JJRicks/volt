@@ -19,8 +19,9 @@ public final class HistoryObserver {
     private var observedSources: [String: Int64] = [:]
     private var session: Int64 = 0
     private var sessionCounter: Int64 = 0
-    private var lastWrite: Int64 = 0
-    private var lastWall: Int64 = 0, lastMono: Int64 = 0
+    /// nil: nothing written yet this connection (Android's 0 on its uptime clock).
+    private var lastWrite: Int64?
+    private var lastClocks: (wall: Int64, mono: Int64)?
     private var dirty = false
     private var clearCutoff: [String: Int64] = [:]
 
@@ -48,19 +49,18 @@ public final class HistoryObserver {
             observedSources.removeAll()
             sessionCounter += 1
             session = sessionCounter
-            lastWrite = 0
+            lastWrite = nil
         }
         var readings = cache[profile]?.readings ?? OrderedMap()
         var kept = cache[profile]?.features ?? OrderedMap()
         let cutoff = clearCutoff[profile] ?? -1
         var updated = false
-        if lastMono > 0 && abs((wallNow - lastWall) - (monoNow - lastMono)) > 2000 {
+        if let last = lastClocks, abs((wallNow - last.wall) - (monoNow - last.mono)) > 2000 {
             persist(force: true, monoNow: monoNow)
             sessionCounter += 1
             session = sessionCounter
         }
-        lastWall = wallNow
-        lastMono = monoNow
+        lastClocks = (wallNow, monoNow)
         for m in metrics {
             guard m.updatedMs >= 0, m.updatedMs > cutoff, m.updatedMs <= monoNow, let value = m.value else { continue }
             let seen = observedSources[m.key], prior = readings[m.key]
@@ -85,7 +85,7 @@ public final class HistoryObserver {
     /// persistHistory: at most every five seconds unless forced; each reading observed while fresh.
     private func persist(force: Bool, monoNow: Int64) {
         guard dirty, !observedProfile.isEmpty else { return }
-        if !force && monoNow - lastWrite < 5000 { return }
+        if !force, let lastWrite, monoNow - lastWrite < 5000 { return }
         if let snapshot = cache[observedProfile] {
             var readings = OrderedMap<HistoryReading>()
             for r in snapshot.readings.values {
