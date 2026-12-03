@@ -111,4 +111,15 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertEqual(WidgetReadings.limited(["a", "a", "b", "c", "d", "e"], 0), ["a", "b", "c", "d"])
         XCTAssertEqual(WidgetReadings.limited([], 1), ["power_w", "temperature_c", "battery_health_percent"])
     }
+
+    func testShortcutColumnsAsQuickAccessGrid() {
+        // A column per 72 pt of text plus the 6 pt gap, at most four and at most the count; four never as three and one.
+        XCTAssertEqual(ShortcutsWidget.columns(count: 4, width: 120, textScale: 1), 1)
+        XCTAssertEqual(ShortcutsWidget.columns(count: 4, width: 150, textScale: 1), 2)
+        XCTAssertEqual(ShortcutsWidget.columns(count: 4, width: 240, textScale: 1), 2, "four in two rows, not three and one")
+        XCTAssertEqual(ShortcutsWidget.columns(count: 3, width: 240, textScale: 1), 3)
+        XCTAssertEqual(ShortcutsWidget.columns(count: 8, width: 400, textScale: 1), 4)
+        XCTAssertEqual(ShortcutsWidget.columns(count: 4, width: 150, textScale: 2), 1, "text grows the columns")
+        XCTAssertEqual(ShortcutsWidget.columns(count: 0, width: 300, textScale: 1), 1)
+    }
 }
