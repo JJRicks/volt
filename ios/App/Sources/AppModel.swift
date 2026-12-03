@@ -278,7 +278,7 @@ final class AppModel: ObservableObject {
         }
         // Home's last-known readings (Android's TelemetryHistory "latest"): kept per scooter, shown after a restart.
         let lastKnown = LastKnownStore(defaults: settings)
-        if let kept = lastKnown.load(id) { c.restore(kept) }
+        if let kept = lastKnown.load(id) { c.restore(kept) } else { seedFromHistory(c, id) }
         c.onLastKnown = { lastKnown.save($0, for: id) }
         // The readings history (Android's TelemetryHistory, fed as ScooterService.observeTelemetry feeds it).
         let observer = historyObserver
@@ -296,6 +296,16 @@ final class AppModel: ObservableObject {
             return keys.hasKey(for: id) ? L.keptPreviousKey : nil
         }
         return c
+    }
+
+    /// #738 r1 F02: no readings kept on this phone (a restored backup, cleared settings): Home's last readings come from
+    /// the history's latest snapshot, as Android's display cache loads it (ScooterService.ensureDisplayCache). It arrives
+    /// from the history's worker; a session that has reported by then keeps its own (restore() takes none over it).
+    private func seedFromHistory(_ c: ScooterConnection, _ id: UUID) {
+        history.load(id.uuidString) { [weak c] snapshot in
+            guard let c, let kept = LastKnownReadings(history: snapshot) else { return }
+            c.restore(kept)
+        }
     }
 
     @discardableResult
