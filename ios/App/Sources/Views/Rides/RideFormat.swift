@@ -59,6 +59,20 @@ enum RideFormat {
         return f.string(from: Date(timeIntervalSince1970: Double(wallMs) / 1000)) + " · " + timeOfDay(wallMs, use24: use24)
     }
 
+    /// RidesScreen.shortDate: "Dec 2 · 9:41 AM" (RIDE_DATE, "MMM d", English's legacy pattern).
+    static func shortDate(_ wallMs: Int64, use24: Bool) -> String {
+        monthDay(wallMs) + " · " + timeOfDay(wallMs, use24: use24)
+    }
+
+    /// RIDE_DATE alone ("Dec 2"): the comparison's dates.
+    static func monthDay(_ wallMs: Int64) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        let month = "MMM"
+        f.dateFormat = month + " d"
+        return f.string(from: Date(timeIntervalSince1970: Double(wallMs) / 1000))
+    }
+
     /// RideText.numberAndRest: "12.34 mi" as ("12.34", "mi").
     static func numberAndRest(_ text: String) -> (String, String) {
         guard let space = text.firstIndex(of: " ") else { return (text, "") }

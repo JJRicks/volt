@@ -16,17 +16,20 @@ struct VoltPage<Content: View, Bottom: View>: View {
         ScrollView {
             VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(title)
-                        .font(VoltType.pageTitle.font)
-                        .foregroundStyle(VoltPalette.text)
-                        .accessibilityAddTraits(.isHeader)
+                    // A page whose heading is its own (a ride's details) passes no title.
+                    if !title.isEmpty {
+                        Text(title)
+                            .font(VoltType.pageTitle.font)
+                            .foregroundStyle(VoltPalette.text)
+                            .accessibilityAddTraits(.isHeader)
+                    }
                     if let subtitle {
                         Text(subtitle)
                             .font(VoltType.body.font)
                             .foregroundStyle(VoltPalette.muted)
                     }
                 }
-                .padding(.bottom, 6)
+                .padding(.bottom, title.isEmpty && subtitle == nil ? 0 : 6)
                 content
             }
             .padding(.horizontal, VoltMetrics.pageSide)

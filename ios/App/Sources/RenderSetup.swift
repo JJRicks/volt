@@ -23,6 +23,9 @@
 //                                                               background stop (last readings, "Paused in background"),
 //                                                               and connected again with a refused attempt's held note
 //   -voltRender rides-empty | rides-three | rides-recording | rides-loading | home-recording | home-undo
+//   -voltRender rides-all | ride-detail | ride-graph | ride-compare
+//                                                               All rides & compare over five synthetic rides, the newest's
+//                                                               details (ride-graph: three series chosen), a comparison
 //                                                               the Ride page with no rides, with four synthetic rides
 //                                                               (three shown), while recording, while a slow library loads
 //                                                               (placeholder rows, then the progress line); Home with the
@@ -61,13 +64,14 @@ struct RenderSetup {
         // Renders keep their settings (the active scooter, auto_connect) off the real ones.
         let settings = UserDefaults(suiteName: "volt-render")!
         settings.removePersistentDomain(forName: "volt-render")
-        let rides = screen.hasPrefix("rides-") || ["home-recording", "home-undo"].contains(screen)
+        let rides = screen.hasPrefix("rides-") || screen.hasPrefix("ride-") || ["home-recording", "home-undo"].contains(screen)
         let ridesRoot = FileManager.default.temporaryDirectory.appendingPathComponent("volt-render-rides", isDirectory: true)
         if rides { try? FileManager.default.removeItem(at: ridesRoot) }
         let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
                              ridesRoot: rides ? ridesRoot : nil)
         if rides {
             if screen == "rides-three" || screen == "rides-loading" { RenderRides.seed(ridesRoot) }
+            if screen == "rides-all" || screen.hasPrefix("ride-") { RenderRides.seedHistory(ridesRoot) }
             if screen == "rides-loading" { model.rides.beforeEachRead = { Thread.sleep(forTimeInterval: 1.2) } }
         }
         if rides || ["scooters", "forget", "forget-saved", "home-offline", "home-connecting", "settings", "settings-sim",
@@ -194,6 +198,13 @@ struct RenderSetup {
             if s == "maintenance-done" { router.maintenanceSheet = .markDone("brakes") }
             if s == "maintenance-add" { router.maintenanceSheet = .add(nil) }
             if s == "maintenance-add-manual" { router.maintenanceSheet = .add(MaintenanceDefaults.brakes) }
+        case let s where s == "rides-all" || s.hasPrefix("ride-"):
+            // All rides & compare's scenes (RenderRides.seedHistory): the list, a ride's details and chart, a comparison.
+            model.rides.open()
+            UserDefaults.standard.set(s == "ride-graph" ? "power_w,speed_kmh,voltage_v" : "power_w,speed_kmh", forKey: "ride_chart_series")
+            if s == "ride-compare" { model.rides.comparisonChoice = Array(RenderRides.historyIds.prefix(2)); RenderRides.openComparison = true }
+            let detail = s == "ride-detail" || s == "ride-graph"
+            router.path = detail ? [.ride, .rides, .rideDetail(RenderRides.historyIds.first ?? "")] : [.ride, .rides]
         case let s where s.hasPrefix("rides-") || s == "home-recording" || s == "home-undo":
             // A saved scooter answered by a simulated one, riding: its speed and odometer pushed every second.
             guard let saved = model.activeScooter, let peripheral = saved.peripheralID else { break }
@@ -294,6 +305,59 @@ enum RenderRides {
             }
             _ = try? library.stop(wallMs: start + Int64(seconds) * 1000, monoMs: Int64(seconds) * 1000)
         }
+    }
+}
+
+extension RenderRides {
+    /// The history scenes' rides, newest first.
+    nonisolated(unsafe) static var historyIds: [String] = []
+    /// ride-compare: All rides opens with its comparison sheet.
+    nonisolated(unsafe) static var openComparison = false
+
+    /// Renders only: five synthetic rides for All rides & compare, with readings that move (so the chart has shape),
+    /// a Bluetooth gap in the newest, a name on two, and one too short for an energy figure.
+    static func seedHistory(_ root: URL) {
+        guard let library = try? RideLibrary(directory: root.appendingPathComponent("rides", isDirectory: true),
+                                             heldDirectory: root.appendingPathComponent("rides-held", isDirectory: true)) else { return }
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let day: Int64 = 86_400_000
+        let starts: [Int64] = [now - 12 * day, now - 5 * day, now - 3 * day, now - day - 5 * 3_600_000, now - 2 * 3_600_000]
+        let minutes = [31, 1, 9, 22, 14]
+        let names = ["", "", "Hill loop", "", "Commute home"]
+        var ids: [String] = []
+        for (i, start) in starts.enumerated() {
+            guard let id = try? library.start(scooterId: "render-scooter", label: "", wallMs: start, monoMs: 0) else { continue }
+            let seconds = minutes[i] * 60
+            var km = 100.0 + Double(i) * 20
+            var t = 0
+            while t < seconds {
+                // The newest ride loses Bluetooth for 40 s halfway.
+                if i == 4 && t == seconds / 2 {
+                    try? library.markGap(wallMs: start + Int64(t) * 1000, monoMs: Int64(t) * 1000, reason: "Bluetooth disconnected")
+                    t += 40
+                    continue
+                }
+                let ms = Int64(t) * 1000
+                let phase = Double(t)
+                let speed = max(0, 20 + 7 * sin(phase / 45) + 3 * sin(phase / 9))
+                km += speed / 3600 * 2
+                let current = max(-2, 7 + 6 * sin(phase / 30) + 2 * sin(phase / 7))
+                let volts = 53.4 - phase / Double(seconds) * 1.8 - current * 0.05
+                let battery = 84.0 - phase / Double(seconds) * Double(5 + i * 2)
+                let readings: [(key: String, reading: RideJournal.Reading?)] = [
+                    ("speed_kmh", RideJournal.Reading(number: (speed * 10).rounded() / 10, sourceCmd: 0x92, updatedMonoMs: ms)),
+                    ("odometer_km", RideJournal.Reading(number: (km * 100).rounded() / 100, sourceCmd: 0x92, updatedMonoMs: ms)),
+                    ("battery_percent", RideJournal.Reading(number: battery.rounded(), sourceCmd: 0x72, updatedMonoMs: ms)),
+                    ("voltage_v", RideJournal.Reading(number: (volts * 100).rounded() / 100, unit: "V", sourceCmd: 0x72, updatedMonoMs: ms)),
+                    ("current_a", RideJournal.Reading(number: (current * 100).rounded() / 100, unit: "A", sourceCmd: 0x72, updatedMonoMs: ms))]
+                try? library.sample(wallMs: start + ms, monoMs: ms, readings: readings)
+                t += 2
+            }
+            _ = try? library.stop(wallMs: start + Int64(seconds) * 1000, monoMs: Int64(seconds) * 1000)
+            if !names[i].isEmpty { try? library.rename(id: id, name: names[i]) }
+            ids.append(id)
+        }
+        historyIds = ids.reversed()
     }
 }
 
