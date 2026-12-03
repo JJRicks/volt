@@ -408,38 +408,56 @@ struct RecordChargeSheet: View {
     @State private var selected: ChargeSessionStore.Charger?
     @State private var profileAtOpen: String?
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(title).font(VoltType.pageTitle.font).foregroundStyle(VoltPalette.text).accessibilityAddTraits(.isHeader)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(L.recordBody).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
-            Picker(L.attachedCharger, selection: $selected) {
-                Text(L.stockCharger).tag(Optional(ChargeSessionStore.Charger.stock))
-                Text(L.highSpeedCharger).tag(Optional(ChargeSessionStore.Charger.highSpeed))
-            }
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier("charge-confirmation-selector")
-            HStack(spacing: 12) {
-                // Ui.secondaryButton: the page's raised colour, ink text.
-                Button { dismiss() } label: {
-                    Text(L.cancel).font(VoltType.button.font).foregroundStyle(VoltPalette.text)
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(VoltPalette.raised))
+        // Scrolls when large text makes it taller than the sheet; the buttons stack at accessibility sizes, so neither
+        // label is ever cut.
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(title).font(VoltType.pageTitle.font).foregroundStyle(VoltPalette.text).accessibilityAddTraits(.isHeader)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(L.recordBody).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
+                Picker(L.attachedCharger, selection: $selected) {
+                    Text(L.stockCharger).tag(Optional(ChargeSessionStore.Charger.stock))
+                    Text(L.highSpeedCharger).tag(Optional(ChargeSessionStore.Charger.highSpeed))
                 }
-                .buttonStyle(.plain)
-                Button(L.startRecording) { start() }
-                    .buttonStyle(VoltPrimaryButtonStyle())
-                    .disabled(selected == nil)
-                    .opacity(selected == nil ? 0.5 : 1)
-                    .frame(maxWidth: .infinity)
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("charge-confirmation-selector")
+                if typeSize.isAccessibilitySize {
+                    VStack(spacing: 12) { startButton; cancelButton }
+                } else {
+                    HStack(spacing: 12) { cancelButton; startButton }
+                }
             }
+            .padding(22)
+            .padding(.top, 8)
         }
-        .padding(22)
-        .presentationDetents([.medium, .large])
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
         .onAppear {
             selected = model.connection?.chosenCharger
             profileAtOpen = model.activeScooter?.id.uuidString
         }
+    }
+
+    /// Ui.secondaryButton: the page's raised colour, ink text.
+    private var cancelButton: some View {
+        Button { dismiss() } label: {
+            Text(L.cancel).font(VoltType.button.font).foregroundStyle(VoltPalette.text)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(RoundedRectangle(cornerRadius: 14).fill(VoltPalette.raised))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var startButton: some View {
+        Button { start() } label: {
+            Text(L.startRecording).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity)
+        }
+        .buttonStyle(VoltPrimaryButtonStyle())
+        .disabled(selected == nil)
+        .opacity(selected == nil ? 0.5 : 1)
+        .frame(maxWidth: .infinity)
     }
 
     private var title: String {
