@@ -424,7 +424,7 @@ final class ChargeAlertHub: ObservableObject {
     /// notice, no sound).
     func renderRidingAlert(_ event: ChargeAlertPolicy.Event, level: Int, sounding: Bool) {
         pending = Shown(event: event, level: level, percent: level, scooter: "", scope: scope(), firedMono: nowMono())
-        self.sounding = sounding
+        if sounding { startAlarm() } else { stopAlarm() }
     }
 
     /// Renders: the alert at the chosen level as it fires in sight, the alarm sounding (no notice, no sound).

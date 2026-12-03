@@ -70,8 +70,7 @@ struct RidingView: View {
                                 .transition(.opacity)
                         }
                     }
-                    .background(GeometryReader { g in Color.clear.preference(key: RidingBarWidth.self, value: g.size.width) })
-                    .onPreferenceChange(RidingBarWidth.self) { barWidth = $0 }
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { barWidth = $0 }
                     .padding(.bottom, side ? 10 : 14)
                 if !alertInline, let look = s.alert {
                     // Its own row under the top bar, covering nothing.
@@ -107,11 +106,6 @@ struct RidingView: View {
         .onChange(of: model.editorRequested) { _, asked in if asked { editorOpen = true; model.editorRequested = false } }
         #endif
     }
-}
-
-private struct RidingBarWidth: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 /// Riding mode's simulation note, as Home's banner says it.

@@ -769,4 +769,32 @@ final class RidingModeTwoTests: XCTestCase {
         XCTAssertFalse(app.chargeAlerts.sounding, "no notice to stop it: it stops now")
         XCTAssertNil(app.chargeAlerts.pending)
     }
+
+    // MARK: Keep screen awake while recording (Recording settings)
+
+    /// Keep screen awake (on by default) keeps the screen on while a ride records with Volt in front, outside riding mode
+    /// too; off, only riding mode does; leaving riding mode never lets auto-lock back while the recording wants it.
+    func testKeepScreenAwakeWhileRecording() {
+        connect()
+        let host = RidingHost()
+        host.phone = owner
+        host.makeControls = { nil }
+        host.keepAwakeForRecording(app, active: true)
+        XCTAssertFalse(phone.idle, "nothing recording")
+        XCTAssertEqual(app.rides.start(), .started)
+        settle()
+        host.keepAwakeForRecording(app, active: true)
+        XCTAssertTrue(phone.idle, "recording, in front, the default on")
+        host.keepAwakeForRecording(app, active: false)
+        XCTAssertFalse(phone.idle, "out of sight")
+        host.keepAwakeForRecording(app, active: true)
+        _ = host.open(app)
+        host.riderClosed()
+        XCTAssertTrue(phone.idle, "leaving riding mode keeps it while the ride records")
+        settings.set(false, forKey: KeepScreenOn.SETTING_KEY)
+        host.keepAwakeForRecording(app, active: true)
+        XCTAssertFalse(phone.idle, "the switch off")
+        _ = app.rides.stop()
+        settle()
+    }
 }

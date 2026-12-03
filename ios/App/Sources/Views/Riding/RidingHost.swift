@@ -147,6 +147,14 @@ final class RidingHost: ObservableObject {
                                           HubPages.battery, HubPages.lights]    /// The last time the rider left riding mode (auto ride mode's hold).
     private(set) var riderLeftAt: Int64?
 
+    /// Keep screen awake (Ride › Recording settings, on by default) while a ride records and Volt is in front, outside
+    /// riding mode too (MainActivity's KeepScreenOn.wanted look); riding mode keeps the screen on whatever it says.
+    func keepAwakeForRecording(_ app: AppModel, active: Bool) {
+        attachPhone()
+        let setting = app.settings.object(forKey: KeepScreenOn.SETTING_KEY) as? Bool ?? true
+        phone.setRecordingAwake(KeepScreenOn.wanted(resumed: active, keepAwakeSetting: setting, recording: app.rides.recording, ridingShown: false))
+    }
+
     /// Leaving without the rider (the link lost on return, an automatic end): Android's dropRiding.
     func drop() { resume = nil; close() }
 
@@ -194,9 +202,11 @@ struct RidingModeHost: ViewModifier {
             }
             .onChange(of: scenePhase) { _, phase in
                 host.model?.setForeground(phase == .active)
+                host.keepAwakeForRecording(app, active: phase == .active)
             }
             // Auto ride mode looks at every change of the app's state (ScooterService.changed), as Android's activity does.
             .onReceive(app.objectWillChange.receive(on: DispatchQueue.main)) { _ in
+                host.keepAwakeForRecording(app, active: scenePhase == .active)
                 guard scenePhase == .active, host.model == nil else { return }
                 host.maybeAutoOpen(app, active: true, covered: RidingHost.pageCovered(), pageClear: RidingHost.clearForRiding(router.path))
             }
