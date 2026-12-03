@@ -22,6 +22,8 @@ targets:
     platform: iOS
     sources:
       - path: Sources
+      # The Live Activity's state and views, shared with the VoltLive extension.
+      - path: Live/Shared
       # Saira, the Android app's interface font (licenses/Saira-OFL.txt), shared from the Android resources.
       - path: ../../res/font/saira_regular.ttf
         buildPhase: resources
@@ -42,6 +44,8 @@ targets:
         product: VoltKit
       - package: VoltPackage
         product: VoltBLE
+      - target: VoltLive
+        embed: true
     settings:
       base:
         INFOPLIST_FILE: Sources/Info.plist
@@ -50,6 +54,27 @@ targets:
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
         ENABLE_PREVIEWS: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
+  # The Live Activity (Android's ongoing notice 71): a widget extension that only draws the app's state. No VoltKit.
+  VoltLive:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Live/Shared
+      - path: Live/Extension
+        excludes: [Info.plist]
+      - path: ../../res/font/saira_regular.ttf
+        buildPhase: resources
+      - path: ../../res/font/saira_medium.ttf
+        buildPhase: resources
+      - path: ../../res/font/saira_semibold.ttf
+        buildPhase: resources
+    settings:
+      base:
+        INFOPLIST_FILE: Live/Extension/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: $(VOLT_BUNDLE_ID).live
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
   VoltTests:
     type: bundle.unit-test
     platform: iOS

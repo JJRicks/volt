@@ -87,7 +87,7 @@ private struct RidePageBody: View {
             return
         }
         rides.start()
-        if rides.recording { model.notices.askFromTap() } // starting a recording: the one notifications prompt (Notifications/)
+        if rides.recording { model.notices.askFromTap(); model.notices.live?.riderStartedRecording() } // the prompt, the Live Activity
     }
 }
 
