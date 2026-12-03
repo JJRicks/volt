@@ -4,35 +4,9 @@
 // inferRegen). Stored values never change. Golden cases: ride-history-v1.json "regen" and each ride's "power".
 import Foundation
 
-enum RegenInference {
-    enum Label: String { case DRAW, REGEN, UNKNOWN }
-
-    struct Params {
-        var minAmps = 1.5, restAmps = 1.0, minSpeedKmh = 3.0, minDecelKmhPerS = 0.5, tau = 0.5
-        var afterDrawAmps = 8.0, afterDrawTau = 0.7
-        var afterDrawMs: Int64 = 2_500
-        var marginV = 0.25, massKg = 200.0, kineticSlackW = 80.0, drawLimitW = 1200.0
-        var defaultOhms = 0.08, minOhms = 0.02, maxOhms = 0.35
-        var learnAmps = 8.0
-        var learnSamples = 5
-        var restWindowMs: Int64 = 60_000
-        var restSamples = 3
-        var pastDecelMs: Int64 = 2_500, aroundDecelMs: Int64 = 2_600
-        var extend = true
-        var extendMs: Int64 = 1_600
-    }
-
-    struct Sample {
-        let timeMs: Int64
-        let watts, volts, speedKmh: Double
-        let segment: Int
-        init(timeMs: Int64, watts: Double, volts: Double, speedKmh: Double, segment: Int = 0) {
-            self.timeMs = timeMs; self.watts = abs(watts); self.volts = volts; self.speedKmh = speedKmh; self.segment = segment
-        }
-        var usable: Bool { watts.isFinite && volts.isFinite && speedKmh.isFinite && volts > 0 && speedKmh >= 0 }
-        var amps: Double { watts / volts }
-    }
-
+// Params, Sample and Label are the live port's (Riding/RegenInference.swift, from main); this file adds wholeRide with
+// its own Java-exact helpers (Double.compareTo order, Math.max/min), named apart from the live ones.
+extension RegenInference {
     static func wholeRide(_ samples: [Sample], _ p: Params = Params()) -> [Label] {
         let n = samples.count
         var labels = [Label](repeating: .UNKNOWN, count: n)
@@ -47,12 +21,12 @@ enum RegenInference {
             if decel(samples, i, p.aroundDecelMs, p.aroundDecelMs) >= 0 { continue }
             ohms.append((rest[i] - s.volts) / s.amps)
         }
-        let r = resistance(ohms, p)
+        let r = wholeResistance(ohms, p)
         for i in 0..<n {
             let s = samples[i]
             if s.usable {
                 let slowing = decel(samples, i, p.aroundDecelMs, p.aroundDecelMs)
-                labels[i] = decide(s, slowing, rest[i], r, afterDraw(samples, labels, i, p), p)
+                labels[i] = wholeDecide(s, slowing, rest[i], r, afterDraw(samples, labels, i, p), p)
             }
         }
         if p.extend { extend(samples, &labels, p) }
@@ -65,7 +39,7 @@ enum RegenInference {
             let s = samples[i]
             if labels[i] != .UNKNOWN || !s.usable || s.amps < p.minAmps { continue }
             let d = decel(samples, i, p.aroundDecelMs, p.aroundDecelMs)
-            if d <= 0 || !withinLimits(s, d, p) { continue }
+            if d <= 0 || !wholeWithinLimits(s, d, p) { continue }
             var near = false
             if i > 0 && seed[i - 1] && samples[i - 1].segment == s.segment && s.timeMs &- samples[i - 1].timeMs <= p.extendMs { near = true }
             if i + 1 < labels.count && seed[i + 1] && samples[i + 1].segment == s.segment && samples[i + 1].timeMs &- s.timeMs <= p.extendMs { near = true }
@@ -79,12 +53,12 @@ enum RegenInference {
         return prior.amps >= p.afterDrawAmps && samples[i].timeMs &- prior.timeMs <= p.afterDrawMs
     }
 
-    private static func decide(_ s: Sample, _ decel: Double, _ rest: Double, _ ohms: Double, _ afterDraw: Bool, _ p: Params) -> Label {
+    private static func wholeDecide(_ s: Sample, _ decel: Double, _ rest: Double, _ ohms: Double, _ afterDraw: Bool, _ p: Params) -> Label {
         if s.watts >= p.drawLimitW { return .DRAW }
         let amps = s.amps
         if decel <= 0 && amps >= p.minAmps { return .DRAW }
         if amps < p.minAmps || s.speedKmh < p.minSpeedKmh || decel < p.minDecelKmhPerS { return .UNKNOWN }
-        if s.watts > kineticLimitW(s, decel, p) { return .DRAW }
+        if s.watts > wholeKineticLimitW(s, decel, p) { return .DRAW }
         if rest.isNaN { return .UNKNOWN }
         let swing = 2 * amps * ohms
         let above: Double = s.volts - rest + amps * ohms
@@ -93,13 +67,13 @@ enum RegenInference {
         return above < 0 ? .DRAW : .UNKNOWN
     }
 
-    private static func kineticLimitW(_ s: Sample, _ decel: Double, _ p: Params) -> Double {
+    private static func wholeKineticLimitW(_ s: Sample, _ decel: Double, _ p: Params) -> Double {
         let speed: Double = s.speedKmh / 3.6, slowing: Double = decel / 3.6
         return p.massKg * speed * slowing + p.kineticSlackW
     }
 
-    private static func withinLimits(_ s: Sample, _ decel: Double, _ p: Params) -> Bool {
-        s.speedKmh >= p.minSpeedKmh && s.watts <= kineticLimitW(s, decel, p)
+    private static func wholeWithinLimits(_ s: Sample, _ decel: Double, _ p: Params) -> Bool {
+        s.speedKmh >= p.minSpeedKmh && s.watts <= wholeKineticLimitW(s, decel, p)
     }
 
     private static func decel(_ samples: [Sample], _ i: Int, _ pastMs: Int64, _ futureMs: Int64) -> Double {
@@ -127,7 +101,7 @@ enum RegenInference {
             let i = direction > 0 ? k : samples.count - 1 - k
             let s = samples[i]
             while head < low.count && javaAbs(s.timeMs &- low[head].timeMs) > p.restWindowMs { head += 1 }
-            rest[i] = median(low[head...], p.restSamples)
+            rest[i] = wholeMedian(low[head...], p.restSamples)
             if s.usable && s.amps < p.restAmps { low.append(s) }
         }
         return rest
@@ -153,7 +127,7 @@ enum RegenInference {
     }
 
     /// The median of the last `count` voltages (the newest first, as Java's descendingIterator).
-    private static func median(_ low: ArraySlice<Sample>, _ count: Int) -> Double {
+    private static func wholeMedian(_ low: ArraySlice<Sample>, _ count: Int) -> Double {
         if low.isEmpty { return .nan }
         var values: [Double] = []
         for s in low.reversed() { if values.count >= count { break }; values.append(s.volts) }
@@ -161,7 +135,7 @@ enum RegenInference {
         return values[values.count / 2]
     }
 
-    private static func resistance(_ samples: [Double], _ p: Params) -> Double {
+    private static func wholeResistance(_ samples: [Double], _ p: Params) -> Double {
         if samples.count < p.learnSamples { return p.defaultOhms }
         let sorted = samples.sorted(by: javaLess)
         return RideJava.max(p.minOhms, RideJava.min(p.maxOhms, sorted[sorted.count / 2]))

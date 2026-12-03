@@ -199,4 +199,13 @@ final class RideExportTests: XCTestCase {
         XCTAssertEqual(staging(), [])
         XCTAssertTrue(FileManager.default.fileExists(atPath: mine.path), "only staging folders are removed")
     }
+
+    /// At the accessibility sizes a file name may break after any hyphen rather than inside a number; the name is unchanged.
+    func testFileNamesBreakAtHyphensAtTheLargestSizes() {
+        let shown = RideExportFiles.shownName(.SENSOR_CSV, "ride-2026-12-02_19-29-ea47eaf7")
+        XCTAssertEqual(RideExportSheet.shown(shown, wide: false), shown)
+        let wide = RideExportSheet.shown(shown, wide: true)
+        XCTAssertEqual(wide, "ride-\u{200B}2026-\u{200B}12-\u{200B}02_\u{200B}19-\u{200B}29-\u{200B}ea47eaf7-\u{200B}sensors.csv")
+        XCTAssertEqual(wide.replacingOccurrences(of: "\u{200B}", with: ""), "ride-2026-12-02_19-29-ea47eaf7-sensors.csv")
+    }
 }

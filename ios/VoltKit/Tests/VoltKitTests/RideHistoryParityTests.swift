@@ -102,7 +102,7 @@ final class RideHistoryParityTests: XCTestCase {
                                       segment: Int(R.int(r[4])!))
             }
             let labels = RegenInference.wholeRide(samples)
-            for (i, r) in rows.enumerated() { XCTAssertEqual(labels[i].rawValue, r[5] as? String, "sequence \(n) sample \(i)") }
+            for (i, r) in rows.enumerated() { XCTAssertEqual(String(describing: labels[i]), r[5] as? String, "sequence \(n) sample \(i)") }
             regen += labels.filter { $0 == .REGEN }.count
         }
         XCTAssertGreaterThan(regen, 0, "the scripted rides brake")

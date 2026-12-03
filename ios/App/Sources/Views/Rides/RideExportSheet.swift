@@ -12,6 +12,7 @@ struct RideExportSheet: View {
     let ride: RideController.ExportRide
     @ObservedObject var rides: RideController
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var checked: Set<RideExportFiles.Format> = []
     @State private var working = false
     @State private var job = ExportJob()
@@ -96,7 +97,8 @@ struct RideExportSheet: View {
         let why = RideExportFiles.why(format, ride.phone)
         let offered = why == .NONE
         let label = L.rideExportLabel(format)
-        let detail = offered ? RideExportFiles.shownName(format, ride.stem) : L.rideExportReason(why)
+        let detail = offered ? RideExportSheet.shown(RideExportFiles.shownName(format, ride.stem), wide: typeSize.isAccessibilitySize)
+            : L.rideExportReason(why)
         let on = offered && checked.contains(format)
         let traits: AccessibilityTraits = on ? [.isButton, .isSelected] : [.isButton]
         let spoken: String = offered ? label + ", " + RideExportFiles.fileName(format, ride.stem) : L.rideExportUnavailable(label, detail)
@@ -124,6 +126,12 @@ struct RideExportSheet: View {
         .accessibilityLabel(spoken)
         .accessibilityAddTraits(traits)
         .accessibilityIdentifier("ride-export-" + format.id)
+    }
+
+    /// The file name as shown; at the accessibility sizes it may also break after each hyphen (the line breaker keeps
+    /// "12-02" together and would otherwise cut it mid-number). Display only: the saved name is unchanged.
+    static func shown(_ name: String, wide: Bool) -> String {
+        wide ? name.replacingOccurrences(of: "-\u{200B}", with: "-").replacingOccurrences(of: "-", with: "-\u{200B}") : name
     }
 
     private func export() {
