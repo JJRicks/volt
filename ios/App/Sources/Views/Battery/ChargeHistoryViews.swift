@@ -297,13 +297,17 @@ private struct ChargeHistoryContent: View {
 /// Record charges automatically (charge_auto_record), off by default, with its sub-line.
 private struct AutoRecordRow: View {
     @ObservedObject var charges: ChargeRecordingController
+    @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
         Toggle(isOn: Binding(get: { charges.autoEnabled }, set: { charges.autoEnabled = $0 })) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(L.autoRecord).font(VoltType.rowTitle.font).foregroundStyle(VoltPalette.text)
-                Text(L.autoRecordSub).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+            HStack(spacing: VoltMetrics.rowIconGap) {
+                if !typeSize.isAccessibilitySize { VoltIconSquare(symbol: "record.circle") }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L.autoRecord).font(VoltType.rowTitle.font).foregroundStyle(VoltPalette.text)
+                    Text(L.autoRecordSub).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .fixedSize(horizontal: false, vertical: true)
         }
         .tint(VoltPalette.accent)
         .padding(.vertical, VoltMetrics.rowPaddingVertical)
@@ -311,25 +315,29 @@ private struct AutoRecordRow: View {
     }
 }
 
-/// A row with an icon, a title, a sub-line and a chevron (Ui.settingRow with its sub).
+/// A row with an icon, a title, its sub-line right under it and a chevron (Ui.settingRow with its sub).
 struct ChargeSubtitledRow: View {
     let symbol: String
     let title: String
     let sub: String?
     let muted: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
-        ScheduleRowLayout(symbol: symbol, title: title, muted: muted) {
+        HStack(spacing: VoltMetrics.rowIconGap) {
+            if !typeSize.isAccessibilitySize { VoltIconSquare(symbol: symbol) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(VoltType.rowTitle.font).foregroundStyle(muted ? VoltPalette.muted : VoltPalette.text)
+                if let sub { Text(sub).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted) }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
             Image(systemName: "chevron.right").voltSymbol(13, weight: .semibold).foregroundStyle(VoltPalette.muted).accessibilityHidden(true)
         }
-        .overlay(alignment: .bottomLeading) { EmptyView() }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let sub {
-                Text(sub).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, VoltMetrics.rowIconGap + 32).padding(.bottom, 8)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
+        .padding(.horizontal, 2)
+        .padding(.vertical, VoltMetrics.rowPaddingVertical)
+        .frame(minHeight: VoltMetrics.rowMinHeight)
+        .opacity(muted ? 0.5 : 1)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 }
@@ -412,7 +420,13 @@ struct RecordChargeSheet: View {
             .pickerStyle(.segmented)
             .accessibilityIdentifier("charge-confirmation-selector")
             HStack(spacing: 12) {
-                Button(L.cancel) { dismiss() }.buttonStyle(.bordered).frame(maxWidth: .infinity)
+                // Ui.secondaryButton: the page's raised colour, ink text.
+                Button { dismiss() } label: {
+                    Text(L.cancel).font(VoltType.button.font).foregroundStyle(VoltPalette.text)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(VoltPalette.raised))
+                }
+                .buttonStyle(.plain)
                 Button(L.startRecording) { start() }
                     .buttonStyle(VoltPrimaryButtonStyle())
                     .disabled(selected == nil)

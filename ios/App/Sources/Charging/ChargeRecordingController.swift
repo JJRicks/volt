@@ -524,7 +524,10 @@ final class ChargeRecordingController: ObservableObject {
 
     #if DEBUG
     /// Renders: the seeded charges are read again.
-    func reloadForRenders() { historyRevision += 1; refreshCurves() }
+    func reloadForRenders() {
+        if loading { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.reloadForRenders() }; return }
+        historyRevision += 1; refreshCurves()
+    }
     #endif
 
     // MARK: Volt ending

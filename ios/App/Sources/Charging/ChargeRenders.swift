@@ -114,6 +114,7 @@ struct RenderPush<Destination: View>: ViewModifier {
         content
             .navigationDestination(isPresented: $open, destination: destination)
             .onAppear { if when { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { open = true } } }
+            .onChange(of: when) { _, now in if now { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { open = true } } }
     }
 }
 #endif
