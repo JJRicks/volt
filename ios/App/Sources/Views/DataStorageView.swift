@@ -55,7 +55,8 @@ struct DataStorageView: View {
                     Text(L.historyLocalStorage).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
                     Spacer(minLength: 8)
                     Text(storage.map { L.historyUsed(Self.mib($0.bytes, 1), Self.mib($0.limitBytes, 0)) } ?? L.historyChecking)
-                        .font(VoltType.rowTitle.weight(.bold).font)
+                        // MoreScreen: ui.text(…, 17, true).
+                        .font(VoltTypeSpec(.bold, 17, .headline).font)
                         .foregroundStyle(VoltPalette.text)
                         .multilineTextAlignment(.trailing)
                         .accessibilityIdentifier("history-used")
