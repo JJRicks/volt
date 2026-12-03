@@ -165,6 +165,10 @@ final class RelaunchTests: XCTestCase {
         // otherwise the first tick sees the link already back, and no GAP is recorded (a slow CI runner's order).
         flushMain(p)
         p.clock.advance(3_000)
+        // The advance queues more link changes (the session, the owner check); their tick at +3 s is the first sample.
+        // Run them all before ride() moves the clock again: a single settle pass can miss them on a slow runner, and
+        // then the first sample lands at +4 s, more than RideStore.maxIntegrationIntervalMs after the GAP: an extra gap.
+        flushMain(p)
         settle(p)
         return p
     }
