@@ -59,6 +59,10 @@ struct VoltDashboard: View {
                 // Renders of the lock bar (and of the Bluetooth states' lock card with -voltScrollLock YES): bring it on screen
                 // once the readings (and the charging view above it) are in.
                 // Renders of Home's subjects (a check due: Service's dot) bring the list's foot on screen.
+                // The connection details over Home (renders).
+                if RenderSetup.current?.screen == "home-connection" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { showingDetails = true }
+                }
                 if RenderSetup.current?.screen == "home-due" {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { proxy.scrollTo("home-subjects", anchor: .bottom) }
                 }
@@ -228,14 +232,14 @@ struct VoltDashboard: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { cardWidth = $0 }
                 ChargeBar(fraction: Double(state.r.batteryPercent ?? 0) / 100, charging: state.r.charging == true)
                     .padding(.top, VoltMetrics.batteryBarAbove)
+                // The two overview readings (Settings › Home style; Odometer and Drive mode unless changed).
+                let keys = model.homeReadingKeys()
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: 16) {
-                        Pair(label: L.odometer, value: ValueText(state.r.odometer)).frame(maxWidth: .infinity, alignment: .leading)
-                        Pair(label: L.driveMode, value: modeValue, accent: true).frame(maxWidth: .infinity, alignment: .leading)
+                        ForEach(keys, id: \.self) { reading($0).frame(maxWidth: .infinity, alignment: .leading) }
                     }
                     VStack(alignment: .leading, spacing: 8) {
-                        Pair(label: L.odometer, value: ValueText(state.r.odometer))
-                        Pair(label: L.driveMode, value: modeValue, accent: true)
+                        ForEach(keys, id: \.self) { reading($0) }
                     }
                 }
                 .padding(.top, VoltMetrics.batteryBarAbove)
@@ -294,6 +298,18 @@ struct VoltDashboard: View {
         let size: CGFloat = UIFontMetrics(forTextStyle: .body).scaledValue(for: spec.size * VoltTextScale.factor(for: spec.style))
         let font = UIFont(name: spec.weight.rawValue, size: size) ?? .systemFont(ofSize: size)
         return Float(ceil((text as NSString).size(withAttributes: [.font: font]).width))
+    }
+
+    /// One overview reading: Odometer and Drive mode as before; any other as Data's readings show it (MoreReadingsView).
+    private func reading(_ key: String) -> Pair {
+        if key == HomeReadings.odometer { return Pair(label: L.odometer, value: ValueText(state.r.odometer)) }
+        if key == HomeReadings.driveMode { return Pair(label: L.driveMode, value: modeValue, accent: true) }
+        let readings = connection?.readings
+        let metric = readings?.groups.lazy.flatMap(\.metrics).first { $0.key == key }
+        guard let metric, let readings else { return Pair(label: HomeStylePage.name(key), value: ValueText(text: L.noReading, live: false)) }
+        let text = MoreReadingsView.value(metric, signed: readings.currentSigned, units: UnitPreferences.units(), temperature: UnitPreferences.temperature())
+        return Pair(label: MoreReadingsView.label(metric, signed: readings.currentSigned),
+                    value: ValueText(text: text, live: readings.liveKeys.contains(key)))
     }
 
     private var modeValue: ValueText { ValueText(text: state.r.driveMode ?? L.noReading, live: state.r.driveModeLive) }

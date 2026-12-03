@@ -109,4 +109,28 @@ extension AppModel {
         get { objc_getAssociatedObject(self, &AppModel.simulationQuickKey) as? String }
         set { objc_setAssociatedObject(self, &AppModel.simulationQuickKey, newValue, .OBJC_ASSOCIATION_COPY_NONATOMIC) }
     }
+
+    /// The battery card's two overview readings (HomeReadings, Settings › Home style): this scooter's, a simulation's in
+    /// memory, or the defaults (Odometer, Drive mode).
+    func homeReadingKeys() -> [String] {
+        if homeConnection?.isSimulated == true { return homeReadingsSimulation ?? HomeReadings.defaults }
+        guard let id = activeScooter?.id else { return HomeReadings.defaults }
+        return HomeReadings.load({ [settings] in settings.string(forKey: $0) }, id.uuidString)
+    }
+
+    /// Picks a reading for a slot (a reading the other slot shows changes places with this slot's).
+    func chooseHomeReading(_ slot: Int, _ key: String) {
+        objectWillChange.send()
+        let next = HomeReadings.choose(homeReadingKeys(), slot, key)
+        if homeConnection?.isSimulated == true { homeReadingsSimulation = next; return }
+        guard let id = activeScooter?.id else { return }
+        settings.set(next[0], forKey: HomeReadings.key(0, id.uuidString))
+        settings.set(next[1], forKey: HomeReadings.key(1, id.uuidString))
+    }
+
+    private static var simulationReadingsKey: UInt8 = 0
+    var homeReadingsSimulation: [String]? {
+        get { objc_getAssociatedObject(self, &AppModel.simulationReadingsKey) as? [String] }
+        set { objc_setAssociatedObject(self, &AppModel.simulationReadingsKey, newValue, .OBJC_ASSOCIATION_COPY_NONATOMIC) }
+    }
 }

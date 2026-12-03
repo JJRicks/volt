@@ -75,4 +75,78 @@ final class HomeFollowupsTests: XCTestCase {
         XCTAssertNil(Bundle.main.path(forResource: "ut5max_charge", ofType: "webp"), "the charging pictures stay out")
         XCTAssertNotNil(ParkedPhoto.image(for: ut5))
     }
+
+    /// F14: a shortcut whose page the iPhone lacks opens the nearest page above it (Battery modes → Battery & charging).
+    func testShortcutOpensNearestPage() {
+        XCTAssertEqual(CleanHomeQuickLogic.target(HubPages.battery), HubPages.battery)
+        if !AreaRegistry.shared.hasPage(HubPages.batteryModes) {
+            XCTAssertEqual(CleanHomeQuickLogic.target(HubPages.batteryModes), HubPages.battery)
+        }
+        XCTAssertEqual(CleanHomeQuickLogic.target(HubPages.controlsAssists), HubPages.controlsAssists)
+    }
+
+    /// F10: a refused change says why (Android's toast); F06: a dimmed circle is read as last known.
+    func testRefusalIsSaidAndLastKnownIsRead() throws {
+        let clock = ManualScheduler()
+        let model = makeModel(clock)
+        let c = model.startSimulation()
+        clock.advance(4_000)
+        let entry = try XCTUnwrap(HomeQuickActions.entry("feature:cruise_control"))
+        let live = CleanHomeQuickLogic.item("feature:cruise_control", entry, connection: c, recording: false)
+        XCTAssertFalse(live.spokenState?.isEmpty ?? true)
+        c.close()
+        clock.advance(1_000)
+        var said: [String] = []
+        let request = CleanHomeQuickLogic.send("cruise_control", 1, connection: c, say: { said.append($0) })
+        if case .refused = request { XCTAssertEqual(said.count, 1) } else if case .invalid = request { XCTAssertEqual(said.count, 1) }
+        else { XCTFail("no link: refused, got \(request)") }
+        let stale = CleanHomeQuickLogic.item("feature:cruise_control", entry, connection: c, recording: false)
+        if let label = live.spokenState, stale.state?.dimmed == true {
+            XCTAssertEqual(stale.spokenState, ControlsText.lastKnownValue(label))
+        }
+    }
+
+    /// F05: a choice's Off is the decision's offValue (not a translated label): Energy recovery at Off draws off.
+    func testChoiceOffFromTheDecision() throws {
+        let clock = ManualScheduler()
+        let model = makeModel(clock)
+        let c = model.startSimulation()
+        clock.advance(4_000)
+        guard let off = c.session?.decision("energy_recovery").offValue else { return }
+        c.change("energy_recovery", to: off)
+        clock.advance(3_000)
+        let entry = try XCTUnwrap(HomeQuickActions.entry("feature:energy_recovery"))
+        XCTAssertEqual(CleanHomeQuickLogic.item("feature:energy_recovery", entry, connection: c, recording: false).state?.look, .off)
+    }
+
+    /// F09: starting a recording from Home asks for notifications once, as the Ride page's Record does.
+    func testRecordAsksForNotificationsWhenItStarts() {
+        let clock = ManualScheduler()
+        let model = makeModel(clock)
+        _ = model.startSimulation()
+        clock.advance(4_000)
+        var asked = 0
+        CleanHomeQuickLogic.perform(HomeQuickActions.record, connection: model.connection!, rides: model.rides, open: { _ in },
+                                    askNotifications: { asked += 1 })
+        XCTAssertEqual(asked, model.rides.recording ? 1 : 0)
+    }
+
+    /// Item 6: the overview readings follow Settings › Home style, per scooter (a simulation's in memory), a reading the
+    /// other slot shows changing places; the page is registered under Settings.
+    func testOverviewReadingsChoice() {
+        let clock = ManualScheduler()
+        let model = makeModel(clock)
+        XCTAssertEqual(model.homeReadingKeys(), HomeReadings.defaults)
+        XCTAssertTrue(AreaRegistry.shared.hasPage(HubPages.settingsHome))
+        _ = model.startSimulation()
+        clock.advance(4_000)
+        model.chooseHomeReading(1, "voltage_v")
+        XCTAssertEqual(model.homeReadingKeys(), [HomeReadings.odometer, "voltage_v"])
+        model.chooseHomeReading(0, "voltage_v")
+        XCTAssertEqual(model.homeReadingKeys(), ["voltage_v", HomeReadings.odometer], "the other slot's reading changes places")
+        let stored = settings(model).dictionaryRepresentation().keys.filter { $0.hasPrefix(HomeReadings.firstPrefix) || $0.hasPrefix(HomeReadings.secondPrefix) }
+        XCTAssertTrue(stored.isEmpty, "a simulation never writes")
+    }
+
+    private func settings(_ model: AppModel) -> UserDefaults { model.settings }
 }

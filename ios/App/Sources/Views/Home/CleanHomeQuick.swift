@@ -22,7 +22,7 @@ struct CleanHomeQuick: View {
         CleanQuickActions(items: items, tap: perform, edit: { router.homeEdit = .slots })
             .confirmationDialog(asking?.caution ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
                                 titleVisibility: .visible, presenting: asking) { ask in
-                Button(L.continueWord) { connection.change(ask.key, to: ask.value) }
+                Button(L.continueWord) { CleanHomeQuickLogic.send(ask.key, ask.value, connection: connection, say: rides.notify) }
                 Button(L.cancel, role: .cancel) {}
             }
     }
@@ -36,9 +36,9 @@ struct CleanHomeQuick: View {
 
     private func perform(_ id: String) {
         CleanHomeQuickLogic.perform(id, connection: connection, rides: rides, open: { page in
-            guard AreaRegistry.shared.hasPage(page) else { return }
-            router.path = HubPages.path(page).dropFirst().filter { AreaRegistry.shared.hasPage($0) }.map { Route($0) }
-        }, ask: { asking = $0 })
+            guard let shown = CleanHomeQuickLogic.target(page) else { return }
+            router.path = HubPages.path(shown).dropFirst().filter { AreaRegistry.shared.hasPage($0) }.map { Route($0) }
+        }, ask: { asking = $0 }, askNotifications: { model.notices.askFromTap() })
     }
 }
 
@@ -74,9 +74,13 @@ enum CleanHomeQuickLogic {
                                   spokenState: bar.word)
         }
         if let r = row(connection, entry.featureKey), r.kind == .toggle || r.kind == .choice {
-            let off: Int? = r.kind == .toggle ? r.options.first?.value : r.options.first { $0.label == TextCatalog.string("common_off") }?.value
-            let state = QuickActionLayout.setting(r.current, off: off, live: live && !r.lastKnown)
-            let spoken: String? = r.current.flatMap { v in r.options.first { $0.value == v }?.label }
+            // QuickAccessGrid.offValue: the decision's Off (its English choice), never a translated label.
+            let off: Int? = r.kind == .toggle ? r.options.first?.value : connection.session?.decision(r.key).offValue
+            let current = live && !r.lastKnown
+            let state = QuickActionLayout.setting(r.current, off: off, live: current)
+            let label: String? = r.current.flatMap { v in r.options.first { $0.value == v }?.label }
+            // A dimmed circle is a last-known value, and VoiceOver says so, as the Controls row does.
+            let spoken: String? = label.map { current ? $0 : ControlsText.lastKnownValue($0) }
             return CleanQuickItem(id: id, entry: entry, state: state, pending: r.pending, spokenState: spoken)
         }
         return CleanQuickItem(id: id, entry: entry, state: nil, pending: false, spokenState: nil)
@@ -91,11 +95,33 @@ enum CleanHomeQuickLogic {
     struct Ask: Identifiable, Equatable { let key: String; let value: Int; let caution: String; var id: String { "\(key)=\(value)" } }
 
     /// - Parameter caution: the official app's confirmation for a change (ScooterConnection.caution; tests pass their own).
+    /// The page a shortcut opens: its own while the iPhone has it, else the nearest page above it that it has (Long
+    /// Range Mode's Battery modes opens Battery & charging); nil when none.
+    static func target(_ page: String) -> String? {
+        if AreaRegistry.shared.hasPage(page) { return page }
+        return HubPages.path(page).dropFirst().reversed().first { AreaRegistry.shared.hasPage($0) }
+    }
+
+    /// Sends a change; a refusal says why (Android's toast for a refused change), through the ride messages' line.
+    @discardableResult
+    static func send(_ key: String, _ value: Int, connection: ScooterConnection, say: (String) -> Void) -> ChangeRequest {
+        let request = connection.change(key, to: value)
+        switch request {
+        case .refused(_, let words), .invalid(let words): say(words)
+        case .sent, .alreadySet: break
+        }
+        return request
+    }
+
     static func perform(_ id: String, connection: ScooterConnection, rides: RideController, open: (String) -> Void,
-                        ask: (Ask) -> Void = { _ in }, caution: ((String, Int) -> String?)? = nil) {
+                        ask: (Ask) -> Void = { _ in }, caution: ((String, Int) -> String?)? = nil,
+                        askNotifications: () -> Void = {}) {
         if id == HomeQuickActions.record {
-            let outcome = rides.recording ? rides.stop() : rides.start()
+            let wasRecording = rides.recording
+            let outcome = wasRecording ? rides.stop() : rides.start()
             if let words = RideController.words(outcome) { rides.notify(words) }
+            // Starting a recording: the one notifications prompt, from the rider's tap (RidePageView.tapRecord).
+            if !wasRecording && rides.recording { askNotifications() }
             return
         }
         if id == HomeQuickActions.riding { open(HubPages.ride); return }
@@ -116,7 +142,7 @@ enum CleanHomeQuickLogic {
                 // Android's confirmChange): the change goes only after Continue.
                 let words: String? = caution.map { $0(r.key, target) } ?? connection.caution(r.key, target)
                 if let words { ask(CleanHomeQuickLogic.Ask(key: r.key, value: target, caution: words)); return }
-                connection.change(r.key, to: target)
+                send(r.key, target, connection: connection, say: rides.notify)
                 return
             }
             if let page = pageOf(feature.key) { open(page) }
