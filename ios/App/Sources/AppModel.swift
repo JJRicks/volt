@@ -39,6 +39,7 @@ final class AppModel: ObservableObject {
     private var connectionWatch: AnyCancellable?
     /// Scheduled charging and Charge done by (the Battery & charging page): one controller, a record per scooter.
     private(set) lazy var chargeSchedule = ChargeScheduleHub(model: self, defaults: settings)
+    private(set) lazy var chargeAlerts = ChargeAlertHub(model: self, defaults: settings) // battery alerts (Views/Battery/ChargeAlertHub.swift)
     private(set) lazy var notices: Notices = makeNotices() // notifications (Notifications/NoticeWiring.swift)
     private var refreshTimer: Timer?
     private let log = Logger(subsystem: "com.jjricks.volt", category: "app")
@@ -345,7 +346,7 @@ final class AppModel: ObservableObject {
         return WorkReasons(recording: rides.recording, // isRecording(): ride recording
                     chargeRecording: false,  // isChargeRecording(): charge recording
                     holding: chargeSchedule.holding, // holding(): Charge done by measuring, a schedule test (no keep-on yet)
-                    chargeAlertHold: false,  // chargeAlertHold(): a watched charge alert
+                    chargeAlertHold: chargeAlerts.hold,  // chargeAlertHold(): a watched charge alert or its alarm
                     chargeLiveHold: false,   // chargeLiveHold(): Live charging
                     phoneSaving: false)      // phoneSaving(): a phone ride being saved
     }

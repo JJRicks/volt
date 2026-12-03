@@ -1,0 +1,311 @@
+// Battery alerts on Battery & charging (Android's MainActivity.ChargeAlertRow and ChargeAlertSheet): two rows, Charge
+// alert and Low battery alert, for models without a charge limit of their own, both opening one sheet of Volt's own
+// per-scooter choices (saved as they change; nothing here sends a scooter command). And the alert that fires while Volt
+// is open (maybeShowChargeAlert): a dialog over whatever is showing, whose closing stops the alarm.
+
+import SwiftUI
+import UIKit
+import VoltKit
+
+/// The two rows, or nothing for a model with its own charge limit (or no scooter).
+struct ChargeAlertRows: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        ChargeAlertRowsContent(hub: model.chargeAlerts, notices: model.notices)
+    }
+}
+
+private struct ChargeAlertRowsContent: View {
+    @ObservedObject var hub: ChargeAlertHub
+    @ObservedObject var notices: Notices
+    @State private var sheet = false
+
+    var body: some View {
+        if hub.offered {
+            VoltCard(padding: 0) {
+                VStack(spacing: 0) {
+                    row(low: false)
+                    Rectangle().fill(VoltPalette.outline).frame(height: 1)
+                    row(low: true)
+                }
+                .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+                .padding(.vertical, VoltMetrics.groupCardPaddingVertical)
+            }
+            .sheet(isPresented: $sheet) { ChargeAlertSheet(hub: hub, notices: notices) }
+            #if DEBUG
+            .onAppear { if ChargeAlertRenders.opensSheet { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { sheet = true } } }
+            #endif
+        }
+    }
+
+    private func row(low: Bool) -> some View {
+        let a = hub.settings
+        let on = low ? a.low : a.charge
+        let value = !on ? L.off : low ? L.alertBelow(String(a.lowBelow)) : ChargeAlertPolicy.levelText(a.chargeAt)
+        let blocked = on ? ChargeAlertRowsContent.blocked(a, allowed: notices.allowed) : nil
+        let sub = blocked ?? (on && !low && hub.watching ? L.alertWatching : nil)
+        let title = low ? L.alertLow : L.alertCharge
+        return Button { sheet = true } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                ScheduleRowLayout(symbol: low ? "battery.25percent" : "bolt.fill", title: title, muted: false) {
+                    Text(value)
+                        .font(VoltType.rowValue.font)
+                        .foregroundStyle(VoltPalette.muted)
+                        .multilineTextAlignment(.trailing)
+                    Image(systemName: "chevron.right")
+                        .voltSymbol(13, weight: .semibold)
+                        .foregroundStyle(VoltPalette.muted)
+                        .accessibilityHidden(true)
+                }
+                if let sub {
+                    Text(sub)
+                        .font(VoltType.caption.font)
+                        .foregroundStyle(blocked != nil ? VoltPalette.accentText : VoltPalette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, 2)
+                        .padding(.bottom, 8)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(sub.map { L.labelValueDetail(title, value, $0) } ?? L.labelValue(title, value))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier(low ? "charge-alert-low-row" : "charge-alert-charge-row")
+    }
+
+    /// MainActivity.chargeAlertBlocked: why an alert that is on can't reach the rider (no delivery chosen, or
+    /// notifications off; on the iPhone both of Android's checks are Volt's notification permission).
+    static func blocked(_ a: ChargeAlertPolicy.Settings, allowed: Bool) -> String? {
+        guard a.charge || a.low else { return nil }
+        if !a.notify && !a.alarm { return L.alertChooseDelivery }
+        if !allowed { return L.alertNotificationsOff }
+        return nil
+    }
+}
+
+/// The sheet: both alerts with their levels, then how to alert (Notify me, Alarm sound), saved as each changes.
+struct ChargeAlertSheet: View {
+    @ObservedObject var hub: ChargeAlertHub
+    @ObservedObject var notices: Notices
+    @Environment(\.dismiss) private var dismiss
+    /// A level while its slider is dragged (saved when the drag ends, as Android's onStopTrackingTouch).
+    @State private var chargeDrag: Double?
+    @State private var lowDrag: Double?
+
+    var body: some View {
+        let a = hub.settings
+        let chargeAt = chargeDrag.map { Int($0) } ?? a.chargeAt
+        let lowBelow = lowDrag.map { Int($0) } ?? a.lowBelow
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
+                    Text(L.alertIntro)
+                        .font(VoltType.body.font)
+                        .foregroundStyle(VoltPalette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    card {
+                        toggleRow(symbol: "bolt.fill", title: L.alertCharge, value: a.charge ? ChargeAlertPolicy.levelText(chargeAt) : nil,
+                                  on: a.charge, id: "charge-alert-charge") { save(a.charge(!a.charge, a.chargeAt)) }
+                        if a.charge {
+                            levelSlider(value: Double(chargeAt), range: ChargeAlertPolicy.CHARGE_MIN...ChargeAlertPolicy.CHARGE_MAX,
+                                        label: L.alertChargeLevel, shown: ChargeAlertPolicy.levelText(chargeAt),
+                                        low: L.percentText(String(ChargeAlertPolicy.CHARGE_MIN)), high: L.alertFull,
+                                        drag: $chargeDrag, id: "charge-alert-charge-level") { save(hub.settings.charge(true, $0)) }
+                        }
+                        divider
+                        toggleRow(symbol: "battery.25percent", title: L.alertLow, value: a.low ? L.alertBelow(String(lowBelow)) : nil,
+                                  on: a.low, id: "charge-alert-low") { save(a.low(!a.low, a.lowBelow)) }
+                        if a.low {
+                            levelSlider(value: Double(lowBelow), range: ChargeAlertPolicy.LOW_MIN...ChargeAlertPolicy.LOW_MAX,
+                                        label: L.alertLowLevel, shown: L.alertBelow(String(lowBelow)),
+                                        low: L.percentText(String(ChargeAlertPolicy.LOW_MIN)), high: L.percentText(String(ChargeAlertPolicy.LOW_MAX)),
+                                        drag: $lowDrag, id: "charge-alert-low-level") { save(hub.settings.low(true, $0)) }
+                        }
+                    }
+                    VoltSectionLabel(text: L.alertWith)
+                    card {
+                        toggleRow(symbol: "app.badge", title: L.alertNotify, value: nil, on: a.notify, id: "charge-alert-notify") {
+                            save(a.delivery(!a.notify, a.alarm))
+                        }
+                        divider
+                        toggleRow(symbol: "speaker.wave.2.fill", title: L.alertAlarm, detail: L.alertAlarmDetail, value: nil, on: a.alarm,
+                                  id: "charge-alert-alarm") { save(a.delivery(a.notify, !a.alarm)) }
+                    }
+                    if (a.charge || a.low) && !a.notify && !a.alarm {
+                        Text(L.alertNeedDelivery)
+                            .font(VoltType.caption.font)
+                            .foregroundStyle(VoltPalette.accentText)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("charge-alert-delivery-note")
+                    }
+                    if !notices.allowed {
+                        HStack(spacing: 12) {
+                            Text(L.alertPermApp)
+                                .font(VoltType.caption.font)
+                                .foregroundStyle(VoltPalette.text)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Button(L.notificationsAllow) { notices.allowTapped() }
+                                .font(VoltType.caption.font.weight(.semibold))
+                                .foregroundStyle(VoltPalette.accentText)
+                                .accessibilityHint(L.notificationsAllowDescription)
+                        }
+                        .padding(14)
+                        .background(RoundedRectangle(cornerRadius: 16).fill(VoltPalette.accent.opacity(0.12)))
+                        .accessibilityIdentifier("charge-alert-permission")
+                    }
+                    Text(L.alertBackground)
+                        .font(VoltType.caption.font)
+                        .foregroundStyle(VoltPalette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, VoltMetrics.pageSide)
+                .padding(.top, 8)
+            }
+            .background(VoltPalette.background.ignoresSafeArea())
+            .navigationTitle(L.alertTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } } }
+        }
+        .presentationDetents([.large])
+        // Another scooter selected, or one with its own charge limit: the sheet goes (ChargeAlertSheet.current()).
+        .onChange(of: hub.offered) { _, offered in if !offered { dismiss() } }
+    }
+
+    /// setChargeAlerts, and iOS's prompt when Notify me or Alarm sound is turned on with notifications never asked
+    /// (both need Volt's notifications on the iPhone).
+    private func save(_ next: ChargeAlertPolicy.Settings) {
+        let before = hub.settings
+        guard hub.set(next) else { dismiss(); return }
+        if (next.notify && !before.notify) || (next.alarm && !before.alarm) { hub.askForNotifications() }
+    }
+
+    private var divider: some View { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
+
+    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VoltCard(padding: 0) {
+            VStack(spacing: 0) { content() }
+                .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+                .padding(.vertical, VoltMetrics.groupCardPaddingVertical)
+        }
+    }
+
+    private func toggleRow(symbol: String, title: String, detail: String? = nil, value: String?, on: Bool, id: String,
+                           tap: @escaping () -> Void) -> some View {
+        Button(action: tap) {
+            VStack(alignment: .leading, spacing: 0) {
+                ScheduleRowLayout(symbol: symbol, title: title, muted: false) {
+                    if let value { Text(value).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted) }
+                    Toggle(title, isOn: Binding(get: { on }, set: { _ in tap() })).labelsHidden().tint(VoltPalette.accent)
+                }
+                if let detail {
+                    Text(detail)
+                        .font(VoltType.caption.font)
+                        .foregroundStyle(VoltPalette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, 2)
+                        .padding(.bottom, 8)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(detail.map { title + ", " + $0 } ?? title)
+        .accessibilityValue(value.map { (on ? L.on : L.off) + ", " + $0 } ?? (on ? L.on : L.off))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier(id)
+    }
+
+    private func levelSlider(value: Double, range: ClosedRange<Int>, label: String, shown: String, low: String, high: String,
+                             drag: Binding<Double?>, id: String, commit: @escaping (Int) -> Void) -> some View {
+        VStack(spacing: 2) {
+            Slider(value: Binding(get: { drag.wrappedValue ?? value }, set: { drag.wrappedValue = $0 }),
+                   in: Double(range.lowerBound)...Double(range.upperBound), step: Double(ChargeAlertPolicy.STEP)) { editing in
+                if !editing, let chosen = drag.wrappedValue { drag.wrappedValue = nil; commit(Int(chosen)) }
+            }
+            .tint(VoltPalette.accent)
+            .accessibilityLabel(label)
+            .accessibilityValue(shown)
+            .accessibilityIdentifier(id)
+            HStack {
+                Text(low)
+                Spacer()
+                Text(high)
+            }
+            .font(VoltType.caption.font)
+            .foregroundStyle(VoltPalette.muted)
+            .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 4)
+        .padding(.bottom, 8)
+    }
+}
+
+/// The alert that fired while Volt is open, presented from the app's root over whatever shows (a sheet included).
+struct ChargeAlertDialog: ViewModifier {
+    @ObservedObject var hub: ChargeAlertHub
+
+    func body(content: Content) -> some View {
+        content.background(ChargeAlertPresenter(hub: hub, alert: hub.pending, sounding: hub.sounding).frame(width: 0, height: 0))
+    }
+}
+
+private struct ChargeAlertPresenter: UIViewControllerRepresentable {
+    let hub: ChargeAlertHub
+    let alert: ChargeAlertHub.Shown?
+    let sounding: Bool
+
+    func makeUIViewController(context: Context) -> Holder { Holder() }
+    func updateUIViewController(_ holder: Holder, context: Context) { holder.hub = hub; holder.follow(alert, sounding: sounding) }
+
+    final class Holder: UIViewController {
+        weak var hub: ChargeAlertHub?
+        private weak var shownAlert: UIAlertController?
+        private var showing: ChargeAlertHub.Shown?
+        private var retry: DispatchWorkItem?
+
+        func follow(_ alert: ChargeAlertHub.Shown?, sounding: Bool) {
+            guard let alert else {
+                retry?.cancel(); retry = nil
+                if let shownAlert, shownAlert.presentingViewController != nil { shownAlert.dismiss(animated: true) }
+                shownAlert = nil; showing = nil
+                return
+            }
+            if showing == alert, shownAlert?.presentingViewController != nil { return }
+            guard let top = topmost(), !top.isBeingDismissed, !top.isBeingPresented, !(top is UIAlertController) else {
+                return later(alert, sounding)
+            }
+            let a = UIAlertController(title: alert.title, message: alert.text, preferredStyle: .alert)
+            a.addAction(UIAlertAction(title: sounding ? L.alertStopAlarm : L.ok, style: .default) { [weak hub] _ in hub?.dialogClosed() })
+            shownAlert = a; showing = alert
+            top.present(a, animated: true)
+        }
+
+        private func later(_ alert: ChargeAlertHub.Shown, _ sounding: Bool) {
+            retry?.cancel()
+            let item = DispatchWorkItem { [weak self] in
+                guard let self, let hub = self.hub, hub.pending == alert else { return }
+                self.follow(alert, sounding: sounding)
+            }
+            retry = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: item)
+        }
+
+        private func topmost() -> UIViewController? {
+            var top = view.window?.rootViewController
+            while let next = top?.presentedViewController { top = next }
+            return top
+        }
+    }
+}
+
+#if DEBUG
+/// Render launches (-VoltRender alerts-…): the sheet opened by itself.
+enum ChargeAlertRenders {
+    static var opensSheet: Bool { ProcessInfo.processInfo.arguments.contains("-VoltAlertsSheet") }
+}
+#endif

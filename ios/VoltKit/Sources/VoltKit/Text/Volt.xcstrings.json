@@ -1599,6 +1599,8 @@
 "ios_about_bluetooth":{"comment":"Settings › About & permissions on the iPhone: its Bluetooth permission row (Android's Nearby devices), and the licence notes that apply to the iPhone app (Android's list is in MoreScreen.licenses).","extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Bluetooth"}}}},
 "ios_about_license_protocol":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Protocol research reference\npepperonas/navee-st3-pro, MIT License."}}}},
 "ios_about_license_saira":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Saira typeface\nCopyright 2020 The Saira Project Authors. SIL Open Font License 1.1; not covered by the app's MIT licence."}}}},
+"ios_alert_alarm_detail":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"A loud notification with your sound, repeated for up to a minute. Silent mode and Focus can still keep it quiet."}}}},
+"ios_alert_background":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"While a charge alert waits, Volt stays connected in the background for up to 12 hours. The low battery alert needs Volt to be connected already."}}}},
 "ios_ble_allow":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Allow Bluetooth"}}}},
 "ios_ble_denied":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Bluetooth access is off for Volt in Settings"}}}},
 "ios_ble_off":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Bluetooth is off"}}}},

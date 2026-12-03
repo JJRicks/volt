@@ -1,0 +1,383 @@
+// Battery alerts (ChargeAlertHub) against the simulated scooter on its charger, as a saved GT3 Max (no charge limit of
+// its own, so Android offers the alerts), behind a stand-in transport and a scripted clock: the charge alert from 31%
+// out of sight, with a Bluetooth gap, a reconnect and a reading that jumps past the level; an unplug before it; the
+// alarm's repeats, its timeout and every way it stops; in sight the dialog instead of a notice; the paused notice; the
+// work policy's hold; nothing for a simulation or a model with its own charge limit; Android's saved names. Nothing in
+// this file sends anything to a scooter: the alerts never write.
+
+import XCTest
+import VoltKit
+@testable import Volt
+
+/// A saved scooter's transport answered by SimulationScene, rebuilt on each open (so a reconnect can start from another
+/// level), its battery stepping once a second on the scripted clock.
+private final class AlertSceneTransport: ConnectionTransport {
+    weak var events: TransportEvents?
+    private(set) var scene: SimulationScene
+    private let scheduler: SessionScheduler
+    var charge: SimulationScene.Charge
+    private var running = false, generation = 0
+    let candidate: ScooterCandidate?
+    var advertisedPid: String?
+    var pluggedIn = true
+
+    init(scheduler: SessionScheduler, charge: SimulationScene.Charge, candidate: ScooterCandidate?, pid: String) {
+        self.scheduler = scheduler; self.charge = charge; self.candidate = candidate; advertisedPid = pid
+        scene = SimulationScene(scheduler: scheduler, charge: charge)
+    }
+
+    var link: ScooterLink { scene.scooter }
+    var isSimulated: Bool { false }
+    private(set) var changes: [MutationFrame] = []
+
+    func open() {
+        generation += 1; running = true
+        changes += scene.scooter.changes
+        scene = SimulationScene(scheduler: scheduler, charge: charge)
+        scene.pluggedIn = pluggedIn
+        let g = generation
+        events?.transportConnecting()
+        scheduler.after(300) { [weak self] in
+            guard let self, self.running, self.generation == g else { return }
+            self.events?.transportReady()
+            self.tick(g)
+        }
+    }
+
+    func attach(_ session: Session) { scene.scooter.session = session }
+    func shutdown() { running = false; generation += 1; scene.scooter.close() }
+    /// The link drops without Volt asking (a Bluetooth gap).
+    func drop() { running = false; generation += 1; events?.transportLost() }
+    var allChanges: [MutationFrame] { changes + scene.scooter.changes }
+
+    private func tick(_ g: Int) {
+        scheduler.after(1_000) { [weak self] in
+            guard let self, self.running, self.generation == g else { return }
+            self.scene.pluggedIn = self.pluggedIn
+            self.scene.step(); self.tick(g)
+        }
+    }
+}
+
+final class ChargeAlertTests: XCTestCase {
+    private var suite: String!
+    private var settings: UserDefaults!
+    private var clock: ManualScheduler!
+    private var model: AppModel!
+    private var scooter: SavedScooter!
+    private var center: FakeNoticeCenter!
+    private var transports: [AlertSceneTransport] = []
+    private var charge = SimulationScene.Charge(startPercent: 31, limit: 100)
+    private var pid = "24182" // GT3 Max: no charge limit of its own
+    private var inSight = false
+    private let wallBase: Int64 = 1_796_000_000_000
+
+    override func setUp() {
+        suite = "volt-alert-tests-\(UUID().uuidString)"
+        settings = UserDefaults(suiteName: suite)!
+        clock = ManualScheduler()
+        center = FakeNoticeCenter()
+        center.permissionNow = .allowed
+        AppModel.makeNoticeCenter = { [unowned self] in self.center }
+        scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: pid)
+        model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+                         makeScheduler: { [unowned self] in self.clock }, policyClock: clock)
+        model.makeTransport = { [unowned self] id, _ in
+            let saved = self.model.store.scooters.first { $0.id == id } ?? self.scooter!
+            let t = AlertSceneTransport(scheduler: self.clock, charge: self.charge,
+                                        candidate: ScooterCandidate(peripheralID: saved.peripheralID!), pid: self.pid)
+            self.transports.append(t)
+            return t
+        }
+        model.store.put(scooter)
+        try? model.keys.save(SimulationScene.ownerKey, for: scooter.id)
+        hub.visibleSource = { [unowned self] in self.inSight }
+        hub.wallSource = { [unowned self] in self.wallBase + self.clock.nowMs }
+        hub.monoSource = { [unowned self] in self.clock.nowMs }
+        model.chargeSchedule.visibleSource = { [unowned self] in self.inSight }
+    }
+
+    override func tearDown() {
+        model.connection?.close()
+        settings.removePersistentDomain(forName: suite)
+        AppModel.makeNoticeCenter = { SystemNoticeCenter() }
+    }
+
+    private var hub: ChargeAlertHub { model.chargeAlerts }
+    private var transport: AlertSceneTransport { transports.last! }
+    private var scope: String { scooter.id.uuidString }
+    private var alertId: String { NoticeRequest.id(.chargeAlert, scope) }
+    private var pausedId: String { NoticeRequest.id(.alertPaused, scope) }
+
+    /// Runs the scripted clock (one simulated second per step) and the main queue.
+    private func run(_ ms: Int64, step: Int64 = 1_000) {
+        var left = ms
+        while left > 0 {
+            clock.advance(step); left -= step
+            RunLoop.main.run(until: Date().addingTimeInterval(0.0005))
+            hub.update()
+        }
+    }
+
+    @discardableResult
+    private func connect() throws -> ScooterConnection {
+        _ = model.connect(scooter.id)
+        run(3_000, step: 100)
+        let c = try XCTUnwrap(model.connection)
+        XCTAssertEqual(c.phase, .ready)
+        return c
+    }
+
+    private var percent: Int { transport.scene.batteryPercent }
+
+    /// Runs until the scene's battery reaches the level (or the time runs out).
+    private func charge(to level: Int, limitS: Int = 3_000) {
+        var s = 0
+        while percent < level && s < limitS { run(10_000); s += 10 }
+    }
+
+    private func alertsOn(notify: Bool = true, alarm: Bool = false, chargeAt: Int = 80, low: Bool = false) {
+        XCTAssertTrue(hub.set(ChargeAlertPolicy.Settings(true, chargeAt, low, 20, notify, alarm)))
+    }
+
+    // MARK: offered, saved
+
+    func testOfferedOnlyWithoutAChargeLimitOfItsOwn() throws {
+        try connect()
+        XCTAssertTrue(hub.offered, "GT3 Max: no charge limit, alerts offered")
+        model.connection?.close()
+        pid = SimulationScene.advertisedPid // the UT5 MAX, which has a charge limit
+        scooter.advertisedPid = pid
+        model.store.put(scooter)
+        try connect()
+        XCTAssertFalse(hub.offered)
+    }
+
+    func testChoicesAreSavedUnderAndroidsNames() throws {
+        alertsOn(notify: true, alarm: true, chargeAt: 85)
+        XCTAssertEqual(settings.string(forKey: "charge_alerts_" + scope), "charge=1;at=85;low=0;below=20;notify=1;alarm=1")
+        try connect()
+        run(5_000)
+        XCTAssertNotNil(settings.string(forKey: "charge_alert_state_" + scope), "the charge in progress is kept, as Android's")
+        // A fresh hub (Volt ended and reopened) reads the same choices back.
+        let again = ChargeAlertPolicy.Settings.decode(settings.string(forKey: "charge_alerts_" + scope))
+        XCTAssertEqual(again, ChargeAlertPolicy.Settings(true, 85, false, 20, true, true))
+    }
+
+    func testNothingWithNoScooter() {
+        model.store.remove(scooter.id)
+        model.select(UUID())
+        XCTAssertFalse(hub.set(ChargeAlertPolicy.Settings(true, 80, false, 20, true, false)))
+    }
+
+    // MARK: the charge alert out of sight
+
+    func testChargeAlertAt80From31OutOfSightOnce() throws {
+        alertsOn()
+        try connect()
+        XCTAssertTrue(hub.watching, "a charge alert is armed for this charge")
+        XCTAssertTrue(model.workReasons.chargeAlertHold, "a watched charge keeps the connection")
+        charge(to: 79)
+        XCTAssertNil(center.delivered[alertId], "nothing before the level")
+        charge(to: 81)
+        let notice = try XCTUnwrap(center.delivered[alertId])
+        XCTAssertEqual(notice.title, ChargeAlertPolicy.alertTitle(.charge, 80))
+        XCTAssertEqual(notice.body, ChargeAlertPolicy.alertText(.charge, scooter.name, 80))
+        XCTAssertEqual(notice.level, .active)
+        XCTAssertFalse(notice.sound)
+        let adds = center.adds
+        charge(to: 90)
+        XCTAssertEqual(center.adds, adds, "one charge alerts once")
+        XCTAssertTrue(transport.allChanges.isEmpty, "alerts never write to the scooter")
+    }
+
+    func testAGapAndAReconnectStillAlertOnce() throws {
+        alertsOn()
+        try connect()
+        charge(to: 60)
+        transport.drop()
+        run(20_000)
+        XCTAssertNil(center.delivered[alertId])
+        // The scooter kept charging while the link was down: the reading after the reconnect is past the level.
+        charge = SimulationScene.Charge(startPercent: 84, limit: 100)
+        transport.charge = charge
+        _ = model.connect(scooter.id)
+        run(5_000, step: 100)
+        run(5_000)
+        let notice = try XCTUnwrap(center.delivered[alertId], "a reading that jumped past the level alerts")
+        XCTAssertEqual(notice.body, ChargeAlertPolicy.alertText(.charge, scooter.name, hub.shown?.percent ?? -1))
+        XCTAssertGreaterThanOrEqual(hub.shown?.percent ?? 0, 84, "the level the scooter reported, never an inferred one")
+        let adds = center.adds
+        run(30_000)
+        XCTAssertEqual(center.adds, adds)
+    }
+
+    func testUnpluggedBeforeTheLevelNeverAlerts() throws {
+        alertsOn()
+        try connect()
+        charge(to: 70)
+        transport.pluggedIn = false
+        run(10 * 60_000)
+        XCTAssertNil(center.delivered[alertId])
+        XCTAssertFalse(hub.watching, "charging seen off for more than three minutes ends the charge")
+    }
+
+    func testAChargeFirstSeenAboveTheLevelNeverAlerts() throws {
+        charge = SimulationScene.Charge(startPercent: 85, limit: 100)
+        alertsOn()
+        try connect()
+        run(60_000)
+        XCTAssertNil(center.delivered[alertId])
+    }
+
+    func testAnotherScooterSelectedGetsNothingForThisCharge() throws {
+        alertsOn()
+        try connect()
+        charge(to: 70)
+        let other = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:03", advertisedPid: pid)
+        model.store.put(other)
+        model.connection?.close()
+        model.select(other.id)
+        run(5_000)
+        XCTAssertEqual(hub.scope(), other.id.uuidString)
+        XCTAssertFalse(hub.watching, "the other scooter has no alerts set")
+        XCTAssertTrue(center.all.filter { $0.hasPrefix("volt.charge_alert.") }.isEmpty)
+    }
+
+    // MARK: the alarm
+
+    func testTheAlarmRepeatsThenEndsAfterAMinuteKeepingNotifyMe() throws {
+        alertsOn(notify: true, alarm: true)
+        try connect()
+        charge(to: 81)
+        XCTAssertTrue(hub.sounding)
+        let sounding = try XCTUnwrap(center.delivered[alertId])
+        XCTAssertEqual(sounding.level, .timeSensitive)
+        XCTAssertTrue(sounding.sound)
+        let firstAdds = center.adds
+        run(10_000)
+        XCTAssertGreaterThan(center.adds, firstAdds, "it sounds again while the alarm lasts")
+        run(60_000)
+        XCTAssertFalse(hub.sounding, "a minute at most")
+        let kept = try XCTUnwrap(center.delivered[alertId], "Notify me keeps the notice")
+        XCTAssertEqual(kept.level, .active)
+        XCTAssertFalse(kept.sound)
+        let adds = center.adds
+        run(120_000)
+        XCTAssertFalse(hub.sounding, "a stopped alarm never restarts for the same charge")
+        XCTAssertEqual(center.adds, adds)
+    }
+
+    func testAlarmOnlyGoesWhenItEnds() throws {
+        alertsOn(notify: false, alarm: true)
+        try connect()
+        charge(to: 81)
+        XCTAssertNotNil(center.delivered[alertId])
+        run(70_000)
+        XCTAssertNil(center.delivered[alertId], "with Notify me off the notice was only the alarm's")
+    }
+
+    func testStopAndSwipeEndTheAlarm() throws {
+        alertsOn(notify: true, alarm: true)
+        try connect()
+        charge(to: 81)
+        center.tapped?(.chargeAlert, SystemNoticeCenter.stopPrefix + scope)
+        XCTAssertFalse(hub.sounding)
+        XCTAssertNil(model.notices.opened, "Stop opens nothing")
+        XCTAssertEqual(center.delivered[alertId]?.sound, false, "Stop keeps the Notify me notice, silent")
+        // Another charge, then the swipe: gone, kept or not.
+        model.connection?.close(); run(4 * 60_000)
+        charge = SimulationScene.Charge(startPercent: 40, limit: 100); transport.charge = charge
+        try connect()
+        charge(to: 81)
+        XCTAssertTrue(hub.sounding)
+        center.tapped?(.chargeAlert, SystemNoticeCenter.dismissPrefix + scope)
+        XCTAssertFalse(hub.sounding)
+        XCTAssertNil(center.delivered[alertId])
+    }
+
+    func testComingToTheFrontStopsTheAlarm() throws {
+        alertsOn(notify: true, alarm: true)
+        try connect()
+        charge(to: 81)
+        XCTAssertTrue(hub.sounding)
+        inSight = true
+        hub.visibleChanged(true)
+        XCTAssertFalse(hub.sounding)
+    }
+
+    func testTurningTheAlarmOffStopsIt() throws {
+        alertsOn(notify: true, alarm: true)
+        try connect()
+        charge(to: 81)
+        alertsOn(notify: true, alarm: false)
+        XCTAssertFalse(hub.sounding)
+    }
+
+    // MARK: in sight
+
+    func testInSightADialogNotANotice() throws {
+        inSight = true
+        alertsOn(notify: true, alarm: true)
+        try connect()
+        charge(to: 81)
+        let pending = try XCTUnwrap(hub.pending)
+        XCTAssertEqual(pending.title, ChargeAlertPolicy.alertTitle(.charge, 80))
+        XCTAssertNil(center.delivered[alertId], "in sight it is Volt's dialog")
+        XCTAssertTrue(hub.sounding)
+        hub.dialogClosed()
+        XCTAssertNil(hub.pending)
+        XCTAssertFalse(hub.sounding, "closing the dialog stops the alarm")
+    }
+
+    // MARK: the watch lost
+
+    func testALostWatchPostsThePausedNoticeOnce() throws {
+        alertsOn()
+        try connect()
+        charge(to: 60)
+        model.connection?.close()
+        run(5 * 60_000)
+        let paused = try XCTUnwrap(center.delivered[pausedId])
+        XCTAssertEqual(paused.level, .passive)
+        XCTAssertNil(center.delivered[alertId])
+        let adds = center.adds
+        run(5 * 60_000)
+        XCTAssertEqual(center.adds, adds, "once per lost watch")
+        inSight = true
+        hub.visibleChanged(true)
+        XCTAssertNil(center.delivered[pausedId], "opening Volt takes it back")
+    }
+
+    func testNoNotificationsNoHold() throws {
+        center.permissionNow = .denied
+        model.notices.refresh()
+        alertsOn()
+        try connect()
+        XCTAssertTrue(hub.watching)
+        XCTAssertFalse(model.workReasons.chargeAlertHold, "without notifications nothing holds the connection")
+    }
+
+    // MARK: simulation
+
+    func testASimulationNeverAlertsOrSaves() {
+        alertsOn()
+        let before = settings.string(forKey: "charge_alert_state_" + scope)
+        _ = model.startSimulation(charge: SimulationScene.Charge(startPercent: 78, limit: 100))
+        run(5 * 60_000)
+        XCTAssertFalse(hub.watching)
+        XCTAssertTrue(center.all.isEmpty)
+        XCTAssertEqual(settings.string(forKey: "charge_alert_state_" + scope), before)
+    }
+
+    // MARK: the notice layer seam
+
+    func testAnExistingNoticesRequestIsUnchanged() {
+        let r = NoticeRequest(kind: .maintenance, scope: "x", title: "t", body: "b")
+        XCTAssertEqual(r.level, .passive)
+        XCTAssertFalse(r.sound)
+        XCTAssertEqual(r.id, "volt.maintenance.x")
+        XCTAssertEqual(NoticeRequest.id(.chargeAlert, "x"), "volt.charge_alert.x")
+        XCTAssertEqual(NoticeRequest.id(.alertPaused, "x"), "volt.alert_paused.x")
+    }
+}

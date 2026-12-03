@@ -66,6 +66,7 @@ private struct BatteryContent: View {
                     .foregroundStyle(VoltPalette.muted)
                 groupCard { scheduleRows }
             }
+            ChargeAlertRows() // battery alerts (ChargeAlertViews.swift), for models without a charge limit of their own
         }
         .onAppear {
             onPage = true
