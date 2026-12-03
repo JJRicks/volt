@@ -8,7 +8,7 @@ import Foundation
 import XCTest
 @testable import VoltKit
 
-private enum R {
+enum R {
     static var cached: [String: Any]?
     static func json() throws -> [String: Any] {
         if let cached { return cached }

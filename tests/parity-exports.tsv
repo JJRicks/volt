@@ -17,6 +17,7 @@ maintenance	ParityExportMaintenance.build
 models	ParityExport.models
 prefs	ParityExportPrefs.build
 readings	ParityExport.readings
+ride-history	ParityExportRideHistory.build
 rides	ParityExportRides.rides
 rides-recorder	ParityExportRideRecorder.build
 rides-summary	ParityExportRideSummary.build

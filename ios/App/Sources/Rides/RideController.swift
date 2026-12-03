@@ -63,12 +63,12 @@ final class RideController: ObservableObject {
     // MARK: setup
 
     let clock: SessionScheduler
-    private let settings: UserDefaults
-    private let queue = DispatchQueue(label: "com.jjricks.volt.rides", qos: .utility)
+    let settings: UserDefaults
+    let queue = DispatchQueue(label: "com.jjricks.volt.rides", qos: .utility)
     private let root: URL
     private let makeLibrary: (URL) throws -> RideLibrary
     /// Queue-only: the library and its recorder.
-    private var library: RideLibrary?
+    private(set) var library: RideLibrary?
     private var recorder: RideRecorder?
     /// Queue-only: a write failed; ticks write nothing until a Stop saves (ScooterService.recordingError).
     private var queueError: String?
@@ -511,6 +511,9 @@ final class RideController: ObservableObject {
     }
     /// Counts starts and stops, so a step queued before one never redraws the card after it.
     private var rideEpoch = 0
+
+    /// The recording was renamed: its card shows the new name.
+    func activeRenamed(_ summary: RideStore.Summary) { if active?.id == summary.id { active = summary } }
 
     private func refreshActive() {
         let state = queue.sync { activeState() }
