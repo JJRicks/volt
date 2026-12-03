@@ -2,7 +2,8 @@
 // reply, read requests, and one kind that changes the scooter, `change`, which carries a MutationFrame. There is no
 // initializer from raw bytes. A MutationFrame comes only from ControlWriter, after MutationGate admitted that model,
 // control and value; the session sends it only as its one admitted mutation (MutationGate.mayTransmit at the link).
-// There is no kind, and no builder, for the PIN, releasing the scooter, proximity unlock or firmware.
+// The PIN read (0x7A) has its own kind, sent only by Session.readPin after MutationGate's PIN_READ rule. There is no
+// kind, and no builder, for firmware, unbind or reset.
 
 import Foundation
 
@@ -11,8 +12,10 @@ public struct OutboundFrame: Equatable, Sendable, CustomStringConvertible, Custo
         case ownerCheck
         case challengeReply
         case read(ReadCommand)
-        /// The one admitted lock, setting or time change (ControlWriter).
+        /// The one admitted lock, setting, time or security change (ControlWriter).
         case change(MutationFrame)
+        /// The handlebar PIN's state (0x7A, no payload): Session.readPin only, never in a poll or diagnostics.
+        case pinRead
     }
 
     public let kind: Kind
@@ -31,6 +34,9 @@ public struct OutboundFrame: Equatable, Sendable, CustomStringConvertible, Custo
         return OutboundFrame(kind: .ownerCheck, bytes: bytes)
     }
 
+    /// The PIN read. Internal: only Session.readPin and a PIN change's follow-up read send one.
+    static func pinRead() -> OutboundFrame { OutboundFrame(kind: .pinRead, bytes: WireCommands.pinRead()) }
+
     /// The admitted change's frame. Internal: only the session sends one, for its admitted mutation.
     static func change(_ frame: MutationFrame) -> OutboundFrame { OutboundFrame(kind: .change(frame), bytes: frame.bytes) }
 
@@ -48,6 +54,7 @@ public struct OutboundFrame: Equatable, Sendable, CustomStringConvertible, Custo
         case .challengeReply: return "challenge reply (0x31)"
         case .read(let command): return String(format: "read 0x%02X", Int(command.rawValue))
         case .change(let frame): return frame.description
+        case .pinRead: return "PIN read (0x7A)"
         }
     }
 }

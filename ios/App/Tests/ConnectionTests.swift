@@ -105,7 +105,7 @@ final class ScooterConnectionTests: XCTestCase {
         for frame in transport.written {
             switch frame.kind {
             case .ownerCheck, .challengeReply, .read: continue
-            case .change: XCTFail("the app shell never sends a change: \(frame)")
+            case .change, .pinRead: XCTFail("the app shell never sends a change: \(frame)")
             }
         }
     }

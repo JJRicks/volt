@@ -286,7 +286,8 @@ final class ControlsParityTests: XCTestCase {
                 if tryRunning { rt.testTry = true; rt.test = true; rt.testFeature = k }
                 let v = firstValue(CapabilityResolver.decide(k, d, s, rt))
                 var got: [String] = []
-                for kind in MutationGate.Kind.allCases {
+                // The setting, charge start and clock kinds (the Security page's kinds: security-v1.json).
+                for kind in MutationGate.Kind.plain {
                     for origin in MutationGate.Origin.allCases where kind == .set || origin == .user || origin == .automaticKeepOn {
                         let req = MutationGate.Request(kind, k, kind == .set ? v : 0, origin)
                         let g = MutationGate.check(req, d, s, rt)

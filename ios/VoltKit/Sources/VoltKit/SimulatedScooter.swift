@@ -63,11 +63,47 @@ public final class SimulatedScooter: ScooterLink {
         case .change(let change):
             changes.append(change)
             guard acknowledgesChanges else { return }
+            if security(change) { return }
             reply(change.cmd, [0])
             if appliesChanges { apply(change.bytes) }
         case .read(let command):
             guard !silent, let data = replies[command] else { return }
             reply(Int(command.rawValue), data, delayMs: readDelayMs[command])
+        case .pinRead:
+            pinReads += 1
+            guard !silent, let pinReply else { return }
+            reply(0x7a, pinReply)
+        }
+    }
+
+    // MARK: the Security page's frames (tests: the connection double)
+
+    /// The 0x7A reply (status, enabled 0/1, four digits), or nil for no reply.
+    public var pinReply: [UInt8]? = [0, 0, 0xff, 0xff, 0xff, 0xff]
+    /// PIN reads the session sent.
+    public private(set) var pinReads = 0
+    /// The release's reply status, or nil: the scooter ends the link instead (dropOnRelease) or stays silent.
+    public var releaseStatus: Int? = 0
+    /// Called when a release arrives (tests drop the link here, as the UT5 MAX does about 88 ms later).
+    public var onRelease: (() -> Void)?
+
+    /// A PIN or release frame, as the scooter keeps them: 0x63 [1, 1, d…] sets and turns the PIN on, [e, 0, …] turns it
+    /// on or off; 0x50 answers releaseStatus. Returns false when the frame isn't one of them.
+    private func security(_ change: MutationFrame) -> Bool {
+        let payload = Array(change.bytes[5..<(change.bytes.count - 3)])
+        switch change.cmd {
+        case 0x63:
+            reply(0x63, [0])
+            guard appliesChanges, var pin = pinReply, pin.count == 6 else { return true }
+            if payload[1] == 1 { pin[1] = 1; for i in 0..<4 { pin[2 + i] = payload[2 + i] } } else { pin[1] = payload[0] }
+            pinReply = pin
+            return true
+        case 0x50:
+            onRelease?()
+            if let releaseStatus { reply(0x50, [UInt8(releaseStatus)]) }
+            return true
+        default:
+            return false
         }
     }
 

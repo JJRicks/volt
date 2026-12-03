@@ -195,6 +195,7 @@ final class HardwareSweepTests: XCTestCase {
         for frame in rig.written {
             switch frame.kind {
             case .read, .ownerCheck, .challengeReply: continue
+            case .pinRead: XCTFail("the sweep never reads the PIN")
             case .change(let change):
                 XCTAssertTrue(HardwareSweep.includeKeys.contains(change.request.feature), change.request.feature)
                 XCTAssertFalse(speedOrLimit.contains(change.cmd), "opcode \(change.cmd) written")

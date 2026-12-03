@@ -206,7 +206,8 @@ public final class ControlPanel {
         let feature: String
         switch outcome {
         case .confirmed(let f, _): feature = f; result = .confirmed
-        case .clockAccepted: return
+        // A release's end is the Release flow's (Settings › My scooters), never a row's.
+        case .clockAccepted, .release: return
         case .rejected(let f, let status): feature = f; result = .rejected(status)
         case .acceptedUnreadable(let f): feature = f; result = .acceptedUnreadable
         case .notConfirmed(let f, _): feature = f; result = .notConfirmed
