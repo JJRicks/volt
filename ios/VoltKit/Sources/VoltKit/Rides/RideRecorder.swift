@@ -48,6 +48,16 @@ public final class RideRecorder {
         public let summary: RideStore.Summary?
         /// Too short to keep: held for Undo (undoOffer names it).
         public let discarded: Bool
+        /// The ride's scooter (the automatic end's policy profile), nil for a stop with no automatic end armed.
+        public var profile: String? = nil
+        /// The automatic end saw the scooter off on a live link (RideAutoStopPolicy.seenOffWhileLinked): OffReconnectHold.
+        public var seenOffWhileLinked = false
+
+        public init(rideId: String, reason: String, summary: RideStore.Summary?, discarded: Bool, profile: String? = nil,
+                    seenOffWhileLinked: Bool = false) {
+            self.rideId = rideId; self.reason = reason; self.summary = summary; self.discarded = discarded
+            self.profile = profile; self.seenOffWhileLinked = seenOffWhileLinked
+        }
         /// Parked, went quiet, no motion or charging: counts for RideAutoEnds, kept or not.
         public var endedByItself: Bool { summary?.endedByItself ?? false }
     }
@@ -202,6 +212,7 @@ public final class RideRecorder {
         // After a failed write, a torn last record is removed first (RideStore.repairTail), so STOP never follows half a
         // row, whichever stop this is (the rider's, an automatic end, a charge). iPhone-only: Android's stop appends after it.
         if repairBeforeStop { try library.repairActiveTail() }
+        let ended = autoStop
         autoStop = nil
         // The rider's own stop is the only one that holds auto-record, set before anything could start a new recording.
         if reason.isEmpty { autoStart.riderStoppedRecording() }
@@ -210,7 +221,8 @@ public final class RideRecorder {
         let discarded = library.lastStopDiscarded
         if discarded { undoOffer = id; undoOfferedAt = monoMs }
         library.hold.purge(nowWallMs: wallMs)
-        return StopOutcome(rideId: id, reason: reason, summary: summary, discarded: discarded)
+        return StopOutcome(rideId: id, reason: reason, summary: summary, discarded: discarded, profile: ended?.profile,
+                           seenOffWhileLinked: ended?.seenOffWhileLinked ?? false)
     }
 
     /// At launch, a recovered ride whose last row is older than the longest countdown (by the journal's own times, not
@@ -226,6 +238,34 @@ public final class RideRecorder {
         guard overflow || age > bound else { return nil }
         let reason: String = RideStore.quietStopReason(disconnectCode: -1, phoneBluetoothOff: false)
         return try stop(reason: reason, wallMs: last.wall, monoMs: last.mono)
+    }
+
+    /// At launch, a recovered ride whose automatic end was announced (the iPhone planned "Ride ended automatically" for
+    /// its countdown's deadline before iOS ended Volt) is finished as of that deadline once it has passed, so the ride
+    /// file bears out what the notice said: the countdown's own reason (`reason`, countdownReason when it was planned;
+    /// the went-quiet reason finishStaleRecovery writes for a plan that kept none), at the deadline, never before the
+    /// last row. A deadline still ahead resumes the ride (the notice is taken back). iPhone-only.
+    public func finishAnnouncedEnd(deadlineWallMs: Int64, nowWallMs: Int64, reason: String? = nil) throws -> StopOutcome? {
+        guard let last = library.activeLast, nowWallMs >= deadlineWallMs else { return nil }
+        let at = Swift.max(deadlineWallMs, last.wall)
+        let (later, overflow) = at.subtractingReportingOverflow(last.wall)
+        let mono = overflow ? last.mono : last.mono &+ later
+        let saved: String = reason ?? RideStore.quietStopReason(disconnectCode: -1, phoneBluetoothOff: false)
+        return try stop(reason: saved, wallMs: at, monoMs: mono)
+    }
+
+    /// The reason the running countdown (RideAutoStopPolicy.nextDeadline) would end the ride with, as autoStopDue words
+    /// it (no loss code, as the tick's own call); nil with none running. iPhone-only.
+    public var countdownReason: String? {
+        guard let policy = autoStop else { return nil }
+        switch policy.nextCountdown {
+        case .PARKED: return policy.switchedOffCountdown ? RideStore.switchedOffStopReason() : RideStore.stopAutoParked
+        case .QUIET:
+            return policy.switchedOffCountdown ? RideStore.switchedOffStopReason()
+                : RideStore.quietStopReason(disconnectCode: -1, phoneBluetoothOff: policy.quiet == .PHONE_BLUETOOTH_OFF)
+        case .NO_MOTION: return RideStore.stopAutoNoMotion
+        case .NONE: return nil
+        }
     }
 
     /// After a stale recovery's save failed (Retry save): ends the ride where that recovery would have, as of the

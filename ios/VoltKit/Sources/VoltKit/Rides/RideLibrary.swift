@@ -97,6 +97,9 @@ public final class RideLibrary {
             recoveredTail = RecoveredTail(linkDown: active.gapOpen, lastSpeedKmh: active.lastSpeed >= 0 ? active.lastSpeedKmh : nil, gapKind: kind)
             active.recover()
         }
+        // No ride recording: a marker left by a kill between STOP and its removal goes now (rides backups refuse a
+        // file they don't know in the rides folder).
+        if active == nil { try? files.removeItem(at: gapKindFile) }
         index?.prune(Set(found.map { $0.0 }), journalDirectory: directory)
     }
 
@@ -320,11 +323,30 @@ public final class RideLibrary {
     /// each journal replayed once with LearnedRangeEstimate's inspector; the recording is left out, and an unfinished or
     /// unreadable journal counts as unreadable.
     public func learnedRange(profile: String, now: Int64) throws -> LearnedRangeEstimate.Result {
+        try RideLibrary.learnedRange(journals: journals(), excluding: active?.id, profile: profile, now: now)
+    }
+
+    /// The learned range from the rides folder alone, touching no library state: for a reader on its own queue
+    /// (ScooterService's capacityWorker), apart from the recorder's. `excluding`: the recording, if known.
+    public static func learnedRange(directory: URL, excluding: String?, profile: String, now: Int64) throws -> LearnedRangeEstimate.Result {
+        let entries: [URL]
+        do { entries = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) }
+        catch { throw RideLibraryError.cannotList }
+        let found: [(String, URL)] = entries.compactMap { url in
+            let name = url.lastPathComponent
+            guard name.hasSuffix(".csv") else { return nil }
+            let id = String(name.dropLast(4))
+            return RideLibrary.validId(id) ? (id, url) : nil
+        }.sorted { $0.0 < $1.0 }
+        return learnedRange(journals: found, excluding: excluding, profile: profile, now: now)
+    }
+
+    static func learnedRange(journals found: [(String, URL)], excluding: String?, profile: String, now: Int64) -> LearnedRangeEstimate.Result {
         var evidence: [LearnedRangeEstimate.Evidence] = []
         var unreadable = 0
-        for (id, url) in try journals() where id != active?.id {
+        for (id, url) in found where id != excluding {
             let inspector = LearnedRangeEstimate.Inspector()
-            guard stat(url) != nil, let parsed = try? RideJournal.replay(file: url, id: id, inspector: inspector) else {
+            guard RideFileTime.of(url) != nil, let parsed = try? RideJournal.replay(file: url, id: id, inspector: inspector) else {
                 unreadable += 1; continue
             }
             if profile != parsed.scooterId || parsed.lastWall < now - Int64(LearnedRangeEstimate.windowDays) * 86_400_000 { continue }
@@ -358,6 +380,25 @@ public final class RideLibrary {
 
     /// The journal file of a ride (it may not exist).
     public func journal(_ id: String) throws -> URL { try file(checked: id) }
+
+    /// Why the full chart's journal couldn't be read (RideStore.fullTrend's IOExceptions).
+    public enum FullTrendFailure: Error, Equatable { case stillRecording, unavailable, changed }
+    /// RideStore.fullTrend's first step, on the library's queue: the finished ride's journal and its size and time
+    /// now; the long replay (fullTrend(file:)) then runs anywhere, never holding this queue.
+    public func fullTrendSource(_ id: String) throws -> (url: URL, length: Int64, modified: Int64) {
+        if let active, active.id == id { throw FullTrendFailure.stillRecording }
+        let url = try file(checked: id)
+        guard let (length, modified) = RideFileTime.of(url) else { throw FullTrendFailure.unavailable }
+        return (url, length, modified)
+    }
+    /// RideStore.fullTrend: every kept point of a finished ride (not the 600-point preview), for the full chart.
+    public static func fullTrend(_ source: (url: URL, length: Int64, modified: Int64), id: String) throws -> [RideStore.Point] {
+        guard let replay = try RideJournal.replay(file: source.url, id: id, keepAllPoints: true), replay.stopped else {
+            throw FullTrendFailure.unavailable
+        }
+        guard let after = RideFileTime.of(source.url), after == (source.length, source.modified) else { throw FullTrendFailure.changed }
+        return replay.points
+    }
 
     /// A ride's chart preview (RideStore.trend): the recording's from memory; a finished ride's full-size (600-point)
     /// preview from memory, else from its saved entry, else a replay that caches and saves it. A smaller `maxPoints`

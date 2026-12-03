@@ -72,6 +72,17 @@ public final class ChargeEstimator {
         return detection.selected(setup.profile, nowMs) ?? learned.selected(setup.profile, nowMs)
     }
 
+    /// ChargerDetection's family alone (ScooterService.physicalDetectedCharger: a recording's audit), or nil.
+    public func detectedCharger(_ nowMs: Int64) -> ChargeSessionStore.Charger? { detection.selected(setup.profile, nowMs) }
+    /// The label detection gives an automatic recording (ScooterService.labelDetectedCharger): detection, else the learned
+    /// match, with the setting's rule (ChargeAutoRecordPolicy.detectedLabel).
+    /// `setting` is the owner's saved Charger for estimates (nil: Automatic).
+    public func labelDetectedCharger(_ nowMs: Int64, setting: ChargeSessionStore.Charger?) -> ChargeSessionStore.Charger? {
+        ChargeAutoRecordPolicy.detectedLabel(setting, detection.selected(setup.profile, nowMs), learned.selected(setup.profile, nowMs))
+    }
+    /// A recording started, relabelled or filed (ScooterService's chargeReferenceGate.reset()).
+    public func resetReference() { gate.reset() }
+
     /// This scooter's learned usable capacity, or nil: one learned from another scooter's recordings is never used
     /// (Android looks it up by the active profile).
     public var usableCapacity: UsableCapacity.Learned? {

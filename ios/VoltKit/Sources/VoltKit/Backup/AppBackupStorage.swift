@@ -77,6 +77,9 @@ public final class AppBackupStorage: BackupRestoreStorage {
     public var layouts: DashboardLayoutReader
     /// Test seam: a named boundary inside this storage (keys written, scooters written), for faults and deaths.
     public var boundary: (String) throws -> Void = { _ in }
+    /// Test seam: the free space a restore checks (default: the volume's, as BackupRestoreStorage gives it).
+    public var freeSpace: ((URL) -> Int64)?
+    public func usableSpace(_ directory: URL) -> Int64 { freeSpace?(directory) ?? BackupSpace.usable(directory) }
 
     /// UserDefaults keys this storage owns (never Android's names): settings an iPhone doesn't register, carried as
     /// they are; a scooter's other profile fields; a namespace write in progress.
@@ -136,16 +139,17 @@ public final class AppBackupStorage: BackupRestoreStorage {
         for s in scooters.scooters {
             var o = OrderedMap<BackupJsonValue>()
             o.put("id", .string(s.id.uuidString))
-            // ScooterProfiles.createWithId: a scooter its owner didn't name is stored as "Scooter" with name_default, which
-            // Android shows translated (or as the model); a typed name is the rider's (name_default false, whatever the
-            // extras kept from an earlier restore say).
-            o.put("name", .string(s.name.isEmpty ? Self.DEFAULT_NAME : s.name))
+            // A scooter its owner didn't name: Android stores the model's name there with name_default (or its literal
+            // default, "Scooter", when the model isn't known: ScooterProfiles.createWithId), and shows it translated. A
+            // restored name Android chose that the iPhone can't derive keeps the flag it came with (#724 r1 F17), until
+            // the rider types a name (nameTyped).
+            o.put("name", .string(s.name.isEmpty ? (s.modelName.isEmpty ? Self.DEFAULT_NAME : s.modelName) : s.name))
             let kept = extras[s.id.uuidString].flatMap { try? BackupJson.parse($0, 8) }
-            var flagKept = false
-            if case let .object(more)? = kept { flagKept = more.contains("name_default") }
+            var flagKept = false, keptDefault = false
+            if case let .object(more)? = kept { flagKept = more.contains("name_default"); keptDefault = Self.flag(more["name_default"]) }
             // A typed name with no flag kept is written as Android reads it anyway (optBoolean: false), so a profile that
             // came without the flag goes back without it.
-            if s.name.isEmpty || flagKept { o.put("name_default", .bool(s.name.isEmpty)) }
+            if s.name.isEmpty || flagKept { o.put("name_default", .bool(s.name.isEmpty || keptDefault)) }
             let key: String
             do { key = try secrets.read(account: s.id.uuidString).map { OwnerKeyText.normalize(String(decoding: $0, as: UTF8.self)) ?? "" } ?? "" }
             catch { throw BackupError("backup_engine_saved_scooters_phone_cant_read") }
@@ -245,9 +249,14 @@ public final class AppBackupStorage: BackupRestoreStorage {
             guard let id = UUID(uuidString: p.id) else { throw BackupError("backup_engine_backup_invalid_scooter_profile_identifiers") }
             let old = scooters.scooter(id)
             let address = HardwareAddress(text: p.mac)?.text
-            // name_default: a name Android chose itself; the iPhone's empty name shows the model or its own default.
-            list.append(SavedScooter(id: id, name: p.nameDefault ? "" : p.name, peripheralID: address == old?.hardwareAddress ? old?.peripheralID : nil,
-                                     hardwareAddress: address, advertisedPid: p.pid, serial: p.serial.isEmpty ? nil : p.serial))
+            // name_default: a name Android chose itself. Where the iPhone can name the model itself (its advertised model
+            // id or serial), the empty name shows that; where it can't (Android named it from the owner's answer to the
+            // model question, which the iPhone doesn't read), Android's stored name stays.
+            var restored = SavedScooter(id: id, name: p.name, peripheralID: address == old?.hardwareAddress ? old?.peripheralID : nil,
+                                        hardwareAddress: address, advertisedPid: p.pid, serial: p.serial.isEmpty ? nil : p.serial)
+            // Android's own default, "Scooter", is the iPhone's empty name too: shown translated, written back flagged.
+            if p.nameDefault && (!restored.modelName.isEmpty || p.name == Self.DEFAULT_NAME) { restored.name = "" }
+            list.append(restored)
             extras[id.uuidString] = p.extras
         }
         var removed: [UUID] = []
@@ -262,6 +271,12 @@ public final class AppBackupStorage: BackupRestoreStorage {
     struct Item { let id, name, identity, mac, serial, pid: String; let extras: String; var nameDefault = false }
     /// ScooterProfiles.DEFAULT_NAME.
     static let DEFAULT_NAME = "Scooter"
+    /// JSONObject.optBoolean: true, or the text "true" in any case.
+    static func flag(_ value: BackupJsonValue?) -> Bool {
+        if case let .bool(flag)? = value { return flag }
+        if case let .string(text)? = value { return text.lowercased() == "true" }
+        return false
+    }
     static func parseItems(_ items: BackupValue?) throws -> [Item] {
         guard case let .string(text)? = items else { return [] }
         var result: [Item] = []
@@ -270,10 +285,7 @@ public final class AppBackupStorage: BackupRestoreStorage {
             func text(_ k: String) -> String { if case let .string(v)? = o[k] { return v }; return "" }
             var rest = OrderedMap<BackupJsonValue>()
             for (k, v) in o.entries where !["id", "name", "identity", "mac", "serial", "pid_advertised"].contains(k) { rest.put(k, v) }
-            var nameDefault = false
-            // JSONObject.optBoolean: true, or the text "true" in any case.
-            if case let .bool(flag)? = o["name_default"] { nameDefault = flag }
-            if case let .string(text)? = o["name_default"] { nameDefault = text.lowercased() == "true" }
+            let nameDefault = flag(o["name_default"])
             result.append(Item(id: text("id"), name: text("name"), identity: text("identity"), mac: text("mac"), serial: text("serial"),
                                pid: text("pid_advertised"), extras: MaintenanceJson.write(.object(rest)), nameDefault: nameDefault))
         }
@@ -297,6 +309,28 @@ public final class AppBackupStorage: BackupRestoreStorage {
         guard let data = defaults.data(forKey: Self.CARRIED) else { return BackupPrefs() }
         return try BackupPreferences.decode([UInt8](data), subset: true)
     }
+    /// The owner check passed with this scooter's owner key: a profile restored as a shared user's (role 1) is an owner
+    /// profile from now on, so Replace everything guards its key (BackupPlanner.guarded) like any owner scooter's.
+    public static func ownerKeyAccepted(defaults: UserDefaults, _ id: UUID) {
+        var extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
+        guard let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case var .object(more) = parsed,
+              more.contains("role") else { return }
+        if case .long(0)? = more["role"] { return }
+        more.put("role", .long(0))
+        extras[id.uuidString] = MaintenanceJson.write(.object(more))
+        defaults.set(extras, forKey: EXTRAS)
+    }
+
+    /// The rider typed a name for this scooter: a name_default flag kept from a restore no longer applies.
+    public static func nameTyped(defaults: UserDefaults, _ id: UUID) {
+        var extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
+        guard let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case var .object(more) = parsed,
+              flag(more["name_default"]) else { return }
+        more.put("name_default", .bool(false))
+        extras[id.uuidString] = MaintenanceJson.write(.object(more))
+        defaults.set(extras, forKey: EXTRAS)
+    }
+
     private func profileExtras() -> [String: String] { (defaults.dictionary(forKey: Self.EXTRAS) as? [String: String]) ?? [:] }
 
     static func backupValue(_ v: PrefValue) -> BackupValue {

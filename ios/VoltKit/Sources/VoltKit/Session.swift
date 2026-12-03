@@ -420,6 +420,9 @@ public final class Session {
     // MARK: changes (lock, unlock and settings), gated
 
     /// What Volt knows about this scooter's identity now: the serial, the advertised model ID, this session's firmware.
+    /// Judged by ScooterPowerState (Android's BleController.powerJudged): the UT5 MAX layer, or this scooter pushed.
+    public var powerJudged: Bool { ScooterPowerState.armed(ModelRegistry.ut5Max(descriptor), pushesSeen) }
+
     public var descriptor: DeviceDescriptor {
         let fw = DeviceDescriptor.Firmware(meter: telemetry.metric("meter_version")?.value, controller: telemetry.metric("controller_version")?.value,
                                            bms: telemetry.metric("battery_version")?.value, screen: telemetry.metric("screen_version")?.value,

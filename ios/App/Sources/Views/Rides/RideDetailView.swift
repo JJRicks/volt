@@ -29,6 +29,9 @@ private struct RideDetailContent: View {
     @State private var deleting = false
     @State private var exporting: RideController.ExportRide?
     @State private var exportLoading = false
+    @State private var expanding = false
+    /// Bumped when the full chart closes, so the ride's chart reads the series chosen there.
+    @State private var chartClosed = 0
 
     var body: some View {
         Group {
@@ -48,6 +51,7 @@ private struct RideDetailContent: View {
         .defaultScrollAnchor(renderAnchor ?? (showsTop ? nil : .bottom))
         .onAppear(perform: load)
         .onAppear { if RideExportRender.scene != nil { RideExportRender.seed(id, in: rides); openExport() } }
+        .onChange(of: points?.count) { _, count in if count != nil, RideExportRender.chartScene { expanding = true } }
         // Leaving the page drops a chart preview still being read.
         .onDisappear { trend?.cancel(); trend = nil }
         // A rename or the list reloading (a delete, a new save) brings the ride's current summary.
@@ -63,6 +67,12 @@ private struct RideDetailContent: View {
             }
         }
         .sheet(item: $exporting) { RideExportSheet(ride: $0, rides: rides) }
+        // The full chart: the preview at once, then every kept point (RidesScreen.expand).
+        .fullScreenCover(isPresented: $expanding, onDismiss: { chartClosed += 1 }) {
+            if let ride, let points {
+                RideChartFullView(id: id, ride: ride, preview: points, units: units, settings: rides.settings, rides: rides)
+            }
+        }
         .alert(L.rideDeleteTitle(ride?.label ?? ""), isPresented: $deleting) {
             Button(L.rideDeleteKeep, role: .cancel) {}
             Button(L.rideDeleteAction, role: .destructive) {
@@ -109,7 +119,7 @@ private struct RideDetailContent: View {
         return VoltPage(title: "") {
             if showsTop {
                 heading(s, d)
-                RideChartPanel(points: points, phone: phone, ride: s, units: units, settings: rides.settings)
+                RideChartPanel(points: points, phone: phone, ride: s, units: units, settings: rides.settings, expand: { expanding = true }, reread: chartClosed)
                 SettingsLabel(text: L.rideJourney)
                 RideStatTiles(tiles: d.journey, reasons: [d.journeyReason, nil, nil, nil], descriptions: [nil, nil, nil, nil]) { rides.notify($0) }
                 SettingsLabel(text: L.rideBatteryEnergy)

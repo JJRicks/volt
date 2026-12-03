@@ -25,6 +25,7 @@ extension RideController {
     /// when deleted.
     @discardableResult
     func deleteRide(_ id: String) -> Bool {
+        rangeGeneration += 1
         let phone = self.phone, phoneDir = phoneDirectory
         let deleted: Bool = queue.sync { () -> Bool in
             guard let library, library.activeId != id else { return false }

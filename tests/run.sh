@@ -175,7 +175,7 @@ sources+=("$APP_DIR/src/com/jjricks/volt/RideAutoStopText.java")
 # Settings' cases (ParityExportSettings) run the language picker as it is.
 sources+=("$APP_DIR/src/com/jjricks/volt/LanguagePicker.java")
 # The replay kit's Java side and its synthetic folders (tools/ios/replay-compare.sh).
-sources+=("$TEST_DIR/RealDataDigest.java" "$TEST_DIR/RealDataFixtures.java")
+sources+=("$TEST_DIR/RealDataDigest.java" "$TEST_DIR/RealDataFixtures.java" "$TEST_DIR/IphoneBackupRestore.java")
 # Model compatibility suites (separate block to limit merge conflicts with sibling branches).
 COMPAT_TESTS=(DeviceDescriptor AdvertisedIdentity StatusFields WireCommands ModelRegistry ScooterPowerState CapabilityResolver MutationGate ReadPolicy DiscoveryCoordinator CompatibilityReport TestJournal GuidedTest ReportInvite ConnectionReport UpdateCheck VersionName DriveModeSurvey NaveeModels IssueReport ModelTiles CommandLog DiagnosticsBundle CrashRecord ProximityFollowUp)
 for name in "${COMPAT_TESTS[@]}"; do sources+=("$APP_DIR/src/com/jjricks/volt/$name.java" "$TEST_DIR/${name}Test.java"); done

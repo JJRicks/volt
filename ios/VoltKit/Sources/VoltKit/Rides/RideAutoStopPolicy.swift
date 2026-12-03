@@ -123,6 +123,16 @@ public final class RideAutoStopPolicy {
         return soonest
     }
 
+    /// Which countdown nextDeadline is (the soonest; on a tie, in due(now:link:)'s order), .NONE with none running: the
+    /// rule an announced end is saved by. iPhone-only.
+    public var nextCountdown: Stop {
+        var best: (due: Int64, stop: Stop)?
+        if parkedArmed { best = (lossMono + Self.disconnectGraceMs, .PARKED) }
+        if quietArmed, best.map({ quietFrom + quietMs < $0.due }) ?? true { best = (quietFrom + quietMs, .QUIET) }
+        if bound && stillFrom > 0, best.map({ stillFrom + Self.noMotionMs < $0.due }) ?? true { best = (stillFrom + Self.noMotionMs, .NO_MOTION) }
+        return best?.stop ?? .NONE
+    }
+
     public func remainingMs(_ now: Int64) -> Int64 {
         let parked = parkedArmed ? Swift.max(0, Self.disconnectGraceMs - (now - lossMono)) : Int64.max
         let q = quietArmed ? Swift.max(0, quietMs - (now - quietFrom)) : Int64.max

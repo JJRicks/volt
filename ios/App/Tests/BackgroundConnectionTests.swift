@@ -325,6 +325,104 @@ final class BackgroundConnectionTests: XCTestCase {
         XCTAssertNil(state.heldNote)
     }
 
+    // MARK: the readings history (Android's TelemetryHistory, fed as ScooterService.observeTelemetry feeds it)
+
+    /// A connection's readings go into the history while connected, the latest snapshot at once and the timelines by
+    /// key; the link's end writes what's pending. With Data & history's switch off, only the latest snapshot is kept.
+    func testConnectedReadingsGoIntoTheHistory() throws {
+        model.appVisible(true)
+        clock.advance(3_000)
+        XCTAssertEqual(model.connection?.phase, .ready)
+        clock.advance(30_000)
+        model.connection?.close()
+        let id = scooter.id.uuidString
+        let keys = expectation(description: "recorded keys")
+        var recorded: [String] = []
+        model.history.recordedKeys(id) { recorded = $0; keys.fulfill() }
+        let latest = expectation(description: "latest")
+        var snapshot = HistorySnapshot.empty
+        model.history.load(id) { snapshot = $0; latest.fulfill() }
+        wait(for: [keys, latest], timeout: 30)
+        XCTAssertTrue(recorded.contains("battery_percent"), "timelines for the connection's numeric readings: \(recorded)")
+        XCTAssertNotNil(snapshot.readings["battery_percent"]?.number)
+        XCTAssertGreaterThan(snapshot.capturedWallMs, 0)
+
+        // The switch off: a second scooter's connection keeps its latest snapshot and no timeline.
+        Prefs(UserDefaultsPrefStorage(settings)).set(PrefsRegistry.App.historyEnabled, false)
+        let other = SavedScooter(peripheralID: scooter.peripheralID, hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+        model.store.remove(scooter.id)
+        model.store.put(other)
+        try model.keys.save(testKey, for: other.id)
+        // A change of scooter waits for the ride library's first open (real queues): on a slow machine it may not have
+        // finished yet (seen on CI), and connect would refuse.
+        let deadline = Date().addingTimeInterval(30)
+        while model.rides.awaitingLibrary && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertNotNil(model.connect(other.id))
+        clock.advance(3_000)
+        XCTAssertEqual(model.connection?.phase, .ready)
+        clock.advance(30_000)
+        model.connection?.close()
+        let off = expectation(description: "off")
+        var offKeys: [String] = ["x"], offSnapshot = HistorySnapshot.empty
+        model.history.recordedKeys(other.id.uuidString) { offKeys = $0 }
+        model.history.load(other.id.uuidString) { offSnapshot = $0; off.fulfill() }
+        wait(for: [off], timeout: 30)
+        XCTAssertEqual(offKeys, [])
+        XCTAssertNotNil(offSnapshot.readings["battery_percent"])
+    }
+
+    // MARK: Back up & restore stops the model under it (#724 review 2)
+
+    /// Android stops its service for BackupActivity's whole life. While the page is up, locking and unlocking the phone
+    /// or switching apps (during a restore, or after it and before Close Volt) connects to nothing and writes nothing.
+    func testTheBackupPageStopsTheModelUntilItIsReplaced() throws {
+        var transports = 0
+        model.makeTransport = { [unowned self] _, _ in
+            transports += 1
+            let t = SimScooterTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
+            self.transport = t
+            return t
+        }
+        model.appVisible(true)
+        clock.advance(3_000)
+        XCTAssertEqual(model.connection?.phase, .ready)
+        let opened = transports
+        model.stopForBackup()
+        XCTAssertNil(model.connection, "the page's opening ends the connection")
+        let kept = NSDictionary(dictionary: settings.dictionaryRepresentation())
+        let list = storage.load()
+        for _ in 0..<2 {
+            model.appVisible(false)
+            clock.advance(30_000)
+            model.appVisible(true)
+            clock.advance(3_000)
+        }
+        XCTAssertNil(model.connection, "no reconnect while the page is up")
+        XCTAssertNil(model.connect(scooter.id))
+        XCTAssertNil(model.autoConnectOnOpen())
+        XCTAssertEqual(transports, opened, "nothing sent")
+        XCTAssertEqual(NSDictionary(dictionary: settings.dictionaryRepresentation()), kept, "no setting written")
+        XCTAssertEqual(storage.load(), list, "the scooter list untouched")
+        XCTAssertTrue(MaintenanceJob.paused, "no background maintenance check meanwhile")
+        // #724 r2: no replan or reminder write on a clock or zone change (F01), no background refresh asked for or
+        // cancelled under the next model (F03), and a tap waits for the next model (F04).
+        XCTAssertTrue(model.notices.observers.isEmpty)
+        XCTAssertNil(model.notices.maintenance?.jobNeeded)
+        model.notices.tapped(.maintenance, "scope-x")
+        XCTAssertNil(model.notices.opened)
+        let next = Notices(center: AppModel.makeNoticeCenter(), defaults: settings)
+        XCTAssertEqual(next.opened, Notices.Opened(kind: .maintenance, scope: "scope-x"))
+        XCTAssertNil(Notices.carried)
+        model.dropConnection()
+        XCTAssertEqual(NSDictionary(dictionary: settings.dictionaryRepresentation()), kept, "closing the page writes nothing either")
+        // The rebuilt model's check runs the next background refresh (#724 review 4).
+        var checks: [String] = []
+        MaintenanceJob.register { done in checks.append("first"); done() }
+        MaintenanceJob.register { done in checks.append("rebuilt"); done() }
+        MaintenanceJob.fire()
+        XCTAssertEqual(checks, ["rebuilt"])
+    }
+
     // MARK: last-known readings across a restart (Android's TelemetryHistory "latest")
 
     func testTheLastReadingsSurviveARestart() throws {
@@ -361,11 +459,63 @@ final class BackgroundConnectionTests: XCTestCase {
         XCTAssertTrue(later.entries.contains { $0.key == "battery_percent" })
     }
 
+    /// #738 r1 F01: clearing readings history drops Home's last readings too (Android's clearHistory drops the display
+    /// cache): the one on screen now, and the kept ones a relaunch would show. Clear this scooter's and Clear all alike.
+    func testClearingHistoryDropsTheLastReadings() throws {
+        let c = try openAndConnect()
+        model.disconnect()
+        XCTAssertEqual(c.readings.batteryPercent, 67)
+        XCTAssertNotNil(LastKnownStore(defaults: settings).load(scooter.id))
+        let cleared = expectation(description: "cleared")
+        model.clearHistory(scooter.id.uuidString) { cleared.fulfill() }
+        wait(for: [cleared], timeout: 30)
+        XCTAssertNil(c.readings.batteryPercent)
+        XCTAssertNil(c.lastSeen)
+        XCTAssertNil(LastKnownStore(defaults: settings).load(scooter.id))
+        let relaunched = makeModel()
+        relaunched.showIdle(scooter.id)
+        XCTAssertNil(try XCTUnwrap(relaunched.connection).readings.batteryPercent, "nothing kept for a relaunch")
+        // Clear all: every scooter's kept readings, saved or not.
+        let other = UUID()
+        LastKnownStore(defaults: settings).save(LastKnownReadings(capturedWallMs: 1_700_000_000_000, entries: [.init(key: "battery_percent", value: "40 %", number: 40, sourceCmd: 0x72)]), for: other)
+        XCTAssertNotNil(LastKnownStore(defaults: settings).load(other))
+        let all = expectation(description: "all")
+        model.clearHistory(nil) { all.fulfill() }
+        wait(for: [all], timeout: 30)
+        XCTAssertNil(LastKnownStore(defaults: settings).load(other))
+    }
+
+    #if DEBUG
+    /// #738 r1 F04: Data & history's renders keep their history in a folder of their own; the app's real history file
+    /// is untouched by their clear and their made-up rows.
+    func testDataRendersLeaveTheRealHistoryAlone() throws {
+        let real = RideController.applicationSupport().appendingPathComponent("databases/" + TelemetryHistory.NAME)
+        let before = try? Data(contentsOf: real)
+        for name in ["data-storage", "data-storage-empty", "data-storage-off"] {
+            let scene = try XCTUnwrap(AreaRegistry.shared.scene(named: name))
+            let root = try XCTUnwrap(scene.options(name).ridesRoot, name)
+            XCTAssertEqual(root, DataArea.renderRoot)
+            XCTAssertTrue(root.path.hasPrefix(FileManager.default.temporaryDirectory.path))
+            let m = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, ridesRoot: root)
+            m.store.put(SavedScooter(name: "Render", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:09"))
+            scene.prepare(name, m, Router())
+            let done = expectation(description: name)
+            var stored: TelemetryHistory.Storage?
+            m.history.storage { stored = $0; done.fulfill() }
+            wait(for: [done], timeout: 60)
+            if name != "data-storage-empty" { XCTAssertGreaterThan(stored?.detailedRows ?? 0, 0, "the render's own file has its rows") }
+            m.history.close()
+        }
+        XCTAssertEqual(try? Data(contentsOf: real), before, "the real history file as it was")
+        try? FileManager.default.removeItem(at: DataArea.renderRoot)
+    }
+    #endif
+
     func testForgetDropsThem() throws {
         _ = try openAndConnect()
         model.disconnect()
         XCTAssertNotNil(LastKnownStore(defaults: settings).load(scooter.id))
-        XCTAssertTrue(model.forget(scooter.id, ownerConfirmedSaved: true))
+        XCTAssertTrue(model.forgetAfterBackup(scooter.id))
         XCTAssertNil(LastKnownStore(defaults: settings).load(scooter.id))
     }
 

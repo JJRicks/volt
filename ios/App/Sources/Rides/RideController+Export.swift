@@ -31,11 +31,22 @@ extension RideController {
     func exportRide(_ id: String, zone: TimeZone = .current, done: @escaping (ExportRide?) -> Void) {
         let phoneDir = phoneDirectory
         let recorder = phone
+        // The analysis and the journal's place from the library on the rides queue (quick); the phone recording, which
+        // can be long, on the export queue (Android's chartLoader), so a stop's queue.sync never waits behind it.
         queue.async { [self] in
             // A phone recorder still finishing this ride writes its last batch first.
             recorder?.drain()
             let summary = (try? library?.get(id)) ?? nil
             let journal = try? library?.journal(id)
+            RideController.exportQueue.async {
+                RideController.readExport(id, zone: zone, summary: summary, journal: journal, phoneDir: phoneDir, done: done)
+            }
+        }
+    }
+
+    private static func readExport(_ id: String, zone: TimeZone, summary: RideStore.Summary?, journal: URL?, phoneDir: URL,
+                                   done: @escaping (ExportRide?) -> Void) {
+        do {
             let raw = phoneDir.appendingPathComponent(id + "-phone.csv"), motion = phoneDir.appendingPathComponent(id + "-motion.csv")
             let hasRaw = RideController.isFile(raw), hasMotion = RideController.isFile(motion)
             var phone: RideExportFiles.Phone?

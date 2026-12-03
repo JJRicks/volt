@@ -192,6 +192,16 @@ extension L {
     static var compareFailed: String { TextCatalog.string("rides_toast_compare_failed") }
     static var readingsTitle: String { TextCatalog.string("rides_readings_title") }
     static var chartFit: String { TextCatalog.string("rides_chart_fit") }
+    // The full chart (RidesScreen's expanded ChartPanel).
+    static var ridesExpand: String { TextCatalog.string("rides_expand") }
+    static var ridesFullLoading: String { TextCatalog.string("rides_loading") }
+    static var ridesAllSamples: String { TextCatalog.string("rides_all_samples") }
+    static var ridesAllSamplesDescription: String { TextCatalog.string("rides_all_samples_description") }
+    static var ridesPreviewRetry: String { TextCatalog.string("rides_preview_retry") }
+    static var ridesPreviewRetryDescription: String { TextCatalog.string("rides_preview_retry_description") }
+    static var commonDone: String { TextCatalog.string("common_done") }
+    static var chartPreviousSample: String { TextCatalog.string("maps_chart_previous_sample") }
+    static var chartNextSample: String { TextCatalog.string("maps_chart_next_sample") }
     static var chartFitDescription: String { TextCatalog.string("rides_chart_fit_description") }
     static var chartZoomIn: String { TextCatalog.string("rides_chart_zoom_in") }
     static var chartZoomOut: String { TextCatalog.string("rides_chart_zoom_out") }

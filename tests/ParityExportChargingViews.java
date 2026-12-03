@@ -1,6 +1,7 @@
 package com.jjricks.volt;
 
 import java.io.File;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -39,6 +40,15 @@ final class ParityExportChargingViews {
                         + "ChargeTrackShape, ChargingPillStatus, ChargeBarDrag");
         out.key("recordings").open('[');
         recordings(out);
+        out.close(']');
+        // Export charge recordings (ChargeSessionStore.exportJson) of each folder above: its journals with their names
+        // and file times, and Android's export, byte for byte.
+        out.key("exports").open('[');
+        for (String[] e : EXPORTS) {
+            out.open('{').key("name").str(e[0]).key("files").open('[');
+            for (int i = 3; i < e.length; i += 3) out.open('{').key("file").str(e[i]).key("modified").num(Long.parseLong(e[i + 1])).key("journal").str(e[i + 2]).close('}');
+            out.close(']').key("count").num(Integer.parseInt(e[1])).key("json").str(e[2]).close('}');
+        }
         out.close(']');
         out.key("summaries").open('[');
         summaries(out);
@@ -144,6 +154,17 @@ final class ParityExportChargingViews {
             if (!to.setLastModified(1_700_000_000_000L + index * 1000L)) throw new IllegalStateException("Could not date " + to);
         }
         ChargeSessionStore store = new ChargeSessionStore(dir);
+        List<String> export = new ArrayList<>();
+        StringWriter json = new StringWriter();
+        int count = store.exportJson("one", json);
+        export.add(name); export.add(String.valueOf(count)); export.add(json.toString());
+        String[] names = dir.list(); Arrays.sort(names);
+        for (String item : names) {
+            File file = new File(dir, item);
+            export.add(item); export.add(String.valueOf(file.lastModified()));
+            export.add(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
+        }
+        EXPORTS.add(export.toArray(new String[0]));
         List<ChargeSessionStore.HistorySession> sessions = store.recordings("one");
         List<String> charges = new ArrayList<>();
         for (ChargeSessionStore.HistorySession session : sessions) {
@@ -178,9 +199,10 @@ final class ParityExportChargingViews {
     }
 
     static final List<List<String>> HISTORIES = new ArrayList<>();
+    static final List<String[]> EXPORTS = new ArrayList<>();
 
     private static void recordings(ParityExport.Json out) throws Exception {
-        HISTORIES.clear();
+        HISTORIES.clear(); EXPORTS.clear();
         // ChargeEstimateHistoryTest's live recording: a wall-clock jump, an observed 100%, an estimate per sample.
         File live = dir();
         ChargeSessionStore s = new ChargeSessionStore(live);

@@ -40,6 +40,8 @@
 //   -voltSettingsSheet appearance | textSize | language       with -voltRender settings: that sheet open over Settings
 //   -units mi | km | dual, -temperature_unit c | f            the unit settings (UserDefaults' argument domain); likewise
 //   -theme, -text_scale, -time_format, -app_language          Settings' choices (renders pass -theme system)
+//   -voltRender forget-saved                                  Forget's sheet with a saved backup holding the key
+//   -voltRender backup-<step>                                 Back up & restore at one step (BackupRenders)
 //   -voltRender battery[-idle|-disconnected|-scheduled|-doneby|-doneby-sheet|-measuring|-result]   Battery & charging
 //                                                               (BatteryRenders)
 //   -voltRender home-edit | home-edit-picker | home-due | page@<HubPages id>   Edit Home, its picker, a check due, a page

@@ -3,8 +3,8 @@
 // (RideTotalsView), and the three most recent rides, with Android's placeholder rows while they load.
 //
 // Left out until the iPhone has them (work/ios-port/ride-screens-STATE.md): the Riding mode tile, the live card's
-// sensor icons, chart and Notes, the rows' ride details, All rides & compare, the Riding settings link,
-// and Ride backups.
+// sensor icons, chart and Notes, the rows' ride details, All rides & compare, and the Riding settings link. Ride
+// backups opens Back up & restore with Rides chosen (BackupFlow).
 
 import SwiftUI
 import VoltKit
@@ -42,7 +42,7 @@ extension RidePageContent {
         // With GPS route on and location never asked, the rider's tap asks first, so the ride starts with its route.
         let rides = model.rides
         rides.startFromTap { _ in
-            if rides.recording { model.notices.askFromTap() } // starting a recording: the one notifications prompt (Notifications/)
+            if rides.recording { model.notices.askFromTap(); model.notices.live?.riderStartedRecording() } // the prompt, the Live Activity
         }
     }
 
@@ -69,14 +69,17 @@ private struct RidePageBody: View {
     let linkUp: Bool
 
     var body: some View {
-        VoltPage(title: L.ridePage) {
+        VoltPage(title: L.ridePage, page: HubPages.ride) {
             if let active = rides.active {
                 LiveRideCard(ride: active, latest: rides.latestPoint, error: L.ridePaused(rides.pause, full: true) ?? rides.recordingError, units: units,
                              disconnected: !linkUp, end: { rides.stop() },
                              reconnect: { if let id = model.activeScooter?.id { model.connect(id) } })
             }
-            RecordTile(look: RideRecordLook.of(recording: rides.recording, simulating: simulating),
-                       storage: rides.storageReady, ready: ready, tap: tapRecord)
+            HStack(alignment: .top, spacing: 8) {
+                RidingModeTile()
+                RecordTile(look: RideRecordLook.of(recording: rides.recording, simulating: simulating),
+                           storage: rides.storageReady, ready: ready, tap: tapRecord)
+            }
             if !ready && !rides.recording {
                 Button(L.rideConnectToRecord) { if let id = model.activeScooter?.id { model.connect(id) } }
                     .buttonStyle(VoltSecondaryButtonStyle())
@@ -84,10 +87,13 @@ private struct RidePageBody: View {
             // RideTotalsView: gone until the rides are read, and while there are no saved rides.
             if rides.history == .loaded && !rides.rides.isEmpty { RideTotalsTiles(totals: rides.totals(), units: units) }
             RecentRidesSection(rides: rides, units: units)
-            // HubPages.RIDE's settings link (Riding settings waits for riding mode).
+            // HubPages.RIDE's settings link (Riding settings waits for riding mode), and RidesScreen's Ride backups (its
+            // one home, the Ride page: Back up & restore with Rides chosen).
             SettingsGroup {
                 SettingsLinkRow(title: L.recordingSettings, route: .recording)
                     .accessibilityIdentifier("ride-recording-settings")
+                SettingsDivider()
+                SettingsActionRow(title: L.ridesBackups, identifier: "ride-backups-menu") { AppSession.current?.askBackup(preselect: "rides") }
             }
         }
         .navigationTitle("")

@@ -94,6 +94,39 @@ final class RideExportParityTests: XCTestCase {
         print("RideExportParityTests: files equal by format \(counts.sorted { $0.key < $1.key }), missing as Java \(missing)")
     }
 
+    /// The full chart's power line (RidesScreen.java:1379): every kept point of RideStore.fullTrend, regen inferred over
+    /// the whole ride on an unsigned one, each value's bits Java's.
+    func testTheFullChartsPowerLineMatchesJava() throws {
+        var rides = 0, points = 0, inferred = 0
+        for ride in try json()["rides"] as! [[String: Any]] {
+            guard let full = ride["fullChart"] as? [String: Any], let journal = optional(ride["journal"]) else { continue }
+            let name = ride["name"] as! String, id = ride["id"] as! String
+            let url = try folder().appendingPathComponent(id + ".csv")
+            try Data(journal.utf8).write(to: url)
+            let time = try XCTUnwrap(RideFileTime.of(url))
+            if full["unavailable"] as? Bool == true {
+                XCTAssertThrowsError(try RideLibrary.fullTrend((url, time.length, time.modified), id: id), name)
+                continue
+            }
+            let trend = try RideLibrary.fullTrend((url, time.length, time.modified), id: id)
+            XCTAssertEqual(trend.count, (full["points"] as! NSNumber).intValue, name)
+            let summary = try XCTUnwrap(try RideJournal.replay(file: url, id: id).map { RideStore.Summary($0) })
+            let power = RideChartData.build(trend, miles: false, inferRegen: summary.unsignedCurrent)[0]
+            XCTAssertEqual(power.directionInferred, full["inferred"] as? Bool, name)
+            let expected = full["power"] as! [[Any]]
+            XCTAssertEqual(power.values.count, expected.count, name)
+            for (v, e) in zip(power.values, expected) {
+                let bits = (e[1] as? String).map { UInt64($0, radix: 16)! }
+                guard v.time == (e[0] as! NSNumber).int64Value, v.value?.bitPattern == bits, v.segment == (e[2] as! NSNumber).intValue else {
+                    XCTFail("\(name): at \(v.time) Swift \(String(describing: v.value)), Java \(e)"); break
+                }
+            }
+            rides += 1; points += trend.count; inferred += power.directionInferred ? 1 : 0
+        }
+        print("RideExportParityTests: full chart power equal for \(rides) rides, \(points) points, \(inferred) with inferred regen")
+        XCTAssertGreaterThan(rides, 50)
+    }
+
     func testAvailabilityChoicesAndNamesMatchJava() throws {
         func fake(fixes: Bool, motion: Bool) -> PhoneTrack {
             let point = PhoneTrack.Point(monoMs: 1000, wallMs: 1000, elapsedMs: 1000, latitude: 0.5, longitude: -150, accuracyM: 3, segment: 1,

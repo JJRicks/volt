@@ -41,8 +41,15 @@ struct NoticeTaps: ViewModifier {
                 break
             }
         case .scheduleTest:
-            if opened.scope == model.chargeSchedule.scope() { router.path = [.battery] }
-        case .autoStop, .chargeDone, .missedStart:
+            // Its sheets cleared as the maintenance route clears them (#721 r1 gate 2); the result dialog comes from
+            // this process's result, or from the notice's own words after iOS ended Volt (gate 3).
+            if opened.scope == model.chargeSchedule.scope() {
+                router.maintenanceSheet = nil
+                router.settingsSheet = nil
+                model.chargeSchedule.testNoticeTapped(opened)
+                router.path = [.battery]
+            }
+        case .autoStop, .chargeDone, .missedStart, .chargeAlert, .alertPaused:
             break
         }
     }

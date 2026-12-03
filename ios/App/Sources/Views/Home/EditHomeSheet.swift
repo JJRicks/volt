@@ -35,7 +35,7 @@ struct EditHomeSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } } }
             .navigationDestination(item: $picking) { index in
-                QuickActionPicker(current: model.homeQuickIDs()[index]) { picked in
+                QuickActionPicker(current: model.homeQuickIDs()[index], used: EditHomeSheet.usedElsewhere(model.homeQuickIDs(), index)) { picked in
                     var next = model.homeQuickIDs()
                     next[index] = picked
                     model.saveHomeQuick(next)
@@ -77,9 +77,18 @@ struct EditHomeSheet: View {
     }
 }
 
-/// The quick-action picker: Clean's own, then the catalogue by group, the controls this scooter offers.
+extension EditHomeSheet {
+    /// The actions in the other slots (HomeQuickEditor: an action used elsewhere is disabled in the picker).
+    static func usedElsewhere(_ ids: [String], _ index: Int) -> Set<String> {
+        Set(ids.enumerated().filter { $0.offset != index }.map(\.element))
+    }
+}
+
+/// The quick-action picker: Clean's own, then the catalogue by group, the controls this scooter offers. An action
+/// already in another slot is shown but can't be chosen (Android disables it).
 private struct QuickActionPicker: View {
     let current: String
+    let used: Set<String>
     let pick: (String) -> Void
     @EnvironmentObject private var model: AppModel
 
@@ -122,6 +131,8 @@ private struct QuickActionPicker: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .disabled(used.contains(entry.id))
+                            .opacity(used.contains(entry.id) ? 0.4 : 1)
                             .accessibilityAddTraits(entry.id == current ? .isSelected : [])
                             .accessibilityIdentifier("quick-pick:" + entry.id)
                         }

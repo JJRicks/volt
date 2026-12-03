@@ -12,30 +12,39 @@ struct CleanHomeQuick: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var router: Router
     @ObservedObject var rides: RideController
+    /// Charge done by and the other charge actions read the schedule (its blocked reasons dim them).
+    @ObservedObject var schedule: ChargeScheduleHub
     @State private var asking: CleanHomeQuickLogic.Ask?
+    /// Redraws when the battery alerts' choices change (the Alerts action shows them).
+    @State private var alertsSeen = 0
 
     var body: some View {
+        let _ = alertsSeen
         let ids = model.homeQuickIDs()
         let items: [CleanQuickItem] = ids.compactMap { id in HomeQuickActions.entry(id).map { item(id, $0) } }
         CleanQuickActions(items: items, tap: perform, edit: { router.homeEdit = .slots })
             .confirmationDialog(asking?.caution ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
                                 titleVisibility: .visible, presenting: asking) { ask in
-                Button(L.continueWord) { connection.change(ask.key, to: ask.value) }
+                Button(L.continueWord) { CleanHomeQuickLogic.send(ask.key, ask.value, connection: connection, say: rides.notify) }
                 Button(L.cancel, role: .cancel) {}
             }
+            .onReceive(model.chargeAlerts.objectWillChange) { _ in DispatchQueue.main.async { alertsSeen &+= 1 } }
     }
 
     private func row(_ key: String?) -> ControlPanel.Row? { CleanHomeQuickLogic.row(connection, key) }
 
     private func item(_ id: String, _ entry: QuickAccessActions.Entry) -> CleanQuickItem {
-        CleanHomeQuickLogic.item(id, entry, connection: connection, recording: rides.recording)
+        CleanHomeQuickLogic.item(id, entry, connection: connection, recording: rides.recording,
+                                 plan: schedule.view.map(HomeChargeQuick.Plan.init), measuring: schedule.measuring,
+                                 alerts: model.chargeAlerts)
     }
 
     private func perform(_ id: String) {
         CleanHomeQuickLogic.perform(id, connection: connection, rides: rides, open: { page in
-            guard AreaRegistry.shared.hasPage(page) else { return }
-            router.path = HubPages.path(page).dropFirst().filter { AreaRegistry.shared.hasPage($0) }.map { Route($0) }
-        }, ask: { asking = $0 })
+            guard let shown = CleanHomeQuickLogic.target(page) else { return }
+            router.path = HubPages.path(shown).dropFirst().filter { AreaRegistry.shared.hasPage($0) }.map { Route($0) }
+        }, ask: { asking = $0 }, askNotifications: { model.notices.askFromTap() },
+           alerts: model.chargeAlerts)
     }
 }
 
@@ -46,8 +55,25 @@ enum CleanHomeQuickLogic {
         return connection.controls.sections.lazy.flatMap(\.rows).first { $0.key == key }
     }
 
-    static func item(_ id: String, _ entry: QuickAccessActions.Entry, connection: ScooterConnection, recording: Bool) -> CleanQuickItem {
+    static func item(_ id: String, _ entry: QuickAccessActions.Entry, connection: ScooterConnection, recording: Bool,
+                     plan: HomeChargeQuick.Plan? = nil, measuring: Bool = false, alerts: ChargeAlertHub? = nil) -> CleanQuickItem {
         let live = connection.controls.live
+        if id == QuickAccessActions.chargeAlertsId, let alerts {
+            let (state, spoken) = alertsState(offered: alerts.offered, alerts.settings)
+            return CleanQuickItem(id: id, entry: entry, state: state, pending: false, spokenState: spoken)
+        }
+        if let kind = HomeChargeQuick.kind(id) {
+            // QuickAccessGrid: the schedule's blocked reason dims the circle (Charge done by's plan look); the reason is
+            // what VoiceOver says of it.
+            let ready = connection.phase == .ready
+            let blocked = HomeChargeQuick.blocked(kind, plan: plan, live: ready, measuring: measuring)
+            let look = HomeChargeQuick.look(kind, plan: plan, live: ready, measuring: measuring)
+            // QuickAccessGrid's state words (On/Off from the switch, the time), then why it can't act now.
+            let words = HomeChargeQuick.stateWords(kind, plan: plan, measuring: measuring, clock: clockText, minuteClock: minuteText)
+            let spoken = [words, blocked].compactMap { $0 }.joined(separator: ", ")
+            return CleanQuickItem(id: id, entry: entry, state: look, pending: plan?.busy == true, spokenState: spoken.isEmpty ? nil : spoken,
+                                  dimmed: HomeChargeQuick.dimmed(kind, plan: plan, live: ready, measuring: measuring))
+        }
         if id == HomeQuickActions.record {
             let on = recording
             return CleanQuickItem(id: id, entry: entry, state: QuickActionLayout.State(look: on ? .on : .off, dimmed: false, open: false),
@@ -60,12 +86,46 @@ enum CleanHomeQuickLogic {
                                   spokenState: bar.word)
         }
         if let r = row(connection, entry.featureKey), r.kind == .toggle || r.kind == .choice {
-            let off: Int? = r.kind == .toggle ? r.options.first?.value : r.options.first { $0.label == TextCatalog.string("common_off") }?.value
-            let state = QuickActionLayout.setting(r.current, off: off, live: live && !r.lastKnown)
-            let spoken: String? = r.current.flatMap { v in r.options.first { $0.value == v }?.label }
+            // QuickAccessGrid.offValue: the decision's Off (its English choice), never a translated label; offline, the
+            // feature's own, so a choice last reported Off still draws as off.
+            let off: Int? = r.kind == .toggle ? r.options.first?.value : CleanHomeQuickLogic.offValue(r.key, decision: connection.session?.decision(r.key))
+            let current = live && !r.lastKnown
+            let state = QuickActionLayout.setting(r.current, off: off, live: current)
+            let label: String? = r.current.flatMap { v in r.options.first { $0.value == v }?.label }
+            // A dimmed circle is a last-known value, and VoiceOver says so, as the Controls row does.
+            let spoken: String? = label.map { current ? $0 : ControlsText.lastKnownValue($0) }
             return CleanQuickItem(id: id, entry: entry, state: state, pending: r.pending, spokenState: spoken)
         }
         return CleanQuickItem(id: id, entry: entry, state: nil, pending: false, spokenState: nil)
+    }
+
+    /// Battery alerts' circle and what VoiceOver says of it (QuickAccessGrid: the charge alert's level while it is on,
+    /// else the low alert's "Low 20%", else Off; nothing where the model has its own charge limit).
+    static func alertsState(offered: Bool, _ settings: ChargeAlertPolicy.Settings) -> (QuickActionLayout.State, String?) {
+        let level = ChargeAlertPolicy.shortcutLevel(offered, settings), low = ChargeAlertPolicy.shortcutLow(offered, settings)
+        let words: String? = level == nil ? nil
+            : low.map { TextCatalog.string("dashboard_model_tile_low_at", L.percentText(String($0))) }
+            ?? (level == 0 ? L.off : ChargeAlertPolicy.levelText(level!))
+        return (QuickActionLayout.alerts(level: level, low: low), words)
+    }
+
+    /// A wall time (ms) in Settings' time format (DisplayTime.clock).
+    static func clockText(_ wallMs: Int64) -> String {
+        DisplayTime.clock(wallMs: wallMs, use24Hour: AppSettingsState.use24Hour, locale: AppSettingsState.displayLocale)
+    }
+
+    /// A minute of the day, today, in Settings' time format (Charge done time's deadline, as QuickAccessGrid's Calendar).
+    static func minuteText(_ minute: Int) -> String {
+        let day = Calendar.current.startOfDay(for: Date())
+        let at = Calendar.current.date(bySettingHour: max(0, min(23, minute / 60)), minute: max(0, minute % 60), second: 0, of: day) ?? day
+        return clockText(DisplayTime.wallMs(at) ?? 0)
+    }
+
+    /// QuickAccessGrid.offValue: the mapped variant's Off where there's a live decision with choices (none where the model
+    /// has no Off, as energy recovery's Low, Medium and High), else the catalog feature's own.
+    static func offValue(_ key: String, decision: CapabilityResolver.Decision?) -> Int? {
+        if let decision, decision.variant != nil, !decision.values.isEmpty { return decision.offValue }
+        return ScooterCommands.feature(key)?.offValue
     }
 
     /// The page that holds a control (ControlsPages), for a control that isn't a direct toggle.
@@ -77,12 +137,44 @@ enum CleanHomeQuickLogic {
     struct Ask: Identifiable, Equatable { let key: String; let value: Int; let caution: String; var id: String { "\(key)=\(value)" } }
 
     /// - Parameter caution: the official app's confirmation for a change (ScooterConnection.caution; tests pass their own).
+    /// The page a shortcut opens: its own while the iPhone has it, else the nearest page above it that it has (Long
+    /// Range Mode's Battery modes opens Battery & charging); nil when none.
+    static func target(_ page: String) -> String? {
+        if AreaRegistry.shared.hasPage(page) { return page }
+        return HubPages.path(page).dropFirst().reversed().first { AreaRegistry.shared.hasPage($0) }
+    }
+
+    /// Sends a change; a refusal says why (Android's toast for a refused change), through the ride messages' line.
+    @discardableResult
+    static func send(_ key: String, _ value: Int, connection: ScooterConnection, say: (String) -> Void) -> ChangeRequest {
+        let request = connection.change(key, to: value)
+        switch request {
+        case .refused(_, let words), .invalid(let words): say(words)
+        case .sent, .alreadySet: break
+        }
+        return request
+    }
+
+    /// - Parameter alerts: the battery alerts, whose sheet the Alerts action opens (MainActivity.chargeAlertsShortcut).
     static func perform(_ id: String, connection: ScooterConnection, rides: RideController, open: (String) -> Void,
-                        ask: (Ask) -> Void = { _ in }, caution: ((String, Int) -> String?)? = nil) {
+                        ask: (Ask) -> Void = { _ in }, caution: ((String, Int) -> String?)? = nil,
+                        askNotifications: @escaping () -> Void = {}, alerts: ChargeAlertHub? = nil) {
+        // Battery alerts: the sheet over Home, or why not in Android's words (no scooter, a model with its own limit).
+        if id == QuickAccessActions.chargeAlertsId, let alerts {
+            if let why = alerts.showSheet() { rides.notify(why) }
+            return
+        }
         if id == HomeQuickActions.record {
             // A start from this tap asks for location first, as the Ride page's Start does (RideController.startFromTap).
-            let said: (RideController.Outcome) -> Void = { outcome in if let words = RideController.words(outcome) { rides.notify(words) } }
-            if rides.recording { said(rides.stop()) } else { rides.startFromTap(said) }
+            if rides.recording {
+                if let words = RideController.words(rides.stop()) { rides.notify(words) }
+            } else {
+                rides.startFromTap { outcome in
+                    if let words = RideController.words(outcome) { rides.notify(words) }
+                    // Starting a recording: the one notifications prompt, from the rider's tap (RidePageView.tapRecord).
+                    if rides.recording { askNotifications() }
+                }
+            }
             return
         }
         if id == HomeQuickActions.riding { open(HubPages.ride); return }
@@ -103,7 +195,7 @@ enum CleanHomeQuickLogic {
                 // Android's confirmChange): the change goes only after Continue.
                 let words: String? = caution.map { $0(r.key, target) } ?? connection.caution(r.key, target)
                 if let words { ask(CleanHomeQuickLogic.Ask(key: r.key, value: target, caution: words)); return }
-                connection.change(r.key, to: target)
+                send(r.key, target, connection: connection, say: rides.notify)
                 return
             }
             if let page = pageOf(feature.key) { open(page) }

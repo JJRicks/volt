@@ -35,7 +35,11 @@ public protocol BackupRestoreStorage: BackupStorage {
 }
 public extension BackupRestoreStorage {
     func syncDirectory(_ directory: URL) throws { try Durable.syncDirectory(directory) }
-    func usableSpace(_ directory: URL) -> Int64 {
+    func usableSpace(_ directory: URL) -> Int64 { BackupSpace.usable(directory) }
+    func step(_ boundary: String) throws {}
+}
+enum BackupSpace {
+    static func usable(_ directory: URL) -> Int64 {
         // Java's File.getUsableSpace gives 0 when it can't tell, which refuses the restore; so does this.
         #if canImport(Darwin)
         if let important = (try? directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage {
@@ -45,7 +49,6 @@ public extension BackupRestoreStorage {
         let free = (try? FileManager.default.attributesOfFileSystem(forPath: directory.path))?[.systemFreeSize] as? NSNumber
         return free?.int64Value ?? 0
     }
-    func step(_ boundary: String) throws {}
 }
 
 /// BackupArchive.Plan: the effect the rider reviewed. `preferences` holds only the namespaces it changes.
@@ -59,13 +62,16 @@ public struct BackupPlan {
     public let additions: [String]
     /// The review's lines in English (Plan.lines), compared to tell a changed plan.
     public let lines: [String]
+    /// The review as the screen shows it (Plan.messages): the same lines, each rendered in the shown language when read.
+    public let messages: [BackupLine]
     public let preferences: BackupPrefs
     public let history: Bool
 
     public init(prepared: BackupPrepared, categories: [String], replace: Bool, mapping: OrderedMap<String>, historyMapping: OrderedMap<String>,
-                additions: [String], lines: [String], preferences: BackupPrefs, history: Bool) {
+                additions: [String], lines: [String], messages: [BackupLine]? = nil, preferences: BackupPrefs, history: Bool) {
         self.prepared = prepared; self.categories = categories; self.replace = replace; self.mapping = mapping
         self.historyMapping = historyMapping; self.additions = additions; self.lines = lines; self.preferences = preferences; self.history = history
+        self.messages = messages ?? lines.map(BackupLine.text)
     }
     /// Plan.same: the same effect on the same live data, so an approval still describes what apply will do.
     public func same(_ other: BackupPlan?) -> Bool {

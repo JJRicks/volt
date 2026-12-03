@@ -53,10 +53,11 @@ public enum OwnerIdentityParser {
 
     /// OwnerIdentityParser.parse: the key and role in `input`, or the refusal Java throws.
     public static func parse(_ input: String?) throws -> Result {
-        guard let input else { throw Refusal.emptyOrTooLarge }
+        // The size check comes before any copy: an oversized paste is refused without converting it.
+        guard let input, input.utf16.count <= maxInput else { throw Refusal.emptyOrTooLarge }
         let u = JavaChars.units(input)
         let trimmed = JavaChars.trim(u[...])
-        if trimmed.isEmpty || u.count > maxInput { throw Refusal.emptyOrTooLarge }
+        if trimmed.isEmpty { throw Refusal.emptyOrTooLarge }
         if trimmed.count == 12 && trimmed.allSatisfy(JavaChars.isHex) {
             return Result(identity: JavaChars.upperHex(trimmed[...]), role: 0)
         }

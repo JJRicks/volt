@@ -17,6 +17,7 @@ frames	ParityExport.frames
 home	ParityExportHome.build
 maintenance	ParityExportMaintenance.build
 models	ParityExport.models
+odometer-carry	ParityExportOdometerCarry.build
 phone-journal	ParityExportPhoneJournal.build
 prefs	ParityExportPrefs.build
 readings	ParityExport.readings

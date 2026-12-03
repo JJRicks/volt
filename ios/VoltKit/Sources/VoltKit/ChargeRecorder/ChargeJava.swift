@@ -3,12 +3,12 @@
 // read), String.matches for the journal's id and profile patterns, and BufferedReader.readLine. Internal to VoltKit.
 import Foundation
 
-enum ChargeJava {
+public enum ChargeJava {
     /// Java's Double.toString: the shortest digits that read back to the same double (Swift computes those), laid out
     /// as Java does: plain decimal from 10^-3 up to 10^7 with at least one digit after the point, otherwise
     /// "d.dddE±n". (JDK 18 and older can print a longer digit string for a few doubles; Volt's journals hold readings
     /// with a few decimals and their products, which print the same either way: the parity cases check every one.)
-    static func double(_ x: Double) -> String {
+    public static func double(_ x: Double) -> String {
         if x.isNaN { return "NaN" }
         if x.isInfinite { return x < 0 ? "-Infinity" : "Infinity" }
         if x == 0 { return x.sign == .minus ? "-0.0" : "0.0" }

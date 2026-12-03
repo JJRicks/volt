@@ -2,7 +2,7 @@
 // speed, GPS speed, voltage, battery, elevation, GPS acceleration and energy per distance from RideChartData.build,
 // the phone's three from the ride's phone recording, "no data" without one), each chosen series on its own scale with Android's line pattern, no line
 // across a gap (Series.connects), a cursor that reads the real samples under it, and −, Fit and +. The chosen series
-// persist (ride_chart_series). Expand to full screen and pinch zoom are not on the iPhone yet.
+// persist (ride_chart_series), shared with the full chart (RideChartFullView) that Expand opens.
 
 import SwiftUI
 import VoltKit
@@ -16,6 +16,10 @@ struct RideChartPanel: View {
     let units: String
     /// Where ride_chart_series lives (the app's settings: a string set, as Android's and the registry's).
     let settings: UserDefaults
+    /// Opens the full chart (RidesScreen's Expand); nil hides the button.
+    var expand: (() -> Void)? = nil
+    /// Changed when the full chart closes: the choice made there is read again.
+    var reread = 0
     @State private var chosen: Set<String> = []
     @State private var from = 0.0
     @State private var to = 1.0
@@ -51,13 +55,18 @@ struct RideChartPanel: View {
         let selected = series.filter { chosen.contains($0.key) && $0.available }
         let duration = max(1, Double(series.map(\.endTime).max() ?? 1))
         VStack(alignment: .leading, spacing: 8) {
-            Text(L.readingsTitle).font(VoltType.scooterName.font).foregroundStyle(VoltPalette.text).accessibilityAddTraits(.isHeader)
+            // The narrow-label ladder: Expand with its word while the title fits whole beside it, else its icon alone
+            // (the title never breaks mid-word to make room).
+            ViewThatFits(in: .horizontal) {
+                header(labelled: true)
+                header(labelled: false)
+            }
             if points == nil {
                 RoundedRectangle(cornerRadius: 12).fill(VoltPalette.raised).frame(height: 280)
                     .overlay(Text(L.ridesLoading).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted))
                     .accessibilityElement(children: .ignore).accessibilityLabel(L.ridesLoading)
             } else {
-                chips(series, chosen: chosen, miles: miles)
+                RideChartChips(series: series, chosen: $chosen, settings: settings, miles: miles)
                 plot(selected, duration: duration)
                     .frame(height: 280)
                 readout(selected, at: cursor(selected, duration))
@@ -69,41 +78,27 @@ struct RideChartPanel: View {
         .accessibilityIdentifier("ride-chart")
         .onChange(of: points?.count) { _, _ in from = 0; to = 1; inspected = .nan }
         .onAppear { chosen = Self.readChoice(settings) }
+        .onChange(of: reread) { _, _ in chosen = Self.readChoice(settings) }
     }
 
-    // MARK: chips
-
-    private func chips(_ series: [RideChartData.Series], chosen: Set<String>, miles: Bool) -> some View {
-        ChipFlow(spacing: 6) {
-            ForEach(series, id: \.key) { s in
-                let on = chosen.contains(s.key)
-                let label = Self.notedLabel(s)
-                let limit: String = s.key == "wh_per_distance" ? L.chartChipFrom(miles: miles) : ""
-                let words: String = Self.mark(s.index) + label + limit + (s.available ? "" : L.chartChipNoData)
-                let tint: Color = Color(hex: s.color)
-                let fill: Color = on ? tint.opacity(0.2) : VoltPalette.raised
-                let edge: Color = on ? tint : VoltPalette.outline
-                Button {
-                    var next = chosen
-                    if on { next.remove(s.key) } else { next.insert(s.key) }
-                    self.chosen = next
-                    settings.set(next.sorted(), forKey: Self.choiceKey)
-                } label: {
-                    Text(words)
-                        .font(VoltType.caption.weight(.semibold).font)
-                        .foregroundStyle(on ? VoltPalette.text : VoltPalette.muted)
-                        .padding(.horizontal, 10).padding(.vertical, 8)
-                        .frame(minHeight: 44)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(fill))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(edge, lineWidth: 1))
+    private func header(labelled: Bool) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(L.readingsTitle).font(VoltType.scooterName.font).foregroundStyle(VoltPalette.text).accessibilityAddTraits(.isHeader)
+                .fixedSize(horizontal: labelled, vertical: false)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let expand, points != nil {
+                Button(action: expand) {
+                    if labelled { Label(L.ridesExpand, systemImage: "arrow.up.left.and.arrow.down.right") }
+                    else { Image(systemName: "arrow.up.left.and.arrow.down.right") }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(s.key == "wh_per_distance" ? L.chartSeriesOnlyAt(label, miles: miles, available: s.available)
-                                    : L.chartSeries(label, available: s.available))
-                .accessibilityAddTraits(on ? .isSelected : [])
+                .buttonStyle(VoltSecondaryButtonStyle()).fixedSize()
+                .accessibilityLabel(L.ridesExpand)
+                .accessibilityIdentifier("ride-chart-expand")
             }
         }
     }
+
+    // MARK: chips
 
     static func mark(_ index: Int) -> String { index % 3 == 0 ? "━ " : index % 3 == 1 ? "┄ " : "⋯ " }
 
@@ -266,6 +261,47 @@ struct RideChartPanel: View {
         let rest = String(max(0, ms) % 1000)
         let secs = String(seconds % 60)
         return String(seconds / 60) + ":" + (seconds % 60 < 10 ? "0" + secs : secs) + "." + String(repeating: "0", count: 3 - rest.count) + rest
+    }
+}
+
+/// The series chips (RidesScreen.ChartPanel's): one per series the chart offers, toggling it in the stored choice
+/// (ride_chart_series). Shared by the ride's chart and the full chart, so a choice made in either is the other's.
+struct RideChartChips: View {
+    let series: [RideChartData.Series]
+    @Binding var chosen: Set<String>
+    let settings: UserDefaults
+    let miles: Bool
+
+    var body: some View {
+        ChipFlow(spacing: 6) {
+            ForEach(series, id: \.key) { s in
+                let on = chosen.contains(s.key)
+                let label = RideChartPanel.notedLabel(s)
+                let limit: String = s.key == "wh_per_distance" ? L.chartChipFrom(miles: miles) : ""
+                let words: String = RideChartPanel.mark(s.index) + label + limit + (s.available ? "" : L.chartChipNoData)
+                let tint: Color = Color(hex: s.color)
+                let fill: Color = on ? tint.opacity(0.2) : VoltPalette.raised
+                let edge: Color = on ? tint : VoltPalette.outline
+                Button {
+                    var next = chosen
+                    if on { next.remove(s.key) } else { next.insert(s.key) }
+                    chosen = next
+                    settings.set(next.sorted(), forKey: RideChartPanel.choiceKey)
+                } label: {
+                    Text(words)
+                        .font(VoltType.caption.weight(.semibold).font)
+                        .foregroundStyle(on ? VoltPalette.text : VoltPalette.muted)
+                        .padding(.horizontal, 10).padding(.vertical, 8)
+                        .frame(minHeight: 44)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(fill))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(edge, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(s.key == "wh_per_distance" ? L.chartSeriesOnlyAt(label, miles: miles, available: s.available)
+                                    : L.chartSeries(label, available: s.available))
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
     }
 }
 
