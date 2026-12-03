@@ -71,7 +71,8 @@ final class ChargeAlertTests: XCTestCase {
     private var scooter: SavedScooter!
     private var center: FakeNoticeCenter!
     private var transports: [AlertSceneTransport] = []
-    private var charge = SimulationScene.Charge(startPercent: 31, limit: 100)
+    /// The scene's charge: from 76% (a few minutes below 80%); the long test charges from 31%.
+    private var charge = SimulationScene.Charge(startPercent: 76, limit: 100)
     private var pid = "24182" // GT3 Max: no charge limit of its own
     private var inSight = false
     /// Whether a transport made from now on starts on the charger.
@@ -99,7 +100,7 @@ final class ChargeAlertTests: XCTestCase {
         model.makeTransport = { [unowned self] id, _ in
             let saved = self.model.store.scooters.first { $0.id == id } ?? self.scooter!
             let t = AlertSceneTransport(scheduler: self.clock, charge: self.charge,
-                                        candidate: ScooterCandidate(peripheralID: saved.peripheralID!), pid: self.pid)
+                                        candidate: ScooterCandidate(peripheralID: saved.peripheralID!), pid: saved.advertisedPid ?? self.pid)
             t.pluggedIn = self.plugged
             self.transports.append(t)
             return t
@@ -133,8 +134,8 @@ final class ChargeAlertTests: XCTestCase {
     }
 
     @discardableResult
-    private func connect() throws -> ScooterConnection {
-        _ = model.connect(scooter.id)
+    private func connect(_ id: UUID? = nil) throws -> ScooterConnection {
+        _ = model.connect(id ?? scooter.id)
         run(3_000, step: 100)
         let c = try XCTUnwrap(model.connection)
         XCTAssertEqual(c.phase, .ready)
@@ -143,8 +144,9 @@ final class ChargeAlertTests: XCTestCase {
 
     private var percent: Int { transport.scene.batteryPercent }
 
-    /// Runs until the scene's battery reaches the level (or the time runs out).
-    private func charge(to level: Int, limitS: Int = 3_000) {
+    /// Runs until the scene's battery reaches the level (or the time runs out), ten simulated seconds at a time: the
+    /// scene charges about 1% in 200 s, so stopping at the alert's level leaves its alarm's minute running.
+    private func charge(to level: Int, limitS: Int = 20_000) {
         var s = 0
         while percent < level && s < limitS { run(10_000); s += 10 }
     }
@@ -159,10 +161,13 @@ final class ChargeAlertTests: XCTestCase {
         try connect()
         XCTAssertTrue(hub.offered, "GT3 Max: no charge limit, alerts offered")
         model.connection?.close()
-        pid = SimulationScene.advertisedPid // the UT5 MAX, which has a charge limit
-        scooter.advertisedPid = pid
-        model.store.put(scooter)
-        try connect()
+        // A UT5 MAX, which has a charge limit of its own.
+        let ut5 = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:04", advertisedPid: SimulationScene.advertisedPid)
+        model.store.put(ut5)
+        model.select(ut5.id)
+        try? model.keys.save(SimulationScene.ownerKey, for: ut5.id)
+        try connect(ut5.id)
+        XCTAssertEqual(hub.descriptor()?.serialPid, "2538")
         XCTAssertFalse(hub.offered)
     }
 
@@ -202,6 +207,7 @@ final class ChargeAlertTests: XCTestCase {
     // MARK: the charge alert out of sight
 
     func testChargeAlertAt80From31OutOfSightOnce() throws {
+        charge = SimulationScene.Charge(startPercent: 31, limit: 100)
         alertsOn()
         try connect()
         XCTAssertTrue(hub.watching, "a charge alert is armed for this charge")
@@ -223,16 +229,13 @@ final class ChargeAlertTests: XCTestCase {
     func testAGapAndAReconnectStillAlertOnce() throws {
         alertsOn()
         try connect()
-        charge(to: 60)
-        transport.drop()
-        run(20_000)
-        XCTAssertNil(center.delivered[alertId])
-        // The scooter kept charging while the link was down: the reading after the reconnect is past the level.
+        charge(to: 78)
+        // The scooter keeps charging while the link is down: the reading after the reconnect is past the level.
         charge = SimulationScene.Charge(startPercent: 84, limit: 100)
         transport.charge = charge
-        _ = model.connect(scooter.id)
-        run(5_000, step: 100)
-        run(5_000)
+        transport.drop()
+        XCTAssertNil(center.delivered[alertId])
+        run(30_000)
         let notice = try XCTUnwrap(center.delivered[alertId], "a reading that jumped past the level alerts")
         XCTAssertEqual(notice.body, ChargeAlertPolicy.alertText(.charge, model.displayName(scooter), hub.shown?.percent ?? -1))
         XCTAssertGreaterThanOrEqual(hub.shown?.percent ?? 0, 84, "the level the scooter reported, never an inferred one")
@@ -244,7 +247,7 @@ final class ChargeAlertTests: XCTestCase {
     func testUnpluggedBeforeTheLevelNeverAlerts() throws {
         alertsOn()
         try connect()
-        charge(to: 70)
+        charge(to: 78)
         transport.pluggedIn = false
         run(10 * 60_000)
         XCTAssertNil(center.delivered[alertId])
@@ -262,7 +265,7 @@ final class ChargeAlertTests: XCTestCase {
     func testAnotherScooterSelectedGetsNothingForThisCharge() throws {
         alertsOn()
         try connect()
-        charge(to: 70)
+        charge(to: 78)
         let other = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:03", advertisedPid: pid)
         model.store.put(other)
         model.connection?.close()
@@ -334,7 +337,7 @@ final class ChargeAlertTests: XCTestCase {
     func testTheAlarmRepeatsThenEndsAfterAMinuteKeepingNotifyMe() throws {
         alertsOn(notify: true, alarm: true)
         try connect()
-        charge(to: 81)
+        charge(to: 80)
         XCTAssertTrue(hub.sounding)
         let sounding = try XCTUnwrap(center.delivered[alertId])
         XCTAssertEqual(sounding.level, .timeSensitive)
@@ -356,7 +359,7 @@ final class ChargeAlertTests: XCTestCase {
     func testAlarmOnlyGoesWhenItEnds() throws {
         alertsOn(notify: false, alarm: true)
         try connect()
-        charge(to: 81)
+        charge(to: 80)
         XCTAssertNotNil(center.delivered[alertId])
         run(70_000)
         XCTAssertNil(center.delivered[alertId], "with Notify me off the notice was only the alarm's")
@@ -365,16 +368,16 @@ final class ChargeAlertTests: XCTestCase {
     func testStopAndSwipeEndTheAlarm() throws {
         alertsOn(notify: true, alarm: true)
         try connect()
-        charge(to: 81)
+        charge(to: 80)
         center.tapped?(.chargeAlert, SystemNoticeCenter.stopPrefix + scope)
         XCTAssertFalse(hub.sounding)
         XCTAssertNil(model.notices.opened, "Stop opens nothing")
         XCTAssertEqual(center.delivered[alertId]?.sound, false, "Stop keeps the Notify me notice, silent")
         // Another charge, then the swipe: gone, kept or not.
         model.connection?.close(); run(4 * 60_000)
-        charge = SimulationScene.Charge(startPercent: 40, limit: 100); transport.charge = charge
+        charge = SimulationScene.Charge(startPercent: 76, limit: 100); transport.charge = charge
         try connect()
-        charge(to: 81)
+        charge(to: 80)
         XCTAssertTrue(hub.sounding)
         center.tapped?(.chargeAlert, SystemNoticeCenter.dismissPrefix + scope)
         XCTAssertFalse(hub.sounding)
@@ -384,7 +387,7 @@ final class ChargeAlertTests: XCTestCase {
     func testComingToTheFrontStopsTheAlarm() throws {
         alertsOn(notify: true, alarm: true)
         try connect()
-        charge(to: 81)
+        charge(to: 80)
         XCTAssertTrue(hub.sounding)
         inSight = true
         hub.visibleChanged(true)
@@ -394,7 +397,7 @@ final class ChargeAlertTests: XCTestCase {
     func testTurningTheAlarmOffStopsIt() throws {
         alertsOn(notify: true, alarm: true)
         try connect()
-        charge(to: 81)
+        charge(to: 80)
         alertsOn(notify: true, alarm: false)
         XCTAssertFalse(hub.sounding)
     }
@@ -417,7 +420,7 @@ final class ChargeAlertTests: XCTestCase {
         inSight = true
         alertsOn(notify: true, alarm: true)
         try connect()
-        charge(to: 81)
+        charge(to: 80)
         XCTAssertNotNil(hub.pending)
         XCTAssertTrue(hub.sounding)
         XCTAssertEqual(center.delivered[alertId]?.sound, true, "the alarm's sound")
@@ -432,7 +435,7 @@ final class ChargeAlertTests: XCTestCase {
     func testALostWatchPostsThePausedNoticeOnce() throws {
         alertsOn()
         try connect()
-        charge(to: 60)
+        charge(to: 78)
         model.connection?.close()
         run(5 * 60_000)
         let paused = try XCTUnwrap(center.delivered[pausedId])
@@ -451,8 +454,12 @@ final class ChargeAlertTests: XCTestCase {
         model.notices.refresh()
         alertsOn()
         try connect()
-        XCTAssertTrue(hub.watching)
+        XCTAssertFalse(hub.watching, "out of sight an alert that can't notify doesn't watch (alertWatchAllowed)")
         XCTAssertFalse(model.workReasons.chargeAlertHold, "without notifications nothing holds the connection")
+        inSight = true
+        run(2_000)
+        XCTAssertTrue(hub.watching, "in sight it watches: Volt's dialog needs no permission")
+        XCTAssertFalse(model.workReasons.chargeAlertHold)
     }
 
     // MARK: simulation
