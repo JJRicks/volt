@@ -32,6 +32,11 @@ struct VoltDashboard: View {
     /// measures (ParkedCardFit, TopArea.parkedPhotoDp).
     @State private var areaHeight: CGFloat = 0
     @State private var cardWidth: CGFloat = 0
+    /// The battery card's top row (the percentage and range line) and the whole card, for the photo's height
+    /// (TopArea.parkedPhotoHeight): the words' height at least, growing into the area's spare height up to its side.
+    @State private var rowHeight: CGFloat = 0
+    @State private var tileHeight: CGFloat = 0
+    @State private var photoShownHeight: CGFloat = 0
 
     static let lockBarID = "lock-bar"
     private var columns: Int { typeSize.isAccessibilitySize ? 1 : typeSize >= .xxLarge ? 2 : 3 }
@@ -227,6 +232,7 @@ struct VoltDashboard: View {
                         percentAndRange
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = $0 }
                     parkedPhoto
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { cardWidth = $0 }
@@ -245,6 +251,7 @@ struct VoltDashboard: View {
                 .padding(.top, VoltMetrics.batteryBarAbove)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tileHeight = $0 }
     }
 
     /// The percentage and the range line, left of the photo (the battery card's top row).
@@ -284,10 +291,17 @@ struct VoltDashboard: View {
             let words: Float = state.rangeLine.map { VoltDashboard.width(of: $0, VoltType.rangeLine) } ?? 0
             let side = ParkedCardFit.photoSideDp(contentDp: Float(cardWidth), cardDp: card, textScale: Float(scale), textGrowth: 1, wordsDp: words)
             if side > 0 {
+                // TopArea.parkedPhotoHeight: the row's height at least, growing into what the top area (the charging
+                // view's height) has spare beyond the card without that growth, up to the side; never taller.
+                let row = Int(rowHeight.rounded())
+                let grown = max(0, photoShownHeight - rowHeight)
+                let spare = areaHeight > 0 && tileHeight > 0 ? Int((areaHeight - (tileHeight - grown)).rounded(.down)) : 0
+                let height = ParkedCardFit.photoHeight(row: row, spare: spare, side: side)
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
-                    .frame(width: CGFloat(side), height: CGFloat(side))
+                    .frame(width: CGFloat(side), height: CGFloat(height))
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { photoShownHeight = $0 }
                     .accessibilityHidden(true)
             }
         }

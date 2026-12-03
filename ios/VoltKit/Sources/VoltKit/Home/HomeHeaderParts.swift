@@ -78,16 +78,26 @@ public enum HomeChargeQuick {
         public var doneByEnabled = false, busy = false
         public var doneByBlockedReason: String?, timeBlockedReason: String?
         public var manualBlockedReason: String?, manualTimeBlockedReason: String?
+        /// Charge on/off's switch, Charge done time's minute of the day, the armed plan's deadline and the two start times
+        /// (wall ms, 0 for none): what the actions' spoken states read.
+        public var manualEnabled = false
+        public var doneByMinuteOfDay = 0
+        public var doneByWallMs: Int64 = 0, manualStartWallMs: Int64 = 0, startWallMs: Int64 = 0
         public init(doneByEnabled: Bool = false, busy: Bool = false, doneByBlockedReason: String? = nil, timeBlockedReason: String? = nil,
-                    manualBlockedReason: String? = nil, manualTimeBlockedReason: String? = nil) {
+                    manualBlockedReason: String? = nil, manualTimeBlockedReason: String? = nil, manualEnabled: Bool = false,
+                    doneByMinuteOfDay: Int = 0, doneByWallMs: Int64 = 0, manualStartWallMs: Int64 = 0, startWallMs: Int64 = 0) {
             self.doneByEnabled = doneByEnabled; self.busy = busy
             self.doneByBlockedReason = doneByBlockedReason; self.timeBlockedReason = timeBlockedReason
             self.manualBlockedReason = manualBlockedReason; self.manualTimeBlockedReason = manualTimeBlockedReason
+            self.manualEnabled = manualEnabled; self.doneByMinuteOfDay = doneByMinuteOfDay
+            self.doneByWallMs = doneByWallMs; self.manualStartWallMs = manualStartWallMs; self.startWallMs = startWallMs
         }
         public init(_ v: ChargeScheduleController.View) {
             self.init(doneByEnabled: v.doneByEnabled, busy: v.busy, doneByBlockedReason: v.doneByBlockedReason,
                       timeBlockedReason: v.timeBlockedReason, manualBlockedReason: v.manualBlockedReason,
-                      manualTimeBlockedReason: v.manualTimeBlockedReason)
+                      manualTimeBlockedReason: v.manualTimeBlockedReason, manualEnabled: v.manualEnabled,
+                      doneByMinuteOfDay: v.doneByMinuteOfDay, doneByWallMs: v.doneByWallMs, manualStartWallMs: v.manualStartWallMs,
+                      startWallMs: v.startWallMs)
         }
     }
 
@@ -120,6 +130,39 @@ public enum HomeChargeQuick {
     public static func available(_ kind: Kind, plan: Plan?, live: Bool, measuring: Bool) -> Bool? {
         guard plan != nil else { return nil }
         return (kind == .doneTime || live) && blocked(kind, plan: plan, live: live, measuring: measuring) == nil
+    }
+
+    /// QuickAccessGrid's alpha for a charge action: 65% whenever it isn't featureLive (no schedule, blocked, or offline
+    /// for the three that need the link). Charge done by's own look (QuickActionLayout.schedule) says the same.
+    public static func dimmed(_ kind: Kind, plan: Plan?, live: Bool, measuring: Bool) -> Bool {
+        available(kind, plan: plan, live: live, measuring: measuring) != true
+    }
+
+    /// QuickAccessGrid's state words for a charge action (spoken after its name): Charge done by "Updating…",
+    /// "Measuring", "On • 7:30 AM" or Off; Charge done time its time; Charge on/off On or Off, with " • 11:00 PM" while
+    /// on with a start; Charge start its time or Not scheduled. No schedule: "—" for the two Charge done ones, nil else.
+    /// `clock` shows a wall time (ms), `minuteClock` a minute of the day, both in Settings' time format.
+    public static func stateWords(_ kind: Kind, plan: Plan?, measuring: Bool, clock: (Int64) -> String, minuteClock: (Int) -> String) -> String? {
+        let off = TextCatalog.string("common_off")
+        guard let plan else { return kind == .doneBy || kind == .doneTime ? "—" : nil }
+        let updating = TextCatalog.string("dashboard_model_tile_updating")
+        switch kind {
+        case .doneBy, .doneTime:
+            let time = minuteClock(plan.doneByMinuteOfDay)
+            let active = plan.doneByWallMs > 0 ? clock(plan.doneByWallMs) : time
+            if plan.busy { return updating }
+            if kind == .doneTime { return time }
+            if measuring { return TextCatalog.string("dashboard_model_tile_measuring") }
+            return plan.doneByEnabled ? TextCatalog.string("dashboard_model_tile_on_at", active) : off
+        case .manual:
+            if plan.busy { return updating }
+            var words = plan.manualEnabled ? TextCatalog.string("common_on") : off
+            if plan.manualEnabled && plan.startWallMs > 0 { words += TextCatalog.string("dashboard_model_tile_at_time", clock(plan.startWallMs)) }
+            return words
+        case .startTime:
+            if plan.busy { return updating }
+            return plan.manualStartWallMs > 0 ? clock(plan.manualStartWallMs) : TextCatalog.string("dashboard_model_tile_not_scheduled")
+        }
     }
 
     /// Clean's round circle: Charge done by shows its armed plan (filled while armed), dimmed while blocked or offline

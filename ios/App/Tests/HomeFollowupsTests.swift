@@ -42,10 +42,45 @@ final class HomeFollowupsTests: XCTestCase {
         if let plan {
             XCTAssertNotNil(plan.doneByBlockedReason, "not charging: a reason")
             XCTAssertEqual(item.state?.dimmed, true)
-            XCTAssertEqual(item.spokenState, ChargeScheduleController.reasonText(plan.doneByBlockedReason))
+            XCTAssertEqual(item.spokenState, "Off, " + (ChargeScheduleController.reasonText(plan.doneByBlockedReason) ?? ""))
         } else {
             XCTAssertNil(item.state, "no schedule: the plain circle, as Android")
         }
+    }
+
+    /// #735 F04: offline (no decision), a choice's Off is the catalog feature's own (QuickAccessGrid.offValue), so energy
+    /// recovery last reported Off draws as off; with a live decision its mapped Off, none for a model whose levels have no Off.
+    func testAChoicesOffOfflineIsTheFeaturesOwn() {
+        XCTAssertEqual(CleanHomeQuickLogic.offValue("energy_recovery", decision: nil), 0)
+        XCTAssertEqual(QuickActionLayout.setting(0, off: CleanHomeQuickLogic.offValue("energy_recovery", decision: nil), live: false).look, .off)
+        XCTAssertNil(CleanHomeQuickLogic.offValue("no_such_feature", decision: nil))
+        let clock = ManualScheduler()
+        let model = makeModel(clock)
+        let c = model.startSimulation()
+        clock.advance(4_000)
+        let decision = c.session?.decision("energy_recovery")
+        if let decision, decision.variant != nil, !decision.values.isEmpty {
+            XCTAssertEqual(CleanHomeQuickLogic.offValue("energy_recovery", decision: decision), decision.offValue)
+        }
+    }
+
+    /// #735 F02/F03: Charge on/off and Charge done time dim while they can't act, and say their own state.
+    func testChargeOnOffAndDoneTimeDimAndSayTheirState() throws {
+        let clock = ManualScheduler()
+        let model = makeModel(clock)
+        let c = model.startSimulation(charge: SimulationScene.Charge(startPercent: 100, limit: 100))
+        clock.advance(6_000)
+        let manual = try XCTUnwrap(HomeQuickActions.entry("feature:timed_charging"))
+        let noPlan = CleanHomeQuickLogic.item("feature:timed_charging", manual, connection: c, recording: false, plan: nil)
+        XCTAssertTrue(noPlan.dimmed, "no schedule: dimmed")
+        let on = HomeChargeQuick.Plan(manualEnabled: true)
+        let item = CleanHomeQuickLogic.item("feature:timed_charging", manual, connection: c, recording: false, plan: on)
+        XCTAssertFalse(item.dimmed, "live and nothing blocking: full strength")
+        XCTAssertEqual(item.spokenState, "On")
+        let blocked = HomeChargeQuick.Plan(manualBlockedReason: "charger_needed")
+        let blockedItem = CleanHomeQuickLogic.item("feature:timed_charging", manual, connection: c, recording: false, plan: blocked)
+        XCTAssertTrue(blockedItem.dimmed)
+        XCTAssertTrue(blockedItem.spokenState?.hasPrefix("Off") == true, blockedItem.spokenState ?? "")
     }
 
     /// F01: every documented render scene name is taken by exactly one scene (rides-all was taken twice).
