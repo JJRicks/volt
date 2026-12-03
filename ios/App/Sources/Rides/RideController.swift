@@ -65,7 +65,7 @@ final class RideController: ObservableObject {
     let clock: SessionScheduler
     let settings: UserDefaults
     let queue = DispatchQueue(label: "com.jjricks.volt.rides", qos: .utility)
-    private let root: URL
+    let root: URL
     private let makeLibrary: (URL) throws -> RideLibrary
     /// Queue-only: the library and its recorder.
     private(set) var library: RideLibrary?
@@ -141,6 +141,8 @@ final class RideController: ObservableObject {
         let wall = wallClock()
         let autoEnd = autoStopOn
         queue.async { [self] in
+            // Nothing is being exported at launch: a staging folder left is from a run that was ended.
+            RideController.removeLeftoverExports()
             do {
                 let lib = try makeLibrary(root)
                 library = lib
@@ -160,7 +162,7 @@ final class RideController: ObservableObject {
                     active = summary
                     // A failed save there is handled as every failed stop (Retry save), and the ride isn't resumed over
                     // what that save may have written: no record steps until a stop succeeds.
-                    if staleFailed { stepsHeld = true; stopFailed() } else if summary != nil { startTicking(); phoneStart() }
+                    if staleFailed { stepsHeld = true; staleRetry = true; stopFailed() } else if summary != nil { startTicking(); phoneStart() }
                     if let stale { stopped(stale) }
                     then?()
                     if warmRecent || recentAsked { recentAsked = false; loadRecent() }
@@ -210,9 +212,12 @@ final class RideController: ObservableObject {
         guard recording else { return .notRecording }
         let now = clock.nowMs, wall = wallClock()
         var failed = false
+        // Retry save after a stale recovery's failed save ends the ride where that recovery would have (its last row,
+        // Saved automatically), never now: the hours Volt was closed aren't riding.
+        let asStale = staleRetry
         let outcome = queue.sync { () -> RideRecorder.StopOutcome? in
             guard let recorder else { return nil }
-            do { return try recorder.stop(reason: "", wallMs: wall, monoMs: now) }
+            do { return asStale ? try recorder.finishRecoveredAsStale() : try recorder.stop(reason: "", wallMs: wall, monoMs: now) }
             catch { recorder.repairBeforeStop = true; failed = true; return nil }
         }
         if failed {
@@ -220,9 +225,12 @@ final class RideController: ObservableObject {
             say(L.rideCouldNotStop)
             return .notStopped
         }
+        staleRetry = false
         stopped(outcome)
         return .stopped
     }
+    /// The recovered ride's stale save failed: the next stop (Retry save) ends it as that recovery would have.
+    private(set) var staleRetry = false
 
     /// ScooterService.stopRide's IOException, on any stop path: the ride stays, its error says so, and End becomes
     /// Retry save.

@@ -1,0 +1,145 @@
+// Clean Home's four quick actions (QuickAccessGrid's round buttons, QuickActionLayout): a 54 pt circle with the icon,
+// one short name on one line under it, four equal columns while each column holds them, else two rows of two. The row
+// picks one size for every name (QuickActionLayout.names: a shorter name before smaller text, never under 75%, else the
+// icon alone with its spoken name). A circle is filled red only from the scooter's readback (a control switched on, a
+// ride recording, the lock locked), never from the tap; the lock with no known state has a dashed ring.
+
+import SwiftUI
+import UIKit
+import VoltKit
+
+/// One round action as Home shows it.
+struct CleanQuickItem: Identifiable {
+    let id: String
+    let entry: QuickAccessActions.Entry
+    let state: QuickActionLayout.State?
+    /// A change is in flight (its spinner).
+    let pending: Bool
+    /// What VoiceOver says after the name ("On", "Locked"), if anything.
+    let spokenState: String?
+}
+
+struct CleanQuickActions: View {
+    let items: [CleanQuickItem]
+    let tap: (String) -> Void
+    /// Touch and hold (VoiceOver: the "Edit Home" action): Edit Home; nil where it isn't offered.
+    var edit: (() -> Void)? = nil
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var width: CGFloat = 0
+
+    private var nameSize: CGFloat {
+        let style = Font.TextStyle.subheadline
+        let metrics = UIFontMetrics(forTextStyle: .subheadline)
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
+        return metrics.scaledValue(for: CGFloat(QuickActionLayout.nameSp) * VoltTextScale.factor(for: style), compatibleWith: traits)
+    }
+
+    var body: some View {
+        let columns: Int = QuickActionLayout.columns(Float(width), items.count)
+        let column: Float = QuickActionLayout.column(Float(width), columns)
+        let size: CGFloat = nameSize
+        let font = UIFont(name: Saira.Weight.regular.rawValue, size: size) ?? .systemFont(ofSize: size)
+        let measure: (String, Float) -> Float = { text, scale in
+            let scaled = font.withSize(size * CGFloat(scale))
+            return Float(ceil((text as NSString).size(withAttributes: [.font: scaled]).width))
+        }
+        let names: [QuickActionLayout.Name] = width > 0
+            ? QuickActionLayout.names(QuickActionLayout.room(column), measure, items.map { HomeRoundNames.ladder($0.entry) })
+            : items.map { _ in QuickActionLayout.Name(text: nil, scale: 1) }
+        let circle = CGFloat(QuickActionLayout.circle(column))
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: CGFloat(QuickActionLayout.gapDp), alignment: .top), count: max(1, columns)),
+                  spacing: CGFloat(QuickActionLayout.gapDp)) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                RoundAction(item: item, name: names[index], circle: circle, nameSize: size, tap: { tap(item.id) }, edit: edit)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .background(GeometryReader { g in Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { _, w in width = w } })
+        .accessibilityIdentifier("home-quick-actions")
+    }
+}
+
+private struct RoundAction: View {
+    let item: CleanQuickItem
+    let name: QuickActionLayout.Name
+    let circle: CGFloat
+    let nameSize: CGFloat
+    let tap: () -> Void
+    let edit: (() -> Void)?
+
+    var body: some View {
+        let look = item.state?.look ?? .off
+        let on = look == .on
+        let unknown = look == .unknown
+        let dimmed = item.state?.dimmed == true
+        VStack(spacing: CGFloat(QuickActionLayout.nameGapDp)) {
+            ZStack {
+                if unknown {
+                    Circle().strokeBorder(VoltPalette.muted, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                } else {
+                    Circle().fill(on ? VoltPalette.accent : VoltPalette.raised)
+                }
+                Image(systemName: CleanQuickActions.symbol(item.entry.icon, open: item.state?.open == true))
+                    .font(.system(size: 22, weight: .regular))
+                    .foregroundStyle(on ? Color.white : unknown ? VoltPalette.muted : VoltPalette.text)
+                if item.pending { ProgressView().scaleEffect(1.4).tint(VoltPalette.accentText) }
+            }
+            .frame(width: circle, height: circle)
+            .opacity(dimmed ? 0.55 : 1)
+            if let text = name.text {
+                Text(text)
+                    // Sized here already (Dynamic Type, Volt's text size, the row's one scale): no second scaling.
+                    .font(.custom(Saira.Weight.regular.rawValue, fixedSize: nameSize * CGFloat(name.scale)))
+                    .foregroundStyle(VoltPalette.muted)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 48, alignment: .top)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: tap)
+        .onLongPressGesture(minimumDuration: 0.5) { edit?() }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(item.entry.label)
+        .accessibilityValue(item.spokenState ?? "")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { tap() }
+        .accessibilityActions {
+            if let edit { Button(TextCatalog.string("home_edit_title"), action: edit) }
+        }
+        .accessibilityIdentifier("quick-action:" + item.id)
+    }
+}
+
+extension CleanQuickActions {
+    /// The SF Symbol for an entry's icon key (Android's Ui glyphs, as QuickAccessGrid draws them).
+    static func symbol(_ icon: String, open: Bool) -> String {
+        switch icon {
+        case "speed": return "speedometer"
+        case "record": return "record.circle"
+        case "bolt": return "bolt.fill"
+        case "clock": return "clock"
+        case "battery": return "battery.75percent"
+        case "recovery": return "arrow.triangle.2.circlepath"
+        case "lights": return "lightbulb"
+        case "star": return "sparkles"
+        case "lock": return open ? "lock.open" : "lock"
+        case "sound": return "speaker.wave.2"
+        case "shield": return "shield"
+        case "hill": return "mountain.2"
+        case "walk": return "figure.walk"
+        case "ruler": return "ruler"
+        case "route": return "point.topleft.down.to.point.bottomright.curvepath"
+        case "search": return "magnifyingglass"
+        case "stats": return "chart.bar"
+        case "rides": return "list.bullet"
+        case "scooter": return "scooter"
+        case "pencil": return "pencil"
+        case "settings": return "gearshape"
+        case "lab": return "flask"
+        case "history": return "clock.arrow.circlepath"
+        case "info": return "info.circle"
+        default: return "slider.horizontal.3"
+        }
+    }
+}

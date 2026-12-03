@@ -1,0 +1,122 @@
+// Home (HubPages.HOME): the render scenes of Home itself, its lock bar and the Bluetooth states. Home is the root of
+// the page stack, so it registers no page.
+
+import SwiftUI
+import VoltKit
+
+/// Edit Home's sheet over the whole app: its slots, or the picker for one slot (renders).
+enum HomeEditSheet: Hashable, Identifiable {
+    case slots
+    case picker(Int)
+    var id: String { switch self { case .slots: return "slots"; case .picker(let i): return "picker-\(i)" } }
+}
+
+extension Router {
+    var homeEdit: HomeEditSheet? {
+        get { sheets["home"]?.base as? HomeEditSheet }
+        set { sheets["home"] = newValue.map(AnyHashable.init) }
+    }
+}
+
+private struct HomeEditRootSheet: View {
+    let content: AnyView
+    @EnvironmentObject private var router: Router
+    var body: some View {
+        content.sheet(item: $router.homeEdit) { which in
+            if case .picker(let i) = which { EditHomeSheet(picking: i) } else { EditHomeSheet() }
+        }
+    }
+}
+
+final class HomeArea: VoltArea {
+    override class func register(_ r: AreaRegistry) {
+        r.root { content in HomeEditRootSheet(content: content) }
+        #if DEBUG
+        r.scene(["home-charging-estimating", "home-charging-76"]) { screen, model, router in
+            // The charging view at a charge's start (Time to full still "Estimating"), and at 76% to 100%.
+            model.startSimulation(charge: SimulationScene.Charge(startPercent: screen == "home-charging-76" ? 76 : 41.5, limit: 100))
+            router.path = []
+        }
+        r.scene(["home-edit", "home-edit-picker"]) { screen, model, router in
+            model.startSimulation()
+            router.path = []
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { router.homeEdit = screen == "home-edit" ? .slots : .picker(3) }
+        }
+        r.scene(["home-due"], savedScooters: true) { _, model, router in
+            // Home with a maintenance check due (the Service subject's dot), from the made-up reminders.
+            model.startSimulation()
+            MaintenanceRenderSeed.seed(model, on: true, reminders: true)
+            router.path = []
+        }
+        r.scene(where: { $0.hasPrefix("page@") }) { screen, model, router in
+            // A page of the tree on the simulation: page@controls.assists, page@lights.star, page@security.
+            let page = String(screen.dropFirst("page@".count))
+            model.startSimulation()
+            router.path = HubPages.path(page).dropFirst().filter { AreaRegistry.shared.hasPage($0) }.map { Route($0) }
+        }
+        r.scene(["dashboard", "lock-locked"]) { _, model, router in
+            model.startSimulation()
+            router.path = []
+        }
+        r.scene(["charging-early", "charging-mid", "charging-top", "charging-mid-note"]) { screen, model, router in
+            let charge = screen == "charging-early" ? SimulationScene.Charge(startPercent: 22.3, limit: 100)
+                : screen.hasPrefix("charging-mid") ? SimulationScene.Charge(startPercent: 55.4, limit: 80)
+                : SimulationScene.Charge(startPercent: 96.5, limit: 100)
+            model.startSimulation(charge: charge)
+            router.path = []
+        }
+        r.scene(["bluetooth-off", "bluetooth-denied", "bluetooth-unsupported"], savedScooters: true) { screen, model, _ in
+            let why: BluetoothAvailability = screen == "bluetooth-off" ? .off : screen == "bluetooth-denied" ? .unauthorized : .unsupported
+            model.makeTransport = { _, _ in UnavailableTransport(why) }
+            if let id = model.activeScooter?.id { model.connect(id) }
+        }
+        r.scene(["home-paused", "home-note"], savedScooters: true) { screen, model, _ in
+            // A saved scooter answered by a simulated one. home-paused: connected, then the background stop's pause.
+            // home-note: the first attempt finds another scooter (no key, a note), the next one connects.
+            guard let saved = model.activeScooter, let peripheral = saved.peripheralID else { return }
+            var transport: RenderSimulatedTransport?
+            model.makeTransport = { _, scheduler in
+                let t = RenderSimulatedTransport(scheduler: scheduler, peripheral: screen == "home-note" ? UUID() : peripheral)
+                transport = t
+                return t
+            }
+            let c = model.connect(saved.id)
+            func at(_ seconds: Double, _ work: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work) }
+            if screen == "home-paused" {
+                at(3) { c?.pause() }
+            } else {
+                at(2) { transport?.peripheral = peripheral; model.connect(saved.id) }
+            }
+        }
+        r.scene(["home-offline"], savedScooters: true) { _, _, _ in }
+        r.scene(["home-connecting"], savedScooters: true) { _, model, _ in
+            // Bluetooth in the Simulator never finds the scooter: the connection stays in its first, busy phase.
+            if let id = model.activeScooter?.id { model.connect(id) }
+        }
+        r.scene(["stale", "lock-disconnected"]) { _, model, router in
+            // The simulation's link ends after a few seconds: last-known values, "Disconnected · last seen".
+            let c = model.startSimulation()
+            router.path = []
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { c.close() }
+        }
+        r.scene(["lock-unlocked", "lock-pending", "lock-refused", "lock-notconfirmed"]) { screen, model, router in
+            // The lock bar's states, through the real gated path on the simulated scooter.
+            let c = model.startSimulation()
+            router.path = []
+            func at(_ seconds: Double, _ work: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work) }
+            switch screen {
+            case "lock-unlocked": at(2) { c.lock(false) }
+            case "lock-pending":
+                // The scooter never answers the write: the bar waits (and would end "not confirmed" after 6.5 s).
+                at(2) { c.simulationScene?.scooter.acknowledgesChanges = false; c.lock(false) }
+            case "lock-refused":
+                at(1.5) { c.lock(false) }
+                at(3) { c.simulationScene?.speedRaw = 120 }
+                at(4.5) { c.lock(true) }
+            default:
+                at(1.5) { c.simulationScene?.scooter.acknowledgesChanges = false; c.lock(false) }
+            }
+        }
+        #endif
+    }
+}

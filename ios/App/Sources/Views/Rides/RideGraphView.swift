@@ -12,19 +12,40 @@ struct RideChartPanel: View {
     let points: [RideStore.Point]?
     let ride: RideStore.Summary
     let units: String
-    @AppStorage("ride_chart_series") private var chosenText = RideChartData.defaults().joined(separator: ",")
+    /// Where ride_chart_series lives (the app's settings: a string set, as Android's and the registry's).
+    let settings: UserDefaults
+    @State private var chosen: Set<String> = []
     @State private var from = 0.0
     @State private var to = 1.0
     @State private var inspected = Double.nan
     @Environment(\.dynamicTypeSize) private var typeSize
+
+    static let choiceKey = "ride_chart_series"
+    /// The chosen series: the stored set; an older iPhone build's comma-joined string is read once and rewritten as the set.
+    static func readChoice(_ settings: UserDefaults) -> Set<String> {
+        if let set = settings.stringArray(forKey: choiceKey) { return Set(set) }
+        if let text = settings.string(forKey: choiceKey) {
+            let set = Set(text.split(separator: ",").map(String.init))
+            settings.set(set.sorted(), forKey: choiceKey)
+            return set
+        }
+        return Set(RideChartData.defaults())
+    }
+    /// The legend name, with Android's direction note when inferred braking is plotted (Series.notedLabel).
+    static func notedLabel(_ s: RideChartData.Series) -> String {
+        let label = L.chartLabel(s.key)
+        return s.directionInferred ? label + " · " + TextCatalog.string("rides_direction_chip_unconfirmed") : label
+    }
 
     /// The series this chart offers: the scooter's (RideChartData.build without the phone's).
     static let shownKeys: Set<String> = ["power_w", "speed_kmh", "voltage_v", "battery_percent", "wh_per_distance"]
 
     var body: some View {
         let miles = units != "km"
-        let series: [RideChartData.Series] = points.map { RideChartData.build($0, miles: miles).filter { Self.shownKeys.contains($0.key) } } ?? []
-        let chosen = Set(chosenText.split(separator: ",").map(String.init))
+        // An unsigned-current ride (the GT3 Max) plots inferred braking below zero, and Power says its direction is unconfirmed.
+        let series: [RideChartData.Series] = points.map {
+            RideChartData.build($0, miles: miles, inferRegen: ride.unsignedCurrent).filter { Self.shownKeys.contains($0.key) }
+        } ?? []
         let selected = series.filter { chosen.contains($0.key) && $0.available }
         let duration = max(1, Double(series.map(\.endTime).max() ?? 1))
         VStack(alignment: .leading, spacing: 8) {
@@ -37,7 +58,7 @@ struct RideChartPanel: View {
                 chips(series, chosen: chosen, miles: miles)
                 plot(selected, duration: duration)
                     .frame(height: 280)
-                readout(selected, at: cursor(duration))
+                readout(selected, at: cursor(selected, duration))
                 zoomButtons(duration: duration)
             }
         }
@@ -45,6 +66,7 @@ struct RideChartPanel: View {
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(VoltPalette.surface))
         .accessibilityIdentifier("ride-chart")
         .onChange(of: points?.count) { _, _ in from = 0; to = 1; inspected = .nan }
+        .onAppear { chosen = Self.readChoice(settings) }
     }
 
     // MARK: chips
@@ -53,22 +75,25 @@ struct RideChartPanel: View {
         ChipFlow(spacing: 6) {
             ForEach(series, id: \.key) { s in
                 let on = chosen.contains(s.key)
-                let label = L.chartLabel(s.key)
-                let limit = s.key == "wh_per_distance" ? L.chartChipFrom(miles: miles) : ""
+                let label = Self.notedLabel(s)
+                let limit: String = s.key == "wh_per_distance" ? L.chartChipFrom(miles: miles) : ""
+                let words: String = Self.mark(s.index) + label + limit + (s.available ? "" : L.chartChipNoData)
+                let tint: Color = Color(hex: s.color)
+                let fill: Color = on ? tint.opacity(0.2) : VoltPalette.raised
+                let edge: Color = on ? tint : VoltPalette.outline
                 Button {
                     var next = chosen
                     if on { next.remove(s.key) } else { next.insert(s.key) }
-                    chosenText = RideChartData.keys.filter { next.contains($0) }.joined(separator: ",")
+                    self.chosen = next
+                    settings.set(next.sorted(), forKey: Self.choiceKey)
                 } label: {
-                    Text(Self.mark(s.index) + label + limit + (s.available ? "" : L.chartChipNoData))
+                    Text(words)
                         .font(VoltType.caption.weight(.semibold).font)
                         .foregroundStyle(on ? VoltPalette.text : VoltPalette.muted)
                         .padding(.horizontal, 10).padding(.vertical, 8)
                         .frame(minHeight: 44)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(on ? Color(hex: s.color).opacity(0.2) : VoltPalette.raised))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(on ? Color(hex: s.color) : VoltPalette.outline, lineWidth: 1))
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(fill))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(edge, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(s.key == "wh_per_distance" ? L.chartSeriesOnlyAt(label, miles: miles, available: s.available)
@@ -131,43 +156,59 @@ struct RideChartPanel: View {
             return CGPoint(x: x, y: y)
         }
         let (first, last) = s.visibleRange(start, end)
+        let (runs, loneIndices) = Self.strokes(s, first, last)
         var path = Path()
-        var previous: RideChartData.Value?
-        var runLength = 0
-        var lone: [CGPoint] = []
-        for i in first..<last {
-            let v = s.values[i]
-            guard let p = point(v) else { previous = nil; continue }
-            if let previous, s.connects(previous, v) {
-                path.addLine(to: p); runLength += 1
-            } else {
-                if runLength == 0, let prev = previous, let q = point(prev) { lone.append(q) }
-                path.move(to: p); runLength = 0
-            }
-            previous = v
+        for run in runs {
+            guard let head = point(s.values[run[0]]) else { continue }
+            path.move(to: head)
+            for i in run.dropFirst() { if let p = point(s.values[i]) { path.addLine(to: p) } }
         }
-        if runLength == 0, let previous, let q = point(previous) { lone.append(q) }
+        let lone = loneIndices.compactMap { point(s.values[$0]) }
         let color = Color(hex: s.color)
         let dash: [CGFloat] = s.index % 3 == 0 ? [] : s.index % 3 == 1 ? [7, 4] : [2, 4]
         context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: dash))
         for q in lone { context.fill(Path(ellipseIn: CGRect(x: q.x - 2.5, y: q.y - 2.5, width: 5, height: 5)), with: .color(color)) }
     }
 
+    /// Which samples draw as connected lines (runs of two or more) and which as lone dots: a finite sample that
+    /// connects to neither neighbour (Series.connects), including one between two missing values.
+    static func strokes(_ s: RideChartData.Series, _ first: Int, _ last: Int) -> (runs: [[Int]], lone: [Int]) {
+        var runs: [[Int]] = [], lone: [Int] = [], current: [Int] = []
+        func close() {
+            if current.count == 1 { lone.append(current[0]) } else if current.count > 1 { runs.append(current) }
+            current = []
+        }
+        var previous: RideChartData.Value?
+        for i in first..<last {
+            let v = s.values[i]
+            guard let value = v.value, value.isFinite else { close(); previous = nil; continue }
+            if let previous, s.connects(previous, v) { current.append(i) } else { close(); current = [i] }
+            previous = v
+        }
+        close()
+        return (runs, lone)
+    }
+
     // MARK: readout
 
-    /// Where the readout reads: the rider's cursor, else the ride's last sample (as RideChartView starts).
-    private func cursor(_ duration: Double) -> Double { inspected.isFinite ? inspected : duration }
+    /// Where the readout reads: the rider's cursor, else the latest time every chosen series has a real reading
+    /// (RideChartView.lastSampleTime), else the ride's end.
+    private func cursor(_ selected: [RideChartData.Series], _ duration: Double) -> Double {
+        if inspected.isFinite { return inspected }
+        let start = RideChartData.lastSampleTime(selected)
+        return start.isFinite ? start : duration
+    }
 
     private func readout(_ selected: [RideChartData.Series], at time: Double) -> some View {
         // Wraps rather than scrolls sideways, so no chosen series' reading is ever half off the card.
         LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 280 : 140), spacing: 0, alignment: .topLeading)], alignment: .leading, spacing: 4) {
             Group {
                 ForEach(selected, id: \.key) { s in
-                    let value = s.sampleAt(time) ?? (inspected.isFinite ? nil : s.values.last { $0.value?.isFinite == true })
+                    let value = s.sampleAt(time)
                     let shown = Self.sampleValue(s, value)
                     let available = value?.value.map(\.isFinite) ?? false
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(Self.mark(s.index) + L.chartLabel(s.key)).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).lineLimit(1)
+                        Text(Self.mark(s.index) + Self.notedLabel(s)).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).lineLimit(1)
                         Text(shown).font(VoltType.readingValue.font).foregroundStyle(VoltPalette.text).lineLimit(1)
                         Text(available ? L.chartCursorAt(Self.sampleTime(value!.time)) : "—").font(VoltType.caption.font)
                             .foregroundStyle(VoltPalette.muted).lineLimit(1)
@@ -175,7 +216,7 @@ struct RideChartPanel: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(L.chartCellDescription(L.chartLabel(s.key),
+                    .accessibilityLabel(L.chartCellDescription(Self.notedLabel(s),
                                                                available ? shown + ", " + L.chartCursorAt(Self.sampleTime(value!.time)) : L.chartNoSample))
                 }
             }
@@ -185,8 +226,8 @@ struct RideChartPanel: View {
     }
 
     private func spoken(_ selected: [RideChartData.Series]) -> String {
-        guard inspected.isFinite else { return selected.map { L.chartLabel($0.key) }.joined(separator: ", ") }
-        return selected.map { s in L.chartLabel(s.key) + ": " + Self.sampleValue(s, s.sampleAt(inspected)) }.joined(separator: ", ")
+        guard inspected.isFinite else { return selected.map { Self.notedLabel($0) }.joined(separator: ", ") }
+        return selected.map { s in Self.notedLabel(s) + ": " + Self.sampleValue(s, s.sampleAt(inspected)) }.joined(separator: ", ")
     }
 
     // MARK: zoom

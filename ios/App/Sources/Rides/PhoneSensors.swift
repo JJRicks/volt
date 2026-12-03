@@ -54,7 +54,11 @@ final class PhoneSensors: ObservableObject, PhoneSensorSink {
     let queue = DispatchQueue(label: "com.jjricks.volt.phone-ride", qos: .utility)
     private let clock: SessionScheduler
     private let settings: UserDefaults
-    let hardware: PhoneSensorHardware
+    private(set) var hardware: PhoneSensorHardware
+    #if DEBUG
+    /// Renders only: a stand-in for the phone's sensors (RenderPhoneHardware), set before anything records.
+    func useRenderHardware(_ stand: PhoneSensorHardware) { hardware = stand }
+    #endif
     /// Queue-only.
     private var journal: PhoneRideJournal?
     private var core: PhoneRideRecorderCore?
