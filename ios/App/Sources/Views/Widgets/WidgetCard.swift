@@ -27,8 +27,14 @@ struct WidgetCard: View {
             let tight = widget.type == "battery"
             VStack(alignment: .leading, spacing: 0) {
                 if !WidgetCard.untitled(widget.type) { heading.padding(.bottom, 6) }
-                ScrollView(.vertical) { content.frame(maxWidth: .infinity, alignment: .leading) }
+                // Tile's viewport fills the card; the lock, a reading, a gauge and the recorder sit centred in it.
+                ScrollView(.vertical) {
+                    content.frame(maxWidth: .infinity, minHeight: centred ? viewport : 0, alignment: .leading)
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
                     .scrollBounceBehavior(.basedOnSize)
+                    // Android keeps a card's scrollbar shown; the iPhone flashes it so more below is seen.
+                    .scrollIndicatorsFlash(onAppear: true)
             }
             .padding(.horizontal, tight ? 8 : 14)
             .padding(.vertical, tight ? 8 : 12)
@@ -37,6 +43,10 @@ struct WidgetCard: View {
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(stroke, lineWidth: 1))
         }
     }
+
+    @State private var viewport: CGFloat = 0
+    /// Tile's body gravity: centred vertically for the lock, a reading, a gauge and the recorder.
+    private var centred: Bool { ["lock", "lockbar", "metric", "gauge", "ride"].contains(widget.type) }
 
     /// The recorder's card is tinted while a ride records (Tile.chrome).
     private var recording: Bool { widget.type == "ride" && actions.recording }
@@ -69,8 +79,17 @@ struct WidgetCard: View {
                         cancel: actions.cancel, compact: true)
                 .frame(maxHeight: .infinity)
         case "lock":
-            LockBarView(bar: state.controls.lock, connect: actions.connect, connectTitle: actions.connectTitle, toggle: actions.lock,
-                        cancel: widget.showDisconnect ? actions.cancel : nil)
+            // MainActivity.makeDashboardLock: the state on one line over the 58 pt slider (LockHeading), or the offline row.
+            let bar = state.controls.lock
+            VStack(alignment: .leading, spacing: 10) {
+                if bar.live || bar.pending {
+                    // Android's lockTitle: one line, autosized 12 to 15 sp.
+                    Text(bar.word).font(VoltTypeSpec(.bold, 15, .headline).font).foregroundStyle(VoltPalette.text)
+                        .lineLimit(1).minimumScaleFactor(0.8).accessibilityHidden(true)
+                }
+                LockBarView(bar: bar, connect: actions.connect, connectTitle: actions.connectTitle, toggle: actions.lock,
+                            cancel: widget.showDisconnect ? actions.cancel : nil, wordInside: false)
+            }
         case "overview": OverviewWidget(readings: readings, keys: WidgetReadings.limited(widget.keys, 0), descriptor: actions.descriptor)
         case "tiles": ReadingTilesWidget(readings: readings, keys: WidgetReadings.limited(widget.keys, 1))
         case "shortcuts":
@@ -240,9 +259,10 @@ struct WidgetValueText: View {
 struct WidgetLabel: View {
     let rungs: [String]
     let glyph: String?
+    var alignment: Alignment = .leading
 
     init(text: String, glyph: String?) { rungs = [text]; self.glyph = glyph }
-    init(rungs: [String], glyph: String?) { self.rungs = rungs; self.glyph = glyph }
+    init(rungs: [String], glyph: String?, alignment: Alignment = .leading) { self.rungs = rungs; self.glyph = glyph; self.alignment = alignment }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -251,7 +271,7 @@ struct WidgetLabel: View {
         }
         .font(VoltTypeSpec(.regular, 12.5, .subheadline).font)
         .foregroundStyle(VoltPalette.muted)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: alignment)
         .clipped()
         .accessibilityHidden(true)
     }

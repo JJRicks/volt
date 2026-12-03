@@ -89,7 +89,7 @@ struct VoltDashboard: View {
                 }
                 if let screen = RenderSetup.current?.screen, screen.hasPrefix("widgets-all@") {
                     let type = String(screen.dropFirst("widgets-all@".count))
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { proxy.scrollTo("widget-type-" + type, anchor: .top) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { proxy.scrollTo("widget-type-" + type, anchor: UnitPoint(x: 0.5, y: 0.08)) }
                 }
                 if RenderSetup.current?.screen == "home-due" {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { proxy.scrollTo("home-subjects", anchor: .bottom) }

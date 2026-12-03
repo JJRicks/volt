@@ -47,9 +47,10 @@ struct WidgetsGrid: View {
                     let frame = WidgetsGrid.frame(cell, columnWidth: columnWidth, rowHeight: rowHeight)
                     WidgetCard(widget: widget, state: state, connection: connection, actions: actions, size: frame.size)
                         .frame(width: frame.width, height: frame.height)
+                        // Placed by alignment, so the card's own frame is where it shows (scrollTo finds it there).
+                        .alignmentGuide(.leading) { _ in -frame.minX }
+                        .alignmentGuide(.top) { _ in -frame.minY }
                         .id("widget-type-" + widget.type)
-                        .padding(.leading, frame.minX)
-                        .padding(.top, frame.minY)
                 }
             }
         }

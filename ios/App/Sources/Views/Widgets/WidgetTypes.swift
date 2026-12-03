@@ -210,32 +210,82 @@ struct ShortcutsWidget: View {
     let ids: [String]
     @ObservedObject var connection: ScooterConnection
     let actions: WidgetActions
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var width: CGFloat = 0
+
+    /// QuickAccessGrid.onMeasure: a column per 72 pt of text (at most four, four in two rows rather than three and one).
+    static func columns(count: Int, width: CGFloat, textScale: CGFloat) -> Int {
+        var columns = min(min(4, count), max(1, Int((width + 6) / max(1, 72 * textScale + 6))))
+        if count == 4 && columns == 3 { columns = 2 }
+        return max(1, columns)
+    }
 
     var body: some View {
-        let columns = [GridItem(.adaptive(minimum: 64), spacing: 8)]
-        LazyVGrid(columns: columns, spacing: 8) {
-            ForEach(ids, id: \.self) { id in
-                if let entry = QuickAccessActions.find(id) {
-                    Button { actions.quick(id) } label: {
-                        VStack(spacing: 4) {
-                            WidgetGlyph(key: entry.icon, size: 20).foregroundStyle(VoltPalette.accentText)
-                            ViewThatFits(in: .horizontal) {
-                                Text(entry.label).lineLimit(1).fixedSize()
-                                Text(entry.shortLabel).lineLimit(1).fixedSize()
-                                Text(entry.shortLabel).lineLimit(2).multilineTextAlignment(.center)
-                            }
-                            .font(VoltTypeSpec(.regular, 12, .footnote).font).foregroundStyle(VoltPalette.text)
+        let entries = ids.compactMap { QuickAccessActions.find($0) }
+        let scale = WidgetsGrid.textScale(typeSize)
+        let shownRows = max(1, (entries.count + ShortcutsWidget.columns(count: entries.count, width: width, textScale: scale) - 1)
+            / ShortcutsWidget.columns(count: entries.count, width: width, textScale: scale))
+        let required = CGFloat(shownRows) * 48 + CGFloat(shownRows - 1) * 6
+        GeometryReader { proxy in
+            let columns = ShortcutsWidget.columns(count: entries.count, width: proxy.size.width, textScale: scale)
+            let rows = max(1, (entries.count + columns - 1) / columns)
+            // The rows share the card's height, never under 48 pt; a short row puts the name beside the icon, and a
+            // narrow card (under 100 pt) shows the icons alone (iconsOnly; VoiceOver keeps the names).
+            let rowHeight = max(48, (proxy.size.height - CGFloat(rows - 1) * 6) / CGFloat(rows))
+            let iconsOnly = proxy.size.width < 100
+            let stacked = rowHeight >= 56 * max(1, scale)
+            VStack(spacing: 6) {
+                ForEach(0..<rows, id: \.self) { row in
+                    HStack(spacing: 6) {
+                        ForEach(Array(entries.enumerated()).filter { $0.offset / columns == row }, id: \.offset) { _, entry in
+                            cell(entry, iconsOnly: iconsOnly, stacked: stacked).frame(height: rowHeight)
                         }
-                        .padding(6)
-                        .frame(maxWidth: .infinity, minHeight: 64)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(VoltPalette.raised))
-                        .contentShape(Rectangle())
+                        if row == rows - 1 {
+                            ForEach(0..<(rows * columns - entries.count), id: \.self) { _ in Color.clear.frame(maxWidth: .infinity) }
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(entry.label)
                 }
             }
         }
+        // The rows fill the card (the card's viewport), or scroll in it at 48 pt each (Tile's viewport).
+        .containerRelativeFrame(.vertical) { length, _ in max(length, required) }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+
+    private func cell(_ entry: QuickAccessActions.Entry, iconsOnly: Bool, stacked: Bool) -> some View {
+        Button { actions.quick(entry.id) } label: {
+            Group {
+                if iconsOnly {
+                    WidgetGlyph(key: entry.icon, size: 20).foregroundStyle(VoltPalette.accentText)
+                } else if stacked {
+                    VStack(spacing: 4) {
+                        WidgetGlyph(key: entry.icon, size: 20).foregroundStyle(VoltPalette.accentText)
+                        name(entry)
+                    }
+                } else {
+                    HStack(spacing: 6) {
+                        WidgetGlyph(key: entry.icon, size: 18).foregroundStyle(VoltPalette.accentText)
+                        name(entry)
+                    }
+                }
+            }
+            .padding(6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(VoltPalette.raised))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(entry.label)
+    }
+
+    /// The name's ladder: the full name, the short one, the short one on two lines (between words).
+    private func name(_ entry: QuickAccessActions.Entry) -> some View {
+        ViewThatFits(in: .horizontal) {
+            Text(entry.label).lineLimit(1).fixedSize()
+            Text(entry.shortLabel).lineLimit(1).fixedSize()
+            Text(entry.shortLabel).lineLimit(2).multilineTextAlignment(.center)
+        }
+        .font(VoltTypeSpec(.regular, 12, .footnote).font).foregroundStyle(VoltPalette.text)
     }
 }
 
@@ -347,7 +397,7 @@ struct GaugeWidget: View {
             }
             .frame(maxWidth: 140, maxHeight: 140)
             .padding(6)
-            WidgetLabel(rungs: rungs.isEmpty ? [label] : rungs, glyph: nil)
+            WidgetLabel(rungs: rungs.isEmpty ? [label] : rungs, glyph: nil, alignment: .center)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
@@ -485,7 +535,9 @@ struct CapacityWidget: View {
                 Text(TextCatalog.string("dashboard_approx_energy", JavaFormat.fixed(sample, 0), wh))
                     .font(VoltTypeSpec(.bold, 34, .title).font).foregroundStyle(VoltPalette.text).lineLimit(1).minimumScaleFactor(16 / 34)
                     .padding(.top, 2)
-                Text(TextCatalog.string("dashboard_sample_rides", JavaFormat.fixed(sample * 0.96, 0), JavaFormat.fixed(sample * 1.04, 0), wh))
+                // The range never breaks at its hyphen (a word joiner after it); the line wraps between words.
+                Text(TextCatalog.string("dashboard_sample_rides", JavaFormat.fixed(sample * 0.96, 0), JavaFormat.fixed(sample * 1.04, 0), wh)
+                    .replacingOccurrences(of: "-", with: "-\u{2060}"))
                     .font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
             } else {
                 Text(TextCatalog.string("dashboard_processing")).font(VoltTypeSpec(.bold, 24, .title).font).foregroundStyle(VoltPalette.muted)
