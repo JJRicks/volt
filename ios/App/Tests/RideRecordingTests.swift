@@ -652,7 +652,7 @@ final class RideRecordingTests: XCTestCase {
         XCTAssertFalse(s.active)
         XCTAssertEqual(s.stopReason?.hasPrefix("AUTO_QUIET_DISCONNECT"), true, "Android's restart countdown's end")
         let text = try String(contentsOf: root.appendingPathComponent("rides/\(id).csv"), encoding: .utf8)
-        XCTAssertTrue(text.contains(RideStore.quietStopReason(disconnectCode: -1, phoneBluetoothOff: false)))
+        XCTAssertEqual(text.components(separatedBy: "\n").filter { $0.contains(",STOP,") }.count, 1)
         XCTAssertLessThanOrEqual(s.endWallMs, lastRow, "as of its last row")
         XCTAssertGreaterThanOrEqual(s.endWallMs, lastRow - 2_000)
         // A scooter connecting now starts a new ride; the old one isn't extended.
