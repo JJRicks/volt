@@ -567,4 +567,20 @@ final class RideRecordingTests: XCTestCase {
         XCTAssertNil(model.scooterChangeUnavailable())
         XCTAssertEqual(L.serviceStarting, "Your local scooter service is starting.")
     }
+
+    /// F10: one journal that can't be read makes the list unreadable, as RideStore.list throws and RidesScreen says
+    /// "Could not read saved rides". Damaged as VoltKit's #702 F03 test damages one (a line too long to replay).
+    func testAnUnreadableRideMakesTheListUnreadable() throws {
+        try seedRides(2)
+        model.rides.open()
+        settle { self.model.rides.history == .loaded }
+        XCTAssertEqual(model.rides.rides.count, 2)
+        let bad = "0f0e0d0c-0b0a-4908-8706-050403020100"
+        try Data((RideJournal.header + String(repeating: "x", count: 70_000) + "\n").utf8)
+            .write(to: root.appendingPathComponent("rides/\(bad).csv"))
+        model.rides.loadRecent()
+        settle { self.model.rides.history == .unreadable }
+        XCTAssertEqual(model.rides.history, .unreadable, "RidesScreen: Could not read saved rides")
+        XCTAssertEqual(L.ridesUnreadable, "Could not read saved rides")
+    }
 }

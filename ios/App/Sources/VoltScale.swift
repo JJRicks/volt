@@ -224,27 +224,10 @@ extension View {
 }
 
 extension VoltTypeSpec {
-    /// The UIKit font this role draws with at a Dynamic Type size, for measuring text before laying it out
-    /// (RideTotalsView's ladder measures the real strings at each rung).
+    /// The UIKit font this role draws with at a Dynamic Type size (Volt's text size included, VoltTextScale.drawnSize),
+    /// for measuring text before laying it out (RideTotalsView's ladder measures the real strings at each rung).
     func uiFont(_ size: DynamicTypeSize) -> UIFont {
-        let base = UIFont(name: weight.rawValue, size: self.size) ?? .systemFont(ofSize: self.size)
-        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
-        return UIFontMetrics(forTextStyle: Self.uiStyle(style)).scaledFont(for: base, compatibleWith: traits)
-    }
-
-    private static func uiStyle(_ style: Font.TextStyle) -> UIFont.TextStyle {
-        switch style {
-        case .largeTitle: return .largeTitle
-        case .title: return .title1
-        case .title2: return .title2
-        case .title3: return .title3
-        case .headline: return .headline
-        case .subheadline: return .subheadline
-        case .callout: return .callout
-        case .footnote: return .footnote
-        case .caption: return .caption1
-        case .caption2: return .caption2
-        default: return .body
-        }
+        let points: CGFloat = VoltTextScale.drawnSize(self, at: size)
+        return UIFont(name: weight.rawValue, size: points) ?? .systemFont(ofSize: points)
     }
 }
