@@ -42,21 +42,7 @@ struct DashboardScreen: View {
                         .accessibilityLabel(L.settings)
                 }
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Picker(L.look, selection: $lookRaw) {
-                        ForEach(DashboardLook.allCases) { Text($0.title).tag($0.rawValue) }
-                    }
-                } label: {
-                    Label(L.look, systemImage: "paintpalette")
-                }
-            }
             #endif
-            ToolbarItem(placement: .topBarTrailing) {
-                if let connection, connection.isSimulated ? connection.phase != .closed : connection.phase == .ready {
-                    Button(L.disconnect) { model.disconnect() }
-                }
-            }
         }
     }
 
@@ -200,7 +186,8 @@ struct DashboardContent: View {
                                   lock: { connection.lock($0) }, switchChargeTime: { connection.switchChargeTime() },
                                   cancel: { model.disconnect() }, dismissNote: { connection.dismissNote() },
                                   openScooters: { router.path = [.settings, .scooters] },
-                                  openSettings: { router.path = [.settings] })
+                                  openSettings: { router.path = [.settings] },
+                                  quickActions: AnyView(CleanHomeQuick(connection: connection, rides: model.rides)))
         case .ios: IOSDashboard(state: state, retry: retry, dismissNote: { connection.dismissNote() })
         }
         }

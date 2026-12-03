@@ -1,9 +1,11 @@
 # The iPhone's English outside the text catalog (tools/l10n/ios_english_check.py): flagged literals per
 # Swift file. Counts may only go down. Columns: file, count, why it is still there.
 file	count	why
+ios/App/Sources/Areas/AreaRegistry.swift	2	precondition messages for a programming error (two areas claiming one page), never shown
 ios/App/Sources/Backup/AppBackupHost.swift	1	log message (os Logger interpolation), not shown
 ios/App/Sources/Connection/ScooterConnection.swift	2	log messages (os Logger interpolation), not shown
 ios/App/Sources/Theme.swift	4	font names
+ios/App/Sources/Views/Home/CleanHomeQuick.swift	3	Quick access ids ("section:Line lights"): Android's stored ids, never shown
 ios/VoltKit/Sources/VoltKit/App/DashboardReadings.swift	1	Telemetry group id compared, not shown
 ios/VoltKit/Sources/VoltKit/App/HardwareAddress.swift	1	debug description
 ios/VoltKit/Sources/VoltKit/App/ModelNames.swift	46	model names: data, as ModelRegistry.KNOWN on Android
@@ -46,6 +48,8 @@ ios/VoltKit/Sources/VoltKit/Controls/SimulatorModels.swift	5	Simulation scene na
 ios/VoltKit/Sources/VoltKit/Controls/WireCommands.swift	4	precondition messages
 ios/VoltKit/Sources/VoltKit/Crypto.swift	3	error messages
 ios/VoltKit/Sources/VoltKit/Frame.swift	15	protocol error messages
+ios/VoltKit/Sources/VoltKit/Home/HomeQuickActions.swift	6	Quick access ids ("section:Line lights"): Android's stored ids, never shown
+ios/VoltKit/Sources/VoltKit/Home/HubPages.swift	4	Quick access ids and sheet section ids, as HubRoutes.java: never shown
 ios/VoltKit/Sources/VoltKit/Maintenance/MaintenanceDefaults.swift	28	the manual table's model names and manual titles (Android's MaintenanceDefaults keeps them as English data)
 ios/VoltKit/Sources/VoltKit/Outbound.swift	4	log descriptions (key hidden)
 ios/VoltKit/Sources/VoltKit/Prefs/PrefsRegistry.swift	303	registry notes on each backed-up key (where Android reads it, why it is kept): documentation data, never shown
@@ -65,6 +69,6 @@ ios/VoltKit/Sources/VoltKit/Rides/RideStore.swift	7	ride summary notes: English 
 ios/VoltKit/Sources/VoltKit/Rides/RideText.swift	1	Java number spellings (Infinity)
 ios/VoltKit/Sources/VoltKit/Session.swift	8	session event log lines (diagnostics); the app shows its own L text
 ios/VoltKit/Sources/VoltKit/Settings/AppSettingsRules.swift	11	language endonyms: data, as the generated AppLanguages.ENDONYMS (l10n/lang/*.tsv), each in its own language; DisplayTime.recent's fixed English "dd MMM" pattern, as in Java
-ios/VoltKit/Sources/VoltKit/Telemetry.swift	127	Telemetry catalogue: English ids and data, as Telemetry.java; display names come from ScooterReadingLabels
+ios/VoltKit/Sources/VoltKit/Telemetry.swift	128	Telemetry catalogue: English ids and data, as Telemetry.java; display names come from ScooterReadingLabels; JavaFormat.fixed's "Infinity" is Java's String.format text
 ios/VoltKit/Sources/VoltKit/Text/TextCatalog.swift	2	assertion messages
 ios/VoltKit/Sources/VoltKit/Units/DisplayUnits.swift	1	Java number spellings (Infinity)
