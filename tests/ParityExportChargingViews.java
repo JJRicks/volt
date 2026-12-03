@@ -128,13 +128,20 @@ final class ParityExportChargingViews {
 
     /** Every saved recording of profile "one" in dir, newest first, with its journal and what each port makes of it. */
     static void emit(ParityExport.Json out, String name, File dir, List<List<String>> lists) throws Exception {
-        // The store names each recording with a random UUID: give them fixed ones in the store's own order, so every export is the same.
-        int index = 0;
+        // The store names each recording with a random UUID and orders them by file time, then name: real times can tie.
+        // Give them fixed names and times in the order they were recorded (the journal's start, then its text), so
+        // every export is the same.
+        List<String[]> journals = new ArrayList<>();
         for (ChargeSessionStore.HistorySession session : new ChargeSessionStore(dir).recordings("one")) {
-            File from = new File(dir, session.id + ".csv"), to = new File(dir, String.format("00000000-0000-4000-8000-%012d.csv", ++index));
-            long modified = from.lastModified();
+            String text = new String(Files.readAllBytes(new File(dir, session.id + ".csv").toPath()), StandardCharsets.UTF_8);
+            journals.add(new String[]{String.format("%020d", Long.parseLong(text.substring(0, text.indexOf('\n')).split(",")[3])), text, session.id});
+        }
+        journals.sort(java.util.Comparator.comparing((String[] j) -> j[0]).thenComparing(j -> j[1]));
+        int index = 0;
+        for (String[] journal : journals) {
+            File from = new File(dir, journal[2] + ".csv"), to = new File(dir, String.format("00000000-0000-4000-8000-%012d.csv", ++index));
             if (!from.renameTo(to)) throw new IllegalStateException("Could not rename " + from);
-            to.setLastModified(modified);
+            if (!to.setLastModified(1_700_000_000_000L + index * 1000L)) throw new IllegalStateException("Could not date " + to);
         }
         ChargeSessionStore store = new ChargeSessionStore(dir);
         List<ChargeSessionStore.HistorySession> sessions = store.recordings("one");
