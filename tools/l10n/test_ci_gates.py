@@ -11,6 +11,8 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ci_gates  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ci"))
+import ios_paths_check  # noqa: E402
 import ledger_check  # noqa: E402
 from repo_fixture import TempRepo, java_class  # noqa: E402
 
@@ -1252,6 +1254,69 @@ class FeatureTextTest(unittest.TestCase):
         self.assertNotIn("proof tests still run", batch)
         self.assertNotIn("--report", dict((s[0], s) for s in ci_gates.plan("batch", "origin/main", "HEAD", "", "/repo"))
                          ["G4 frozen test statements"][1])
+
+
+class IosPathsGrowTest(unittest.TestCase):
+    """A feature-text change that makes the parity exporters reach a new Java class must add it to the iPhone
+    workflow's generated trigger paths (tools/ci/ios_paths_check.py) and still pass the tooling gate (#728, F07).
+    FeatureTextTest's repository and helpers, without its tests."""
+
+    store_body = None
+    add_text, edit_feature_test, run_ci = FeatureTextTest.add_text, FeatureTextTest.edit_feature_test, FeatureTextTest.run_ci
+    ios_paths_check = ios_paths_check
+
+    WORKFLOW_TEXT = ("on:\n  push:\n    paths: &ios-paths\n      - 'ios/**'\n      # Hand line.\n"
+                     "      %s\n      - 'src/com/jjricks/volt/Old.java'\n      %s\n  pull_request:\n"
+                     "    paths: *ios-paths\n" % (ci_gates.IOS_BEGIN, ci_gates.IOS_END))
+
+    def setUp(self):
+        FeatureTextTest.setUp(self)
+        self.repo.write(ci_gates.IOS_WORKFLOW, self.WORKFLOW_TEXT)
+        self.base = self.repo.commit("base with the iPhone workflow")
+
+    def grow(self, *files, text=None):
+        """The workflow as ios_paths_check.py --write leaves it with files in its block."""
+        self.repo.write(ci_gates.IOS_WORKFLOW, self.ios_paths_check.write_block(text or self.WORKFLOW_TEXT, files))
+
+    def test_the_markers_match_ios_paths_check(self):
+        self.assertEqual(ci_gates.IOS_BEGIN, self.ios_paths_check.BEGIN)
+        self.assertEqual(ci_gates.IOS_END, self.ios_paths_check.END)
+        self.assertEqual(ci_gates.IOS_WORKFLOW, self.ios_paths_check.WORKFLOW)
+
+    def test_a_feature_text_change_that_grows_the_generated_paths_passes(self):
+        self.add_text()
+        self.edit_feature_test()
+        self.repo.write("src/com/jjricks/volt/NewPolicy.java", java_class("NewPolicy", "    int a() { return 1; }"))
+        self.grow("src/com/jjricks/volt/Old.java", "src/com/jjricks/volt/NewPolicy.java", "tests/NewReplay.java")
+        code, output = self.run_ci()
+        self.assertIn("ci_gates: feature-text change", output)
+        self.assertIn("PASS proof tooling unchanged (unchanged)", output)
+        self.assertEqual(code, 0, output)
+
+    def assert_tooling(self, why):
+        self.add_text()
+        self.edit_feature_test()
+        code, output = self.run_ci()
+        self.assertIn("FAILED proof tooling unchanged (%s)" % ci_gates.IOS_WORKFLOW, output, why)
+        self.assertEqual(code, 1, output)
+
+    def test_a_removed_generated_path_stays_tooling(self):
+        self.grow()
+        self.assert_tooling("a removed path could let a change skip the iPhone checks")
+
+    def test_a_pattern_in_the_block_stays_tooling(self):
+        self.grow("src/com/jjricks/volt/Old.java", "src/**")
+        self.assert_tooling("only single Java files are generated")
+
+    def test_an_edit_outside_the_block_stays_tooling(self):
+        self.grow("src/com/jjricks/volt/Old.java", "src/com/jjricks/volt/NewPolicy.java",
+                  text=self.WORKFLOW_TEXT.replace("# Hand line.", "# Edited hand line."))
+        self.assert_tooling("the hand-written list and the jobs are proof tooling")
+
+    def test_a_second_block_stays_tooling(self):
+        self.repo.write(ci_gates.IOS_WORKFLOW, self.WORKFLOW_TEXT + "      %s\n      - 'tests/A.java'\n      %s\n" % (
+            ci_gates.IOS_BEGIN, ci_gates.IOS_END))
+        self.assert_tooling("one block only")
 
 
 class TestKindsListTest(unittest.TestCase):

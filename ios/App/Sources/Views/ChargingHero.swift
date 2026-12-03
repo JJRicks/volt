@@ -78,8 +78,11 @@ struct ChargingHero: View {
     @ViewBuilder private var tiles: some View {
         if typeSize.isAccessibilitySize {
             VStack(spacing: VoltMetrics.cardGap) { powerTile; timeTile }
+                .fixedSize(horizontal: false, vertical: true)
         } else {
+            // Tiles in a row share one height (a short "Estimating" never leaves its tile shorter than the power tile's).
             HStack(alignment: .top, spacing: VoltMetrics.cardGap) { powerTile; timeTile }
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -185,7 +188,7 @@ private struct HeroTile<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) { content }
             .padding(.horizontal, VoltMetrics.chargeTilePaddingHorizontal).padding(.vertical, VoltMetrics.chargeTilePaddingVertical)
-            .frame(maxWidth: .infinity, minHeight: 0, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
             .background(RoundedRectangle(cornerRadius: VoltMetrics.chargeTileRadius, style: .continuous).fill(VoltPalette.surface))
     }
 }

@@ -109,14 +109,26 @@ final class RideRecordingTests: XCTestCase {
     }
 
     /// Lets the rides queue finish and the main thread take its hand-backs.
+    /// Runs the rides queue dry, then the main queue up to everything the queue posted to it (a step's outcome, an
+    /// automatic stop), however slowly the runner gets there. It once ran the main thread for a fixed 10 ms instead:
+    /// eleven minutes of ticks post 660 card updates and the stop comes last, so a slow runner returned before the stop
+    /// and `recording` was still true (testNoMotionForTenMinutesEndsTheRide on GitHub, Dec 2).
     private func settle(_ until: () -> Bool = { true }, timeout: TimeInterval = 30) {
         let end = Date().addingTimeInterval(timeout)
         repeat {
             model.rides.drain()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            runMainQueue(until: end)
         } while !until() && Date() < end
         model.rides.drain()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        runMainQueue(until: end)
+    }
+
+    /// Runs the main thread until a block posted to the main queue now has run: every block posted before it has run
+    /// too (the main queue is first in, first out). The deadline is only a ceiling against a hang.
+    private func runMainQueue(until end: Date) {
+        var reached = false
+        DispatchQueue.main.async { reached = true }
+        while !reached && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     }
 
     /// Runs the main thread until `until` holds, without waiting on the rides queue (which a test may hold at a read).
@@ -925,6 +937,79 @@ final class RideRecordingTests: XCTestCase {
         }
         XCTAssertNil(later.rides.active)
     }
+
+    // MARK: #719 review gates (F01, F12, F14)
+
+    /// F12: the phone's Bluetooth switched off at walking pace keeps the live rule's five minutes on a recovery (the
+    /// kind of loss is kept beside the journal), so a relaunch two minutes later resumes the ride.
+    func testABluetoothOffLossAtWalkingPaceKeepsFiveMinutesOnRecovery() throws {
+        let base: Int64 = 1_800_000_000_000
+        model.rides.wallClock = { [unowned self] in base + self.clock.nowMs }
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 60, speedTenths: 40)
+        transport.dropWithBluetoothOff()
+        for _ in 0..<2 { clock.advance(1_000); model.rides.tick() }
+        settle()
+        let id = try XCTUnwrap(model.rides.active?.id)
+        let later = relaunched(after: 2 * 60_000, base: base)
+        XCTAssertEqual(later.rides.active?.id, id, "the live rule's five minutes for Bluetooth off, not one")
+        XCTAssertEqual(RideAutoStopPolicy.recoveryBoundMs(linkDown: true, lastSpeedKmh: 4, gapKind: "PHONE_BLUETOOTH_OFF"), 300_000)
+        XCTAssertEqual(RideAutoStopPolicy.recoveryBoundMs(linkDown: true, lastSpeedKmh: 4, gapKind: "RECOVERABLE"), 60_000)
+        XCTAssertEqual(RideAutoStopPolicy.recoveryBoundMs(linkDown: true, lastSpeedKmh: 4, gapKind: nil), 60_000, "an older journal: as before")
+    }
+
+    /// F14: Volt swiped away with the link up writes a "Service ended" gap, which a recovery bounds as a link that was up
+    /// (no motion's ten minutes), not as a loss. The iPhone's own rule (Android's service restarts at once and has none):
+    /// two minutes later the ride resumes; eleven minutes later it ends as of its last row.
+    func testASwipedAwayRideKeepsTheLinkUpBoundOnRecovery() throws {
+        let base: Int64 = 1_800_000_000_000
+        model.rides.wallClock = { [unowned self] in base + self.clock.nowMs }
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 60, speedTenths: 0)
+        model.rides.serviceEnded()
+        let id = try XCTUnwrap(model.rides.active?.id)
+        let text = try String(contentsOf: root.appendingPathComponent("rides/\(id).csv"), encoding: .utf8)
+        XCTAssertTrue(text.contains(",GAP,"), "the Service ended gap is written")
+        XCTAssertEqual(relaunched(after: 2 * 60_000, base: base).rides.active?.id, id, "ten minutes, not one")
+        XCTAssertEqual(RideAutoStopPolicy.recoveryBoundMs(linkDown: true, lastSpeedKmh: 0, gapKind: RideLibrary.RecoveredTail.serviceEnded), 600_000)
+    }
+
+    /// F01: Retry save after a stale recovery's failed save ends the ride where the recovery would have (its last row,
+    /// the automatic reason), never at the time of the retry.
+    func testRetrySaveAfterAFailedStaleRecoveryEndsAtTheLastRow() throws {
+        let base: Int64 = 1_800_000_000_000
+        model.rides.wallClock = { [unowned self] in base + self.clock.nowMs }
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 120)
+        let id = try XCTUnwrap(model.rides.active?.id)
+        let lastRow = base + clock.nowMs
+        let journal = root.appendingPathComponent("rides/\(id).csv")
+        // Relaunched three hours later with the journal unwritable once the recovery's RECOVER row is in.
+        let later = RideController(root: root, settings: settings, clock: clock, makeLibrary: { root in
+            let library = try RideLibrary(directory: root.appendingPathComponent("rides", isDirectory: true))
+            try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: journal.path)
+            return library
+        })
+        later.timerTicks = false
+        later.wallClock = { [unowned self] in base + self.clock.nowMs + 3 * 3_600_000 }
+        later.open()
+        let end = Date().addingTimeInterval(30)
+        while !later.storageReady && Date() < end { later.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertEqual(later.pause, .saveFailed, "Retry save")
+        XCTAssertTrue(later.recording)
+        XCTAssertTrue(later.staleRetry)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: journal.path)
+        clock.advance(60_000)
+        XCTAssertEqual(later.stop(), .stopped)
+        let s = try XCTUnwrap(try RideLibrary(directory: root.appendingPathComponent("rides", isDirectory: true)).get(id))
+        XCTAssertLessThanOrEqual(s.endWallMs, lastRow, "as of its last row, not three hours on")
+        XCTAssertGreaterThanOrEqual(s.endWallMs, lastRow - 2_000)
+        XCTAssertEqual(s.stopReason?.hasPrefix("AUTO_QUIET_DISCONNECT"), true, "Saved automatically")
+        XCTAssertFalse(later.staleRetry)
+    }
 }
 
 /// ActivityKit as the tests see it: what is up, and every start, update and end.
@@ -1011,19 +1096,31 @@ extension RideRecordingTests {
         for _ in 0..<60 { clock.advance(1_000); model.rides.tick(); model.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.001)); live.refresh() }
         settle()
         XCTAssertTrue(model.rides.recording, "the ride goes on")
-        XCTAssertEqual(center.updates - updatesBeforeDrop, 1, "the drop itself, at once, and nothing after")
+        XCTAssertGreaterThanOrEqual(center.updates - updatesBeforeDrop, 1, "the drop itself, at once")
+        XCTAssertLessThanOrEqual(center.updates - updatesBeforeDrop, 2, "and its automatic end's countdown, and nothing after")
         let dropped = try XCTUnwrap(center.up[key]?.state)
         XCTAssertTrue(dropped.linkDown)
         XCTAssertEqual(dropped.staleTitle, TextCatalog.string("service_notice_ride_active"))
         XCTAssertEqual(dropped.actionLabel, TextCatalog.string("service_action_stop_recording"))
         XCTAssertEqual(dropped.clockStart, shown.clockStart)
-        XCTAssertFalse(dropped.bare(false))
-        XCTAssertFalse(dropped.bare(true))
+        XCTAssertFalse(dropped.bare(false), "until its planned end the ride keeps its clock and Stop")
         let distance = try XCTUnwrap(dropped.text)
         XCTAssertTrue(stride(from: -3_000, through: 3_000, by: 1_000).contains { dropped.staleText == TextCatalog.string("main_status_last_seen", distance, L.clock(heardAt + $0)) },
                       dropped.staleText)
+        // r2 F02: the automatic end counting down (the scooter left behind) is carried: the clock stops there and the
+        // stale date is that end, so once it comes the card shows the ride ended, no Stop, whether or not Volt runs.
+        let deadline = try XCTUnwrap(model.notices.rides?.deadlineWall, "a countdown runs")
+        let end = try XCTUnwrap(dropped.plannedEnd)
+        XCTAssertEqual(end.timeIntervalSince1970, Double(deadline) / 1000, accuracy: 1)
+        XCTAssertEqual(dropped.endedTitle, L.rideEndedAutoTitle)
+        XCTAssertEqual(dropped.clockRange?.upperBound, end, "the drawn clock stops at the planned end")
         let staleAt = try XCTUnwrap(center.up[key]?.stale)
-        XCTAssertLessThan(staleAt, Date(timeIntervalSince1970: Double(base + clock.nowMs) / 1000), "stale by now")
+        XCTAssertEqual(staleAt, end, "stale (shown ended) at the planned end")
+        XCTAssertGreaterThan(staleAt, Date(timeIntervalSince1970: Double(base + clock.nowMs) / 1000), "not before it")
+        XCTAssertFalse(dropped.ended(false))
+        XCTAssertTrue(dropped.ended(true))
+        XCTAssertTrue(dropped.bare(true), "ended: no Stop")
+        XCTAssertEqual(dropped.lostTitle(true), L.rideEndedAutoTitle)
         transport.bluetoothOff = false
         model.connection?.retryWaiting()
         clock.advance(3_000); settle()
@@ -1118,6 +1215,42 @@ extension RideRecordingTests {
         }
         XCTAssertNil(model.connection, "nothing connected, nothing queued")
         XCTAssertTrue(center.up.isEmpty)
+    }
+
+    /// r2 F06: Stop recording on the card after iOS ended Volt: the background launch opens the ride library (recovering
+    /// the ride), stops it as the Ride page's End does, with no link, and the activity ends.
+    @MainActor
+    func testStopRecordingAfterIOSEndedVoltStopsTheRecoveredRide() throws {
+        defer { AppModel.makeLiveActivityCenter = { SystemLiveActivityCenter() } }
+        let base: Int64 = 1_800_000_000_000
+        let center = FakeLiveActivityCenter()
+        model = liveModel(center, base: base)
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        model.notices.live?.riderStartedRecording()
+        ride(seconds: 30)
+        let key = "volt:" + scooter.id.uuidString
+        XCTAssertNotNil(center.up[key])
+        // iOS ends Volt; the rider taps Stop recording: a background launch, no library, no link.
+        clock.advance(60_000)
+        let cold = liveModel(center, base: base)
+        cold.select(scooter.id)
+        XCTAssertFalse(cold.rides.storageReady)
+        let live = try XCTUnwrap(cold.notices.live)
+        // The intent's async entry, as iOS runs it on the main actor.
+        var answer: String??
+        Task { @MainActor in answer = .some(await live.run(action: OngoingNotice.Action.stopRecording.rawValue, key: key)) }
+        let end = Date().addingTimeInterval(30)
+        while answer == nil && Date() < end { cold.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertEqual(answer, .some(nil), "not refused")
+        XCTAssertFalse(cold.rides.recording, "stopped")
+        cold.rides.drain()
+        let saved = try savedRides()
+        XCTAssertEqual(saved.count, 1, "saved as the app's End saves it")
+        XCTAssertEqual(saved.first?.stopReason ?? "", "", "the rider's own stop")
+        XCTAssertNil(center.up[key], "the activity ends with its hold")
+        XCTAssertNil(cold.connection, "no link was needed")
+        XCTAssertEqual(transport.scooter?.changes.count ?? 0, 0)
     }
 
     /// F06: a tap on an earlier run's activity after a cold launch refuses, and the activity shows it (no button).

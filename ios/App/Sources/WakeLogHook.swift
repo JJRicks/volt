@@ -1,5 +1,6 @@
-// DEBUG builds only: the wake log's app side (VoltKit's WakeLog holds the rules). Installed from the hardware sweep's
-// DEBUG hook; does nothing unless launched with one of:
+// DEBUG builds only: the wake log's app side (VoltKit's WakeLog holds the rules). Installed at launch (RestorationDebug,
+// which also hands a background relaunch the last launch's arguments) and from the hardware sweep's DEBUG hook; does
+// nothing unless launched with one of:
 //
 //   -VoltWakeLog               write Documents/wake-log-<UTC>.txt (state, link, rx/tx by command and kind, timer,
 //                              bg-left), appended and flushed line by line, capped at 5 MB
@@ -26,11 +27,15 @@ final class WakeLogHook {
     private var timer: Timer?
     /// The saved scooter the last identity line named (the header's at launch), and whether a simulated session was marked.
     private var identity: UUID?
+    /// The last identity line (or the header) had no serial yet: it is written again once the session reads one.
+    private var identityLacksSerial = false
+    private weak var identified: ScooterConnection?
+    private var identityWatch: AnyCancellable?
 
     /// The app's one call (HardwareSweepHook's onAppear): once per launch.
-    static func install(_ model: AppModel) {
+    static func install(_ model: AppModel, arguments: [String] = ProcessInfo.processInfo.arguments) {
         guard current == nil else { return }
-        let options = WakeLogOptions.parse(ProcessInfo.processInfo.arguments)
+        let options = WakeLogOptions.parse(arguments)
         guard options.any else { return }
         // The sleep-inclusive clock (Android's elapsedRealtime): time asleep counts, in the ms column, the 20 s wait
         // and the quiet window.
@@ -62,6 +67,7 @@ final class WakeLogHook {
         let scooter = model.activeScooter
         log.header(build: build, model: scooter?.modelName ?? "", serial: scooter?.serial)
         identity = scooter?.id
+        identityLacksSerial = scooter != nil && scooter?.serial == nil
         log.setState(state)
         log.onFailure = { [weak self] in self?.failed() }
         ScooterConnection.debugSessionStarted = { [weak self] session, connection in
@@ -108,11 +114,38 @@ final class WakeLogHook {
     /// A session about to start: a simulated one is marked; another saved scooter gets an identity line (model, the
     /// serial's last 4).
     private func identify(_ connection: ScooterConnection) {
-        if connection.isSimulated { log.note("session simulated"); return }
-        guard let id = connection.scooterID, id != identity, let s = model?.store.scooter(id) else { return }
-        identity = id
-        let model = s.modelName.isEmpty ? "?" : s.modelName
-        log.note("scooter \(model) …" + (s.serial.map { String($0.suffix(4)) } ?? "?"))
+        if connection.isSimulated {
+            // Back on a real scooter after this, its identity line is written again.
+            identity = nil
+            identityLacksSerial = false
+            log.note("session simulated")
+            return
+        }
+        guard let id = connection.scooterID, let s = model?.store.scooter(id) else { return }
+        if id != identity {
+            identity = id
+            identityLacksSerial = s.serial == nil
+            writeIdentity(s.modelName, s.serial)
+        }
+        guard identityLacksSerial else { return }
+        // Named again once this connection's session has read the serial (set just before its phase reaches ready).
+        identified = connection
+        identityWatch = connection.$phase.sink { [weak self] p in if p == .ready { self?.completeIdentity() } }
+    }
+
+    /// The scooter named without a serial (new on this phone): named again once its session has read one.
+    private func completeIdentity() {
+        guard identityLacksSerial, let id = identity, let c = identified, c.scooterID == id, let serial = c.serial,
+              let s = model?.store.scooter(id) else { return }
+        identityLacksSerial = false
+        identityWatch = nil
+        // The saved record takes the serial just after this phase: the model's name comes from the session's serial.
+        writeIdentity(ModelNames.modelName(DeviceIdentity(serial: serial, advertisedPid: s.advertisedPid)), serial)
+    }
+
+    private func writeIdentity(_ modelName: String, _ serial: String?) {
+        let model = modelName.isEmpty ? "?" : modelName
+        log.note("scooter \(model) …" + (serial.map { String($0.suffix(4)) } ?? "?"))
     }
 
     /// A session failure while the link isn't ready (an owner check, a connect) gets its own line now; one that ends a

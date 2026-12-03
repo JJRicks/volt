@@ -223,4 +223,45 @@ extension L {
         default: return TextCatalog.string("readings_chart_distance")
         }
     }
+
+    // MARK: Export ride data (RidesScreen.showExportSheet)
+
+    static var rideExportData: String { TextCatalog.string("rides_export_data") }
+    static var rideExportDataShort: String { TextCatalog.string("rides_export_data_short") }
+    static var rideExportAction: String { TextCatalog.string("rides_export_action") }
+    static var rideExportSectionScooter: String { TextCatalog.string("rides_export_section_scooter") }
+    static var rideExportSectionPhone: String { TextCatalog.string("rides_export_section_phone") }
+    static var rideExportHintNone: String { TextCatalog.string("rides_export_hint_none") }
+    static var rideExportHintOne: String { TextCatalog.string("ios_rides_export_hint_one") }
+    static var rideExportHintSeveral: String { TextCatalog.string("ios_rides_export_hint_several") }
+    static func rideExportLabel(_ format: RideExportFiles.Format) -> String {
+        switch format {
+        case .EVERYTHING_JSON: return TextCatalog.string("rides_export_everything_json")
+        case .SENSOR_CSV: return TextCatalog.string("rides_export_sensor_csv")
+        case .ANALYSIS_JSON: return TextCatalog.string("rides_export_analysis_json")
+        case .ROUTE_CSV: return TextCatalog.string("rides_export_route_csv")
+        case .GPX: return TextCatalog.string("rides_export_gpx")
+        case .PHONE_RAW: return TextCatalog.string("rides_export_phone_raw")
+        case .MOTION_RAW: return TextCatalog.string("rides_export_motion_raw")
+        case .COMBINED_JSON: return TextCatalog.string("rides_export_combined_json")
+        }
+    }
+    static func rideExportReason(_ why: RideExportFiles.Unavailable) -> String {
+        switch why {
+        case .SAVING: return TextCatalog.string("rides_export_reason_saving")
+        case .NO_FIXES: return TextCatalog.string("rides_export_reason_no_fixes")
+        case .UNREADABLE: return TextCatalog.string("rides_export_reason_unreadable")
+        default: return TextCatalog.string("rides_export_reason_not_recorded")
+        }
+    }
+    static func rideExportUnavailable(_ label: String, _ reason: String) -> String {
+        TextCatalog.string("rides_export_unavailable_description", label, reason)
+    }
+    static var rideExportFailed: String { TextCatalog.string("rides_toast_export_failed") }
+    static var rideExportCsvFailed: String { TextCatalog.string("rides_toast_export_csv_failed") }
+    static var rideExportNoPhoneData: String { TextCatalog.string("rides_toast_no_phone_data") }
+    static var rideExportFolderFailed: String { TextCatalog.string("rides_toast_export_folder_failed") }
+    static var rideExportRecordingUnavailable: String { TextCatalog.string("rides_toast_recording_unavailable") }
+    static func rideExportSaved(_ count: Int) -> String { TextCatalog.plural("rides_toast_export_saved", count, count) }
+    static func rideExportPartial(total: Int, saved: Int) -> String { TextCatalog.plural("rides_toast_export_partial", total, saved, total) }
 }

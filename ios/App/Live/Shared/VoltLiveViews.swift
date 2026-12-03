@@ -18,7 +18,17 @@ extension VoltLiveAttributes.ContentState {
     /// What the view draws: the stale form when iOS says stale or the link was down when sent; `bare` when that form
     /// drops the clock and the button (every hold but a ride being recorded).
     func lost(_ stale: Bool) -> Bool { stale || linkDown }
-    func bare(_ stale: Bool) -> Bool { lost(stale) && !staleKeeps }
+    func bare(_ stale: Bool) -> Bool { lost(stale) && (!staleKeeps || ended(stale)) }
+    /// Stale with an automatic end planned: its time has come (the stale date is that end), the ride is shown ended.
+    func ended(_ stale: Bool) -> Bool { stale && endedTitle != nil && plannedEnd != nil }
+    /// The stale form's title: the ride ended, or the hold's own.
+    func lostTitle(_ stale: Bool) -> String { ended(stale) ? endedTitle ?? staleTitle : staleTitle }
+    /// The ride clock's range: it stops at a planned automatic end.
+    var clockRange: ClosedRange<Date>? {
+        guard let start = clockStart else { return nil }
+        guard let end = plannedEnd, end > start else { return start...Date.distantFuture }
+        return start...end
+    }
 }
 
 /// The lock screen and the expanded island's body.
@@ -49,7 +59,7 @@ struct VoltLiveLockScreen: View {
                 .frame(minWidth: 32)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(state.lost(stale) ? state.staleTitle : state.title)
+                Text(state.lost(stale) ? state.lostTitle(stale) : state.title)
                     .font(VoltLiveStyle.saira(16, "Saira-SemiBold", relativeTo: .headline))
                     .fixedSize(horizontal: false, vertical: true)
                 VoltLiveDetail(state: state, stale: stale)
@@ -64,7 +74,8 @@ struct VoltLiveLockScreen: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(state.lost(stale) ? state.staleAccessibility : state.accessibility)
+            .accessibilityLabel(state.ended(stale) ? state.lostTitle(stale) + ", " + state.staleText
+                                : state.lost(stale) ? state.staleAccessibility : state.accessibility)
             if button && !state.bare(stale) { VoltLiveButton(key: key, state: state) }
         }
     }
@@ -81,15 +92,15 @@ struct VoltLiveDetail: View {
         Group {
             if state.bare(stale) {
                 Text(state.staleText)
-            } else if let start = state.clockStart, state.lost(stale) {
+            } else if let range = state.clockRange, state.lost(stale) {
                 // The ride's clock runs on; the distance, last seen, on its own line.
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(timerInterval: start...Date.distantFuture, countsDown: false).monospacedDigit()
+                    Text(timerInterval: range, countsDown: false).monospacedDigit()
                     Text(state.staleText)
                 }
-            } else if let start = state.clockStart {
+            } else if let range = state.clockRange {
                 HStack(spacing: 6) {
-                    Text(timerInterval: start...Date.distantFuture, countsDown: false).monospacedDigit()
+                    Text(timerInterval: range, countsDown: false).monospacedDigit()
                     if let text { Text("·"); Text(text) }
                 }
             } else if let text {
@@ -133,8 +144,8 @@ struct VoltLiveCompactReading: View {
             Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary).accessibilityLabel(state.staleText)
         } else if let reading = state.reading, !state.lost(stale) {
             Text(reading).font(VoltLiveStyle.saira(14, "Saira-SemiBold", relativeTo: .footnote)).monospacedDigit().lineLimit(1)
-        } else if let start = state.clockStart {
-            Text(timerInterval: start...Date.distantFuture, countsDown: false)
+        } else if let range = state.clockRange {
+            Text(timerInterval: range, countsDown: false)
                 .font(VoltLiveStyle.saira(14, "Saira-SemiBold", relativeTo: .footnote)).monospacedDigit().frame(maxWidth: 64)
         }
     }
@@ -146,7 +157,7 @@ struct VoltLiveIcon: View {
     var body: some View {
         Image(systemName: state.bare(stale) ? "exclamationmark.triangle" : state.symbol)
             .foregroundStyle(state.bare(stale) ? Color.secondary : VoltLiveStyle.accent)
-            .accessibilityLabel(state.lost(stale) ? state.staleTitle : state.title)
+            .accessibilityLabel(state.lost(stale) ? state.lostTitle(stale) : state.title)
     }
 }
 

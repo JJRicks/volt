@@ -24,11 +24,15 @@ public final class RideAutoStopPolicy {
     public static var longestCountdownMs: Int64 { Swift.max(noMotionMs, quietLongMs, quietSlowMs, disconnectGraceMs) }
 
     /// The longest countdown that could have been running when a recovered journal's tail was written (iPhone-only).
-    /// With the link up, no motion (10 min). With it already down, the loss's countdown, which arm() chose from the
-    /// speed: at walking speed or below the parked grace (10 s) or the slow one (1 min), the longer taken; faster or
-    /// unknown, the long one (5 min).
-    public static func recoveryBoundMs(linkDown: Bool, lastSpeedKmh: Double?) -> Int64 {
-        guard linkDown else { return longestCountdownMs }
+    /// With the link up, no motion (10 min); a gap Volt wrote as it went away with the link still up ("Service ended",
+    /// gapKind RecoveredTail.serviceEnded) counts as up. With it already down, the countdown the live rule (arm) chose
+    /// for that loss: the phone's Bluetooth switched off, the long one (5 min) whatever the speed; a loss the live rule
+    /// doesn't count down (UNRECOVERABLE: it resets) gets the longest; otherwise from the speed, at walking speed or below
+    /// the parked grace (10 s) or the slow one (1 min), the longer taken, and faster or unknown the long one (5 min).
+    public static func recoveryBoundMs(linkDown: Bool, lastSpeedKmh: Double?, gapKind: String? = nil) -> Int64 {
+        guard linkDown, gapKind != RideLibrary.RecoveredTail.serviceEnded else { return longestCountdownMs }
+        if gapKind == Loss.PHONE_BLUETOOTH_OFF.rawValue { return quietLongMs }
+        if gapKind == Loss.UNRECOVERABLE.rawValue { return longestCountdownMs }
         if let kmh = lastSpeedKmh, kmh >= 0, kmh * 10 <= Double(walkingRaw) { return Swift.max(quietSlowMs, disconnectGraceMs) }
         return quietLongMs
     }

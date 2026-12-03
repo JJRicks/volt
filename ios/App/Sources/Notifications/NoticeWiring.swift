@@ -58,7 +58,7 @@ extension AppModel {
                                    .switchToLatest().sink { [weak live] in live?.changed() }]
         // Set at launch, before an intent that launched Volt in the background runs (iOS runs it in this process).
         MainActor.assumeIsolated {
-            VoltLiveActions.handler = { [weak live] action, key in _ = live?.perform(action: action, key: key) }
+            VoltLiveActions.handler = { [weak live] action, key in _ = await live?.run(action: action, key: key) }
         }
         // A ride's end checks maintenance (what it rode may have made a check due); a ride's start withdraws the last
         // automatic end's notice.

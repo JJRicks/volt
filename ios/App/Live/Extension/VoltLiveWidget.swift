@@ -26,7 +26,7 @@ struct VoltLiveWidget: Widget {
                     VoltLiveCompactReading(state: context.state, stale: stale).padding(.trailing, 4).dynamicTypeSize(...cap)
                 }
                 DynamicIslandExpandedRegion(.center) {
-                    Text(context.state.lost(stale) ? context.state.staleTitle : context.state.title)
+                    Text(context.state.lost(stale) ? context.state.lostTitle(stale) : context.state.title)
                         .font(VoltLiveStyle.saira(16, "Saira-SemiBold", relativeTo: .headline))
                         .lineLimit(2)
                         .dynamicTypeSize(...cap)

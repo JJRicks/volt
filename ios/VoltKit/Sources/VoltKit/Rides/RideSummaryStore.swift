@@ -150,7 +150,10 @@ public final class RideSummaryStore: @unchecked Sendable {
     /// Deliberately narrower than Java (which deletes any file in the folder): only the store's own files go, regular
     /// files named `*.sum` or `*.sum.tmp`, removed with unlink(2). A folder, a link or any other name is never touched,
     /// so a wrong folder (one holding recordings) loses nothing.
-    func prune(_ journals: Set<String>) {
+    /// Removes entries without a journal, as of `journals` (the ids found at open). `journalDirectory`: an entry whose
+    /// journal is there when the removal runs stays (iPhone-only): another store over the same folder may have saved it
+    /// for a ride restored or finished after this list was taken, and the prune can run later than that save.
+    func prune(_ journals: Set<String>, journalDirectory: URL? = nil) {
         queue.async {
             guard let names = try? FileManager.default.contentsOfDirectory(atPath: self.directory.path) else { return }
             for name in names {
@@ -158,6 +161,8 @@ public final class RideSummaryStore: @unchecked Sendable {
                 if !own { continue }
                 let id: String? = name.hasSuffix(Self.SUFFIX) ? String(name.dropLast(Self.SUFFIX.count)) : nil
                 if let id, journals.contains(id) { continue }
+                if let id, let journalDirectory,
+                   FileManager.default.fileExists(atPath: journalDirectory.appendingPathComponent(id + ".csv").path) { continue }
                 let path = self.directory.appendingPathComponent(name).path
                 var info = stat()
                 guard lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { continue }
