@@ -170,7 +170,7 @@ public final class ControlPanel {
     @discardableResult
     public func change(_ feature: String, to value: Int) -> ChangeRequest {
         // Only a row the page shows as changeable: never the lock (its own bar), the PIN, proximity unlock, an
-        // Experimental entry or Scheduled charging (Android's ChargeScheduleController flow isn't ported).
+        // Experimental entry or Scheduled charging (ChargeScheduleController's, on the Battery & charging page).
         guard let session else { return record(feature, .refused(.notConnected, ControlsText.reasonNotConnected)) }
         guard changeable(feature, session.descriptor) else { return .invalid(ControlsText.refusalNotAvailable) }
         guard offered(feature, session).contains(value) else {
@@ -276,17 +276,19 @@ public final class ControlPanel {
 
     static func placement(_ id: String, _ d: DeviceDescriptor, topSpeed: Bool, lab: [String]) -> Placed? {
         guard let f = ScooterCommands.feature(id), !ControlsPages.never.contains(id), f.type != .time, f.type != .pin,
-              !f.sensitive, !f.requiresBond, !ControlPanel.notOnPhone.contains(id) else { return nil }
+              !f.sensitive, !f.requiresBond, !ControlPanel.notOnPhone.contains(id),
+              !ControlPanel.scheduleOwned.contains(id) else { return nil }
         if id == "maximum_speed" && topSpeed { return Placed(key: id, placement: .topSpeed) }
         if ControlsPages.rowOffered(id, d) { return Placed(key: id, placement: .ordinary) }
         if ControlsPages.labOffered(id, d, lab: lab) { return Placed(key: id, placement: .experimental) }
         return nil
     }
 
-    /// Rows Android shows that the iPhone leaves out until their flow is ported: Scheduled charging needs
-    /// ChargeScheduleController (a start time first, a past start moved forward, the clock, Charge done by), so a bare
-    /// On is never sent.
-    public static let notOnPhone = ["timed_charging"]
+    /// Rows Android shows that the iPhone leaves out until their flow is ported (none now).
+    public static let notOnPhone: [String] = []
+    /// Rows the Battery & charging page draws from ChargeScheduleController instead (a start time first, a past start
+    /// moved forward, the clock, Charge done by): this panel never shows or writes them, so a bare On is never sent.
+    public static let scheduleOwned = ["timed_charging"]
 
     /// A row the page shows as changeable now (an ordinary row or the top speed card).
     private func changeable(_ feature: String, _ d: DeviceDescriptor) -> Bool {

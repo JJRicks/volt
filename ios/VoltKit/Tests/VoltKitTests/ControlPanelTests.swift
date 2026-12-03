@@ -203,7 +203,7 @@ final class ControlPanelTests: XCTestCase {
 
     func testScheduledChargingIsNeverOffered() throws {
         let rig = open()
-        XCTAssertNil(rig.row("timed_charging"), "not on the iPhone page until ChargeScheduleController is ported")
+        XCTAssertNil(rig.row("timed_charging"), "the Battery page draws it from ChargeScheduleController, never this panel")
         XCTAssertNil(rig.row("charge_start"))
         guard case .invalid = rig.panel.change("timed_charging", to: 1) else { return XCTFail("a bare On reached the session") }
         XCTAssertTrue(rig.scene.scooter.changes.isEmpty)

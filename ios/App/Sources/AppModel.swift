@@ -37,6 +37,8 @@ final class AppModel: ObservableObject {
     /// Tests: a stand-in for the Bluetooth transport of a saved scooter's connection.
     var makeTransport: ((_ scooter: UUID, _ scheduler: SessionScheduler) -> ConnectionTransport)?
     private var connectionWatch: AnyCancellable?
+    /// Scheduled charging and Charge done by (the Battery & charging page): one controller, a record per scooter.
+    private(set) lazy var chargeSchedule = ChargeScheduleHub(model: self, defaults: settings)
     private var refreshTimer: Timer?
     private let log = Logger(subsystem: "com.jjricks.volt", category: "app")
 
@@ -57,6 +59,7 @@ final class AppModel: ObservableObject {
         rides.facts = { [weak self] in self?.rideFacts() ?? RideController.Facts() }
         rides.onRecordingChanged = { [weak self] in self?.objectWillChange.send(); self?.applyWorkPolicy() }
         rides.backgroundTime = { [weak self] in self?.holdBackgroundTime }
+        _ = chargeSchedule // follows every connection from launch (observe only: it never writes at connect)
     }
 
     #if DEBUG
@@ -339,7 +342,7 @@ final class AppModel: ObservableObject {
         if let workReasonsSource { return workReasonsSource() }
         return WorkReasons(recording: rides.recording, // isRecording(): ride recording
                     chargeRecording: false,  // isChargeRecording(): charge recording
-                    holding: false,          // holding(): keep-on's hold
+                    holding: chargeSchedule.holding, // holding(): Charge done by measuring, a schedule test (no keep-on yet)
                     chargeAlertHold: false,  // chargeAlertHold(): a watched charge alert
                     chargeLiveHold: false,   // chargeLiveHold(): Live charging
                     phoneSaving: false)      // phoneSaving(): a phone ride being saved
@@ -433,6 +436,9 @@ final class AppModel: ObservableObject {
     }
 
     private func checkBackgroundStopOnWake() {
+        // A Bluetooth event woke Volt: the charge schedule's measuring window checks the clock first, so an overdue window
+        // arms or ends now, and its hold is judged before the stop below.
+        chargeSchedule.tick()
         guard !backgroundStop.visible, backgroundStop.deadlineMs > 0, policyClock.nowMs >= backgroundStop.deadlineMs else { return }
         runBackgroundStop(force: false)
     }

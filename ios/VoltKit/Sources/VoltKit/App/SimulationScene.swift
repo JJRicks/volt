@@ -72,8 +72,10 @@ public final class SimulationScene {
         guard let status = scooter.replies[.vehicle], status.count > 32 else { return charge.limit }
         return Int(status[32])
     }
-    /// Charging until the battery reaches the limit.
-    public var charging: Bool { battery < Double(limit) }
+    /// The charger is plugged in (Android's Charging scene); false is its Parked scene, not charging.
+    public var pluggedIn = true
+    /// Charging until the battery reaches the limit, while plugged in.
+    public var charging: Bool { pluggedIn && battery < Double(limit) }
     /// The standard charger's shape, after Volt's UT5 MAX reference (Ut5MaxStockChargeReference): about 110 W to 99%,
     /// then the 99% stage, which tapers from 110 W to 37 W over FINISH_SECONDS before the gauge shows 100%.
     static let FINISH_SECONDS = 26.0 * 60
