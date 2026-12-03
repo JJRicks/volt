@@ -81,6 +81,7 @@ final class AppModel: ObservableObject {
         store.onChange = { [weak self] in self?.saved = self?.store.scooters ?? [] }
         rides.facts = { [weak self] in self?.rideFacts() ?? RideController.Facts() }
         rides.onRecordingChanged = { [weak self] in self?.objectWillChange.send(); self?.applyWorkPolicy() }
+        rides.onChargeEndHoldEnded = { [weak self] in self?.applyWorkPolicy() }
         rides.backgroundTime = { [weak self] in self?.holdBackgroundTime }
         rides.onAutoEnded = { [weak self] in self?.rideEndedAutomatically($0) }
         _ = chargeSchedule // follows every connection from launch (observe only: it never writes at connect)
@@ -459,7 +460,8 @@ final class AppModel: ObservableObject {
         if let workReasonsSource { return workReasonsSource() }
         return WorkReasons(recording: rides.recording, // isRecording(): ride recording
                     chargeRecording: charges.recording, // isChargeRecording(): charge recording
-                    holding: chargeSchedule.holding, // holding(): Charge done by measuring, a schedule test (no keep-on yet)
+                    // holding(): Charge done by measuring, a schedule test, a charge that just ended the ride (no keep-on yet)
+                    holding: chargeSchedule.holding || rides.chargeEndHolds(nowMs: policyClock.nowMs, chargeRecording: charges.recording),
                     chargeAlertHold: chargeAlerts.hold,  // chargeAlertHold(): a watched charge alert or its alarm
                     chargeLiveHold: false,   // chargeLiveHold(): Live charging
                     phoneSaving: false)      // phoneSaving(): a phone ride being saved
