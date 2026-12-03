@@ -43,8 +43,11 @@ final class SetupSession: ObservableObject {
     @Published var unownedTicked = false
     @Published var parkedTicked = false
     @Published private(set) var madeKey: String?
-    /// The saved scooter this setup added, once a scooter was picked.
+    /// The saved scooter the connect step is connecting, once a scooter was picked.
     @Published var scooterID: UUID?
+    /// The scooter this setup created (Android's KEY_CREATED): until an owner check accepts its key, a corrected key or
+    /// another route reuses or releases it (SetupConnectView.reuseOrRelease).
+    @Published var createdID: UUID?
     @Published var error: String?
 
     var made: Bool { madeKey != nil }
@@ -54,12 +57,15 @@ final class SetupSession: ObservableObject {
 
     func makeKey() { madeKey = NewOwnerKey.generate() }
 
+    /// Make a new owner key again in the same setup: the key this setup made already (Android's generatedProfile).
+    func useMade(_ key: String) { madeKey = key }
+
     /// A typed or scanned key replaces a made one that no scooter was offered yet.
     func useTyped() { madeKey = nil }
 
     func reset() {
         path = .qr; identityText = ""; name = ""; unownedTicked = false; parkedTicked = false
-        madeKey = nil; scooterID = nil; error = nil
+        madeKey = nil; scooterID = nil; createdID = nil; error = nil
     }
 
     #if DEBUG
@@ -248,6 +254,7 @@ struct SetupIdentityView: View {
         } bottom: {
             Button(SetupText.saveContinue) {
                 session.useTyped()
+                session.scooterID = nil
                 router.path.append(.setup(.connect))
             }
             .buttonStyle(VoltPrimaryButtonStyle())
@@ -328,6 +335,7 @@ struct SetupNameField: View {
 // MARK: Make a new owner key (option C)
 
 struct SetupNewKeyView: View {
+    @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var router: Router
     @ObservedObject private var session = SetupSession.shared
 
@@ -348,13 +356,24 @@ struct SetupNewKeyView: View {
         } bottom: {
             Button(SetupText.continueLabel) {
                 session.error = nil
-                session.makeKey()
+                session.scooterID = nil
+                if let made = SetupNewKeyView.earlierMadeKey(model: model, session: session) { session.useMade(made) } else { session.makeKey() }
                 router.path.append(.setup(.connect))
             }
             .buttonStyle(VoltPrimaryButtonStyle())
             .disabled(!NewKeyGate.continueEnabled(storeReady: true, notInNaveeTicked: session.unownedTicked))
         }
         .navigationTitle("")
+    }
+}
+
+extension SetupNewKeyView {
+    /// The key this setup made for its scooter that no owner check accepted yet: made again, it is the same key.
+    static func earlierMadeKey(model: AppModel, session: SetupSession) -> String? {
+        guard let p = SetupConnectView.unaccepted(session.createdID, model: model) else { return nil }
+        let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
+        guard records.get(NewOwnerKey.key(p.id.uuidString)) != nil else { return nil }
+        return model.keys.keyText(for: p.id)
     }
 }
 

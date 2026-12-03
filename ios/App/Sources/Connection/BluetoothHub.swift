@@ -182,7 +182,7 @@ final class BluetoothTransport: ConnectionTransport {
 
     /// Find it nearby: the confirmed peripheral to connect to instead of the saved scooter's own (ScooterConnection's
     /// findPick decides whether it gets the key).
-    private let target: UUID?
+    private var target: UUID?
 
     init(hub: BluetoothHub, saved: @escaping () -> SavedScooter?, allSaved: @escaping () -> [SavedScooter], target: UUID? = nil) {
         self.hub = hub
@@ -229,6 +229,13 @@ final class BluetoothTransport: ConnectionTransport {
     }
 
     func attach(_ session: Session) {}
+
+    /// The find is over: the next open goes to the saved scooter (its identifier, or a scan for it), never the pick.
+    func endFind(found: Bool) {
+        guard target != nil else { return }
+        target = nil
+        if !found { peripheral = nil }
+    }
 
     func shutdown() {
         wantOpen = false

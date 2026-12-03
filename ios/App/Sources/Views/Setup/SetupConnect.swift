@@ -59,31 +59,85 @@ struct SetupConnectView: View {
         hub.stopScan()
     }
 
-    /// The rider picked a scooter: it is saved with the key (a made key's record written first, before any owner
-    /// check), then connected. Nil, with the words in session.error, when nothing was saved.
+    /// The rider picked a scooter: it is saved with the key, then connected. A made key's record is written first,
+    /// under the new scooter's ID, before the scooter exists (Android's recordMade before createMade). This setup's
+    /// earlier scooter that no owner check accepted is reused for the same key, else released (releaseCreated). Nil,
+    /// with the words in session.error, when nothing was saved.
     @discardableResult
     static func add(_ s: ScanSighting, model: AppModel, session: SetupSession) -> SavedScooter? {
         guard let key = session.key else { return nil }
         session.error = nil
         if let why = model.scooterChangeUnavailable() { session.error = why; return nil }
-        let scooter: SavedScooter
-        do { scooter = try model.add(s, keyText: key, name: session.name) } catch { session.error = L.saveFailed; return nil }
-        if session.made {
-            let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
-            guard NewOwnerKey.recordNew(records, profileId: scooter.id.uuidString) else {
-                // Never offered to any scooter, accepted by none: the key is on no scooter, so setup takes the profile
-                // back without a backup (NewOwnerKey.removable, OnboardingScreen.mayRemoveCreated). No lockout possible.
-                if NewOwnerKey.removable(offered: false, accepted: false) {
-                    try? model.keys.remove(for: scooter.id)
-                    model.store.remove(scooter.id)
-                }
-                session.error = SetupText.newSaveFailed
-                return nil
-            }
+        if let reused = reuseOrRelease(s, key: key, model: model, session: session) {
+            session.scooterID = reused.id
+            model.connect(reused.id, addPick: s.id, fresh: true)
+            return reused
         }
+        // Setup never adds a key to a scooter someone already saved (the list greys those out).
+        guard !savedElsewhere(s, model: model, session: session) else {
+            session.error = SetupText.pickSaved
+            return nil
+        }
+        let id = UUID()
+        let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
+        if session.made, !NewOwnerKey.recordNew(records, profileId: id.uuidString) {
+            session.error = SetupText.newSaveFailed
+            return nil
+        }
+        let scooter: SavedScooter
+        do { scooter = try model.add(s, keyText: key, name: session.name, id: id) } catch {
+            if session.made { _ = try? records.write(NewOwnerKey.key(id.uuidString), nil) }
+            session.error = L.saveFailed
+            return nil
+        }
+        session.createdID = scooter.id
         session.scooterID = scooter.id
         model.connect(scooter.id, addPick: s.id, fresh: true)
         return scooter
+    }
+
+    /// A scooter another saved profile claims (setup never adds a key to it). This setup's own scooter that no owner
+    /// check accepted isn't one: it can be picked again, with a corrected key or after another route.
+    static func savedElsewhere(_ s: ScanSighting, model: AppModel, session: SetupSession) -> Bool {
+        let own = unaccepted(session.createdID, model: model)?.id
+        return FindNearbyModel.claimed(s.candidate, by: model.saved.filter { $0.id != own })
+    }
+
+    /// Whether this setup's own scooter is one no owner check accepted yet (Android's created profile with no MAC).
+    static func unaccepted(_ id: UUID?, model: AppModel) -> SavedScooter? {
+        guard let id, let p = model.store.scooter(id), (p.serial ?? "").isEmpty else { return nil }
+        return p
+    }
+
+    /// OnboardingScreen.saveIdentity / makeNewKey with mayRemoveCreated: this setup's earlier scooter, never accepted,
+    /// is reused when the key is the same (pointed at the new pick); otherwise it goes, profile and key, unless it holds
+    /// a made key that went to a scooter (NewOwnerKey.removable: it may be on one, so it stays, with no lockout, but
+    /// no longer claims any scooter by the scan's address).
+    static func reuseOrRelease(_ s: ScanSighting, key: String, model: AppModel, session: SetupSession) -> SavedScooter? {
+        guard let created = unaccepted(session.createdID, model: model) else { return nil }
+        if model.connection?.scooterID == created.id { model.dropConnection() }
+        var p = created
+        if model.keys.keyText(for: created.id) == OwnerKeyText.normalize(key) {
+            p.peripheralID = s.id
+            p.hardwareAddress = s.address?.text
+            if !session.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { p.name = session.name }
+            model.store.put(p)
+            return p
+        }
+        let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
+        let record = records.get(NewOwnerKey.key(created.id.uuidString))
+        let removable = record == nil || NewOwnerKey.removable(offered: NewOwnerKey.offered(record), accepted: false)
+        if removable && !model.keys.hasPending(for: created.id) {
+            try? model.keys.remove(for: created.id)
+            model.store.remove(created.id)
+            _ = try? records.write(NewOwnerKey.key(created.id.uuidString), nil)
+        } else {
+            p.peripheralID = nil
+            p.hardwareAddress = nil
+            model.store.put(p)
+        }
+        session.createdID = nil
+        return nil
     }
 
     private func retry() {
@@ -91,7 +145,8 @@ struct SetupConnectView: View {
         model.connect(id, fresh: true)
     }
 
-    /// "Set up another way": back to the path page. The saved scooter stays (its key may be on the scooter).
+    /// "Set up another way": back to the path page. This setup's scooter stays until the next pick decides
+    /// (reuseOrRelease); the scan can offer it again.
     private func otherWay() {
         model.disconnect()
         session.scooterID = nil
@@ -103,6 +158,7 @@ struct SetupConnectView: View {
 struct SetupScanList: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var hub: BluetoothHub
+    @ObservedObject private var session = SetupSession.shared
     let pick: (ScanSighting) -> Void
 
     var body: some View {
@@ -123,7 +179,7 @@ struct SetupScanList: View {
                 }
             }
             ForEach(hub.sightings) { s in
-                let saved = ScooterMatcher.match(s.candidate, among: model.saved) != nil
+                let saved = SetupConnectView.savedElsewhere(s, model: model, session: session)
                 Button { pick(s) } label: { SightingCard(sighting: s, saved: saved) }
                     .buttonStyle(.plain)
                     .disabled(saved)

@@ -1,9 +1,13 @@
 // "Write down your owner key" (Android's KeyPrompt, MadeKeyPrompt): once, only after the scooter accepted a key Volt
 // made here. The key in big hex with spaces between bytes, "Please write this down!", Save backup file (Back up with
-// Scooters, the backup screens' flow), and Done after about ten seconds (at once once a saved backup holds the key). The "shown" record (onboarding made_key_shown) is written on
-// dismissal, so a crash before it shows the popup again on the next launch. Screenshots and screen recording stay
-// allowed (the owner's call): nothing here hides the key from them. The key is never logged.
+// Scooters, the backup screens' flow), and Done after about ten seconds (at once once a saved backup holds the key).
+// The popup stays until Done: it can't be swiped away, and Save backup file only steps it aside while the backup's
+// dialogs and page are up (a cancelled backup brings it back; a saved one brings it back with Done at once). The
+// "shown" record (onboarding made_key_shown) is written on Done only, so a crash before it shows the popup again on
+// the next launch. Screenshots and screen recording stay allowed (the owner's call): nothing here hides the key from
+// them. The key is never logged.
 
+import Combine
 import SwiftUI
 import VoltKit
 
@@ -16,14 +20,18 @@ struct MadeKeyItem: Identifiable, Equatable {
 struct MadeKeyPromptHost: ViewModifier {
     @EnvironmentObject private var model: AppModel
     @State private var item: MadeKeyItem?
+    /// Stepped aside for Save backup file: shown again once no backup dialog or page is up.
+    @State private var aside: MadeKeyItem?
 
     func body(content: Content) -> some View {
         content
             .onChange(of: model.saved, initial: true) { _, _ in check() }
+            .onReceive(Self.backupClosed) { _ in comeBack() }
             .sheet(item: $item) { shown in
                 MadeKeyPopup(key: shown.key, saved: model.backupHoldsKeys(shown.id), save: {
                     // Back up & restore's page covers the app: the popup steps aside unrecorded, and shows again when
                     // the app comes back, with "Backup saved" and Done at once if the backup was saved.
+                    aside = shown
                     item = nil
                     DispatchQueue.main.async { AppSession.current?.askBackup(restore: false, preselect: "scooters") }
                 }, done: {
@@ -33,8 +41,23 @@ struct MadeKeyPromptHost: ViewModifier {
             }
     }
 
+    /// Every change to the backup's dialog or page (nothing, outside the app's session).
+    static var backupClosed: AnyPublisher<Void, Never> {
+        guard let session = AppSession.current else { return Empty().eraseToAnyPublisher() }
+        return session.$prompt.combineLatest(session.$flow).map { _ in () }
+            .debounce(for: .milliseconds(400), scheduler: DispatchQueue.main).eraseToAnyPublisher()
+    }
+
+    /// A backup dialog cancelled or refused (no page opened): the popup comes back. A page that opened rebuilds the
+    /// app when it closes, and check() shows the popup again there (Done at once if the backup saved).
+    private func comeBack() {
+        guard aside != nil, AppSession.current?.prompt == nil, AppSession.current?.flow == nil else { return }
+        aside = nil
+        check()
+    }
+
     private func check() {
-        guard item == nil, let s = model.activeScooter, let key = model.keys.keyText(for: s.id) else { return }
+        guard item == nil, aside == nil, let s = model.activeScooter, let key = model.keys.keyText(for: s.id) else { return }
         if Self.due(s, key: key, settings: model.settings) { item = MadeKeyItem(id: s.id, key: key) }
     }
 
@@ -89,7 +112,7 @@ struct MadeKeyPopup: View {
                 .padding(VoltMetrics.pageSide)
             }
             .background(VoltPalette.background.ignoresSafeArea())
-            .interactiveDismissDisabled(!enabled)
+            .interactiveDismissDisabled(true)
         }
         .onAppear {
             #if DEBUG

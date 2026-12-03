@@ -17,8 +17,29 @@ enum FindNearbyModel {
         let others = saved.filter { $0.id != scooter.id }
         return sightings.map { s in
             FindNearby.Heard(mac: s.address?.text, rssi: s.rssi, pid: FindNearby.modelId(s.advertisedPid, marker: 0),
-                             savedElsewhere: ScooterMatcher.match(s.candidate, among: others) != nil)
+                             savedElsewhere: claimed(s.candidate, by: others))
         }
+    }
+
+    /// Whether any of `others` claims this scooter on its own (ScooterMatcher's identifier or address match). Two that
+    /// both claim it make ScooterMatcher.match ambiguous (nil): that still counts as saved elsewhere.
+    static func claimed(_ candidate: ScooterCandidate, by others: [SavedScooter]) -> Bool {
+        others.contains { ScooterMatcher.match(candidate, among: [$0]) != nil }
+    }
+
+    /// The find's last step (BleController.remember on a find): the serial matched at the ready link, so the new
+    /// address replaces the saved one, unless another saved scooter has this serial or address (FindNearby's
+    /// OTHER_SAVED: one scooter never split across two profiles).
+    @discardableResult
+    static func saveFound(_ id: UUID, serial: String, candidate: ScooterCandidate?, store: SavedScooterStore) -> FindNearby.Outcome? {
+        guard let candidate, let address = candidate.hardwareAddress, let s = store.scooter(id) else { return nil }
+        let others = store.scooters.filter { $0.id != id }
+        let otherSaved = claimed(candidate, by: others) || (!serial.isEmpty && others.contains { ($0.serial ?? "") == serial })
+        let f = FindNearby.findOutcome(savedMac: s.hardwareAddress, savedSerial: s.serial, picked: address.text, savedElsewhere: false,
+                                       confirmed: true, ownerCheck: .passed, serialReply: [0] + Array(serial.utf8),
+                                       statusRead: true, otherSaved: otherSaved)
+        if f.savesAddress { store.found(id, at: address) }
+        return f.outcome
     }
 
     static func sheet(_ sightings: [ScanSighting], scooter: SavedScooter, saved: [SavedScooter]) -> FindNearby.Sheet {
@@ -109,6 +130,8 @@ struct FindNearbySheet: View {
     private func connect(_ picked: String?, scooter: SavedScooter, confirmed: Bool) {
         refusal = nil
         if let why = model.scooterChangeUnavailable() { refusal = why; return }
+        // A lock or setting change still waiting for its readback (BleController.findAt: mutation != null).
+        if model.connection?.session?.runtime.busy == true { refusal = TextCatalog.string("main_scan_busy"); return }
         let step = FindNearbyModel.step(picked, scooter: scooter, sightings: hub.sightings, saved: model.saved, confirmed: confirmed)
         switch step {
         case .REFUSE: return

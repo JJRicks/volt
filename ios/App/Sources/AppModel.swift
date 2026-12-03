@@ -105,17 +105,17 @@ final class AppModel: ObservableObject {
     /// owner check, so a mistyped key never replaces the one that works. A key already waiting is replaced or dropped
     /// only once the owner confirms they've saved it (pendingKeyAtRisk); otherwise this throws pendingKeyNotSaved.
     @discardableResult
-    func add(_ sighting: ScanSighting, keyText: String, name: String, pendingKeySaved: Bool = false) throws -> SavedScooter {
+    func add(_ sighting: ScanSighting, keyText: String, name: String, pendingKeySaved: Bool = false, id: UUID? = nil) throws -> SavedScooter {
         // MoreScreen.canChangeScooter first: nothing is saved and the active scooter stays while a ride records.
         if let why = scooterChangeUnavailable() { throw AddError.changeUnavailable(why) }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let added = try addScooter(sighting, keyText: keyText, trimmedName: trimmedName, pendingKeySaved: pendingKeySaved)
+        let added = try addScooter(sighting, keyText: keyText, trimmedName: trimmedName, pendingKeySaved: pendingKeySaved, id: id)
         // Android's ScooterProfiles.create selects the new profile: it becomes the one Home shows.
         select(added.id)
         return added
     }
 
-    private func addScooter(_ sighting: ScanSighting, keyText: String, trimmedName: String, pendingKeySaved: Bool) throws -> SavedScooter {
+    private func addScooter(_ sighting: ScanSighting, keyText: String, trimmedName: String, pendingKeySaved: Bool, id: UUID?) throws -> SavedScooter {
         if let existing = ScooterMatcher.match(sighting.candidate, among: store.scooters)?.scooter {
             if pendingKeyAtRisk(sighting, keyText: keyText) != nil,
                !ForgetGate.mayForget(hasKey: true, ownerConfirmedSaved: pendingKeySaved) {
@@ -137,7 +137,8 @@ final class AppModel: ObservableObject {
             if !trimmedName.isEmpty, var s = store.scooter(existing.id) { s.name = trimmedName; store.put(s) }
             return store.scooter(existing.id) ?? existing
         }
-        let scooter = SavedScooter(name: trimmedName, peripheralID: sighting.id, hardwareAddress: sighting.address?.text,
+        // id: setup's made key has its record written under the new scooter's ID first (NewOwnerKey.recordNew).
+        let scooter = SavedScooter(id: id ?? UUID(), name: trimmedName, peripheralID: sighting.id, hardwareAddress: sighting.address?.text,
                                    advertisedPid: sighting.advertisedPid ?? "")
         try keys.save(keyText, for: scooter.id)
         store.put(scooter)
@@ -218,14 +219,14 @@ final class AppModel: ObservableObject {
                                   keyFor: { keys.keyForOwnerCheck(id) },
                                   keyUnreadable: { keys.keyStateForOwnerCheck(id) == .unreadable }, addPick: addPick, findPick: findAt)
         c.madeKeys = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))) // setup screens: the made-key tie
-        c.onOpened = { serial, candidate, pid in
+        c.onOpened = { [weak c] serial, candidate, pid in
             // The owner check passed: a new key from Add becomes the saved one.
             keys.promotePending(for: id)
             // A profile restored as a shared user's is its owner's from here (Replace everything then guards its key).
             AppBackupStorage.ownerKeyAccepted(defaults: settings, id)
             store.record(id, peripheralID: candidate?.peripheralID, address: candidate?.hardwareAddress, advertisedPid: pid, serial: serial)
             // Find it nearby: the saved serial answered at the new address, which replaces the old (Views/Setup).
-            if findAt != nil, let address = candidate?.hardwareAddress { store.found(id, at: address) }
+            if c?.findPick != nil { FindNearbyModel.saveFound(id, serial: serial, candidate: candidate, store: store) }
         }
         // Home's last-known readings (Android's TelemetryHistory "latest"): kept per scooter, shown after a restart.
         let lastKnown = LastKnownStore(defaults: settings)

@@ -29,6 +29,12 @@ protocol ConnectionTransport: AnyObject {
     func attach(_ session: Session)
     /// Stops for good: cancels a pending connect and closes the link.
     func shutdown()
+    /// Find it nearby ended: forget the confirmed target; unless it was found (now the saved scooter), its peripheral too.
+    func endFind(found: Bool)
+}
+
+extension ConnectionTransport {
+    func endFind(found: Bool) {}
 }
 
 /// Transport events, delivered on the main queue.
@@ -115,7 +121,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// Find it nearby: the peripheral the owner picked and confirmed for this saved scooter, at an address that isn't its
     /// saved one (FindNearby.pick's FIND). Only that peripheral may get the key, its serial must be the saved one
     /// (Session's expectedSerial) before anything is saved, and a link that ends first is never retried.
-    let findPick: UUID?
+    /// One attempt only (Android's findAttempt: "a later connection is never a find"): any end of the find (found,
+    /// another serial, unchecked, a stop or a close) clears it and the transport's target, so a later Connect, Try again
+    /// or automatic connection goes to the saved scooter as usual.
+    private(set) var findPick: UUID?
     /// The words of a find that ended (found, another serial, unchecked), for the find sheet's caller.
     @Published private(set) var findNotice: String?
     private let log = Logger(subsystem: "com.jjricks.volt", category: "connection")
@@ -201,6 +210,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// The owner disconnects (or cancels): no reconnect. The last readings, lock state and notes stay, dimmed, as
     /// Android's last-known values do, until a new session opens.
     func close() {
+        endFind()
         guard phase != .closed else { return }
         keepLastKnown(force: true)
         userClosed = true
@@ -239,6 +249,13 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     func dismissNote() { heldNote = nil }
 
     // MARK: TransportEvents
+
+    /// The find is over: never offered again to its peripheral without a new confirmation.
+    private func endFind() {
+        guard findPick != nil else { return }
+        findPick = nil
+        transport.endFind(found: opened)
+    }
 
     func transportSearching() { if !userClosed, !isStopped { phase = .searching } }
 
@@ -295,8 +312,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// saved scooter with an address and a serial (FindNearby.pick says FIND only then).
     private func mayOfferFound(_ mine: SavedScooter, _ candidate: ScooterCandidate) -> Bool {
         guard let findPick, candidate.peripheralID == findPick else { return false }
+        // Another saved scooter claims it, even ambiguously (two of them: no single match), so it isn't this one's.
         let others = allSaved().filter { $0.id != mine.id }
-        let elsewhere = ScooterMatcher.match(candidate, among: others) != nil
+        let elsewhere = FindNearbyModel.claimed(candidate, by: others)
         return FindNearby.pick(savedMac: mine.hardwareAddress, savedSerial: mine.serial, picked: candidate.hardwareAddress?.text,
                                savedElsewhere: elsewhere, confirmed: true) == .FIND
     }
@@ -380,8 +398,14 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             adopt(s)
             phase = .ready
             if let serial = s.serial { onOpened?(serial, transport.candidate, transport.advertisedPid) }
-            // The serial matched and the link is ready (its status read): onOpened saved the new address.
-            if findPick != nil { findNotice = TextCatalog.string("ble_found_new_address", title) }
+            // The serial matched and the link is ready (its status read): onOpened saved the new address. Android's
+            // notice (foundAtNewAddress) shows on Home as the held note; the find is over.
+            if findPick != nil {
+                let found = TextCatalog.string("ble_found_new_address", title)
+                findNotice = found
+                heldNote = found
+                endFind()
+            }
             publishReadings(s)
         case .failed(let failure):
             log.info("session ended: \(String(describing: failure), privacy: .public)")
@@ -650,6 +674,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     private func stop(_ why: String, failure: SessionFailure? = nil) {
         if findPick != nil && !opened { findNotice = why }
+        endFind()
         let s = session
         session = nil
         s?.close()
