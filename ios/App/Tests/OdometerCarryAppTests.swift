@@ -88,7 +88,7 @@ final class OdometerCarryAppTests: XCTestCase {
         let profile = scooter.id.uuidString
         model.odometerCarry.observe(profile, 90_000, bits: MaintenanceDistance.bits32, frame: 1, wall: base)
         model.odometerCarry.observe(profile, 100, bits: MaintenanceDistance.bits32, frame: 2, wall: base + 1_000)
-        model.odometerCarry.observe(profile, 101, bits: MaintenanceDistance.bits32, frame: 3, wall: base + 2_000)
+        model.odometerCarry.observe(profile, 100.1, bits: MaintenanceDistance.bits32, frame: 3, wall: base + 2_000)
         return profile
     }
 
