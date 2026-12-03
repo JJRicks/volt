@@ -37,6 +37,9 @@ final class Notices: ObservableObject {
     /// The features' posters (NoticeWiring).
     var maintenance: MaintenanceNotices?
     var rides: RideNotices?
+    /// The ongoing notice as a Live Activity, and its watches.
+    var live: LiveActivities?
+    var liveWatches: [AnyCancellable] = []
     var observers: [NSObjectProtocol] = []
     /// Volt is in front (tests replace it).
     var visibleSource: () -> Bool = { UIApplication.shared.applicationState == .active }

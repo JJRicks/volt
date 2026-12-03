@@ -3,6 +3,7 @@
 // in at the points Android's ScooterService does; this file hears Volt come and go.
 
 import BackgroundTasks
+import Combine
 import Foundation
 import UIKit
 import VoltKit
@@ -10,6 +11,8 @@ import VoltKit
 extension AppModel {
     /// Tests replace iOS's notification center with their stand-in before making a model.
     static var makeNoticeCenter: () -> NoticeCenter = { SystemNoticeCenter() }
+    /// Tests replace ActivityKit with their stand-in.
+    static var makeLiveActivityCenter: () -> LiveActivityCenter = { SystemLiveActivityCenter() }
 
     func makeNotices() -> Notices {
         let notices = Notices(center: AppModel.makeNoticeCenter(), defaults: settings)
@@ -41,7 +44,20 @@ extension AppModel {
         rides.onCountdown = { [weak rideNotices] wall in rideNotices?.countdown(wall) }
         rides.onStopped = { [weak rideNotices] outcome in rideNotices?.stopped(outcome) }
         rides.announcedEnd = { [weak rideNotices] ride in rideNotices?.announcedEnd(ride) }
-        rides.onRecovered = { [weak rideNotices] resumed in rideNotices?.recovered(resumed) }
+        // The ongoing notice as a Live Activity (LiveActivity/LiveActivities.swift): after recovery an earlier run's
+        // activity is kept or ended.
+        let live = LiveActivities(center: AppModel.makeLiveActivityCenter(), model: self)
+        notices.live = live
+        rides.onRecovered = { [weak rideNotices, weak live] resumed in rideNotices?.recovered(resumed); live?.launched() }
+        notices.liveWatches = [objectWillChange.sink { [weak live] _ in live?.changed() },
+                               rides.objectWillChange.sink { [weak live] _ in live?.changed() },
+                               chargeSchedule.objectWillChange.sink { [weak live] _ in live?.changed() },
+                               $connection.map { $0?.objectWillChange.map { _ in () }.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher() }
+                                   .switchToLatest().sink { [weak live] in live?.changed() }]
+        // Set at launch, before an intent that launched Volt in the background runs (iOS runs it in this process).
+        MainActor.assumeIsolated {
+            VoltLiveActions.handler = { [weak live] action, key in _ = live?.perform(action: action, key: key) }
+        }
         // A ride's end checks maintenance (what it rode may have made a check due); a ride's start withdraws the last
         // automatic end's notice.
         let recordingChanged = rides.onRecordingChanged
@@ -66,6 +82,10 @@ extension AppModel {
             },
             center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak notices] _ in
                 notices?.rides?.wentOffScreen()
+            },
+            // Still in front for a moment: the last chance iOS gives to start a Live Activity for a hold.
+            center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak live] _ in
+                live?.leaving()
             },
             // The phone's zone or day changed: what is planned by date follows.
             center.addObserver(forName: UIApplication.significantTimeChangeNotification, object: nil, queue: .main) { [weak maintenanceNotices] _ in
