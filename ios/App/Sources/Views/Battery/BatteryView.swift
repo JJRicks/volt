@@ -39,6 +39,10 @@ private struct BatteryContent: View {
     @State private var asking: Ask?
     @State private var doneBySheet = false
     @State private var picking: TimePick?
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var onPage = false
+    /// Counts up whenever the page stops being seen: a clear planned before that is dropped.
+    @State private var seenRun = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
@@ -51,7 +55,7 @@ private struct BatteryContent: View {
                 }
                 BatterySummaryCard(connection: connection)
             }
-            if let message = hub.message { MessageCard(text: message) }
+            if let message = hub.pageMessage { MessageCard(text: message) }
             VoltSectionLabel(text: L.batterySectionCharging)
             if let connection {
                 PanelSections(connection: connection, hub: hub, testTap: testTapped, schedule: { scheduleRows })
@@ -63,20 +67,19 @@ private struct BatteryContent: View {
             }
         }
         .onAppear {
+            onPage = true
             hub.tick()
             // An answer that came while the page was away shows now, for the same while.
-            if let shown = hub.message {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if hub.message == shown { hub.message = nil } }
-            }
+            clearLater()
             #if DEBUG
             if BatteryRenders.opensDoneBySheet { DispatchQueue.main.asyncAfter(deadline: .now() + 5) { doneBySheet = true } }
             #endif
         }
-        .onChange(of: hub.message) { _, shown in
-            guard let shown else { return }
-            // Android's long toast: about four seconds, then gone (a newer answer replaces it).
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if hub.message == shown { hub.message = nil } }
-        }
+        .onDisappear { onPage = false; seenRun += 1 }
+        // Android's long toast: about four seconds on screen, then gone (a newer answer replaces it). The four seconds
+        // start when the page is seen with it: an answer that came while Volt was away waits for the owner's return.
+        .onChange(of: hub.message) { _, _ in clearLater() }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { clearLater() } else { seenRun += 1 } }
         // The finish time's picker opens from inside this sheet (one sheet at a time per view).
         .sheet(isPresented: $doneBySheet) { DoneBySheet(hub: hub, toggle: toggleDoneBy) }
         .sheet(item: $picking) { pick in TimePickerSheet(pick: pick, done: { picked(pick, $0, $1) }) }
@@ -85,6 +88,14 @@ private struct BatteryContent: View {
         .alert(hub.testResult.map(L.testResultTitle) ?? "", isPresented: Binding(get: { hub.testResult != nil }, set: { if !$0 { hub.testResult = nil } }),
                presenting: hub.testResult, actions: { _ in Button(L.ok, role: .cancel) { hub.testResult = nil } },
                message: { Text(L.testResultText($0)) })
+    }
+
+    private func clearLater() {
+        guard onPage, scenePhase == .active, let shown = hub.pageMessage else { return }
+        let run = seenRun
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+            if run == seenRun, onPage, scenePhase == .active, hub.message == shown { hub.message = nil }
+        }
     }
 
     // MARK: the schedule's rows

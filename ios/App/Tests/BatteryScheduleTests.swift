@@ -516,7 +516,9 @@ final class BatteryScheduleTests: XCTestCase {
         let a = try missStart()
         let m = try XCTUnwrap(hub.missed, "offered while Volt is on screen")
         XCTAssertFalse(m.shown)
-        hub.missedPresented()
+        settle(2_000)
+        XCTAssertEqual(hub.view?.missed?.shown, false, "offered is not shown: only a presentation marks it")
+        hub.missedPresented(m)
         XCTAssertEqual(hub.view?.missed?.shown, true, "marked shown once presented")
         // Scooter B is selected and connected: A's alert goes, and Turn off sends nothing to B.
         var b = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: SimulationScene.advertisedPid)
@@ -538,8 +540,7 @@ final class BatteryScheduleTests: XCTestCase {
 
     func testAFailedTurnOffOffersTheAlertAgain() throws {
         let a = try missStart()
-        XCTAssertNotNil(hub.missed)
-        hub.missedPresented()
+        hub.missedPresented(try XCTUnwrap(hub.missed))
         a.scene.scooter.acknowledgesChanges = false
         hub.turnOffMissed()
         finish(30_000)
@@ -550,6 +551,75 @@ final class BatteryScheduleTests: XCTestCase {
         XCTAssertNotNil(hub.missed, "offered again when Volt is next in front")
         hub.acknowledgeMissed()
         XCTAssertNil(hub.view?.missed, "OK acknowledges it")
+    }
+
+    func testAMissedStartIsOfferedAgainAtEveryReturnUntilAnswered() throws {
+        _ = try missStart()
+        let m = try XCTUnwrap(hub.missed)
+        // A sheet kept the alert from appearing and the owner left: it stays offered, never marked shown.
+        hub.cameToFront()
+        XCTAssertEqual(hub.missed?.startWallMs, m.startWallMs)
+        XCTAssertEqual(hub.view?.missed?.shown, false)
+        // The selected scooter changes and comes back: offered again for its own scooter.
+        let a = scooter.id
+        var b = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:03", advertisedPid: SimulationScene.advertisedPid)
+        b.name = "B"
+        model.store.put(b)
+        model.select(b.id); settle(1_000)
+        XCTAssertNil(hub.missed)
+        model.select(a); hub.cameToFront(); settle(1_000)
+        XCTAssertEqual(hub.missed?.startWallMs, m.startWallMs, "A's alert again, keyed by scooter and start")
+        hub.missedPresented(m)
+        hub.acknowledgeMissed()
+        hub.cameToFront()
+        XCTAssertNil(hub.missed, "answered: not offered again")
+    }
+
+    func testAnAnswerBelongsToItsScooter() throws {
+        try connect()
+        hub.message = "said about A"
+        XCTAssertEqual(hub.pageMessage, "said about A")
+        var b = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:04", advertisedPid: SimulationScene.advertisedPid)
+        b.name = "B"
+        model.store.put(b)
+        model.select(b.id)
+        XCTAssertNil(hub.pageMessage, "never shown on another scooter's page")
+        model.select(scooter.id)
+        XCTAssertEqual(hub.pageMessage, "said about A", "still there when A is back")
+    }
+
+    /// #714 r2: on an idle link the session sends the frame inside the request, so the driver must already be waiting.
+    func testACalculatedStartIsRecordedWhenItsFrameLeaves() throws {
+        try connect()
+        settle(5_000)
+        let before = transport.changes.count
+        var ran = false, answered = false
+        let start = try tonight(23)
+        let offset = zone.secondsFromGMT(for: Date(timeIntervalSince1970: Double(start) / 1000))
+        hub.driver.time(start, offset, sent: { ran = true }) { _ in answered = true }
+        var waited: Int64 = 0
+        while transport.changes.count == before && waited < 5_000 { clock.advance(10); waited += 10 }
+        XCTAssertGreaterThan(transport.changes.count, before, "the charge start went out")
+        XCTAssertEqual(transport.changes.last?.request.feature, "charge_start")
+        XCTAssertTrue(ran, "sent ran as the frame left, whatever the link was doing")
+        XCTAssertFalse(answered)
+        finish()
+    }
+
+    /// #714 r2: Volt asleep past the window's deadline wakes with stale readings: it asks again and judges on fresh ones.
+    func testAWakeAfterTheDeadlineJudgesOnFreshReadings() throws {
+        try beginMeasuring()
+        clock.sleep(ChargeMeasureWindow.MAX_MS + 60_000)
+        hub.tick()
+        XCTAssertTrue(hub.measuring, "not judged on readings that are stale only because Volt slept")
+        XCTAssertFalse(hub.arming)
+        finish()
+        // Judged on the fresh readings (still charging): never "readings stopped". (After the long sleep the simulated
+        // charger is identified again, so the plan may wait for it: that is the fresh readings' answer.)
+        XCTAssertFalse(hub.measuring)
+        let stopped = TextCatalog.string("charging_measure_readings_stopped")
+        XCTAssertFalse((hub.message ?? "").contains(stopped), hub.message ?? "")
+        XCTAssertNotNil(hub.message, "the owner hears the window's answer")
     }
 
     func testANewSimulationStartsWithNoSchedule() throws {
