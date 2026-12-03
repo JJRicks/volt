@@ -1,6 +1,6 @@
 // Port of ChargeMeasureWindow.java (Charge done by's bounded measuring step before its one-shot arming) and of
-// ChargeTimeReadings.java's reading choice (which time the charging tile shows). The tile's gestures and animation
-// (ChargeTimeReadings.Switch, Touch, the fades) are UI and are not ported.
+// ChargeTimeReadings.java's reading choice (which time the charging tile shows). The tile's switch, touch and fades
+// (ChargeTimeReadings.Switch, Touch) are in ChargeTimeTile.swift.
 import Foundation
 
 public final class ChargeMeasureWindow {

@@ -18,6 +18,8 @@ public protocol HistoryDatabase {
     /// source → destination profile, this phone's rows winning; `live` is never touched. The restore validates it and
     /// flushes it again (F_FULLFSYNC) before it replaces the live database. Not used by staging.
     func merge(live: URL?, incoming: URL, mapping: [String: String], out: URL) throws
+    /// A staged (private) copy's profile names renamed (AppBackup.canonicalize): `profiles.name` and `latest.profile`.
+    func rename(_ database: URL, _ map: [String: String]) throws
 }
 
 /// Storage.dashboardLayout: a validated layout file as [dashboard, columns, slot 1, slot 2, slot 3] (nil = empty slot),
