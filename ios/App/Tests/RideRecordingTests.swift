@@ -583,12 +583,109 @@ final class RideRecordingTests: XCTestCase {
         XCTAssertEqual(model.rides.stop(), .stopped)
         var reported: [Int64?] = []
         let hook = model.rides.onCountdown
-        model.rides.onCountdown = { reported.append($0); hook?($0) }
+        model.rides.onCountdown = { reported.append($0); hook?($0, $1) }
         settle()
         XCTAssertTrue(reported.allSatisfy { $0 == nil }, "the stopped ride's step never reports its countdown")
         XCTAssertNil(model.notices.rides?.deadlineWall)
         model.notices.rides?.wentOffScreen()
         XCTAssertNil(center.pending[NoticeRequest.id(.autoStop, scooter.id.uuidString)], "nothing planned for a ride ended by hand")
+    }
+
+    /// #731 F09: a plan an earlier build made with no announced end kept is taken back when recovery resumes the ride.
+    func testAPlanFromAnEarlierBuildIsTakenBackWhenTheRideResumes() throws {
+        let base: Int64 = 1_800_000_000_000
+        defer { AppModel.makeNoticeCenter = { SystemNoticeCenter() } }
+        let (deadline, center, id) = try countdownOutOfSight(base: base)
+        settings.removeObject(forKey: RideNotices.announcedKey)
+        clock.advance(deadline - (base + clock.nowMs) - 60_000)
+        let relaunched = relaunch(base: base)
+        XCTAssertEqual(relaunched.rides.active?.id, id, "before the deadline the ride resumes")
+        XCTAssertTrue(center.all.isEmpty, "the earlier build's 'Ride ended automatically' is taken back")
+    }
+
+    /// #731 F10: a recovery whose save fails (the disk full) keeps the announced deadline, so the launch after space is
+    /// freed still ends the ride as of it rather than resuming it.
+    func testAFailedSaveAtRecoveryKeepsTheAnnouncedDeadline() throws {
+        let base: Int64 = 1_800_000_000_000
+        defer { AppModel.makeNoticeCenter = { SystemNoticeCenter() } }
+        let (deadline, center, id) = try countdownOutOfSight(base: base)
+        center.fire(upTo: deadline, zone: .current)
+        clock.advance(deadline - (base + clock.nowMs) + 1_000)
+        let journal = root.appendingPathComponent("rides", isDirectory: true).appendingPathComponent(id + ".csv")
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: journal.path) }
+        var waiterSawReady: Bool?
+        func reopen(failing: Bool) -> (RideController, held: Bool?) {
+            let notices = Notices(center: center, defaults: settings)
+            let rideNotices = RideNotices(notices: notices, scope: { [unowned self] in self.scooter.id.uuidString }, visible: { false },
+                                          zone: { .current }, defaults: settings)
+            let rides = RideController(root: root, settings: settings, clock: clock, makeLibrary: { root in
+                let lib = try RideLibrary(directory: root.appendingPathComponent("rides", isDirectory: true),
+                                          heldDirectory: root.appendingPathComponent("rides-held", isDirectory: true))
+                // The disk fills after the open: the recovery's save fails.
+                if failing { try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: journal.path) }
+                return lib
+            })
+            rides.timerTicks = false
+            rides.wallClock = { [unowned self] in base + self.clock.nowMs }
+            rides.announcedEnd = { rideNotices.announcedEnd($0) }
+            var held: Bool?
+            rides.onRecovered = { resumed, h in held = h; rideNotices.recovered(resumed, held: h) }
+            rides.open()
+            waiterSawReady = nil
+            rides.open { waiterSawReady = rides.storageReady }
+            let end = Date().addingTimeInterval(30)
+            while held == nil && Date() < end { rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            return (rides, held)
+        }
+        let first = reopen(failing: true)
+        XCTAssertEqual(waiterSawReady, true, "#731 r3 F05: an open asked for during one is answered when it completes")
+        XCTAssertEqual(first.held, true, "the save failed: the ride is held for Retry save")
+        XCTAssertNotNil(settings.string(forKey: RideNotices.announcedKey), "its announced deadline is kept")
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: journal.path)
+        // r2 F11: Retry save (space freed) ends it at the announced deadline with the countdown's reason, not at the
+        // last row; r3 F11: the stop clears the retry, so a later ride's stop is the rider's own.
+        XCTAssertTrue(first.0.staleRetry)
+        XCTAssertEqual(first.0.stop(), .stopped)
+        XCTAssertFalse(first.0.staleRetry)
+        first.0.drain()
+        let retried = try XCTUnwrap(try savedRides().first { $0.id == id })
+        XCTAssertGreaterThan(retried.endWallMs, deadline - 2_000, "at the announced deadline, not the last row")
+        clock.advance(1_000)
+        let second = reopen(failing: false)
+        XCTAssertEqual(second.held, false)
+        XCTAssertNil(second.0.active, "ended as of the deadline, not resumed")
+        let saved = try XCTUnwrap(try savedRides().first { $0.id == id })
+        XCTAssertTrue(saved.stopReason?.hasPrefix("AUTO_QUIET") == true)
+        XCTAssertLessThanOrEqual(saved.endWallMs, deadline)
+        XCTAssertNil(settings.string(forKey: RideNotices.announcedKey))
+    }
+
+    /// #731 F11: an announced no-motion end is saved as a no-motion end (its shown end the last motion), not a quiet one.
+    func testAnAnnouncedNoMotionEndIsSavedWithItsOwnReason() throws {
+        let base: Int64 = 1_800_000_000_000
+        defer { AppModel.makeNoticeCenter = { SystemNoticeCenter() } }
+        let center = FakeNoticeCenter()
+        center.permissionNow = .allowed
+        AppModel.makeNoticeCenter = { center }
+        model = makeModel()
+        model.rides.wallClock = { [unowned self] in base + self.clock.nowMs }
+        model.notices.visibleSource = { false }
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        let id = try XCTUnwrap(model.rides.active?.id)
+        ride(seconds: 60)
+        // Standing still, linked, out of sight: the no-motion countdown runs; iOS ends Volt close to its deadline.
+        ride(seconds: 9 * 60 + 30, speedTenths: 0)
+        XCTAssertTrue(model.rides.recording)
+        let deadline = try XCTUnwrap(model.notices.rides?.deadlineWall)
+        XCTAssertTrue(settings.string(forKey: RideNotices.announcedKey)?.hasSuffix("|" + RideStore.stopAutoNoMotion) == true,
+                      settings.string(forKey: RideNotices.announcedKey) ?? "none kept")
+        clock.advance(deadline - (base + clock.nowMs) + 1_000)
+        let relaunched = relaunch(base: base)
+        XCTAssertNil(relaunched.rides.active, "ended as of the announced deadline")
+        let s = try XCTUnwrap(try savedRides().first { $0.id == id })
+        XCTAssertEqual(s.stopReason, RideStore.stopAutoNoMotion)
+        XCTAssertLessThan(s.shownEndWallMs, deadline - 9 * 60_000, "shown as ending at the last motion")
     }
 
     /// F13: a ride too short to keep, ended out of sight, keeps its Undo until Volt is back; the bar's time starts then.
@@ -1032,10 +1129,15 @@ extension RideRecordingTests {
         let staleAt = try XCTUnwrap(center.up[key]?.stale)
         XCTAssertEqual(staleAt, end, "stale (shown ended) at the planned end")
         XCTAssertGreaterThan(staleAt, Date(timeIntervalSince1970: Double(base + clock.nowMs) / 1000), "not before it")
-        XCTAssertFalse(dropped.ended(false))
-        XCTAssertTrue(dropped.ended(true))
-        XCTAssertTrue(dropped.bare(true), "ended: no Stop")
-        XCTAssertEqual(dropped.lostTitle(true), L.rideEndedAutoTitle)
+        XCTAssertFalse(dropped.ended(false, now: end))
+        XCTAssertTrue(dropped.ended(true, now: end))
+        XCTAssertTrue(dropped.bare(true, now: end), "ended: no Stop")
+        XCTAssertEqual(dropped.lostTitle(true, now: end), L.rideEndedAutoTitle)
+        // #731 r3 F01: stale before the end (a refusal re-stamps the stale date): the ride, not "ended".
+        let before = end.addingTimeInterval(-60)
+        XCTAssertFalse(dropped.ended(true, now: before))
+        XCTAssertFalse(dropped.bare(true, now: before), "still the ride, with Stop")
+        XCTAssertEqual(dropped.lostTitle(true, now: before), TextCatalog.string("service_notice_ride_active"))
         transport.bluetoothOff = false
         model.connection?.retryWaiting()
         clock.advance(3_000); settle()
@@ -1187,6 +1289,8 @@ extension RideRecordingTests {
         XCTAssertEqual(shown.text, words)
         XCTAssertEqual(shown.staleText, words)
         XCTAssertNil(shown.actionLabel, "no button this process can't act for")
+        XCTAssertTrue(shown.linkDown, "r2 F07: drawn lost at once")
+        XCTAssertNil(shown.reading, "r2 F07: no old distance drawn as live in the island")
         XCTAssertTrue(shown.bare(true))
         XCTAssertEqual(center.updates, 1)
         XCTAssertNil(model.connection, "nothing connected, nothing queued")
@@ -1221,6 +1325,50 @@ extension RideRecordingTests {
         XCTAssertNil(center.up[key])
         XCTAssertFalse(reported)
         XCTAssertEqual(transport.scooter?.changes.count ?? 0, 0)
+    }
+
+    /// #731 r2 F01, F03 and the narrow-label ladder: VoiceOver's time runs with the drawn clock (the spoken words are
+    /// split around a timer text); a relaunch that recovers a ride with the link down says "last seen" at the ride's
+    /// last row, not the relaunch; the stale words carry their short rung.
+    func testTheSpokenTimeRunsAndLastSeenIsTheRidesLastRow() throws {
+        let live = LiveActivities(center: FakeLiveActivityCenter(), model: makeModelForLive())
+        let lastRow: Int64 = 1_800_000_000_000
+        var t: Int64 = lastRow + 20 * 60_000
+        live.now = { t }
+        live.lastRideRowWall = { lastRow }
+        var r = OngoingNotice.Facts()
+        r.recording = true; r.linked = false; r.rideDistanceKm = 4.8; r.rideStartWallMs = lastRow - 720_000; r.scooterName = "UT5 MAX"
+        // Relaunched twenty minutes after the last row, the scooter still away.
+        let lost = live.state(r)
+        let distance = try XCTUnwrap(lost.text)
+        XCTAssertEqual(lost.staleText, TextCatalog.string("main_status_last_seen", distance, L.clock(lastRow)))
+        XCTAssertEqual(lost.staleTextShort, TextCatalog.string("main_status_last_seen_short", distance, L.clock(lastRow)))
+        XCTAssertNotEqual(L.clock(lastRow), L.clock(t))
+        // The spoken words around the running time give the same reading as the words computed now.
+        let before = try XCTUnwrap(lost.spokenBefore), after = try XCTUnwrap(lost.spokenAfter)
+        let staleAfter = try XCTUnwrap(lost.staleSpokenAfter)
+        let elapsed = RideFormat.duration(t - r.rideStartWallMs)
+        XCTAssertEqual(before + elapsed + after, lost.accessibility)
+        XCTAssertEqual(before + elapsed + staleAfter, lost.staleAccessibility)
+        // The link back: "last seen" follows the link again.
+        t += 60_000
+        r.linked = true
+        let back = live.state(r)
+        XCTAssertEqual(back.staleText, TextCatalog.string("main_status_last_seen", try XCTUnwrap(back.text), L.clock(t)))
+        // #731 r3 F04: a countdown that runs with the link up (no motion) is carried too: the clock stops at it; the
+        // card is renewed as usual and turns at the end if that comes first.
+        live.plannedEndWall = { t + 10_000 }
+        let still = live.state(r)
+        XCTAssertNotNil(still.plannedEnd)
+        XCTAssertFalse(still.linkDown)
+        XCTAssertEqual(still.clockRange?.upperBound, still.plannedEnd)
+        XCTAssertEqual(LiveActivities.staleDate(still, t), still.plannedEnd, "the end comes before 30 s")
+        live.plannedEndWall = { t + 600_000 }
+        XCTAssertEqual(LiveActivities.staleDate(live.state(r), t), Date(timeIntervalSince1970: Double(t + LiveActivities.staleMs) / 1000))
+        // No clock, no split.
+        var kept = OngoingNotice.Facts()
+        kept.linked = true; kept.scooterName = "UT5 MAX"
+        XCTAssertNil(live.state(kept).spokenBefore)
     }
 
     /// F05, F04, F01: the stale form says what is known; the reading is the catalog's percent; VoiceOver hears the time.

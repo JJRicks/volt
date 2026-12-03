@@ -38,36 +38,49 @@ final class RideNotices {
         self.rideId = rideId; self.defaults = defaults
     }
 
-    /// The announced end kept for a ride: its deadline, nil when none was announced for it.
-    func announcedEnd(_ ride: String) -> Int64? {
+    /// The announced end kept for a ride: its deadline and the countdown's reason (nil when an earlier build kept none),
+    /// nil when none was announced for it.
+    func announcedEnd(_ ride: String) -> (deadline: Int64, reason: String?)? {
         guard let kept = announced, kept.ride == ride else { return nil }
-        return kept.deadline
+        return (kept.deadline, kept.reason)
     }
 
     /// Recovery at launch is done: the ride that resumed (nil for none). A ride that resumed before its announced end
     /// takes the planned notice back (its countdown went with the old process); one ended as of it already posted the
     /// stop's notice (stopped). Either way the kept plan goes. A launch that recovers nothing (a background refresh)
-    /// never gets here, so a plan for a ride still counting down is left alone (#721 r1 gate 5).
-    func recovered(_ resumed: String?) {
-        guard let kept = announced else { return }
+    /// never gets here, so a plan for a ride still counting down is left alone (#721 r1 gate 5). A ride held by a failed
+    /// save (`held`) keeps its announced end, so a later launch still ends it as of the deadline (#731 F10). A plan from
+    /// a build that kept no announced end is taken back when the ride resumes (#731 F09).
+    func recovered(_ resumed: String?, held: Bool = false) {
+        guard !held else { return }
+        guard let kept = announced else {
+            let s = scope()
+            if resumed != nil && !s.isEmpty { notices.withdrawPlanned(.autoStop, s) }
+            return
+        }
         if resumed == kept.ride || resumed == nil { notices.withdrawPlanned(.autoStop, kept.scope) }
         forgetAnnounced()
     }
 
-    private var announced: (ride: String, deadline: Int64, scope: String)? {
+    /// "ride|deadline|scope|reason" (an earlier build's has no reason).
+    private var announced: (ride: String, deadline: Int64, scope: String, reason: String?)? {
         guard let text = defaults?.string(forKey: RideNotices.announcedKey) else { return nil }
         let parts = text.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == 3, let deadline = Int64(parts[1]), !parts[0].isEmpty else { return nil }
-        return (parts[0], deadline, parts[2])
+        guard parts.count >= 3, let deadline = Int64(parts[1]), !parts[0].isEmpty else { return nil }
+        let reason = parts.count > 3 ? parts[3...].joined(separator: "|") : ""
+        return (parts[0], deadline, parts[2], reason.isEmpty ? nil : reason)
     }
     private func forgetAnnounced() { defaults?.removeObject(forKey: RideNotices.announcedKey) }
 
     /// Each recording step: the running countdown's deadline (nil when none runs). Out of sight it is planned at once; a
     /// countdown that stopped (the ride went on) takes its plan back.
-    func countdown(_ wall: Int64?) {
+    func countdown(_ wall: Int64?, reason: String? = nil) {
         deadlineWall = wall
+        deadlineReason = reason
         if let wall { if !visible() { plan(wall) } } else { withdrawPlan() }
     }
+    /// The running countdown's reason (RideRecorder.countdownReason), kept with the announced end.
+    private var deadlineReason: String?
 
     /// Volt left the screen (iOS will suspend it soon): a running countdown's end is planned.
     func wentOffScreen() { if let deadlineWall { plan(deadlineWall) } }
@@ -110,7 +123,9 @@ final class RideNotices {
         guard !s.isEmpty else { return }
         if let old = plannedScope, old != s { notices.withdrawPlanned(.autoStop, old) }
         plannedScope = s
-        if let ride = rideId() { defaults?.set(ride + "|" + String(wall) + "|" + s, forKey: RideNotices.announcedKey) }
+        if let ride = rideId() {
+            defaults?.set(ride + "|" + String(wall) + "|" + s + "|" + (deadlineReason ?? ""), forKey: RideNotices.announcedKey)
+        }
         notices.plan(NoticeRequest(kind: .autoStop, scope: s, title: L.rideEndedAutoTitle, body: "",
                                    at: MaintenanceNotices.fields(wall, zone: zone())))
     }

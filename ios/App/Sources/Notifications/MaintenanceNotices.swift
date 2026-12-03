@@ -33,12 +33,12 @@ final class MaintenanceNotices: MaintenanceNotify.Poster {
 
     func post(_ scope: String, _ due: [MaintenancePolicy.Reminder]) {
         guard !due.isEmpty else { return }
-        notices.supersedePlanned(.maintenance, scope, upTo: book.now())
+        notices.supersedePlanned(.maintenance, scope, due: come)
         notices.post(request(scope, due, at: nil))
     }
 
     func cancel(_ scope: String) {
-        notices.supersedePlanned(.maintenance, scope, upTo: book.now())
+        notices.supersedePlanned(.maintenance, scope, due: come)
         notices.withdrawShowing(.maintenance, scope)
     }
 
@@ -130,14 +130,13 @@ final class MaintenanceNotices: MaintenanceNotify.Poster {
         var keep = Set<String>()
         for c in chosen {
             var r = request(c.scope, c.due, at: MaintenanceNotices.fields(c.wall, zone: zone))
-            r.tag = String(c.wall)
+            r.tag = MaintenanceNotices.tag(c.wall, zone: zone)
             keep.insert(r.id)
             notices.plan(r)
         }
         // Planned moments no longer owed go; ones whose time has come wait for the next check to supersede them.
-        let now = book.now()
         for id in notices.plannedIDs where id.hasPrefix("volt.maintenance.") && !keep.contains(id) {
-            if let at = id.split(separator: "@").last.flatMap({ Int64($0) }), at <= now { continue }
+            if let at = id.firstIndex(of: "@"), come(id[id.index(after: at)...]) { continue }
             notices.withdrawPlanned(id: id)
         }
     }
@@ -166,6 +165,27 @@ final class MaintenanceNotices: MaintenanceNotify.Poster {
         }
         return out
     }
+
+    /// A plan's tag: its local date and time ("L" and yyyyMMddHHmmss), the fields iOS fires it at in whatever zone the
+    /// phone is in then. Whether its time has come is judged on those fields, as iOS judges it, so a plan made in
+    /// Denver that iOS showed in New York is superseded there (#731 F07).
+    static func tag(_ wall: Int64, zone: TimeZone) -> String {
+        let c = fields(wall, zone: zone)
+        func pad(_ v: Int?, _ width: Int) -> String {
+            let s = String(v ?? 0)
+            return String(repeating: "0", count: Swift.max(0, width - s.count)) + s
+        }
+        return "L" + pad(c.year, 4) + pad(c.month, 2) + pad(c.day, 2) + pad(c.hour, 2) + pad(c.minute, 2) + pad(c.second, 2)
+    }
+
+    /// Whether a plan's tag has come by `now` in `zone`: local fields against local now; a numeric tag (an earlier
+    /// build's absolute time) against now.
+    static func tagCome(_ tag: Substring, now: Int64, zone: TimeZone) -> Bool {
+        if tag.hasPrefix("L") { return tag <= Substring(MaintenanceNotices.tag(now, zone: zone)) }
+        if let at = Int64(tag) { return at <= now }
+        return false
+    }
+    private func come(_ tag: Substring) -> Bool { MaintenanceNotices.tagCome(tag, now: book.now(), zone: book.zone()) }
 
     /// Noon of the day a wall time falls on (never in a daylight-saving gap; Android's picked days count from noon too).
     static func noon(_ wall: Int64, zone: TimeZone) -> Int64 {

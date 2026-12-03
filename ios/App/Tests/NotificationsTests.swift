@@ -410,6 +410,64 @@ final class NotificationsTests: XCTestCase {
         XCTAssertTrue(center.pending.isEmpty)
     }
 
+    /// #731 F07: a plan made in Denver that iOS showed at noon in New York (its local fields) is superseded there, by the
+    /// local time it carries, so one notice stands.
+    func testAPlanShownAfterAZoneChangeIsSupersededThere() {
+        let storage = Prefs()
+        var now = wall(2026, 4, 3)
+        let book = timeBook(storage, now: { now })
+        let poster = MaintenanceNotices(notices: notices(), book: book, name: { _ in "Scoot" }, saved: { ["A"] })
+        book.keeper.update("A") { s in
+            s.on = true
+            _ = MaintenanceView.add(&s, task: "brakes", name: "", km: nil, days: 2, months: 0, notify: true, baseWall: now, typedRawKm: .nan, nowWall: now)
+        }
+        poster.plan()
+        XCTAssertEqual(planned("A").map { $0.at?.hour }, [12], "noon, local")
+        // Volt ends; the rider flies to New York; iOS shows the plan at noon there; Volt opens five minutes later.
+        let newYork = TimeZone(identifier: "America/New_York")!
+        var ny = Calendar(identifier: .gregorian); ny.timeZone = newYork
+        let after = Int64(ny.date(from: DateComponents(year: 2026, month: 4, day: 5, hour: 12, minute: 5))!.timeIntervalSince1970 * 1000)
+        center.fire(upTo: after, zone: newYork)
+        XCTAssertEqual(center.delivered.count, 1)
+        now = after
+        let n2 = Notices(center: center, defaults: defaults)
+        let book2 = timeBook(storage, now: { now })
+        book2.zone = { newYork }
+        let poster2 = MaintenanceNotices(notices: n2, book: book2, name: { _ in "Scoot" }, saved: { ["A"] })
+        n2.maintenance = poster2
+        n2.tidy(saved: ["A"]) { fired in
+            for scope in fired { poster2.check(scope) }
+            poster2.plan()
+        }
+        XCTAssertEqual(Array(center.delivered.keys), [NoticeRequest.id(.maintenance, "A")], "one notice for the scooter")
+    }
+
+    /// #731 F08: a maintenance plan an earlier build made under the untagged id is withdrawn at launch (and planned again,
+    /// tagged), so marking the reminder done takes it back.
+    func testAnUntaggedMaintenancePlanFromAnEarlierBuildIsWithdrawn() {
+        let storage = Prefs()
+        let now = wall(2026, 4, 3)
+        let n = notices()
+        let book = timeBook(storage, now: { now })
+        let poster = MaintenanceNotices(notices: n, book: book, name: { _ in "" }, saved: { ["A"] })
+        n.maintenance = poster
+        book.keeper.update("A") { s in
+            s.on = true
+            _ = MaintenanceView.add(&s, task: "brakes", name: "", km: nil, days: 2, months: 0, notify: true, baseWall: now, typedRawKm: .nan, nowWall: now)
+        }
+        // The earlier build's plan: the untagged id, pending.
+        center.add(NoticeRequest(kind: .maintenance, scope: "A", title: "Title", body: "", at: MaintenanceNotices.fields(wall(2026, 4, 5, 12), zone: zone)))
+        let old = NoticeRequest.id(.maintenance, "A")
+        XCTAssertNotNil(center.pending[old])
+        n.tidy(saved: ["A"]) { _ in poster.plan() }
+        XCTAssertNil(center.pending[old], "the untagged plan goes")
+        XCTAssertEqual(planned("A").count, 1, "planned again, tagged")
+        // Done: nothing left to fire.
+        book.keeper.update("A") { $0.reminders.removeAll() }
+        poster.changed("A", forgotten: false)
+        XCTAssertTrue(center.all.isEmpty)
+    }
+
     /// Inside iOS's limit, shared fairly: each scooter gets its share, the rest goes to the nearest moments.
     func testThePlanStaysInsideTheBudgetSharedBetweenScooters() {
         let saved = MaintenanceNotices.budget

@@ -32,6 +32,8 @@ struct VoltLiveAttributes: ActivityAttributes {
         /// was up at the last update, "Disconnected" once it really dropped (a ride keeps its last-seen distance).
         var staleTitle: String
         var staleText: String
+        /// The stale words' narrow rung ("3.0 mi · 21:58"), drawn when the full words would wrap; nil for none.
+        var staleTextShort: String?
         /// A ride being recorded: its stale form keeps the title, the running clock and Stop recording (Android's notice
         /// keeps them whatever the link does); only the distance shows as not confirmed (staleText).
         var staleKeeps: Bool
@@ -48,5 +50,10 @@ struct VoltLiveAttributes: ActivityAttributes {
         /// the stale form.
         var accessibility: String
         var staleAccessibility: String
+        /// With a ride clock, VoiceOver's reading in two parts around the running time (drawn as a timer text, so the
+        /// spoken time runs with the drawn one): before it, and after it (fresh and stale forms).
+        var spokenBefore: String?
+        var spokenAfter: String?
+        var staleSpokenAfter: String?
     }
 }

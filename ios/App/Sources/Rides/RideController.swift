@@ -130,7 +130,9 @@ final class RideController: ObservableObject {
     /// no recent rides; the next open with it (Volt on screen) warms them.
     func open(warmRecent: Bool = true, then: (() -> Void)? = nil) {
         // A failed open is tried again (the Ride page, the next time Volt comes up).
-        guard !opening, !storageReady else {
+        // An open under way: its completion answers this one too (#731 r3 F05).
+        if opening, !storageReady { if let then { openWaiters.append(then) }; return }
+        guard !storageReady else {
             if warmRecent && storageReady && history == .loading && !loading { loadRecent() }
             then?()
             return
@@ -158,9 +160,10 @@ final class RideController: ObservableObject {
                 }
                 // A ride whose automatic end a notice announced is ended as of that deadline once it has passed (the
                 // notifications lane keeps the deadline with the ride: RideNotices).
-                if autoEnd, stale == nil, !staleFailed, let id = lib.activeSummary?.id, let deadline = announced(id) {
-                    do { stale = try made.finishAnnouncedEnd(deadlineWallMs: deadline, nowWallMs: wall) }
-                    catch { made.repairBeforeStop = true; staleFailed = true }
+                var failedAnnounced: (deadline: Int64, reason: String?)?
+                if autoEnd, stale == nil, !staleFailed, let id = lib.activeSummary?.id, let end = announced(id) {
+                    do { stale = try made.finishAnnouncedEnd(deadlineWallMs: end.deadline, nowWallMs: wall, reason: end.reason) }
+                    catch { made.repairBeforeStop = true; staleFailed = true; failedAnnounced = end }
                 }
                 let summary = lib.activeSummary
                 DispatchQueue.main.async { [self] in
@@ -168,16 +171,20 @@ final class RideController: ObservableObject {
                     active = summary
                     // A failed save there is handled as every failed stop (Retry save), and the ride isn't resumed over
                     // what that save may have written: no record steps until a stop succeeds.
-                    if staleFailed { stepsHeld = true; staleRetry = true; stopFailed() } else if summary != nil { startTicking() }
+                    if staleFailed {
+                        stepsHeld = true; staleRetry = true; staleRetryAnnounced = failedAnnounced; stopFailed()
+                    } else if summary != nil { startTicking() }
                     if let stale { stopped(stale) }
                     // Rides still waiting for their automatic copy from before (ScooterService's start).
                     autoExport.start()
-                    onRecovered?(summary?.id)
+                    // A failed save holds the ride (not resumed): its announced end is kept for the next launch.
+                    onRecovered?(summary?.id, staleFailed)
                     then?()
+                    answerWaiters()
                     if warmRecent { loadRecent() }
                 }
             } catch {
-                DispatchQueue.main.async { [self] in storageFailed = true; opening = false; history = .unreadable; then?() }
+                DispatchQueue.main.async { [self] in storageFailed = true; opening = false; history = .unreadable; then?(); answerWaiters() }
             }
         }
     }
@@ -223,11 +230,18 @@ final class RideController: ObservableObject {
         let now = clock.nowMs, wall = wallClock()
         var failed = false
         // Retry save after a stale recovery's failed save ends the ride where that recovery would have (its last row,
-        // Saved automatically), never now: the hours Volt was closed aren't riding.
-        let asStale = staleRetry
+        // Saved automatically; an announced end at its deadline with its countdown's reason, #731 r2 F11), never now:
+        // the hours Volt was closed aren't riding.
+        let asStale = staleRetry, announced = staleRetryAnnounced
         let outcome = queue.sync { () -> RideRecorder.StopOutcome? in
             guard let recorder else { return nil }
-            do { return asStale ? try recorder.finishRecoveredAsStale() : try recorder.stop(reason: "", wallMs: wall, monoMs: now) }
+            do {
+                if asStale, let announced {
+                    return try recorder.finishAnnouncedEnd(deadlineWallMs: announced.deadline, nowWallMs: Swift.max(wall, announced.deadline),
+                                                           reason: announced.reason)
+                }
+                return asStale ? try recorder.finishRecoveredAsStale() : try recorder.stop(reason: "", wallMs: wall, monoMs: now)
+            }
             catch { recorder.repairBeforeStop = true; failed = true; return nil }
         }
         if failed {
@@ -235,12 +249,16 @@ final class RideController: ObservableObject {
             say(L.rideCouldNotStop)
             return .notStopped
         }
-        staleRetry = false
         stopped(outcome)
         return .stopped
     }
-    /// The recovered ride's stale save failed: the next stop (Retry save) ends it as that recovery would have.
+    /// The recovered ride's stale save failed: the next stop (Retry save) ends it as that recovery would have (an
+    /// announced end: at its deadline, `staleRetryAnnounced`).
     internal(set) var staleRetry = false
+    private var staleRetryAnnounced: (deadline: Int64, reason: String?)?
+    /// Opens asked for while one was under way: answered when it completes.
+    private var openWaiters: [() -> Void] = []
+    private func answerWaiters() { let w = openWaiters; openWaiters = []; w.forEach { $0() } }
     /// Automatic copies (RideAutoExportRunner): each kept ride's Everything file into the chosen folder.
     lazy var autoExport = RideAutoExportRunner(settings: settings, source: autoExportSource())
 
@@ -503,6 +521,7 @@ final class RideController: ObservableObject {
             catch { recorder.repairBeforeStop = true; DispatchQueue.main.async { [self] in stopFailed() } }
             let counting: Bool = outcome == nil && recorder.autoStop?.nextDeadline != nil
             let deadlineWall: Int64? = counting ? recorder.autoStop?.nextDeadline.map { wall + ($0 - now) } : nil
+            let countdownReason: String? = counting ? recorder.countdownReason : nil
             let state = activeState()
             DispatchQueue.main.async { [self] in
                 if let wrote, epoch == rideEpoch { pause = .storageFull; recordingError = wrote; say(wrote, long: true) }
@@ -511,7 +530,7 @@ final class RideController: ObservableObject {
                 // step in flight when the ride stopped never puts its countdown or background hold back).
                 guard epoch == rideEpoch else { return }
                 holdBackground(counting)
-                onCountdown?(deadlineWall)
+                onCountdown?(deadlineWall, countdownReason)
                 active = state.0
                 latestPoint = state.1
             }
@@ -532,8 +551,9 @@ final class RideController: ObservableObject {
     /// While a countdown runs, Volt asks iOS for background time (as the ten-second stop does), so the 1 s tick keeps
     /// running out of sight and the ride ends when it's due; it lets go when none runs.
     var backgroundTime: () -> ((@escaping () -> Void) -> (() -> Void)?)? = { nil }
-    /// The notifications lane: each step's running countdown deadline as a wall time (nil with none), and every stop.
-    var onCountdown: ((Int64?) -> Void)?
+    /// The notifications lane: each step's running countdown deadline as a wall time (nil with none) and the reason it
+    /// would end the ride with, and every stop.
+    var onCountdown: ((Int64?, String?) -> Void)?
     var onStopped: ((RideRecorder.StopOutcome?) -> Void)?
     /// Recordings that ended by themselves in this run (RideAutoEnds' count): riding mode compares it with the count when
     /// it opened and closes when it has grown (MainActivity.dropAutoEndedRiding).
@@ -568,10 +588,11 @@ final class RideController: ObservableObject {
     var rangeGeneration = 0
     /// An automatic end (parked, went quiet, no motion, a charge): the off-reconnect hold reads it (AppModel+OffHold).
     var onAutoEnded: ((RideRecorder.StopOutcome) -> Void)?
-    /// At launch: the announced automatic end of a recovered ride (its deadline as a wall time), and the ride that
-    /// resumed after recovery (nil when none did).
-    var announcedEnd: ((_ rideId: String) -> Int64?)?
-    var onRecovered: ((_ resumedRideId: String?) -> Void)?
+    /// At launch: the announced automatic end of a recovered ride (its deadline as a wall time, and the countdown's
+    /// reason when kept), and the ride that resumed after recovery (nil when none did; `held` when its save failed and
+    /// it waits on Retry save, neither resumed nor ended).
+    var announcedEnd: ((_ rideId: String) -> (deadline: Int64, reason: String?)?)?
+    var onRecovered: ((_ resumedRideId: String?, _ held: Bool) -> Void)?
     private var releaseBackgroundTime: (() -> Void)?
     private func holdBackground(_ want: Bool) {
         if want, releaseBackgroundTime == nil, let hold = backgroundTime() {
@@ -603,7 +624,8 @@ final class RideController: ObservableObject {
     /// offers Undo, Retry save's stale mode ends, and the list reloads.
     func stopped(_ outcome: RideRecorder.StopOutcome?) {
         stepsHeld = false
-        staleRetry = false
+        // Any stop ends the held recovery's retry: a later ride's stop is the rider's own (#731 r3 F11).
+        staleRetry = false; staleRetryAnnounced = nil
         tickTimer?.invalidate(); tickTimer = nil
         holdBackground(false)
         rideEpoch += 1
