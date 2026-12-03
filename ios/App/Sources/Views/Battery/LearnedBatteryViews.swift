@@ -53,7 +53,7 @@ struct LearnedCurveCardView: View {
                 ChargeChipFlow(spacing: 10) {
                     ForEach(Array(legend.enumerated()), id: \.offset) { _, entry in
                         HStack(spacing: 5) {
-                            if let kind = entry.kind { RoundedRectangle(cornerRadius: 3).fill(LearnedColors.of(kind)).frame(width: 18, height: 10) }
+                            if let kind = entry.kind { LearnedSwatch(kind: kind).frame(width: 18, height: 10) }
                             else { Rectangle().fill(VoltPalette.text).frame(width: 2, height: 10).frame(width: 10) }
                             Text(entry.name).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
                         }
@@ -177,7 +177,7 @@ private struct LearnedPlot: View {
             if run.from > 0 { a += 1 }
             if run.to < 100 { b -= 1 }
             if b - a < 1 { b = a + 1 }
-            context.fill(Path(roundedRect: CGRect(x: a, y: stripTop, width: b - a, height: 10), cornerRadius: 4), with: .color(LearnedColors.of(run.coverage)))
+            segment(&context, run.coverage, CGRect(x: a, y: stripTop, width: b - a, height: 10))
         }
         if let chart, chart.finishFrom >= 0 {
             let x = left + width * CGFloat(chart.finishFrom) / 100
@@ -197,6 +197,39 @@ private struct LearnedPlot: View {
         }
     }
 
+    /// LearnedCurveCard.drawSegment: the base colour, then 45° lines for one recording, both ways for recordings that
+    /// disagree, chevrons (pointing the way the battery fills) for the scooter's own jump.
+    private func segment(_ context: inout GraphicsContext, _ kind: ChargeSessionStore.Summary.Coverage, _ r: CGRect) {
+        let shape = Path(roundedRect: r, cornerRadius: min(r.height / 2, 4))
+        context.fill(shape, with: .color(LearnedColors.of(kind)))
+        var lines = Path()
+        let h = r.height
+        switch kind {
+        case .provisional, .disagreeing:
+            var x = r.minX - h
+            while x < r.maxX + h {
+                lines.move(to: CGPoint(x: x, y: r.maxY)); lines.addLine(to: CGPoint(x: x + h, y: r.minY))
+                if kind == .disagreeing { lines.move(to: CGPoint(x: x, y: r.minY)); lines.addLine(to: CGPoint(x: x + h, y: r.maxY)) }
+                x += 4
+            }
+            var clipped = context
+            clipped.clip(to: shape)
+            clipped.stroke(lines, with: .color(kind == .provisional ? LearnedColors.robust : LearnedColors.disagreeing), lineWidth: 1)
+        case .jump:
+            let half = h * 0.28, wide = h * 0.3, mid = r.midY
+            let count = Int(((r.width - 2 - wide) / 6).rounded(.down)) + 1
+            guard count >= 1 else { return }
+            let span = CGFloat(count - 1) * 6 + wide
+            var x = r.minX + (r.width - span) / 2
+            for _ in 0..<count {
+                lines.move(to: CGPoint(x: x, y: mid - half)); lines.addLine(to: CGPoint(x: x + wide, y: mid)); lines.addLine(to: CGPoint(x: x, y: mid + half))
+                x += 6
+            }
+            context.stroke(lines, with: .color(VoltPalette.muted), lineWidth: 1)
+        default: break
+        }
+    }
+
     private func fits(_ set: [Int], _ context: inout GraphicsContext, _ size: CGSize, _ left: CGFloat, _ width: CGFloat) -> Bool {
         var end = -CGFloat.greatestFiniteMagnitude
         for p in set {
@@ -207,5 +240,25 @@ private struct LearnedPlot: View {
             end = a + w
         }
         return true
+    }
+}
+
+/// A legend entry's swatch: the strip's own pattern.
+private struct LearnedSwatch: View {
+    let kind: ChargeSessionStore.Summary.Coverage
+    var body: some View {
+        Canvas { context, size in
+            let r = CGRect(origin: .zero, size: size), shape = Path(roundedRect: r, cornerRadius: 4)
+            context.fill(shape, with: .color(LearnedColors.of(kind)))
+            guard kind == .provisional || kind == .disagreeing else { return }
+            var lines = Path(), x = -size.height
+            while x < size.width + size.height {
+                lines.move(to: CGPoint(x: x, y: size.height)); lines.addLine(to: CGPoint(x: x + size.height, y: 0))
+                if kind == .disagreeing { lines.move(to: CGPoint(x: x, y: 0)); lines.addLine(to: CGPoint(x: x + size.height, y: size.height)) }
+                x += 4
+            }
+            context.clip(to: shape)
+            context.stroke(lines, with: .color(kind == .provisional ? LearnedColors.robust : LearnedColors.disagreeing), lineWidth: 1)
+        }
     }
 }

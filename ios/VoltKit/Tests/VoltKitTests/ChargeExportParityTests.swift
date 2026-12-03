@@ -11,7 +11,7 @@ final class ChargeExportParityTests: XCTestCase {
     func testExportsMatchAndroidsByteForByte() throws {
         let all = try Parity.load("charging-views-v1.json")
         let exports = try XCTUnwrap(all["exports"] as? [[String: Any]])
-        XCTAssertEqual(exports.count, 10)
+        XCTAssertEqual(exports.count, 8, "eight folders, ten recordings")
         for case_ in exports {
             let name = case_["name"] as! String
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent("export-parity-\(UUID().uuidString)", isDirectory: true)

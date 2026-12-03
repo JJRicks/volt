@@ -206,6 +206,10 @@ private struct ChargeHistoryContent: View {
             VoltSectionLabel(text: L.learnedLabel)
             LearnedBatterySection(summaries: charges.learnedSummaries(profile))
             VoltSectionLabel(text: L.chargeRecordingLabel)
+            // The charger estimates use, and its one home (Charger for estimates), as MoreScreen's charger link row.
+            if let connection = model.connection, ChargerRow.offered(connection) {
+                chargeGroupCard { ChargerRow(connection: connection) }
+            }
             LearningStatusCard(charges: charges, model: model)
             captureGroup
             Text(statusLine)
@@ -330,30 +334,38 @@ struct ChargeSubtitledRow: View {
     }
 }
 
-/// Saved charge curves (chargeCurve): the qualified count for the charger in effect, and the store's scope line.
+/// Saved charge curves (MoreScreen.refreshChargeCurve): the count the estimates use, beside the title, and its scope
+/// line; "—" while the charger is undecided, "…" while the saved charges are read.
 private struct LearningStatusCard: View {
     @ObservedObject var charges: ChargeRecordingController
     let model: AppModel
     var body: some View {
-        VoltCard {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(L.chargeCurvesTitle).font(VoltType.rowTitle.font).foregroundStyle(VoltPalette.text)
-                Text(summary).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("charge-learning-status")
-    }
-    /// ScooterService.chargeLearningSummary.
-    private var summary: String {
-        if charges.loading { return L.chargeLoading }
         let profile = model.activeScooter?.id.uuidString ?? ""
         let c = model.connection
-        let charger: ChargeSessionStore.Charger? = c?.chosenCharger ?? c?.chargeEstimator?.charger(c?.nowMs ?? 0)
-        let sessions = charges.snapshot?.sessions ?? 0
-        guard let charger else { return L.chargeLearningUnknown(sessions) }
-        let qualified = charges.snapshot?.curve(profile, charger)?.qualifiedSessions ?? 0
-        return charger == .highSpeed ? L.chargeLearningFast(qualified, sessions) : L.chargeLearningStock(qualified, sessions)
+        let effective: ChargeSessionStore.Charger? = c?.chosenCharger ?? c?.chargeEstimator?.charger(c?.nowMs ?? 0)
+        let qualified = charges.loading ? -1 : effective.flatMap { charges.snapshot?.curve(profile, $0)?.qualifiedSessions } ?? 0
+        let scope = qualified < 0 ? "" : effective == nil ? TextCatalog.string("more_dev_not_applied")
+            : effective == .stock ? TextCatalog.string("more_dev_stock_charges") : TextCatalog.string("more_dev_fast_charges")
+        let value = qualified < 0 ? "…" : effective == nil ? "—" : String(qualified)
+        let spoken = qualified < 0 ? TextCatalog.string("more_dev_curves_loading") : effective == nil ? TextCatalog.string("more_dev_curves_not_applied")
+            : effective == .stock ? TextCatalog.plural("more_dev_curves_stock_count", qualified, qualified)
+            : TextCatalog.plural("more_dev_curves_fast_count", qualified, qualified)
+        VoltCard {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(L.chargeCurvesTitle).font(VoltType.rowTitle.font).foregroundStyle(VoltPalette.text)
+                        .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                    Text(value).font(VoltType.rowTitle.font.weight(.bold)).foregroundStyle(qualified > 0 ? VoltPalette.accent : VoltPalette.muted)
+                }
+                if !scope.isEmpty {
+                    Text(scope).font(VoltType.cardCaption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
+        .accessibilityHint(TextCatalog.string("more_dev_curves_tooltip"))
+        .accessibilityIdentifier("charge-learning-status")
     }
 }
 

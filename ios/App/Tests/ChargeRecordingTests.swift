@@ -460,8 +460,11 @@ final class ChargeRecordingTests: XCTestCase {
     /// Clear takes it out again.
     func testLearnedCurveFeedsTheEstimateAndClearUnlearnsIt() throws {
         try seedLearned()
+        // The snapshot made at open may still be on its way: read again once it has landed, and wait for this one.
+        var waited = 0
+        while charges.loading && waited < 200 { settle(500); waited += 1 }
         charges.reloadForRenders()
-        settle(2_000)
+        while (charges.loading || charges.snapshot?.sessions != 3) && waited < 400 { settle(500); waited += 1 }
         let profile = scooter.id.uuidString
         let learned = try XCTUnwrap(charges.snapshot?.curve(profile, .stock), "three stock charges teach a curve")
         charge = SimulationScene.Charge(startPercent: 60, limit: 100)
