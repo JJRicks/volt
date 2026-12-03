@@ -40,6 +40,8 @@ final class HardwareSweepTests: XCTestCase {
         /// This rig's scooter's trail entry, if any.
         var entry: HardwareSweep.TrailEntry? { trail.entries.first { $0.scooterID == Rig.me.id } }
         private(set) var runner: HardwareSweepRunner?
+        /// The scooter the sweep is told it runs on (Rig.me unless a test changes it).
+        var ref = Rig.me
 
         init(battery: Battery = .absent, configure: @escaping (SimulatedScooter) -> Void = { _ in }) {
             self.configure = configure
@@ -106,7 +108,7 @@ final class HardwareSweepTests: XCTestCase {
         }
 
         func run(_ options: HardwareSweep.Options, limitMs: Int64 = 900_000) -> HardwareSweepRunner {
-            let runner = HardwareSweepRunner(host: self, options: options, trail: trail, scooter: Rig.me, appBuild: "test",
+            let runner = HardwareSweepRunner(host: self, options: options, trail: trail, scooter: ref, appBuild: "test",
                                              utc: { "2026-12-02T17:00:00Z" })
             self.runner = runner
             runner.start()
@@ -622,6 +624,67 @@ final class HardwareSweepTests: XCTestCase {
         let text = HardwareSweep.text(report)
         XCTAssertFalse(text.contains("every setting equals its original"), text)
         XCTAssertTrue(text.contains("Not re-read after the last step (not compared): "), text)
+    }
+
+    // MARK: #698 follow-ups
+
+    func testAnAddressTagIsTheSameInEitherByteOrderAndHidesTheAddress() throws {
+        let a = try XCTUnwrap(HardwareAddress(text: "AA:BB:CC:DD:EE:01"))
+        let reversed = try XCTUnwrap(HardwareAddress(text: "01:EE:DD:CC:BB:AA"))
+        let other = try XCTUnwrap(HardwareAddress(text: "AA:BB:CC:DD:EE:02"))
+        XCTAssertEqual(HardwareSweep.addressTag(a), HardwareSweep.addressTag(reversed))
+        XCTAssertNotEqual(HardwareSweep.addressTag(a), HardwareSweep.addressTag(other))
+        XCTAssertEqual(HardwareSweep.addressTag(a).count, 8)
+        XCTAssertFalse(HardwareSweep.addressTag(a).lowercased().contains("ddee"), "no run of the address in the tag")
+    }
+
+    /// Item 1: forgotten and added again (a new saved id), the scooter's earlier trail is still its own: by the serial's
+    /// last 4 the session reads, or by the address tag before connecting. A different address rules a match out.
+    func testATrailSurvivesForgetAndReAdd() throws {
+        let old = HardwareSweep.TrailEntry(scooterID: "scooter-OLD", scooterName: "Commuter", serialLast4: "4567", control: "cruise_control",
+                                           original: 0, originalLabel: "Off", target: 1, targetLabel: "On", startedUTC: "2026-12-02T16:00:00Z")
+        // By serial: the new saved scooter knows no serial yet; the session's (N2538000US1234567) matches.
+        let bySerial = Rig()
+        bySerial.trail.entries = [old]
+        let refused = bySerial.run(.init(mode: .run)).report
+        XCTAssertTrue(bySerial.changes.isEmpty, "nothing is changed while an earlier step is unacknowledged")
+        XCTAssertEqual(refused.unfinished, old)
+        XCTAssertEqual(refused.otherUnfinished, [])
+        XCTAssertTrue(refused.verdict.hasPrefix("REFUSED"), refused.verdict)
+        XCTAssertEqual(bySerial.trail.entries, [old])
+
+        // Acknowledged: the old id's entry is cleared, and the run's own entries are cleared after each restore.
+        let acked = Rig()
+        acked.trail.entries = [old]
+        let ran = acked.run(.init(mode: .run, acknowledgeUnfinished: true)).report
+        XCTAssertTrue(ran.verdict.hasPrefix("PASS"), HardwareSweep.text(ran))
+        XCTAssertEqual(acked.trail.entries, [])
+
+        // By address tag, before connecting (the entry's serial ending differs: the tag decides).
+        let address = try XCTUnwrap(HardwareAddress(text: "AA:BB:CC:DD:EE:01"))
+        let tag = HardwareSweep.addressTag(address)
+        var tagged = old
+        tagged.serialLast4 = "0000"
+        tagged.addressTag = tag
+        let byTag = Rig()
+        byTag.ref = HardwareSweep.ScooterRef(id: "scooter-NEW", name: "Commuter", addressTag: tag)
+        byTag.trail.entries = [tagged]
+        XCTAssertEqual(byTag.run(.init(mode: .run)).report.unfinished, tagged)
+        XCTAssertTrue(byTag.changes.isEmpty)
+
+        // A different address rules it out, even with the same serial ending: shown, never blocking.
+        var elsewhere = old
+        elsewhere.addressTag = HardwareSweep.addressTag(try XCTUnwrap(HardwareAddress(text: "AA:BB:CC:DD:EE:02")))
+        let other = Rig()
+        other.ref = HardwareSweep.ScooterRef(id: "scooter-NEW", name: "Commuter", addressTag: tag)
+        other.trail.entries = [elsewhere]
+        let passed = other.run(.init(mode: .run)).report
+        XCTAssertNil(passed.unfinished)
+        XCTAssertEqual(passed.otherUnfinished, [elsewhere])
+        XCTAssertTrue(passed.verdict.hasPrefix("PASS"), passed.verdict)
+        XCTAssertEqual(other.trail.entries, [elsewhere])
+        // The run's own trail entries carried the tag (and nothing of the address): none left after the restores.
+        XCTAssertFalse(HardwareSweep.text(passed).contains("AA:BB"))
     }
 }
 #endif
