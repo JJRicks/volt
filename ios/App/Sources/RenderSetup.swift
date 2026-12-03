@@ -31,6 +31,11 @@
 //                                                               (placeholder rows, then the progress line); Home with the
 //                                                               recording moment, and with the short-ride Undo bar
 //   -voltRender settings-about                                Settings › About & permissions
+//   -voltRender phone-sensors-on | phone-sensors-off | phone-sensors-refused | phone-sensors-recording
+//                                                               Ride › Recording settings' Phone sensors: the defaults with
+//                                                               location allowed, both switches off, location refused,
+//                                                               and while a ride records (Next ride); a stand-in for the
+//                                                               phone's sensors (RenderPhoneHardware), no real location
 //   -voltRender service | service-off | maintenance | maintenance-off | maintenance-detail | maintenance-done |
 //               maintenance-add | maintenance-add-manual        Service and Maintenance with made-up reminders
 //   -voltRender maintenance-manual                            Maintenance on with no reminders: the manual's intervals
@@ -62,11 +67,17 @@ struct RenderSetup {
         // Renders keep their settings (the active scooter, auto_connect) off the real ones.
         let settings = UserDefaults(suiteName: "volt-render")!
         settings.removePersistentDomain(forName: "volt-render")
-        let rides = screen.hasPrefix("rides-") || screen.hasPrefix("ride-") || ["home-recording", "home-undo"].contains(screen)
+        let rides = screen.hasPrefix("rides-") || screen.hasPrefix("ride-") || screen.hasPrefix("phone-sensors")
+            || ["home-recording", "home-undo"].contains(screen)
         let ridesRoot = FileManager.default.temporaryDirectory.appendingPathComponent("volt-render-rides", isDirectory: true)
         if rides { try? FileManager.default.removeItem(at: ridesRoot) }
+        let phone = screen.hasPrefix("phone-sensors") ? RenderPhoneHardware(refused: screen == "phone-sensors-refused") : nil
         let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
-                             ridesRoot: rides ? ridesRoot : nil)
+                             ridesRoot: rides ? ridesRoot : nil, phoneHardware: phone)
+        if screen == "phone-sensors-off" {
+            settings.set(false, forKey: PrefsRegistry.App.phoneGps.name)
+            settings.set(false, forKey: PrefsRegistry.App.phoneMotion.name)
+        }
         if rides {
             if screen == "rides-three" || screen == "rides-loading" { RenderRides.seed(ridesRoot) }
             if screen == "rides-all" || screen.hasPrefix("ride-") { RenderRides.seedHistory(ridesRoot) }
@@ -203,7 +214,10 @@ struct RenderSetup {
             if s == "ride-compare" { model.rides.comparisonChoice = Array(RenderRides.historyIds.prefix(2)); RenderRides.openComparison = true }
             let detail = s == "ride-detail" || s == "ride-graph"
             router.path = detail ? [.ride, .rides, .rideDetail(RenderRides.historyIds.first ?? "")] : [.ride, .rides]
-        case let s where s.hasPrefix("rides-") || s == "home-recording" || s == "home-undo":
+        case "phone-sensors-on", "phone-sensors-off", "phone-sensors-refused":
+            model.rides.open()
+            router.path = [.ride, .recording]
+        case let s where s.hasPrefix("rides-") || s == "home-recording" || s == "home-undo" || s == "phone-sensors-recording":
             // A saved scooter answered by a simulated one, riding: its speed and odometer pushed every second.
             guard let saved = model.activeScooter, let peripheral = saved.peripheralID else { break }
             var transport: RenderSimulatedTransport?
@@ -214,7 +228,7 @@ struct RenderSetup {
             }
             model.connect(saved.id)
             model.rides.open()
-            router.path = s.hasPrefix("rides-") ? [.ride] : []
+            router.path = s.hasPrefix("rides-") ? [.ride] : s == "phone-sensors-recording" ? [.ride, .recording] : []
             var odometer = 12_340
             let pushes = Timer(timeInterval: 1, repeats: true) { _ in
                 odometer += 1
@@ -223,7 +237,7 @@ struct RenderSetup {
             }
             RunLoop.main.add(pushes, forMode: .common)
             func at(_ seconds: Double, _ work: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work) }
-            if s == "rides-recording" || s == "home-recording" || s == "home-undo" { at(1.5) { model.rides.start() } }
+            if s == "rides-recording" || s == "home-recording" || s == "home-undo" || s == "phone-sensors-recording" { at(1.5) { model.rides.start() } }
             if s == "home-undo" { at(3) { model.rides.stop() } }
         case "forget":
             router.path = [.settings, .scooters]
@@ -369,5 +383,19 @@ final class UnavailableTransport: ConnectionTransport {
     func open() { DispatchQueue.main.async { [weak self] in guard let self else { return }; self.events?.transportUnavailable(self.why) } }
     func attach(_ session: Session) {}
     func shutdown() {}
+}
+/// Renders only: the phone's sensors as a stand-in (location allowed or refused, a barometer, device motion) that never
+/// starts CoreLocation or CoreMotion, so no render can hold a real position.
+final class RenderPhoneHardware: PhoneSensorHardware {
+    let refused: Bool
+    init(refused: Bool) { self.refused = refused }
+    var locationPermitted: Bool { !refused }
+    var locationUndecided: Bool { false }
+    var hasBarometer: Bool { true }
+    var motion: PhoneMotionKind { .device }
+    func locationServicesOn() -> Bool { true }
+    func askLocation(_ answered: @escaping (Bool) -> Void) { answered(!refused) }
+    func start(location: Bool, pressure: Bool, motion: Bool, sink: PhoneSensorSink) {}
+    func stop() {}
 }
 #endif

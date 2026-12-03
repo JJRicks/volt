@@ -1,0 +1,343 @@
+// The phone's sensors in a ride (PhoneSensors through RideController) on a ManualScheduler with a sensor double:
+// Android's ScooterService.startPhoneRecording choices (GPS only on screen, with the switch and location allowed),
+// the journal beside the ride (fixes, pressure, motion, the scooter's readings, STOP), location withdrawn mid-ride (a
+// GAP), a short ride's phone files held for Undo and back with it, a ride recovered at launch continuing its phone
+// journal after a GAP, storage that can't be written, the rider's tap asking for location once, and the Recording
+// settings' names and defaults. Synthetic data only (open ocean near 0.5 N, 160 W).
+
+import XCTest
+import VoltKit
+@testable import Volt
+
+private let phoneTestKey = "860012345678"
+
+final class FakePhoneHardware: PhoneSensorHardware {
+    var locationPermitted = true
+    var locationUndecided = false
+    var hasBarometer = true
+    var motion: PhoneMotionKind = .device
+    var servicesOn = true
+    var askAnswer = true
+    private(set) var asks = 0
+    private(set) var started: (location: Bool, pressure: Bool, motion: Bool)?
+    private(set) var starts = 0, stops = 0
+    private(set) weak var sink: PhoneSensorSink?
+
+    func locationServicesOn() -> Bool { servicesOn }
+    func askLocation(_ answered: @escaping (Bool) -> Void) {
+        asks += 1
+        locationUndecided = false
+        locationPermitted = askAnswer
+        answered(askAnswer)
+    }
+    func start(location: Bool, pressure: Bool, motion: Bool, sink: PhoneSensorSink) {
+        started = (location, pressure, motion)
+        starts += 1
+        self.sink = sink
+    }
+    func stop() { stops += 1; started = nil; sink = nil }
+}
+
+final class PhoneSensorsTests: XCTestCase {
+    private var suite: String!
+    private var settings: UserDefaults!
+    private var clock: ManualScheduler!
+    private var transport: RideScooterTransport!
+    private var hardware: FakePhoneHardware!
+    private var model: AppModel!
+    private var scooter: SavedScooter!
+    private var storage: InMemoryScooterListStorage!
+    private var secrets: InMemorySecretBackend!
+    private var root: URL!
+    private var odometer = 12_000
+    private let w0: Int64 = 1_791_806_400_000
+
+    override func setUp() {
+        suite = "volt-phone-tests-\(UUID().uuidString)"
+        settings = UserDefaults(suiteName: suite)!
+        clock = ManualScheduler()
+        storage = InMemoryScooterListStorage()
+        secrets = InMemorySecretBackend()
+        hardware = FakePhoneHardware()
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("volt-phone-tests-\(UUID().uuidString)", isDirectory: true)
+        model = makeModel()
+        scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+        model.store.put(scooter)
+        try? model.keys.save(phoneTestKey, for: scooter.id)
+    }
+
+    override func tearDown() {
+        settings.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    private func makeModel() -> AppModel {
+        let m = AppModel(storage: storage, secrets: secrets, settings: settings,
+                         makeScheduler: { [unowned self] in self.clock }, policyClock: clock, ridesRoot: root, phoneHardware: hardware)
+        m.rides.timerTicks = false
+        m.rides.autoStartPolicy = AutoStartPolicy()
+        m.rides.wallClock = { [unowned self] in self.w0 + self.clock.nowMs }
+        m.phone.wallClock = { [unowned self] in self.w0 + self.clock.nowMs }
+        m.phone.timerFlushes = false
+        m.makeTransport = { [unowned self] _, _ in
+            let t = RideScooterTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
+            self.transport = t
+            return t
+        }
+        return m
+    }
+
+    private func settle(_ m: AppModel? = nil, _ until: () -> Bool = { true }, timeout: TimeInterval = 30) {
+        let m = m ?? model!
+        let end = Date().addingTimeInterval(timeout)
+        repeat {
+            m.rides.drain(); m.phone.drain()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        } while !until() && Date() < end
+        m.rides.drain(); m.phone.drain()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    }
+
+    private func openAndConnect(visible: Bool = true) throws {
+        model.appVisible(true)
+        clock.advance(3_000)
+        settle { self.model.rides.storageReady && self.model.rides.history == .loaded }
+        XCTAssertEqual(model.connection?.phase, .ready)
+        if !visible { model.appVisible(false) }
+    }
+
+    /// One second of riding: the scooter's push, a fix heading north, the barometer, motion, then the tick and a flush.
+    private func ride(seconds: Int, fixes: Bool = true) {
+        for _ in 0..<seconds {
+            odometer += 1
+            transport.ride(speedTenths: 180, odometerTenths: odometer)
+            clock.advance(1_000)
+            let now = clock.nowMs
+            if fixes, let sink = hardware.sink {
+                sink.fix(.init(wallMs: w0 + now, monoMs: now, latitude: 0.5 + Double(now) * 5e-8, longitude: -160.0, horizontalAccuracy: 4.5,
+                               speed: 5.0, speedAccuracy: 0.4, altitude: 12.25, verticalAccuracy: 3.0))
+            }
+            hardware.sink?.pressure(kPa: 101.3, monoMs: now)
+            hardware.sink?.motion(.init(monoMs: now, gravity: (0, 0, -1), user: (0.1, 0, 0), quaternion: (0, 0, 0, 1), calibration: 2))
+            model.rides.tick()
+            settle()
+            model.phone.flush()
+        }
+        settle()
+    }
+
+    private func phoneText(_ id: String) throws -> String {
+        try String(contentsOf: root.appendingPathComponent("phone-rides/\(id)-phone.csv"), encoding: .utf8)
+    }
+
+    private func events(_ text: String) -> [String] {
+        text.split(separator: "\n").dropFirst().map { String($0.split(separator: ",", maxSplits: 1, omittingEmptySubsequences: false)[0]) }
+    }
+
+    // MARK: a ride
+
+    func testARideRecordsThePhonesSensorsBesideItsJournal() throws {
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        settle { self.hardware.started != nil }
+        XCTAssertEqual(hardware.started?.location, true, "on screen, switch on, location allowed")
+        XCTAssertEqual(hardware.started?.pressure, true)
+        XCTAssertEqual(hardware.started?.motion, true)
+        let id = try XCTUnwrap(model.rides.active?.id)
+        ride(seconds: 30)
+        XCTAssertEqual(model.phone.statusNow(), "GPS recording · barometer · experimental motion")
+        XCTAssertEqual(model.phone.flags, [.gps(.recording), .barometer, .motionExperimental])
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        settle()
+        XCTAssertEqual(hardware.stops, 1)
+        XCTAssertFalse(model.phone.running)
+        let text = try phoneText(id)
+        XCTAssertTrue(text.hasPrefix(PhoneRideJournal.header + "START,"))
+        let e = events(text)
+        XCTAssertEqual(e.first, "START")
+        XCTAssertEqual(e.last, "STOP")
+        XCTAssertEqual(e.filter { $0 == "GPS" }.count, 30)
+        XCTAssertEqual(e.filter { $0 == "PRESSURE" }.count, 30)
+        XCTAssertEqual(e.filter { $0 == "MOTION" }.count, 30)
+        XCTAssertEqual(e.filter { $0 == "TELEMETRY" }.count, 30)
+        XCTAssertFalse(e.contains("GAP"))
+        // The scooter's speed rides along (18.0 km/h, fresh).
+        XCTAssertTrue(text.contains("TELEMETRY,") && text.contains(",18.0,"), "the scooter's speed beside the fixes")
+        let motion = try String(contentsOf: root.appendingPathComponent("phone-rides/\(id)-motion.csv"), encoding: .utf8)
+        XCTAssertEqual(motion.split(separator: "\n").count, 31, "the header and one line a second")
+        XCTAssertEqual(model.phone.statusNow(), "Phone sensors idle")
+    }
+
+    func testGpsStartsOnlyOnScreenWithTheSwitchAndLocationAllowed() throws {
+        // Out of sight at the start (Android's `visible`): barometer and motion, no route.
+        try openAndConnect(visible: false)
+        XCTAssertEqual(model.rides.start(), .started)
+        settle { self.hardware.started != nil }
+        XCTAssertEqual(hardware.started?.location, false)
+        XCTAssertEqual(model.phone.statusNow(), "GPS off · barometer · experimental motion")
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        settle()
+        // Location refused: no route, Android's words.
+        model.appVisible(true)
+        hardware.locationPermitted = false
+        XCTAssertEqual(model.rides.start(), .started)
+        settle { self.hardware.started != nil }
+        XCTAssertEqual(hardware.started?.location, false)
+        XCTAssertEqual(model.phone.statusNow(), "Location permission not granted · barometer · experimental motion")
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        settle()
+        // GPS route switched off; Motion sensors off; no barometer: Android's statuses.
+        hardware.locationPermitted = true
+        hardware.hasBarometer = false
+        settings.set(false, forKey: PrefsRegistry.App.phoneGps.name)
+        settings.set(false, forKey: PrefsRegistry.App.phoneMotion.name)
+        XCTAssertEqual(model.rides.start(), .started)
+        settle { self.hardware.started != nil }
+        XCTAssertEqual(hardware.started?.location, false)
+        XCTAssertEqual(hardware.started?.motion, false)
+        XCTAssertEqual(model.phone.statusNow(), "GPS off")
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        settle()
+        // Location services off on the phone.
+        settings.set(true, forKey: PrefsRegistry.App.phoneGps.name)
+        hardware.servicesOn = false
+        XCTAssertEqual(model.rides.start(), .started)
+        settle { self.hardware.started != nil }
+        XCTAssertEqual(hardware.started?.location, false)
+        XCTAssertEqual(model.phone.statusNow(), "Location is off")
+    }
+
+    func testLocationWithdrawnMidRideIsAGapAndItsReturnWaitsForAFix() throws {
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        settle { self.hardware.started != nil }
+        let id = try XCTUnwrap(model.rides.active?.id)
+        ride(seconds: 3)
+        hardware.sink?.locationLost()
+        settle()
+        XCTAssertEqual(model.phone.statusNow(), "GPS signal unavailable · barometer · experimental motion")
+        ride(seconds: 2, fixes: false)
+        hardware.sink?.locationBack()
+        settle()
+        XCTAssertEqual(model.phone.statusNow(), "Waiting for GPS · barometer · experimental motion")
+        ride(seconds: 2)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        settle()
+        let e = events(try phoneText(id))
+        XCTAssertEqual(e.filter { $0 == "GAP" }.count, 1)
+        XCTAssertEqual(e.filter { $0 == "GPS" }.count, 5)
+    }
+
+    func testAStaleOrInaccurateFixIsDroppedAsAndroidDropsIt() throws {
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        settle { self.hardware.started != nil }
+        let id = try XCTUnwrap(model.rides.active?.id)
+        clock.advance(20_000)
+        let now = clock.nowMs
+        hardware.sink?.fix(.init(wallMs: w0 + now - 11_000, monoMs: now - 11_000, latitude: 0.5, longitude: -160, horizontalAccuracy: 4))
+        hardware.sink?.fix(.init(wallMs: w0 + now, monoMs: now, latitude: 0.5, longitude: -160, horizontalAccuracy: -1))
+        hardware.sink?.fix(.init(wallMs: w0 + now, monoMs: now, latitude: 0.5, longitude: -160, horizontalAccuracy: 6))
+        settle()
+        model.phone.flush()
+        XCTAssertEqual(events(try phoneText(id)).filter { $0 == "GPS" }.count, 1)
+    }
+
+    // MARK: short ride, Undo, recovery
+
+    func testAShortRidesPhoneFilesAreHeldAndComeBackWithUndo() throws {
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        settle { self.hardware.started != nil }
+        let id = try XCTUnwrap(model.rides.active?.id)
+        for _ in 0..<3 { clock.advance(1_000); model.rides.tick(); settle() }
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        settle()
+        let offer = try XCTUnwrap(model.rides.undoOffer)
+        XCTAssertEqual(offer.rideId, id)
+        let phone = root.appendingPathComponent("phone-rides/\(id)-phone.csv")
+        let held = root.appendingPathComponent("rides-held/\(id)/\(id)-phone.csv")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: phone.path), "discardPhoneRide: moved to the held entry")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: held.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("rides-held/\(id)/\(id)-motion.csv").path))
+        model.rides.undo(id)
+        settle { !self.model.rides.rides.isEmpty }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: phone.path), "back beside the ride")
+        XCTAssertEqual(events(try phoneText(id)).last, "STOP")
+    }
+
+    func testARideRecoveredAtLaunchContinuesItsPhoneJournalAfterAGap() throws {
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        settle { self.hardware.started != nil }
+        let id = try XCTUnwrap(model.rides.active?.id)
+        ride(seconds: 5)
+        // Volt is ended mid-ride with a torn last line; iOS relaunches it out of sight (no STOP was written).
+        let url = root.appendingPathComponent("phone-rides/\(id)-phone.csv")
+        let h = try FileHandle(forWritingTo: url)
+        try h.seekToEnd(); try h.write(contentsOf: Data("GPS,17918".utf8)); try h.close()
+        let relaunchedHardware = FakePhoneHardware()
+        hardware = relaunchedHardware
+        let relaunched = makeModel()
+        relaunched.rides.open()
+        settle(relaunched) { relaunched.rides.storageReady && relaunchedHardware.started != nil }
+        XCTAssertEqual(relaunched.rides.active?.id, id)
+        XCTAssertEqual(relaunchedHardware.started?.location, false, "relaunched out of sight: no route until the next ride")
+        XCTAssertEqual(relaunchedHardware.started?.pressure, true)
+        let text = try phoneText(id)
+        XCTAssertFalse(text.contains("GPS,17918"), "the torn line was cut (repairTail)")
+        XCTAssertEqual(text.components(separatedBy: PhoneRideJournal.header).count, 2, "one header")
+        let e = events(text)
+        XCTAssertEqual(e.last, "GAP", "the restart's boundary")
+        XCTAssertEqual(e.filter { $0 == "START" }.count, 1)
+        XCTAssertEqual(e.filter { $0 == "GPS" }.count, 5)
+    }
+
+    func testStorageThatCantBeWrittenLeavesTheRideRecording() throws {
+        // phone-rides is a file: the journal can't start (Android's storage error); the ride itself records.
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: root.appendingPathComponent("phone-rides").path, contents: Data())
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        settle()
+        XCTAssertEqual(model.phone.statusNow(), "Phone sensor storage unavailable")
+        XCTAssertEqual(model.phone.flags, [.storageError])
+        XCTAssertNil(hardware.started, "no sensors without somewhere to write them")
+        XCTAssertTrue(model.rides.recording)
+    }
+
+    // MARK: asking, settings
+
+    func testTheRidersTapAsksForLocationOnceAndOnlyWithGpsRouteOn() {
+        hardware.locationUndecided = true
+        hardware.locationPermitted = false
+        settings.set(false, forKey: PrefsRegistry.App.phoneGps.name)
+        var ran = 0
+        model.phone.askLocationIfNeeded { ran += 1 }
+        XCTAssertEqual(hardware.asks, 0, "GPS route off: nothing to ask")
+        settings.set(true, forKey: PrefsRegistry.App.phoneGps.name)
+        model.phone.askLocationIfNeeded { ran += 1 }
+        model.phone.askLocationIfNeeded { ran += 1 }
+        XCTAssertEqual(hardware.asks, 1, "asked once; answered, never again")
+        XCTAssertEqual(ran, 3, "the start goes ahead after the answer either way")
+    }
+
+    func testTheRecordingSettingsNamesAndDefaults() {
+        XCTAssertEqual(PrefsRegistry.App.phoneGps.name, "phone_gps")
+        XCTAssertEqual(PrefsRegistry.App.phoneMotion.name, "phone_motion")
+        XCTAssertEqual(PrefsRegistry.App.phoneGps.defaultValue, true)
+        XCTAssertEqual(PrefsRegistry.App.phoneMotion.defaultValue, true)
+        XCTAssertEqual(L.recordingSettings, "Recording settings")
+        XCTAssertEqual(L.phoneSensors, "Phone sensors")
+        XCTAssertEqual(L.gpsRoute, "GPS route")
+        XCTAssertEqual(L.gpsRouteSub, "Only while recording")
+        XCTAssertEqual(L.barometerElevation, "Barometer elevation")
+        XCTAssertEqual(L.barometerAuto, "Auto")
+        XCTAssertEqual(L.barometerGps, "GPS altitude")
+        XCTAssertEqual(L.motionSensors, "Motion sensors")
+        XCTAssertEqual(L.labBadge, "LAB")
+        XCTAssertEqual(L.switchExperimental(L.motionSensors), "Motion sensors, experimental")
+        XCTAssertEqual(L.nextRide, "Next ride")
+        XCTAssertEqual(L.locationNotGranted, "Location permission not granted")
+    }
+}

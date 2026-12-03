@@ -3,7 +3,7 @@
 // (RideTotalsView), and the three most recent rides, with Android's placeholder rows while they load.
 //
 // Left out until the iPhone has them (work/ios-port/ride-screens-STATE.md): the Riding mode tile, the live card's
-// sensor icons, chart and Notes, the rows' ride details, All rides & compare, the Recording and Riding settings links,
+// sensor icons, chart and Notes, the rows' ride details, All rides & compare, the Riding settings link,
 // and Ride backups.
 
 import SwiftUI
@@ -71,6 +71,11 @@ private struct RidePageBody: View {
             // RideTotalsView: gone until the rides are read, and while there are no saved rides.
             if rides.history == .loaded && !rides.rides.isEmpty { RideTotalsTiles(totals: rides.totals(), units: units) }
             RecentRidesSection(rides: rides, units: units)
+            // HubPages.RIDE's settings link (Riding settings waits for riding mode).
+            SettingsGroup {
+                SettingsLinkRow(title: L.recordingSettings, route: .recording)
+                    .accessibilityIdentifier("ride-recording-settings")
+            }
         }
         .navigationTitle("")
         .onAppear { rides.open() }
@@ -82,8 +87,12 @@ private struct RidePageBody: View {
             model.exitSimulation()
             return
         }
-        rides.start()
-        if rides.recording { model.notices.askFromTap() } // starting a recording: the one notifications prompt (Notifications/)
+        // With GPS route on and location never asked, the rider's tap asks first, so the ride starts with its route
+        // (MoreScreen.offerRideLocation: answered before the start).
+        model.phone.askLocationIfNeeded {
+            rides.start()
+            if rides.recording { model.notices.askFromTap() } // starting a recording: the one notifications prompt (Notifications/)
+        }
     }
 }
 

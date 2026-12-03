@@ -146,6 +146,8 @@ struct SettingsToggleRow: View {
     let title: String
     /// Android's caption under the row's title (preferenceToggle's sub-line), if any.
     var subtitle: String? = nil
+    /// The orange LAB badge after the title (RidesScreen.labBadge), if any.
+    var badge: String? = nil
     @Binding var isOn: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -171,10 +173,20 @@ struct SettingsToggleRow: View {
 
     private var label: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(VoltType.body.font)
-                .foregroundStyle(VoltPalette.text)
-                .fixedSize(horizontal: false, vertical: true)
+            if let badge {
+                HStack(spacing: 8) {
+                    Text(title)
+                        .font(VoltType.body.font)
+                        .foregroundStyle(VoltPalette.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    LabBadge(text: badge)
+                }
+            } else {
+                Text(title)
+                    .font(VoltType.body.font)
+                    .foregroundStyle(VoltPalette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let subtitle {
                 Text(subtitle)
                     .font(VoltType.caption.font)
@@ -182,5 +194,24 @@ struct SettingsToggleRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+}
+
+
+/// RidesScreen.labBadge: the orange LAB tag (10.5 pt bold capitals, a little apart, in an orange outline).
+struct LabBadge: View {
+    let text: String
+    @ScaledMetric(relativeTo: .caption2) private var size: CGFloat = 10.5
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: size, weight: .bold))
+            .kerning(size * 0.08)
+            .lineLimit(1)
+            .fixedSize()
+            .foregroundStyle(VoltPalette.lab)
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(VoltPalette.lab.opacity(0.47), lineWidth: 1))
+            .accessibilityHidden(true)
     }
 }

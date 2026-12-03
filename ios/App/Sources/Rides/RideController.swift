@@ -151,7 +151,7 @@ final class RideController: ObservableObject {
                     active = summary
                     // A failed save there is handled as every failed stop (Retry save), and the ride isn't resumed over
                     // what that save may have written: no record steps until a stop succeeds.
-                    if staleFailed { stepsHeld = true; stopFailed() } else if summary != nil { startTicking() }
+                    if staleFailed { stepsHeld = true; stopFailed() } else if summary != nil { startTicking(); phoneStart() }
                     if let stale { stopped(stale) }
                     then?()
                     loadRecent()
@@ -257,7 +257,10 @@ final class RideController: ObservableObject {
     /// Undo: the held ride comes back as a kept one (ScooterService.undoShortRide).
     func undo(_ id: String) {
         if undoOffer?.rideId == id { undoOffer = nil }
-        let back = queue.sync { recorder?.undo(id) ?? false }
+        // A phone recorder still finishing that ride moves its files first.
+        phone?.drain()
+        let phoneFiles = phone?.files(id) ?? []
+        let back = queue.sync { recorder?.undo(id, phoneFiles: phoneFiles) ?? false }
         if back { loadRecent() }
     }
 
@@ -400,7 +403,18 @@ final class RideController: ObservableObject {
         pause = .none
         refreshActive()
         startTicking()
+        phoneStart()
         onRecordingChanged?()
+    }
+
+    /// The phone's sensors in the ride (PhoneSensors; nil in tests that don't ask for them).
+    var phone: PhoneSensors?
+
+    /// startPhoneRecording: the recording (new or recovered) records the phone's sensors too.
+    private func phoneStart() {
+        guard let phone, let id = active?.id else { return }
+        let f = facts()
+        phone.rideStarted(id, visible: f.visible, simulating: f.simulating)
     }
 
     /// AppModel: the recording reason changed (WorkReasons.recording), so the work policy runs again.
@@ -445,6 +459,7 @@ final class RideController: ObservableObject {
         let f = facts()
         let now = clock.nowMs, wall = wallClock()
         lastTickMs = now
+        phone?.telemetry(wallMs: wall, nowMono: now, recordsReadings: f.link.recordsReadings, metrics: f.metrics)
         let enabled = autoStopOn
         let epoch = rideEpoch
         // Off the main thread; the card follows when the step is done.
@@ -537,7 +552,10 @@ final class RideController: ObservableObject {
         recordingError = nil
         pause = .none
         active = nil; latestPoint = nil
-        queue.sync { queueError = nil; lastLink = nil }
+        let held = queue.sync { () -> RideHold? in queueError = nil; lastLink = nil; return library?.hold }
+        // stopPhoneRecording, then discardPhoneRide for a ride too short to keep: its phone files join it for Undo.
+        phone?.rideStopped(discarded: outcome?.discarded == true ? outcome?.rideId : nil,
+                           hold: { id, files in held?.add(id, files: files) ?? false })
         if let outcome {
             if outcome.discarded { undoOffer = UndoOffer(rideId: outcome.rideId, offeredMs: clock.nowMs, onScreen: facts().visible) }
             // Parked, went quiet or no motion: "Ride saved automatically" (a charge's end says nothing).
@@ -552,6 +570,7 @@ final class RideController: ObservableObject {
     func serviceEnded() {
         let now = clock.nowMs, wall = wallClock()
         queue.sync { recorder?.serviceEnded(wallMs: wall, monoMs: now) }
+        phone?.flush()
     }
 
     // MARK: recent rides

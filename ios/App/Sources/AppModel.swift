@@ -19,6 +19,8 @@ final class AppModel: ObservableObject {
     let maintenance: MaintenanceBook
     /// Ride recording and the recent rides (RideController).
     let rides: RideController
+    /// The phone's GPS, barometer and motion in a ride (PhoneSensors).
+    let phone: PhoneSensors
     /// The rider's Disconnects (BleController.intentionalDisconnectSequence): each cancels a ride's automatic end.
     private(set) var riderDisconnects: Int64 = 0
     private let makeScheduler: () -> SessionScheduler
@@ -46,11 +48,14 @@ final class AppModel: ObservableObject {
     init(storage: ScooterListStorage, secrets: SecretBackend, bluetooth: BluetoothHub = BluetoothHub(),
          settings: UserDefaults = .standard,
          makeScheduler: @escaping () -> SessionScheduler = { DispatchSessionScheduler() },
-         policyClock: SessionScheduler? = nil, ridesRoot: URL? = nil) {
+         policyClock: SessionScheduler? = nil, ridesRoot: URL? = nil, phoneHardware: PhoneSensorHardware? = nil) {
         self.settings = settings
         maintenance = MaintenanceBook(storage: UserDefaultsMaintenanceStorage(settings))
         self.policyClock = policyClock ?? DispatchSessionScheduler()
         rides = RideController(root: ridesRoot ?? RideController.applicationSupport(), settings: settings, clock: self.policyClock)
+        phone = PhoneSensors(root: ridesRoot ?? RideController.applicationSupport(), settings: settings, clock: self.policyClock,
+                             hardware: phoneHardware ?? DevicePhoneSensors(clock: self.policyClock))
+        rides.phone = phone
         store = SavedScooterStore(storage: storage)
         keys = OwnerKeyStore(backend: secrets)
         self.bluetooth = bluetooth

@@ -47,7 +47,7 @@ public final class PhoneRideJournal {
     public struct StoreError: Error, Equatable { public let message: String; init(_ m: String) { message = m } }
 
     /// The ride id's rule ([a-zA-Z0-9-]{1,80}), else Android's "Invalid ride ID".
-    static func valid(_ id: String) -> Bool {
+    public static func valid(_ id: String) -> Bool {
         guard (1...80).contains(id.utf8.count) else { return false }
         return id.utf8.allSatisfy { c in (c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) || c == 0x2D }
     }

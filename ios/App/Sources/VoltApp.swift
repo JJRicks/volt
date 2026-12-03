@@ -78,6 +78,8 @@ enum Route: Hashable {
     /// HubPages.RIDE_RIDES (All rides & compare) and a ride's details.
     case rides
     case rideDetail(String)
+    /// HubPages.RIDE_RECORDING: Recording settings (the phone sensors).
+    case recording
     /// Settings › About & permissions (HubPages.SETTINGS_ABOUT).
     case about
     /// Service (HubPages.SERVICE) and its Maintenance reminders (HubPages.SERVICE_MAINTENANCE).
@@ -133,6 +135,7 @@ struct RootView: View {
                     case .ride: RidePageView()
                     case .rides: AllRidesView()
                     case .rideDetail(let id): RideDetailView(id: id)
+                    case .recording: RecordingSettingsView()
                     case .about: AboutView()
                     case .service: ServiceView()
                     case .maintenance: MaintenanceScreenView()
