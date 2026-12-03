@@ -175,6 +175,8 @@ final class AppModel: ObservableObject {
         try? keys.remove(for: id)
         LastKnownStore(defaults: settings).remove(id)
         maintenance.forget(id)
+        // Its odometer record goes, kept by serial so setting the same scooter up again still carries a reset over.
+        odometerCarry.forget(id.uuidString, serial: store.scooter(id)?.serial)
         store.remove(id)
         return true
     }
@@ -235,6 +237,7 @@ final class AppModel: ObservableObject {
         c.onLastKnown = { lastKnown.save($0, for: id) }
         c.onOdometer = { [weak maintenance] km, bits in maintenance?.observe(id.uuidString, km: km, bits: bits) }
         wireOffHold(c, id)
+        wireOdometerCarry(c, id)
         c.onStopped = { failure in
             // A new key is dropped only when the scooter refused it; any other stop (another scooter, unsupported
             // firmware...) keeps it for the next attempt and shows the real failure. The saved key was never touched.

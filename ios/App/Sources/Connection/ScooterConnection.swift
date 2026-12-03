@@ -143,6 +143,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// field's width (32 for the simulation, as Android's simulating() gives). Never a restored last-known reading.
     var onOdometer: ((_ km: Double, _ bits: Int) -> Void)?
     private var odometerReadingMs: Int64 = -1
+    /// Each new real odometer reading for the carry-over: km, field bits, the v1 report's 32-bit bytes, its frame.
+    var onOdometerReading: ((_ km: Double, _ bits: Int, _ extended: Bool, _ frame: Int64) -> Void)?
+    /// The odometer Home shows for a raw reading (live or kept, its bits, extended, when it was seen).
+    var odometerShown: ((_ raw: Double, _ live: Bool, _ bits: Int, _ extended: Bool, _ capturedWallMs: Int64) -> Double)?
     /// The telemetry is a session's (not restored from an earlier one): only that is kept again.
     private var telemetryFromSession = false
     /// The readings kept from before this session (restored, or an earlier session's), all last known: Home shows
@@ -417,8 +421,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     func refresh() {
         publishControls()
         guard let telemetry else { return }
-        let next = DashboardReadings(telemetry: shownTelemetry(telemetry), nowMs: scheduler.nowMs, linkUp: phase == .ready,
-                                     driveModeProduct: driveModeProduct, currentSigned: powerSign.signedNow)
+        let next = carried(DashboardReadings(telemetry: shownTelemetry(telemetry), nowMs: scheduler.nowMs, linkUp: phase == .ready,
+                                             driveModeProduct: driveModeProduct, currentSigned: powerSign.signedNow), telemetry)
         if next != readings { readings = next }
         updateCharging(observe: false)
     }
@@ -522,17 +526,31 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         // The lock bar and the Controls page follow every report too.
         publishControls()
         guard let telemetry else { return }
-        let next = DashboardReadings(telemetry: shownTelemetry(telemetry), nowMs: scheduler.nowMs, linkUp: phase == .ready,
-                                     driveModeProduct: driveModeProduct, currentSigned: powerSign.signedNow)
+        let next = carried(DashboardReadings(telemetry: shownTelemetry(telemetry), nowMs: scheduler.nowMs, linkUp: phase == .ready,
+                                             driveModeProduct: driveModeProduct, currentSigned: powerSign.signedNow), telemetry)
         if next != readings { readings = next }
         updateCharging(observe: true)
     }
 
     private func feedOdometer(_ t: Telemetry) {
-        guard let onOdometer, let m = t.metric(MaintenanceView.odometerKey), let km = m.numericValue,
+        guard let m = t.metric(MaintenanceView.odometerKey), let km = m.numericValue,
               m.updatedMs > 0, m.updatedMs != odometerReadingMs else { return }
         odometerReadingMs = m.updatedMs
-        onOdometer(km, isSimulated ? MaintenanceDistance.bits32 : t.odometerBits)
+        onOdometer?(km, isSimulated ? MaintenanceDistance.bits32 : t.odometerBits)
+        // The odometer carry-over (OdometerCarry): real scooters only, each reading once, its frame its update time.
+        if !isSimulated { onOdometerReading?(km, t.odometerBits, t.odometerExtended, m.updatedMs) }
+    }
+
+    /// Home's odometer (and riding mode's) with anything carried over from before a reset (OdometerCarry's shownKm);
+    /// every other reading, and the raw odometer rides, range and maintenance use, stay as the scooter sent them.
+    private func carried(_ r: DashboardReadings, _ t: Telemetry) -> DashboardReadings {
+        guard let odometerShown, !isSimulated, let raw = r.odometer.raw else { return r }
+        let wall = lastSeen.flatMap { DisplayTime.wallMs($0) } ?? 0
+        let km = odometerShown(raw, r.odometer.live, t.odometerBits, t.odometerExtended, wall)
+        guard km.isFinite, km != raw else { return r }
+        var out = r
+        out.odometer = ReadingValue(number: JavaFormat.fixed(km, 1), unit: r.odometer.unit, raw: km, live: r.odometer.live)
+        return out
     }
 
     /// The owner check gets an answer within ownerCheckDeadlineMs, or this attempt fails and reconnects (a reply lost

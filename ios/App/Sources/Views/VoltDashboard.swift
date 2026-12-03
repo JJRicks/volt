@@ -35,6 +35,8 @@ struct VoltDashboard: View {
     /// The battery card's top row (the percentage and range line) and the whole card, for the photo's height
     /// (TopArea.parkedPhotoHeight): the words' height at least, growing into the area's spare height up to its side.
     @State private var rowHeight: CGFloat = 0
+    @State private var showingCarry = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tileHeight: CGFloat = 0
     @State private var photoShownHeight: CGFloat = 0
 
@@ -65,6 +67,9 @@ struct VoltDashboard: View {
                 // once the readings (and the charging view above it) are in.
                 // Renders of Home's subjects (a check due: Service's dot) bring the list's foot on screen.
                 // The connection details over Home (renders).
+                if RenderSetup.current?.screen == "home-odometer-carry-sheet" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) { showingCarry = true }
+                }
                 if RenderSetup.current?.screen == "home-connection" {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { showingDetails = true }
                 }
@@ -242,10 +247,10 @@ struct VoltDashboard: View {
                 let keys = model.homeReadingKeys()
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: 16) {
-                        ForEach(keys, id: \.self) { reading($0).frame(maxWidth: .infinity, alignment: .leading) }
+                        ForEach(keys, id: \.self) { readingCell($0).frame(maxWidth: .infinity, alignment: .leading) }
                     }
                     VStack(alignment: .leading, spacing: 8) {
-                        ForEach(keys, id: \.self) { reading($0) }
+                        ForEach(keys, id: \.self) { readingCell($0) }
                     }
                 }
                 .padding(.top, VoltMetrics.batteryBarAbove)
@@ -315,6 +320,30 @@ struct VoltDashboard: View {
     }
 
     /// One overview reading: Odometer and Drive mode as before; any other as Data's readings show it (MoreReadingsView).
+    /// A battery-card reading; the odometer, while anything is carried over from before a reset, opens the
+    /// explanation on a tap and, until opened once, has the orange cue (DashboardScreen.markOdometer).
+    @ViewBuilder private func readingCell(_ key: String) -> some View {
+        let pair = reading(key)
+        if key == HomeReadings.odometer, let record = model.odometerRecord, record.carriedKm > 0 {
+            let moving = state.r.speed.live && (state.r.speed.raw ?? 0) > 0
+            let style = OdometerAttention.style(unacknowledged: record.unacknowledged, opens: true, motion: !reduceMotion, riding: false, moving: moving)
+            Button { showingCarry = true } label: {
+                pair
+                    .overlay(alignment: .topTrailing) {
+                        if style != .NONE { OdometerCarryDot(ringing: style == .SONAR).offset(x: 14, y: 6) }
+                    }
+                    .frame(minHeight: 48, alignment: .topLeading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(style == .NONE ? Text(L.odometer + ", " + pair.value.number + " " + pair.value.unit)
+                                : Text(TextCatalog.string("dashboard_odometer_carry_spoken", L.odometer + ", " + pair.value.number + " " + pair.value.unit)))
+            .sheet(isPresented: $showingCarry) { OdometerCarrySheet() }
+        } else {
+            pair
+        }
+    }
+
     private func reading(_ key: String) -> Pair {
         if key == HomeReadings.odometer { return Pair(label: L.odometer, value: ValueText(state.r.odometer)) }
         if key == HomeReadings.driveMode { return Pair(label: L.driveMode, value: modeValue, accent: true) }
