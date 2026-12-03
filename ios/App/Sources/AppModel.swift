@@ -56,6 +56,7 @@ final class AppModel: ObservableObject {
     private(set) lazy var chargeAlerts = ChargeAlertHub(model: self, defaults: settings) // battery alerts (Views/Battery/ChargeAlertHub.swift)
     /// Charge recording, Charge history and what the saved charges teach (ChargeRecordingController; AppModel+Charging).
     private(set) lazy var charges = makeCharges()
+    private(set) lazy var chargeLive = ChargeLiveHub(model: self, defaults: settings) // Live charging (Charging/ChargeLiveHub.swift)
     private(set) lazy var notices: Notices = makeNotices() // notifications (Notifications/NoticeWiring.swift)
     private(set) lazy var restoration = RestorationHost(model: self) // Bluetooth state restoration (Connection/Restoration.swift)
     private var refreshTimer: Timer?
@@ -440,7 +441,7 @@ final class AppModel: ObservableObject {
                     chargeRecording: charges.recording, // isChargeRecording(): charge recording
                     holding: chargeSchedule.holding, // holding(): Charge done by measuring, a schedule test (no keep-on yet)
                     chargeAlertHold: chargeAlerts.hold,  // chargeAlertHold(): a watched charge alert or its alarm
-                    chargeLiveHold: false,   // chargeLiveHold(): Live charging
+                    chargeLiveHold: chargeLive.holding, // chargeLiveHold(): Live charging
                     phoneSaving: false)      // phoneSaving(): a phone ride being saved
     }
 

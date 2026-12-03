@@ -134,4 +134,6 @@
     <string name="ios_setup_qr_not_key">That QR code doesn\'t hold an owner key.</string>
     <string name="ios_setup_shared_unsupported">Shared-rider keys can\'t be used on iPhone yet. Use the owner\'s key.</string>
     <string name="ios_setup_pick_saved">Already saved. Use it from My scooters.</string>
+    <string name="ios_charge_live_off">Live Activities are off</string>
+    <string name="ios_charge_live_perm">Live Activities are off for Volt in Settings, so the live charging card can\'t show.</string>
 </resources>
