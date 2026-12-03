@@ -30,6 +30,10 @@ struct WidgetsDock: View {
         let registry = AreaRegistry.shared.subjects
         let room = max(0, width - 2 * 14 - 2 * 4)
         let shown = WidgetsDockRule.subjects(width: room, textScale: WidgetsGrid.textScale(typeSize), available: Set(registry.keys))
+        VStack(spacing: 0) {
+        // The grab handle (51 x 6, the outline colour); the "All" item opens the sheet it stands for.
+        Capsule().fill(VoltPalette.outline).frame(width: 51, height: 6).padding(.top, 4).padding(.bottom, 2)
+            .accessibilityHidden(true)
         HStack(spacing: 0) {
             ForEach(shown, id: \.self) { id in
                 if let subject = registry[id] {
@@ -44,10 +48,11 @@ struct WidgetsDock: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(TextCatalog.string("hub_dock_all"))
         }
-        .padding(.horizontal, 4).padding(.top, 14).padding(.bottom, 4)
+        }
+        .padding(.horizontal, 4).padding(.top, 4).padding(.bottom, 4)
         .frame(maxWidth: .infinity)
         .background(
-            UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous)
+            UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous)
                 .fill(VoltPalette.surface).ignoresSafeArea(edges: .bottom)
                 .shadow(color: .black.opacity(0.12), radius: 8, y: -2)
         )
@@ -67,12 +72,12 @@ struct WidgetsDock: View {
     private func item(icon: String, name: String) -> some View {
         VStack(spacing: 6) {
             Group {
-                if icon == "more" { Image(systemName: "ellipsis").font(.system(size: 18, weight: .bold)) }
-                else { VoltLineIcon(key: icon, size: 22, fallback: CleanSubjectsList.symbol(icon)) }
+                if icon == "more" { Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold)) }
+                else { VoltLineIcon(key: icon, size: 20, fallback: CleanSubjectsList.symbol(icon)) }
             }
             .foregroundStyle(VoltPalette.accentText)
-            .frame(width: 44, height: 44)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.raised))
+            .frame(width: 39, height: 39)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(VoltPalette.raised))
             Text(name).font(VoltTypeSpec(.regular, 12, .footnote).font).foregroundStyle(VoltPalette.muted).lineLimit(1).fixedSize()
         }
         .frame(maxWidth: .infinity, minHeight: 60)
