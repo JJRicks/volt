@@ -307,9 +307,23 @@ struct VoltDashboard: View {
         let readings = connection?.readings
         let metric = readings?.groups.lazy.flatMap(\.metrics).first { $0.key == key }
         guard let metric, let readings else { return Pair(label: HomeStylePage.name(key), value: ValueText(text: L.noReading, live: false)) }
-        let text = MoreReadingsView.value(metric, signed: readings.currentSigned, units: UnitPreferences.units(), temperature: UnitPreferences.temperature())
-        return Pair(label: MoreReadingsView.label(metric, signed: readings.currentSigned),
+        let text = VoltDashboard.readingValue(metric, signed: readings.currentSigned)
+        return Pair(label: VoltDashboard.readingLabel(metric, signed: readings.currentSigned),
                     value: ValueText(text: text, live: readings.liveKeys.contains(key)))
+    }
+
+    /// A reading's name and value as Data's readings show them (MoreReadingsView's ReadingsList.label and .value):
+    /// a direction-less current or power says so and shows its magnitude; units from the unit settings.
+    static func readingLabel(_ m: Metric, signed: Bool) -> String {
+        guard !signed, m.key == "current_a" || m.key == "power_w" else { return ScooterReadingLabels.label(m.key, fallback: m.label) }
+        return (m.key == "current_a" ? L.current : L.power) + " (" + L.directionUnknown + ")"
+    }
+
+    static func readingValue(_ m: Metric, signed: Bool) -> String {
+        var raw: String? = m.value
+        if !signed, m.key == "current_a" || m.key == "power_w", let v = m.value, v.hasPrefix("-") { raw = String(v.dropFirst()) }
+        return ReadingText.liveStats(key: m.key, value: raw ?? L.noReading, number: m.numericValue, units: UnitPreferences.units(),
+                                     temperature: UnitPreferences.temperature()) ?? L.noReading
     }
 
     private var modeValue: ValueText { ValueText(text: state.r.driveMode ?? L.noReading, live: state.r.driveModeLive) }
