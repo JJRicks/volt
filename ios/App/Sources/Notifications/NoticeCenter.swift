@@ -38,9 +38,20 @@ struct NoticeRequest: Equatable {
     /// When it should appear: nil now; else the wall time as local date and time fields, so a notice planned for a day
     /// follows the phone's zone, as Android's daily check does.
     var at: DateComponents?
+    /// How it interrupts: passive (Android's quiet channels, every notice but the battery alerts), active (the battery
+    /// alerts' channel, IMPORTANCE_HIGH) or time-sensitive (the sounding alarm, the owner's choice for the battery alarm).
+    var level: NoticeLevel = .passive
+    /// The phone's default notification sound (the battery alarm only; never the critical sound, which needs Apple's
+    /// permission).
+    var sound = false
 
     var id: String { NoticeRequest.id(kind, scope) }
     static func id(_ kind: NoticeKind, _ scope: String) -> String { "volt." + kind.rawValue + "." + scope }
+}
+
+/// iOS's interruption levels as Volt uses them.
+enum NoticeLevel: Equatable {
+    case passive, active, timeSensitive
 }
 
 /// The phone's answer for Volt's notifications.
