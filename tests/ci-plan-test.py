@@ -10,6 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "ci"))
 import ci_plan  # noqa: E402
+import ios_paths_check  # noqa: E402
 
 PR = "pull_request"
 
@@ -37,6 +38,11 @@ class EnglishProof(unittest.TestCase):
                      "tests/RealDataFixtures.java", "tests/ci-plan-test.py", "README.md", "docs/x.md",
                      "tests/ParityExport.java.orig", "tests/sub/ParityExportX.java", "iosx/a.swift"):
             self.assertTrue(english(["ios/App/Sources/A.swift", path]), path)
+
+    def test_the_android_manifest_runs_it(self):
+        # Not an iPhone-only file: the Android app's version code lives there.
+        self.assertTrue(english(["AndroidManifest.xml"]))
+        self.assertTrue(english(["AndroidManifest.xml", "ios/VoltKit/Sources/VoltKit/App/AppBackup.swift"]))
 
     def test_a_rename_out_of_ios_runs(self):
         # The files API lists the new path and the old one; the new one is under src/.
@@ -80,6 +86,9 @@ class MacJob(unittest.TestCase):
                      "tests/BackupTestStore.java", "tests/BackupArchiveTest.java", "tests/BackupPlanTest.java"):
             self.assertTrue(mac(["src/com/jjricks/volt/Protocol.java", path]), path)
 
+    def test_the_android_manifest_needs_the_mac(self):
+        self.assertTrue(mac(["AndroidManifest.xml"]))
+
     def test_a_rename_out_of_ios_app_runs(self):
         self.assertTrue(mac(["src/com/jjricks/volt/Moved.java", "ios/App/Sources/Moved.swift"], count=1))
 
@@ -92,6 +101,37 @@ class MacJob(unittest.TestCase):
     def test_pushes_and_hand_started_runs_always_run(self):
         for event in ("push", "workflow_dispatch"):
             self.assertTrue(mac(["docs/x.md"], event=event))
+
+
+class IosPaths(unittest.TestCase):
+    """tools/ci/ios_paths_check.py: GitHub's path-filter globs and the generated block."""
+
+    def test_globs(self):
+        cover = ios_paths_check.covered
+        self.assertTrue(cover("tests/ParityExportRiding.java", ["tests/ParityExport*.java"]))
+        self.assertTrue(cover("tests/ParityExportRidingStats.java", ["tests/ParityExport*.java"]))
+        self.assertFalse(cover("tests/sub/ParityExportX.java", ["tests/ParityExport*.java"]))
+        self.assertTrue(cover("ios/VoltKit/Sources/A.swift", ["ios/**"]))
+        self.assertTrue(cover("res/values-de/strings_backup.xml", ["res/values*/strings*.xml"]))
+        self.assertTrue(cover("AndroidManifest.xml", ["AndroidManifest.xml"]))
+        self.assertFalse(cover("app/AndroidManifest.xml", ["AndroidManifest.xml"]))
+        self.assertFalse(cover("src/com/jjricks/volt/Protocol.java", ["src/com/jjricks/volt/Proto?.java"]))
+
+    def test_reads_the_list_and_rewrites_only_the_block(self):
+        text = ("on:\n  push:\n    paths: &ios-paths\n      - 'ios/**'\n      # note\n"
+                f"      {ios_paths_check.BEGIN}\n      - 'src/Old.java'\n      {ios_paths_check.END}\n"
+                "  pull_request:\n    paths: *ios-paths\n")
+        self.assertEqual(ios_paths_check.workflow_paths(text), ["ios/**", "src/Old.java"])
+        self.assertEqual(ios_paths_check.hand_patterns(text), ["ios/**"])
+        out = ios_paths_check.write_block(text, ["src/B.java", "src/A.java"])
+        self.assertEqual(ios_paths_check.workflow_paths(out), ["ios/**", "src/A.java", "src/B.java"])
+        self.assertTrue(out.endswith("  pull_request:\n    paths: *ios-paths\n"))
+
+    def test_this_repository_is_covered(self):
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            status = ios_paths_check.main(["--root", root])
+        self.assertEqual(status, 0, err.getvalue())
 
 
 def run(id, started, status="in_progress", jobs=None):
