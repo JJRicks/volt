@@ -138,13 +138,11 @@ final class RidingHost: ObservableObject {
     /// HubPages.CLEAR_FOR_RIDING: Home, Ride, All rides, Data, Controls, Battery (and Lights, which the iPhone hasn't).
     /// Setup flows, settings, a ride's details and every other page are not clear (MainActivity.inSetupOrEditor).
     static func clearForRiding(_ path: [Route]) -> Bool {
-        guard let page = path.last else { return true }
-        switch page {
-        case .ride, .rides, .moreReadings, .controls, .battery: return true
-        default: return false
-        }
+        guard let page = path.last?.page else { return true }
+        return clearPages.contains(page)
     }
-    /// The last time the rider left riding mode (auto ride mode's hold).
+    static let clearPages: Set<String> = [HubPages.home, HubPages.ride, HubPages.rideRides, HubPages.data, HubPages.controls,
+                                          HubPages.battery, HubPages.lights]    /// The last time the rider left riding mode (auto ride mode's hold).
     private(set) var riderLeftAt: Int64?
 
     /// Leaving without the rider (the link lost on return, an automatic end): Android's dropRiding.
@@ -169,9 +167,9 @@ final class RidingHost: ObservableObject {
 
 /// RootView's one line (`.ridingMode()`): riding mode over every page, its phone settings and its life with the scene.
 struct RidingModeHost: ViewModifier {
-    /// RootView's page stack: auto ride mode opens only over the pages Android lists as clear (HubPages.CLEAR_FOR_RIDING).
-    let router: Router?
     @EnvironmentObject private var app: AppModel
+    /// RootView's page stack: auto ride mode opens only over the pages Android lists as clear (HubPages.CLEAR_FOR_RIDING).
+    @EnvironmentObject private var router: Router
     @ObservedObject private var host = RidingHost.shared
     @Environment(\.scenePhase) private var scenePhase
 
@@ -187,7 +185,7 @@ struct RidingModeHost: ViewModifier {
             // Auto ride mode looks at every change of the app's state (ScooterService.changed), as Android's activity does.
             .onReceive(app.objectWillChange.receive(on: DispatchQueue.main)) { _ in
                 guard scenePhase == .active, host.model == nil else { return }
-                host.maybeAutoOpen(app, active: true, covered: RidingHost.pageCovered(), pageClear: RidingHost.clearForRiding(router?.path ?? []))
+                host.maybeAutoOpen(app, active: true, covered: RidingHost.pageCovered(), pageClear: RidingHost.clearForRiding(router.path))
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in RidingHost.keyboardUp = true }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in RidingHost.keyboardUp = false }
@@ -202,7 +200,7 @@ struct RidingModeHost: ViewModifier {
 }
 
 extension View {
-    func ridingMode(router: Router? = nil) -> some View { modifier(RidingModeHost(router: router)) }
+    func ridingMode() -> some View { modifier(RidingModeHost()) }
 }
 
 /// The cover: riding mode's view with the status bar by Android's setting and the home indicator hidden (Android hides

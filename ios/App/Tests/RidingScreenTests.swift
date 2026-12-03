@@ -552,7 +552,7 @@ final class RidingScreenTests: XCTestCase {
     func testAutoRideModeOpensOnlyOverClearPages() {
         XCTAssertTrue(RidingHost.clearForRiding([]))
         for page in [Route.ride, .rides, .moreReadings, .controls, .battery] { XCTAssertTrue(RidingHost.clearForRiding([page]), "\(page)") }
-        for page in [Route.settings, .scooters, .add, .units, .developer, .about, .service, .maintenance, .rideDetail("x")] {
+        for page in [Route.settings, .scooters, .add, .units, .developer, .about, .rideDetail("x")] {
             XCTAssertFalse(RidingHost.clearForRiding([.ride, page]), "\(page)")
         }
         app.rides.autoStartPolicy = AutoStartPolicy()

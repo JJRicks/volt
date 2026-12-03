@@ -1,0 +1,136 @@
+// Edit Home (CleanHomeScreen.showEdit, HomeQuickEditor.slots): the four quick actions as slots, each opening the
+// picker with Clean's own actions first (Ride, Record, Battery alerts where offered) and then the Quick access
+// catalogue in its order and groups, the controls this scooter offers. Picking saves this scooter's four
+// (home_quick_v1_<profile id>); in a simulation they stay in memory. The style choice (Clean or Widgets) stays hidden
+// until Widgets exists on the iPhone.
+
+import SwiftUI
+import VoltKit
+
+struct EditHomeSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var picking: Int?
+
+    init(picking: Int? = nil) { _picking = State(initialValue: picking) }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
+                    SettingsLabel(text: TextCatalog.string("home_edit_quick_actions"))
+                    SettingsGroup {
+                        let ids = model.homeQuickIDs()
+                        ForEach(Array(ids.enumerated()), id: \.offset) { index, id in
+                            if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
+                            slot(index, id)
+                        }
+                    }
+                }
+                .padding(.horizontal, VoltMetrics.pageSide)
+                .padding(.bottom, 24)
+            }
+            .background(VoltPalette.background.ignoresSafeArea())
+            .navigationTitle(TextCatalog.string("home_edit_title"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } } }
+            .navigationDestination(item: $picking) { index in
+                QuickActionPicker(current: model.homeQuickIDs()[index]) { picked in
+                    var next = model.homeQuickIDs()
+                    next[index] = picked
+                    model.saveHomeQuick(next)
+                    dismiss()
+                }
+            }
+        }
+        .accessibilityIdentifier("home-edit")
+    }
+
+    /// HomeQuickEditor.fullName: the entry's own name, with the Widgets pill's capitals ("RIDE") read as the name Clean
+    /// shows ("Ride").
+    static func fullName(_ entry: QuickAccessActions.Entry) -> String {
+        let round = HomeRoundNames.ladder(entry).compactMap { $0 }.first(where: { !$0.isEmpty })
+        if let round, round != entry.label, round.lowercased() == entry.label.lowercased() { return round }
+        return entry.label
+    }
+
+    private func slot(_ index: Int, _ id: String) -> some View {
+        let entry = HomeQuickActions.entry(id)
+        let name = entry.map(EditHomeSheet.fullName) ?? id
+        return Button { picking = index } label: {
+            HStack(spacing: 12) {
+                Image(systemName: CleanQuickActions.symbol(entry?.icon ?? "tune", open: false))
+                    .voltSymbol(20).foregroundStyle(VoltPalette.accent).frame(width: 28).accessibilityHidden(true)
+                Text(name).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right").voltSymbol(13, weight: .semibold).foregroundStyle(VoltPalette.muted)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+            .padding(.vertical, 8)
+            .frame(minHeight: 56)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(TextCatalog.string("home_edit_quick_slot", index + 1, name))
+        .accessibilityIdentifier("home-edit-slot-\(index + 1)")
+    }
+}
+
+/// The quick-action picker: Clean's own, then the catalogue by group, the controls this scooter offers.
+private struct QuickActionPicker: View {
+    let current: String
+    let pick: (String) -> Void
+    @EnvironmentObject private var model: AppModel
+
+    private var groups: [(String, [QuickAccessActions.Entry])] {
+        let d = model.homeDescriptor
+        var out: [(String, [QuickAccessActions.Entry])] = []
+        let own = HomeQuickActions.ownEntries(chargeAlertsOffered: d.map { ChargeAlertPolicy.offered($0) } ?? false)
+        out.append((TextCatalog.string("hub_subject_ride"), own))
+        for entry in QuickAccessActions.catalog() where !(own.contains { $0.id == entry.id }) {
+            if let key = entry.featureKey, let d, !HomeQuickActions.controlOffered(d, key) { continue }
+            // A shortcut to a page the iPhone doesn't have yet (Search, Experimental controls, Data storage) isn't offered.
+            if let page = HubRoutes.pageFor(entry.id), !AreaRegistry.shared.hasPage(page) { continue }
+            if let i = out.firstIndex(where: { $0.0 == entry.group }) { out[i].1.append(entry) } else { out.append((entry.group, [entry])) }
+        }
+        return out
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
+                ForEach(groups, id: \.0) { group in
+                    SettingsLabel(text: group.0)
+                    SettingsGroup {
+                        ForEach(Array(group.1.enumerated()), id: \.element.id) { index, entry in
+                            if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
+                            Button { pick(entry.id) } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: CleanQuickActions.symbol(entry.icon, open: false))
+                                        .voltSymbol(18).foregroundStyle(VoltPalette.accentText).frame(width: 28)
+                                        .accessibilityHidden(true)
+                                    Text(EditHomeSheet.fullName(entry)).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    if entry.id == current {
+                                        Image(systemName: "checkmark").foregroundStyle(VoltPalette.accentText).accessibilityHidden(true)
+                                    }
+                                }
+                                .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+                                .padding(.vertical, VoltMetrics.rowPaddingVertical)
+                                .frame(minHeight: 48)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(entry.id == current ? .isSelected : [])
+                            .accessibilityIdentifier("quick-pick:" + entry.id)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, VoltMetrics.pageSide)
+            .padding(.bottom, 24)
+        }
+        .background(VoltPalette.background.ignoresSafeArea())
+    }
+}

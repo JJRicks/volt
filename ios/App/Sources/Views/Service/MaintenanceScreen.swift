@@ -52,6 +52,8 @@ struct MaintenancePage: View {
     let modelName: String
     let units: String
     @EnvironmentObject private var router: Router
+    /// Android's toast when a scooter already has the most reminders (MaintenanceScreen.edit, line 541).
+    @State private var full = false
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
@@ -64,6 +66,15 @@ struct MaintenancePage: View {
                     .foregroundStyle(VoltPalette.muted)
             }
         }
+        .alert(L.maintenanceFull(MaintenancePolicy.maxReminders), isPresented: $full) {
+            Button(L.commonOk, role: .cancel) {}
+        }
+    }
+
+    /// Add, from the button or a manual row: refused before the sheet opens at the most reminders, as Android does.
+    private func openAdd(_ task: String?) {
+        if (book.load(scope)?.reminders.count ?? 0) >= MaintenancePolicy.maxReminders { full = true; return }
+        router.maintenanceSheet = .add(task)
     }
 
     @ViewBuilder private func content(_ s: MaintenanceStore.Settings) -> some View {
@@ -135,7 +146,7 @@ struct MaintenancePage: View {
     }
 
     private var addButton: some View {
-        Button { router.maintenanceSheet = .add(nil) } label: {
+        Button { openAdd(nil) } label: {
             Text(L.maintenanceAdd)
                 .font(VoltType.button.font)
                 .foregroundStyle(VoltPalette.text)
@@ -161,7 +172,7 @@ struct MaintenancePage: View {
             SettingsGroup {
                 ForEach(Array(result.intervals.enumerated()), id: \.offset) { index, interval in
                     if index > 0 { Divider().padding(.leading, VoltMetrics.groupCardPaddingHorizontal) }
-                    ManualRow(interval: interval, added: MaintenanceView.hasTask(s, interval.task), units: units)
+                    ManualRow(interval: interval, added: MaintenanceView.hasTask(s, interval.task), units: units, add: openAdd)
                 }
             }
         }
@@ -418,7 +429,7 @@ private struct ManualRow: View {
     let interval: MaintenanceDefaults.Interval
     let added: Bool
     let units: String
-    @EnvironmentObject private var router: Router
+    let add: (String?) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -427,7 +438,7 @@ private struct ManualRow: View {
         layout {
             words.frame(maxWidth: .infinity, alignment: .leading)
             Button(added ? L.maintenanceManualAdded : L.maintenanceManualAdd) {
-                router.maintenanceSheet = .add(interval.task)
+                add(interval.task)
             }
             .font(VoltType.button.font)
             .buttonStyle(.bordered)
