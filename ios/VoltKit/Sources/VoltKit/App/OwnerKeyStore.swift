@@ -79,7 +79,29 @@ public final class OwnerKeyStore {
         try backend.write(Data(key.utf8), account: scooter.uuidString)
     }
 
-    public func hasKey(for scooter: UUID) -> Bool { ((try? backend.read(account: scooter.uuidString)) ?? nil) != nil }
+    /// Whether a key is saved. A Keychain that can't be read now (before the first unlock after a restart) counts as
+    /// having one: a locked phone never looks like a scooter without its key (no "add your key", nothing forgotten).
+    public func hasKey(for scooter: UUID) -> Bool { state(account: scooter.uuidString) != .absent }
+
+    /// A key slot as the Keychain answers now.
+    public enum KeyState: Equatable, Sendable {
+        case present
+        case absent
+        /// There may be one, but the Keychain refused the read (the phone hasn't been unlocked since it started).
+        case unreadable
+    }
+
+    private func state(account: String) -> KeyState {
+        do { return try backend.read(account: account) == nil ? .absent : .present } catch { return .unreadable }
+    }
+
+    /// The owner check's key as the Keychain answers now: a pending key, else the saved one; unreadable when either
+    /// slot couldn't be read (the check then waits for the phone to be unlocked rather than offering the other key).
+    public func keyStateForOwnerCheck(_ scooter: UUID) -> KeyState {
+        let pending = state(account: OwnerKeyStore.pendingAccount(scooter))
+        if pending != .absent { return pending }
+        return state(account: scooter.uuidString)
+    }
 
     /// The key for a session's owner check, or nil (none saved, or unreadable).
     public func ownerIdentity(for scooter: UUID) -> OwnerIdentity? {
@@ -131,10 +153,12 @@ public final class OwnerKeyStore {
     }
 
     /// The key the next owner check should offer: a pending key first, else the saved one.
+    /// nil when neither is saved or either can't be read now (keyStateForOwnerCheck tells which): an unreadable pending
+    /// slot never falls back to the saved key.
     public func keyForOwnerCheck(_ scooter: UUID) -> OwnerIdentity? {
-        if let data = (try? backend.read(account: OwnerKeyStore.pendingAccount(scooter))) ?? nil {
-            return OwnerIdentity(hex: String(decoding: data, as: UTF8.self))
-        }
+        let pending: Data?
+        do { pending = try backend.read(account: OwnerKeyStore.pendingAccount(scooter)) } catch { return nil }
+        if let pending { return OwnerIdentity(hex: String(decoding: pending, as: UTF8.self)) }
         return ownerIdentity(for: scooter)
     }
 

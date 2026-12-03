@@ -371,6 +371,8 @@ bash "$TEST_DIR/build-version-test.sh"
 python3 -I "$TEST_DIR/validation-manifest-test.py"
 # Which CI jobs run for which changed paths and events, duplicate runs, stale commits (tools/ci/ci_plan.py).
 python3 -I "$TEST_DIR/ci-plan-test.py"
+# The iPhone workflow's trigger paths cover every file its tests depend on (tools/ci/ios_paths_check.py).
+python3 -I "$APP_DIR/tools/ci/ios_paths_check.py" --root "$APP_DIR"
 # Homepage variants: site/build.sh contract, variant markup and CSP check, nginx headers, live switch (site/README.md).
 site_status=0
 wait "$SITE_TEST_PID" || site_status=$?
