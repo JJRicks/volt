@@ -19,6 +19,9 @@
 // - the before/after comparison never claims a check it didn't make. List mode only reads.
 
 #if DEBUG
+#if canImport(CommonCrypto)
+import CommonCrypto
+#endif
 import Foundation
 
 public enum HardwareSweep {
@@ -149,32 +152,66 @@ public enum HardwareSweep {
     }
 
     /// The trail of a step in hand: written before its change is sent, cleared once its restore is confirmed.
-    /// The saved scooter a sweep runs on (its id and the name the scooter list shows).
+    /// The saved scooter a sweep runs on: its id, the name the scooter list shows, and (when known) its serial's last 4
+    /// and its address tag, so a trail still matches the scooter after it is forgotten and added again (a new id).
     public struct ScooterRef: Codable, Equatable, Sendable {
         public let id: String
         public let name: String
-        public init(id: String, name: String) { self.id = id; self.name = name }
+        public var serialLast4: String
+        public var addressTag: String
+        public init(id: String, name: String, serialLast4: String = "", addressTag: String = "") {
+            self.id = id; self.name = name; self.serialLast4 = serialLast4; self.addressTag = addressTag
+        }
         /// A trail entry that names no readable scooter (an unreadable file) belongs to every scooter.
         public static let anyScooter = "*"
+    }
+
+    /// A short tag for a hardware address (either byte order gives the same tag): the first 4 bytes of the SHA-256 of
+    /// the address in its lower byte order, as hex. It matches a scooter without putting its address in the trail
+    /// file or the report (many addresses share a tag, so it can't be turned back into one).
+    public static func addressTag(_ address: HardwareAddress) -> String {
+        let reversed = Array(address.bytes.reversed())
+        let input = address.bytes.lexicographicallyPrecedes(reversed) ? address.bytes : reversed
+        #if canImport(CommonCrypto)
+        var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
+        _ = CC_SHA256(input, CC_LONG(input.count), &digest)
+        #else
+        let digest = LinuxTestSHA256.hash(input)   // Linux CI only (LinuxTestCrypto.swift)
+        #endif
+        return Hex.string(Array(digest.prefix(4)))
     }
 
     public struct TrailEntry: Codable, Equatable, Sendable {
         public var scooterID: String
         public var scooterName: String
         public var serialLast4: String
+        /// HardwareSweep.addressTag of the scooter's address (nil: unknown, or a trail from before tags).
+        public var addressTag: String?
         public let control: String
         public let original: Int
         public let originalLabel: String
         public let target: Int
         public let targetLabel: String
         public let startedUTC: String
-        public init(scooterID: String, scooterName: String, serialLast4: String = "", control: String, original: Int,
-                    originalLabel: String, target: Int, targetLabel: String, startedUTC: String) {
-            self.scooterID = scooterID; self.scooterName = scooterName; self.serialLast4 = serialLast4
+        public init(scooterID: String, scooterName: String, serialLast4: String = "", addressTag: String? = nil, control: String,
+                    original: Int, originalLabel: String, target: Int, targetLabel: String, startedUTC: String) {
+            self.scooterID = scooterID; self.scooterName = scooterName; self.serialLast4 = serialLast4; self.addressTag = addressTag
             self.control = control; self.original = original; self.originalLabel = originalLabel; self.target = target
             self.targetLabel = targetLabel; self.startedUTC = startedUTC
         }
-        public func belongs(to scooter: ScooterRef) -> Bool { scooterID == ScooterRef.anyScooter || scooterID == scooter.id }
+        /// The scooter this entry names, for matching another entry against it.
+        public var scooter: ScooterRef {
+            ScooterRef(id: scooterID, name: scooterName, serialLast4: serialLast4, addressTag: addressTag ?? "")
+        }
+        /// Whether this entry is that scooter's: an unreadable entry is every scooter's; then the saved id; then, so a
+        /// trail survives the scooter being forgotten and added again, the address tag when both know one (a different
+        /// address rules it out), else the serial's last 4 when both know them. A wrong match only asks first; a miss
+        /// would hide a step that may be left changed, so either key is enough.
+        public func belongs(to scooter: ScooterRef) -> Bool {
+            if scooterID == ScooterRef.anyScooter || scooterID == scooter.id { return true }
+            if let tag = addressTag, !tag.isEmpty, !scooter.addressTag.isEmpty { return tag == scooter.addressTag }
+            return !serialLast4.isEmpty && serialLast4 == scooter.serialLast4
+        }
         /// "on Commuter (serial ending 4567)".
         public var whose: String { "on \(scooterName.isEmpty ? "an unknown scooter" : scooterName)" + (serialLast4.isEmpty ? "" : " (serial ending \(serialLast4))") }
     }
@@ -186,6 +223,8 @@ public enum HardwareSweep {
         public let originalLabel: String
         public let now: Int?
         public let nowLabel: String?
+        /// Whether `now` is from the after-snapshot; false: the last value seen before it (or none), not re-read at the end.
+        public var rereadAtEnd = true
     }
 
     public struct StepRecord: Codable, Equatable, Sendable {
@@ -232,6 +271,11 @@ public enum HardwareSweep {
         public var otherUnfinished: [TrailEntry] = []
         /// Settings the after-snapshot couldn't re-read after the last step: listed, never counted as equal.
         public var notReread: [String] = []
+        /// Settings with no original recorded (the first snapshot didn't have them, even after waiting for a full
+        /// status): listed, never compared.
+        public var noOriginal: [String] = []
+        /// Readings left out of readingsAfter: none of them was re-read after the last step.
+        public var readingsNotReread: [String] = []
         /// An unfinished step an earlier sweep left on disk, what it reads now (if known), and whether this run was
         /// told to go ahead anyway.
         public var unfinished: TrailEntry?
@@ -267,10 +311,18 @@ public enum HardwareSweep {
         return out
     }
 
-    public static func readings(_ s: Session) -> [String: String] {
+    /// The readings with a value (only those read after `sinceMs`, when given).
+    public static func readings(_ s: Session, since sinceMs: Int64? = nil) -> [String: String] {
         var out: [String: String] = [:]
-        for m in s.telemetry.metrics where reportable(m.key) { if let v = m.value { out[m.key] = v } }
+        for m in s.telemetry.metrics where reportable(m.key) && (sinceMs.map { m.updatedMs > $0 } ?? true) {
+            if let v = m.value { out[m.key] = v }
+        }
         return out
+    }
+
+    /// Settings the resolver offers with a readable field that has no value now (a short status leaves them out).
+    static func unread(_ s: Session) -> [String] {
+        s.decisions().filter { $0.feature != "pin" && $0.variant?.readable == true && current(s, $0.feature) == nil }.map(\.feature).sorted()
     }
 
     /// A control's value by its newest report (the lock by the newer of its status read and push).
@@ -298,10 +350,13 @@ public enum HardwareSweep {
         return a >= 0 && a <= chargingFreshMs && s.telemetry.number(key) != nil
     }
 
-    /// Whether fresh reports show the scooter charging (ScooterPowerState.charging).
+    /// Whether reports within chargingFreshMs show the scooter charging: a charging state other than 0, or a current of
+    /// at least ScooterPowerState.chargingCurrentA. One window for both, the same one the not-charging check uses, so a
+    /// charging current too old for the status window but within this one still refuses the lock step.
     public static func charging(_ s: Session, nowMs: Int64) -> Bool {
-        ScooterPowerState.charging(s.telemetry.number("charging_state"), age(s, "charging_state", nowMs), s.telemetry.number("current_a"),
-                                   age(s, "current_a", nowMs))
+        if fresh(s, "charging_state", nowMs), s.telemetry.number("charging_state") != 0 { return true }
+        guard fresh(s, "current_a", nowMs), let amps = s.telemetry.number("current_a") else { return false }
+        return abs(amps) >= ScooterPowerState.chargingCurrentA
     }
 
     /// Why the lock step can't run now, or nil when it can. It fails closed: it needs the launch argument and fresh
@@ -399,12 +454,15 @@ public enum HardwareSweep {
         lines.append("Skipped:")
         for s in r.plan.skipped { lines.append("  \(s.control): \(s.reason)") }
         lines.append("")
+        if r.mode == .list && !r.noOriginal.isEmpty {
+            lines.append("No original recorded (the first snapshot didn't have them): " + r.noOriginal.joined(separator: ", "))
+        }
         if r.mode == .run {
             if r.afterMissing {
                 lines.append("Before and after: the after-snapshot is MISSING, so nothing was compared. Check the swept controls by hand.")
             } else if r.settingsBefore.isEmpty {
                 lines.append("Before and after: no snapshot was taken (nothing was changed).")
-            } else if r.differences.isEmpty && r.notReread.isEmpty {
+            } else if r.differences.isEmpty && r.notReread.isEmpty && r.noOriginal.isEmpty {
                 lines.append("Before and after: every setting equals its original.")
             } else if r.differences.isEmpty {
                 lines.append("Before and after: every re-read setting equals its original.")
@@ -412,6 +470,7 @@ public enum HardwareSweep {
             if !r.afterMissing && !r.notReread.isEmpty {
                 lines.append("  Not re-read after the last step (not compared): " + r.notReread.joined(separator: ", "))
             }
+            if !r.noOriginal.isEmpty { lines.append("  No original recorded (not compared): " + r.noOriginal.joined(separator: ", ")) }
             for d in r.differences {
                 lines.append("  " + (d.swept ? "SWEPT, NOT RESTORED: " : "Changed (not swept): ")
                              + "\(d.control) before \(d.before.map(String.init) ?? "unknown"), after \(d.after.map(String.init) ?? "unknown")")
@@ -443,7 +502,7 @@ public final class FileHardwareSweepTrail: HardwareSweepTrail {
                                          original: -1, originalLabel: "unknown", target: -1, targetLabel: "unknown", startedUTC: "unknown")]
     }
     public func save(_ entry: HardwareSweep.TrailEntry) throws {
-        let kept = load().filter { $0.scooterID != entry.scooterID && $0.scooterID != HardwareSweep.ScooterRef.anyScooter }
+        let kept = load().filter { !$0.belongs(to: entry.scooter) }
         try write(kept + [entry])
     }
     public func clear(_ scooter: HardwareSweep.ScooterRef) throws {
@@ -469,7 +528,7 @@ public final class MemoryHardwareSweepTrail: HardwareSweepTrail {
     public func load() -> [HardwareSweep.TrailEntry] { entries }
     public func save(_ entry: HardwareSweep.TrailEntry) throws {
         onSave?(entry); events.append("save \(entry.control)")
-        entries = entries.filter { $0.scooterID != entry.scooterID } + [entry]
+        entries = entries.filter { !$0.belongs(to: entry.scooter) } + [entry]
     }
     public func clear(_ scooter: HardwareSweep.ScooterRef) throws { events.append("clear"); entries.removeAll { $0.belongs(to: scooter) } }
 }
@@ -493,7 +552,8 @@ public final class HardwareSweepRunner {
     private let host: HardwareSweepHost
     private let options: HardwareSweep.Options
     private let trail: HardwareSweepTrail
-    private let scooter: HardwareSweep.ScooterRef
+    /// The sweep's scooter; its serial's last 4 is filled in from the session once connected.
+    private var scooter: HardwareSweep.ScooterRef
     /// When the last step (or the stop) ended: the after-snapshot uses only readings newer than this.
     private var lastStepEndMs: Int64 = 0
     private var queue: [HardwareSweep.PlannedStep] = []
@@ -525,7 +585,7 @@ public final class HardwareSweepRunner {
     public func start() {
         report.startedUTC = utc()
         let entries = trail.load()
-        let unfinished = entries.first { $0.belongs(to: scooter) }
+        var unfinished = entries.first { $0.belongs(to: scooter) }
         report.otherUnfinished = entries.filter { !$0.belongs(to: scooter) }
         if let unfinished {
             report.unfinished = unfinished
@@ -536,6 +596,18 @@ public final class HardwareSweepRunner {
         progress("Waiting for the scooter's readings")
         waitReady(HardwareSweep.waitForReadyMs) { [weak self] s in
             guard let self else { return }
+            // The connected scooter's serial (checked against the saved one): a trail written under an earlier id for it
+            // (forgotten and added again) is this scooter's.
+            if let serial = s?.serial, !serial.isEmpty, self.scooter.serialLast4.isEmpty {
+                self.scooter.serialLast4 = String(serial.suffix(4))
+                if unfinished == nil, let found = entries.first(where: { $0.belongs(to: self.scooter) }) {
+                    unfinished = found
+                    self.report.unfinished = found
+                    self.report.otherUnfinished = entries.filter { !$0.belongs(to: self.scooter) }
+                    self.report.unfinishedAcknowledged = self.options.mode == .run && self.options.acknowledgeUnfinished
+                    self.progress("Unfinished step from an earlier sweep \(found.whose): \(found.control) was \(found.originalLabel)")
+                }
+            }
             // "Now" only on this scooter: the session is this sweep's scooter's.
             if let unfinished, let s { self.report.unfinishedNow = HardwareSweep.current(s, unfinished.control) }
             if let unfinished {
@@ -556,7 +628,13 @@ public final class HardwareSweepRunner {
             // A parked motion report before the plan: every step needs one.
             self.waitFor(HardwareSweep.waitForAvailableMs, { s.stationary || s.moving }) { _ in
                 guard let s = self.ready() else { return self.stop("The connection ended before the plan; nothing was changed.") }
-                self.begin(s)
+                // The first snapshot from a full status: one with every readable setting, else (bounded) the next status;
+                // a setting still missing then is listed as having no original.
+                let since = s.status.observedMs
+                self.waitFor(HardwareSweep.waitForAvailableMs, { HardwareSweep.unread(s).isEmpty || s.status.observedMs > since }) { _ in
+                    guard let s = self.ready() else { return self.stop("The connection ended before the plan; nothing was changed.") }
+                    self.begin(s)
+                }
             }
         }
     }
@@ -566,6 +644,7 @@ public final class HardwareSweepRunner {
         report.model = ModelNames.modelName(s.identity)
         report.serialLast4 = String((s.serial ?? "").suffix(4))
         report.settingsBefore = HardwareSweep.settings(s)
+        report.noOriginal = HardwareSweep.unread(s)
         report.readingsBefore = HardwareSweep.readings(s)
         report.plan = HardwareSweep.plan(s, options: options, nowMs: host.sweepNowMs)
         for p in report.plan.steps { progress("Plan: \(p.control) \(p.fromLabel) -> \(p.toLabel)") }
@@ -631,7 +710,7 @@ public final class HardwareSweepRunner {
         // The trail first: if the app dies after this change, the next launch knows what to put back.
         do {
             try trail.save(HardwareSweep.TrailEntry(scooterID: scooter.id, scooterName: scooter.name, serialLast4: report.serialLast4,
-                                                    control: key, original: original, originalLabel: record.fromLabel, target: target,
+                                                    addressTag: scooter.addressTag.isEmpty ? nil : scooter.addressTag, control: key, original: original, originalLabel: record.fromLabel, target: target,
                                                     targetLabel: record.toLabel, startedUTC: utc()))
         } catch {
             return stop("Couldn't write the sweep's trail before \(key); nothing more was changed.")
@@ -644,7 +723,7 @@ public final class HardwareSweepRunner {
             record.changeMs = self.host.sweepNowMs - started
             var stopWhy: String?
             switch result {
-            case .confirmed: record.changeConfirmed = true
+            case .confirmed: record.changeConfirmed = true; record.lastReported = target
             case .alreadySet:
                 record.changeNote = "The scooter already read the new value: unexpected."
                 stopWhy = "\(key) already read \(record.toLabel) before it was changed: unexpected."
@@ -703,8 +782,9 @@ public final class HardwareSweepRunner {
         if record.restoreNote.isEmpty { record.restoreNote = Self.lockNotResent }
         waitReady(HardwareSweep.waitForReadyMs) { [weak self] s in
             guard let self else { return }
+            // What the next connection reads, else the last value seen (never cleared by a connection that read nothing).
             let now = s.flatMap { HardwareSweep.current($0, "lock") }
-            record.lastReported = now
+            record.lastReported = now ?? record.lastReported
             if appended, let at = self.report.steps.lastIndex(where: { $0.control == "lock" }) { self.report.steps[at] = record }
             else { self.report.steps.append(record) }
             self.stop("The connection dropped during the lock step. The sweep doesn't re-send the lock on a new connection: "
@@ -916,8 +996,12 @@ public final class HardwareSweepRunner {
                     after[HardwareSweep.chargeStartReading] = nil
                 }
                 self.report.settingsAfter = after
-                self.report.readingsAfter = HardwareSweep.readings(s)
+                // Readings too: only those read after the last step; the rest are named, not shown with old values.
+                self.report.readingsAfter = HardwareSweep.readings(s, since: mark)
+                self.report.readingsNotReread = HardwareSweep.readings(s).keys.filter { self.report.readingsAfter[$0] == nil }.sorted()
                 self.report.notReread = self.report.settingsBefore.keys.filter { after[$0] == nil }.sorted()
+                let noOriginal = Set(self.report.noOriginal).union(after.keys.filter { self.report.settingsBefore[$0] == nil })
+                self.report.noOriginal = noOriginal.sorted()
                 self.compare()
             } else {
                 self.report.afterMissing = true
@@ -943,34 +1027,46 @@ public final class HardwareSweepRunner {
         if options.mode == .run && !report.settingsBefore.isEmpty { afterSnapshot() } else { finish() }
     }
 
-    /// Every control this run may have left changed: a step not restored (unless it reads its original again), and a
-    /// swept control the after-snapshot found changed.
+    /// Every control this run may have left changed: a step not restored (unless the after-snapshot reads its original
+    /// again: a reading from a connection that dropped before the end doesn't count), and a swept control the
+    /// after-snapshot found changed (its original from the first snapshot, labelled as that value).
     private func leftChanged() -> [HardwareSweep.LeftChanged] {
         var out: [HardwareSweep.LeftChanged] = []
-        func nowLabel(_ step: HardwareSweep.StepRecord, _ v: Int?) -> String? {
+        func shown(_ step: HardwareSweep.StepRecord?, _ key: String, _ v: Int?) -> String? {
             guard let v else { return nil }
+            if key == "lock" { return HardwareSweep.lockLabel(v) }
+            guard let step else { return String(v) }
             return v == step.from ? step.fromLabel : v == step.to ? step.toLabel : String(v)
         }
         for step in report.steps where !step.restored {
-            let now = report.settingsAfter[step.control] ?? step.lastReported
-            if now == step.from { continue }
-            out.append(.init(control: step.control, original: step.from, originalLabel: step.fromLabel, now: now, nowLabel: nowLabel(step, now)))
+            let after = report.settingsAfter[step.control]
+            if after == step.from { continue }
+            let now = after ?? step.lastReported
+            out.append(.init(control: step.control, original: step.from, originalLabel: step.fromLabel, now: now,
+                             nowLabel: shown(step, step.control, now), rereadAtEnd: after != nil))
         }
         for d in report.differences where d.swept && !out.contains(where: { $0.control == d.control }) {
             let step = report.steps.last { $0.control == d.control }
-            out.append(.init(control: d.control, original: d.before ?? -1, originalLabel: step?.fromLabel ?? d.before.map(String.init) ?? "unknown",
-                             now: d.after, nowLabel: step.flatMap { nowLabel($0, d.after) } ?? d.after.map(String.init)))
+            out.append(.init(control: d.control, original: d.before ?? -1, originalLabel: shown(step, d.control, d.before) ?? "unknown",
+                             now: d.after, nowLabel: shown(step, d.control, d.after)))
         }
         return out
+    }
+
+    /// One first line for a control that may be left changed.
+    static func leftChangedLine(_ c: HardwareSweep.LeftChanged) -> String {
+        let now: String
+        if c.rereadAtEnd { now = "it now reads \(c.nowLabel ?? "unknown")" }
+        else if let last = c.nowLabel { now = "it last read \(last) (not re-read at the end)" }
+        else { now = "it wasn't read again" }
+        return "\(HardwareSweep.label(c.control)) (\(c.control)) may be left changed: it was \(c.originalLabel) before the sweep, and \(now). "
+            + "Set it back by hand."
     }
 
     /// The report's first lines, in order: what's left changed, a missing after-snapshot, the stop reason, an earlier step.
     private func composeTrouble() {
         report.leftChanged = leftChanged()
-        var lines = report.leftChanged.map {
-            "\(HardwareSweep.label($0.control)) (\($0.control)) may be left changed: it was \($0.originalLabel) before the sweep, and it now "
-                + "reads \($0.nowLabel ?? "unknown"). Set it back by hand."
-        }
+        var lines = report.leftChanged.map(Self.leftChangedLine)
         if report.afterMissing {
             lines.append("No fresh readings after the sweep: the after-snapshot is missing and nothing was compared. Check the swept controls by hand.")
         }
@@ -993,13 +1089,15 @@ public final class HardwareSweepRunner {
         if report.mode == .list {
             let base = report.settingsBefore.isEmpty ? "LIST FAILED: no readings."
                 : "LIST: \(report.plan.steps.count) would change, \(report.plan.skipped.count) skipped; nothing was sent."
+                    + (report.noOriginal.isEmpty ? "" : " \(report.noOriginal.count) setting(s) with no original reading.")
             return report.unfinished == nil ? base : base + " An earlier sweep left a step unfinished: read the first lines."
         }
         if report.settingsBefore.isEmpty {
             return report.unfinished != nil && !report.unfinishedAcknowledged
                 ? "REFUSED: an earlier sweep left a step unfinished. Read the first lines." : "STOPPED: nothing was changed. \(report.stopReason)"
         }
-        let notReread = report.notReread.isEmpty ? "" : " \(report.notReread.count) setting(s) not re-read."
+        var notReread = report.notReread.isEmpty ? "" : " \(report.notReread.count) setting(s) not re-read."
+        if !report.noOriginal.isEmpty { notReread += " \(report.noOriginal.count) setting(s) with no original reading." }
         let notRestored = report.steps.filter { !$0.restored }.count
         if !report.leftChanged.isEmpty || notRestored > 0 {
             return "FAIL: \(max(report.leftChanged.count, notRestored)) control(s) may be left changed. Read the first lines." + notReread
@@ -1008,7 +1106,7 @@ public final class HardwareSweepRunner {
         let unconfirmed = report.steps.filter { !$0.changeConfirmed && $0.restoreNote != "Nothing was sent." }.count
         let other = report.differences.filter { !$0.swept }.count
         if report.stopped { return "STOPPED: \(report.steps.count) step(s) run, all restored. \(report.stopReason)" + notReread }
-        if unconfirmed > 0 || other > 0 || !report.notReread.isEmpty {
+        if unconfirmed > 0 || other > 0 || !report.notReread.isEmpty || !report.noOriginal.isEmpty {
             return "CHECK: \(report.steps.count) changed and restored; \(unconfirmed) not confirmed, \(other) other setting(s) changed."
                 + notReread
         }
