@@ -19,7 +19,6 @@ struct ChargeAlertRows: View {
 private struct ChargeAlertRowsContent: View {
     @ObservedObject var hub: ChargeAlertHub
     @ObservedObject var notices: Notices
-    @State private var sheet = false
 
     var body: some View {
         if hub.offered {
@@ -32,9 +31,8 @@ private struct ChargeAlertRowsContent: View {
                 .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
                 .padding(.vertical, VoltMetrics.groupCardPaddingVertical)
             }
-            .sheet(isPresented: $sheet) { ChargeAlertSheet(hub: hub, notices: notices) }
             #if DEBUG
-            .onAppear { if ChargeAlertRenders.opensSheet { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { sheet = true } } }
+            .onAppear { if ChargeAlertRenders.opensSheet { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { hub.showSheet() } } }
             #endif
         }
     }
@@ -46,7 +44,7 @@ private struct ChargeAlertRowsContent: View {
         let blocked = on ? ChargeAlertRowsContent.blocked(a, allowed: notices.allowed) : nil
         let sub = blocked ?? (on && !low && hub.watching ? L.alertWatching : nil)
         let title = low ? L.alertLow : L.alertCharge
-        return Button { sheet = true } label: {
+        return Button { hub.showSheet() } label: {
             VStack(alignment: .leading, spacing: 0) {
                 ScheduleRowLayout(symbol: low ? "battery.25percent" : "bolt.fill", title: title, muted: false) {
                     Text(value)
@@ -253,12 +251,17 @@ struct ChargeAlertSheet: View {
     }
 }
 
-/// The alert that fired while Volt is open, presented from the app's root over whatever shows (a sheet included).
+/// The alert that fired while Volt is open, presented from the app's root over whatever shows (a sheet included); and
+/// the alerts sheet (ChargeAlertHub.showSheet), from the rows or Home's Alerts quick action.
 struct ChargeAlertDialog: ViewModifier {
     @ObservedObject var hub: ChargeAlertHub
 
     func body(content: Content) -> some View {
-        content.background(ChargeAlertPresenter(hub: hub, alert: hub.pending, sounding: hub.sounding).frame(width: 0, height: 0))
+        content
+            .background(ChargeAlertPresenter(hub: hub, alert: hub.pending, sounding: hub.sounding).frame(width: 0, height: 0))
+            .sheet(isPresented: $hub.sheetShown) {
+                if let notices = hub.noticesForSheet { ChargeAlertSheet(hub: hub, notices: notices) }
+            }
     }
 }
 

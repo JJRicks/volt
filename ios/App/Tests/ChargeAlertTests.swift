@@ -21,9 +21,13 @@ private final class AlertSceneTransport: ConnectionTransport {
     var advertisedPid: String?
     var pluggedIn = true
 
+    /// The serial the scooter reports: its model's four digits after the N (a GT3 Max's 2418 by default).
+    let serial: String
+
     init(scheduler: SessionScheduler, charge: SimulationScene.Charge, candidate: ScooterCandidate?, pid: String) {
         self.scheduler = scheduler; self.charge = charge; self.candidate = candidate; advertisedPid = pid
-        scene = SimulationScene(scheduler: scheduler, charge: charge)
+        serial = "N" + pid.prefix(4) + "000US0000001"
+        scene = SimulationScene(scheduler: scheduler, charge: charge, serial: serial)
     }
 
     var link: ScooterLink { scene.scooter }
@@ -33,7 +37,7 @@ private final class AlertSceneTransport: ConnectionTransport {
     func open() {
         generation += 1; running = true
         changes += scene.scooter.changes
-        scene = SimulationScene(scheduler: scheduler, charge: charge)
+        scene = SimulationScene(scheduler: scheduler, charge: charge, serial: serial)
         scene.pluggedIn = pluggedIn
         let g = generation
         events?.transportConnecting()
@@ -70,6 +74,8 @@ final class ChargeAlertTests: XCTestCase {
     private var charge = SimulationScene.Charge(startPercent: 31, limit: 100)
     private var pid = "24182" // GT3 Max: no charge limit of its own
     private var inSight = false
+    /// Whether a transport made from now on starts on the charger.
+    private var plugged = true
     private let wallBase: Int64 = 1_796_000_000_000
 
     override func setUp() {
@@ -80,17 +86,24 @@ final class ChargeAlertTests: XCTestCase {
         center.permissionNow = .allowed
         AppModel.makeNoticeCenter = { [unowned self] in self.center }
         scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: pid)
-        model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+        makeModel()
+        model.store.put(scooter)
+        try? model.keys.save(SimulationScene.ownerKey, for: scooter.id)
+    }
+
+    /// The app as launched: a model on this test's settings (a second call is Volt ended and opened again).
+    private func makeModel(storage: InMemoryScooterListStorage = InMemoryScooterListStorage(),
+                           secrets: InMemorySecretBackend = InMemorySecretBackend()) {
+        model = AppModel(storage: storage, secrets: secrets, settings: settings,
                          makeScheduler: { [unowned self] in self.clock }, policyClock: clock)
         model.makeTransport = { [unowned self] id, _ in
             let saved = self.model.store.scooters.first { $0.id == id } ?? self.scooter!
             let t = AlertSceneTransport(scheduler: self.clock, charge: self.charge,
                                         candidate: ScooterCandidate(peripheralID: saved.peripheralID!), pid: self.pid)
+            t.pluggedIn = self.plugged
             self.transports.append(t)
             return t
         }
-        model.store.put(scooter)
-        try? model.keys.save(SimulationScene.ownerKey, for: scooter.id)
         hub.visibleSource = { [unowned self] in self.inSight }
         hub.wallSource = { [unowned self] in self.wallBase + self.clock.nowMs }
         hub.monoSource = { [unowned self] in self.clock.nowMs }
@@ -151,6 +164,22 @@ final class ChargeAlertTests: XCTestCase {
         model.store.put(scooter)
         try connect()
         XCTAssertFalse(hub.offered)
+    }
+
+    func testTheAlertsShortcutOpensTheSheetOrSaysWhyNot() throws {
+        // Home's Alerts quick action and the rows (MainActivity.chargeAlertsShortcut, showChargeAlerts).
+        XCTAssertNil(hub.showSheet(), "a GT3 Max, saved: the sheet opens")
+        XCTAssertTrue(hub.sheetShown)
+        hub.sheetShown = false
+        pid = SimulationScene.advertisedPid // a UT5 MAX: its own charge limit
+        scooter.advertisedPid = pid
+        model.store.put(scooter)
+        XCTAssertEqual(hub.showSheet(), CapabilityResolver.text(.modelExcluded))
+        XCTAssertFalse(hub.sheetShown)
+        model.store.remove(scooter.id)
+        model.select(UUID())
+        XCTAssertEqual(hub.showSheet(), L.alertChooseScooter)
+        XCTAssertFalse(hub.sheetShown)
     }
 
     func testChoicesAreSavedUnderAndroidsNames() throws {
@@ -242,6 +271,62 @@ final class ChargeAlertTests: XCTestCase {
         XCTAssertEqual(hub.scope(), other.id.uuidString)
         XCTAssertFalse(hub.watching, "the other scooter has no alerts set")
         XCTAssertTrue(center.all.filter { $0.hasPrefix("volt.charge_alert.") }.isEmpty)
+    }
+
+    func testVoltEndedAndReopenedMidChargeAlertsOnceStill() throws {
+        let storage = InMemoryScooterListStorage(), secrets = InMemorySecretBackend()
+        model.connection?.close()
+        makeModel(storage: storage, secrets: secrets)
+        model.store.put(scooter)
+        try? model.keys.save(SimulationScene.ownerKey, for: scooter.id)
+        alertsOn()
+        try connect()
+        charge(to: 81)
+        XCTAssertNotNil(center.delivered[alertId])
+        let adds = center.adds
+        // Volt ends (iOS ends it out of sight) and is opened again on the same charge.
+        model.connection?.close()
+        charge = SimulationScene.Charge(startPercent: 83, limit: 100)
+        makeModel(storage: storage, secrets: secrets)
+        try connect()
+        run(60_000)
+        XCTAssertEqual(hub.settings, ChargeAlertPolicy.Settings(true, 80, false, 20, true, false), "the choices read back")
+        XCTAssertEqual(center.adds, adds, "the saved charge already alerted")
+    }
+
+    // MARK: Low battery
+
+    private func reconnect(at percent: Double, pluggedIn: Bool) throws {
+        model.connection?.close()
+        run(2_000)
+        charge = SimulationScene.Charge(startPercent: percent, limit: 100)
+        plugged = pluggedIn
+        if let t = transports.last { t.charge = charge; t.pluggedIn = pluggedIn }
+        _ = model.connect(scooter.id)
+        run(3_000, step: 100)
+        transport.pluggedIn = pluggedIn
+        run(5_000)
+    }
+
+    func testLowBatteryAlertsOnceBelowItsLevel() throws {
+        XCTAssertTrue(hub.set(ChargeAlertPolicy.Settings(false, 80, true, 20, true, false)))
+        try reconnect(at: 25, pluggedIn: false)
+        XCTAssertNil(center.delivered[alertId], "25% is above the level")
+        try reconnect(at: 18, pluggedIn: false)
+        let notice = try XCTUnwrap(center.delivered[alertId], "below 20% off the charger")
+        XCTAssertEqual(notice.title, ChargeAlertPolicy.alertTitle(.low, 20))
+        let adds = center.adds
+        try reconnect(at: 17, pluggedIn: false)
+        XCTAssertEqual(center.adds, adds, "once until the battery is back above its level")
+        XCTAssertFalse(hub.watching, "Low battery watches no charge, so it holds no connection")
+        XCTAssertTrue(transport.allChanges.isEmpty)
+    }
+
+    func testLowBatteryWhileChargingSaysNothing() throws {
+        XCTAssertTrue(hub.set(ChargeAlertPolicy.Settings(false, 80, true, 20, true, false)))
+        try reconnect(at: 25, pluggedIn: false)
+        try reconnect(at: 15, pluggedIn: true)
+        XCTAssertNil(center.delivered[alertId])
     }
 
     // MARK: the alarm

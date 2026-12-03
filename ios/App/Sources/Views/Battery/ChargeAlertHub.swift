@@ -41,6 +41,9 @@ final class ChargeAlertHub: ObservableObject {
     @Published private(set) var sounding = false
     /// An alert that fired in sight, for the root's dialog (pendingChargeAlert); the dialog clears it.
     @Published private(set) var pending: Shown?
+    /// The alerts sheet, presented from the app's root over whatever shows (MainActivity.showChargeAlerts): from the
+    /// Battery page's rows and from Home's Alerts quick action.
+    @Published var sheetShown = false
 
     private weak var model: AppModel?
     private let defaults: UserDefaults
@@ -113,6 +116,27 @@ final class ChargeAlertHub: ObservableObject {
 
     func nowMono() -> Int64 { monoSource?() ?? connection?.nowMs ?? SessionClock.continuousMs() }
     func nowWall() -> Int64 { wallSource?() ?? Int64((Date().timeIntervalSince1970 * 1000).rounded(.down)) }
+
+    /// The notices the sheet's permission line follows.
+    var noticesForSheet: Notices? { notices }
+
+    /// MainActivity.chargeAlertsShortcut and showChargeAlerts (Home's Alerts quick action, the rows): opens the sheet,
+    /// or returns why not in Android's words (no scooter chosen; the resolver's reason where the model has its own
+    /// charge limit or isn't identified).
+    @discardableResult
+    func showSheet() -> String? {
+        guard model?.activeScooter != nil else { return L.alertChooseScooter }
+        if let reason = missing() { return CapabilityResolver.text(reason) }
+        sheetShown = true
+        return nil
+    }
+
+    /// ChargeAlertPolicy.missing on this scooter's descriptor (ScooterService.chargeAlertsMissing); nil when offered.
+    func missing() -> CapabilityResolver.Reason? {
+        guard let d = descriptor() else { return .notConnected }
+        if !d.simulated && d.pidSource == .none { return .modelNotIdentified }
+        return ChargeAlertPolicy.offered(d) ? nil : .modelExcluded
+    }
 
     // MARK: the owner's choices
 
