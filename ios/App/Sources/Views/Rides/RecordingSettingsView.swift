@@ -33,14 +33,22 @@ struct PhoneSensorsSection: View {
     var body: some View {
         heading
         SettingsGroup {
-            SettingsToggleRow(title: L.gpsRoute, subtitle: refused && gps ? L.locationNotGranted : L.gpsRouteSub, isOn: gpsBinding)
-                .accessibilityIdentifier("phone-gps")
+            PhoneSensorRow(symbol: "mappin.and.ellipse", title: L.gpsRoute, subtitle: refused && gps ? L.locationNotGranted : L.gpsRouteSub) {
+                Toggle(L.gpsRoute, isOn: gpsBinding).labelsHidden()
+            }
+            .accessibilityIdentifier("phone-gps")
             SettingsDivider()
-            barometerRow
+            PhoneSensorRow(symbol: "waveform.path.ecg", title: L.barometerElevation) {
+                Text(phone.hardware.hasBarometer ? L.barometerAuto : L.barometerGps)
+                    .font(VoltType.body.font).foregroundStyle(VoltPalette.muted)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("phone-barometer")
             SettingsDivider()
-            SettingsToggleRow(title: L.motionSensors, badge: L.labBadge, isOn: $motion)
-                .accessibilityLabel(L.switchExperimental(L.motionSensors))
-                .accessibilityIdentifier("phone-motion")
+            PhoneSensorRow(symbol: "iphone.radiowaves.left.and.right", title: L.motionSensors, badge: L.labBadge) {
+                Toggle(L.switchExperimental(L.motionSensors), isOn: $motion).labelsHidden()
+            }
+            .accessibilityIdentifier("phone-motion")
         }
         .onAppear(perform: readPermission)
         .onChange(of: phase) { _, now in if now == .active { readPermission() } }
@@ -64,21 +72,6 @@ struct PhoneSensorsSection: View {
         }
     }
 
-    private var barometerRow: some View {
-        let value = phone.hardware.hasBarometer ? L.barometerAuto : L.barometerGps
-        return HStack(spacing: 12) {
-            Text(L.barometerElevation).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(value).font(VoltType.body.font).foregroundStyle(VoltPalette.muted)
-        }
-        .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
-        .padding(.vertical, VoltMetrics.rowPaddingVertical)
-        .frame(minHeight: VoltMetrics.rowMinHeight)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("phone-barometer")
-    }
-
     /// Turning GPS route on asks for location from this tap, once.
     private var gpsBinding: Binding<Bool> {
         Binding(get: { gps }, set: { on in
@@ -89,5 +82,68 @@ struct PhoneSensorsSection: View {
 
     private func readPermission() {
         refused = !phone.hardware.locationPermitted && !phone.hardware.locationUndecided
+    }
+}
+
+/// RidesScreen.switchRow and infoRow: the accent glyph in its square, the title (with the LAB badge after it) and its
+/// caption, then the switch or the value; at the largest text sizes the trailing part goes under the words.
+private struct PhoneSensorRow<Trailing: View>: View {
+    let symbol: String
+    let title: String
+    var subtitle: String? = nil
+    var badge: String? = nil
+    @ViewBuilder let trailing: () -> Trailing
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .top, spacing: VoltMetrics.rowIconGap) { VoltIconSquare(symbol: symbol); words }
+                    trailing()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack(spacing: VoltMetrics.rowIconGap) {
+                    VoltIconSquare(symbol: symbol)
+                    words.frame(maxWidth: .infinity, alignment: .leading)
+                    trailing()
+                }
+            }
+        }
+        .tint(VoltPalette.accent)
+        .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+        .padding(.vertical, VoltMetrics.rowPaddingVertical)
+        .frame(minHeight: 60)
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                Text(title).font(VoltType.body.font).foregroundStyle(VoltPalette.text).fixedSize(horizontal: false, vertical: true)
+                if let badge { LabBadge(text: badge) }
+            }
+            if let subtitle {
+                Text(subtitle).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+/// RidesScreen.labBadge: the orange LAB tag (10.5 pt bold capitals, a little apart, in an orange outline).
+struct LabBadge: View {
+    let text: String
+    @ScaledMetric(relativeTo: .caption2) private var size: CGFloat = 10.5
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: size, weight: .bold))
+            .kerning(size * 0.08)
+            .lineLimit(1)
+            .fixedSize()
+            .foregroundStyle(VoltPalette.lab)
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(VoltPalette.lab.opacity(0.47), lineWidth: 1))
+            .accessibilityHidden(true)
     }
 }

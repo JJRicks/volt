@@ -179,6 +179,10 @@ final class PhoneSensorsTests: XCTestCase {
         settle()
         // Location refused: no route, Android's words.
         model.appVisible(true)
+        clock.advance(3_000)
+        settle()
+        if model.connection?.phase != .ready { model.connect(scooter.id); clock.advance(3_000); settle() }
+        XCTAssertEqual(model.connection?.phase, .ready)
         hardware.locationPermitted = false
         XCTAssertEqual(model.rides.start(), .started)
         settle { self.hardware.started != nil }
@@ -221,8 +225,8 @@ final class PhoneSensorsTests: XCTestCase {
         settle()
         XCTAssertEqual(model.phone.statusNow(), "Waiting for GPS · barometer · experimental motion")
         ride(seconds: 2)
-        XCTAssertEqual(model.rides.stop(), .stopped)
-        settle()
+        model.phone.flush()
+        // Read before the stop: a ride this short is held for Undo, its phone files with it.
         let e = events(try phoneText(id))
         XCTAssertEqual(e.filter { $0 == "GAP" }.count, 1)
         XCTAssertEqual(e.filter { $0 == "GPS" }.count, 5)
@@ -275,17 +279,18 @@ final class PhoneSensorsTests: XCTestCase {
         // Volt is ended mid-ride with a torn last line; iOS relaunches it out of sight (no STOP was written).
         let url = root.appendingPathComponent("phone-rides/\(id)-phone.csv")
         let h = try FileHandle(forWritingTo: url)
-        try h.seekToEnd(); try h.write(contentsOf: Data("GPS,17918".utf8)); try h.close()
+        try h.seekToEnd(); try h.write(contentsOf: Data("GPS,TORN".utf8)); try h.close()
         let relaunchedHardware = FakePhoneHardware()
         hardware = relaunchedHardware
         let relaunched = makeModel()
-        relaunched.rides.open()
+        relaunched.rides.inForeground = { false } // iOS relaunched Volt for Bluetooth, out of sight
+        relaunched.rides.open(warmRecent: false)
         settle(relaunched) { relaunched.rides.storageReady && relaunchedHardware.started != nil }
         XCTAssertEqual(relaunched.rides.active?.id, id)
         XCTAssertEqual(relaunchedHardware.started?.location, false, "relaunched out of sight: no route until the next ride")
         XCTAssertEqual(relaunchedHardware.started?.pressure, true)
         let text = try phoneText(id)
-        XCTAssertFalse(text.contains("GPS,17918"), "the torn line was cut (repairTail)")
+        XCTAssertFalse(text.contains("TORN"), "the torn line was cut (repairTail)")
         XCTAssertEqual(text.components(separatedBy: PhoneRideJournal.header).count, 2, "one header")
         let e = events(text)
         XCTAssertEqual(e.last, "GAP", "the restart's boundary")
