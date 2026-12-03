@@ -15,6 +15,8 @@ final class AppModel: ObservableObject {
     let bluetooth: BluetoothHub
     /// Android's app_settings and the profiles' "active" id: auto_connect, and which saved scooter Home shows.
     let settings: UserDefaults
+    /// Maintenance reminders (Android's ScooterService.maintenance), in the same settings.
+    let maintenance: MaintenanceBook
     private let makeScheduler: () -> SessionScheduler
     /// The background stop's clock and timer (SessionScheduler.nowMs: Android's elapsedRealtime).
     private let policyClock: SessionScheduler
@@ -41,6 +43,7 @@ final class AppModel: ObservableObject {
          makeScheduler: @escaping () -> SessionScheduler = { DispatchSessionScheduler() },
          policyClock: SessionScheduler? = nil) {
         self.settings = settings
+        maintenance = MaintenanceBook(storage: UserDefaultsMaintenanceStorage(settings))
         self.policyClock = policyClock ?? DispatchSessionScheduler()
         store = SavedScooterStore(storage: storage)
         keys = OwnerKeyStore(backend: secrets)
@@ -139,6 +142,7 @@ final class AppModel: ObservableObject {
         if connection?.scooterID == id { dropConnection() }
         try? keys.remove(for: id)
         LastKnownStore(defaults: settings).remove(id)
+        maintenance.forget(id)
         store.remove(id)
         return true
     }
@@ -187,6 +191,7 @@ final class AppModel: ObservableObject {
         let lastKnown = LastKnownStore(defaults: settings)
         if let kept = lastKnown.load(id) { c.restore(kept) }
         c.onLastKnown = { lastKnown.save($0, for: id) }
+        c.onOdometer = { [weak maintenance] km, bits in maintenance?.observe(id.uuidString, km: km, bits: bits) }
         c.onStopped = { failure in
             // A new key is dropped only when the scooter refused it; any other stop (another scooter, unsupported
             // firmware...) keeps it for the next attempt and shows the real failure. The saved key was never touched.
@@ -205,6 +210,9 @@ final class AppModel: ObservableObject {
         let c = ScooterConnection(scooterID: nil, title: L.simulatedScooter, transport: SimulatedTransport(scheduler: scheduler, charge: charge),
                                   scheduler: scheduler, saved: { nil },
                                   keyFor: { OwnerIdentity(hex: SimulationScene.ownerKey) })
+        // The simulated ride counts on the active scooter's simulation scope, in memory only (Android's maintenanceScope).
+        let scope = MaintenanceBook.scope(active: activeScooter?.id, simulating: true)
+        c.onOdometer = { [weak maintenance] km, bits in maintenance?.observe(scope, km: km, bits: bits) }
         use(c)
         c.start()
         return c
@@ -229,6 +237,7 @@ final class AppModel: ObservableObject {
 
     /// Another scooter, a simulation or Forget replaces the connection: the old one closes and goes.
     private func dropConnection() {
+        maintenance.flush()
         connection?.close()
         connection = nil
         connectionWatch = nil
@@ -330,6 +339,8 @@ final class AppModel: ObservableObject {
     /// onPause. Leaving with no reason and the Background connection off ends the connection after ten seconds
     /// (BleController.suspend); coming back cancels that and connects with auto_connect on (applyWorkPolicy(true)).
     func appVisible(_ visible: Bool) {
+        // iOS may end a hidden app without notice: the distance counted so far is written first.
+        if !visible { maintenance.writeOut() }
         let shown = backgroundStop.setVisible(visible, nowMs: policyClock.nowMs, reasons: workReasons,
                                               backgroundConnection: policyBackgroundConnection)
         switch shown {

@@ -72,6 +72,9 @@ enum Route: Hashable {
     case developer
     /// Settings › About & permissions (HubPages.SETTINGS_ABOUT).
     case about
+    /// Service (HubPages.SERVICE) and its Maintenance reminders (HubPages.SERVICE_MAINTENANCE).
+    case service
+    case maintenance
 }
 
 final class Router: ObservableObject {
@@ -82,6 +85,10 @@ final class Router: ObservableObject {
     /// The owner-key forms' entries (what's typed), kept here rather than in the page, so a rebuild of the page stack
     /// (Settings › Text size or Language) never clears a half-typed key or name.
     private var ownerKeyEntries: [UUID: OwnerKeyEntry] = [:]
+    /// Settings' open sheet, presented from the root (SettingsSheetView), so a rebuilt page stack never closes it.
+    @Published var settingsSheet: SettingsSheet?
+    /// Maintenance's open sheet, held here for the same reason.
+    @Published var maintenanceSheet: MaintenanceSheet?
 
     func ownerKeyEntry(_ sighting: UUID) -> OwnerKeyEntry {
         if let entry = ownerKeyEntries[sighting] { return entry }
@@ -116,10 +123,14 @@ struct RootView: View {
                     case .units: UnitsSettingsView()
                     case .developer: DeveloperOptionsView()
                     case .about: AboutView()
+                    case .service: ServiceView()
+                    case .maintenance: MaintenanceScreenView()
                     }
                 }
         }
         .modifier(AppSettingsRoot())
+        .sheet(item: $router.settingsSheet) { SettingsSheetView(which: $0) }
+        .sheet(item: $router.maintenanceSheet) { MaintenanceSheetView(which: $0) }
         .environmentObject(router)
         // A missed scheduled start, on whichever page Volt is showing (MainActivity.maybeShowMissedStart).
         .modifier(MissedStartAlert(hub: model.chargeSchedule))
