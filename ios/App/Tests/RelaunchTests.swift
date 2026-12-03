@@ -113,6 +113,15 @@ final class RelaunchTests: XCTestCase {
         return p
     }
 
+    /// Runs every block the main queue holds so far (it's FIFO: a marker queued now runs after them), then the recorder's.
+    private func flushMain(_ p: Process) {
+        var done = false
+        DispatchQueue.main.async { done = true }
+        let end = Date().addingTimeInterval(30)
+        while !done && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        p.model.rides.drain()
+    }
+
     private func settle(_ p: Process, _ until: () -> Bool = { true }) {
         let end = Date().addingTimeInterval(30)
         repeat {
@@ -151,6 +160,10 @@ final class RelaunchTests: XCTestCase {
         let p = process(startMs: old.clock.nowMs + afterMs)
         p.model.restoration.relaunched(restored: restored)
         settle(p) { p.model.restoration.lastPlan != nil }
+        // The reconnect that decide() started queued its link change on the main queue (AppModel.use: linkChanged, async).
+        // It must run before the scripted clock moves, as it does on a phone, where the scooter takes real time to answer:
+        // otherwise the first tick sees the link already back, and no GAP is recorded (a slow CI runner's order).
+        flushMain(p)
         p.clock.advance(3_000)
         settle(p)
         return p
