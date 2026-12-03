@@ -231,9 +231,9 @@ final class AppBackupStoresTests: XCTestCase {
     /// The Keychain refusing a write: the restore fails and rolls back, the phone as it was.
     func testKeychainRefusingRollsBack() throws {
         final class Refusing: SecretBackend {
-            let inner: InMemorySecretBackend; var refuse = false
+            let inner: InMemorySecretBackend; var refuse = false, refuseReads = false
             init(_ inner: InMemorySecretBackend) { self.inner = inner }
-            func read(account: String) throws -> Data? { try inner.read(account: account) }
+            func read(account: String) throws -> Data? { if refuseReads { throw SecretStoreError.keychain(-25308) }; return try inner.read(account: account) }
             func write(_ data: Data, account: String) throws { if refuse { throw SecretStoreError.keychain(-25308) }; try inner.write(data, account: account) }
             func delete(account: String) throws { try inner.delete(account: account) }
         }
@@ -249,6 +249,15 @@ final class AppBackupStoresTests: XCTestCase {
         secrets.refuse = false
         XCTAssertEqual(try snapshot(p), before)
         XCTAssertFalse(BackupTransaction.needsRecovery(p.storage) && FileManager.default.fileExists(atPath: p.storage.work.appendingPathComponent("transaction").path))
+        // Locked before the first unlock: a backup holding Scooters is refused, never written without its keys.
+        secrets.refuseReads = true
+        let file = scratch.appendingPathComponent("locked.voltbackup")
+        XCTAssertThrowsError(try AppBackup.write(p.storage, to: file, password: "a long backup password", categories: BackupArchive.CATEGORIES)) {
+            XCTAssertEqual(($0 as? BackupError)?.key, "backup_engine_saved_scooters_phone_cant_read")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: scratch.path).filter { $0.hasPrefix(".locked") }, [], "no partial file left")
+        XCTAssertFalse(p.storage.writers.paused)
     }
 
     // MARK: - writers, recognition

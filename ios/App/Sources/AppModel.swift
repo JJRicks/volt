@@ -258,7 +258,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Another scooter, a simulation or Forget replaces the connection: the old one closes and goes.
-    private func dropConnection() {
+    func dropConnection() {
         maintenance.flush()
         connection?.close()
         connection = nil
