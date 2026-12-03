@@ -435,10 +435,11 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.saved.count, 1)
         XCTAssertThrowsError(try model.add(sighting, keyText: "12345", name: ""))
         // Forget never drops the only copy of a key unconfirmed.
-        XCTAssertFalse(model.forget(s.id, ownerConfirmedSaved: false))
+        XCTAssertFalse(model.forget(s.id))
         XCTAssertEqual(model.saved.count, 1)
         XCTAssertEqual(model.keysToSaveBeforeForgetting(s.id).map(\.key), ["860012345678", "ABCDEF012345"], "every key Forget would delete: saved and pending")
-        XCTAssertTrue(model.forget(s.id, ownerConfirmedSaved: true))
+        XCTAssertFalse(model.forgetAfterBackup(s.id), "no backup holds the pending key")
+        XCTAssertTrue(model.forgetAfterBackup(s.id, pendingKeySaved: true))
         XCTAssertTrue(model.saved.isEmpty)
         XCTAssertTrue(secrets.accounts.isEmpty)
     }
@@ -448,7 +449,7 @@ final class AppModelTests: XCTestCase {
         let s = SavedScooter(hardwareAddress: "11:22:33:44:55:66")
         model.store.put(s)
         XCTAssertTrue(model.keysToSaveBeforeForgetting(s.id).isEmpty)
-        XCTAssertTrue(model.forget(s.id, ownerConfirmedSaved: false))
+        XCTAssertTrue(model.forget(s.id))
         XCTAssertTrue(model.saved.isEmpty)
     }
 
@@ -492,16 +493,20 @@ final class AppModelTests: XCTestCase {
         let shown = model.keysToSaveBeforeForgetting(s.id)
         XCTAssertEqual(shown.map(\.key), [testKey, "ABCDEF012345"], "both keys it would delete are shown")
         XCTAssertEqual(shown.map(\.pending), [false, true])
-        XCTAssertFalse(model.forget(s.id, ownerConfirmedSaved: false))
+        XCTAssertFalse(model.forget(s.id))
         XCTAssertTrue(model.keys.hasPending(for: s.id))
-        XCTAssertTrue(model.forget(s.id, ownerConfirmedSaved: true))
+        XCTAssertFalse(model.forgetAfterBackup(s.id), "a backup of the saved key doesn't cover the pending one (#724 review 1)")
+        XCTAssertTrue(model.keys.hasPending(for: s.id))
+        XCTAssertTrue(model.forgetAfterBackup(s.id, pendingKeySaved: true))
         XCTAssertFalse(model.keys.hasPending(for: s.id))
-        // A pending key alone (no saved one) still needs the confirmation.
+        // A pending key alone (no owner key saved): no backup holds it either, so Forget's sheet shows it to copy and
+        // waits for the owner's word that it's saved.
         let t = SavedScooter(hardwareAddress: "22:22:33:44:55:66")
         model.store.put(t)
         try model.keys.savePending("ABCDEF012345", for: t.id)
         XCTAssertEqual(model.keysToSaveBeforeForgetting(t.id).map(\.key), ["ABCDEF012345"])
-        XCTAssertFalse(model.forget(t.id, ownerConfirmedSaved: false))
+        XCTAssertFalse(model.forget(t.id))
+        XCTAssertTrue(model.forget(t.id, pendingKeySaved: true))
     }
 
     func testAPendingKeySurvivesStopsThatArentARefusal() throws {

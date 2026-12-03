@@ -181,6 +181,31 @@ final class AppBackupStoresTests: XCTestCase {
         XCTAssertFalse(AppBackup.mayForget(r.storage, UUID(uuidString: "C0000000-0000-4000-8000-00000000000C")!), "no saved backup holds C's key")
     }
 
+    /// Add previewed onto this phone's own scooter, then Replace everything on the same staged file: the Replace installs
+    /// what the file holds (the journals under the backup's scooters, byte for byte), not what the Add preview rewrote.
+    func testReplaceAfterAnAddPreviewInstallsTheFileAsItIs() throws {
+        let p = try phone("add-then-replace")
+        let c = try withScooterC(p)
+        UserDefaultsPrefStorage(p.defaults).set(.string(KeyBackups.value(KeyBackups.fingerprint(c.uuidString, keyC), 1)), "app_settings", KeyBackups.key(c.uuidString))
+        let prepared = try staged(p)
+        let files = prepared.data.appendingPathComponent("files")
+        var original: [String: Data] = [:]
+        for r in prepared.rides + prepared.charges { original[r.path] = try Data(contentsOf: files.appendingPathComponent(r.path)) }
+        var chosen = try suggested(p, prepared)
+        chosen.put(A, c.uuidString)
+        _ = try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: false, chosen: chosen)
+        let moved = try prepared.rides.filter { try Data(contentsOf: files.appendingPathComponent($0.path)) != original[$0.path] }
+        XCTAssertFalse(moved.isEmpty, "the Add preview re-associated A's journals onto C in the staged copy")
+        let plan = try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: true, chosen: nil)
+        for r in prepared.rides + prepared.charges { XCTAssertEqual(try Data(contentsOf: files.appendingPathComponent(r.path)), original[r.path], r.path) }
+        try AppBackup.apply(p.storage, plan)
+        let q = try reopen(p, "add-then-replace")
+        XCTAssertEqual(Set(try RideLibrary(directory: q.storage.files.appendingPathComponent("rides")).list().map(\.scooterId)), [A, B])
+        for r in prepared.rides where FileManager.default.fileExists(atPath: q.storage.files.appendingPathComponent(r.path).path) {
+            XCTAssertEqual(try Data(contentsOf: q.storage.files.appendingPathComponent(r.path)), original[r.path], "installed as the file holds it: \(r.path)")
+        }
+    }
+
     // MARK: - deaths at the storage's own boundaries
 
     /// A process death at each boundary this storage adds (a key written, a namespace's pending copy saved, the scooter
@@ -343,11 +368,10 @@ final class AppBackupStoresTests: XCTestCase {
         XCTAssertTrue(AppBackup.mayForget(p.storage, a))
         XCTAssertEqual(AppBackup.backedUpAt(p.storage, a), 1_800_000_000_000)
         try assertNoKeyOutsideKeychain(p, [keyA])
-        // A pending new key is in no backup: Forget asks again until it is saved and backed up.
+        // A pending new key (not yet the owner key) doesn't change the answer: the saved backup holds the owner key.
         try p.storage.keys.savePending("0A0B0C0D0E0F", for: a)
-        XCTAssertFalse(AppBackup.mayForget(p.storage, a))
-        p.storage.keys.discardPending(for: a)
         XCTAssertTrue(AppBackup.mayForget(p.storage, a))
+        p.storage.keys.discardPending(for: a)
         let q = try phone("second")
         let again = try AppBackup.stage(q.storage, file: file, password: "a long backup password")
         XCTAssertEqual(again.profiles.map(\.id), [A, B])
@@ -371,6 +395,22 @@ final class AppBackupStoresTests: XCTestCase {
     }
 
     // MARK: - #718 review
+
+    /// #724 r2: a profile restored as a shared user's (role 1) whose owner key this iPhone holds (typed before its first
+    /// owner check turned it into the owner's) is guarded like an owner's: Replace everything with a backup lacking it is
+    /// refused until a saved backup holds that key.
+    func testReplaceGuardsARoleOneProfileWhoseKeyThisPhoneHolds() throws {
+        let p = try phone("role-one")
+        let c = try withScooterC(p)
+        p.defaults.set([c.uuidString: "{\"role\":1}"], forKey: AppBackupStorage.EXTRAS)
+        let before = try snapshot(p)
+        XCTAssertThrowsError(try AppBackup.plan(p.storage, try staged(p), BackupArchive.CATEGORIES, replace: true, chosen: nil)) {
+            XCTAssertEqual(($0 as? BackupError)?.key, "backup_engine_replace_owner_key_unsaved")
+        }
+        XCTAssertEqual(try snapshot(p), before)
+        UserDefaultsPrefStorage(p.defaults).set(.string(KeyBackups.value(KeyBackups.fingerprint(c.uuidString, keyC), 1)), "app_settings", KeyBackups.key(c.uuidString))
+        XCTAssertNoThrow(try AppBackup.plan(p.storage, try staged(p), BackupArchive.CATEGORIES, replace: true, chosen: nil))
+    }
 
     /// A pending key that differs from the saved one is in no backup: Replace everything is refused with Android's words
     /// while the backup lacks that scooter, even with the saved key backed up; a pending key equal to the saved one is the
@@ -429,20 +469,30 @@ final class AppBackupStoresTests: XCTestCase {
         XCTAssertEqual(p.storage.keys.keyText(for: b), "0B0B0B0B0B0B")
     }
 
-    /// name_default both ways: Android's own default name becomes the iPhone's empty name; an empty iPhone name is written
-    /// as Android stores one it chose (ScooterProfiles.createWithId); a typed name goes as typed, never with a stale flag.
+    /// name_default both ways. Restored: Android's own name becomes the iPhone's empty name where the iPhone can name the
+    /// model itself (the advertised model id), and stays where it can't (named from the owner's model answer). Written: an
+    /// empty name goes as the model's name when the iPhone knows it, else Android's literal default, with the flag; a typed
+    /// name goes as typed, never with a stale flag.
     func testDefaultNameBothWays() throws {
         let p = try phone("names")
+        let C = "C0000000-0000-4000-8000-00000000000C"
         var prefs = try p.storage.preferences()
         var profiles = prefs["profiles"] ?? OrderedMap()
-        profiles.put("items", .string("[{\"id\":\"\(A)\",\"name\":\"Scooter\",\"identity\":\"\",\"role\":0,\"mac\":\"02:00:00:00:00:A0\",\"serial\":\"\",\"name_default\":true},"
-            + "{\"id\":\"\(B)\",\"name\":\"Spare\",\"identity\":\"\",\"role\":0,\"mac\":\"02:00:00:00:00:B0\",\"serial\":\"\",\"name_default\":false}]"))
+        profiles.put("items", .string("[{\"id\":\"\(A)\",\"name\":\"UT5 MAX\",\"identity\":\"\",\"role\":0,\"mac\":\"02:00:00:00:00:A0\",\"serial\":\"\",\"pid_advertised\":\"25382\",\"name_default\":true},"
+            + "{\"id\":\"\(B)\",\"name\":\"Spare\",\"identity\":\"\",\"role\":0,\"mac\":\"02:00:00:00:00:B0\",\"serial\":\"\",\"name_default\":false},"
+            + "{\"id\":\"\(C)\",\"name\":\"GT5 Max\",\"identity\":\"\",\"role\":0,\"mac\":\"02:00:00:00:00:C0\",\"serial\":\"\",\"owner_model\":\"GT5 Max\",\"name_default\":true}]"))
         prefs.put("profiles", profiles)
         try p.storage.setPreferences(prefs)
-        XCTAssertEqual(p.storage.scooters.scooters.map(\.name), ["", "Spare"])
+        XCTAssertFalse(p.storage.scooters.scooters[0].modelName.isEmpty, "the iPhone names 25382 itself")
+        XCTAssertEqual(p.storage.scooters.scooters.map(\.name), ["", "Spare", "GT5 Max"])
         func items() throws -> [[String: Any]] { try JSONSerialization.jsonObject(with: Data(try p.storage.profileItems().utf8)) as! [[String: Any]] }
-        XCTAssertEqual(try items()[0]["name"] as? String, "Scooter"); XCTAssertEqual(try items()[0]["name_default"] as? Bool, true)
+        XCTAssertEqual(try items()[0]["name"] as? String, p.storage.scooters.scooters[0].modelName); XCTAssertEqual(try items()[0]["name_default"] as? Bool, true)
         XCTAssertEqual(try items()[1]["name"] as? String, "Spare"); XCTAssertEqual(try items()[1]["name_default"] as? Bool, false)
+        XCTAssertEqual(try items()[2]["name"] as? String, "GT5 Max")
+        // An unnamed scooter whose model the iPhone doesn't know: Android's literal default.
+        let d = UUID(uuidString: "D0000000-0000-4000-8000-00000000000D")!
+        p.storage.scooters.put(SavedScooter(id: d, name: "", hardwareAddress: "02:00:00:00:00:D0"))
+        XCTAssertEqual(try items()[3]["name"] as? String, "Scooter"); XCTAssertEqual(try items()[3]["name_default"] as? Bool, true)
         // Named on the iPhone after the restore: the extras' name_default true doesn't travel.
         var a = p.storage.scooters.scooter(UUID(uuidString: A)!)!
         a.name = "Commuter"; p.storage.scooters.put(a)

@@ -96,9 +96,7 @@ struct ScootersView: View {
             FindNearbySheet(scooterID: target.id).environmentObject(model).environmentObject(model.bluetooth)
         }
         .sheet(item: $forgetting) { row in
-            KeySaveSheet.forget(row: row, keys: model.keysToSaveBeforeForgetting(row.id)) { confirmed in
-                model.forget(row.id, ownerConfirmedSaved: confirmed)
-            }
+            ForgetSheet(row: row)
             // The sheet covers the window's overlay: "Stop the recording first" shows on the sheet itself.
             .overlay(alignment: .bottom) { RideOverlay() }
             .environmentObject(model)
@@ -197,8 +195,9 @@ struct ScooterCard: View {
     }
 }
 
-/// Shows owner keys about to be deleted or replaced (masked, with reveal and Copy) and holds the action until the owner
-/// confirms they've saved them (ForgetGate): Forget, and an Add that would replace a key still waiting for its owner check.
+/// Shows an owner key about to be replaced (masked, with reveal and Copy) and holds the action until the owner confirms
+/// they've saved it (ForgetGate): an Add that would replace a key still waiting for its owner check. (Forget asks
+/// Android's question instead: ForgetSheet.)
 struct KeySaveSheet: View {
     let title: String
     let subtitle: String
@@ -212,12 +211,6 @@ struct KeySaveSheet: View {
     let act: (_ confirmedSaved: Bool) -> Bool
     /// Shown inside the sheet when the action fails once the owner confirmed (Add's Keychain save); nil shows nothing.
     var failure: String? = nil
-
-    /// Forget: removes the scooter and every key it has.
-    static func forget(row: ScooterRow, keys: [(key: String, pending: Bool)], forget: @escaping (Bool) -> Bool) -> KeySaveSheet {
-        KeySaveSheet(title: L.forgetTitle(row.title), subtitle: L.forgetMessage, saveTitle: L.forgetSaveKeyTitle,
-                     saveBody: L.forgetSaveKeyBody, actionTitle: L.forget, keys: keys, act: forget)
-    }
 
     /// Add with another key while one is waiting for the owner check: the scooter may already be tied to that one.
     static func replacePending(_ pending: String, add: @escaping (Bool) -> Bool) -> KeySaveSheet {
