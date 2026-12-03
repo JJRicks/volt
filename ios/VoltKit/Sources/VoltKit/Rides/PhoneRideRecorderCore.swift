@@ -197,6 +197,31 @@ public final class PhoneRideRecorderCore {
                                                                          .long(powerUpdatedMs), .long(batteryUpdatedMs)])
     }
 
+    /// ScooterService.recordPhoneTelemetry: from a link that records readings, each of speed, voltage, current and
+    /// battery fresh within 3 s of `nowMono`; power only from a plausible voltage and current pair of one reading
+    /// (same time and opcode). Nothing from a link that doesn't record readings: the row then carries nothing but times.
+    public func telemetry(wallMs: Int64, nowMono: Int64, recordsReadings: Bool, metrics: [Metric]) {
+        var speed: Metric?, volts: Metric?, amps: Metric?, battery: Metric?
+        if recordsReadings {
+            for m in metrics {
+                guard m.numericValue != nil, m.updatedMs >= 0, nowMono >= m.updatedMs, nowMono - m.updatedMs <= 3000 else { continue }
+                switch m.key {
+                case "speed_kmh": speed = m
+                case "voltage_v": volts = m
+                case "current_a": amps = m
+                case "battery_percent": battery = m
+                default: break
+                }
+            }
+        }
+        var power: Double?
+        if let volts, let amps, let v = volts.numericValue, let a = amps.numericValue, v > 0, v <= 200, abs(a) <= 500,
+           volts.updatedMs == amps.updatedMs, volts.sourceCmd == amps.sourceCmd { power = v * a }
+        telemetry(wallMs: wallMs, sourceMs: nowMono, speedKmh: speed?.numericValue, powerW: power, batteryPercent: battery?.numericValue,
+                  speedUpdatedMs: speed?.updatedMs ?? -1, powerUpdatedMs: power == nil ? -1 : volts!.updatedMs,
+                  batteryUpdatedMs: battery?.updatedMs ?? -1)
+    }
+
     // MARK: the flush
 
     /// flushNow's batch: the MOTION summary first (count and peak, the peak only with linear motion), then everything

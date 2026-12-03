@@ -124,6 +124,24 @@ final class PhoneRideRecorderCoreTests: XCTestCase {
         XCTAssertFalse(refused.location(fix(1_000), nowMono: 1_000) && refused.locationActive)
     }
 
+    func testTheScootersReadingsFollowRecordPhoneTelemetry() {
+        func m(_ key: String, _ v: Double, _ at: Int64, _ cmd: Int = 0x76) -> Metric {
+            Metric(group: "Battery", key: key, label: key, value: nil, numericValue: v, sourceCmd: cmd, updatedMs: at)
+        }
+        let r = started()
+        let fresh = [m("speed_kmh", 18.5, 9_000), m("voltage_v", 50.0, 9_500), m("current_a", -2.5, 9_500), m("battery_percent", 67, 6_999)]
+        r.telemetry(wallMs: 1, nowMono: 10_000, recordsReadings: true, metrics: fresh)
+        // Battery is 3001 ms old: left out. Power is the pair's product.
+        XCTAssertEqual(r.takeBatch(wallMs: 0, monoMs: 0).journal, "TELEMETRY,1,10000,18.5,-125.0,,9000,9500,-1\n")
+        // A pair from two readings (different times or opcodes), or an implausible voltage: no power.
+        r.telemetry(wallMs: 2, nowMono: 10_000, recordsReadings: true, metrics: [m("voltage_v", 50, 9_500), m("current_a", 1, 9_400)])
+        r.telemetry(wallMs: 3, nowMono: 10_000, recordsReadings: true, metrics: [m("voltage_v", 50, 9_500), m("current_a", 1, 9_500, 0x77)])
+        r.telemetry(wallMs: 4, nowMono: 10_000, recordsReadings: true, metrics: [m("voltage_v", 201, 9_500), m("current_a", 1, 9_500)])
+        // A link that doesn't record readings: times only.
+        r.telemetry(wallMs: 5, nowMono: 10_000, recordsReadings: false, metrics: fresh)
+        XCTAssertEqual(r.takeBatch(wallMs: 0, monoMs: 0).journal, ["2", "3", "4", "5"].map { "TELEMETRY,\($0),10000,,,,-1,-1,-1\n" }.joined())
+    }
+
     func testATwoHourRideStaysBoundedBetweenFlushes() {
         let r = started()
         var peakBuffered = 0
