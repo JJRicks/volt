@@ -91,6 +91,28 @@ final class BackupLaunchTests: XCTestCase {
         XCTAssertNotNil(AppBackupHost.storage, "backup recovery ran first")
     }
 
+    /// #724 r2 F02: a recovery that fails when the page closes leaves no model, and the app delegate (Bluetooth
+    /// restoration's way in) doesn't keep the stopped one.
+    func testAFailedRecoveryLeavesTheDelegateNoModel() throws {
+        let kept = VoltAppDelegate.model
+        defer {
+            AppBackupHost.recoveryError = nil
+            VoltAppDelegate.model = kept
+            if let kept { AppBackupHost.register(kept) }
+        }
+        let session = AppSession(make: {
+            let m = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: self.settings, ridesRoot: self.folder)
+            VoltAppDelegate.model = m
+            return m
+        })
+        XCTAssertNotNil(VoltAppDelegate.model)
+        session.model?.stopForBackup()
+        session.recover = { AppBackupHost.recoveryError = CocoaError(.fileWriteUnknown) }
+        session.restart()
+        XCTAssertNil(session.model)
+        XCTAssertNil(VoltAppDelegate.model)
+    }
+
     /// #724 review 1: a pending new key (typed on Add, waiting for its owner check) is in no backup, so a backup of the
     /// saved key doesn't cover it: Forget waits for the owner's word that it's saved. A pending key alone (no saved key
     /// left) asks the same.

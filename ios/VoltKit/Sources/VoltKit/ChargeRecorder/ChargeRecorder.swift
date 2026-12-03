@@ -11,7 +11,7 @@ public final class ChargeRecorder {
     public typealias Store = ChargeSessionStore
     public let library: ChargeLibrary
     /// A new recording's random id (Java's UUID.randomUUID().toString(): lower-case). Tests replace it.
-    var newId: () -> String = { UUID().uuidString.lowercased() }
+    public var newId: () -> String = { UUID().uuidString.lowercased() }
 
     private var active: URL?
     public private(set) var profile: String?

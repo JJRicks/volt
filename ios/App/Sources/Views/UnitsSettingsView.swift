@@ -42,7 +42,7 @@ struct UnitsSettingsView: View {
 }
 
 /// One setting: its label over a segmented choice (Android's segmentedField).
-private struct UnitsField: View {
+struct UnitsField: View {
     let title: String
     let options: [(label: String, value: String)]
     @Binding var selection: String

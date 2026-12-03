@@ -96,4 +96,8 @@ public struct LastKnownStore {
     }
 
     public func remove(_ scooter: UUID) { defaults.removeObject(forKey: LastKnownStore.key(scooter)) }
+    /// Every scooter's, saved or not (Clear all readings history).
+    public func removeAll() {
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("last_known_") { defaults.removeObject(forKey: key) }
+    }
 }

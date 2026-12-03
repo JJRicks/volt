@@ -21,7 +21,7 @@ private struct AllRidesContent: View {
 
     var body: some View {
         let stopped = rides.rides
-        VoltPage(title: L.allRidesTitle) {
+        VoltPage(title: L.allRidesTitle, page: HubPages.rideRides) {
             SettingsGroup { compareRow(stopped) }
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .lastTextBaseline) {

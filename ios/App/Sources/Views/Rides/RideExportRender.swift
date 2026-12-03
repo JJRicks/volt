@@ -10,8 +10,14 @@ enum RideExportRender {
         guard let s = UserDefaults.standard.string(forKey: "voltRender"), s.hasPrefix("ride-export") else { return nil }
         return s
     }
+    /// -voltRender ride-chart-full…: the ride's details with the full chart open.
+    static var chartScene: Bool { UserDefaults.standard.string(forKey: "voltRender")?.hasPrefix("ride-chart-full") ?? false }
+    /// …-zoomed: a quarter of the ride, a sample inspected in the middle.
+    static var chartZoomed: Bool { chartScene && (UserDefaults.standard.string(forKey: "voltRender")?.contains("zoomed") ?? false) }
     #else
     static var scene: String? { nil }
+    static var chartScene: Bool { false }
+    static var chartZoomed: Bool { false }
     #endif
 
     /// With "ride-export-all", writes a synthetic phone recording (Android's PhoneRideStore files) beside the ride.

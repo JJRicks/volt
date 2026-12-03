@@ -122,6 +122,21 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// This scooter's charging estimate (Android's ScooterService composition): one per connection, its setup from the
     /// saved scooter and the session's model. No learned curves or usable capacity yet: the iPhone keeps no charges.
     private(set) var chargeEstimator: ChargeEstimator?
+    /// What the saved charges teach (ChargeRecordingController's snapshot): this scooter's learned curves and usable
+    /// capacity go into the estimate's setup (ScooterService.learnedCurve, usableCapacity). Never for the simulation.
+    /// The snapshot's revision last taken (AppModel.syncLearned).
+    var learnedRevision = -1
+    var learned: ChargeSessionStore.Snapshot? {
+        didSet {
+            guard let estimator = chargeEstimator, !isSimulated else { return }
+            estimator.setup = learnedSetup(estimator.setup)
+            refresh()
+        }
+    }
+    private func learnedSetup(_ setup: ChargeEstimator.Setup) -> ChargeEstimator.Setup {
+        guard !isSimulated, let learned else { return setup }
+        return learned.learned(into: setup)
+    }
     /// The latest computed charging estimate (its planning minutes and pack model), for the charge schedule's context.
     private(set) var planningEstimate: ChargingEstimate.Result?
     /// Hears every finished change of this connection's sessions (the charge schedule's driver).
@@ -139,16 +154,30 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// Called with the readings to keep for Home after the link ends and across restarts (LastKnownReadings): at most
     /// every five seconds while open, and at once when the link ends (ScooterService.persistHistory). Saved scooters only.
     var onLastKnown: ((LastKnownReadings) -> Void)?
+    /// Each report while the link is up, and the link's end (linkUp false), for the readings history (Android's
+    /// observeTelemetry): the session's metrics and its clock. Simulations never feed it.
+    var onHistory: ((_ metrics: [Metric], _ linkUp: Bool, _ monoNow: Int64) -> Void)?
     /// Each new odometer reading of this session, once (Android's ScooterService.observeMaintenance): kilometres and the
     /// field's width (32 for the simulation, as Android's simulating() gives). Never a restored last-known reading.
     var onOdometer: ((_ km: Double, _ bits: Int) -> Void)?
     private var odometerReadingMs: Int64 = -1
+    /// Each new real odometer reading for the carry-over: km, field bits, the v1 report's 32-bit bytes, its frame.
+    var onOdometerReading: ((_ km: Double, _ bits: Int, _ extended: Bool, _ frame: Int64) -> Void)?
+    /// The odometer Home shows for a raw reading (live or kept, its bits, extended, when it was seen).
+    var odometerShown: ((_ raw: Double, _ live: Bool, _ bits: Int, _ extended: Bool, _ capturedWallMs: Int64) -> Double)?
     /// The telemetry is a session's (not restored from an earlier one): only that is kept again.
     private var telemetryFromSession = false
     /// The readings kept from before this session (restored, or an earlier session's), all last known: Home shows
     /// them, key by key, wherever the session hasn't reported yet (Telemetry.displayMerging).
     private var keptTelemetry: Telemetry?
     private var lastKnownWrittenMs: Int64?
+    /// A session on this connection was judged by ScooterPowerState (BleController.powerJudged), kept after it ends.
+    var powerJudged = false
+    /// Each push frame seen (Android's BleController.pushed): the off-reconnect hold ends.
+    var onPush: (() -> Void)?
+    private var lastPushSeen: Int64 = 0
+    /// Asked before a dropped link reopens by itself: false while the off-reconnect hold is active (AppModel+OffHold).
+    var mayReconnect: () -> Bool = { true }
     /// Tests: each frame the estimator observes, in order.
     var onChargeFrame: ((ChargeEstimator.Frame) -> Void)?
 
@@ -302,6 +331,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         session?.linkLost()
         session = nil
         guard !userClosed, !isStopped else { return }
+        // Held after a ride ended with the scooter off, out of sight: no reconnect until the rider connects or Volt opens.
+        guard mayReconnect() else { close(); return }
         phase = .reconnecting
         // A pending connect: CoreBluetooth keeps it until the scooter is back, in the background too.
         transport.open()
@@ -408,8 +439,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     func refresh() {
         publishControls()
         guard let telemetry else { return }
-        let next = DashboardReadings(telemetry: shownTelemetry(telemetry), nowMs: scheduler.nowMs, linkUp: phase == .ready,
-                                     driveModeProduct: driveModeProduct, currentSigned: powerSign.signedNow)
+        let next = carried(DashboardReadings(telemetry: shownTelemetry(telemetry), nowMs: scheduler.nowMs, linkUp: phase == .ready,
+                                             driveModeProduct: driveModeProduct, currentSigned: powerSign.signedNow), telemetry)
         if next != readings { readings = next }
         updateCharging(observe: false)
     }
@@ -449,9 +480,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let d = s.descriptor
         // The simulation's charger is the one its scene plugged in (Android's simulation does the same); a real scooter's
         // is the owner's Charger for estimates (chosenCharger), else Automatic: detection, then the learned match (none yet on iPhone).
-        return ChargeEstimator.Setup(profile: chargeProfile, serial: s.serial ?? "",
-                                     referenceProduct: ModelRegistry.chargeReferenceProduct(d), finishProduct: ModelRegistry.chargeFinishProduct(d),
-                                     chosenCharger: isSimulated ? SimulationScene.charger : chosenCharger)
+        let setup = ChargeEstimator.Setup(profile: chargeProfile, serial: s.serial ?? "",
+                                          referenceProduct: ModelRegistry.chargeReferenceProduct(d), finishProduct: ModelRegistry.chargeFinishProduct(d),
+                                          chosenCharger: isSimulated ? SimulationScene.charger : chosenCharger)
+        return learnedSetup(setup)
     }
 
     /// One pass of Android's order: the frame through the charge observers (observe: a new reading arrived, or the link
@@ -506,22 +538,38 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         if let state = s.telemetry.metric("current_sign_state"), let n = state.numericValue, n.isFinite { powerSign.signState(n) }
         if let current = s.telemetry.number("current_a"), current.isFinite { powerSign.current(current) }
         lastSeen = Date()
+        if s.powerJudged { powerJudged = true }
+        if s.power.lastPush > 0, s.power.lastPush != lastPushSeen { lastPushSeen = s.power.lastPush; onPush?() }
         keepLastKnown(force: false)
         feedOdometer(s.telemetry)
         // The lock bar and the Controls page follow every report too.
         publishControls()
         guard let telemetry else { return }
-        let next = DashboardReadings(telemetry: shownTelemetry(telemetry), nowMs: scheduler.nowMs, linkUp: phase == .ready,
-                                     driveModeProduct: driveModeProduct, currentSigned: powerSign.signedNow)
+        let next = carried(DashboardReadings(telemetry: shownTelemetry(telemetry), nowMs: scheduler.nowMs, linkUp: phase == .ready,
+                                             driveModeProduct: driveModeProduct, currentSigned: powerSign.signedNow), telemetry)
         if next != readings { readings = next }
         updateCharging(observe: true)
     }
 
     private func feedOdometer(_ t: Telemetry) {
-        guard let onOdometer, let m = t.metric(MaintenanceView.odometerKey), let km = m.numericValue,
+        guard let m = t.metric(MaintenanceView.odometerKey), let km = m.numericValue,
               m.updatedMs > 0, m.updatedMs != odometerReadingMs else { return }
         odometerReadingMs = m.updatedMs
-        onOdometer(km, isSimulated ? MaintenanceDistance.bits32 : t.odometerBits)
+        onOdometer?(km, isSimulated ? MaintenanceDistance.bits32 : t.odometerBits)
+        // The odometer carry-over (OdometerCarry): real scooters only, each reading once, its frame its update time.
+        if !isSimulated { onOdometerReading?(km, t.odometerBits, t.odometerExtended, m.updatedMs) }
+    }
+
+    /// Home's odometer (and riding mode's) with anything carried over from before a reset (OdometerCarry's shownKm);
+    /// every other reading, and the raw odometer rides, range and maintenance use, stay as the scooter sent them.
+    private func carried(_ r: DashboardReadings, _ t: Telemetry) -> DashboardReadings {
+        guard let odometerShown, !isSimulated, let raw = r.odometer.raw else { return r }
+        let wall = lastSeen.flatMap { DisplayTime.wallMs($0) } ?? 0
+        let km = odometerShown(raw, r.odometer.live, t.odometerBits, t.odometerExtended, wall)
+        guard km.isFinite, km != raw else { return r }
+        var out = r
+        out.odometer = ReadingValue(number: JavaFormat.fixed(km, 1), unit: r.odometer.unit, raw: km, live: r.odometer.live)
+        return out
     }
 
     /// The owner check gets an answer within ownerCheckDeadlineMs, or this attempt fails and reconnects (a reply lost
@@ -572,6 +620,20 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         refresh()
     }
 
+    /// Clear readings history (Android drops the scooter's display cache): the readings kept from before go, and with no
+    /// link up so do the last session's, so Home shows none until the scooter reports again.
+    func historyCleared() {
+        keptTelemetry = nil
+        lastKnownWrittenMs = nil
+        if phase != .ready {
+            telemetry = nil
+            telemetryFromSession = false
+            lastSeen = nil
+            readings = .empty
+        }
+        refresh()
+    }
+
     /// What Home shows: the session's readings over the kept ones (displayMerging), never the other way round.
     private func shownTelemetry(_ t: Telemetry) -> Telemetry {
         guard let keptTelemetry, keptTelemetry !== t else { return t }
@@ -579,6 +641,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
 
     private func keepLastKnown(force: Bool) {
+        if !transport.isSimulated, let onHistory {
+            // force: the link is ending (or the owner closed it); otherwise a report arrived.
+            if force { onHistory([], false, scheduler.nowMs) }
+            else if telemetryFromSession, let telemetry { onHistory(telemetry.metrics, true, scheduler.nowMs) }
+        }
         guard let onLastKnown, !transport.isSimulated, telemetryFromSession, let telemetry, let lastSeen else { return }
         let now = scheduler.nowMs
         if !force, let written = lastKnownWrittenMs, now - written < LastKnownReadings.writeIntervalMs { return }
