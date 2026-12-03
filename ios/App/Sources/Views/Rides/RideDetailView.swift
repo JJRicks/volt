@@ -27,6 +27,8 @@ private struct RideDetailContent: View {
     @State private var exporting: RideController.ExportRide?
     @State private var exportLoading = false
     @State private var expanding = false
+    /// Bumped when the full chart closes, so the ride's chart reads the series chosen there.
+    @State private var chartClosed = 0
 
     var body: some View {
         Group {
@@ -63,9 +65,9 @@ private struct RideDetailContent: View {
         }
         .sheet(item: $exporting) { RideExportSheet(ride: $0, rides: rides) }
         // The full chart: the preview at once, then every kept point (RidesScreen.expand).
-        .fullScreenCover(isPresented: $expanding) {
+        .fullScreenCover(isPresented: $expanding, onDismiss: { chartClosed += 1 }) {
             if let ride, let points {
-                RideChartFullView(id: id, ride: ride, preview: points, units: units, chosen: RideChartPanel.readChoice(rides.settings), rides: rides)
+                RideChartFullView(id: id, ride: ride, preview: points, units: units, settings: rides.settings, rides: rides)
             }
         }
         .alert(L.rideDeleteTitle(ride?.label ?? ""), isPresented: $deleting) {
@@ -104,7 +106,7 @@ private struct RideDetailContent: View {
         return VoltPage(title: "") {
             if showsTop {
                 heading(s, d)
-                RideChartPanel(points: points, ride: s, units: units, settings: rides.settings) { expanding = true }
+                RideChartPanel(points: points, ride: s, units: units, settings: rides.settings, expand: { expanding = true }, reread: chartClosed)
                 SettingsLabel(text: L.rideJourney)
                 RideStatTiles(tiles: d.journey, reasons: [d.journeyReason, nil, nil, nil], descriptions: [nil, nil, nil, nil]) { rides.notify($0) }
                 SettingsLabel(text: L.rideBatteryEnergy)

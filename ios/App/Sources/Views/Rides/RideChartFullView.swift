@@ -1,6 +1,6 @@
 // The full chart (RidesScreen's expanded ChartPanel over RideChartView): the preview at once, sharpening into every
 // kept point of the ride ("All samples"), each chosen series on its own coloured axis (RideChartLabels), the timeline
-// below; pinch to zoom about the fingers, drag the timeline to pan, touch the plot to inspect the nearest real sample at
+// below, the series chips (shared with the ride's chart through ride_chart_series); pinch to zoom about the fingers, drag the timeline to pan, touch the plot to inspect the nearest real sample at
 // or before it, double tap to fit; buttons and VoiceOver actions for zoom, fit and the previous and next sample. View
 // state is RideChartViewport, kept through the series' reload.
 
@@ -12,8 +12,10 @@ struct RideChartFullView: View {
     let ride: RideStore.Summary
     let preview: [RideStore.Point]
     let units: String
-    let chosen: Set<String>
+    let settings: UserDefaults
     @ObservedObject var rides: RideController
+    @State private var chosen: Set<String>
+    @State private var phoneLeftOut = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
@@ -24,11 +26,19 @@ struct RideChartFullView: View {
     @State private var pinchBase: RideChartViewport?
     @State private var panLast: CGFloat?
 
-    private var miles: Bool { units != "km" }
-    private var series: [RideChartData.Series] {
-        let all = full ?? RideChartData.build(preview, miles: miles, inferRegen: ride.unsignedCurrent)
-        return all.filter { RideChartPanel.shownKeys.contains($0.key) && chosen.contains($0.key) && $0.available }
+    init(id: String, ride: RideStore.Summary, preview: [RideStore.Point], units: String, settings: UserDefaults, rides: RideController) {
+        self.id = id; self.ride = ride; self.preview = preview; self.units = units; self.settings = settings
+        _rides = ObservedObject(wrappedValue: rides)
+        _chosen = State(initialValue: RideChartPanel.readChoice(settings))
     }
+
+    private var miles: Bool { units != "km" }
+    /// Every series the chart offers (the chips).
+    private var offered: [RideChartData.Series] {
+        let all = full ?? RideChartData.build(preview, miles: miles, inferRegen: ride.unsignedCurrent)
+        return all.filter { RideChartPanel.shownKeys.contains($0.key) }
+    }
+    private var series: [RideChartData.Series] { offered.filter { chosen.contains($0.key) && $0.available } }
     private var duration: Double {
         let all = full ?? RideChartData.build(preview, miles: miles, inferRegen: ride.unsignedCurrent)
         return max(1, Double(all.map(\.endTime).max() ?? 1))
@@ -37,14 +47,11 @@ struct RideChartFullView: View {
     var body: some View {
         let selected = series
         NavigationStack {
-            Group {
-                // At accessibility sizes the readout outgrows the screen, so the page scrolls and the chart keeps a fixed
-                // height; otherwise the chart takes whatever the readout leaves.
-                if typeSize.isAccessibilitySize {
-                    ScrollView(.vertical) { page(selected, chartHeight: 360) }
-                } else {
-                    page(selected, chartHeight: nil)
-                }
+            // The page as it is when it fits (the chart takes whatever the rest leaves); else, at any text size or screen,
+            // it scrolls with the chart at a fixed height, so the controls are always reachable.
+            ViewThatFits(in: .vertical) {
+                page(selected, chartHeight: nil)
+                ScrollView(.vertical) { page(selected, chartHeight: typeSize.isAccessibilitySize ? 360 : 320) }
             }
             .background(VoltPalette.background.ignoresSafeArea())
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.commonDone) { dismiss() } } }
@@ -52,9 +59,11 @@ struct RideChartFullView: View {
         .accessibilityIdentifier("ride-chart-full")
         .onAppear {
             if viewport.duration <= 1 { viewport = RideChartViewport(duration: duration) }
+            anchor()
             if RideExportRender.chartZoomed { viewport.zoomBy(4); viewport.inspect(at: 0.3) }
             loadFull()
         }
+        .onChange(of: chosen) { _, _ in anchor() }
         .onDisappear { load?.cancel(); load = nil }
     }
 
@@ -71,6 +80,7 @@ struct RideChartFullView: View {
                     status
                 }
             }
+            RideChartChips(series: offered, chosen: $chosen, settings: settings, miles: miles)
             GeometryReader { geo in chart(selected, size: geo.size) }
                 .frame(minHeight: 280)
                 .frame(height: chartHeight)
@@ -87,7 +97,20 @@ struct RideChartFullView: View {
 
     // MARK: loading
 
-    private var status: some View {
+    /// The readout's sample is the one Previous and Next step from: with no cursor yet, the latest sample every chosen
+    /// series has (Java's lastSampleTime), set as the cursor.
+    private func anchor() {
+        guard !viewport.inspectedTime.isFinite else { return }
+        let t = RideChartData.lastSampleTime(series)
+        if t.isFinite { viewport.inspectedTime = t }
+    }
+
+    /// "All samples" once every kept point is drawn; nothing then when the ride's phone journal (GPS lines) is left out.
+    @ViewBuilder private var status: some View {
+        if full == nil || !phoneLeftOut { statusPill }
+    }
+
+    private var statusPill: some View {
         let text = full != nil ? L.ridesAllSamples : failed ? L.ridesPreviewRetry : L.ridesFullLoading
         let spoken = full != nil ? L.ridesAllSamplesDescription : failed ? L.ridesPreviewRetryDescription : L.ridesFullLoading
         return Button(action: loadFull) {
@@ -107,9 +130,10 @@ struct RideChartFullView: View {
         guard full == nil else { return }
         failed = false
         load?.cancel()
-        load = rides.loadFullChart(id, miles: miles, inferRegen: ride.unsignedCurrent) { loaded in
+        load = rides.loadFullChart(id, miles: miles, inferRegen: ride.unsignedCurrent) { loaded, leftOut in
             load = nil
-            if let loaded { full = loaded } else { failed = true }
+            phoneLeftOut = leftOut
+            if let loaded { full = loaded; anchor() } else { failed = true }
         }
     }
 

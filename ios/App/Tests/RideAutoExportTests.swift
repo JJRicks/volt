@@ -29,6 +29,7 @@ final class RideAutoExportTests: XCTestCase {
         try? FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
         runner.source = rides.autoExportSource(cache: cache, zone: { TimeZone(identifier: "America/Denver")! })
         runner.done = { [unowned self] in passes.append(($0, $1, $2)) }
+        runner.enabled = true
     }
 
     override func tearDown() {
@@ -152,6 +153,20 @@ final class RideAutoExportTests: XCTestCase {
         XCTAssertTrue(fresh.isOn)
         XCTAssertTrue(settings.bool(forKey: RideAutoExport.on))
         XCTAssertFalse(settings.bool(forKey: RideAutoExport.legacyRouteCsv))
+    }
+
+    /// Until the settings row and folder picker ship, a restored "on" (an Android backup) queues and runs nothing.
+    func testARestoredOnRunsNothingBeforeTheSettingsRowShips() {
+        XCTAssertFalse(RideAutoExportRunner.settingsRowShipped)
+        settings.set(true, forKey: RideAutoExport.on)
+        let fresh = RideAutoExportRunner(settings: settings, source: { _ in XCTFail("no pass may run"); return nil })
+        XCTAssertFalse(fresh.enabled)
+        fresh.queue("00000000-0000-4000-8000-000000000000")
+        XCTAssertNil(settings.string(forKey: RideAutoExport.pending), "nothing queued")
+        settings.set("00000000-0000-4000-8000-000000000001", forKey: RideAutoExport.pending)
+        fresh.start()
+        XCTAssertFalse(fresh.busy, "no pass started")
+        XCTAssertTrue(settings.bool(forKey: RideAutoExport.on), "the stored switch is left as restored")
     }
 
     /// A deleted ride has nothing to write: it finishes quietly and needs no folder.

@@ -17,6 +17,11 @@ final class RideAutoExportRunner {
     var source: RideAutoExport.Source
     /// Called on the main thread after each pass: the stored problem before and after, and whether another was asked for.
     var done: ((RideAutoExport.Problem, RideAutoExport.Problem, Bool) -> Void)?
+    /// Whether copies run at all. Off until the iPhone has the settings row and folder picker: an Android backup can
+    /// restore the switch on, and with no way to see or choose a folder every pass would fail unseen. While off, no
+    /// ride is queued and no pass starts; the stored keys are left as they are.
+    static let settingsRowShipped = false
+    var enabled = RideAutoExportRunner.settingsRowShipped
     /// Main thread only.
     private(set) var busy = false
     private var again = false
@@ -80,6 +85,7 @@ final class RideAutoExportRunner {
     }
     /// A ride ended: it waits until its file has been written (stored first, so a later pass or relaunch finds it).
     func queue(_ rideId: String) {
+        guard enabled else { return }
         locked {
             guard isOn else { return }
             settings.set(RideAutoExport.add(settings.string(forKey: RideAutoExport.pending) ?? "", rideId), forKey: RideAutoExport.pending)
@@ -91,7 +97,7 @@ final class RideAutoExportRunner {
 
     /// Main thread. Starts a pass over the waiting rides, or asks for another after the running one.
     func start() {
-        guard waiting else { return }
+        guard enabled, waiting else { return }
         if busy { again = true; return }
         busy = true
         let before = problem

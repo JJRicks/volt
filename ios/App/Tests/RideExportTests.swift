@@ -239,8 +239,8 @@ final class RideExportTests: XCTestCase {
         let id = try seed(rows: 1500)
         let hold = DispatchSemaphore(value: 0)
         RideController.chartQueue.async { hold.wait() }
-        var got: [RideChartData.Series]?, done = false
-        let load = rides.loadFullChart(id, miles: false, inferRegen: false) { got = $0; done = true }
+        var got: [RideChartData.Series]?, done = false, leftOut = true
+        let load = rides.loadFullChart(id, miles: false, inferRegen: false) { got = $0; leftOut = $1; done = true }
         rides.queue.sync { }
         rides.queue.sync { }                  // the replay waits on the chart queue, not here
         XCTAssertFalse(done)
@@ -251,6 +251,19 @@ final class RideExportTests: XCTestCase {
         XCTAssertEqual(power.values.count, 1500, "every kept point")
         let preview = try XCTUnwrap(try RideLibrary(directory: root.appendingPathComponent("rides")).trend(id))
         XCTAssertLessThanOrEqual(preview.count, RideStore.maxTrendPoints)
+        XCTAssertFalse(leftOut, "no phone journal")
+    }
+
+    /// A restored ride with a phone journal: its GPS lines aren't drawn yet, so the chart doesn't claim all samples.
+    func testAPhoneJournalIsReportedAsLeftOut() throws {
+        let id = try seed()
+        try FileManager.default.createDirectory(at: rides.phoneDirectory, withIntermediateDirectories: true)
+        try Data("synthetic\n".utf8).write(to: rides.phoneDirectory.appendingPathComponent(id + "-phone.csv"))
+        var leftOut = false, done = false
+        let load = rides.loadFullChart(id, miles: false, inferRegen: false) { leftOut = $1; done = true }
+        spin { done }
+        _ = load
+        XCTAssertTrue(leftOut)
     }
 
     /// Leaving the full chart cancels its read without a late answer.
@@ -259,7 +272,7 @@ final class RideExportTests: XCTestCase {
         let hold = DispatchSemaphore(value: 0)
         RideController.chartQueue.async { hold.wait() }
         var answered = false
-        let load = rides.loadFullChart(id, miles: false, inferRegen: false) { _ in answered = true }
+        let load = rides.loadFullChart(id, miles: false, inferRegen: false) { _, _ in answered = true }
         load.cancel()
         hold.signal()
         RideController.chartQueue.sync { }
