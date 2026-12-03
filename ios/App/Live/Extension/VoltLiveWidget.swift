@@ -17,37 +17,33 @@ struct VoltLiveWidget: Widget {
                 .activityBackgroundTint(nil)
         } dynamicIsland: { context in
             let stale = context.isStale
+            let cap = VoltLiveStyle.islandLargest
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    VoltLiveIcon(state: context.state, stale: stale).font(.title2).padding(.leading, 4)
+                    VoltLiveIcon(state: context.state, stale: stale).font(.title2).padding(.leading, 4).dynamicTypeSize(...cap)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    VoltLiveCompactReading(state: context.state, stale: stale).padding(.trailing, 4)
+                    VoltLiveCompactReading(state: context.state, stale: stale).padding(.trailing, 4).dynamicTypeSize(...cap)
                 }
                 DynamicIslandExpandedRegion(.center) {
                     Text(stale ? context.state.staleTitle : context.state.title)
                         .font(VoltLiveStyle.saira(16, "Saira-SemiBold", relativeTo: .headline))
                         .lineLimit(2)
+                        .dynamicTypeSize(...cap)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    HStack(alignment: .center, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            VoltLiveDetail(state: context.state, stale: stale)
-                            if !context.state.scooterName.isEmpty {
-                                Text(context.state.scooterName).font(.footnote).foregroundStyle(.secondary)
-                                    .lineLimit(1).truncationMode(.middle)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        if !stale { VoltLiveButton(key: context.attributes.key, state: context.state) }
+                    ViewThatFits(in: .horizontal) {
+                        VoltLiveExpandedBottom(key: context.attributes.key, state: context.state, stale: stale, stacked: false)
+                        VoltLiveExpandedBottom(key: context.attributes.key, state: context.state, stale: stale, stacked: true)
                     }
+                    .dynamicTypeSize(...cap)
                 }
             } compactLeading: {
-                VoltLiveIcon(state: context.state, stale: stale)
+                VoltLiveIcon(state: context.state, stale: stale).dynamicTypeSize(...cap)
             } compactTrailing: {
-                VoltLiveCompactReading(state: context.state, stale: stale)
+                VoltLiveCompactReading(state: context.state, stale: stale).dynamicTypeSize(...cap)
             } minimal: {
-                VoltLiveIcon(state: context.state, stale: stale)
+                VoltLiveIcon(state: context.state, stale: stale).dynamicTypeSize(...cap)
             }
             .keylineTint(VoltLiveStyle.accent)
         }

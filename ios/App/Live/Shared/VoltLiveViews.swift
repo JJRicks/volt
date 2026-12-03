@@ -6,6 +6,8 @@ import AppIntents
 import SwiftUI
 
 enum VoltLiveStyle {
+    /// The island's text stops growing here (as iOS's own island text does), so its narrow regions never cut a word.
+    static let islandLargest = DynamicTypeSize.xxxLarge
     static let accent = Color(red: 0xD3 / 255, green: 0x25 / 255, blue: 0x2A / 255)
     static func saira(_ size: CGFloat, _ weight: String = "Saira-Medium", relativeTo style: Font.TextStyle = .body) -> Font {
         .custom(weight, size: size, relativeTo: style)
@@ -17,13 +19,27 @@ struct VoltLiveLockScreen: View {
     let key: String
     let state: VoltLiveAttributes.ContentState
     let stale: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        // At the accessibility sizes the button goes under the words, so no word is ever squeezed or broken.
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 12) {
+                row(button: false)
+                if !stale { VoltLiveButton(key: key, state: state) }
+            }
+            .padding(16)
+        } else {
+            row(button: true).padding(16)
+        }
+    }
+
+    private func row(button: Bool) -> some View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: stale ? "exclamationmark.triangle" : state.symbol)
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(stale ? Color.secondary : VoltLiveStyle.accent)
-                .frame(width: 32)
+                .frame(minWidth: 32)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(stale ? state.staleTitle : state.title)
@@ -42,9 +58,8 @@ struct VoltLiveLockScreen: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(stale ? state.staleTitle + ", " + state.staleText : state.accessibility)
-            if !stale { VoltLiveButton(key: key, state: state) }
+            if button && !stale { VoltLiveButton(key: key, state: state) }
         }
-        .padding(16)
     }
 }
 
@@ -117,5 +132,37 @@ struct VoltLiveIcon: View {
         Image(systemName: stale ? "exclamationmark.triangle" : state.symbol)
             .foregroundStyle(stale ? Color.secondary : VoltLiveStyle.accent)
             .accessibilityLabel(stale ? state.staleTitle : state.title)
+    }
+}
+
+/// The expanded island's lower part: the clock and reading, the scooter, and the button beside them, or under them when
+/// they wouldn't fit (ViewThatFits picks).
+struct VoltLiveExpandedBottom: View {
+    let key: String
+    let state: VoltLiveAttributes.ContentState
+    let stale: Bool
+    let stacked: Bool
+
+    var body: some View {
+        let words = VStack(alignment: .leading, spacing: 2) {
+            VoltLiveDetail(state: state, stale: stale)
+            if !state.scooterName.isEmpty {
+                Text(state.scooterName).font(VoltLiveStyle.saira(13, "Saira-Regular", relativeTo: .footnote))
+                    .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+        }
+        if stacked {
+            VStack(alignment: .leading, spacing: 8) {
+                words
+                if !stale { VoltLiveButton(key: key, state: state) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack(alignment: .center, spacing: 12) {
+                words.fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
+                if !stale { VoltLiveButton(key: key, state: state) }
+            }
+        }
     }
 }
