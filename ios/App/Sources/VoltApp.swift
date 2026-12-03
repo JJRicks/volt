@@ -9,6 +9,8 @@ struct VoltApp: App {
     @UIApplicationDelegateAdaptor(VoltAppDelegate.self) private var appDelegate
 
     init() {
+        // Before anything opens a store or reads a setting, a scooter, a ride or a recording (AppBackupHost).
+        AppBackupHost.launch()
         let model: AppModel
         #if DEBUG
         if let demo = RenderSetup.current {
@@ -22,6 +24,7 @@ struct VoltApp: App {
         #else
         model = AppModel(storage: UserDefaultsScooterListStorage(), secrets: KeychainSecretBackend())
         #endif
+        AppBackupHost.register(model)
         VoltAppDelegate.model = model // its didFinishLaunching makes the one Bluetooth central (Connection/Restoration.swift)
         _model = StateObject(wrappedValue: model)
     }

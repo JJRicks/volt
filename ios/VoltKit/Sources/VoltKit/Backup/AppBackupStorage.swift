@@ -1,0 +1,322 @@
+// The iPhone's own stores behind a backup and a restore (AppDataBackup.java's AndroidStorage): BackupRestoreStorage on
+// the app's real settings (UserDefaults under Android's names, through Prefs' layout), saved scooters (SavedScooterStore)
+// with their owner keys (the Keychain, through SecretBackend), the ride and charge folders and the history database.
+//
+// Layout below `root` (the app's Application Support): rides/, phone-rides/, charge-recordings/ (Android's files dir
+// names: RideController keeps rides in root/rides), databases/telemetry-history.db, and no_backup/ for the restore's
+// private work folders (excluded from device backups).
+//
+// Scooter identifiers: a backup's profile ID is the string the iPhone keys a scooter's data by, SavedScooter.id's
+// uuidString, verbatim. The iPhone writes it into its own per-scooter settings, ride journals, charge journals and owner
+// key accounts already. A backup from Android (lower-case UUIDs) is brought to the iPhone's spelling before it is
+// planned (AppBackup.canonicalize): the staged copy's settings keys, journals and history rows are renamed together.
+//
+// Owner keys never pass through Prefs, a file or a log here: `profiles.items` is built for the engine from the scooter
+// records with each key read from the Keychain, and taken apart on restore, keys first (see setPreferences).
+import Foundation
+
+/// What writes app data, paused around a backup and a restore (AppDataBackup: "the caller must stop app writers").
+public final class BackupWriters {
+    public struct Writer {
+        public let name: String
+        /// Why it can't pause now (Android's words), or nil.
+        public let busy: () -> String?
+        public let pause: () -> Void
+        public let resume: () -> Void
+        public init(name: String, busy: @escaping () -> String? = { nil }, pause: @escaping () -> Void = {}, resume: @escaping () -> Void = {}) {
+            self.name = name; self.busy = busy; self.pause = pause; self.resume = resume
+        }
+    }
+    private var writers: [Writer] = []
+    private let lock = NSLock()
+    public private(set) var paused = false
+    public init() {}
+    /// Adds a writer; one of the same name is replaced (the app's model, made again after a restore).
+    public func register(_ writer: Writer) { lock.lock(); writers.removeAll { $0.name == writer.name }; writers.append(writer); lock.unlock() }
+
+    /// Pauses every writer, or throws with the first one's reason (a ride being recorded: Android's
+    /// "Stop the current recording first"), pausing none. Twice is refused (maintenance already in progress).
+    public func pause() throws {
+        lock.lock(); defer { lock.unlock() }
+        if paused { throw BackupError("service_maintenance_in_progress") }
+        for w in writers { if let reason = w.busy() { throw BackupError(reason) } }
+        for w in writers { w.pause() }
+        // A pause waits for work already queued (an automatic ride start caught midway), so ask again: anything that
+        // started meanwhile refuses the operation, and every writer resumes.
+        for w in writers {
+            if let reason = w.busy() {
+                for v in writers.reversed() { v.resume() }
+                throw BackupError(reason)
+            }
+        }
+        paused = true
+    }
+    public func resume() {
+        lock.lock(); defer { lock.unlock() }
+        guard paused else { return }
+        for w in writers.reversed() { w.resume() }
+        paused = false
+    }
+    /// Runs `body` with every writer paused, resuming afterwards whatever happens.
+    public func whilePaused<T>(_ body: () throws -> T) throws -> T {
+        try pause()
+        defer { resume() }
+        return try body()
+    }
+}
+
+public final class AppBackupStorage: BackupRestoreStorage {
+    public let root: URL
+    public let defaults: UserDefaults
+    public let scooters: SavedScooterStore
+    let secrets: SecretBackend
+    public let keys: OwnerKeyStore
+    public let writers: BackupWriters
+    public var versionCode: Int32
+    public var history: HistoryDatabase
+    public var layouts: DashboardLayoutReader
+    /// Test seam: a named boundary inside this storage (keys written, scooters written), for faults and deaths.
+    public var boundary: (String) throws -> Void = { _ in }
+
+    /// UserDefaults keys this storage owns (never Android's names): settings an iPhone doesn't register, carried as
+    /// they are; a scooter's other profile fields; a namespace write in progress.
+    static let CARRIED = "volt.backup.carried.v1", EXTRAS = "volt.backup.profileExtras.v1", PENDING = "volt.backup.namespaceWrite.v1"
+    /// The app's own selected scooter (AppModel.activeKey), Android's profiles/active.
+    static let ACTIVE = "active"
+    /// The Keychain account of the pre-profile setup's owner identity (Android's scooter/identity).
+    static let LEGACY_IDENTITY = "volt.scooter.identity"
+
+    public init(root: URL, defaults: UserDefaults, scooters: SavedScooterStore, secrets: SecretBackend, writers: BackupWriters = BackupWriters(),
+                versionCode: Int32, history: HistoryDatabase, layouts: DashboardLayoutReader) throws {
+        self.root = root; self.defaults = defaults; self.scooters = scooters; self.secrets = secrets
+        keys = OwnerKeyStore(backend: secrets); self.writers = writers
+        self.versionCode = versionCode; self.history = history; self.layouts = layouts
+        try BackupFiles.mkdir(root)
+        try finishPendingWrite()
+    }
+
+    public var files: URL { root }
+    public var database: URL { root.appendingPathComponent("databases/telemetry-history.db") }
+    public var work: URL { root.appendingPathComponent("no_backup/app-data-transfer") }
+    public var rideWork: URL { root.appendingPathComponent("no_backup/ride-transfer") }
+    var prefs: UserDefaultsPrefStorage { UserDefaultsPrefStorage(defaults) }
+
+    // MARK: - reading
+
+    public func preferences() throws -> BackupPrefs {
+        var all = BackupPrefs()
+        let carried = try carriedPrefs()
+        for name in BackupPreferences.namespaces {
+            var values = OrderedMap<BackupValue>()
+            for key in prefs.keys(in: name) {
+                guard let rule = PrefsRegistry.rule(name, key), let v = prefs.value(name, key, as: rule.type) else { continue }
+                values.put(key, Self.backupValue(v))
+            }
+            for (key, value) in carried[name]?.entries ?? [] where !values.contains(key) { values.put(key, value) }
+            if name == "profiles" {
+                values.remove("items"); values.remove("active")
+                let items = try profileItems()
+                if !scooters.scooters.isEmpty || items != "[]" { values.put("items", .string(items)) }
+                if let active = defaults.string(forKey: Self.ACTIVE) { values.put("active", .string(active)) }
+            }
+            if name == "scooter", let data = try secrets.read(account: Self.LEGACY_IDENTITY) {
+                values.put("identity", .string(String(decoding: data, as: UTF8.self)))
+            }
+            all.put(name, values)
+        }
+        return all
+    }
+
+    /// Android's `profiles.items` for this phone's saved scooters, each key read from the Keychain. A key that can't be
+    /// read (the Keychain refusing) fails the call: a backup never claims scooters without their keys.
+    func profileItems() throws -> String {
+        scooters.reload()
+        let extras = profileExtras()
+        var elements: [String] = []
+        for s in scooters.scooters {
+            var o = OrderedMap<BackupJsonValue>()
+            o.put("id", .string(s.id.uuidString))
+            // ScooterProfiles.createWithId: a scooter its owner didn't name is stored as "Scooter" with name_default, which
+            // Android shows translated (or as the model); a typed name is the rider's (name_default false, whatever the
+            // extras kept from an earlier restore say).
+            o.put("name", .string(s.name.isEmpty ? Self.DEFAULT_NAME : s.name))
+            let kept = extras[s.id.uuidString].flatMap { try? BackupJson.parse($0, 8) }
+            var flagKept = false
+            if case let .object(more)? = kept { flagKept = more.contains("name_default") }
+            // A typed name with no flag kept is written as Android reads it anyway (optBoolean: false), so a profile that
+            // came without the flag goes back without it.
+            if s.name.isEmpty || flagKept { o.put("name_default", .bool(s.name.isEmpty)) }
+            let key: String
+            do { key = try secrets.read(account: s.id.uuidString).map { OwnerKeyText.normalize(String(decoding: $0, as: UTF8.self)) ?? "" } ?? "" }
+            catch { throw BackupError("backup_engine_saved_scooters_phone_cant_read") }
+            o.put("identity", .string(key))
+            o.put("role", .long(0))
+            o.put("mac", .string(s.hardwareAddress ?? ""))
+            o.put("serial", .string(s.serial ?? ""))
+            if !s.advertisedPid.isEmpty { o.put("pid_advertised", .string(s.advertisedPid)) }
+            // Android's other fields this phone doesn't use (firmware seen, role, last connection), as they came.
+            if let raw = extras[s.id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case let .object(more) = parsed {
+                for (k, v) in more.entries where !o.contains(k) || k == "role" { o.put(k, v) }
+            }
+            elements.append(MaintenanceJson.write(.object(o)))
+        }
+        return "[" + elements.joined(separator: ",") + "]"
+    }
+
+    // MARK: - writing
+
+    /// Replaces the given namespaces, one at a time; each is whole once this returns, even across a process death:
+    /// the namespace's new content (owner keys stripped) is kept under PENDING first and finished at the next start.
+    /// For `profiles`, owner keys go to the Keychain before any scooter record names them, and a key goes only after
+    /// its scooter record is gone, so the phone never holds a scooter without its key.
+    public func setPreferences(_ value: BackupPrefs) throws {
+        for (name, values) in value.entries {
+            if name == "profiles" { try writeKeys(values) }
+            if name == "scooter" { try writeLegacyIdentity(values) }
+            var pending = BackupPrefs(); pending.put(name, Self.stripped(name, values))
+            defaults.set(Data(try BackupPreferences.encode(pending, namespaces: [name])), forKey: Self.PENDING)
+            _ = defaults.synchronize()
+            try boundary("pending:" + name)
+            try apply(name, Self.stripped(name, values))
+            defaults.removeObject(forKey: Self.PENDING)
+            _ = defaults.synchronize()
+        }
+    }
+    /// A namespace write a process death interrupted: finished (idempotent) before anything reads the settings.
+    func finishPendingWrite() throws {
+        guard let data = defaults.data(forKey: Self.PENDING) else { return }
+        let pending = try BackupPreferences.decode([UInt8](data), subset: true)
+        for (name, values) in pending.entries { try apply(name, values) }
+        defaults.removeObject(forKey: Self.PENDING)
+        _ = defaults.synchronize()
+    }
+
+    /// One namespace's whole content: every key not in it removed, every key in it written under Android's name and
+    /// type (registered ones through Prefs' layout, the others carried as they are).
+    private func apply(_ name: String, _ values: OrderedMap<BackupValue>) throws {
+        var carried = try carriedPrefs()
+        var carriedHere = OrderedMap<BackupValue>()
+        for key in prefs.keys(in: name) where !values.contains(key) { prefs.set(nil, name, key) }
+        for (key, value) in values.entries {
+            if name == "profiles" && (key == "items" || key == "active") { continue }
+            if name == "scooter" && key == "identity" { continue }
+            if let rule = PrefsRegistry.rule(name, key), !rule.secret, rule.type == value.type, prefs.set(Self.prefValue(value), name, key) { continue }
+            carriedHere.put(key, value)
+        }
+        carried.put(name, carriedHere)
+        defaults.set(Data(try BackupPreferences.encode(carried, namespaces: carried.keys)), forKey: Self.CARRIED)
+        if name == "profiles" {
+            if case let .string(active)? = values["active"] { defaults.set(active, forKey: Self.ACTIVE) } else { defaults.removeObject(forKey: Self.ACTIVE) }
+            let removed = try writeScooters(values["items"])
+            // A key goes only once its scooter record is gone (the plan's owner-key rule allowed it).
+            // A pending new key (waiting for its owner check) is never in a backup and is never deleted here: a Replace
+            // that would drop one is refused before it starts (AppBackup.pendingUnsaved), and a rollback finds it in place.
+            for id in removed {
+                do {
+                    let pending = keys.pendingKeyText(for: id)
+                    if pending == nil || pending == keys.keyText(for: id) { try keys.remove(for: id) } else { try secrets.delete(account: id.uuidString) }
+                } catch { throw BackupError("backup_engine_app_preferences_could_not_written") }
+            }
+        }
+    }
+
+    /// Owner keys first: each profile with a key gets it in the Keychain before its record exists.
+    private func writeKeys(_ values: OrderedMap<BackupValue>) throws {
+        for p in try Self.parseItems(values["items"]) where !p.identity.isEmpty {
+            guard let id = UUID(uuidString: p.id), OwnerKeyText.normalize(p.identity) != nil else { throw BackupError("backup_engine_backup_invalid_scooter_profile_identifiers") }
+            if keys.keyText(for: id) == OwnerKeyText.normalize(p.identity) { continue }
+            do { try keys.save(p.identity, for: id) } catch { throw BackupError("backup_engine_app_preferences_could_not_written") }
+            try boundary("key:" + p.id)
+        }
+    }
+    private func writeLegacyIdentity(_ values: OrderedMap<BackupValue>) throws {
+        if case let .string(identity)? = values["identity"] {
+            do { try secrets.write(Data(identity.utf8), account: Self.LEGACY_IDENTITY) } catch { throw BackupError("backup_engine_app_preferences_could_not_written") }
+        }
+    }
+    /// The scooter records from `items` (keys stripped): this phone's own CoreBluetooth identifier kept for a scooter it
+    /// already had; Android's other fields kept aside for the next backup.
+    private func writeScooters(_ items: BackupValue?) throws -> [UUID] {
+        scooters.reload()
+        let parsed = try Self.parseItems(items)
+        var extras = profileExtras()
+        var list: [SavedScooter] = []
+        for p in parsed {
+            guard let id = UUID(uuidString: p.id) else { throw BackupError("backup_engine_backup_invalid_scooter_profile_identifiers") }
+            let old = scooters.scooter(id)
+            let address = HardwareAddress(text: p.mac)?.text
+            // name_default: a name Android chose itself; the iPhone's empty name shows the model or its own default.
+            list.append(SavedScooter(id: id, name: p.nameDefault ? "" : p.name, peripheralID: address == old?.hardwareAddress ? old?.peripheralID : nil,
+                                     hardwareAddress: address, advertisedPid: p.pid, serial: p.serial.isEmpty ? nil : p.serial))
+            extras[id.uuidString] = p.extras
+        }
+        var removed: [UUID] = []
+        for old in scooters.scooters where !list.contains(where: { $0.id == old.id }) { scooters.remove(old.id); extras[old.id.uuidString] = nil; removed.append(old.id) }
+        for s in list { scooters.put(s) }
+        defaults.set(extras, forKey: Self.EXTRAS)
+        try boundary("scooters")
+        return removed
+    }
+    // MARK: - parsing and values
+
+    struct Item { let id, name, identity, mac, serial, pid: String; let extras: String; var nameDefault = false }
+    /// ScooterProfiles.DEFAULT_NAME.
+    static let DEFAULT_NAME = "Scooter"
+    static func parseItems(_ items: BackupValue?) throws -> [Item] {
+        guard case let .string(text)? = items else { return [] }
+        var result: [Item] = []
+        for element in try BackupJson.elements(text, BackupProfiles.MAX_DEPTH) {
+            guard case let .object(o) = try BackupJson.parse(element, BackupProfiles.MAX_DEPTH) else { throw BackupError("backup_engine_backup_unreadable_scooter_profiles") }
+            func text(_ k: String) -> String { if case let .string(v)? = o[k] { return v }; return "" }
+            var rest = OrderedMap<BackupJsonValue>()
+            for (k, v) in o.entries where !["id", "name", "identity", "mac", "serial", "pid_advertised"].contains(k) { rest.put(k, v) }
+            var nameDefault = false
+            // JSONObject.optBoolean: true, or the text "true" in any case.
+            if case let .bool(flag)? = o["name_default"] { nameDefault = flag }
+            if case let .string(text)? = o["name_default"] { nameDefault = text.lowercased() == "true" }
+            result.append(Item(id: text("id"), name: text("name"), identity: text("identity"), mac: text("mac"), serial: text("serial"),
+                               pid: text("pid_advertised"), extras: MaintenanceJson.write(.object(rest)), nameDefault: nameDefault))
+        }
+        return result
+    }
+    /// A namespace's values with every owner key removed (what may sit in UserDefaults).
+    static func stripped(_ name: String, _ values: OrderedMap<BackupValue>) -> OrderedMap<BackupValue> {
+        var v = values
+        if name == "scooter" { v.remove("identity") }
+        if name == "profiles", case let .string(text)? = values["items"], let elements = try? BackupJson.elements(text, BackupProfiles.MAX_DEPTH) {
+            let clean = elements.compactMap { e -> String? in
+                guard let parsed = try? BackupJson.parse(e, BackupProfiles.MAX_DEPTH), case var .object(o) = parsed else { return nil }
+                o.remove("identity")
+                return MaintenanceJson.write(.object(o))
+            }
+            v.put("items", .string("[" + clean.joined(separator: ",") + "]"))
+        }
+        return v
+    }
+    private func carriedPrefs() throws -> BackupPrefs {
+        guard let data = defaults.data(forKey: Self.CARRIED) else { return BackupPrefs() }
+        return try BackupPreferences.decode([UInt8](data), subset: true)
+    }
+    private func profileExtras() -> [String: String] { (defaults.dictionary(forKey: Self.EXTRAS) as? [String: String]) ?? [:] }
+
+    static func backupValue(_ v: PrefValue) -> BackupValue {
+        switch v {
+        case let .string(s): return .string(s)
+        case let .boolean(b): return .boolean(b)
+        case let .int(i): return .int(Int32(truncatingIfNeeded: i))
+        case let .long(l): return .long(l)
+        case let .float(f): return .float(f)
+        case let .stringSet(s): return .stringSet(s.sorted())
+        }
+    }
+    static func prefValue(_ v: BackupValue) -> PrefValue {
+        switch v {
+        case let .string(s): return .string(s)
+        case let .boolean(b): return .boolean(b)
+        case let .int(i): return .int(Int(i))
+        case let .long(l): return .long(l)
+        case let .float(f): return .float(f)
+        case let .stringSet(s): return .stringSet(Set(s))
+        }
+    }
+}

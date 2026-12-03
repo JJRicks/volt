@@ -39,6 +39,15 @@ public struct FixtureHistoryDatabase: HistoryDatabase {
         try FileManager.default.createDirectory(at: out.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(text.utf8).write(to: out)
     }
+    public func rename(_ database: URL, _ map: [String: String]) throws {
+        var text = Self.FAKE_DB
+        for row in try rows(database) {
+            var f = row.components(separatedBy: ",")
+            if let to = map[f[0]] { f[0] = to }
+            text += f.joined(separator: ",") + "\n"
+        }
+        try Data(text.utf8).write(to: database)
+    }
     private func rows(_ database: URL) throws -> [String] {
         guard FileManager.default.fileExists(atPath: database.path) else { return [] }
         let text = String(decoding: try Data(contentsOf: database), as: UTF8.self)
