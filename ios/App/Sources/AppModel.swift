@@ -207,6 +207,7 @@ final class AppModel: ObservableObject {
                                   saved: { store.scooter(id) }, allSaved: { store.scooters },
                                   keyFor: { keys.keyForOwnerCheck(id) },
                                   keyUnreadable: { keys.keyStateForOwnerCheck(id) == .unreadable }, addPick: addPick)
+        c.madeKeys = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))) // setup screens: the made-key tie
         c.onOpened = { serial, candidate, pid in
             // The owner check passed: a new key from Add becomes the saved one.
             keys.promotePending(for: id)

@@ -183,6 +183,56 @@ final class ScooterConnectionTests: XCTestCase {
         XCTAssertEqual(transport.opens, 1)
     }
 
+    // #727 F04: Add saves the scan's address before the owner check, so a made key's profile has an address before any
+    // scooter accepted the key. That address counts as none: the first offer ties the key on disk, and a dropped first
+    // link leaves the tie, so the key goes to no other scooter.
+    func testAMadeKeyIsTiedEvenThoughAddSavedTheScanAddress() {
+        let saved = SavedScooter(peripheralID: peripheral, hardwareAddress: address.text, advertisedPid: "25382")
+        let records = NewOwnerKey.PrefRecords(Prefs(MemoryPrefStorage())), key = NewOwnerKey.key(saved.id.uuidString)
+        XCTAssertTrue(NewOwnerKey.recordNew(records, profileId: saved.id.uuidString))
+        let (c, transport, clock) = connection(saved: saved, candidate: ScooterCandidate(peripheralID: peripheral, hardwareAddress: address))
+        c.madeKeys = records
+        transport.dropOwnerCheck = true
+        c.start()
+        clock.advance(3_000)
+        XCTAssertGreaterThan(transport.mute?.writes ?? 0, 0, "the owner check went out")
+        XCTAssertEqual(records.get(key), address.text, "tied before the frame")
+        c.close()
+        // The same saved scooter in range with no advertised address: not the tied address, so nothing is sent.
+        let (c2, t2, clock2) = connection(saved: saved, candidate: ScooterCandidate(peripheralID: peripheral))
+        c2.madeKeys = records
+        c2.start()
+        clock2.advance(3_000)
+        XCTAssertEqual(c2.phase, .stopped(TextCatalog.string("ble_failed_new_key_elsewhere")))
+        XCTAssertTrue(t2.written.isEmpty)
+        XCTAssertEqual(records.get(key), address.text)
+    }
+
+    func testARefusedMadeKeyIsUntied() {
+        let saved = SavedScooter(peripheralID: peripheral, hardwareAddress: address.text, advertisedPid: "25382")
+        let records = NewOwnerKey.PrefRecords(Prefs(MemoryPrefStorage())), key = NewOwnerKey.key(saved.id.uuidString)
+        XCTAssertTrue(NewOwnerKey.recordNew(records, profileId: saved.id.uuidString))
+        let (c, _, clock) = connection(saved: saved, candidate: ScooterCandidate(peripheralID: peripheral, hardwareAddress: address),
+                                       key: "88AAAAAAAAAA")
+        c.madeKeys = records
+        c.start()
+        clock.advance(3_000)
+        XCTAssertEqual(c.phase, .stopped(L.failure(.ownerRejected(1))))
+        XCTAssertEqual(records.get(key), NewOwnerKey.OFFERED)
+    }
+
+    func testAnAcceptedMadeKeyFollowsTheSavedScooter() {
+        // Accepted once (a serial saved): the profile's own address rules, as for any key; the tie no longer matters.
+        let saved = SavedScooter(peripheralID: peripheral, hardwareAddress: address.text, advertisedPid: "25382", serial: testSerial)
+        let records = NewOwnerKey.PrefRecords(Prefs(MemoryPrefStorage())), key = NewOwnerKey.key(saved.id.uuidString)
+        XCTAssertTrue(try records.write(key, "99:99:99:99:99:99"))
+        let (c, _, clock) = connection(saved: saved, candidate: ScooterCandidate(peripheralID: peripheral, hardwareAddress: address))
+        c.madeKeys = records
+        c.start()
+        clock.advance(3_000)
+        XCTAssertEqual(c.phase, .ready)
+    }
+
     func testNoKeyStops() {
         let saved = SavedScooter(peripheralID: peripheral)
         let (c, transport, clock) = connection(saved: saved, candidate: ScooterCandidate(peripheralID: peripheral), key: nil)

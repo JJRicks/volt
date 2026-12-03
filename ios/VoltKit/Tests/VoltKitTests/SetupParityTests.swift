@@ -335,7 +335,8 @@ final class SetupParityTests: XCTestCase {
             let reply = (item["reply"] as? String).map { Hex.bytes($0)! }
             let f = FindNearby.findOutcome(savedMac: "AA:BB:CC:DD:EE:01", savedSerial: str(item["savedSerial"]), picked: str(item["picked"]),
                                            savedElsewhere: bool(item["savedElsewhere"]), confirmed: bool(item["confirmed"]),
-                                           ownerCheck: FindNearby.OwnerCheck(rawValue: int(item["ownerCheck"]))!, serialReply: reply)
+                                           ownerCheck: FindNearby.OwnerCheck(rawValue: int(item["ownerCheck"]))!, serialReply: reply,
+                                           statusRead: true, otherSaved: false)
             XCTAssertEqual(f.step.rawValue, str(item["step"]), "\(item)")
             XCTAssertEqual(f.sendsKey, bool(item["sendsKey"]), "\(item)")
             XCTAssertEqual(f.received, str(item["received"]), "\(item)")
