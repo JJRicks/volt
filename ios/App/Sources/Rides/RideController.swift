@@ -530,6 +530,8 @@ final class RideController: ObservableObject {
     /// The notifications lane: each step's running countdown deadline as a wall time (nil with none), and every stop.
     var onCountdown: ((Int64?) -> Void)?
     var onStopped: ((RideRecorder.StopOutcome?) -> Void)?
+    /// An automatic end (parked, went quiet, no motion, a charge): the off-reconnect hold reads it (AppModel+OffHold).
+    var onAutoEnded: ((RideRecorder.StopOutcome) -> Void)?
     /// At launch: the announced automatic end of a recovered ride (its deadline as a wall time), and the ride that
     /// resumed after recovery (nil when none did).
     var announcedEnd: ((_ rideId: String) -> Int64?)?
@@ -577,6 +579,7 @@ final class RideController: ObservableObject {
             // Parked, went quiet or no motion: "Ride saved automatically" (a charge's end says nothing).
             else if !outcome.reason.isEmpty, outcome.reason != RideStore.stopCharging { say(L.rideSavedAuto) }
         }
+        if let outcome, !outcome.reason.isEmpty { onAutoEnded?(outcome) }
         onStopped?(outcome)
         onRecordingChanged?()
         loadRecent()
