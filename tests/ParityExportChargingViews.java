@@ -56,6 +56,9 @@ final class ParityExportChargingViews {
         group(out, "bar", ParityExportChargingViews::bar);
         group(out, "gestures", ParityExportChargingViews::gestures);
         group(out, "commits", ParityExportChargingViews::commits);
+        group(out, "liveCards", ParityExportChargingViews::liveCards);
+        group(out, "liveRules", ParityExportChargingViews::liveRules);
+        group(out, "liveScripts", ParityExportChargingViews::liveScripts);
         out.close('}');
         return out.toString();
     }
@@ -529,6 +532,200 @@ final class ParityExportChargingViews {
                     default: throw new IllegalStateException(op);
                 }
                 outs.add(result + "|" + t.phase + " " + b(t.own()) + " " + b(t.dead()));
+            }
+            c.add(Arrays.asList(script), outs);
+        }
+    }
+
+
+    // ------------------------------------------------------------------------------------------------ Live charging
+
+    /** The scripts' clock: a wall time as minutes since the epoch ("@29999999"), so Swift formats it the same way. */
+    static String clock(long wall) { return "@" + Math.floorDiv(wall, 60_000L); }
+
+    static String card(ChargeLiveState s) {
+        return String.join("|", s.kind.name(), s.title, s.text, s(s.subText), s(s.publicTitle), s(s.publicText), s(s.publicSubText), n(s.progress), n(s.max),
+                n(s.watts), s.detail.id, n(s.percent), n(s.dialPercent), s.dialTitle, s(s.finish));
+    }
+    static String update(ChargeLiveUpdate u) {
+        StringBuilder out = new StringBuilder();
+        for (ChargeLiveUpdate.Segment g : u.segments) out.append(g.length).append(':').append(g.role.name()).append(',');
+        out.append('/');
+        for (ChargeLiveUpdate.Point p : u.points) out.append(p.position).append(':').append(p.role.name()).append(',');
+        return out + "|" + u.progress + "|" + b(u.indeterminate) + "|" + s(u.shortCritical);
+    }
+    static ChargeLiveState.Input input(String[] p) {
+        ChargeLiveState.Input in = new ChargeLiveState.Input();
+        in.percent = p[0].equals("-") ? null : Integer.valueOf(p[0]);
+        in.percentStale = p[1].equals("1");
+        in.limit = p[2].equals("-") ? null : Integer.valueOf(p[2]);
+        in.minutesLeft = p[3].equals("-") ? null : Double.longBitsToDouble(Long.parseUnsignedLong(p[3].substring(1), 16));
+        in.watts = p[4].equals("-") ? null : Double.longBitsToDouble(Long.parseUnsignedLong(p[4].substring(1), 16));
+        in.waiting = p[5].equals("1");
+        in.startWallMs = Long.parseLong(p[6]);
+        in.doneByWallMs = Long.parseLong(p[7]);
+        in.reconnecting = p[8].equals("1");
+        in.scooter = p[9].equals("<null>") ? null : p[9];
+        in.detail = ChargeLiveState.Detail.of(p[10]);
+        in.nowWall = Long.parseLong(p[11]);
+        return in;
+    }
+
+    private static void liveCards(Cases c) {
+        String[] percents = {"-", "0", "72", "100", "130", "-4"}, limits = {"-", "0", "80", "100"};
+        String[] minutes = {"-", d(Double.NaN), d(0.4), d(42.6), d(-3d)}, watts = {"-", d(0.5), d(412.49), d(Double.POSITIVE_INFINITY)};
+        String[] kinds = {"0 0", "1 0", "0 1", "1 1"};
+        String[] details = {"details", "level", "hidden", "bogus"};
+        int i = 0;
+        for (String pct : percents) for (String limit : limits) for (String m : minutes) for (String w : watts) for (String kind : kinds) {
+            i++;
+            String stale = i % 3 == 0 ? "1" : "0", detail = details[i % 4], name = i % 5 == 0 ? "" : i % 7 == 0 ? "<null>" : "Blue";
+            String doneBy = i % 2 == 0 ? "0" : "1800003600000";
+            String[] in = {pct, stale, limit, m, w, kind.substring(0, 1), "1800001200000", doneBy, kind.substring(2), name, detail, "1800000000000"};
+            ChargeLiveState state = ChargeLiveState.of(input(in), ParityExportChargingViews::clock);
+            Integer alert = i % 4 == 0 ? Integer.valueOf(90) : i % 4 == 1 ? null : i % 4 == 2 ? Integer.valueOf(100) : Integer.valueOf(0);
+            c.add(Arrays.asList(in).toArray(new String[0]), card(state), update(ChargeLiveUpdate.of(state, alert)), update(ChargeLiveUpdate.of(state, alert, ChargeLiveState.Chip.FINISH)),
+                    n(alert), String.valueOf(state.dedupeKey));
+        }
+    }
+
+    private static void liveRules(Cases c) {
+        for (String id : new String[]{"details", "level", "hidden", "", "LEVEL", "finish", "<null>"}) {
+            String v = id.equals("<null>") ? null : id;
+            c.add(in("of", id), ChargeLiveState.Detail.of(v).id, ChargeLiveState.Chip.of(v).id);
+        }
+        for (Integer limit : new Integer[]{null, 0, 1, 50, 80, 99, 100, 120}) c.add(in("finishAt", n(limit)), n(ChargeLiveHold.finishAt(limit)));
+        for (int i = 0; i < 128; i++) {
+            boolean[] v = new boolean[7];
+            for (int k = 0; k < 7; k++) v[k] = (i >> k & 1) != 0;
+            c.add(in("cardShown", b(v[0]), b(v[1]), b(v[2]), b(v[3]), b(v[4]), b(v[5]), b(v[6])), b(ChargeLiveHold.cardShown(v[0], v[1], v[2], v[3], v[4], v[5], v[6])));
+        }
+        for (int i = 0; i < 32; i++) for (int[] levels : new int[][]{{80, 80}, {79, 80}, {100, 99}}) {
+            boolean[] v = new boolean[5];
+            for (int k = 0; k < 5; k++) v[k] = (i >> k & 1) != 0;
+            c.add(in("announced", b(v[0]), b(v[1]), n(levels[0]), n(levels[1]), b(v[2]), b(v[3]), b(v[4])),
+                    b(ChargeLiveHold.alreadyAnnounced(v[0], v[1], levels[0], levels[1], v[2], v[3], v[4])));
+        }
+        for (ChargeLiveState.Kind kind : ChargeLiveState.Kind.values()) for (int i = 0; i < 4; i++)
+            c.add(in("recordingStopped", b((i & 1) != 0), b((i & 2) != 0), kind.name()), b(ChargeLiveUpdate.recordingStopped((i & 1) != 0, (i & 2) != 0, kind)));
+        // Words: the card's own, or the paused recording's, for each lock screen choice, kind and level.
+        for (String[] in : new String[][]{{"72", "0", "80", d(30d), d(400d), "0", "0", "0", "0", "Blue", "details", "1800000000000"},
+                {"72", "0", "80", d(30d), d(400d), "0", "0", "0", "1", "Blue", "level", "1800000000000"},
+                {"-", "0", "-", "-", "-", "1", "1800001200000", "0", "0", "Blue", "hidden", "1800000000000"},
+                {"55", "1", "-", "-", "-", "0", "0", "0", "0", "<null>", "level", "1800000000000"}}) {
+            ChargeLiveState state = ChargeLiveState.of(input(in), ParityExportChargingViews::clock);
+            for (int stopped = 0; stopped < 2; stopped++) for (int level = 0; level < 2; level++) {
+                ChargeLiveUpdate.Words w = ChargeLiveUpdate.words(state, stopped == 1, "Charge recording is active", level == 1 ? ChargeLiveUpdate::recordingLevelTitle : null,
+                        "Stock charger · charger stopped");
+                List<String> ins = new ArrayList<>(Arrays.asList("words", b(stopped == 1), b(level == 1)));
+                ins.addAll(Arrays.asList(in));
+                c.add(ins, Arrays.asList(w.title, w.text, s(w.publicTitle), s(w.publicText)));
+            }
+        }
+        c.add(in("labels"), ChargeLiveState.actionLabel(), ChargeLiveState.estimatingText().render(), ChargeLiveUpdate.recordingLevelTitle(64));
+        // The dial's number: widths as a scripted measure (7 px a character, 4 px a space).
+        for (float room : new float[]{10, 20, 25, 28, 30, 40, 60}) for (float floor : new float[]{6, 9})
+            for (String[] t : new String[][]{{"72%", "72"}, {"100 %", "100"}, {"%100", "100"}}) {
+                ChargeLiveState.DialFit fit = ChargeLiveState.dialFit(t[0], t[1], 12, floor, room, ParityExportChargingViews::measure);
+                c.add(Arrays.asList("dial", t[0], t[1], f(12), f(floor), f(room)), Arrays.asList(fit.text, f(fit.size)));
+            }
+        // Reposts: a card's key, the power's pace, a lost and regained reading.
+        String[][] reposts = {
+                {"post 0 72 - 400", "due 1000 72 - 400", "due 5000 72 - 405", "due 31000 72 - 405", "due 31000 72 - 411", "due 31000 72 - 450", "post 31000 72 - 450",
+                        "due 32000 72 - 450", "due 33000 72 - -", "due 34000 73 - 450", "reset", "due 35000 73 - 450", "post 36000 - - -", "due 37000 73 - 450"},
+                {"due 0 50 80 1000", "post 0 50 80 1000", "due 40000 50 80 1099", "due 40000 50 80 1100", "due 40000 50 80 900", "due 40000 50 80 899"},
+        };
+        for (String[] script : reposts) {
+            ChargeLiveState.Reposts r = new ChargeLiveState.Reposts();
+            List<String> outs = new ArrayList<>();
+            for (String op : script) {
+                String[] p = op.split(" ");
+                if (p[0].equals("reset")) { r.reset(); outs.add(""); continue; }
+                long now = Long.parseLong(p[1]);
+                ChargeLiveState state = p[2].equals("-") && p[0].equals("post") && p[4].equals("-") ? null : ChargeLiveState.of(input(new String[]{p[2], "0", p[3], d(30d),
+                        p[4].equals("-") ? "-" : d(Double.parseDouble(p[4])), "0", "0", "0", "0", "Blue", "details", "1800000000000"}), ParityExportChargingViews::clock);
+                if (p[0].equals("post")) { r.posted(state, now); outs.add(""); } else outs.add(b(r.due(state, now)));
+            }
+            c.add(Arrays.asList(script), outs);
+        }
+    }
+    static double measure(String text) {
+        double w = 0;
+        for (int i = 0; i < text.length(); i++) w += text.charAt(i) == ' ' ? 4 : 7;
+        return w;
+    }
+
+    static String hold(ChargeLiveHold h, long now) {
+        StringBuilder stops = new StringBuilder();
+        for (ChargeLiveHold.Stopped s : h.stopped(now)) stops.append(s.profile).append(':').append(s.best).append(':').append(s.ageMs).append(',');
+        return b(h.active()) + " " + b(h.reconnecting()) + " " + h.deadline() + " " + h.nextCheck() + " " + stops;
+    }
+
+    /**
+     * Scripted charges on a scripted clock (monotonic ms; wall = 1.8e12 + mono): each step hands the hold its facts and
+     * builds the card and its bar from the same reading. "t mono enabled connected charging scheduled percent limit profile
+     * minutes watts" with "-" for null, then the op (leave, step, shown, opened, stop, restore, stopped).
+     */
+    private static void liveScripts(Cases c) {
+        String[][] scripts = {
+                // A charge to an 80% limit: armed on leave, the card follows the level, then finished at 79%.
+                {"leave 0 1 1 1 0 60 80 a 40 410", "step 15000 1 1 1 0 62 80 a 36 405", "step 600000 1 1 1 0 75 80 a 9 300", "step 900000 1 1 0 0 79 80 a - -",
+                        "step 905000 1 1 1 0 79 80 a 1 50"},
+                // An unplug below the limit: a fresh off reading, then off past UNPLUG_MS; and a gap in the readings.
+                {"leave 0 1 1 1 0 40 - a 120 600", "step 15000 1 1 0 0 41 - a - -", "step 20000 1 1 0 0 41 - a - -", "step 20001 1 1 0 0 41 - a - -"},
+                {"leave 0 1 1 1 0 40 - a 120 600", "step 15000 1 1 - 0 - - a - -", "step 100000 1 1 - 0 - - a - -", "step 195001 1 1 - 0 - - a - -"},
+                // A pause for a schedule: off with a schedule waiting holds; the card waits for the start.
+                {"leave 0 1 1 0 1 55 90 a - -", "step 60000 1 1 0 1 55 90 a - -", "step 1200000 1 1 1 0 56 90 a 50 400", "step 1300000 1 1 0 0 56 90 a - -",
+                        "step 1305001 1 1 0 0 56 90 a - -"},
+                // A lost link: reconnecting inside the window, back, then lost past RECONNECT_MS.
+                {"leave 0 1 1 1 0 50 - a 60 500", "step 10000 1 0 - 0 - - a - -", "step 28000 1 0 - 0 - - a - -", "step 29000 1 1 1 0 51 - a 58 500",
+                        "step 30000 1 0 - 0 - - a - -", "step 48001 1 0 - 0 - - a - -"},
+                // Stop: no arming again for this charge or this scooter; another scooter arms; the charge ends; opened clears.
+                {"leave 0 1 1 1 0 50 - a 60 500", "stop 1000 50 a", "leave 2000 1 1 1 0 51 - a 58 500", "leave 3000 1 1 1 0 51 - b 58 500", "shown",
+                        "step 5000 1 1 1 0 53 - a 50 500", "step 6000 1 1 1 0 50 - a 50 500", "leave 7000 1 1 1 0 50 - a 50 500", "stop 8000 50 a",
+                        "step 9000 1 1 0 0 50 - a - -", "step 189001 1 1 0 0 50 - a - -", "leave 190000 1 1 1 0 50 - a 40 500", "stop 191000 - a",
+                        "opened a", "leave 192000 1 1 1 0 50 - a 40 500"},
+                // A restart: a new hold takes back stored Stops (and drops expired or odd ones); the setting turned off; the time limit.
+                {"restore a 70 1000 5000", "restore b 200 5000 5000", "restore c 10 43200000 5000", "restore - 10 1 5000", "stopped 6000",
+                        "leave 7000 1 1 1 0 70 - a 30 500", "leave 8000 1 1 1 0 20 - c 30 500", "step 9000 0 1 1 0 21 - c 30 500",
+                        "leave 10000 1 1 1 0 21 - c 30 500", "step 43210000 1 1 1 0 99 - c 1 50"},
+                // Not armed: setting off, not connected, not charging; a scheduled start arms; the clock going back.
+                {"leave 0 0 1 1 0 50 - a 30 400", "leave 0 1 0 - 0 - - a - -", "leave 0 1 1 0 0 50 - a - -", "leave 1000 1 1 - 1 - - a - -", "step 500 1 1 - 1 - - a - -"},
+                // More than eight Stops: the oldest goes first.
+                {"stop 0 10 p1", "stop 1 10 p2", "stop 2 10 p3", "stop 3 10 p4", "stop 4 10 p5", "stop 5 10 p6", "stop 6 10 p7", "stop 7 10 p8", "stop 8 10 p9",
+                        "stop 9 12 p3", "stopped 10"},
+        };
+        for (String[] script : scripts) {
+            ChargeLiveHold h = new ChargeLiveHold();
+            List<String> outs = new ArrayList<>();
+            long last = 0;
+            for (String op : script) {
+                String[] p = op.split(" ");
+                String result = "";
+                // Ops without a time of their own (shown, opened) happen at the last step's time.
+                long now = p.length > 1 && !p[0].equals("opened") && !p[0].equals("restore") ? Long.parseLong(p[1]) : p[0].equals("restore") ? Long.parseLong(p[4]) : last;
+                last = now;
+                switch (p[0]) {
+                    case "leave": case "step": {
+                        ChargeLiveHold.Facts f = new ChargeLiveHold.Facts(p[2].equals("1"), p[3].equals("1"), p[4].equals("-") ? null : Boolean.valueOf(p[4].equals("1")),
+                                p[5].equals("1"), p[6].equals("-") ? null : Integer.valueOf(p[6]), p[7].equals("-") ? null : Integer.valueOf(p[7]), p[8]);
+                        result = p[0].equals("leave") ? b(h.leave(now, f)) : h.step(now, f).name();
+                        ChargeLiveState.Input in = new ChargeLiveState.Input();
+                        in.percent = f.percent; in.limit = f.limit; in.minutesLeft = p[9].equals("-") ? null : Double.valueOf(p[9]);
+                        in.watts = p[10].equals("-") ? null : Double.valueOf(p[10]); in.waiting = f.scheduled && !Boolean.TRUE.equals(f.charging);
+                        in.startWallMs = in.waiting ? WALL + 1_200_000 : 0; in.reconnecting = h.reconnecting(); in.scooter = "Blue"; in.nowWall = WALL + now;
+                        ChargeLiveState state = ChargeLiveState.of(in, ParityExportChargingViews::clock);
+                        result += "|" + card(state) + "|" + update(ChargeLiveUpdate.of(state, null, ChargeLiveState.Chip.FINISH));
+                        break;
+                    }
+                    case "shown": h.shown(); break;
+                    case "opened": h.opened(p[1]); break;
+                    case "stop": h.stop(p[2].equals("-") ? null : Integer.valueOf(p[2]), p[3], now); break;
+                    case "restore": h.restoreStopped(p[1].equals("-") ? null : p[1], Integer.parseInt(p[2]), Long.parseLong(p[3]), now); break;
+                    case "stopped": break;
+                    default: throw new IllegalStateException(op);
+                }
+                outs.add(result + "#" + hold(h, now));
             }
             c.add(Arrays.asList(script), outs);
         }
