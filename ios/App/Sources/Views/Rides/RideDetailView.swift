@@ -50,7 +50,7 @@ private struct RideDetailContent: View {
             if let ride {
                 RenameRideSheet(name: RideHistoryText.name(ride)) { name, done in
                     rides.rename(id, to: name) { ok in
-                        if ok { reloadSummary() } else { rides.notify(L.rideRenameFailed) }
+                        if ok { reloadSummary() }
                         done(ok)
                     }
                 }
@@ -92,7 +92,7 @@ private struct RideDetailContent: View {
         return VoltPage(title: "") {
             if showsTop {
                 heading(s, d)
-                RideChartPanel(points: points, ride: s, units: units)
+                RideChartPanel(points: points, ride: s, units: units, settings: rides.settings)
                 SettingsLabel(text: L.rideJourney)
                 RideStatTiles(tiles: d.journey, reasons: [d.journeyReason, nil, nil, nil], descriptions: [nil, nil, nil, nil]) { rides.notify($0) }
                 SettingsLabel(text: L.rideBatteryEnergy)
@@ -362,8 +362,21 @@ struct RenameRideSheet: View {
     let save: (String, @escaping (Bool) -> Void) -> Void
     @State private var empty = false
     @State private var saving = false
+    @State private var failed = false
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focused: Bool
+
+    /// The longest start of `text` within the journal's 200 UTF-16 units, never splitting a character.
+    static func limited(_ text: String, units: Int = 200) -> String {
+        if text.utf16.count <= units { return text }
+        var kept = "", count = 0
+        for character in text {
+            let size = character.utf16.count
+            if count + size > units { break }
+            kept.append(character); count += size
+        }
+        return kept
+    }
 
     init(name: String, save: @escaping (String, @escaping (Bool) -> Void) -> Void) {
         _name = State(initialValue: name)
@@ -381,9 +394,19 @@ struct RenameRideSheet: View {
                     .focused($focused)
                     .submitLabel(.done)
                     .onSubmit(commit)
-                    .onChange(of: name) { _, value in if value.count > 200 { name = String(value.prefix(200)) }; empty = false }
+                    // The journal keeps 200 UTF-16 units (RideStore.trim), so the field counts them, whole characters only.
+                    .onChange(of: name) { _, value in
+                        let kept = RenameRideSheet.limited(value)
+                        if kept != value { name = kept }
+                        empty = false; failed = false
+                    }
                     .accessibilityIdentifier("ride-rename-field")
                 if empty { Text(L.rideRenameEmpty).font(VoltType.caption.font).foregroundStyle(VoltPalette.accentText) }
+                // A failed write says so here, in the sheet that stays open (and to VoiceOver), not on the page behind it.
+                if failed {
+                    Text(L.rideRenameFailed).font(VoltType.caption.font).foregroundStyle(VoltPalette.accentText)
+                        .accessibilityIdentifier("ride-rename-failed")
+                }
                 Spacer()
             }
             .padding(VoltMetrics.pageSide)
@@ -401,7 +424,12 @@ struct RenameRideSheet: View {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { empty = true; return }
         saving = true
-        save(clean) { ok in saving = false; if ok { dismiss() } }
+        save(clean) { ok in
+            saving = false
+            if ok { dismiss(); return }
+            failed = true
+            UIAccessibility.post(notification: .announcement, argument: L.rideRenameFailed)
+        }
     }
 }
 

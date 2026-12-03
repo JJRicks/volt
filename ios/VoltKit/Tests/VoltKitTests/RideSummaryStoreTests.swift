@@ -283,6 +283,8 @@ final class RideSummaryStoreTests: XCTestCase {
         renamed.flushIndex()
         let after = try RideLibrary(directory: ridesDir, heldDirectory: held, summaryDirectory: index)
         XCTAssertEqual(try after.get(kept)?.label, "Renamed"); XCTAssertEqual(after.replays, 0)
+        // Each store opened here queued its own prune at its open; let it run now, not during the Undo below.
+        after.flushIndex()
         // A short ride held for Undo: its entry goes with it, and Undo saves it again.
         let short = try library.start(scooterId: "UT5", label: "Too short", wallMs: Self.wall + 5 * Self.day, monoMs: 0)
         try library.sample(wallMs: Self.wall + 5 * Self.day, monoMs: 0, readings: readings(0, 0, 0))
@@ -429,6 +431,32 @@ final class RideSummaryStoreTests: XCTestCase {
         if let index { for id in ids { XCTAssertTrue(exists(index, id)) } }
         return ids
     }
+    /// The cause of a miss seen once under load (#721's Mac check): a second store over the same folder (opened before a
+    /// ride was restored) ran its open's prune after the restore's save, with the journal list of its open, and removed
+    /// the restored ride's new entry. Forced here without timing: the first store's queue is held while the other saves.
+    func testALatePruneKeepsAnEntryWhoseJournalIsThere() throws {
+        let ridesDir = try folder("rides"), index = try folder("index")
+        let early = RideSummaryStore(directory: index)
+        let release = DispatchSemaphore(value: 0)
+        early.submit { release.wait() }
+        early.prune([], journalDirectory: ridesDir)          // the list at its open: no journals yet
+        // Meanwhile a ride is saved (as an Undo's restore does) by the library over the same folders.
+        let library = try RideLibrary(directory: ridesDir, summaryDirectory: index, makeId: counter())
+        let id = try ride(library, "Restored", Self.wall, 60)
+        library.flushIndex()
+        XCTAssertTrue(exists(index, id))
+        release.signal(); early.flush()
+        XCTAssertTrue(exists(index, id), "the late prune leaves the entry of a journal that is there")
+        let reopened = try RideLibrary(directory: ridesDir, summaryDirectory: index)
+        XCTAssertNotNil(try reopened.get(id)); XCTAssertEqual(reopened.replays, 0, "served from the entry, no replay")
+        reopened.flushIndex()
+        // A journal that really is gone still loses its entry.
+        try FileManager.default.removeItem(at: ridesDir.appendingPathComponent(id + ".csv"))
+        let later = RideSummaryStore(directory: index)
+        later.prune([], journalDirectory: ridesDir); later.flush()
+        XCTAssertFalse(exists(index, id))
+    }
+
     private func exists(_ index: URL, _ id: String) -> Bool { FileManager.default.fileExists(atPath: index.appendingPathComponent(id + ".sum").path) }
     private func patchInt(_ url: URL, at offset: Int, _ value: Int32) throws {
         var bytes = try [UInt8](Data(contentsOf: url))

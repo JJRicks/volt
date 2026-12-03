@@ -754,4 +754,77 @@ final class RideRecordingTests: XCTestCase {
         }
         XCTAssertNil(later.rides.active)
     }
+
+    // MARK: #719 review gates (F01, F12, F14)
+
+    /// F12: the phone's Bluetooth switched off at walking pace keeps the live rule's five minutes on a recovery (the
+    /// kind of loss is kept beside the journal), so a relaunch two minutes later resumes the ride.
+    func testABluetoothOffLossAtWalkingPaceKeepsFiveMinutesOnRecovery() throws {
+        let base: Int64 = 1_800_000_000_000
+        model.rides.wallClock = { [unowned self] in base + self.clock.nowMs }
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 60, speedTenths: 40)
+        transport.dropWithBluetoothOff()
+        for _ in 0..<2 { clock.advance(1_000); model.rides.tick() }
+        settle()
+        let id = try XCTUnwrap(model.rides.active?.id)
+        let later = relaunched(after: 2 * 60_000, base: base)
+        XCTAssertEqual(later.rides.active?.id, id, "the live rule's five minutes for Bluetooth off, not one")
+        XCTAssertEqual(RideAutoStopPolicy.recoveryBoundMs(linkDown: true, lastSpeedKmh: 4, gapKind: "PHONE_BLUETOOTH_OFF"), 300_000)
+        XCTAssertEqual(RideAutoStopPolicy.recoveryBoundMs(linkDown: true, lastSpeedKmh: 4, gapKind: "RECOVERABLE"), 60_000)
+        XCTAssertEqual(RideAutoStopPolicy.recoveryBoundMs(linkDown: true, lastSpeedKmh: 4, gapKind: nil), 60_000, "an older journal: as before")
+    }
+
+    /// F14: Volt swiped away with the link up writes a "Service ended" gap, which a recovery bounds as a link that was up
+    /// (no motion's ten minutes), not as a loss. The iPhone's own rule (Android's service restarts at once and has none):
+    /// two minutes later the ride resumes; eleven minutes later it ends as of its last row.
+    func testASwipedAwayRideKeepsTheLinkUpBoundOnRecovery() throws {
+        let base: Int64 = 1_800_000_000_000
+        model.rides.wallClock = { [unowned self] in base + self.clock.nowMs }
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 60, speedTenths: 0)
+        model.rides.serviceEnded()
+        let id = try XCTUnwrap(model.rides.active?.id)
+        let text = try String(contentsOf: root.appendingPathComponent("rides/\(id).csv"), encoding: .utf8)
+        XCTAssertTrue(text.contains(",GAP,"), "the Service ended gap is written")
+        XCTAssertEqual(relaunched(after: 2 * 60_000, base: base).rides.active?.id, id, "ten minutes, not one")
+        XCTAssertEqual(RideAutoStopPolicy.recoveryBoundMs(linkDown: true, lastSpeedKmh: 0, gapKind: RideLibrary.RecoveredTail.serviceEnded), 600_000)
+    }
+
+    /// F01: Retry save after a stale recovery's failed save ends the ride where the recovery would have (its last row,
+    /// the automatic reason), never at the time of the retry.
+    func testRetrySaveAfterAFailedStaleRecoveryEndsAtTheLastRow() throws {
+        let base: Int64 = 1_800_000_000_000
+        model.rides.wallClock = { [unowned self] in base + self.clock.nowMs }
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 120)
+        let id = try XCTUnwrap(model.rides.active?.id)
+        let lastRow = base + clock.nowMs
+        let journal = root.appendingPathComponent("rides/\(id).csv")
+        // Relaunched three hours later with the journal unwritable once the recovery's RECOVER row is in.
+        let later = RideController(root: root, settings: settings, clock: clock, makeLibrary: { root in
+            let library = try RideLibrary(directory: root.appendingPathComponent("rides", isDirectory: true))
+            try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: journal.path)
+            return library
+        })
+        later.timerTicks = false
+        later.wallClock = { [unowned self] in base + self.clock.nowMs + 3 * 3_600_000 }
+        later.open()
+        let end = Date().addingTimeInterval(30)
+        while !later.storageReady && Date() < end { later.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertEqual(later.pause, .saveFailed, "Retry save")
+        XCTAssertTrue(later.recording)
+        XCTAssertTrue(later.staleRetry)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: journal.path)
+        clock.advance(60_000)
+        XCTAssertEqual(later.stop(), .stopped)
+        let s = try XCTUnwrap(try RideLibrary(directory: root.appendingPathComponent("rides", isDirectory: true)).get(id))
+        XCTAssertLessThanOrEqual(s.endWallMs, lastRow, "as of its last row, not three hours on")
+        XCTAssertGreaterThanOrEqual(s.endWallMs, lastRow - 2_000)
+        XCTAssertEqual(s.stopReason?.hasPrefix("AUTO_QUIET_DISCONNECT"), true, "Saved automatically")
+        XCTAssertFalse(later.staleRetry)
+    }
 }

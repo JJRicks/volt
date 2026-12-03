@@ -1,5 +1,6 @@
 package com.jjricks.volt;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -33,6 +34,11 @@ final class ParityExportRideHistory {
                 RideStore.Summary s = ride.summary;
                 out.open('{').key("name").str(ride.name);
                 ParityExportRides.rows(out, ride.journal());
+                // The chart's Power as ride details builds it (RidesScreen's ChartPanel: inferRegen on an unsigned ride).
+                List<RideChartData.Series> chart = RideChartData.build(ride.store.trend(ride.id, RideStore.MAX_TREND_POINTS), null, true, false, s.unsignedCurrent());
+                out.key("power").open('{').key("inferred").bool(chart.get(0).directionInferred).key("values").open('[');
+                for (RideChartData.Value v : chart.get(0).values) { if (v.value == null) out.nul(); else out.dbl(v.value); }
+                out.close(']').close('}');
                 out.key("details").open('{');
                 for (String units : UNITS) for (String temperature : new String[]{"c", "f"}) {
                     if (units.equals("dual") && temperature.equals("f")) continue;
@@ -62,6 +68,31 @@ final class ParityExportRideHistory {
                     out.close(']');
                 }
                 out.close('}');
+            }
+            out.close(']');
+            // RegenInference.wholeRide on scripted unsigned-current rides: riding up and slowing down, rests, a gap.
+            out.key("regen").open('[');
+            for (int seq = 0; seq < 6; seq++) {
+                List<RegenInference.Sample> samples = new ArrayList<>();
+                java.util.Random random = new java.util.Random(700 + seq);
+                for (int i = 0; i < 360; i++) {
+                    long t = i * (seq == 5 ? 1300L : 500L) + (i > 200 ? 40000 : 0);
+                    double phase = i / (12.0 + seq * 3), speed = Math.max(0, 18 + 12 * Math.sin(phase) + random.nextGaussian() * 0.3);
+                    double next = 18 + 12 * Math.sin((i + 1) / (12.0 + seq * 3));
+                    boolean braking = next < speed - 0.2, resting = i % 70 < 8;
+                    double amps = resting ? 0.4 : braking ? 3 + random.nextDouble() * 6 : 6 + random.nextDouble() * 14;
+                    double volts = 50.5 - i * 0.004 + (braking && !resting ? amps * 0.09 : -amps * 0.09) + random.nextGaussian() * 0.02;
+                    double watts = (seq == 3 && braking ? -1 : 1) * amps * volts;
+                    if (seq == 4 && i % 37 == 0) volts = Double.NaN;
+                    samples.add(new RegenInference.Sample(t, watts, volts, resting && seq != 2 ? 0 : speed, i > 200 ? 1 : 0));
+                }
+                RegenInference.Label[] labels = RegenInference.wholeRide(samples);
+                out.open('{').key("samples").open('[');
+                for (int i = 0; i < samples.size(); i++) {
+                    RegenInference.Sample x = samples.get(i);
+                    out.open('[').num(x.timeMs).dbl(x.watts).dbl(x.volts).dbl(x.speedKmh).num(x.segment).str(labels[i].name()).close(']');
+                }
+                out.close(']').close('}');
             }
             out.close(']');
             out.key("counts").open('[');

@@ -91,4 +91,51 @@ final class RideHistoryParityTests: XCTestCase {
             XCTAssertEqual(RideHistoryText.historyCount((pair[0] as! NSNumber).intValue), pair[1] as? String)
         }
     }
+
+    /// RegenInference on scripted unsigned-current rides, label for label.
+    func testRegenInferenceMatchesJava() throws {
+        var regen = 0
+        for (n, seq) in (try json()["regen"] as! [[String: Any]]).enumerated() {
+            let rows = seq["samples"] as! [[Any]]
+            let samples = rows.map { r in
+                RegenInference.Sample(timeMs: R.int(r[0])!, watts: R.double(r[1])!, volts: R.double(r[2])!, speedKmh: R.double(r[3])!,
+                                      segment: Int(R.int(r[4])!))
+            }
+            let labels = RegenInference.wholeRide(samples)
+            for (i, r) in rows.enumerated() { XCTAssertEqual(labels[i].rawValue, r[5] as? String, "sequence \(n) sample \(i)") }
+            regen += labels.filter { $0 == .REGEN }.count
+        }
+        XCTAssertGreaterThan(regen, 0, "the scripted rides brake")
+    }
+
+    /// The chart's Power as ride details builds it: inferred regen below zero on an unsigned ride, and its flag.
+    func testChartPowerMatchesJava() throws {
+        let rides = try json()["rides"] as! [[String: Any]]
+        var inferred = 0
+        for (index, ride) in rides.enumerated() {
+            let a = RideStore.replay(R.rows(ride), id: "ride-\(index)")!
+            let summary = RideStore.Summary(a)
+            let power = RideChartData.build(RideChartData.trendPoints(a), miles: true, inferRegen: summary.unsignedCurrent)[0]
+            let e = ride["power"] as! [String: Any]
+            XCTAssertEqual(power.directionInferred, e["inferred"] as? Bool, "\(ride["name"]!)")
+            let values = e["values"] as! [Any]
+            XCTAssertEqual(power.values.count, values.count, "\(ride["name"]!)")
+            for (v, ev) in zip(power.values, values) { XCTAssertTrue(R.same(v.value, R.double(ev)), "\(ride["name"]!) at \(v.time)") }
+            if power.directionInferred { inferred += 1 }
+        }
+        print("RideHistoryParityTests: chart power on \(rides.count) rides, \(inferred) with inferred regen")
+    }
+
+    /// A damaged clock value near Int64's ends never traps the chart (wrapping, as Java's long arithmetic).
+    func testChartTimesNearInt64LimitsDoNotTrap() {
+        let values = [RideChartData.Value(time: Int64.min + 5, value: 1, segment: 0), RideChartData.Value(time: 0, value: 2, segment: 0),
+                      RideChartData.Value(time: Int64.max - 5, value: 3, segment: 0), RideChartData.Value(time: Int64.max, value: 4, segment: 0)]
+        let series = RideChartData.Series(key: "power_w", unit: "W", color: 0, index: 0, values: values, scale: nil)
+        // Java's long arithmetic wraps here too; what matters is that nothing traps.
+        _ = series.connects(values[0], values[2])
+        XCTAssertTrue(series.connects(values[2], values[3]))
+        XCTAssertGreaterThan(series.typicalIntervalMs, 0)
+        _ = series.sampleAt(Double(Int64.max))
+        _ = series.drawIndices(0, 1, columns: 10)
+    }
 }
