@@ -325,12 +325,12 @@ private struct ChargeAlertPresenter: UIViewControllerRepresentable {
 ///   alerts-dialog       the in-app alert at 85% with the alarm sounding
 enum ChargeAlertRenders {
     static var opensSheet: Bool { RenderSetup.current?.screen == "alerts-sheet" }
-    /// -voltScroll bottom: the page scrolled to its end, so the rows show at the largest text sizes.
+    /// -voltScroll bottom: the page scrolled to the rows, so they show at the largest text sizes.
     static var scrollsToRows: Bool {
         RenderSetup.current?.screen.hasPrefix("alerts-") == true && UserDefaults.standard.string(forKey: "voltScroll") == "bottom"
     }
 
-    /// Scrolls the page that holds the rows to its end, once laid out.
+    /// Scrolls the page that holds the rows until they show, once laid out.
     struct ScrollToBottom: UIViewRepresentable {
         func makeUIView(context: Context) -> UIView {
             let view = UIView()
@@ -338,8 +338,8 @@ enum ChargeAlertRenders {
                 var next = view.superview
                 while let v = next, !(v is UIScrollView) { next = v.superview }
                 guard let scroll = next as? UIScrollView else { return }
-                let end = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
-                scroll.setContentOffset(CGPoint(x: 0, y: max(-scroll.adjustedContentInset.top, end)), animated: false)
+                // Just enough to show the rows (their background's frame), never past the page's end.
+                scroll.scrollRectToVisible(view.convert(view.bounds, to: scroll).insetBy(dx: 0, dy: -24), animated: false)
             }
             return view
         }
