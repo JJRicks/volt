@@ -1,0 +1,446 @@
+// Back up & restore driven through its page's state (BackupFlow), against the app's real stores in a temporary
+// container: Android's own backup file (ios/Parity/backup-v1.json's complete.voltbackup, written by BackupTestStore.rich:
+// scooters a… with owner key ABCDEF012345 and b…, every namespace, 3 rides, 2 charges, history, layouts), chosen,
+// unlocked, reviewed and applied as Add and as Replace everything; every refusal and way back; leaving midway; a backup
+// written and saved or cancelled; keys never outside the Keychain double. The worker runs inline: no real time.
+import XCTest
+import VoltKit
+@testable import Volt
+
+final class BackupScreensTests: XCTestCase {
+    static let password = "a long backup password"
+    static let keyA = "ABCDEF012345", keyC = "0C0C0C0C0C0C"
+    static let A = "A0000000-0000-4000-8000-00000000000A", B = "B0000000-0000-4000-8000-00000000000B"
+    private var root: URL!
+    private var suites: [String] = []
+
+    override func setUpWithError() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("volt-backup-screens-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    }
+    override func tearDownWithError() throws {
+        for s in suites { UserDefaults().removePersistentDomain(forName: s) }
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    struct Phone { let storage: AppBackupStorage; let secrets: InMemorySecretBackend; let defaults: UserDefaults; let suite: String }
+
+    func phone(_ name: String, versionCode: Int32 = 36, secrets: InMemorySecretBackend = InMemorySecretBackend(), suite: String? = nil,
+               layouts: DashboardLayoutReader = FixtureLayoutReader()) throws -> Phone {
+        let suite = suite ?? "volt-backup-screens-" + UUID().uuidString
+        suites.append(suite)
+        let defaults = UserDefaults(suiteName: suite)!
+        let storage = try AppBackupStorage(root: root.appendingPathComponent(name), defaults: defaults,
+                                           scooters: SavedScooterStore(storage: UserDefaultsScooterListStorage(defaults: defaults)), secrets: secrets,
+                                           versionCode: versionCode, history: FixtureHistoryDatabase(), layouts: layouts)
+        return Phone(storage: storage, secrets: secrets, defaults: defaults, suite: suite)
+    }
+    func flow(_ p: Phone, _ mode: BackupFlow.Mode, preselect: String? = nil) -> BackupFlow {
+        let f = BackupFlow(mode: mode, storage: p.storage, preselect: preselect, folder: root.appendingPathComponent("session-" + UUID().uuidString))
+        f.worker = { $0() }
+        f.toMain = { $0() }
+        return f
+    }
+    /// The flow is made with the real queue (its init may count on it); inline from here on.
+    func backUpFlow(_ p: Phone, preselect: String? = nil) -> BackupFlow {
+        let f = BackupFlow(mode: .backUp, storage: p.storage, preselect: preselect, folder: root.appendingPathComponent("session-" + UUID().uuidString))
+        let done = expectation(description: "counted")
+        let watch = f.$page.sink { if $0 == .backUp || $0 == .ended { done.fulfill() } }
+        wait(for: [done], timeout: 30)
+        watch.cancel()
+        f.worker = { $0() }
+        f.toMain = { $0() }
+        return f
+    }
+
+    static let fixtures: [String: Data] = {
+        let json = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Parity/backup-v1.json")
+        let object = try! JSONSerialization.jsonObject(with: Data(contentsOf: json)) as! [String: Any]
+        var result: [String: Data] = [:]
+        for f in object["files"] as! [[String: Any]] where (f["versionCode"] as! Int) == 36 || result[f["name"] as! String] == nil {
+            result[f["name"] as! String] = Data(base64Encoded: f["base64"] as! String)!
+        }
+        return result
+    }()
+    /// A picked file as Files hands it over: somewhere outside the app's stores.
+    func file(_ name: String) throws -> URL {
+        let url = root.appendingPathComponent("picked/" + UUID().uuidString + "/" + name)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try XCTUnwrap(Self.fixtures[name], name).write(to: url)
+        return url
+    }
+
+    /// A phone with its own owner scooter C.
+    func withScooterC(_ p: Phone) throws -> UUID {
+        let c = UUID(uuidString: "C0000000-0000-4000-8000-00000000000C")!
+        try p.storage.keys.save(Self.keyC, for: c)
+        p.storage.scooters.put(SavedScooter(id: c, name: "Phone UT5", hardwareAddress: "02:00:00:00:00:C0", serial: "SERIAL-C"))
+        UserDefaultsPrefStorage(p.defaults).set(.string("dark"), "app_settings", "theme")
+        return c
+    }
+
+    /// Everything a restore may change, byte for byte: every setting, scooter, key and file under the root (the
+    /// transfer work folder aside).
+    func snapshot(_ p: Phone) throws -> String {
+        var out = "\(p.defaults.persistentDomain(forName: p.suite)?.sorted(by: { $0.key < $1.key }).map { "\($0.key)=\($0.value)" } ?? [])\n"
+        for a in p.secrets.accounts.sorted() { out += "key \(a)=\(String(decoding: try p.secrets.read(account: a)!, as: UTF8.self))\n" }
+        if let walker = FileManager.default.enumerator(atPath: p.storage.root.path) {
+            for case let path as String in walker where !path.hasPrefix("no_backup") {
+                let url = p.storage.root.appendingPathComponent(path)
+                var isDirectory: ObjCBool = false
+                if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue {
+                    out += "file \(path) \(try Data(contentsOf: url).base64EncodedString())\n"
+                }
+            }
+        }
+        return out
+    }
+    func assertNoKeyOutside(_ p: Phone, _ keys: [String], file: StaticString = #filePath, line: UInt = #line) {
+        let settings = "\(p.defaults.persistentDomain(forName: p.suite) ?? [:])".uppercased()
+        let pasteboard = UIPasteboard.general.string?.uppercased() ?? ""
+        for key in keys {
+            XCTAssertFalse(settings.contains(key), "\(key) in the settings store", file: file, line: line)
+            XCTAssertFalse(pasteboard.contains(key), "\(key) on the pasteboard", file: file, line: line)
+            let bytes = Data(stride(from: 0, to: key.count, by: 2).map { i -> UInt8 in UInt8(key.dropFirst(i).prefix(2), radix: 16)! })
+            let needles: [Data] = [Data(key.utf8), Data(key.lowercased().utf8), bytes]
+            for base in [p.storage.root, root.appendingPathComponent("picked")] {
+                guard let walker = FileManager.default.enumerator(atPath: base.path) else { continue }
+                for case let path as String in walker where !path.hasSuffix(".voltbackup") {
+                    guard let data = try? Data(contentsOf: base.appendingPathComponent(path)) else { continue }
+                    for n in needles { XCTAssertNil(data.range(of: n), "\(key) in \(path)", file: file, line: line) }
+                }
+            }
+        }
+    }
+    func stagesLeft(_ p: Phone) -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: p.storage.work.path)) ?? [] }
+
+    /// Picked, a wrong password twice, then the right one: the categories found.
+    func unlock(_ f: BackupFlow, _ name: String = "complete.voltbackup") throws {
+        f.choose(); XCTAssertTrue(f.picking)
+        f.picked(try file(name))
+        XCTAssertTrue(f.askingPassword)
+        f.open(password: "short"); XCTAssertEqual(f.passwordError, L.backupPasswordShort)
+        f.open(password: "not the password"); XCTAssertEqual(f.status, L.backupWrongPassword); XCTAssertEqual(f.page, .restore)
+        f.open(password: "still not it!"); XCTAssertEqual(f.status, L.backupWrongPassword)
+        f.open(password: Self.password)
+        XCTAssertEqual(f.page, .categories, f.status)
+    }
+
+    // MARK: - a whole restore
+
+    func testWholeRestoreAsAddThroughThePage() throws {
+        let p = try phone("add")
+        let c = try withScooterC(p)
+        let f = flow(p, .restore)
+        try unlock(f)
+        XCTAssertTrue(f.fileLine.hasPrefix(L.backupFileFullFrom("").trimmingCharacters(in: .whitespaces)) || f.fileLine.hasPrefix("Full backup from"), f.fileLine)
+        XCTAssertEqual(f.categories.map(\.id), BackupArchive.CATEGORIES)
+        XCTAssertEqual(f.categories.first { $0.id == "rides" }?.detail, "3 rides")
+        XCTAssertEqual(f.categories.first { $0.id == "charges" }?.detail, "2 charges")
+        XCTAssertEqual(f.replaceAll, false, "a phone with data merges by default")
+        f.next()
+        XCTAssertEqual(f.page, .scooters)
+        XCTAssertEqual(f.destinations.count, 2)
+        // A backup scooter not on this phone: "Add from backup" chosen; the phone's own C is offered, never chosen.
+        for d in f.destinations {
+            XCTAssertEqual(d.names[d.selection], L.backupAddFromBackup, d.source)
+            XCTAssertEqual(d.names, ["Phone UT5", L.backupAddFromBackup, L.backupDontRestore])
+        }
+        f.reviewChoices()
+        XCTAssertEqual(f.page, .review)
+        XCTAssertFalse(f.reviewReplace)
+        XCTAssertFalse(f.reviewLines.isEmpty)
+        f.apply()
+        XCTAssertEqual(f.status, L.backupRestored)
+        XCTAssertTrue(f.terminal)
+        // The phone: its own C kept with its key, both backup scooters added, A's key in the Keychain only.
+        let reopened = try phone("add", secrets: p.secrets, suite: p.suite)
+        XCTAssertEqual(Set(reopened.storage.scooters.scooters.map(\.id.uuidString)), [c.uuidString, Self.A, Self.B])
+        XCTAssertEqual(reopened.storage.keys.keyText(for: c), Self.keyC)
+        XCTAssertEqual(reopened.storage.keys.keyText(for: UUID(uuidString: Self.A)!), Self.keyA)
+        XCTAssertEqual(Set(try RideLibrary(directory: reopened.storage.files.appendingPathComponent("rides")).list().map(\.scooterId)), [Self.A, Self.B])
+        XCTAssertEqual(try FixtureHistoryDatabase().profiles(reopened.storage.database).sorted(), [Self.A, Self.B])
+        // Close: the session's files go, nothing staged is left, and the app is asked to build its model again.
+        var closed = false
+        f.onClose = { closed = true }
+        f.requestClose()
+        XCTAssertTrue(closed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.folder.path))
+        XCTAssertEqual(stagesLeft(p).filter { $0.hasPrefix("stage-") }, [])
+        assertNoKeyOutside(p, [Self.keyA, Self.keyC])
+    }
+
+    func testReplaceEverythingThroughThePage() throws {
+        let p = try phone("replace")
+        let c = try withScooterC(p)
+        AppBackup.recordSaved(settings: p.defaults, keys: p.storage.keys, c)
+        let f = flow(p, .restore)
+        try unlock(f)
+        f.setReplaceAll(true)
+        XCTAssertTrue(f.categories.allSatisfy { $0.checked && !$0.enabled })
+        f.next()
+        XCTAssertEqual(f.page, .review)
+        XCTAssertTrue(f.reviewReplace)
+        XCTAssertEqual(f.reviewLines.first, TextCatalog.render("backup_engine_plan_replace_everything", language: "en"))
+        f.apply()
+        XCTAssertEqual(f.status, L.backupRestored)
+        XCTAssertEqual(Set(p.storage.scooters.scooters.map(\.id.uuidString)), [Self.A, Self.B])
+        XCTAssertNil(p.storage.keys.keyText(for: c), "C's key went with its record: the plan allowed it, a saved backup holds it")
+        assertNoKeyOutside(p, [Self.keyA, Self.keyC])
+    }
+
+    /// A fresh phone gets an exact copy by default (Replace everything on), as Android.
+    func testAFreshPhoneDefaultsToReplaceEverything() throws {
+        let p = try phone("fresh")
+        let f = flow(p, .restore)
+        try unlock(f)
+        XCTAssertEqual(f.replaceAll, true)
+    }
+
+    // MARK: - refusals and ways back
+
+    func testEveryRefusalLeavesThePhoneAsItWas() throws {
+        let p = try phone("refusals")
+        let c = try withScooterC(p)
+        let before = try snapshot(p)
+        let f = flow(p, .restore)
+        // Not a backup: Android's words, no password asked.
+        f.picked(try file("notes.txt")); XCTAssertEqual(f.status, L.backupChooseVoltFile); XCTAssertFalse(f.askingPassword)
+        // Damaged: the engine can't tell a flipped bit from a wrong password.
+        f.picked(try file("flip-40.voltbackup")); XCTAssertTrue(f.askingPassword)
+        f.open(password: Self.password); XCTAssertEqual(f.status, L.backupWrongPassword)
+        f.picked(try file("cut-short.voltbackup")); f.open(password: Self.password); XCTAssertEqual(f.status, L.backupWrongPassword)
+        // Nothing chosen: nothing picked.
+        f.picked(nil); XCTAssertEqual(f.status, L.backupNoFile)
+        // Choose another file after all that, then the right one: nothing chosen to restore.
+        f.picked(try file("complete.voltbackup")); f.open(password: Self.password)
+        XCTAssertEqual(f.page, .categories)
+        f.setReplaceAll(false)
+        f.setSelectAll(false)
+        f.next(); XCTAssertEqual(f.status, L.backupChooseWhatRestore)
+        // The owner-key rule refuses a Replace: C's key isn't in any saved backup.
+        f.setReplaceAll(true)
+        f.next()
+        XCTAssertEqual(f.page, .categories)
+        XCTAssertEqual(f.status, TextCatalog.string("backup_engine_replace_owner_key_unsaved"))
+        // A restore while a ride is being recorded: refused at apply with Android's words, the review kept.
+        var recording = true
+        p.storage.writers.register(.init(name: "test-rides", busy: { recording ? "service_stop_recording_first" : nil }))
+        f.setReplaceAll(false)
+        f.setSelectAll(true)
+        f.next(); f.reviewChoices()
+        XCTAssertEqual(f.page, .review)
+        f.apply()
+        XCTAssertEqual(f.status, TextCatalog.string("service_stop_recording_first"))
+        XCTAssertEqual(f.page, .review)
+        recording = false
+        XCTAssertEqual(try snapshot(p), before, "every refusal left the phone exactly as it was")
+        XCTAssertEqual(p.storage.keys.keyText(for: c), Self.keyC)
+        f.requestClose(); XCTAssertTrue(f.confirmingClose, "before the end, Close asks (Nothing has changed.)")
+        f.close()
+        XCTAssertEqual(stagesLeft(p).filter { $0.hasPrefix("stage-") }, [])
+    }
+
+    func testABackupFromANewerVoltIsRefused() throws {
+        let p = try phone("newer", versionCode: 35)
+        let before = try snapshot(p)
+        let f = flow(p, .restore)
+        f.picked(try file("complete.voltbackup")); f.open(password: Self.password)
+        XCTAssertEqual(f.page, .restore)
+        XCTAssertEqual(f.status, L.backupWrongPassword, "with a password, any refusal reads as Android's wrong password or bad file")
+        XCTAssertEqual(try snapshot(p), before)
+    }
+
+    func testNoSpaceKeepsTheReviewAndThePhone() throws {
+        let p = try phone("space")
+        _ = try withScooterC(p)
+        let before = try snapshot(p)
+        let f = flow(p, .restore)
+        try unlock(f)
+        f.setReplaceAll(false)
+        f.next(); f.reviewChoices()
+        p.storage.freeSpace = { _ in 0 }
+        f.apply()
+        XCTAssertEqual(f.page, .review)
+        XCTAssertEqual(f.status, TextCatalog.string("backup_engine_not_enough_free_storage"))
+        XCTAssertEqual(try snapshot(p), before)
+    }
+
+    // MARK: - leaving midway
+
+    /// The page closed, or the app ended, at each step: nothing staged is left after the next launch; the phone and its
+    /// owner key as they were.
+    func testLeavingAtEachStepLeavesNothingBehind() throws {
+        for step in ["chosen", "unlocked", "reviewed"] {
+            let p = try phone("leave-" + step)
+            let c = try withScooterC(p)
+            let before = try snapshot(p)
+            let f = flow(p, .restore)
+            f.picked(try file("complete.voltbackup"))
+            if step != "chosen" { f.open(password: Self.password); f.setReplaceAll(false) }
+            if step == "reviewed" { f.next(); f.reviewChoices(); XCTAssertEqual(f.page, .review) }
+            f.abandon()
+            let next = try phone("leave-" + step, secrets: p.secrets, suite: p.suite)
+            try BackupRecovery.atLaunch(next.storage, rides: next.storage.rides)
+            XCTAssertEqual(stagesLeft(next).filter { $0.hasPrefix("stage-") }, [], step)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: f.folder.path), step)
+            XCTAssertEqual(try snapshot(next), before, step)
+            XCTAssertEqual(next.storage.keys.keyText(for: c), Self.keyC, step)
+        }
+    }
+
+    /// Add previewed, then Replace on the same chosen file: the Replace installs what the file holds.
+    func testAddThenReplaceOnOneFile() throws {
+        let p = try phone("add-replace")
+        let c = try withScooterC(p)
+        AppBackup.recordSaved(settings: p.defaults, keys: p.storage.keys, c)
+        let f = flow(p, .restore)
+        try unlock(f)
+        f.setReplaceAll(false)
+        f.next()
+        // Send A's data to the phone's own C in the preview (the staged journals are re-associated)…
+        if let a = f.destinations.first(where: { $0.source == Self.A }) { f.choose(a.source, 0) }
+        f.reviewChoices(); XCTAssertEqual(f.page, .review)
+        // …then go back and Replace everything instead.
+        f.close()
+        let g = flow(p, .restore)
+        try unlock(g)
+        g.setReplaceAll(true); g.next(); g.apply()
+        XCTAssertEqual(g.status, L.backupRestored)
+        XCTAssertEqual(Set(try RideLibrary(directory: p.storage.files.appendingPathComponent("rides")).list().map(\.scooterId)), [Self.A, Self.B])
+    }
+
+    // MARK: - back up
+
+    func testABackupWrittenThroughThePageSavedOrCancelled() throws {
+        let p = try phone("backup")
+        let c = try withScooterC(p)
+        let f = backUpFlow(p)
+        XCTAssertEqual(f.page, .backUp)
+        XCTAssertEqual(f.categories.first { $0.id == "scooters" }?.detail, TextCatalog.string("backup_detail_private", Int64(1)))
+        XCTAssertEqual(f.categories.first { $0.id == "scooters" }?.warn, true)
+        XCTAssertEqual(f.scope, L.backupScopeFull)
+        f.createBackup(password: "short", repeated: "short"); XCTAssertEqual(f.passwordError, L.backupPasswordShort)
+        f.createBackup(password: Self.password, repeated: Self.password + "!"); XCTAssertEqual(f.repeatError, L.backupPasswordsDiffer)
+        f.createBackup(password: Self.password, repeated: Self.password)
+        let written = try XCTUnwrap(f.exported)
+        XCTAssertTrue(f.saving, "the save sheet opens")
+        XCTAssertTrue(written.lastPathComponent.hasPrefix("volt-") && written.pathExtension == "voltbackup")
+        // Cancelled: no KeyBackups record; the file stays for Save backup.
+        f.saveFinished(saved: false)
+        XCTAssertEqual(AppBackup.backedUpAt(p.storage, c), 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: written.path))
+        // Saved: recorded, the private copy gone.
+        f.launchSave(); XCTAssertTrue(f.saving)
+        let saved = root.appendingPathComponent("saved.voltbackup")
+        try FileManager.default.copyItem(at: written, to: saved)
+        f.saveFinished(saved: true)
+        XCTAssertGreaterThan(AppBackup.backedUpAt(p.storage, c), 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: written.path))
+        XCTAssertEqual(f.status, L.backupSaved)
+        // What was saved restores on another phone with C and its key.
+        let q = try phone("backup-other")
+        let g = flow(q, .restore)
+        g.picked(saved); g.open(password: Self.password); XCTAssertEqual(g.page, .categories, g.status)
+        g.next(); g.apply()
+        XCTAssertEqual(q.storage.keys.keyText(for: c), Self.keyC)
+        assertNoKeyOutside(p, [Self.keyC])
+        f.requestClose()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.folder.path))
+    }
+
+    func testBackUpWithNothingChosen() throws {
+        let p = try phone("nothing")
+        _ = try withScooterC(p)
+        let f = backUpFlow(p)
+        f.setSelectAll(false)
+        f.createBackup(password: Self.password, repeated: Self.password)
+        XCTAssertEqual(f.status, L.backupChooseWhat)
+        XCTAssertNil(f.exported)
+    }
+
+    // MARK: - the screens' gates from #718's review
+
+    /// Layout files are refused, with Android's words, until DashboardLayout's checks are ported (the app's host reader).
+    func testALayoutFileIsRefusedUntilItsChecksArePorted() throws {
+        let p = try phone("layout", layouts: RefusingLayoutReader())
+        let before = try snapshot(p)
+        let f = flow(p, .restore)
+        f.picked(try file("layout.json"))
+        XCTAssertEqual(f.page, .restore)
+        XCTAssertEqual(f.status, TextCatalog.string("backup_engine_not_dashboard_layout_file"))
+        XCTAssertEqual(try snapshot(p), before)
+    }
+
+    /// An old owner file (this one a shared user's, role 1): scooter access only, said on the categories and the review;
+    /// the shared user's scooter is said plainly not to connect from this iPhone yet, and a scooter with no Bluetooth
+    /// address would be said to be out of reach until Find it nearby.
+    func testAnOwnerFileSaysWhatItCantDo() throws {
+        let p = try phone("owner")
+        let f = flow(p, .restore)
+        f.picked(try file("owner.json"))
+        XCTAssertEqual(f.page, .categories, f.status)
+        XCTAssertEqual(f.fileLine, L.backupFileOwner)
+        XCTAssertTrue(f.ownerOnly)
+        f.next()
+        if f.page == .scooters { f.reviewChoices() }
+        XCTAssertEqual(f.page, .review, f.status)
+        XCTAssertTrue(f.ownerOnly)
+        let staged = try XCTUnwrap(f.staged)
+        let noAddress = staged.profiles.filter { HardwareAddress(text: $0.mac) == nil }.map(\.name)
+        XCTAssertEqual(f.reviewNotes.filter { n in noAddress.contains { n.hasPrefix($0) } }.count, noAddress.count, "\(f.reviewNotes)")
+        let shared = staged.profiles.filter { $0.role == 1 }
+        XCTAssertEqual(shared.count, 1)
+        XCTAssertTrue(f.reviewNotes.contains(L.backupSharedUser(shared[0].name)), "\(f.reviewNotes)")
+    }
+
+    /// Every backup and restore runs off the main thread (BackupFlow's worker): staging, planning and applying never touch
+    /// the main thread, so the pause can wait for the recorder's queue.
+    func testEveryOperationRunsOffTheMainThread() throws {
+        let p = try phone("threads")
+        var onMain: [String] = []
+        let lock = NSLock()
+        p.storage.boundary = { b in lock.lock(); if Thread.isMainThread { onMain.append(b) }; lock.unlock() }
+        var paused: [Bool] = []
+        p.storage.writers.register(.init(name: "probe", pause: { lock.lock(); paused.append(Thread.isMainThread); lock.unlock() }))
+        let f = BackupFlow(mode: .restore, storage: p.storage, folder: root.appendingPathComponent("session-threads"))
+        func settle(_ until: @escaping () -> Bool) {
+            let deadline = Date().addingTimeInterval(60)
+            while !until() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        }
+        f.picked(try file("complete.voltbackup")); settle { f.askingPassword && !f.running }
+        f.open(password: Self.password); settle { f.page == .categories && !f.running }
+        f.next(); settle { f.page == .review && !f.running }
+        XCTAssertEqual(f.page, .review, f.status)
+        f.apply(); settle { f.terminal && !f.running }
+        XCTAssertEqual(f.status, L.backupRestored)
+        XCTAssertEqual(paused, [false], "the writers paused once, off the main thread")
+        XCTAssertEqual(onMain, [], "no transaction boundary ran on the main thread")
+    }
+
+    /// #724 review 6, 9 and 13: the rules count UTF-16 units (four emoji are eight, as Android's field and the backup
+    /// engine count them), the repeat must be the same bytes, and the 128-unit cut never splits a character.
+    func testPasswordsCountUTF16UnitsAndCompareBytes() throws {
+        let p = try phone("passwords")
+        _ = try withScooterC(p)
+        let f = backUpFlow(p)
+        XCTAssertEqual(f.page, .backUp)
+        let emoji = "😀😀😀😀"
+        XCTAssertEqual(emoji.utf16.count, 8)
+        f.createBackup(password: "short", repeated: "short")
+        XCTAssertEqual(f.passwordError, L.backupPasswordShort)
+        f.createBackup(password: emoji, repeated: emoji + "x")
+        XCTAssertNil(f.passwordError, "four emoji are long enough")
+        XCTAssertEqual(f.repeatError, L.backupPasswordsDiffer)
+        let composed = "caf\u{e9} au lait", decomposed = "cafe\u{301} au lait"
+        XCTAssertEqual(composed, decomposed, "Swift calls them equal")
+        f.createBackup(password: composed, repeated: decomposed)
+        XCTAssertNil(f.passwordError)
+        XCTAssertEqual(f.repeatError, L.backupPasswordsDiffer, "different bytes, different keys")
+        let long = String(repeating: "😀", count: 65)
+        XCTAssertEqual(BackupFlow.cutPassword(long).utf16.count, 128)
+        XCTAssertEqual(BackupFlow.cutPassword("a" + long).utf16.count, 127, "a character's two units stay together")
+        XCTAssertEqual(BackupFlow.cutPassword(emoji), emoji)
+    }
+
+}

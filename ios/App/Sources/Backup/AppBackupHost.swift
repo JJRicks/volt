@@ -28,16 +28,27 @@ enum AppBackupHost {
     /// (AppBackup.ANDROID_VERSION_CODE), never the iPhone's build number.
     static func makeStorage(root: URL = root(), defaults: UserDefaults = .standard, secrets: SecretBackend = KeychainSecretBackend()) throws -> AppBackupStorage {
         try AppBackupStorage(root: root, defaults: defaults, scooters: SavedScooterStore(storage: UserDefaultsScooterListStorage(defaults: defaults)),
-                             secrets: secrets, versionCode: AppBackup.ANDROID_VERSION_CODE, history: SQLiteHistoryDatabase(), layouts: FixtureLayoutReader())
+                             secrets: secrets, versionCode: AppBackup.ANDROID_VERSION_CODE, history: SQLiteHistoryDatabase(), layouts: RefusingLayoutReader())
     }
 
     /// The first call at launch.
     static func launch() {
-        do { storage = try AppStartup.recoverBeforeStores { try makeStorage() } }
-        catch { recoveryError = error; log.error("Backup recovery needs attention: \(String(describing: error), privacy: .public)") }
+        recover()
         #if DEBUG
-        debugActions()
+        // Off the main thread, as every backup and restore runs (BackupFlow's worker); launch waits for it.
+        let done = DispatchSemaphore(value: 0)
+        BackupFlow.queue.async { debugActions(); done.signal() }
+        done.wait()
         #endif
+    }
+
+    /// Launch recovery: at launch, and again when Back up & restore closes (AppSession.restart), so a restore whose
+    /// rollback failed is finished or rolled back before a model opens the stores, as at a start. Also removes picked
+    /// files' private copies an ended Volt left behind (BackupFlow.removeStaleSessions).
+    static func recover() {
+        BackupFlow.removeStaleSessions()
+        do { storage = try AppStartup.recoverBeforeStores { try makeStorage() }; recoveryError = nil }
+        catch { storage = nil; recoveryError = error; log.error("Backup recovery needs attention: \(String(describing: error), privacy: .public)") }
     }
 
     /// The app's writers, paused around every backup and restore (ScooterService.prepareDataMaintenance). A ride being
@@ -52,8 +63,11 @@ enum AppBackupHost {
             onMain { reason = model.flatMap(busy) }
             return reason
         }, pause: { [weak model] in
+            // Every backup and restore runs off the main thread (BackupFlow's worker): there the pause can wait for the
+            // recorder's queue, and a ride start caught midway has reported itself on the main thread before busy is
+            // asked again. A pause on the main thread would miss it, so it's a programming error.
+            assert(!Thread.isMainThread, "Back up & restore must run off the main thread")
             onMain { model?.dropConnection() }
-            // The recorder's queued work finishes before BackupWriters asks busy again (a ride start caught midway).
             if !Thread.isMainThread { model?.rides.drain() }
         }))
     }

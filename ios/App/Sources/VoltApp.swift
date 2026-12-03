@@ -5,28 +5,43 @@ import VoltKit
 
 @main
 struct VoltApp: App {
-    @StateObject private var model: AppModel
+    @StateObject private var session: AppSession
     @UIApplicationDelegateAdaptor(VoltAppDelegate.self) private var appDelegate
 
     init() {
         // Before anything opens a store or reads a setting, a scooter, a ride or a recording (AppBackupHost).
         AppBackupHost.launch()
+        // Made now, not when SwiftUI first reads it (StateObject's wrappedValue is an autoclosure): the model, and with it
+        // VoltAppDelegate.model, must exist before didFinishLaunching makes the one Bluetooth central (#732).
+        let session = AppSession(make: VoltApp.makeModel)
+        _session = StateObject(wrappedValue: session)
+    }
+
+    /// The app's one Bluetooth hub (its central carries the restore identifier, so there is only ever one): a model
+    /// rebuilt after Back up & restore uses the same.
+    static let bluetooth = BluetoothHub()
+
+    /// The app's model; made again after Back up & restore closes (AppSession.restart).
+    static func makeModel() -> AppModel {
         let model: AppModel
         #if DEBUG
         if let demo = RenderSetup.current {
             model = demo.makeModel()
         } else {
-            model = AppModel(storage: UserDefaultsScooterListStorage(), secrets: KeychainSecretBackend())
+            model = AppModel(storage: UserDefaultsScooterListStorage(), secrets: KeychainSecretBackend(), bluetooth: VoltApp.bluetooth)
         }
         if let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
             model.runDevKeyImport(documents: documents)
         }
         #else
-        model = AppModel(storage: UserDefaultsScooterListStorage(), secrets: KeychainSecretBackend())
+        model = AppModel(storage: UserDefaultsScooterListStorage(), secrets: KeychainSecretBackend(), bluetooth: VoltApp.bluetooth)
         #endif
         AppBackupHost.register(model)
+        // A model rebuilt after Back up & restore (AppSession.restart) keeps the unlock watch for a waiting owner check;
+        // the first one's is made with the central at launch (VoltAppDelegate's didFinishLaunching).
+        if VoltAppDelegate.model != nil { _ = model.restoration }
         VoltAppDelegate.model = model // its didFinishLaunching makes the one Bluetooth central (Connection/Restoration.swift)
-        _model = StateObject(wrappedValue: model)
+        return model
     }
 
     /// The ten-second background stop's time: iOS suspends an app soon after it leaves the screen, so its timer runs
@@ -47,12 +62,7 @@ struct VoltApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environmentObject(model)
-                .environmentObject(model.bluetooth)
-                #if DEBUG
-                .hardwareSweepHook(model)
-                #endif
+            AppSessionRoot(session: session)
         }
     }
 }
@@ -110,7 +120,7 @@ struct RootView: View {
             #endif
             if model.holdBackgroundTime == nil { model.holdBackgroundTime = VoltApp.holdBackgroundTime }
             model.appVisible(phase == .active)
-            if phase == .active { model.chargeSchedule.cameToFront() }
+            if phase == .active && !model.stoppedForBackup { model.chargeSchedule.cameToFront() }
         }
         #if DEBUG
         .onAppear {
