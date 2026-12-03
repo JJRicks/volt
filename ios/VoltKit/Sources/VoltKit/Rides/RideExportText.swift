@@ -3,7 +3,7 @@
 // every number (ChargeJava.double). English and locale-independent; nothing here reads the text catalog.
 import Foundation
 
-enum RideExportText {
+public enum RideExportText {
     /// RideStore.quote and RideExportEverything.quote (the same escaping): ", \ and \n \r \t escaped, any other
     /// control character as \u00xx, everything else as it is.
     static func quote(_ value: String) -> String {
@@ -65,7 +65,7 @@ enum RideExportText {
     static func double(_ x: Double?) -> String { x.map(double) ?? "null" }
 
     /// Summary.toJson: RideStore.json(fields()), keys in Summary.fields' order.
-    static func summaryJson(_ s: RideStore.Summary) -> String {
+    public static func summaryJson(_ s: RideStore.Summary) -> String {
         var out = "{"
         func key(_ k: String) { if out.count > 1 { out += "," }; out += quote(k) + ":" }
         func str(_ k: String, _ v: String?) { key(k); out += v.map(quote) ?? "null" }

@@ -1,7 +1,7 @@
 // A ride's details (RidesScreen.showDetails: buildOverview, then detailSections), as a page: the date and the name
 // with Rename; the readings chart; Journey and Battery & energy tiles; Electrical energy with its direction chip,
-// rows and split; Measurement quality; the recovered and Saved automatically pills; the note; Delete. The phone
-// sensors card, the route and map wait for the maps lane; Export waits for its own part (hidden until then).
+// rows and split; Measurement quality; the recovered and Saved automatically pills; the note; Export ride data; Delete.
+// The phone sensors card, the route and map wait for the maps lane.
 
 import SwiftUI
 import VoltKit
@@ -24,6 +24,8 @@ private struct RideDetailContent: View {
     @State private var trend: RideController.TrendLoad?
     @State private var renaming = false
     @State private var deleting = false
+    @State private var exporting: RideController.ExportRide?
+    @State private var exportLoading = false
 
     var body: some View {
         Group {
@@ -42,6 +44,7 @@ private struct RideDetailContent: View {
         .accessibilityIdentifier("ride-detail")
         .defaultScrollAnchor(showsTop ? nil : .bottom)
         .onAppear(perform: load)
+        .onAppear { if RideExportRender.scene != nil { RideExportRender.seed(id, in: rides); openExport() } }
         // Leaving the page drops a chart preview still being read.
         .onDisappear { trend?.cancel(); trend = nil }
         // A rename or the list reloading (a delete, a new save) brings the ride's current summary.
@@ -56,6 +59,7 @@ private struct RideDetailContent: View {
                 }
             }
         }
+        .sheet(item: $exporting) { RideExportSheet(ride: $0, rides: rides) }
         .alert(L.rideDeleteTitle(ride?.label ?? ""), isPresented: $deleting) {
             Button(L.rideDeleteKeep, role: .cancel) {}
             Button(L.rideDeleteAction, role: .destructive) {
@@ -124,12 +128,34 @@ private struct RideDetailContent: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+            // One button for every file this ride can export (RideExportFiles); the sheet says which apply.
+            Button(action: openExport) {
+                ViewThatFits(in: .horizontal) {
+                    Label(L.rideExportData, systemImage: "arrow.down.to.line")
+                    Label(L.rideExportDataShort, systemImage: "arrow.down.to.line")
+                    Image(systemName: "arrow.down.to.line").accessibilityLabel(L.rideExportData)
+                }
+            }
+            .buttonStyle(VoltSecondaryButtonStyle())
+            .disabled(exportLoading)
+            .padding(.top, 10)
+            .accessibilityLabel(L.rideExportData)
+            .accessibilityIdentifier("ride-export-open")
             Button(role: .destructive) { deleting = true } label: {
                 Label(L.rideDelete, systemImage: "trash")
             }
             .buttonStyle(RideDangerButtonStyle())
-            .padding(.top, 10)
             .accessibilityIdentifier("ride-delete")
+        }
+    }
+
+    /// RidesScreen.exportSheet: the ride's files read off the main thread, then the sheet; none without an analysis.
+    private func openExport() {
+        guard !exportLoading else { return }
+        exportLoading = true
+        rides.exportRide(id) { ride in
+            exportLoading = false
+            if let ride { exporting = ride } else { rides.notify(L.rideExportRecordingUnavailable) }
         }
     }
 

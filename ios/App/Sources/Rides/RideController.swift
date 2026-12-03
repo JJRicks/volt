@@ -65,7 +65,7 @@ final class RideController: ObservableObject {
     let clock: SessionScheduler
     let settings: UserDefaults
     let queue = DispatchQueue(label: "com.jjricks.volt.rides", qos: .utility)
-    private let root: URL
+    let root: URL
     private let makeLibrary: (URL) throws -> RideLibrary
     /// Queue-only: the library and its recorder.
     private(set) var library: RideLibrary?
@@ -132,6 +132,8 @@ final class RideController: ObservableObject {
         let wall = wallClock()
         let autoEnd = autoStopOn
         queue.async { [self] in
+            // Nothing is being exported at launch: a staging folder left is from a run that was ended.
+            RideController.removeLeftoverExports()
             do {
                 let lib = try makeLibrary(root)
                 library = lib

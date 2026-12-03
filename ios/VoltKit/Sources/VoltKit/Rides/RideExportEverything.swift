@@ -340,14 +340,17 @@ enum RideExportCSV {
         while true {
             let chunk = try handle.read(upToCount: 1 << 18) ?? Data()
             let atEnd = chunk.isEmpty
-            var data = carry + chunk
+            // Fresh buffers, never a slice appended to: iOS's Foundation traps appending to a Data slice of a
+            // larger buffer (seen on the simulator with a carried line).
+            var data = Data(capacity: carry.count + chunk.count)
+            data.append(contentsOf: [UInt8](carry)); data.append(contentsOf: [UInt8](chunk))
             carry = Data()
             // Decode only whole lines (a newline byte never sits inside a UTF-8 sequence), so every chunk decodes as the
             // whole file would.
             if !atEnd {
                 guard let lastNewline = data.lastIndex(of: 0x0A) else { carry = data; continue }
-                carry = data[data.index(after: lastNewline)...]
-                data = data[data.startIndex...lastNewline]
+                carry = Data([UInt8](data[data.index(after: lastNewline)...]))
+                data = Data([UInt8](data[data.startIndex...lastNewline]))
             }
             if data.isEmpty { if atEnd { break } else { continue } }
             let text = String(decoding: data, as: UTF8.self)
