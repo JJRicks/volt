@@ -2,9 +2,11 @@
 """Cases for tools/ci/ci_plan.py: which CI jobs run for which changed paths and events, duplicate runs, stale commits."""
 import contextlib
 import io
+import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -83,7 +85,8 @@ class MacJob(unittest.TestCase):
                      "src/com/jjricks/volt/RideArchive.java", "src/com/jjricks/volt/RideBackup.java",
                      "src/com/jjricks/volt/KeyBackups.java", "tests/ParityExportBackup.java",
                      "tests/ParityExportBackupContainer.java", "tests/RealDataFixtures.java", "tests/RealDataDigest.java",
-                     "tests/BackupTestStore.java", "tests/BackupArchiveTest.java", "tests/BackupPlanTest.java"):
+                     "tests/BackupTestStore.java", "tests/BackupArchiveTest.java", "tests/BackupPlanTest.java",
+                     "src/com/jjricks/volt/PhoneRideStore.java"):
             self.assertTrue(mac(["src/com/jjricks/volt/Protocol.java", path]), path)
 
     def test_the_android_manifest_needs_the_mac(self):
@@ -126,6 +129,36 @@ class IosPaths(unittest.TestCase):
         out = ios_paths_check.write_block(text, ["src/B.java", "src/A.java"])
         self.assertEqual(ios_paths_check.workflow_paths(out), ["ios/**", "src/A.java", "src/B.java"])
         self.assertTrue(out.endswith("  pull_request:\n    paths: *ios-paths\n"))
+
+    def write(self, root, rel, text):
+        path = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def test_classes_named_in_static_field_and_for_name_strings_are_reached(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "src/com/jjricks/volt/Real.java", "class Real {}")
+            self.write(root, "tests/ParityExport.java", 'class ParityExport { Object a = staticField("ProtocolTest", "X");\n'
+                       'Object b = Class.forName("com.jjricks.volt.TelemetryTest").getName();\n'
+                       'Object c = Class.forName("com.jjricks.volt.Inner$Part");\n'
+                       'Object d = Class.forName("com.jjricks.volt." + name);\n String e = "Unused"; }')
+            for name in ("ProtocolTest", "TelemetryTest", "Inner", "Unused"):
+                self.write(root, f"tests/{name}.java", f"class {name} {{}}")
+            self.assertEqual(ios_paths_check.java_closure(root, ["ParityExport"]),
+                             {"tests/ParityExport.java", "tests/ProtocolTest.java", "tests/TelemetryTest.java",
+                              "tests/Inner.java"})
+
+    def test_the_replay_kits_files_are_required(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "tools/ios/replay-check.sh", 'bash "$REPO/tests/run.sh"\nsource "$REPO/build.sh"\n'
+                       'cp "$REPO"/tests/fixtures/ride/*.csv x\ncd "$REPO/ios"\nls "$REPO/.local/build"\n'
+                       'case "$s/" in "$REPO"/*) exit 2 ;; esac\n')
+            for rel in ("tests/run.sh", "build.sh", "tests/fixtures/ride/a.csv", "tests/fixtures/ride/b.csv",
+                        "ios/Package.swift", "README.md"):
+                self.write(root, rel, "x")
+            self.assertEqual(ios_paths_check.replay_kit_files(root),
+                             {"tests/run.sh", "build.sh", "tests/fixtures/ride/a.csv", "tests/fixtures/ride/b.csv"})
 
     def test_this_repository_is_covered(self):
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
@@ -202,15 +235,30 @@ class Stale(unittest.TestCase):
         self.assertFalse(ci_plan.is_stale("pull_request", "a" * 40, "a" * 40))
         self.assertFalse(ci_plan.is_stale("pull_request", "a" * 40, ""))
 
-    def test_a_push_to_main_only_when_the_newer_head_has_a_run(self):
+    def test_a_push_to_main_only_when_a_later_commit_has_a_run(self):
         # An iPhone merge, then a docs-only merge seconds later (which starts no run of this workflow): main's run for
         # the iPhone merge still checks it.
         self.assertFalse(ci_plan.is_stale("push", "a" * 40, "b" * 40))
-        self.assertFalse(ci_plan.is_stale("push", "a" * 40, "b" * 40, head_has_run=False))
+        self.assertFalse(ci_plan.is_stale("push", "a" * 40, "b" * 40, later_has_run=False))
         # Two iPhone merges seconds apart: the newer one has its own run, so the older stands down.
-        self.assertTrue(ci_plan.is_stale("push", "a" * 40, "b" * 40, head_has_run=True))
-        self.assertFalse(ci_plan.is_stale("push", "a" * 40, "a" * 40, head_has_run=True))
-        self.assertFalse(ci_plan.is_stale("push", "a" * 40, "", head_has_run=True))
+        self.assertTrue(ci_plan.is_stale("push", "a" * 40, "b" * 40, later_has_run=True))
+        self.assertFalse(ci_plan.is_stale("push", "a" * 40, "a" * 40, later_has_run=True))
+        self.assertFalse(ci_plan.is_stale("push", "a" * 40, "", later_has_run=True))
+
+    def test_a_later_run_counts_while_going_or_once_past_its_plan(self):
+        counts = ci_plan.run_counts
+        for status in ("queued", "in_progress", "waiting", "pending"):
+            self.assertTrue(counts({"status": status}), status)
+        past = [{"name": "plan", "conclusion": "success"}, {"name": "swift", "conclusion": "success"},
+                {"name": "app", "conclusion": "skipped"}]
+        self.assertTrue(counts({"status": "completed", "conclusion": "success"}, past))
+        # Cancelled while queued, failed, or stood down by its own plan (its jobs skipped): it checked nothing.
+        for conclusion in ("cancelled", "failure", "timed_out", "startup_failure", "skipped"):
+            self.assertFalse(counts({"status": "completed", "conclusion": conclusion}, past), conclusion)
+        stood_down = [{"name": "plan", "conclusion": "success"}, {"name": "swift", "conclusion": "skipped"},
+                      {"name": "app", "conclusion": "skipped"}]
+        self.assertFalse(counts({"status": "completed", "conclusion": "success"}, stood_down))
+        self.assertFalse(counts({"status": "completed", "conclusion": "success"}, []))
 
 
 class Main(unittest.TestCase):
@@ -247,19 +295,50 @@ class Main(unittest.TestCase):
             for name, gh in self.BROKEN.items():
                 self.assertEqual(self.run_main(gh, "ios", event), {"run": "true", "app": "true"}, (event, name))
 
-    def test_a_push_to_main_stands_down_only_for_a_newer_run(self):
-        def gh_for(total):
+    def test_a_push_to_main_stands_down_only_for_a_later_run_that_counts(self):
+        B, C = "b" * 40, "c" * 40
+
+        def gh_for(runs_by_commit, jobs=()):
+            asked = []
+
             def gh(path, jq=None, paginate=False):
+                asked.append(path)
                 if path.startswith("repos/o/r/git/ref/heads/"):
-                    return "b" * 40 + "\n"
+                    return C + "\n"
                 if jq == "{path}":
                     return '{"path": ".github/workflows/ios.yml"}'
-                if ("runs?head_sha=" + "b" * 40) in path:
-                    return f"{total}\n"
+                if path == f"repos/o/r/compare/{self.SHA}...{C}":
+                    return f"{B}\n{C}\n"
+                for commit, runs in runs_by_commit.items():
+                    if ("runs?head_sha=" + commit) in path:
+                        return "".join(json.dumps(r) + "\n" for r in runs)
+                if path.endswith("/jobs"):
+                    return "".join(json.dumps(j) + "\n" for j in jobs)
                 return ""
+            gh.asked = asked
             return gh
-        self.assertEqual(self.run_main(gh_for(0), "ios", "push"), {"run": "true", "app": "true"})
-        self.assertEqual(self.run_main(gh_for(2), "ios", "push"), {"run": "false", "app": "true"})
+        going = {"id": 9, "status": "in_progress", "conclusion": None}
+        cancelled = {"id": 9, "status": "completed", "conclusion": "cancelled"}
+        passed = {"id": 9, "status": "completed", "conclusion": "success"}
+        past = [{"name": "plan", "conclusion": "success"}, {"name": "swift", "conclusion": "success"}]
+        stood_down = [{"name": "plan", "conclusion": "success"}, {"name": "swift", "conclusion": "skipped"}]
+        cases = [
+            ({}, (), "true"),                              # no later run: this one checks main
+            ({C: [going]}, (), "false"),                   # the head's run is going
+            ({C: [cancelled]}, (), "true"),                # the head's run was cancelled before its jobs
+            ({C: [passed]}, past, "false"),                # the head's run passed its plan and finished
+            ({C: [passed]}, stood_down, "true"),           # the head's run stood itself down
+            ({B: [going]}, (), "false"),                   # a docs-only head; the commit before it has a run going
+            ({B: [cancelled], C: []}, (), "true"),
+        ]
+        for runs, jobs, expected in cases:
+            gh = gh_for(runs, jobs)
+            self.assertEqual(self.run_main(gh, "ios", "push"), {"run": expected, "app": "true"}, (runs, jobs))
+        # Asked newest first, from the commit after this one to the head.
+        gh = gh_for({})
+        self.run_main(gh, "ios", "push")
+        asked = [p for p in gh.asked if "runs?head_sha=" in p]
+        self.assertEqual([p.split("head_sha=")[1][:40] for p in asked], [C, B])
 
     def test_an_exception_in_main_exits_non_zero(self):
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "ci", "ci_plan.py")

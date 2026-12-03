@@ -8,8 +8,11 @@ isn't its own. This check requires the paths to cover:
   1. every exporter class tests/parity-exports.tsv names (and ParityExport itself), plus the replay kit's Java
      (tests/RealDataFixtures.java, tests/RealDataDigest.java);
   2. every Java class under src/ or tests/ those classes reach, directly or through each other (a class name used in
-     the code; an over-approximation, which only asks for more paths);
-  3. every repository file outside ios/ that an iPhone test names in a string literal (AndroidManifest.xml, ...).
+     the code, or named in a staticField or Class.forName string; an over-approximation, which only asks for more
+     paths);
+  3. every repository file outside ios/ that an iPhone test names in a string literal (AndroidManifest.xml, ...);
+  4. every repository file outside ios/ that the replay kit's scripts (tools/ios/replay-*.sh) name as "$REPO/<path>"
+     (tests/run.sh, build.sh, the iPhone-recorded ride fixtures, ...).
 
 The Java files of 1 and 2 that no hand-written pattern covers live in a generated block of the list, between the
 BEGIN and END lines below; `--write` rewrites that block. Everything else in the list is written by hand.
@@ -17,6 +20,7 @@ BEGIN and END lines below; `--write` rewrites that block. Everything else in the
 Usage: ios_paths_check.py [--root REPO] [--write]. Prints each missing file and exits 1, or prints a one-line summary.
 """
 import argparse
+import glob
 import os
 import re
 import sys
@@ -66,6 +70,10 @@ def covered(path, patterns):
     return any(glob_regex(p).match(path) for p in patterns)
 
 
+# A class reached by name in a string: staticField("ProtocolTest", ...) or Class.forName("com.jjricks.volt.TelemetryTest").
+REFLECTED = re.compile(r'(?:\bstaticField|\bClass\.forName)\(\s*"(?:[A-Za-z0-9_]+\.)*([A-Z][A-Za-z0-9_]*)[$"]')
+
+
 def _code(text):
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
     text = re.sub(r"//[^\n]*", "", text)
@@ -86,7 +94,9 @@ def java_closure(root, roots):
             continue
         seen.add(name)
         with open(os.path.join(root, classes[name]), encoding="utf-8", errors="replace") as f:
-            words = set(re.findall(r"\b[A-Z][A-Za-z0-9_]*\b", _code(f.read())))
+            text = f.read()
+        words = set(re.findall(r"\b[A-Z][A-Za-z0-9_]*\b", _code(text)))
+        words |= set(REFLECTED.findall(text))
         stack.extend(w for w in words if w in classes and w not in seen)
     return {classes[n] for n in seen}
 
@@ -130,6 +140,21 @@ def named_files(root, sources):
     return found
 
 
+def replay_kit_files(root):
+    """Repository files outside ios/ that tools/ios/replay-*.sh name as $REPO/<path> (globs expanded; a path whose first
+    folder is a glob, such as a case pattern's "$REPO"/*, names no file)."""
+    found = set()
+    for script in sorted(glob.glob(os.path.join(root, "tools", "ios", "replay-*.sh"))):
+        with open(script, encoding="utf-8", errors="replace") as f:
+            for rel in re.findall(r'\$\{?REPO\}?"?/([A-Za-z0-9_.*?-][A-Za-z0-9_./*?-]*)', f.read()):
+                if any(c in rel.split("/")[0] for c in "*?") or rel.startswith(("ios/", ".local/")):
+                    continue
+                for path in glob.glob(os.path.join(root, rel)):
+                    if os.path.isfile(path):
+                        found.add(os.path.relpath(path, root).replace(os.sep, "/"))
+    return found
+
+
 def required(root):
     names = exporters(root)
     need = {TSV} | {f"tests/{n}.java" for n in names}
@@ -137,6 +162,7 @@ def required(root):
     need |= java
     need |= named_files(root, sorted(p for p in java if p.startswith("tests/")))
     need |= swift_test_files(root)
+    need |= replay_kit_files(root)
     return need
 
 
