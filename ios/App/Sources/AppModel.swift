@@ -143,16 +143,20 @@ final class AppModel: ObservableObject {
     /// Every key Forget would delete (the saved one, and a pending new one if any), shown so the owner can save them
     /// first (masked until revealed). Empty: no key stored.
     func keysToSaveBeforeForgetting(_ id: UUID) -> [(key: String, pending: Bool)] {
+        if backupHoldsKeys(id) { return [] }
         let saved = keys.keyText(for: id)
         return keys.keysForForget(id).map { ($0, $0 != saved) }
     }
+
+    /// Android's evidence for Forget (KeyBackups): a backup saved on this phone holds every key Forget would delete.
+    func backupHoldsKeys(_ id: UUID) -> Bool { AppBackup.backedUpAt(settings: settings, keys: keys, id) > 0 }
 
     /// Forgets a scooter and its key. Refused (false) while it has a key the owner hasn't confirmed saving: no path drops
     /// an owner key without a saved copy (ForgetGate).
     @discardableResult
     func forget(_ id: UUID, ownerConfirmedSaved: Bool) -> Bool {
         let hasAnyKey = keys.hasKey(for: id) || keys.hasPending(for: id)
-        guard ForgetGate.mayForget(hasKey: hasAnyKey, ownerConfirmedSaved: ownerConfirmedSaved) else { return false }
+        guard ForgetGate.mayForget(hasKey: hasAnyKey, ownerConfirmedSaved: ownerConfirmedSaved || backupHoldsKeys(id)) else { return false }
         if refuseScooterChange() { return false }
         if connection?.scooterID == id { dropConnection() }
         try? keys.remove(for: id)
@@ -259,7 +263,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Another scooter, a simulation or Forget replaces the connection: the old one closes and goes.
-    private func dropConnection() {
+    func dropConnection() {
         maintenance.flush()
         connection?.close()
         connection = nil

@@ -681,7 +681,9 @@ public final class ParityExport {
         Json key(String key) { value(); quote(key); text.append(':'); afterKey = true; return this; }
         Json str(String value) { value(); quote(value); return this; }
         Json num(long value) { value(); text.append(value); return this; }
-        Json dbl(double value) { value(); quote(String.format(Locale.ROOT, "%016x", Double.doubleToRawLongBits(value))); return this; }
+        // A NaN is written as Java's one NaN (Double.doubleToLongBits): the sign of a NaN made by arithmetic (Infinity * 0,
+        // Infinity - Infinity) is the CPU's (x86 sets it, ARM doesn't), and a golden file must not depend on where it was made.
+        Json dbl(double value) { value(); quote(String.format(Locale.ROOT, "%016x", Double.doubleToLongBits(value))); return this; }
         Json bool(boolean value) { value(); text.append(value); return this; }
         Json nul() { value(); text.append("null"); return this; }
 

@@ -177,7 +177,8 @@ final class RideController: ObservableObject {
     var awaitingLibrary: Bool { openAsked && !storageReady }
     private var openAsked = false
 
-    /// Tests: waits until every queued task has run (and the main-thread hand-backs queued before it).
+    /// Waits until every queued task has run (tests; and Back up & restore's pause, off the main thread, so its second
+    /// busy check sees a ride start caught midway: AppBackupHost.register).
     func drain() { queue.sync {} }
 
     // MARK: Start and Stop (RideRecordingControl)

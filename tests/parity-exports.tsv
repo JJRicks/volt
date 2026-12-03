@@ -9,6 +9,7 @@ backup-restore	ParityExportBackupPlan.build
 charge-recorder	ParityExportChargeRecorder.build
 charge-schedule	ParityExportChargeSchedule.build
 charging	ParityExportCharging.build
+charging-views	ParityExportChargingViews.build
 connection	ParityExportConnection.connection
 controls	ParityExportControls.controls
 controls-ui	ParityExportControlsUi.build
@@ -21,6 +22,9 @@ ride-history	ParityExportRideHistory.build
 rides	ParityExportRides.rides
 rides-recorder	ParityExportRideRecorder.build
 rides-summary	ParityExportRideSummary.build
+riding	ParityExportRiding.build
+riding-chips	ParityExportRidingChips.build
+riding-night	ParityExportRidingNight.build
 settings	ParityExportSettings.build
 text	ParityExportText.build
 units	ParityExportUnits.units
