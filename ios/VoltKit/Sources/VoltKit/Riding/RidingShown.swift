@@ -85,6 +85,14 @@ public enum RidingShownFormat {
     static func integer(_ value: Double) -> String { String(RidingValues.round(value)) }
     static func quantity(_ number: String, _ unit: String) -> String { UnitWords.quantity(number, unit) }
 
+    /// Android's DisplayTime.clockSeconds: the clock with seconds, on the rider's 12 or 24 hours ("" for no time).
+    public static func clockSeconds(wallMs: Int64, use24Hour: Bool, zone: TimeZone, locale: Locale) -> String {
+        guard DisplayTime.shows(wallMs) else { return "" }
+        let hour: String = use24Hour ? "H" : "h"
+        return RideNames.format(hour + "ms", Date(timeIntervalSince1970: Double(wallMs) / 1000), zone, locale,
+                                hourCycle: use24Hour ? "h23" : "h12")
+    }
+
     /// RidingFocus.clockText: "4:05" under an hour, "1:04:05" after.
     public static func clockText(_ ms: Int64) -> String {
         let c = RidingFocus.clock(ms)

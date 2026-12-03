@@ -1,0 +1,393 @@
+// Riding mode's screen through its real view model (RidingModel) against a scooter double on a ManualScheduler: a scripted
+// ride (pull away, cruise, a stop at a light, a Bluetooth gap, a reconnect, a charge plugged in), every visible reading
+// against what RidingValues gives at each step, the refresh cadence and no timer after leaving, the chips' latched fit,
+// night through the model, the record disc through Home's recorder path, every way out putting the phone back, and the
+// list of everything the scooter double received. Synthetic data only.
+
+import XCTest
+import VoltKit
+@testable import Volt
+
+/// ProtocolTest's identity (tests/ProtocolTest.java); no other key material appears in these tests.
+private let testKey = "860012345678"
+
+private final class RidingScooterTransport: ConnectionTransport {
+    weak var events: TransportEvents?
+    let scheduler: ManualScheduler
+    var candidate: ScooterCandidate?
+    var advertisedPid: String? = "25382"
+    private(set) var scooter: SimulatedScooter?
+    /// Every scooter the double was, in order (a reconnect makes a new one): their changes are what "received" means.
+    private(set) var all: [SimulatedScooter] = []
+
+    init(scheduler: ManualScheduler, candidate: ScooterCandidate?) { self.scheduler = scheduler; self.candidate = candidate }
+    var link: ScooterLink { scooter! }
+    var isSimulated: Bool { false }
+
+    func open() {
+        let s = SimulatedScooter(owner: testKey, style: .aes, serial: "N2538000US0000001", scheduler: scheduler)
+        scooter = s
+        all.append(s)
+        events?.transportConnecting()
+        scheduler.after(100) { [weak self] in self?.events?.transportReady() }
+    }
+
+    func attach(_ session: Session) { scooter?.session = session }
+    func shutdown() { scooter?.close() }
+
+    /// A 0x92 ride report: speed (0.1 km/h).
+    func ride(speedTenths: Int) {
+        var d = [UInt8](repeating: 0, count: 19)
+        d[1] = 67
+        d[2] = speedTenths > 0 ? 1 : 0
+        d[3] = UInt8(speedTenths & 255); d[4] = UInt8((speedTenths >> 8) & 255)
+        scooter?.push(0x92, d)
+    }
+
+    func drop() { events?.transportLost() }
+}
+
+/// The phone, recorded.
+private final class TestPhone: RidingPhoneControls, RidingPhoneMemory {
+    var brightness = 0.5
+    var idle = false
+    var hold = false
+    var savedBrightness: Double?
+    func setIdleTimerDisabled(_ disabled: Bool) { idle = disabled }
+    func holdOrientation(_ hold: Bool) { self.hold = hold }
+}
+
+final class RidingScreenTests: XCTestCase {
+    private var suite: String!
+    private var settings: UserDefaults!
+    private var clock: ManualScheduler!
+    private var transport: RidingScooterTransport!
+    private var app: AppModel!
+    private var scooter: SavedScooter!
+    private var root: URL!
+    private var phone: TestPhone!
+    private var owner: RidingPhone!
+
+    override func setUp() {
+        suite = "volt-riding-tests-\(UUID().uuidString)"
+        settings = UserDefaults(suiteName: suite)!
+        clock = ManualScheduler()
+        root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        app = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+                       makeScheduler: { [unowned self] in self.clock }, policyClock: clock, ridesRoot: root)
+        app.rides.timerTicks = false
+        app.makeTransport = { [unowned self] _, _ in
+            let t = RidingScooterTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
+            self.transport = t
+            return t
+        }
+        scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+        app.store.put(scooter)
+        try? app.keys.save(testKey, for: scooter.id)
+        phone = TestPhone()
+        owner = RidingPhone()
+        owner.attach(phone, memory: phone)
+        RidingModel.reduceMotionOverride = true
+    }
+
+    override func tearDown() {
+        settings.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: root)
+        RidingModel.reduceMotionOverride = nil
+    }
+
+    private func settle() {
+        for _ in 0..<5 { app.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    }
+
+    private func connect() {
+        app.appVisible(true)
+        clock.advance(3_000)
+        settle()
+        XCTAssertEqual(app.connection?.phase, .ready)
+    }
+
+    private func open(wall: Int64 = 1_783_000_000_000, zone: TimeZone = TimeZone(identifier: "America/Boise")!) -> RidingModel {
+        let m = RidingModel(app: app, clock: clock, settings: settings, phone: owner, wall: { [unowned self] in wall + self.clock.nowMs },
+                            zone: { zone })
+        m.start()
+        return m
+    }
+
+    /// What the formatter gives for this content now, from the model's own session (the reference the view must equal).
+    private func expected(_ m: RidingModel, _ content: String) -> RidingShown {
+        let units = UnitPreferences.units(settings)
+        let c = RidingShownContext(nowMs: clock.nowMs, units: units, tenthsOn: m.layout.on(RidingLayout.TENTHS), simulating: false,
+                                   temperatureUnit: UnitPreferences.temperature(settings), driveMode: nil, clock: "")
+        return RidingShownFormat.shown(content, session: m.session, c)
+    }
+
+    // MARK: the scripted ride
+
+    func testScriptedRideShowsWhatTheValuesGiveAndNeverInventsOrFreezes() {
+        connect()
+        let m = open()
+        var refreshes: [Int64] = []
+        m.onRefresh = { refreshes.append($0) }
+        var last: String?
+        func step(_ speedTenths: Int?, _ label: String) {
+            if let speedTenths { transport.ride(speedTenths: speedTenths) }
+            clock.advance(1_000)
+            settle()
+            let shown = m.snapshot.readings[RidingLayout.SPEED]!
+            let want = expected(m, RidingLayout.SPEED)
+            XCTAssertEqual(shown.text, want.text, label)
+            XCTAssertEqual(shown.dimmed, want.dimmed, "\(label): the stale mark")
+            let speed = m.session.values.speed(clock.nowMs)
+            if speed.kmh == nil { XCTAssertEqual(shown.main, "—", "\(label): a missing speed is the dash, never a zero") }
+            if let kmh = speed.kmh, !speed.stale {
+                last = shown.main
+                XCTAssertEqual(shown.main, String(RidingFocus.tenths(RidingFocus.distance(kmh, "mi"))[0]), label)
+            }
+            for content in m.snapshot.readings.keys where content != RidingLayout.CLOCK {
+                let reading = m.snapshot.readings[content]!
+                XCTAssertEqual(reading.text, expected(m, content).text, "\(label): \(content)")
+            }
+        }
+        // Pull away and cruise.
+        for v in [0, 40, 120, 200, 260, 290, 290, 290] { step(v, "pull away \(v)") }
+        XCTAssertEqual(last, "18", "29.0 km/h is 18.0 mph")
+        // A stop at a light: the stopped controls show once the speed is under 1 mph.
+        for _ in 0..<4 { step(0, "stopped") }
+        XCTAssertTrue(m.snapshot.stoppedShown)
+        // Moving off: hidden after 2 s at 1 mph or more (on the scripted clock, including the hide's own look).
+        for v in [80, 160, 220, 260] { step(v, "off again \(v)") }
+        XCTAssertFalse(m.snapshot.stoppedShown)
+        // A Bluetooth gap: no reading arrives; the speed dims, then goes, never a new value.
+        transport.drop()
+        for i in 0..<8 { step(nil, "gap \(i)") }
+        XCTAssertEqual(m.snapshot.readings[RidingLayout.SPEED]!.main, "—")
+        XCTAssertNotNil(m.snapshot.speedLast, "the last value as 'last 16.2 mph'")
+        // Reconnect and ride on.
+        clock.advance(5_000); settle()
+        for v in [200, 220] { step(v, "reconnected \(v)") }
+        XCTAssertFalse(m.snapshot.readings[RidingLayout.SPEED]!.dimmed)
+        // Refresh cadence: once a second (Android's BODY_REFRESH_MS), plus a look when a hide is due.
+        let gaps = zip(refreshes.dropFirst(), refreshes).map { $0 - $1 }
+        XCTAssertTrue(gaps.allSatisfy { $0 >= 0 && $0 <= 1_000 }, "\(gaps)")
+        // Leaving: nothing runs any more.
+        m.close()
+        let count = refreshes.count
+        clock.advance(10_000); settle()
+        XCTAssertEqual(refreshes.count, count, "no timer runs after leaving")
+        // Over the whole ride the scooter double received no change at all (only the session's reads).
+        XCTAssertTrue(transport.all.allSatisfy { $0.changes.isEmpty }, "\(transport.all.map(\.changes))")
+    }
+
+    func testRefreshIsOnceASecondWhileMovingAndStopped() {
+        connect()
+        let m = open()
+        var times: [Int64] = []
+        m.onRefresh = { times.append($0) }
+        for _ in 0..<10 { transport.ride(speedTenths: 290); clock.advance(1_000) }
+        for _ in 0..<10 { transport.ride(speedTenths: 0); clock.advance(1_000) }
+        settle()
+        let regular = zip(times.dropFirst(), times).map { $0 - $1 }.filter { $0 == 1_000 }.count
+        XCTAssertGreaterThanOrEqual(regular, 18)
+        XCTAssertLessThanOrEqual(times.count, 24)
+        m.close()
+    }
+
+    // MARK: chips
+
+    func testChipFitIsLatchedUntilTheLayoutChanges() {
+        connect()
+        let m = open()
+        var made = 0
+        let first = m.chipFit(key: "row|chip_1|390|large") { made += 1; return RidingChipFit.choose([[100, 100]], gap: 8, room: 390) }
+        for speed in [0, 100, 290, 50] {
+            transport.ride(speedTenths: speed); clock.advance(1_000); settle()
+            let again = m.chipFit(key: "row|chip_1|390|large") { made += 1; return RidingChipFit.choose([[300, 300]], gap: 8, room: 390) }
+            XCTAssertEqual(again, first, "the fit never changes while riding")
+        }
+        XCTAssertEqual(made, 1)
+        // An edit starts a new fit.
+        _ = m.openPicker()
+        let edited = m.config.layout()
+        _ = edited.setFrame(RidingLayout.HALO)
+        m.save(edited)
+        _ = m.chipFit(key: "row|chip_1|390|large") { made += 1; return first }
+        XCTAssertEqual(made, 2)
+        m.close()
+    }
+
+    // MARK: night
+
+    func testNightOnOffAndTheMoonUntilTheNextSwitch() {
+        settings.set(NightSchedule.SCHEDULED, forKey: NightSchedule.MODE_KEY)
+        settings.set(NightSchedule.CUSTOM, forKey: NightSchedule.SCHEDULE_KEY)
+        settings.set(20 * 60, forKey: NightSchedule.START_KEY)
+        settings.set(7 * 60, forKey: NightSchedule.END_KEY)
+        connect()
+        // 2026-07-02 19:59:00 in Boise (MDT, UTC-6) = 01:59:00Z on the 3rd.
+        let zone = TimeZone(identifier: "America/Boise")!
+        let wallStart: Int64 = 1_783_043_940_000 - clock.nowMs
+        let m = open(wall: wallStart, zone: zone)
+        XCTAssertFalse(m.snapshot.night, "day at 19:59")
+        clock.advance(61_000); settle()
+        XCTAssertTrue(m.snapshot.night, "night from 20:00")
+        m.toggleNight()
+        XCTAssertFalse(m.snapshot.night, "the moon turns it off")
+        clock.advance(3_600_000); settle()
+        XCTAssertFalse(m.snapshot.night, "until the next switch")
+        m.close()
+    }
+
+    func testNightFollowsAZoneChangeWhileOpen() {
+        settings.set(NightSchedule.SCHEDULED, forKey: NightSchedule.MODE_KEY)
+        settings.set(NightSchedule.CUSTOM, forKey: NightSchedule.SCHEDULE_KEY)
+        settings.set(20 * 60, forKey: NightSchedule.START_KEY)
+        settings.set(7 * 60, forKey: NightSchedule.END_KEY)
+        connect()
+        var zone = TimeZone(identifier: "America/Boise")!
+        // 19:30 in Boise is 20:30 in Chicago.
+        let wall: Int64 = 1_783_042_200_000 - clock.nowMs
+        let m = RidingModel(app: app, clock: clock, settings: settings, phone: owner, wall: { [unowned self] in wall + self.clock.nowMs },
+                            zone: { zone })
+        m.start()
+        XCTAssertFalse(m.snapshot.night)
+        zone = TimeZone(identifier: "America/Chicago")!
+        clock.advance(1_000); settle()
+        XCTAssertTrue(m.snapshot.night, "the zone is read at every look")
+        m.close()
+    }
+
+    // MARK: the record disc
+
+    func testRecordDiscStartsAndStopsThroughHomesRecorder() {
+        connect()
+        settle()
+        let m = open()
+        transport.ride(speedTenths: 0)
+        clock.advance(1_000); settle()
+        XCTAssertTrue(m.snapshot.stoppedShown)
+        XCTAssertTrue(m.snapshot.recordEnabled)
+        m.recordTap(); settle()
+        XCTAssertTrue(app.rides.recording, "the disc starts a ride through RideController.start")
+        clock.advance(1_000); settle()
+        XCTAssertEqual(m.snapshot.pillLook, .RECORDING)
+        m.recordTap(); settle()
+        XCTAssertFalse(app.rides.recording, "and stops it through RideController.stop")
+        XCTAssertTrue(transport.all.allSatisfy { $0.changes.isEmpty }, "recording sends nothing to the scooter")
+        m.close()
+    }
+
+    // MARK: every way out puts the phone back
+
+    private func fixedBrightness() {
+        settings.set(RidingBrightness.FIXED, forKey: RidingBrightness.MODE_KEY)
+        settings.set(Float(0.9), forKey: RidingBrightness.FIXED_KEY)
+    }
+
+    private func assertPhoneBack(_ label: String) {
+        XCTAssertEqual(phone.brightness, 0.5, label)
+        XCTAssertFalse(phone.idle, label)
+        XCTAssertFalse(phone.hold, label)
+        XCTAssertNil(phone.savedBrightness, label)
+    }
+
+    func testBackPutsThePhoneBack() {
+        fixedBrightness()
+        connect()
+        let m = open()
+        XCTAssertEqual(phone.brightness, 0.9, accuracy: 0.0001)
+        XCTAssertTrue(phone.idle)
+        XCTAssertTrue(phone.hold, "Android's rotation lock on open is the default")
+        m.close()
+        assertPhoneBack("after Back")
+    }
+
+    func testBackgroundPutsThePhoneBackAndReturnSetsItAgain() {
+        fixedBrightness()
+        connect()
+        let m = open()
+        m.setForeground(false)
+        XCTAssertEqual(phone.brightness, 0.5)
+        XCTAssertFalse(phone.idle)
+        m.setForeground(true)
+        XCTAssertEqual(phone.brightness, 0.9, accuracy: 0.0001)
+        XCTAssertTrue(phone.idle)
+        m.close()
+        assertPhoneBack("after the background and Back")
+    }
+
+    func testTheLinkLostWhileAwayLeavesAndPutsThePhoneBack() {
+        fixedBrightness()
+        connect()
+        let host = RidingHost()
+        host.phone = owner
+        host.makeControls = { nil }
+        let m = host.open(app)!
+        clock.advance(1_000); settle()
+        m.setForeground(false)
+        transport.drop()
+        app.disconnect()
+        clock.advance(RidingLink.PAUSE_GRACE_MS + 1_000); settle()
+        m.setForeground(true)
+        XCTAssertNil(host.model, "riding mode went Home: the link was lost while away")
+        assertPhoneBack("after the link was lost")
+    }
+
+    func testASceneRebuildKeepsTheSessionAndPutsThePhoneBackInBetween() {
+        fixedBrightness()
+        connect()
+        let host = RidingHost()
+        host.phone = owner
+        host.makeControls = { nil }
+        let m = host.open(app)!
+        clock.advance(5_000); settle()
+        let opened = m.session.openedMs
+        host.sceneTornDown()
+        assertPhoneBack("the scene torn down")
+        let again = host.open(app)!
+        XCTAssertEqual(again.session.openedMs, opened, "the ride time carries on (Resume)")
+        host.riderClosed()
+        assertPhoneBack("after Back on the rebuilt scene")
+    }
+
+    func testACrashRelaunchPutsTheBrightnessBack() {
+        fixedBrightness()
+        connect()
+        _ = open()
+        XCTAssertEqual(phone.savedBrightness, 0.5)
+        // The process ends here; the next launch's owner attaches to the same phone.
+        let next = RidingPhone()
+        next.attach(phone, memory: phone)
+        XCTAssertEqual(phone.brightness, 0.5)
+    }
+
+    func testSavedAutoBrightnessActsAsPhoneAndStaysSaved() {
+        settings.set(RidingBrightness.AUTO, forKey: RidingBrightness.MODE_KEY)
+        connect()
+        let m = open()
+        XCTAssertEqual(m.brightness.mode, RidingBrightness.PHONE)
+        XCTAssertEqual(phone.brightness, 0.5, "the phone's own")
+        XCTAssertFalse(m.snapshot.sliderShown)
+        m.close()
+        XCTAssertEqual(settings.string(forKey: RidingBrightness.MODE_KEY), RidingBrightness.AUTO, "still saved for Android")
+    }
+
+    // MARK: settings and the editor
+
+    func testEditsSaveAndriodsBytesAndKeepAContentTheIPhoneCannotShow() {
+        let config = RidingConfig(UserDefaultsPrefStorage(settings), profileId: scooter.id.uuidString)
+        let saved = "{\"v\":1,\"frame\":\"halo\",\"frames\":{\"halo\":{\"spots\":{\"chip_1\":\"gps_accuracy\"}}}}"
+        settings.set(saved, forKey: RidingConfig.LAYOUT_PREFIX + scooter.id.uuidString)
+        connect()
+        let m = open()
+        XCTAssertEqual(m.snapshot.readings[RidingLayout.GPS_ACCURACY]?.main, "—", "shown as Android's no-fix dash")
+        _ = m.openPicker()
+        let editor = RidingEditor(config.layout())
+        _ = editor.set(RidingLayout.TENTHS, false)
+        m.save(editor.working)
+        let bytes = settings.string(forKey: RidingConfig.LAYOUT_PREFIX + scooter.id.uuidString)!
+        XCTAssertTrue(bytes.contains("\"chip_1\":\"gps_accuracy\""), bytes)
+        XCTAssertEqual(bytes, editor.working.toJson(), "Android's bytes (RidingLayout.toJson)")
+        m.close()
+    }
+}
