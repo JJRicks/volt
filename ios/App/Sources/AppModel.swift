@@ -145,7 +145,10 @@ final class AppModel: ObservableObject {
                 else { try keys.savePending(keyText, for: existing.id) }
             }
             store.record(existing.id, peripheralID: sighting.id, address: sighting.address, advertisedPid: sighting.advertisedPid)
-            if !trimmedName.isEmpty, var s = store.scooter(existing.id) { s.name = trimmedName; store.put(s) }
+            if !trimmedName.isEmpty, var s = store.scooter(existing.id) {
+                s.name = trimmedName; store.put(s)
+                AppBackupStorage.nameTyped(defaults: settings, existing.id)
+            }
             return store.scooter(existing.id) ?? existing
         }
         let scooter = SavedScooter(name: trimmedName, peripheralID: sighting.id, hardwareAddress: sighting.address?.text,
@@ -310,6 +313,13 @@ final class AppModel: ObservableObject {
         cancelBackgroundStop()
         stoppedForBackup = true
         MaintenanceJob.paused = true
+        // Nothing of this model reacts any more (#724 r2): no replan on a clock or zone change and no "seen" written
+        // (F01), no background refresh cancelled or asked for under the model that replaces it (F03), and a tap waits
+        // for that model (F04).
+        for observer in notices.observers { NotificationCenter.default.removeObserver(observer) }
+        notices.observers = []
+        notices.maintenance?.jobNeeded = nil
+        notices.holdTaps = true
     }
 
     /// Another scooter, a simulation or Forget replaces the connection: the old one closes and goes.

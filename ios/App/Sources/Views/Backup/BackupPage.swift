@@ -166,7 +166,7 @@ struct BackupPage: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(flow.reviewLines.enumerated()), id: \.offset) { _, line in
-                    Text(line)
+                    Text(line.shown)
                         .font(VoltType.backupParagraph.font)
                         .foregroundStyle(VoltPalette.text)
                         .fixedSize(horizontal: false, vertical: true)

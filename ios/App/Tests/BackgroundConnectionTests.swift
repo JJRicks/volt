@@ -398,6 +398,15 @@ final class BackgroundConnectionTests: XCTestCase {
         XCTAssertEqual(NSDictionary(dictionary: settings.dictionaryRepresentation()), kept, "no setting written")
         XCTAssertEqual(storage.load(), list, "the scooter list untouched")
         XCTAssertTrue(MaintenanceJob.paused, "no background maintenance check meanwhile")
+        // #724 r2: no replan or reminder write on a clock or zone change (F01), no background refresh asked for or
+        // cancelled under the next model (F03), and a tap waits for the next model (F04).
+        XCTAssertTrue(model.notices.observers.isEmpty)
+        XCTAssertNil(model.notices.maintenance?.jobNeeded)
+        model.notices.tapped(.maintenance, "scope-x")
+        XCTAssertNil(model.notices.opened)
+        let next = Notices(center: AppModel.makeNoticeCenter(), defaults: settings)
+        XCTAssertEqual(next.opened, Notices.Opened(kind: .maintenance, scope: "scope-x"))
+        XCTAssertNil(Notices.carried)
         model.dropConnection()
         XCTAssertEqual(NSDictionary(dictionary: settings.dictionaryRepresentation()), kept, "closing the page writes nothing either")
         // The rebuilt model's check runs the next background refresh (#724 review 4).

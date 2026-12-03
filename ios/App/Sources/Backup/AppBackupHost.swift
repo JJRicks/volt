@@ -12,8 +12,8 @@ import VoltKit
 
 enum AppBackupHost {
     private(set) static var storage: AppBackupStorage?
-    /// Set when launch recovery couldn't finish: the app should keep its stores closed and say so (the screens PR).
-    private(set) static var recoveryError: Error?
+    /// Set when launch recovery couldn't finish: the app keeps its stores closed and says so (tests set it).
+    static var recoveryError: Error?
     private static let log = Logger(subsystem: "com.jjricks.volt", category: "backup")
 
     /// Android's files dir on the iPhone: Application Support (RideController keeps rides in its rides folder).
