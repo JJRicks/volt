@@ -247,7 +247,7 @@ public enum HomeRoundNames {
     }
 
     /// The control's tile rung (TileShortLabels.forFeature: controls_feature_<key>_short), where the catalogue has one.
-    static func rung(_ featureKey: String?) -> String? {
+    public static func rung(_ featureKey: String?) -> String? {
         guard let featureKey else { return nil }
         let key = "controls_feature_" + featureKey + "_short"
         return TextCatalog.has(key) ? TextCatalog.string(key) : nil

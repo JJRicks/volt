@@ -61,7 +61,7 @@ struct SettingsView: View {
                 SettingsLinkRow(title: L.unitsRow, value: unitsValue, route: .units)
                 SettingsDivider()
                 // Android's Home style page (HubPages.SETTINGS_HOME): Clean's quick actions, overview readings and moments.
-                SettingsLinkRow(title: TextCatalog.string("home_style_title"), value: TextCatalog.string("home_style_clean"),
+                SettingsLinkRow(title: TextCatalog.string("home_style_title"), value: TextCatalog.string(model.widgetsHome ? "home_style_widgets" : "home_style_clean"),
                                 route: Route(HubPages.settingsHome))
                 SettingsDivider()
                 SettingsActionRow(title: L.textSize, value: TextSize.percent(Float(textScale)), identifier: "preference-text-size") { router.settingsSheet = .textSize }

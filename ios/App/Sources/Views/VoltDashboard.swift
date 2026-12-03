@@ -23,6 +23,11 @@ struct VoltDashboard: View {
     /// The connection the status line's details describe (MainActivity.showConnectionDetails), and Allow Bluetooth.
     var connection: ScooterConnection? = nil
     var allowBluetooth: () -> Void = {}
+    /// Widgets Home (Settings › Home style): the scooter's dashboard in place of Clean's top area, lock bar, quick actions
+    /// and subjects, with the header's Ride button and the subjects' dock (Views/Widgets). Nil is Clean Home.
+    var widgets: DashboardConfig? = nil
+    var widgetActions = WidgetActions()
+    var openRide: (() -> Void)? = nil
     @State private var showingDetails = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject private var model: AppModel
@@ -51,13 +56,22 @@ struct VoltDashboard: View {
                 header
                 if state.busy || state.stoppedReason != nil || state.bluetooth != nil { statusTile }
                 if let note = state.heldNote { noteTile(note) }
-                topArea
-                LockBarView(bar: state.controls.lock, connect: state.canConnect ? retry : nil, connectTitle: state.connectTitle, toggle: lock,
-                            cancel: state.busy && !state.isSimulated ? cancel : nil, compact: true)
-                    .id(VoltDashboard.lockBarID)
-                    .padding(.top, 12 - VoltMetrics.cardGap)
-                if let quickActions { quickActions.padding(.top, 12 - VoltMetrics.cardGap) }
-                CleanSubjectsList().padding(.top, 16 - VoltMetrics.cardGap).id("home-subjects")
+                if let widgets, let connection {
+                    // Widgets' charging view sits above the grid while charging (DashboardScreen's ChargingHero.refresh).
+                    if let charging = state.charging {
+                        ChargingHero(display: charging, preferred: state.chargeTimePreferred, switchTime: switchChargeTime)
+                    }
+                    WidgetsGrid(config: widgets, state: state, connection: connection, actions: widgetActions)
+                        .padding(.top, 12 - VoltMetrics.cardGap)
+                } else {
+                    topArea
+                    LockBarView(bar: state.controls.lock, connect: state.canConnect ? retry : nil, connectTitle: state.connectTitle, toggle: lock,
+                                cancel: state.busy && !state.isSimulated ? cancel : nil, compact: true)
+                        .id(VoltDashboard.lockBarID)
+                        .padding(.top, 12 - VoltMetrics.cardGap)
+                    if let quickActions { quickActions.padding(.top, 12 - VoltMetrics.cardGap) }
+                    CleanSubjectsList().padding(.top, 16 - VoltMetrics.cardGap).id("home-subjects")
+                }
             }
             .padding(.horizontal, VoltMetrics.pageSide)
             .padding(.bottom, 24)
@@ -72,6 +86,10 @@ struct VoltDashboard: View {
                 }
                 if RenderSetup.current?.screen == "home-connection" {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { showingDetails = true }
+                }
+                if let screen = RenderSetup.current?.screen, screen.hasPrefix("widgets-all@") {
+                    let type = String(screen.dropFirst("widgets-all@".count))
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { proxy.scrollTo("widget-type-" + type, anchor: .top) }
                 }
                 if RenderSetup.current?.screen == "home-due" {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { proxy.scrollTo("home-subjects", anchor: .bottom) }
@@ -93,6 +111,7 @@ struct VoltDashboard: View {
         }
         #endif
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { if widgets != nil { WidgetsDock() } }
         .background(VoltPalette.background.ignoresSafeArea())
         // Clean Home has no bar: its own header (status line, name, Settings) is the top of the page.
         .toolbar(.hidden, for: .navigationBar)
@@ -145,6 +164,8 @@ struct VoltDashboard: View {
                 } else {
                     name.frame(maxWidth: .infinity, alignment: .leading)
                 }
+                // Widgets Home's header has the Ride button (DashboardScreen's header ride pill).
+                if widgets != nil, let openRide { WidgetsRideButton(action: openRide) }
                 // Android's search button sits before the gear; the iPhone has no Search page yet (nav-STATE.md).
                 if let openSettings {
                     Button(action: openSettings) {

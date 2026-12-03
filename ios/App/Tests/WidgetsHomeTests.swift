@@ -1,0 +1,114 @@
+// Widgets Home on the iPhone (Views/Widgets, Home/AppModel+Widgets): Home style's choice under Android's keys, each
+// scooter's dashboard stored in Android's text (the simulation's in memory only), the grid's columns and frames, the
+// dock's subjects and the Setting tiles' names, against the Java's rules.
+
+import XCTest
+import VoltKit
+@testable import Volt
+
+final class WidgetsHomeTests: XCTestCase {
+    private var suite: String!
+    private var settings: UserDefaults!
+    private var clock: ManualScheduler!
+    private var model: AppModel!
+
+    override func setUp() {
+        suite = "volt-widgets-tests-\(UUID().uuidString)"
+        settings = UserDefaults(suiteName: suite)!
+        clock = ManualScheduler()
+        model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+                         makeScheduler: { [unowned self] in self.clock }, policyClock: clock)
+    }
+
+    override func tearDown() { settings.removePersistentDomain(forName: suite) }
+
+    func testHomeStyleIsStoredUnderAndroidsKeys() {
+        XCTAssertFalse(model.widgetsHome, "a new iPhone installation: Clean")
+        model.setWidgetsHome(true)
+        XCTAssertTrue(model.widgetsHome)
+        XCTAssertEqual(settings.string(forKey: "home_style"), "widgets")
+        XCTAssertEqual(settings.string(forKey: "home_style_origin"), "install")
+        XCTAssertTrue(settings.bool(forKey: "home_style_chosen"))
+        model.setWidgetsHome(false)
+        XCTAssertEqual(settings.string(forKey: "home_style"), "clean")
+        XCTAssertEqual(settings.string(forKey: "home_style_origin"), "install", "a known origin is never rewritten")
+        settings.removeObject(forKey: "home_style")
+        settings.set("update", forKey: "home_style_origin")
+        XCTAssertTrue(model.widgetsHome, "a restored earlier owner's origin keeps Widgets, as Android's seed")
+    }
+
+    func testASavedScootersDashboardIsStoredInAndroidsText() throws {
+        let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+        model.store.put(scooter)
+        model.showIdle(scooter.id)
+        let c = try XCTUnwrap(model.connection)
+        let config = model.dashboard(for: c)
+        XCTAssertEqual(config.widgets.map(\.type), ["overview", "lockbar", "tiles", "shortcuts", "ride", "capacity"])
+        let stored = try XCTUnwrap(settings.string(forKey: "dashboard_v1_" + scooter.id.uuidString))
+        XCTAssertEqual(stored, config.widgetsJson())
+        XCTAssertTrue(stored.hasPrefix("[{\"id\":\""))
+        XCTAssertTrue(stored.contains("\"min\":0,\"max\":100,\"advertisedWh\":0"), "Android's number forms")
+        XCTAssertEqual(settings.integer(forKey: "dashboard_columns"), 5, "a first dashboard: five columns")
+        XCTAssertNotNil(settings.string(forKey: "dashboard_slot_v1_" + scooter.id.uuidString + "_2"), "the example in slot 3")
+        let reread = DashboardConfig(store: UserDefaultsDashboardStore(settings), profileId: scooter.id.uuidString)
+        XCTAssertEqual(reread.widgetsJson(), stored, "read back unchanged")
+        XCTAssertTrue(model.dashboard(for: c) === config, "one config per scooter")
+    }
+
+    func testTheSimulationsDashboardStaysInMemory() {
+        let c = model.startSimulation()
+        let config = model.dashboard(for: c)
+        XCTAssertEqual(config.widgets.count, 6)
+        XCTAssertFalse(settings.dictionaryRepresentation().keys.contains { $0.hasPrefix("dashboard_") }, "nothing in Volt's settings")
+        c.close()
+    }
+
+    func testUserDefaultsStoreKeepsAndroidsTypes() {
+        let store = UserDefaultsDashboardStore(settings)
+        XCTAssertTrue(store.commit([("dashboard_columns", .int(3)), ("dashboard_empty_example_v1_p", .bool(true)), ("dashboard_v1_p", .string("[]"))]))
+        XCTAssertEqual(store.value("dashboard_columns"), .int(3))
+        XCTAssertEqual(store.value("dashboard_empty_example_v1_p"), .bool(true))
+        XCTAssertEqual(store.value("dashboard_v1_p"), .string("[]"))
+        XCTAssertEqual(Set(store.keys()), ["dashboard_columns", "dashboard_empty_example_v1_p", "dashboard_v1_p"])
+        store.commit([("dashboard_v1_p", nil)])
+        XCTAssertNil(store.value("dashboard_v1_p"))
+    }
+
+    /// DashboardScreen.Grid: Adaptive is a column per 150, one to four; a choice stays within maximumColumns.
+    func testColumnsAndFramesAsTheGrid() {
+        XCTAssertEqual(WidgetsGrid.columns(requested: 0, width: 357), 2)
+        XCTAssertEqual(WidgetsGrid.columns(requested: 0, width: 100), 1)
+        XCTAssertEqual(WidgetsGrid.columns(requested: 0, width: 900), 4)
+        XCTAssertEqual(WidgetsGrid.columns(requested: 5, width: 357), 5)
+        XCTAssertEqual(WidgetsGrid.columns(requested: 6, width: 357), 5, "six columns from 480 only")
+        XCTAssertEqual(WidgetsGrid.columns(requested: 6, width: 600), 6)
+        XCTAssertEqual(WidgetsGrid.columns(requested: 5, width: 240), 1)
+        // Five columns on 357 pt: a column is (357 + 10) / 5 = 73.4; a card spans its cells less the 10 pt gap.
+        let f = WidgetsGrid.frame(DashboardLayout.Cell("a", 3, 2, 2, 1), columnWidth: 73.4, rowHeight: 64)
+        XCTAssertEqual(f.minX, 220)
+        XCTAssertEqual(f.width, 367 - 220 - 10)
+        XCTAssertEqual(f.minY, 128)
+        XCTAssertEqual(f.height, 54)
+    }
+
+    /// HubPages.dockSubjects: as many of the dock order as fit beside All at 60 pt each, shown in Home's order.
+    func testDockSubjectsAsHubPages() {
+        let all = Set(HubPages.subjects)
+        XCTAssertEqual(WidgetsDockRule.subjects(width: 357, textScale: 1, available: all), ["ride", "battery", "controls", "data"])
+        XCTAssertEqual(WidgetsDockRule.subjects(width: 376, textScale: 1, available: all), ["ride", "battery", "controls", "lights", "data"],
+                       "Android's 412 dp phone: five beside All")
+        XCTAssertEqual(WidgetsDockRule.subjects(width: 480, textScale: 1, available: all), HubPages.subjects)
+        XCTAssertEqual(WidgetsDockRule.subjects(width: 357, textScale: 2, available: all), ["ride"])
+        XCTAssertEqual(WidgetsDockRule.subjects(width: 30, textScale: 1, available: all), ["ride"], "always at least one")
+    }
+
+    func testCardsNamesAsAndroid() {
+        XCTAssertEqual(WidgetCard.untitled("overview"), true)
+        XCTAssertEqual(WidgetCard.untitled("metric"), false)
+        XCTAssertEqual(WidgetCard.frameless("tiles"), true)
+        XCTAssertEqual(DashboardRecorderWords.clock(65_000), "1:05")
+        XCTAssertEqual(DashboardRecorderWords.clock(3_725_000), "1:02:05")
+        XCTAssertEqual(WidgetReadings.limited(["a", "a", "b", "c", "d", "e"], 0), ["a", "b", "c", "d"])
+        XCTAssertEqual(WidgetReadings.limited([], 1), ["power_w", "temperature_c", "battery_health_percent"])
+    }
+}

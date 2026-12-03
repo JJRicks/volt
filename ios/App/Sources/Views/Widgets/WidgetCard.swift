@@ -1,0 +1,258 @@
+// One Widgets Home card (DashboardScreen.Tile and its build()): Volt's surface with 20 pt corners (reading tiles,
+// setting tiles and the lock bar are frameless), 14 pt sides and 12 pt top and bottom (the battery card 8), the title
+// 13 pt medium muted on up to two lines (none on the lock, battery, scooter, recorder, Usable ride energy and the Home
+// cards), then the type's content. Readings come from the connection as Home's other cards read them: live, else last
+// known drawn muted and spoken "last known", else a dash. A card's content that doesn't fit its rows scrolls inside it.
+
+import SwiftUI
+import VoltKit
+
+struct WidgetCard: View {
+    let widget: DashboardConfig.Widget
+    let state: DashboardState
+    @ObservedObject var connection: ScooterConnection
+    let actions: WidgetActions
+    let size: CGSize
+
+    static func untitled(_ type: String) -> Bool {
+        ["lock", "battery", "scooter", "ride", "capacity", "lockbar", "overview", "tiles", "shortcuts"].contains(type)
+    }
+
+    static func frameless(_ type: String) -> Bool { ["tiles", "shortcuts", "lockbar"].contains(type) }
+
+    var body: some View {
+        if WidgetCard.frameless(widget.type) {
+            content
+        } else {
+            let tight = widget.type == "battery"
+            VStack(alignment: .leading, spacing: 0) {
+                if !WidgetCard.untitled(widget.type) { heading.padding(.bottom, 6) }
+                ScrollView(.vertical) { content.frame(maxWidth: .infinity, alignment: .leading) }
+                    .scrollBounceBehavior(.basedOnSize)
+            }
+            .padding(.horizontal, tight ? 8 : 14)
+            .padding(.vertical, tight ? 8 : 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(background))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(stroke, lineWidth: 1))
+        }
+    }
+
+    /// The recorder's card is tinted while a ride records (Tile.chrome).
+    private var recording: Bool { widget.type == "ride" && actions.recording }
+    private var background: AnyShapeStyle {
+        recording ? AnyShapeStyle(LinearGradient(colors: [VoltPalette.accent.opacity(0.14), VoltPalette.surface], startPoint: .topLeading, endPoint: .bottomTrailing))
+            : AnyShapeStyle(VoltPalette.surface)
+    }
+    private var stroke: Color { recording ? VoltPalette.accent.opacity(0.32) : .clear }
+
+    private var heading: some View {
+        HStack(spacing: 8) {
+            if widget.type == "note" { VoltLineIcon(key: "note", size: 15, fallback: "note.text").foregroundStyle(VoltPalette.muted) }
+            Text(DashboardConfig.displayTitle(widget))
+                .font(VoltTypeSpec(.medium, 13, .subheadline).font)
+                .foregroundStyle(VoltPalette.muted)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if widget.type == "metric" {
+                WidgetGlyph(key: WidgetReadings.glyph(widget.metric), size: 19).foregroundStyle(VoltPalette.accentText)
+            }
+        }
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder private var content: some View {
+        let readings = WidgetReadings(connection: connection, state: state)
+        switch widget.type {
+        case "lockbar":
+            LockBarView(bar: state.controls.lock, connect: actions.connect, connectTitle: actions.connectTitle, toggle: actions.lock,
+                        cancel: actions.cancel, compact: true)
+                .frame(maxHeight: .infinity)
+        case "lock":
+            LockBarView(bar: state.controls.lock, connect: actions.connect, connectTitle: actions.connectTitle, toggle: actions.lock,
+                        cancel: widget.showDisconnect ? actions.cancel : nil)
+        case "overview": OverviewWidget(readings: readings, keys: WidgetReadings.limited(widget.keys, 0), descriptor: actions.descriptor)
+        case "tiles": ReadingTilesWidget(readings: readings, keys: WidgetReadings.limited(widget.keys, 1))
+        case "shortcuts":
+            SettingTilesWidget(ids: DashboardConfig.normalizeShortcuts(widget.quickActions, 1, 4), connection: connection, actions: actions)
+        case "quick":
+            ShortcutsWidget(ids: DashboardConfig.normalizeShortcuts(widget.quickActions, 2, 8), connection: connection, actions: actions)
+        case "ride": RecorderWidget(actions: actions, live: state.live, busy: state.busy, width: size.width)
+        case "note": NoteWidget(widget: widget)
+        case "metric": MetricWidget(value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric))
+        case "gauge": GaugeWidget(widget: widget, value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric))
+        case "readings": InfoTilesWidget(readings: readings, keys: widget.keys)
+        case "trip": TripWidget(readings: readings)
+        case "scooter": ScooterWidget(readings: readings, keys: widget.keys, descriptor: actions.descriptor)
+        case "battery": BatteryWidget(readings: readings, keys: widget.keys, state: state)
+        case "capacity": CapacityWidget(widget: widget, simulated: state.isSimulated)
+        case "charging": ChargingWidget(state: state, readings: readings)
+        default:
+            // Live trend, History chart and Reported health: their charts come with the next pull request (STATE).
+            ChartPendingWidget(value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric))
+        }
+    }
+}
+
+/// Android's line glyph where Volt draws it, else the SF Symbol in its place.
+struct WidgetGlyph: View {
+    let key: String
+    let size: CGFloat
+    var body: some View {
+        VoltLineIcon(key: key, size: size, fallback: WidgetGlyph.symbol(key)).frame(width: size, height: size).accessibilityHidden(true)
+    }
+    static func symbol(_ key: String) -> String {
+        switch key {
+        case "temperature": return "thermometer.medium"
+        case "heart": return "heart"
+        case "note": return "note.text"
+        case "lab": return "flask"
+        case "text": return "textformat"
+        case "trend": return "chart.xyaxis.line"
+        case "list": return "list.bullet"
+        case "grid": return "square.grid.2x2"
+        case "tune": return "slider.horizontal.3"
+        case "lights": return "lightbulb"
+        case "star": return "star"
+        case "sound": return "speaker.wave.2"
+        case "recovery": return "arrow.triangle.2.circlepath"
+        case "hill": return "mountain.2"
+        case "ruler": return "ruler"
+        case "settings": return "gearshape"
+        case "pencil": return "pencil"
+        case "info": return "info.circle"
+        case "power": return "power"
+        default: return "circle"
+        }
+    }
+}
+
+/// Readings for the cards, as Home's battery card reads them (VoltDashboard.reading): live, last known, or a dash.
+struct WidgetReadings {
+    let connection: ScooterConnection
+    let state: DashboardState
+
+    /// A reading's shown value ("15.9 W"), split for drawing, and whether it's live; the dash when none has arrived.
+    struct Value {
+        let shown: ShownValue
+        let text: String
+        let live: Bool
+        let has: Bool
+        var spoken: String { has && !live ? text + ", " + L.lastKnown : text }
+    }
+
+    func value(_ key: String) -> Value {
+        if key == HomeReadings.odometer { return Value(state.r.odometer) }
+        if key == "driving_mode" { return text(state.r.driveMode, live: state.r.driveModeLive) }
+        if key == "remaining_range_km" { return Value(state.r.range) }
+        if key == "battery_percent" {
+            guard let p = state.r.batteryPercent else { return text(nil, live: false) }
+            return Value(shown: ShownValue(number: String(p), unit: "%"), text: String(p) + " %", live: state.r.batteryLive, has: true)
+        }
+        let readings = connection.readings
+        guard let metric = readings.groups.lazy.flatMap(\.metrics).first(where: { $0.key == key }) else { return text(nil, live: false) }
+        let words = VoltDashboard.readingValue(metric, signed: readings.currentSigned)
+        return Value(shown: ShownValue.gauge(words), text: words, live: readings.liveKeys.contains(key), has: words != L.noReading)
+    }
+
+    private func text(_ s: String?, live: Bool) -> Value {
+        Value(shown: ShownValue(number: s ?? L.noReading, unit: ""), text: s ?? L.noReading, live: live, has: s != nil)
+    }
+
+    func label(_ key: String) -> String {
+        if key == HomeReadings.odometer { return L.odometer }
+        if key == "driving_mode" { return TextCatalog.string("dashboard_drive_mode") }
+        if key == "remaining_range_km" { return TextCatalog.string("dashboard_estimated_range") }
+        let readings = connection.readings
+        if let metric = readings.groups.lazy.flatMap(\.metrics).first(where: { $0.key == key }) {
+            return VoltDashboard.readingLabel(metric, signed: readings.currentSigned)
+        }
+        return HomeStylePage.name(key)
+    }
+
+    /// readingCaption's rungs: the full name, ScooterReadingLabels' normal and compact names, each once.
+    func rungs(_ key: String) -> [String] {
+        let full = label(key)
+        let normal = ScooterReadingLabels.label(key, fallback: full)
+        let compact = ScooterReadingLabels.compact(key, fallback: normal)
+        var out: [String] = []
+        for r in [full, normal, compact] where !out.contains(r) { out.append(r) }
+        return out
+    }
+
+    /// DashboardScreen.readingGlyph.
+    static func glyph(_ key: String) -> String {
+        switch key {
+        case "remaining_range_km", "odometer_km", "trip_km": return "route"
+        case "power_w": return "bolt"
+        case "battery_health_percent": return "heart"
+        case "temperature_c": return "temperature"
+        case "battery_percent": return "battery"
+        case "speed_kmh", "maximum_speed_kmh", "average_speed_kmh": return "speed"
+        case "trip_minutes": return "clock"
+        default: return "stats"
+        }
+    }
+
+    /// DashboardScreen.limited: at most four distinct keys; fewer than `least`, the type's defaults.
+    static func limited(_ keys: [String], _ least: Int) -> [String] {
+        var result: [String] = []
+        for key in keys where result.count < 4 && !result.contains(key) { result.append(key) }
+        if result.count < least { return ["power_w", "temperature_c", "battery_health_percent"] }
+        return result
+    }
+}
+
+extension WidgetReadings.Value {
+    init(_ v: ReadingValue) {
+        let t = ValueText(v)
+        shown = ShownValue(number: t.number, unit: t.unit, secondary: t.secondary?.text ?? "")
+        text = t.joined
+        live = t.live
+        has = t.hasValue
+    }
+}
+
+/// A value drawn large with its unit small, muted while last known (Android's FittedValue: it fits its line between
+/// the two sizes, never wrapping).
+struct WidgetValueText: View {
+    let value: WidgetReadings.Value
+    var size: CGFloat = 19
+    var minimum: CGFloat = 12
+    var accent = false
+
+    var body: some View {
+        let color: Color = accent && value.live ? VoltPalette.accentText : value.live || !value.has ? VoltPalette.text : VoltPalette.stale
+        HStack(alignment: .firstTextBaseline, spacing: 3) {
+            Text(value.shown.number).font(VoltTypeSpec(.bold, size, .title2).font)
+            if !value.shown.unit.isEmpty { Text(value.shown.unit).font(VoltTypeSpec(.semibold, max(10, size * 0.55), .footnote).font) }
+        }
+        .foregroundStyle(color)
+        .lineLimit(1)
+        .minimumScaleFactor(minimum / size)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(value.spoken)
+    }
+}
+
+/// A reading's name on one line, by DashboardScreen.readingCaption's ladder: the full name, the normal one, the compact
+/// one, then its icon alone (never a broken word or shrunk text). VoiceOver reads the full name from the card.
+struct WidgetLabel: View {
+    let rungs: [String]
+    let glyph: String?
+
+    init(text: String, glyph: String?) { rungs = [text]; self.glyph = glyph }
+    init(rungs: [String], glyph: String?) { self.rungs = rungs; self.glyph = glyph }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            ForEach(Array(rungs.enumerated()), id: \.offset) { _, rung in Text(rung).lineLimit(1).fixedSize() }
+            if let glyph { WidgetGlyph(key: glyph, size: 15) } else { Text(rungs.last ?? "").lineLimit(1).fixedSize() }
+        }
+        .font(VoltTypeSpec(.regular, 12.5, .subheadline).font)
+        .foregroundStyle(VoltPalette.muted)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .clipped()
+        .accessibilityHidden(true)
+    }
+}

@@ -1,6 +1,6 @@
-// Settings › Home style (HomeStyleScreen): Clean Home's own choices. The iPhone has Clean only, so the Widgets / Clean
-// picker isn't here; the card has Quick actions (Edit Home), the two Overview readings the battery card shows
-// (HomeReadingsEditor) and the moments' switches. Just back isn't on the iPhone yet, so its switch isn't either.
+// Settings › Home style (HomeStyleScreen): the Clean / Widgets choice (HomeStylePicker), then Clean Home's own choices:
+// Quick actions (Edit Home), the two Overview readings the battery card shows (HomeReadingsEditor) and the moments'
+// switches. Just back isn't on the iPhone yet, so its switch isn't either.
 
 import SwiftUI
 import VoltKit
@@ -15,6 +15,7 @@ struct HomeStylePage: View {
 
     var body: some View {
         VoltPage(title: TextCatalog.string("home_style_title")) {
+            HomeStylePicker(widgets: model.widgetsHome) { model.setWidgetsHome($0) }
             SettingsGroup {
                 // With no scooter saved there is nowhere to keep the four or the two (HomeStyleScreen's quickNames and
                 // readings are null then): only the moments' switches show.
@@ -158,5 +159,52 @@ private struct ReadingPicker: View {
             if let i = out.firstIndex(where: { $0.0 == group }) { out[i].1.append(key) } else { out.append((group, [key])) }
         }
         return out
+    }
+}
+
+/// HomeStylePicker: Clean and Widgets side by side (stacked where they don't fit), each card its name with the radio at
+/// its right, the chosen one outlined in red; under them the chosen style's line and that switching keeps the widget
+/// layout. A pick is stored at once as the owner's choice. (Android's cards also hold a drawing of each Home.)
+struct HomeStylePicker: View {
+    let widgets: Bool
+    let pick: (Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 10) { card(false); card(true) }
+                VStack(spacing: 10) { card(false); card(true) }
+            }
+            Text(TextCatalog.string(widgets ? "home_style_widgets_sub" : "home_style_clean_sub") + " " + TextCatalog.string("home_style_keeps_layout"))
+                .font(VoltTypeSpec(.regular, 13.5, .footnote).font)
+                .foregroundStyle(VoltPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 2)
+        }
+        .padding(.bottom, 12 - VoltMetrics.cardGap)
+    }
+
+    private func card(_ isWidgets: Bool) -> some View {
+        let selected = isWidgets == widgets
+        let name = TextCatalog.string(isWidgets ? "home_style_widgets" : "home_style_clean")
+        return Button { if !selected { pick(isWidgets) } } label: {
+            HStack(spacing: 8) {
+                Text(name).font(VoltTypeSpec(.semibold, 15.5, .body).font).foregroundStyle(VoltPalette.text)
+                    .lineLimit(1).fixedSize()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                    .font(.system(size: 18)).foregroundStyle(selected ? VoltPalette.accent : VoltPalette.muted)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(VoltPalette.surface))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(selected ? VoltPalette.accent : VoltPalette.outline, lineWidth: selected ? 2 : 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+        .accessibilityValue(TextCatalog.string(isWidgets ? "home_style_widgets_sub" : "home_style_clean_sub"))
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityIdentifier(isWidgets ? "home-style-widgets" : "home-style-clean")
     }
 }

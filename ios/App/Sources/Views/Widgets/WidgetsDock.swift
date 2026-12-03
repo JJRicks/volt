@@ -1,0 +1,109 @@
+// Widgets Home's dock (HubDock) and its header's Ride button. The dock: as many subjects as fit beside "All" in
+// HubPages' dock order at 60 pt each (grown with text), shown in Home's order, each the subject's line glyph on a raised
+// square over its short name; "All" opens every subject (the sheet holds Clean Home's subjects list). Subjects the
+// iPhone doesn't have yet are left out, as on Clean Home.
+
+import SwiftUI
+import VoltKit
+
+enum WidgetsDockRule {
+    static let dockOrder = [HubPages.ride, HubPages.battery, HubPages.controls, HubPages.data, HubPages.lights, HubPages.service, HubPages.security]
+    static let itemPt: CGFloat = 60
+
+    /// HubPages.dockSubjects(widthDp, textScale) over the subjects the iPhone has.
+    static func subjects(width: CGFloat, textScale: CGFloat, available: Set<String>) -> [String] {
+        let item = itemPt * max(1, textScale)
+        let slots = Int((width / item).rounded(.down))
+        let count = max(1, min(HubPages.subjects.count, slots - 1))
+        let order = dockOrder.filter { available.contains($0) }
+        return HubPages.subjects.filter { id in order.firstIndex(of: id).map { $0 < count } ?? false }
+    }
+}
+
+struct WidgetsDock: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var width: CGFloat = 0
+    @State private var showingAll = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let registry = AreaRegistry.shared.subjects
+        let room = max(0, width - 2 * 14 - 2 * 4)
+        let shown = WidgetsDockRule.subjects(width: room, textScale: WidgetsGrid.textScale(typeSize), available: Set(registry.keys))
+        HStack(spacing: 0) {
+            ForEach(shown, id: \.self) { id in
+                if let subject = registry[id] {
+                    NavigationLink(value: subject.route) {
+                        item(icon: HubPages.icon(id), name: TextCatalog.string("hub_subject_" + id.replacingOccurrences(of: "hub.", with: "") + "_short"))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(HubPages.title(id) ?? id)
+                }
+            }
+            Button { showingAll = true } label: { item(icon: "more", name: TextCatalog.string("hub_all")) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(TextCatalog.string("hub_dock_all"))
+        }
+        .padding(.horizontal, 4).padding(.top, 14).padding(.bottom, 4)
+        .frame(maxWidth: .infinity)
+        .background(
+            UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous)
+                .fill(VoltPalette.surface).ignoresSafeArea(edges: .bottom)
+                .shadow(color: .black.opacity(0.12), radius: 8, y: -2)
+        )
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .sheet(isPresented: $showingAll) {
+            NavigationStack {
+                ScrollView { CleanSubjectsList().padding(VoltMetrics.pageSide) }
+                    .background(VoltPalette.background.ignoresSafeArea())
+                    .navigationTitle(TextCatalog.string("hub_dock_all"))
+                    .navigationBarTitleDisplayMode(.inline)
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .accessibilityIdentifier("widgets-dock")
+    }
+
+    private func item(icon: String, name: String) -> some View {
+        VStack(spacing: 6) {
+            Group {
+                if icon == "more" { Image(systemName: "ellipsis").font(.system(size: 18, weight: .bold)) }
+                else { VoltLineIcon(key: icon, size: 22, fallback: CleanSubjectsList.symbol(icon)) }
+            }
+            .foregroundStyle(VoltPalette.accentText)
+            .frame(width: 44, height: 44)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.raised))
+            Text(name).font(VoltTypeSpec(.regular, 12, .footnote).font).foregroundStyle(VoltPalette.muted).lineLimit(1).fixedSize()
+        }
+        .frame(maxWidth: .infinity, minHeight: 60)
+        .contentShape(Rectangle())
+    }
+}
+
+/// The header's Ride button: Android's red pill with the speedometer over RIDE; it opens riding mode's page.
+struct WidgetsRideButton: View {
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                VoltLineIcon(key: "speed", size: 18)
+                Text(TextCatalog.string("riding_ride_button")).font(VoltTypeSpec(.bold, 15, .headline).font).lineLimit(1).fixedSize()
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 18)
+            .frame(minHeight: 44)
+            .background(Capsule().fill(VoltPalette.accent))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("widgets-ride")
+    }
+}
+
+/// Redraws Home's cards with the ride controller (a recording's start, end and clock).
+struct WidgetsRidesReader<Content: View>: View {
+    @ObservedObject var rides: RideController
+    @ViewBuilder let content: (RideController) -> Content
+    var body: some View { content(rides) }
+
+}
