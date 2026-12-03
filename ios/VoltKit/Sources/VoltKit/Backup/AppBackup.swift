@@ -102,8 +102,15 @@ public enum AppBackup {
     /// When a saved backup holds this scooter's key: that backup's time (ms since 1970), else 0. A pending new key (one
     /// waiting for its owner check) is never in a backup, so a scooter holding one answers 0.
     public static func backedUpAt(_ storage: AppBackupStorage, _ scooter: UUID) -> Int64 {
-        guard let key = storage.keys.keyText(for: scooter), storage.keys.keysForForget(scooter) == [key] else { return 0 }
-        return KeyBackups.savedAt((try? storage.preferences())?["app_settings"], scooter.uuidString, key)
+        backedUpAt(settings: storage.defaults, keys: storage.keys, scooter)
+    }
+    /// The same over the app's own settings and key store (AppModel's Forget).
+    public static func backedUpAt(settings: UserDefaults, keys: OwnerKeyStore, _ scooter: UUID) -> Int64 {
+        guard let key = keys.keyText(for: scooter), keys.keysForForget(scooter) == [key],
+              case let .string(record)? = UserDefaultsPrefStorage(settings).value("app_settings", KeyBackups.key(scooter.uuidString), as: .string) else { return 0 }
+        var app = OrderedMap<BackupValue>()
+        app.put(KeyBackups.key(scooter.uuidString), .string(record))
+        return KeyBackups.savedAt(app, scooter.uuidString, key)
     }
 }
 

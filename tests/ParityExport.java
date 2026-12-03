@@ -109,6 +109,8 @@ public final class ParityExport {
         if (Arrays.equals(committed, wanted)) return true;
         // The charge recorder's compressed journals come from the JDK's zlib, which the CI's may build differently.
         if (name.startsWith("charge-recorder-")) return ParityExportChargeRecorder.matches(committed, wanted);
+        // So are the saved ride summaries' previews: compared after inflating, every other byte exactly.
+        if (name.startsWith("rides-summary-")) return ParityExportRideSummary.matches(committed, wanted);
         if (!TOLERANT.contains(name)) return false;
         // The charging file writes numbers as Double.toString text (frames as CSV lines), so it is compared token by token.
         if (name.startsWith("charging-")) return ParityExportCharging.matches(name, committed, wanted);

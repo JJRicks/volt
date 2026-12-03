@@ -39,6 +39,16 @@ enum AppBackupHost {
         #endif
     }
 
+    /// The app's writers, paused around every backup and restore: a ride being recorded refuses both with Android's
+    /// words (ScooterService.dataMaintenanceUnavailable), as does a Ride library still opening. Called once the model exists.
+    static func register(_ model: AppModel) {
+        storage?.writers.register(BackupWriters.Writer(name: "rides", busy: { [weak model] in
+            guard let model else { return nil }
+            let check = { model.rides.recording ? "service_stop_recording_first" : model.rides.awaitingLibrary ? "service_maintenance_in_progress" : nil }
+            return Thread.isMainThread ? check() : DispatchQueue.main.sync(execute: check)
+        }))
+    }
+
     #if DEBUG
     private static func debugActions() {
         guard let storage else { return }
