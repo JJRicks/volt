@@ -113,6 +113,10 @@
     <string name="ios_ride_ended_auto_notice">Ride ended automatically</string>
     <string name="ios_schedule_measure_body">Volt didn\'t see this charge begin, so it would plan for a fresh charger, which usually finishes early. Watching the charger for about 10 minutes lets it plan closer to your time, still with the 20-minute buffer. Volt stays connected and shows the result on the Battery &amp; charging page when you open it again.</string>
     <string name="ios_schedule_measure_body_foreground">Volt didn\'t see this charge begin, so it would plan for a fresh charger, which usually finishes early. Watching the charger for about 10 minutes lets it plan closer to your time, still with the 20-minute buffer. Volt stays connected, even in the background, and shows the result on the Battery &amp; charging page when you open it again.</string>
+    <!-- Export ride data on the iPhone (RidesScreen's hint under the formats): one file goes to the share sheet, several
+         to a folder the rider picks. Android's words name Android's Save dialog and folder picker. -->
+    <string name="ios_rides_export_hint_one">Your iPhone\'s share sheet opens for the file.</string>
+    <string name="ios_rides_export_hint_several">Your iPhone asks for a folder, and Volt saves each file there.</string>
     <!-- First-run setup (Views/Setup): the iPhone's QR code route, which takes Android's computer routes' place. -->
     <string name="ios_setup_qr_detail">A key shown as a QR code · camera</string>
     <string name="ios_setup_qr_body">Hold the QR code that shows your owner key inside the frame.</string>

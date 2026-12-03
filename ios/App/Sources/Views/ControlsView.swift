@@ -10,13 +10,17 @@ import SwiftUI
 import VoltKit
 
 struct ControlsView: View {
+    /// The Hub page shown (HubPages: Controls, Assists, Speed limits, Battery modes, Lights & sound, Line lights, Star
+    /// lights, Security): its own section's rows, then links to its sub-pages that have rows on this model.
+    var page: String = HubPages.controls
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var router: Router
 
     var body: some View {
-        VoltPage(title: L.controlsTitle) {
+        VoltPage(title: page == HubPages.controls ? L.controlsTitle : HubPages.title(page) ?? L.controlsTitle) {
+            if page == HubPages.security, let c = model.connection { SecurityLockBar(connection: c) }
             if let c = model.connection {
-                ControlsList(connection: c, exitSimulation: { model.exitSimulation(); router.path = [] })
+                ControlsList(connection: c, page: page, exitSimulation: { model.exitSimulation(); router.path = [] })
             } else {
                 Text(ControlsText.controlsNotConnected)
                     .font(VoltType.body.font)
@@ -29,6 +33,7 @@ struct ControlsView: View {
 
 private struct ControlsList: View {
     @ObservedObject var connection: ScooterConnection
+    let page: String
     let exitSimulation: () -> Void
     @State private var asking: Ask?
     /// Android's "units" setting: speed labels only (every option keeps its catalogue km/h value, which is what's sent).
@@ -54,9 +59,7 @@ private struct ControlsList: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        // Battery & charging's rows live on its own page (BatteryView), as Android's hub pages.
-        ForEach(snapshot.sections.filter { !BatteryView.pages.contains($0.page) }) { section in
-            if section.page != ControlsPages.controls { VoltSectionLabel(text: section.title).id(section.page) }
+        ForEach(snapshot.sections.filter { $0.page == page }) { section in
             ForEach(section.rows.filter { $0.kind == .topSpeed }) { row in TopSpeedCard(row: row, live: snapshot.live, units: units, pick: pick) }
             let rows = section.rows.filter { $0.kind != .topSpeed }
             if !rows.isEmpty {
@@ -73,6 +76,15 @@ private struct ControlsList: View {
                 }
             }
         }
+        let links: [String] = ControlsView.subPages(page, shown: Set(snapshot.sections.flatMap { s in s.rows.map(\.key) }))
+        if !links.isEmpty {
+            SettingsGroup {
+                ForEach(Array(links.enumerated()), id: \.element) { index, sub in
+                    if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
+                    SettingsLinkRow(title: HubPages.title(sub) ?? sub, route: Route(sub))
+                }
+            }
+        }
         // The official app's confirmation before some changes (official-mapped models only).
         Color.clear.frame(height: 0)
             .confirmationDialog(asking?.caution ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
@@ -81,21 +93,28 @@ private struct ControlsList: View {
                 Button(L.cancel, role: .cancel) {}
             }
         }
-        #if DEBUG
-        .onAppear {
-            // Renders of the page's lower sections: -voltRender controls@<page id>.
-            if let screen = RenderSetup.current?.screen, let at = screen.firstIndex(of: "@"), screen.hasPrefix("controls") {
-                let page = String(screen[screen.index(after: at)...])
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { proxy.scrollTo(page, anchor: .top) }
-            }
-        }
-        #endif
         }
     }
 
     private func pick(_ key: String, _ value: Int) {
         if let caution = connection.caution(key, value) { asking = Ask(key: key, value: value, caution: caution); return }
         connection.change(key, to: value)
+    }
+}
+
+extension ControlsView {
+    /// The sub-pages a page links to (ControlsPages' link rows) that have a row on this model (ControlsPages.linkShown).
+    static func subPages(_ page: String, shown: Set<String>) -> [String] {
+        (ControlsPages.spec(page)?.rows ?? []).compactMap { ControlsPages.linkTarget($0) }
+            .filter { AreaRegistry.shared.hasPage($0) && ControlsPages.linkShown($0) { shown.contains($0) } }
+    }
+}
+
+/// The Security page's Lock bar above its rows (ControlsPages.CONNECT_ABOVE), the same gated lock as Home's.
+private struct SecurityLockBar: View {
+    @ObservedObject var connection: ScooterConnection
+    var body: some View {
+        LockBarView(bar: connection.controls.lock, connect: nil, connectTitle: L.connect, toggle: { connection.lock($0) }, cancel: nil)
     }
 }
 

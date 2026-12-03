@@ -15,6 +15,19 @@ enum SetupStep: Hashable {
     case path, qr, identity, newKey, connect, done
     /// Find it nearby's sheet as a page (renders only; My scooters opens it as a sheet).
     case find(UUID)
+
+    /// The page id's last part (Route.setup).
+    var id: String {
+        switch self {
+        case .path: return "path"
+        case .qr: return "qr"
+        case .identity: return "identity"
+        case .newKey: return "new_key"
+        case .connect: return "connect"
+        case .done: return "done"
+        case .find: return "find"
+        }
+    }
 }
 
 /// What setup has gathered so far, kept across its pages (and a rebuilt page stack). One setup runs at a time.

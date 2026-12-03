@@ -577,6 +577,9 @@ public final class Telemetry {
 /// Java and "0.12" in C. The parity cases hold both kinds of tie.
 public enum JavaFormat {
     public static func fixed(_ input: Double, _ decimals: Int) -> String {
+        // String.format prints these as words, whatever the precision.
+        if input.isNaN { return "NaN" }
+        if input.isInfinite { return input < 0 ? "-Infinity" : "Infinity" }
         let value = input == 0 ? 0.0 : input
         let negative = value < 0
         var (digits, point) = shortestDigits(abs(value))
