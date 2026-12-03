@@ -219,6 +219,7 @@ struct RenderSetup {
             #if DEBUG
             router.renderForget = model.store.scooters.first?.id
             #endif
+        case let s where ChargeRenders.handles(s): ChargeRenders.prepare(s, model: model, router: router)
         case let s where s.hasPrefix("battery"):
             BatteryRenders.prepare(s, model: model, router: router)
         default:

@@ -68,7 +68,8 @@ final class ChargeRecordingController: ObservableObject {
     let settings: UserDefaults
     private let queue = DispatchQueue(label: "com.jjricks.volt.charges", qos: .utility)
     let root: URL
-    private let wall: () -> Int64
+    /// The wall clock rows are stamped with (tests replace it).
+    var wall: () -> Int64
     private let makeLibrary: (URL) throws -> ChargeLibrary
     /// Queue-only.
     private var library: ChargeLibrary?
@@ -91,6 +92,8 @@ final class ChargeRecordingController: ObservableObject {
     var newId: (() -> String)?
     /// Tests: no once-a-second timer (the test steps by hand).
     var timerTicks = true
+    /// Tests: this process has ended (Volt ended mid-charge): nothing steps or writes any more.
+    var endedForTests = false
 
     /// `root` holds charge-recordings (the app passes Application Support).
     init(root: URL, settings: UserDefaults, clock: SessionScheduler, wall: @escaping () -> Int64 = ChargeRecordingController.wallMs,
@@ -272,7 +275,7 @@ final class ChargeRecordingController: ObservableObject {
 
     /// Every change on the link, and the timer's tick.
     func linkChanged() {
-        guard storageReady else { return }
+        guard storageReady, !endedForTests else { return }
         let f = facts()
         step(f)
         observeAuto(f)
@@ -328,7 +331,7 @@ final class ChargeRecordingController: ObservableObject {
         if !ChargeAutoRecordPolicy.shouldStart(enabled, f.selected, charging, f.simulating, blocked(f) != nil, recording, held, f.movedAway) { return }
         let snapshot = self.snapshot
         let label = ChargeAutoRecordPolicy.label(f.setting, f.labelDetected, snapshot?.qualifiedRecordings(profile, .stock) ?? 0,
-                                                 snapshot?.qualifiedRecordings(profile, .highSpeed) ?? 0, snapshot != nil && f.baselineModel)
+                                                 snapshot?.qualifiedRecordings(profile, .highSpeed) ?? 0, baseline: snapshot != nil && f.baselineModel)
         if !start(label.charger, label: label, detected: f.physicalDetected, f: f) && !recording { latched.insert(profile) }
     }
 
@@ -376,7 +379,7 @@ final class ChargeRecordingController: ObservableObject {
     }
 
     private func publishActive() {
-        let now = facts().mono
+        let now = clock.nowMs
         let next: Active? = queue.sync {
             guard let capture, capture.recorder.isActive, let recorder = Optional(capture.recorder),
                   let id = recorder.activeId, let profile = recorder.profile, let charger = recorder.charger else { return nil }
@@ -397,7 +400,7 @@ final class ChargeRecordingController: ObservableObject {
 
     /// The service's once-a-second tick (updateChargeCapture alone).
     func tick() {
-        guard recording else { tickTimer?.invalidate(); tickTimer = nil; return }
+        guard recording, !endedForTests else { tickTimer?.invalidate(); tickTimer = nil; return }
         step(facts())
     }
 
@@ -486,11 +489,11 @@ final class ChargeRecordingController: ObservableObject {
         exporting = true
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("charge-exports", isDirectory: true)
         queue.async { [weak self] in
-            var file: URL?, error: String?
+            var file: URL?, refusal: String?
             do {
                 guard let library = self?.library else { throw ChargeLibraryError.unavailable("closed") }
                 let (json, count) = try library.exportJson(profile)
-                if count == 0 { error = L.chargeExportEmpty }
+                if count == 0 { refusal = L.chargeExportEmpty }
                 else {
                     try? FileManager.default.removeItem(at: folder)
                     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -500,12 +503,12 @@ final class ChargeRecordingController: ObservableObject {
                 }
             } catch {
                 if let file { try? FileManager.default.removeItem(at: file) }
-                file = nil; error = L.chargeExportFailed
+                file = nil; refusal = L.chargeExportFailed
             }
             DispatchQueue.main.async {
                 guard let self else { if let file { try? FileManager.default.removeItem(at: file) }; return }
                 self.exporting = false
-                if let error { self.setStatus(error) }
+                if let refusal { self.setStatus(refusal) }
                 completion(file)
             }
         }
@@ -518,6 +521,11 @@ final class ChargeRecordingController: ObservableObject {
         try? FileManager.default.removeItem(at: file)
         try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
     }
+
+    #if DEBUG
+    /// Renders: the seeded charges are read again.
+    func reloadForRenders() { historyRevision += 1; refreshCurves() }
+    #endif
 
     // MARK: Volt ending
 

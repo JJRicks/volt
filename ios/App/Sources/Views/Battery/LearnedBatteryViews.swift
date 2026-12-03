@@ -20,9 +20,9 @@ struct LearnedBatterySection: View {
 }
 
 enum LearnedColors {
-    static let robust = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(rgb: 0x3987E5) : UIColor(rgb: 0x2A78D6) })
-    static let provisional = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(rgb: 0x184F95) : UIColor(rgb: 0x86B6EF) })
-    static let disagreeing = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(rgb: 0xD95926) : UIColor(rgb: 0xEB6834) })
+    static let robust = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(chargeRGB: 0x3987E5) : UIColor(chargeRGB: 0x2A78D6) })
+    static let provisional = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(chargeRGB: 0x184F95) : UIColor(chargeRGB: 0x86B6EF) })
+    static let disagreeing = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(chargeRGB: 0xD95926) : UIColor(chargeRGB: 0xEB6834) })
     static func of(_ kind: ChargeSessionStore.Summary.Coverage) -> Color {
         switch kind {
         case .none, .jump: return VoltPalette.raised
@@ -50,7 +50,7 @@ struct LearnedCurveCardView: View {
             }
             LearnedPlot(chart: chart).padding(.top, speed ? 0 : 12)
             if !legend.isEmpty {
-                FlowLayout(spacing: 10) {
+                ChargeChipFlow(spacing: 10) {
                     ForEach(Array(legend.enumerated()), id: \.offset) { _, entry in
                         HStack(spacing: 5) {
                             if let kind = entry.kind { RoundedRectangle(cornerRadius: 3).fill(LearnedColors.of(kind)).frame(width: 18, height: 10) }

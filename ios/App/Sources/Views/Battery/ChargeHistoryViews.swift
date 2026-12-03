@@ -11,10 +11,10 @@ import SwiftUI
 import VoltKit
 
 /// Android's ui.blue (Ui.java:88): the HISTORY bars.
-let historyBlue = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(rgb: 0x8FC2FF) : UIColor(rgb: 0x2F6DB5) })
+let historyBlue = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(chargeRGB: 0x8FC2FF) : UIColor(chargeRGB: 0x2F6DB5) })
 
 extension UIColor {
-    convenience init(rgb: UInt32) {
+    convenience init(chargeRGB rgb: UInt32) {
         self.init(red: CGFloat(rgb >> 16 & 255) / 255, green: CGFloat(rgb >> 8 & 255) / 255, blue: CGFloat(rgb & 255) / 255, alpha: 1)
     }
 }
@@ -68,6 +68,38 @@ enum ChargeHistoryText {
     }
 }
 
+// MARK: renders (DEBUG: a page opens by itself when the render asks)
+
+enum ChargeRenderFlags {
+    static var page: Bool { flag { ChargeRenders.opensPage } }
+    static var list: Bool { flag { ChargeRenders.opensList } }
+    static var detail: Int? {
+        #if DEBUG
+        return ChargeRenders.detailIndex
+        #else
+        return nil
+        #endif
+    }
+    static var recordSheet: Bool { flag { ChargeRenders.opensRecordSheet } }
+    private static func flag(_ read: () -> Bool) -> Bool {
+        #if DEBUG
+        return read()
+        #else
+        return false
+        #endif
+    }
+}
+
+extension View {
+    @ViewBuilder func renderOpens<Destination: View>(_ when: Bool, @ViewBuilder _ destination: @escaping () -> Destination) -> some View {
+        #if DEBUG
+        self.modifier(RenderPush(when: when, destination: destination))
+        #else
+        self
+        #endif
+    }
+}
+
 // MARK: Battery & charging's HISTORY card
 
 /// The card's charges, loaded off the main thread when the page shows, and again when the scooter changes or a
@@ -83,7 +115,7 @@ struct ChargeHistoryCardView: View {
         let line = ChargeHistoryText.cardLine(ChargeHistoryBars.line(failed: failed, loaded), ChargeHistoryBars.last(loaded))
         NavigationLink { ChargeHistoryPage() } label: {
             VStack(alignment: .leading, spacing: 10) {
-                HistoryBars(charges: loaded)
+                ChargeHistoryBarsView(charges: loaded)
                     .frame(height: CGFloat(ChargeHistoryBars.TRACK_DP))
                     .accessibilityHidden(true)
                 Text(line)
@@ -101,6 +133,7 @@ struct ChargeHistoryCardView: View {
         .accessibilityLabel(L.labelValue(L.chargeHistoryPageTitle, line))
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("battery-history-card")
+        .renderOpens(ChargeRenderFlags.page) { ChargeHistoryPage() }
         .onAppear(perform: load)
         .onChange(of: charges.historyRevision) { _, _ in load() }
         .onChange(of: profile) { _, _ in load() }
@@ -121,7 +154,7 @@ struct ChargeHistoryCardView: View {
 }
 
 /// ChargeHistoryCard.Bars: a raised track each, filled from the bottom in the plan's blue by the points gained.
-struct HistoryBars: View {
+struct ChargeHistoryBarsView: View {
     let charges: [ChargeHistoryBars.Charge?]
     @Environment(\.layoutDirection) private var direction
 
@@ -185,8 +218,10 @@ private struct ChargeHistoryContent: View {
             if let message { MessageCard(text: message) }
         }
         .sheet(isPresented: $asking) { RecordChargeSheet(model: model, charges: charges) }
+        .renderOpens(ChargeRenderFlags.list) { ChargeRecordingsView(charges: charges, profile: model.activeScooter?.id.uuidString ?? "") }
+        .onAppear { if ChargeRenderFlags.recordSheet { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { asking = true } } }
         .sheet(item: $shared, onDismiss: { ChargeRecordingController.removeExport(shared?.url) }) { file in
-            ShareSheet(items: [file.url]) { ChargeRecordingController.removeExport(file.url) }
+            ChargeShareSheet(items: [file.url]) { ChargeRecordingController.removeExport(file.url) }
         }
         .alert(L.clearChargesTitle, isPresented: $clearing) {
             Button(L.cancel, role: .cancel) {}
@@ -226,7 +261,7 @@ private struct ChargeHistoryContent: View {
         let capturing = charges.recording
         return chargeGroupCard {
             NavigationLink { ChargeRecordingsView(charges: charges, profile: profile ?? "") } label: {
-                SubtitledRow(symbol: "chart.xyaxis.line", title: L.chargeRecordings, sub: L.chargeRecordingsSub, muted: profile == nil)
+                ChargeSubtitledRow(symbol: "chart.xyaxis.line", title: L.chargeRecordings, sub: L.chargeRecordingsSub, muted: profile == nil)
             }
             .buttonStyle(.plain)
             .disabled(profile == nil)
@@ -237,7 +272,7 @@ private struct ChargeHistoryContent: View {
                     message = profile == nil ? L.chooseScooterFirst : L.exportBusy
                 }
             } label: {
-                SubtitledRow(symbol: "square.and.arrow.down", title: L.exportCharges, sub: L.exportChargesSub, muted: capturing || charges.exporting)
+                ChargeSubtitledRow(symbol: "square.and.arrow.down", title: L.exportCharges, sub: L.exportChargesSub, muted: capturing || charges.exporting)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("charge-export-action")
@@ -246,7 +281,7 @@ private struct ChargeHistoryContent: View {
                 guard !charges.recording else { return }
                 clearing = true
             } label: {
-                SubtitledRow(symbol: "trash", title: L.clearCharges, sub: nil, muted: capturing || charges.exporting)
+                ChargeSubtitledRow(symbol: "trash", title: L.clearCharges, sub: nil, muted: capturing || charges.exporting)
             }
             .buttonStyle(.plain)
             .disabled(capturing || charges.exporting)
@@ -273,7 +308,7 @@ private struct AutoRecordRow: View {
 }
 
 /// A row with an icon, a title, a sub-line and a chevron (Ui.settingRow with its sub).
-struct SubtitledRow: View {
+struct ChargeSubtitledRow: View {
     let symbol: String
     let title: String
     let sub: String?
@@ -332,7 +367,7 @@ private struct LearningStatusCard: View {
 }
 
 /// UIActivityViewController for the export; `done` runs when it closes, whatever the rider chose.
-struct ShareSheet: UIViewControllerRepresentable {
+struct ChargeShareSheet: UIViewControllerRepresentable {
     let items: [Any]
     let done: () -> Void
     func makeUIViewController(context: Context) -> UIActivityViewController {
@@ -437,8 +472,17 @@ struct ChargeRecordingsView: View {
             }
         }
         .navigationTitle("")
+        .renderOpens(ChargeRenderFlags.detail != nil && rendered != nil) {
+            if let session = rendered { ChargeRecordingDetail(charges: charges, profile: profile, session: session) }
+        }
         .onAppear(perform: load)
         .onChange(of: charges.historyRevision) { _, _ in load() }
+    }
+
+    /// Renders: the charge whose details open by themselves.
+    private var rendered: ChargeSessionStore.HistorySession? {
+        guard let index = ChargeRenderFlags.detail, case .loaded(let list) = state, index < list.count else { return nil }
+        return list[index]
     }
 
     private func load() {
@@ -452,7 +496,6 @@ struct ChargeRecordingsView: View {
     }
 }
 
-extension ChargeSessionStore.HistorySession: @retroactive Identifiable {}
 
 private struct ChargeRow: View {
     let session: ChargeSessionStore.HistorySession
@@ -562,18 +605,18 @@ private struct SeriesChips: View {
     let chosen: Set<String>
     let toggle: (String, Bool) -> Void
     var body: some View {
-        FlowLayout(spacing: 6) {
+        ChargeChipFlow(spacing: 6) {
             ForEach(data, id: \.key) { series in
                 let on = chosen.contains(series.key)
                 let label = series.chart.available ? series.legend : TextCatalog.string("stats_charge_series_no_data", series.legend)
                 Button { toggle(series.key, !on) } label: {
-                    Text(pattern(series.chart.index) + label)
+                    Text(chargeSeriesMark(series.chart.index) + label)
                         .font(VoltType.tag.font)
                         .foregroundStyle(on ? VoltPalette.text : VoltPalette.muted)
                         .padding(.horizontal, 10).padding(.vertical, 8)
                         .frame(minHeight: 44)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(on ? Color(uiColor: UIColor(rgb: series.chart.color)).opacity(50 / 255) : VoltPalette.raised))
-                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(on ? Color(uiColor: UIColor(rgb: series.chart.color)) : VoltPalette.outline))
+                        .background(RoundedRectangle(cornerRadius: 12).fill(on ? Color(uiColor: UIColor(chargeRGB: series.chart.color)).opacity(50 / 255) : VoltPalette.raised))
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(on ? Color(uiColor: UIColor(chargeRGB: series.chart.color)) : VoltPalette.outline))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(series.chart.available ? series.legend : TextCatalog.string("stats_charge_series_no_samples", series.legend))
@@ -584,10 +627,10 @@ private struct SeriesChips: View {
     }
 }
 
-func pattern(_ index: Int) -> String { index % 3 == 0 ? "━ " : index % 3 == 1 ? "┄ " : "⋯ " }
+func chargeSeriesMark(_ index: Int) -> String { index % 3 == 0 ? "━ " : index % 3 == 1 ? "┄ " : "⋯ " }
 
 /// Wrapping chips (ChargeHistoryDialog.Flow), right to left in RTL.
-struct FlowLayout: Layout {
+struct ChargeChipFlow: Layout {
     var spacing: CGFloat
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? 320
@@ -625,18 +668,18 @@ private struct ChargeChart: View {
         HStack(alignment: .top, spacing: 6) {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(series, id: \.key) { s in
-                    Text(axisLabel(s, s.chart.scale.max)).font(VoltType.caption.font).foregroundStyle(Color(uiColor: UIColor(rgb: s.chart.color)))
+                    Text(axisLabel(s, s.chart.scale.max)).font(VoltType.caption.font).foregroundStyle(Color(uiColor: UIColor(chargeRGB: s.chart.color)))
                 }
                 Spacer(minLength: 4)
                 ForEach(series, id: \.key) { s in
-                    Text(axisLabel(s, s.chart.scale.min)).font(VoltType.caption.font).foregroundStyle(Color(uiColor: UIColor(rgb: s.chart.color)))
+                    Text(axisLabel(s, s.chart.scale.min)).font(VoltType.caption.font).foregroundStyle(Color(uiColor: UIColor(chargeRGB: s.chart.color)))
                 }
             }
             .fixedSize(horizontal: true, vertical: false)
             Chart {
                 ForEach(points) { p in
                     LineMark(x: .value("t", p.t), y: .value("v", p.y), series: .value("s", p.key + "#\(p.segment)"))
-                        .foregroundStyle(Color(uiColor: UIColor(rgb: colour(p.key))))
+                        .foregroundStyle(Color(uiColor: UIColor(chargeRGB: colour(p.key))))
                         .lineStyle(StrokeStyle(lineWidth: 2, dash: dash(p.key)))
                 }
                 if let cursor {
@@ -685,7 +728,7 @@ private struct ChargeChart: View {
         if s.chart.unit == ChargeChartData.UNIT_TIME { return L.clock(Int64(value.rounded())) }
         let step = s.chart.max / 4 - s.chart.min / 4
         let places = step > 0 ? max(0, min(6, Int(ceil(-log10(step))))) : 0
-        return JavaFormat.fixed(value, places) + " " + StatsUnit.symbol(s.chart.unit)
+        return JavaFormat.fixed(value, places) + " " + ChargeStatsUnit.symbol(s.chart.unit)
     }
 }
 
@@ -701,7 +744,7 @@ private struct ReadingsAtCursor: View {
                 ForEach(series, id: \.key) { s in
                     let value = s.chart.sampleAt(Double(time))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(pattern(s.chart.index) + s.legend).font(VoltType.caption.font).foregroundStyle(VoltPalette.text).lineLimit(1)
+                        Text(chargeSeriesMark(s.chart.index) + s.legend).font(VoltType.caption.font).foregroundStyle(VoltPalette.text).lineLimit(1)
                         Text(reading(s, value)).font(VoltType.readingValue.font).foregroundStyle(VoltPalette.text).lineLimit(1)
                         Text(value?.value == nil ? "—" : TextCatalog.string("stats_charge_sample_at", RideFormat.clock(value!.time)))
                             .font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).lineLimit(1)
@@ -721,7 +764,7 @@ private struct ReadingsAtCursor: View {
     private func reading(_ s: ChargeChartData.Series, _ value: RideChartData.Value?) -> String {
         guard let value, let v = value.value, v.isFinite else { return "—" }
         if s.chart.unit == ChargeChartData.UNIT_TIME { return ChargeHistoryText.dateTime(Int64(v.rounded())) }
-        return JavaFormat.fixed(v, abs(v) >= 100 ? 0 : 1) + " " + StatsUnit.symbol(s.chart.unit)
+        return JavaFormat.fixed(v, abs(v) >= 100 ? 0 : 1) + " " + ChargeStatsUnit.symbol(s.chart.unit)
     }
 
     /// Panel.estimateAt: the saved estimate at exactly this sample.
@@ -756,11 +799,11 @@ private struct ReadingsAtCursor: View {
 }
 
 /// StatsLabels.unitSymbol: a unit code's symbol in the shown language (UnitCode), else the code itself.
-enum StatsUnit {
+enum ChargeStatsUnit {
     static let keys: [String: String] = [
         "km/h": "units_kmh", "mph": "units_mph", "km": "units_km", "mi": "units_mi", "V": "units_volt", "A": "units_amp",
         "W": "units_watt", "Wh": "units_watt_hour", "Ah": "units_amp_hour", "°C": "units_celsius", "°F": "units_fahrenheit",
-        "Time": "readings_unit_time", "min": "units_minute",
+        ChargeChartData.UNIT_TIME: "readings_unit_time", "min": "units_minute",
     ]
     static func symbol(_ code: String) -> String {
         guard let key = keys[code], TextCatalog.has(key) else { return code }
