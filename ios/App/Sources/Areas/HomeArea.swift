@@ -1,5 +1,5 @@
 // Home (HubPages.HOME): the render scenes of Home itself, its lock bar and the Bluetooth states. Home is the root of
-// the page stack, so it registers no page.
+// the page stack; its one page is Settings › Home style (HubPages.SETTINGS_HOME).
 
 import SwiftUI
 import VoltKit
@@ -31,11 +31,24 @@ private struct HomeEditRootSheet: View {
 final class HomeArea: VoltArea {
     override class func register(_ r: AreaRegistry) {
         r.root { content in HomeEditRootSheet(content: content) }
+        r.page(HubPages.settingsHome) { _ in HomeStylePage() }
         #if DEBUG
         r.scene(["home-charging-estimating", "home-charging-76"]) { screen, model, router in
             // The charging view at a charge's start (Time to full still "Estimating"), and at 76% to 100%.
             model.startSimulation(charge: SimulationScene.Charge(startPercent: screen == "home-charging-76" ? 76 : 41.5, limit: 100))
             router.path = []
+        }
+        r.scene(["home-parked", "home-parked-readings"]) { screen, model, router in
+            // Connected and not charging (Android's Parked scene): the battery card with the model's photo; -readings
+            // shows Voltage and Battery temperature as the overview readings.
+            let c = model.startSimulation(charge: SimulationScene.Charge(startPercent: 78, limit: 100))
+            c.simulationScene?.pluggedIn = false
+            if screen == "home-parked-readings" { model.chooseHomeReading(1, "voltage_v") }
+            router.path = []
+        }
+        r.scene(["home-style"]) { _, model, router in
+            model.startSimulation()
+            router.path = [.settings, Route(HubPages.settingsHome)]
         }
         r.scene(["home-edit", "home-edit-picker"]) { screen, model, router in
             model.startSimulation()
@@ -54,7 +67,7 @@ final class HomeArea: VoltArea {
             model.startSimulation()
             router.path = HubPages.path(page).dropFirst().filter { AreaRegistry.shared.hasPage($0) }.map { Route($0) }
         }
-        r.scene(["dashboard", "lock-locked"]) { _, model, router in
+        r.scene(["dashboard", "lock-locked", "home-connection"]) { _, model, router in
             model.startSimulation()
             router.path = []
         }
