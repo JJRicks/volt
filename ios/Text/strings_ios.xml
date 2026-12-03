@@ -109,6 +109,9 @@
     <string name="ios_about_bluetooth">Bluetooth</string>
     <string name="ios_about_license_saira">Saira typeface\nCopyright 2020 The Saira Project Authors. SIL Open Font License 1.1; not covered by the app\'s MIT licence.</string>
     <string name="ios_about_license_protocol">Protocol research reference\npepperonas/navee-st3-pro, MIT License.</string>
+    <!-- A notification planned for the moment a ride's automatic end falls due while iOS keeps Volt suspended: the ride is
+         ended as of then at Volt's next wake. It says only that the ride ended; the notice for the stop replaces it. -->
+    <string name="ios_ride_ended_auto_notice">Ride ended automatically</string>
     <string name="ios_schedule_measure_body">Volt didn\'t see this charge begin, so it would plan for a fresh charger, which usually finishes early. Watching the charger for about 10 minutes lets it plan closer to your time, still with the 20-minute buffer. Volt stays connected and shows the result on the Battery &amp; charging page when you open it again.</string>
     <string name="ios_schedule_measure_body_foreground">Volt didn\'t see this charge begin, so it would plan for a fresh charger, which usually finishes early. Watching the charger for about 10 minutes lets it plan closer to your time, still with the 20-minute buffer. Volt stays connected, even in the background, and shows the result on the Battery &amp; charging page when you open it again.</string>
     <!-- Export ride data on the iPhone (RidesScreen's hint under the formats): one file goes to the share sheet, several

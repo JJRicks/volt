@@ -1,22 +1,26 @@
 # The iPhone's English outside the text catalog (tools/l10n/ios_english_check.py): flagged literals per
 # Swift file. Counts may only go down. Columns: file, count, why it is still there.
 file	count	why
+ios/App/Sources/Backup/AppBackupHost.swift	1	log message (os Logger interpolation), not shown
 ios/App/Sources/Connection/ScooterConnection.swift	2	log messages (os Logger interpolation), not shown
 ios/App/Sources/Theme.swift	4	font names
 ios/VoltKit/Sources/VoltKit/App/DashboardReadings.swift	1	Telemetry group id compared, not shown
 ios/VoltKit/Sources/VoltKit/App/HardwareAddress.swift	1	debug description
 ios/VoltKit/Sources/VoltKit/App/ModelNames.swift	46	model names: data, as ModelRegistry.KNOWN on Android
+ios/VoltKit/Sources/VoltKit/Backup/AppBackup.swift	1	assertion message (AppStartup.requireRecovered), not shown
+ios/VoltKit/Sources/VoltKit/Backup/AppBackupStorage.swift	1	"Scooter": ScooterProfiles.DEFAULT_NAME, the stored default name Android shows translated, data
 ios/VoltKit/Sources/VoltKit/Backup/BackupArchive.swift	5	Java's own English, not M (the pairing file's IOException, "Layout file" and "Saved scooter" source names, as BackupArchive.java)
 ios/VoltKit/Sources/VoltKit/Backup/BackupError.swift	3	Java's own exception text (Cipher failure, EOF/ZIP), English on Android too
 ios/VoltKit/Sources/VoltKit/Backup/BackupFixtures.swift	4	test doubles' errors (BackupTestStore's), never shown
 ios/VoltKit/Sources/VoltKit/Backup/BackupJson.swift	1	"UT5 MAX": BackupProfiles.java's default profile name, data
 ios/VoltKit/Sources/VoltKit/Backup/BackupPlanner.swift	6	Java's own English in BackupArchive.plan's review lines (not in M yet: perScooter's line, the skipped-recording lines, "Saved scooter"), compared by Plan.same
 ios/VoltKit/Sources/VoltKit/Backup/BackupPlatform.swift	1	Java's own cipher error text (AppDataArchive.crypt)
-ios/VoltKit/Sources/VoltKit/Backup/BackupRewrite.swift	1	replay kit tool error, not shown in the app
+ios/VoltKit/Sources/VoltKit/Backup/BackupRewrite.swift	2	replay kit tool errors, not shown in the app
 ios/VoltKit/Sources/VoltKit/Backup/BackupWriter.swift	1	Java exception class names compared, not shown
 ios/VoltKit/Sources/VoltKit/Backup/JavaData.swift	6	Java's UTFDataFormatException text, English on Android too
 ios/VoltKit/Sources/VoltKit/Backup/RideArchive.swift	6	Java's own English (RideStore's IOException, "Saved scooter", journal headers, MalformedInputException)
 ios/VoltKit/Sources/VoltKit/Backup/RideRestore.swift	2	Java's own English (RideStore.reassignJournal's IOException)
+ios/VoltKit/Sources/VoltKit/Backup/SQLiteHistoryDatabase.swift	36	SQL statements and pragmas (TelemetryHistory's schema and AndroidStorage's merge), not text
 ios/VoltKit/Sources/VoltKit/Backup/ZipStream.swift	18	java.util.zip's ZipException text, English on Android too (+ ChargeSessionStore's "Charge journal too large" ZipException)
 ios/VoltKit/Sources/VoltKit/ChargeRecorder/ChargeJava.swift	2	Java number spellings (Infinity)
 ios/VoltKit/Sources/VoltKit/ChargeRecorder/ChargeLibrary.swift	20	charge store errors in English, as ChargeSessionStore.java throws them; JSON export field templates
@@ -26,6 +30,7 @@ ios/VoltKit/Sources/VoltKit/ChargeSchedule/ChargeScheduleClock.swift	2	Java numb
 ios/VoltKit/Sources/VoltKit/ChargeSchedule/ChargeScheduleController.swift	26	blocked-reason ids and saved statuses: English data, as ChargeScheduleController.java keeps them; shown only through ChargeScheduleText
 ios/VoltKit/Sources/VoltKit/ChargeSchedule/ChargeScheduleSimulator.swift	2	test simulator journal lines, not shown
 ios/VoltKit/Sources/VoltKit/Charging/ChargeAlertPolicy.swift	2	stored state encoding, not shown
+ios/VoltKit/Sources/VoltKit/Charging/ChargeHistoryViews.swift	1	"Time": UnitCode.TIME's data spelling (the chart's unit code), never shown
 ios/VoltKit/Sources/VoltKit/Charging/ChargeMeasureWindow.swift	5	English in Java too (ChargeMeasureWindow reasons); move with Android
 ios/VoltKit/Sources/VoltKit/Charging/ChargeTypes.swift	3	errors and number spellings, not shown
 ios/VoltKit/Sources/VoltKit/Charging/ChargingEstimate.swift	89	status sentences: fixed English diagnostic wording code compares, as in Java

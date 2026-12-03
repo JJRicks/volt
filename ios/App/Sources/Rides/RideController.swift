@@ -171,7 +171,8 @@ final class RideController: ObservableObject {
     var awaitingLibrary: Bool { openAsked && !storageReady }
     private var openAsked = false
 
-    /// Tests: waits until every queued task has run (and the main-thread hand-backs queued before it).
+    /// Waits until every queued task has run (tests; and Back up & restore's pause, off the main thread, so its second
+    /// busy check sees a ride start caught midway: AppBackupHost.register).
     func drain() { queue.sync {} }
 
     // MARK: Start and Stop (RideRecordingControl)
@@ -475,9 +476,11 @@ final class RideController: ObservableObject {
             do { outcome = try recorder.autoStopDue(nowMs: now, wallMs: wall, link: f.link) }
             catch { recorder.repairBeforeStop = true; DispatchQueue.main.async { [self] in stopFailed() } }
             let counting: Bool = outcome == nil && recorder.autoStop?.nextDeadline != nil
+            let deadlineWall: Int64? = counting ? recorder.autoStop?.nextDeadline.map { wall + ($0 - now) } : nil
             let state = activeState()
             DispatchQueue.main.async { [self] in
                 holdBackground(counting)
+                onCountdown?(deadlineWall)
                 if let wrote, epoch == rideEpoch { pause = .storageFull; recordingError = wrote; say(wrote, long: true) }
                 if let outcome { stopped(outcome); return }
                 // A stop or start since this step was queued owns the card now.
@@ -502,6 +505,9 @@ final class RideController: ObservableObject {
     /// While a countdown runs, Volt asks iOS for background time (as the ten-second stop does), so the 1 s tick keeps
     /// running out of sight and the ride ends when it's due; it lets go when none runs.
     var backgroundTime: () -> ((@escaping () -> Void) -> (() -> Void)?)? = { nil }
+    /// The notifications lane: each step's running countdown deadline as a wall time (nil with none), and every stop.
+    var onCountdown: ((Int64?) -> Void)?
+    var onStopped: ((RideRecorder.StopOutcome?) -> Void)?
     private var releaseBackgroundTime: (() -> Void)?
     private func holdBackground(_ want: Bool) {
         if want, releaseBackgroundTime == nil, let hold = backgroundTime() {
@@ -545,6 +551,7 @@ final class RideController: ObservableObject {
             // Parked, went quiet or no motion: "Ride saved automatically" (a charge's end says nothing).
             else if !outcome.reason.isEmpty, outcome.reason != RideStore.stopCharging { say(L.rideSavedAuto) }
         }
+        onStopped?(outcome)
         onRecordingChanged?()
         loadRecent()
     }
