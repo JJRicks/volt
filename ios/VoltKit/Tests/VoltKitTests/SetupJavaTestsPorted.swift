@@ -82,17 +82,19 @@ final class SetupJavaTestsPorted: XCTestCase {
 
     func testParserInvalidOrAmbiguousInputs() {
         let id = Self.ID
-        for bad in [nil, "", "\n   ", "1234", "1234567890XYZ", "owner_identity: 1234567890123", "{\"owner_identity\":\"123456789012345\"}",
-                    "{\"owner_identity\":\"" + id + "\",\"role\":2}", "{\"owner_identity\":\"" + id + "\",\"role\":10}",
-                    "{\"owner_identity\":\"" + id + "\",\"role\":-1}", "{\"owner_identity\":\"" + id + "\",\"role\":1.5}",
-                    "{\"owner_identity\":\"" + id + "\",\"role\":true}", "Owner identity: " + id + "\nrole:1\nShared-user option: OFF",
-                    "owner_identity: " + id + "\nowner_identity: 860087654321\n", "{\"owner_identity\":\"" + id + "\",\"role\":0,\"role\":1}",
-                    Self.row(Self.auth(id, 0, 0)) + "\n" + Self.row(Self.auth("860087654321", 0, 0)),
-                    Self.row(Self.auth(id, 0, 0)) + "\n" + Self.row(Self.auth(id, 0, 1)),
-                    "Send otherData: [" + JavaChars.hex(Self.auth(id, 0, 0), upper: false) + "]", "Authorization: " + id,
-                    "owner_identity: " + id + "garbage", "unrelated_identity: " + id] as [String?] {
-            rejects(bad)
-        }
+        var bad: [String?] = [nil, "", "\n   ", "1234", "1234567890XYZ", "owner_identity: 1234567890123", "{\"owner_identity\":\"123456789012345\"}"]
+        let field: String = "{\"owner_identity\":\"" + id + "\",\"role\":"
+        for role in ["2}", "10}", "-1}", "1.5}", "true}", "0,\"role\":1}"] { bad.append(field + role) }
+        bad.append("Owner identity: " + id + "\nrole:1\nShared-user option: OFF")
+        bad.append("owner_identity: " + id + "\nowner_identity: 860087654321\n")
+        let first: String = Self.row(Self.auth(id, 0, 0))
+        bad.append(first + "\n" + Self.row(Self.auth("860087654321", 0, 0)))
+        bad.append(first + "\n" + Self.row(Self.auth(id, 0, 1)))
+        bad.append("Send otherData: [" + JavaChars.hex(Self.auth(id, 0, 0), upper: false) + "]")
+        bad.append("Authorization: " + id)
+        bad.append("owner_identity: " + id + "garbage")
+        bad.append("unrelated_identity: " + id)
+        for input in bad { rejects(input) }
         let frame = Self.auth(id, 0, 0)
         for offset in [0, 1, 2, 3, 4, 5, 6, 13, 14, 15, 16] {
             var damaged = frame
@@ -141,10 +143,20 @@ final class SetupJavaTestsPorted: XCTestCase {
             return nil
         }
         var texts: [String] = []
-        let inputs: [String?] = keys + keys.map { MadeKeyPrompt.oneRow($0) } + keys.map { MadeKeyPrompt.twoRows($0) }
-            + keys.map { "owner_identity: " + $0 + "\nrole: 2" } + keys.map { "owner_identity: " + $0 + "\nowner_identity: 860087654321" }
-            + keys.map { "88 " + MadeKeyPrompt.oneRow($0) } + keys.map { $0 + "x" } + keys.map { "key " + $0 }
-            + keys.map { Self.row(Self.auth($0, 0, 0)) + "\n" + Self.row(Self.auth($0, 0, 1)) }
+        var inputs: [String?] = []
+        for k in keys {
+            let one: String = MadeKeyPrompt.oneRow(k)
+            let frames: String = Self.row(Self.auth(k, 0, 0)) + "\n" + Self.row(Self.auth(k, 0, 1))
+            inputs.append(k)
+            inputs.append(one)
+            inputs.append(MadeKeyPrompt.twoRows(k))
+            inputs.append("owner_identity: " + k + "\nrole: 2")
+            inputs.append("owner_identity: " + k + "\nowner_identity: 860087654321")
+            inputs.append("88 " + one)
+            inputs.append(k + "x")
+            inputs.append("key " + k)
+            inputs.append(frames)
+        }
         for input in inputs {
             do {
                 let r = try OwnerIdentityParser.parse(input)
