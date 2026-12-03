@@ -95,9 +95,10 @@ final class ChargeRecordingTests: XCTestCase {
         model.store.put(scooter)
         try? model.keys.save(SimulationScene.ownerKey, for: scooter.id)
         settle(500)
-        // Opening the folder runs on the charge queue: on a busy machine it can land after the first settle.
+        // Opening the folder and reading what it holds run on the charge queue: on a busy machine they can land after the
+        // first settle.
         let deadline = Date().addingTimeInterval(60)
-        while !charges.storageReady && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        while (!charges.storageReady || charges.loading) && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         XCTAssertTrue(charges.storageReady)
     }
 
@@ -316,6 +317,10 @@ final class ChargeRecordingTests: XCTestCase {
         let text = try String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)
         // Volt ends here (no stop runs, nothing more is written), and opens again hours later.
         model.charges.endedForTests = true
+        // Nothing of the old Volt runs on: its link closed, its charge queue idle.
+        model.connection?.close()
+        model.charges.drain()
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8), text, "nothing written after the end")
         clock.advance(5 * 3600_000)
         let reopened = ChargeRecordingController(root: root, settings: settings, clock: clock)
         let opened = expectation(description: "open")
@@ -369,6 +374,9 @@ final class ChargeRecordingTests: XCTestCase {
         settle(120_000, step: 1_000)
         charges.stop()
         settle(1_000)
+        // The snapshot after a stop is made on the charge queue: give a busy machine time for it.
+        let deadline = Date().addingTimeInterval(60)
+        while (charges.loading || charges.snapshot?.sessions != 1) && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         XCTAssertEqual(charges.snapshot?.sessions, 1)
         // Export: Android's JSON for this scooter, from a temporary file removed after the share sheet.
         var exported: URL?
@@ -464,10 +472,10 @@ final class ChargeRecordingTests: XCTestCase {
     func testLearnedCurveFeedsTheEstimateAndClearUnlearnsIt() throws {
         try seedLearned()
         // The snapshot made at open may still be on its way: read again once it has landed, and wait for this one.
-        var waited = 0
-        while charges.loading && waited < 200 { settle(500); waited += 1 }
+        let deadline = Date().addingTimeInterval(60)
+        while charges.loading && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         charges.reloadForRenders()
-        while (charges.loading || charges.snapshot?.sessions != 3) && waited < 400 { settle(500); waited += 1 }
+        while (charges.loading || charges.snapshot?.sessions != 3) && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         let profile = scooter.id.uuidString
         let learned = try XCTUnwrap(charges.snapshot?.curve(profile, .stock), "three stock charges teach a curve")
         charge = SimulationScene.Charge(startPercent: 60, limit: 100)
@@ -490,8 +498,9 @@ final class ChargeRecordingTests: XCTestCase {
 
     private func openRides() {
         model.rides.open()
-        var waited = 0
-        while !model.rides.storageReady && waited < 40 { settle(500); waited += 1 }
+        // The rides folder opens on its own queue: wait in real time, not the scripted clock's.
+        let deadline = Date().addingTimeInterval(60)
+        while !model.rides.storageReady && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         XCTAssertTrue(model.rides.storageReady)
     }
 
