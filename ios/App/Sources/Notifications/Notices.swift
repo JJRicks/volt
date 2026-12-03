@@ -20,7 +20,11 @@ final class Notices: ObservableObject {
     @Published private(set) var permission: NoticePermission = .notAsked
     /// A tapped notice waiting for the root to open its page (NoticeTaps).
     @Published var opened: Opened?
-    struct Opened: Equatable { let kind: NoticeKind; let scope: String }
+    struct Opened: Equatable {
+        let kind: NoticeKind; let scope: String
+        /// The notice's own words (a test result's dialog is rebuilt from them after iOS ended Volt).
+        var title = "", body = ""
+    }
 
     let center: NoticeCenter
     private let defaults: UserDefaults
@@ -33,6 +37,9 @@ final class Notices: ObservableObject {
     /// The features' posters (NoticeWiring).
     var maintenance: MaintenanceNotices?
     var rides: RideNotices?
+    /// The ongoing notice as a Live Activity, and its watches.
+    var live: LiveActivities?
+    var liveWatches: [AnyCancellable] = []
     var observers: [NSObjectProtocol] = []
     /// Volt is in front (tests replace it).
     var visibleSource: () -> Bool = { UIApplication.shared.applicationState == .active }
@@ -40,9 +47,19 @@ final class Notices: ObservableObject {
     init(center: NoticeCenter, defaults: UserDefaults) {
         self.center = center
         self.defaults = defaults
-        center.tapped = { [weak self] kind, scope in self?.tapped(kind, scope) }
+        center.tapped = { [weak self] kind, scope, title, body in self?.tapped(kind, scope, title: title, body: body) }
         refresh()
     }
+
+    /// iOS has answered once whether notifications are allowed (it answers a moment after launch).
+    private(set) var known = false
+    private var whenKnown: [() -> Void] = []
+    /// Runs `work` once the first answer is in (at once when it is): a check before it would mark reminders seen while
+    /// their posts are dropped (#721 r1 gate 4).
+    func afterFirstAnswer(_ work: @escaping () -> Void) { if known { work() } else { whenKnown.append(work) } }
+
+    /// Planned notices Volt knows of (planned in this run, or found waiting at launch).
+    private(set) var plannedIDs = Set<String>()
 
     var allowed: Bool { permission == .allowed }
     /// iOS showed its prompt (or the rider answered it some other way).
@@ -52,12 +69,19 @@ final class Notices: ObservableObject {
     func refresh(_ then: (() -> Void)? = nil) {
         center.permission { [weak self] p in
             guard let self else { return }
+            let first = !self.known
             if self.permission != p {
                 self.permission = p
                 // Turned off in Settings: iOS stops showing them; nothing Volt believes is showing stays believed.
                 if p != .allowed { self.showing = [:] }
-                // Allowed now (iOS's answer arrives after launch, or Settings changed it): what is owed by date is planned.
-                else { self.maintenance?.plan() }
+                // Allowed in Settings while Volt runs: what is owed by date is planned (the first answer runs whenKnown).
+                else if !first { self.maintenance?.plan() }
+            }
+            if first {
+                self.known = true
+                let work = self.whenKnown
+                self.whenKnown = []
+                work.forEach { $0() }
             }
             // A notice swiped away (or gone with a relaunch) is no longer showing: the next one posts again.
             self.center.current { [weak self] delivered, _ in
@@ -100,6 +124,7 @@ final class Notices: ObservableObject {
         guard r.at != nil, !Notices.simulated(r.scope), !r.scope.isEmpty, allowed else { return }
         log.append("plan " + r.id)
         center.removePending([r.id])
+        plannedIDs.insert(r.id)
         center.add(r)
     }
 
@@ -110,6 +135,30 @@ final class Notices: ObservableObject {
         log.append("withdraw " + id)
         center.removeDelivered([id])
         center.removePending([id])
+        // Planned ones of the same kind and scooter (tagged) go with it.
+        let tagged = plannedIDs.filter { $0.hasPrefix(id + "@") }
+        plannedIDs.subtract(tagged)
+        center.removeDelivered(Array(tagged))
+        center.removePending(Array(tagged))
+    }
+
+    /// One planned notice, by its id.
+    func withdrawPlanned(id: String) {
+        log.append("withdraw-planned " + id)
+        plannedIDs.remove(id)
+        center.removePending([id])
+    }
+
+    /// Planned notices of this kind and scooter whose time has come (shown by iOS while Volt wasn't running) are
+    /// superseded by the notice Volt posts or withdraws now: they go, so one notice per scooter remains.
+    func supersedePlanned(_ kind: NoticeKind, _ scope: String, upTo wall: Int64) {
+        let prefix = NoticeRequest.id(kind, scope) + "@"
+        for id in plannedIDs where id.hasPrefix(prefix) {
+            guard let at = Int64(id.dropFirst(prefix.count)), at <= wall else { continue }
+            plannedIDs.remove(id)
+            center.removeDelivered([id])
+            center.removePending([id])
+        }
     }
     /// Only the one showing (a planned one stays).
     func withdrawShowing(_ kind: NoticeKind, _ scope: String) {
@@ -132,26 +181,33 @@ final class Notices: ObservableObject {
     }
 
     /// A tap (auto-cancel, as Android's setAutoCancel): it is no longer showing; the root opens its page.
-    func tapped(_ kind: NoticeKind, _ scope: String) {
+    func tapped(_ kind: NoticeKind, _ scope: String, title: String = "", body: String = "") {
         showing[NoticeRequest.id(kind, scope)] = nil
-        opened = Opened(kind: kind, scope: scope)
+        opened = Opened(kind: kind, scope: scope, title: title, body: body)
     }
 
     func clearLog() { log = [] }
 
     /// At launch: a ride's plan from an earlier run goes (the recovery decides afresh), and anything about a scooter that
     /// is no longer saved goes.
-    func tidy(saved: Set<String>) {
+    /// `then` hears the scopes whose planned maintenance notices iOS showed while Volt wasn't running.
+    func tidy(saved: Set<String>, then: ((Set<String>) -> Void)? = nil) {
         center.current { [weak self] delivered, pending in
             guard let self else { return }
+            var fired = Set<String>()
             for id in Set(delivered + pending) {
                 guard id.hasPrefix("volt.") else { continue }
                 let rest = id.dropFirst("volt.".count)
                 guard let dot = rest.firstIndex(of: "."), let kind = NoticeKind(rawValue: String(rest[..<dot])) else { continue }
-                let scope = String(rest[rest.index(after: dot)...])
+                var scope = String(rest[rest.index(after: dot)...])
+                let tagged = scope.contains("@")
+                if let at = scope.firstIndex(of: "@") { scope = String(scope[..<at]) }
+                if tagged { self.plannedIDs.insert(id) }
+                // A ride's plan is left for recovery (RideNotices.recovered), which a background launch doesn't run.
                 if !saved.contains(MaintenanceKeeper.profileOf(scope)) { self.withdraw(kind, scope) }
-                else if kind == .autoStop && pending.contains(id) { self.withdrawPlanned(kind, scope) }
+                else if tagged && kind == .maintenance && delivered.contains(id) { fired.insert(scope) }
             }
+            then?(fired)
         }
     }
 }

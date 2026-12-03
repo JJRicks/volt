@@ -362,8 +362,8 @@ final class BackgroundConnectionTests: XCTestCase {
         XCTAssertEqual(NSDictionary(dictionary: settings.dictionaryRepresentation()), kept, "closing the page writes nothing either")
         // The rebuilt model's check runs the next background refresh (#724 review 4).
         var checks: [String] = []
-        MaintenanceJob.register { checks.append("first") }
-        MaintenanceJob.register { checks.append("rebuilt") }
+        MaintenanceJob.register { done in checks.append("first"); done() }
+        MaintenanceJob.register { done in checks.append("rebuilt"); done() }
         MaintenanceJob.fire()
         XCTAssertEqual(checks, ["rebuilt"])
     }

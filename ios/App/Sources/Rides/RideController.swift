@@ -139,6 +139,7 @@ final class RideController: ObservableObject {
         openAsked = true
         let wall = wallClock()
         let autoEnd = autoStopOn
+        let announced = announcedEnd ?? { _ in nil }
         queue.async { [self] in
             // Nothing is being exported at launch: a staging folder left is from a run that was ended.
             RideController.removeLeftoverExports()
@@ -155,6 +156,12 @@ final class RideController: ObservableObject {
                     do { stale = try made.finishStaleRecovery(nowWallMs: wall) }
                     catch { made.repairBeforeStop = true; staleFailed = true }
                 }
+                // A ride whose automatic end a notice announced is ended as of that deadline once it has passed (the
+                // notifications lane keeps the deadline with the ride: RideNotices).
+                if autoEnd, stale == nil, !staleFailed, let id = lib.activeSummary?.id, let deadline = announced(id) {
+                    do { stale = try made.finishAnnouncedEnd(deadlineWallMs: deadline, nowWallMs: wall) }
+                    catch { made.repairBeforeStop = true; staleFailed = true }
+                }
                 let summary = lib.activeSummary
                 DispatchQueue.main.async { [self] in
                     storageReady = true; storageFailed = false; opening = false
@@ -163,6 +170,7 @@ final class RideController: ObservableObject {
                     // what that save may have written: no record steps until a stop succeeds.
                     if staleFailed { stepsHeld = true; staleRetry = true; stopFailed() } else if summary != nil { startTicking() }
                     if let stale { stopped(stale) }
+                    onRecovered?(summary?.id)
                     then?()
                     if warmRecent { loadRecent() }
                 }
@@ -492,12 +500,13 @@ final class RideController: ObservableObject {
             let deadlineWall: Int64? = counting ? recorder.autoStop?.nextDeadline.map { wall + ($0 - now) } : nil
             let state = activeState()
             DispatchQueue.main.async { [self] in
-                holdBackground(counting)
-                onCountdown?(deadlineWall)
                 if let wrote, epoch == rideEpoch { pause = .storageFull; recordingError = wrote; say(wrote, long: true) }
                 if let outcome { stopped(outcome); return }
-                // A stop or start since this step was queued owns the card now.
+                // A stop or start since this step was queued owns the card now, and its countdown (#721 r1 gate 7: a
+                // step in flight when the ride stopped never puts its countdown or background hold back).
                 guard epoch == rideEpoch else { return }
+                holdBackground(counting)
+                onCountdown?(deadlineWall)
                 active = state.0
                 latestPoint = state.1
             }
@@ -521,6 +530,10 @@ final class RideController: ObservableObject {
     /// The notifications lane: each step's running countdown deadline as a wall time (nil with none), and every stop.
     var onCountdown: ((Int64?) -> Void)?
     var onStopped: ((RideRecorder.StopOutcome?) -> Void)?
+    /// At launch: the announced automatic end of a recovered ride (its deadline as a wall time), and the ride that
+    /// resumed after recovery (nil when none did).
+    var announcedEnd: ((_ rideId: String) -> Int64?)?
+    var onRecovered: ((_ resumedRideId: String?) -> Void)?
     private var releaseBackgroundTime: (() -> Void)?
     private func holdBackground(_ want: Bool) {
         if want, releaseBackgroundTime == nil, let hold = backgroundTime() {

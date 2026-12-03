@@ -34,8 +34,10 @@ struct NoticeRequest: Equatable {
     /// When it should appear: nil now; else the wall time as local date and time fields, so a notice planned for a day
     /// follows the phone's zone, as Android's daily check does.
     var at: DateComponents?
+    /// Tells apart several planned notices of one kind and scooter (maintenance: the wall time each is for).
+    var tag = ""
 
-    var id: String { NoticeRequest.id(kind, scope) }
+    var id: String { NoticeRequest.id(kind, scope) + (tag.isEmpty ? "" : "@" + tag) }
     static func id(_ kind: NoticeKind, _ scope: String) -> String { "volt." + kind.rawValue + "." + scope }
 }
 
@@ -59,18 +61,18 @@ protocol NoticeCenter: AnyObject {
     func removePending(_ ids: [String])
     /// The ids showing and waiting (to tidy up after a relaunch).
     func current(_ answer: @escaping (_ delivered: [String], _ pending: [String]) -> Void)
-    /// A tap on one of Volt's notices: its kind and scope.
-    var tapped: ((NoticeKind, String) -> Void)? { get set }
+    /// A tap on one of Volt's notices: its kind, scope, title and text.
+    var tapped: ((NoticeKind, String, String, String) -> Void)? { get set }
 }
 
 /// iOS's notification center. The only code that imports UserNotifications' center.
 final class SystemNoticeCenter: NSObject, NoticeCenter, UNUserNotificationCenterDelegate {
     private let center = UNUserNotificationCenter.current()
-    var tapped: ((NoticeKind, String) -> Void)? {
-        didSet { if let held = heldTap, let tapped { heldTap = nil; tapped(held.0, held.1) } }
+    var tapped: ((NoticeKind, String, String, String) -> Void)? {
+        didSet { if let held = heldTap, let tapped { heldTap = nil; tapped(held.0, held.1, held.2, held.3) } }
     }
     /// A tap that launched Volt before anyone listened.
-    private var heldTap: (NoticeKind, String)?
+    private var heldTap: (NoticeKind, String, String, String)?
 
     override init() {
         super.init()
@@ -125,11 +127,13 @@ final class SystemNoticeCenter: NSObject, NoticeCenter, UNUserNotificationCenter
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
-        let info = response.notification.request.content.userInfo
+        let content = response.notification.request.content
+        let info = content.userInfo
         if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
            let raw = info["kind"] as? String, let kind = NoticeKind(rawValue: raw), let scope = info["scope"] as? String {
             DispatchQueue.main.async {
-                if let tapped = self.tapped { tapped(kind, scope) } else { self.heldTap = (kind, scope) }
+                if let tapped = self.tapped { tapped(kind, scope, content.title, content.body) }
+                else { self.heldTap = (kind, scope, content.title, content.body) }
             }
         }
         completionHandler()

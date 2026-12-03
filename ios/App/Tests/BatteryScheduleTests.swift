@@ -709,6 +709,80 @@ final class BatteryScheduleTests: XCTestCase {
 
     // MARK: the work policy
 
+    /// #721 r1 gate 8: the kept start survives a relaunch, so turning the plan off then still takes its notice back.
+    func testAStartSentNoticeIsTakenBackAfterARelaunch() throws {
+        try connect()
+        settle(5_000)
+        hub.visibleSource = { false }
+        hub.setManualStart(try tonight(23)); finish()
+        hub.setManual(true); finish()
+        let id = NoticeRequest.id(.chargeDone, scooter.id.uuidString)
+        XCTAssertNotNil(center.delivered[id])
+        XCTAssertEqual(settings.object(forKey: "charge_start_sent_scope") as? String, scooter.id.uuidString, "Android's keys")
+        // iOS ends Volt; it opens again over the same settings and the plan is turned off.
+        model.connection?.close()
+        model = makeModel()
+        try connect()
+        settle(5_000)
+        hub.setManual(false); finish()
+        XCTAssertNil(center.delivered[id], "the old start's notice goes with its plan")
+        XCTAssertNil(settings.object(forKey: "charge_start_sent_notice"))
+    }
+
+    /// #721 r1 gate 9: the result belongs to the scooter tested: its notice is taken back for that one, and the dialog
+    /// shows on its page only.
+    func testATestResultBelongsToTheScooterTested() throws {
+        try connect()
+        settle(60_000)
+        guard hub.testOffered, hub.view?.testBlockedReason == nil else { throw XCTSkip(hub.view?.testBlockedReason ?? "not offered") }
+        hub.visibleSource = { false }
+        XCTAssertNil(hub.startTest())
+        settle(500)
+        transport.scene.scooter.acknowledgesChanges = false
+        hub.cancelTest()
+        finish(60_000)
+        let id = NoticeRequest.id(.scheduleTest, scooter.id.uuidString)
+        guard center.delivered[id] != nil else { throw XCTSkip("the cancel came out clean: no notice to take back") }
+        var b = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:09", advertisedPid: SimulationScene.advertisedPid)
+        b.name = "B"
+        model.store.put(b)
+        model.select(b.id)
+        XCTAssertNil(hub.testDialog, "A's result never shows on B's page")
+        hub.testResultShown()
+        XCTAssertNil(center.delivered[id], "A's notice is the one taken back")
+        model.select(scooter.id)
+        XCTAssertNotNil(hub.testDialog)
+    }
+
+    /// The activity's Schedule now and Cancel test go through the hub's own entry points (the dialogs' buttons), once
+    /// per tap, only for the hold that is up, and refuse with the app's words otherwise.
+    @MainActor
+    func testTheActivitysScheduleNowIsTheDialogsOnceAndOnlyForItsHold() throws {
+        let liveCenter = FakeLiveActivityCenter()
+        AppModel.makeLiveActivityCenter = { liveCenter }
+        defer { AppModel.makeLiveActivityCenter = { SystemLiveActivityCenter() } }
+        model.connection?.close()
+        model = makeModel()
+        try beginMeasuring()
+        let live = try XCTUnwrap(model.notices.live)
+        live.visible = { true }
+        live.leaving()
+        let key = "volt:" + scooter.id.uuidString
+        XCTAssertEqual(liveCenter.up[key]?.state.kind, OngoingNotice.Kind.measuring.rawValue)
+        XCTAssertEqual(liveCenter.up[key]?.state.actionLabel, TextCatalog.string("service_action_schedule_now"))
+        // Another hold's key refuses, and nothing is written.
+        let before = transport.changes.count
+        XCTAssertNotNil(live.perform(action: OngoingNotice.Action.scheduleChargeNow.rawValue, key: "volt:" + UUID().uuidString))
+        XCTAssertEqual(transport.changes.count, before)
+        // Its own: the dialog's Schedule now (the window arms); a second tap while it is in flight does nothing.
+        XCTAssertNil(live.perform(action: OngoingNotice.Action.scheduleChargeNow.rawValue, key: key))
+        XCTAssertTrue(hub.arming || !hub.measuring)
+        _ = live.perform(action: OngoingNotice.Action.scheduleChargeNow.rawValue, key: key)
+        finish()
+        XCTAssertEqual(features(transport.changes).filter { $0 == "timed_charging" }.count, 1, "one tap, one operation")
+        XCTAssertFalse(hub.measuring)
+    }
+
     func testATestHoldsTheConnection() throws {
         try connect()
         settle(60_000)

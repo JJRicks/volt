@@ -88,9 +88,9 @@ private struct BatteryContent: View {
         .sheet(item: $picking) { pick in TimePickerSheet(pick: pick, done: { picked(pick, $0, $1) }) }
         .alert(alertTitle, isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking,
                actions: alertActions, message: { Text(alertMessage($0)) })
-        .alert(hub.testResult.map(L.testResultTitle) ?? "", isPresented: Binding(get: { hub.testResult != nil }, set: { if !$0 { hub.testResult = nil } }),
-               presenting: hub.testResult, actions: { _ in Button(L.ok, role: .cancel) { hub.testResult = nil } },
-               message: { Text(L.testResultText($0)).onAppear { hub.testResultShown() } })
+        .alert(hub.testDialog?.title ?? "", isPresented: Binding(get: { hub.testDialog != nil }, set: { if !$0 { hub.testDialogDone() } }),
+               actions: { Button(L.ok, role: .cancel) { hub.testDialogDone() } },
+               message: { Text(hub.testDialog?.text ?? "").onAppear { hub.testDialogShown() } })
     }
 
     private func clearLater() {
