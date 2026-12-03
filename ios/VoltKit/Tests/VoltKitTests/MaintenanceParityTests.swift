@@ -38,7 +38,7 @@ final class MaintenanceParityTests: XCTestCase {
             let prefs = Prefs(), poster = Poster()
             let keeper = MaintenanceKeeper(prefs)
             var scope = ""
-            var clock: Int64 = 0
+            var clock: Int64 = 1_772_000_000_000   // the exporter's T0
             for step in script["steps"] as! [[String: Any]] {
                 steps += 1
                 let line = step["step"] as! String
