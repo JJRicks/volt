@@ -31,7 +31,8 @@ public final class BackupWriters {
     private let lock = NSLock()
     public private(set) var paused = false
     public init() {}
-    public func register(_ writer: Writer) { lock.lock(); writers.append(writer); lock.unlock() }
+    /// Adds a writer; one of the same name is replaced (the app's model, made again after a restore).
+    public func register(_ writer: Writer) { lock.lock(); writers.removeAll { $0.name == writer.name }; writers.append(writer); lock.unlock() }
 
     /// Pauses every writer, or throws with the first one's reason (a ride being recorded: Android's
     /// "Stop the current recording first"), pausing none. Twice is refused (maintenance already in progress).

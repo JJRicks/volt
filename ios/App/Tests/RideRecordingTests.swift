@@ -310,7 +310,7 @@ final class RideRecordingTests: XCTestCase {
         model.store.put(other)
         XCTAssertNil(model.connect(other.id))
         XCTAssertEqual(model.rides.message?.text, "Stop the current recording first")
-        XCTAssertFalse(model.forget(scooter.id, ownerConfirmedSaved: true))
+        XCTAssertFalse(model.forgetAfterBackup(scooter.id))
         XCTAssertFalse(model.startSimulation().isSimulated)
         XCTAssertEqual(model.activeScooter?.id, scooter.id)
         XCTAssertEqual(model.rides.stop(), .stopped)
@@ -582,12 +582,12 @@ final class RideRecordingTests: XCTestCase {
         model.rides.open()
         XCTAssertTrue(model.rides.awaitingLibrary)
         XCTAssertEqual(model.scooterChangeUnavailable(), L.serviceStarting)
-        XCTAssertFalse(model.forget(other.id, ownerConfirmedSaved: true))
+        XCTAssertFalse(model.forgetAfterBackup(other.id))
         XCTAssertEqual(model.rides.message?.text, "Your local scooter service is starting.")
         spin { self.model.rides.storageReady }
         gate.signal()
         XCTAssertNil(model.scooterChangeUnavailable())
-        XCTAssertTrue(model.forget(other.id, ownerConfirmedSaved: true))
+        XCTAssertTrue(model.forgetAfterBackup(other.id))
         // A failed open keeps refusing.
         let failing = RideController(root: root, settings: settings, clock: clock, makeLibrary: { _ in throw RideLibraryError.cannotList })
         failing.open()

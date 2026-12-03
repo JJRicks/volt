@@ -118,7 +118,7 @@ final class MaintenanceTests: XCTestCase {
         let id = scooter.id.uuidString
         model.maintenance.change(id) { $0.on = true }
         settings.set("{}", forKey: MaintenanceStore.seenKey(id))
-        XCTAssertTrue(model.forget(scooter.id, ownerConfirmedSaved: true))
+        XCTAssertTrue(model.forgetAfterBackup(scooter.id))
         XCTAssertNil(settings.string(forKey: MaintenanceStore.key(id)))
         XCTAssertNil(settings.string(forKey: MaintenanceStore.seenKey(id)))
     }

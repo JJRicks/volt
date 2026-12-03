@@ -138,23 +138,23 @@ final class AppModel: ObservableObject {
         return scooter
     }
 
-    /// Every key Forget would delete (the saved one, and a pending new one if any), shown so the owner can save them
-    /// first (masked until revealed). Empty: no key stored.
+    /// Every key Forget would delete (the saved one, and a pending new one if any), shown on Forget's sheet to copy
+    /// (masked until revealed).
     func keysToSaveBeforeForgetting(_ id: UUID) -> [(key: String, pending: Bool)] {
-        if backupHoldsKeys(id) { return [] }
         let saved = keys.keyText(for: id)
         return keys.keysForForget(id).map { ($0, $0 != saved) }
     }
 
-    /// Android's evidence for Forget (KeyBackups): a backup saved on this phone holds every key Forget would delete.
-    func backupHoldsKeys(_ id: UUID) -> Bool { AppBackup.backedUpAt(settings: settings, keys: keys, id) > 0 }
+    /// Android's evidence for Forget (KeyBackups): a backup saved on this phone holds the scooter's owner key. Its time
+    /// (ms), else 0.
+    func backupHeldAt(_ id: UUID) -> Int64 { AppBackup.backedUpAt(settings: settings, keys: keys, id) }
+    func backupHoldsKeys(_ id: UUID) -> Bool { backupHeldAt(id) > 0 }
 
-    /// Forgets a scooter and its key. Refused (false) while it has a key the owner hasn't confirmed saving: no path drops
-    /// an owner key without a saved copy (ForgetGate).
+    /// Forgets a scooter and its keys. Refused (false) for an owner scooter until a saved backup holds its key
+    /// (MoreScreen.forgetOwner, KeyBackups): no path drops an owner key without a saved backup.
     @discardableResult
-    func forget(_ id: UUID, ownerConfirmedSaved: Bool) -> Bool {
-        let hasAnyKey = keys.hasKey(for: id) || keys.hasPending(for: id)
-        guard ForgetGate.mayForget(hasKey: hasAnyKey, ownerConfirmedSaved: ownerConfirmedSaved || backupHoldsKeys(id)) else { return false }
+    func forget(_ id: UUID) -> Bool {
+        guard AppBackup.mayForget(hasKey: keys.hasKey(for: id), backedUp: backupHoldsKeys(id)) else { return false }
         if refuseScooterChange() { return false }
         if connection?.scooterID == id { dropConnection() }
         try? keys.remove(for: id)

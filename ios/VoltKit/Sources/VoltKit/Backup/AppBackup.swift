@@ -86,10 +86,14 @@ public enum AppBackup {
     /// A `.voltbackup` of the chosen categories from this phone's live data, written to `destination` with every writer
     /// paused. When the categories include Scooters, KeyBackups' record (a fingerprint and the time, never the key) is
     /// written for each scooter with a key once the file is complete, as BackupActivity.recordKeys does after the save.
-    public static func write(_ storage: AppBackupStorage, to destination: URL, password: String, categories: [String], now: Date = Date()) throws {
+    /// `record: false` writes no record and returns what to record once the file reaches where the rider put it (the
+    /// screens: the file is written to a private folder first, then exported; a cancelled export records nothing).
+    @discardableResult
+    public static func write(_ storage: AppBackupStorage, to destination: URL, password: String, categories: [String], now: Date = Date(),
+                             record: Bool = true) throws -> HeldKeys {
         try storage.writers.whilePaused {
             let live = try storage.preferences()
-            let held = categories.contains("scooters") ? KeyBackups.held(try BackupArchive.profiles(live)) : [:]
+            let held = HeldKeys(keys: categories.contains("scooters") ? KeyBackups.held(try BackupArchive.profiles(live)) : [:])
             let temporary = destination.deletingLastPathComponent().appendingPathComponent("." + destination.lastPathComponent + ".partial")
             let sink = try FileSink(creating: temporary)
             do {
@@ -98,32 +102,48 @@ public enum AppBackup {
                 try sink.close()
                 try Durable.replace(temporary, destination)
             } catch { try? sink.close(sync: false); try? FileManager.default.removeItem(at: temporary); throw error }
-            // The file is saved: Forget and Replace everything may now let these keys go.
-            let stamp = Int64((now.timeIntervalSince1970 * 1000).rounded(.down))
-            let prefs = UserDefaultsPrefStorage(storage.defaults)
-            for (key, fingerprint) in held.sorted(by: { $0.key < $1.key }) { prefs.set(.string(KeyBackups.value(fingerprint, stamp)), "app_settings", key) }
-            _ = storage.defaults.synchronize()
+            if record { recordKeys(storage, held, now: now) }
+            return held
         }
     }
-
-    /// KeyBackups' rule for Forget on an owner scooter (MoreScreen.forgetOwner): offered when the scooter has no key, or a
-    /// saved backup holds every key Forget would delete. Android's evidence: the fingerprint record of this profile ID and
-    /// key, written once a backup holding Scooters reached its file.
-    public static func mayForget(_ storage: AppBackupStorage, _ scooter: UUID) -> Bool {
-        storage.keys.keysForForget(scooter).isEmpty || backedUpAt(storage, scooter) > 0
+    /// The KeyBackups records a written backup holds (key → fingerprint), never a key.
+    public struct HeldKeys: Sendable { let keys: [String: String]; public var isEmpty: Bool { keys.isEmpty }; public static let empty = HeldKeys(keys: [:]) }
+    /// BackupActivity.recordKeys: once the backup's file is saved, Forget and Replace everything may let these keys go.
+    public static func recordKeys(_ storage: AppBackupStorage, _ held: HeldKeys, now: Date = Date()) {
+        guard !held.isEmpty else { return }
+        let stamp = Int64((now.timeIntervalSince1970 * 1000).rounded(.down))
+        let prefs = UserDefaultsPrefStorage(storage.defaults)
+        for (key, fingerprint) in held.keys.sorted(by: { $0.key < $1.key }) { prefs.set(.string(KeyBackups.value(fingerprint, stamp)), "app_settings", key) }
+        _ = storage.defaults.synchronize()
     }
-    /// When a saved backup holds this scooter's key: that backup's time (ms since 1970), else 0. A pending new key (one
-    /// waiting for its owner check) is never in a backup, so a scooter holding one answers 0.
+
+    /// KeyBackups' rule for Forget on an owner scooter (MoreScreen.forgetOwner): offered when the scooter has no saved
+    /// owner key, or a saved backup holds that key. Android's evidence: the fingerprint record of this profile ID and
+    /// key, written once a backup holding Scooters reached its file. (A pending new key, the iPhone's key typed again and
+    /// waiting for its owner check, is never in a backup and isn't yet the scooter's owner key: Forget's sheet shows it to
+    /// copy, and it goes with the scooter.)
+    public static func mayForget(_ storage: AppBackupStorage, _ scooter: UUID) -> Bool {
+        !storage.keys.hasKey(for: scooter) || backedUpAt(storage, scooter) > 0
+    }
+    /// The rule itself: a scooter without an owner key forgets like any other; one with a key needs a saved backup of it.
+    public static func mayForget(hasKey: Bool, backedUp: Bool) -> Bool { !hasKey || backedUp }
+    /// When a saved backup holds this scooter's owner key: that backup's time (ms since 1970), else 0.
     public static func backedUpAt(_ storage: AppBackupStorage, _ scooter: UUID) -> Int64 {
         backedUpAt(settings: storage.defaults, keys: storage.keys, scooter)
     }
     /// The same over the app's own settings and key store (AppModel's Forget).
     public static func backedUpAt(settings: UserDefaults, keys: OwnerKeyStore, _ scooter: UUID) -> Int64 {
-        guard let key = keys.keyText(for: scooter), keys.keysForForget(scooter) == [key],
+        guard let key = keys.keyText(for: scooter),
               case let .string(record)? = UserDefaultsPrefStorage(settings).value("app_settings", KeyBackups.key(scooter.uuidString), as: .string) else { return 0 }
         var app = OrderedMap<BackupValue>()
         app.put(KeyBackups.key(scooter.uuidString), .string(record))
         return KeyBackups.savedAt(app, scooter.uuidString, key)
+    }
+    /// What recordKeys writes for one scooter's current owner key (tests, and nothing else, call it directly).
+    public static func recordSaved(settings: UserDefaults, keys: OwnerKeyStore, _ scooter: UUID, now: Date = Date()) {
+        guard let key = keys.keyText(for: scooter) else { return }
+        let stamp = Int64((now.timeIntervalSince1970 * 1000).rounded(.down))
+        UserDefaultsPrefStorage(settings).set(.string(KeyBackups.value(KeyBackups.fingerprint(scooter.uuidString, key), stamp)), "app_settings", KeyBackups.key(scooter.uuidString))
     }
 }
 

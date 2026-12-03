@@ -368,11 +368,10 @@ final class AppBackupStoresTests: XCTestCase {
         XCTAssertTrue(AppBackup.mayForget(p.storage, a))
         XCTAssertEqual(AppBackup.backedUpAt(p.storage, a), 1_800_000_000_000)
         try assertNoKeyOutsideKeychain(p, [keyA])
-        // A pending new key is in no backup: Forget asks again until it is saved and backed up.
+        // A pending new key (not yet the owner key) doesn't change the answer: the saved backup holds the owner key.
         try p.storage.keys.savePending("0A0B0C0D0E0F", for: a)
-        XCTAssertFalse(AppBackup.mayForget(p.storage, a))
-        p.storage.keys.discardPending(for: a)
         XCTAssertTrue(AppBackup.mayForget(p.storage, a))
+        p.storage.keys.discardPending(for: a)
         let q = try phone("second")
         let again = try AppBackup.stage(q.storage, file: file, password: "a long backup password")
         XCTAssertEqual(again.profiles.map(\.id), [A, B])

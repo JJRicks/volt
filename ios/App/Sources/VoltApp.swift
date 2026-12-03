@@ -5,11 +5,16 @@ import VoltKit
 
 @main
 struct VoltApp: App {
-    @StateObject private var model: AppModel
+    @StateObject private var session: AppSession
 
     init() {
         // Before anything opens a store or reads a setting, a scooter, a ride or a recording (AppBackupHost).
         AppBackupHost.launch()
+        _session = StateObject(wrappedValue: AppSession(make: VoltApp.makeModel))
+    }
+
+    /// The app's model; made again after Back up & restore closes (AppSession.restart).
+    static func makeModel() -> AppModel {
         let model: AppModel
         #if DEBUG
         if let demo = RenderSetup.current {
@@ -24,7 +29,7 @@ struct VoltApp: App {
         model = AppModel(storage: UserDefaultsScooterListStorage(), secrets: KeychainSecretBackend())
         #endif
         AppBackupHost.register(model)
-        _model = StateObject(wrappedValue: model)
+        return model
     }
 
     /// The ten-second background stop's time: iOS suspends an app soon after it leaves the screen, so its timer runs
@@ -45,12 +50,7 @@ struct VoltApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environmentObject(model)
-                .environmentObject(model.bluetooth)
-                #if DEBUG
-                .hardwareSweepHook(model)
-                #endif
+            AppSessionRoot(session: session)
         }
     }
 }

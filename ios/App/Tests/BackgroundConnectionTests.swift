@@ -365,7 +365,7 @@ final class BackgroundConnectionTests: XCTestCase {
         _ = try openAndConnect()
         model.disconnect()
         XCTAssertNotNil(LastKnownStore(defaults: settings).load(scooter.id))
-        XCTAssertTrue(model.forget(scooter.id, ownerConfirmedSaved: true))
+        XCTAssertTrue(model.forgetAfterBackup(scooter.id))
         XCTAssertNil(LastKnownStore(defaults: settings).load(scooter.id))
     }
 

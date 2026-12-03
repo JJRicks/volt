@@ -37,9 +37,9 @@ final class BackupLaunchTests: XCTestCase {
         XCTAssertFalse(storage.writers.paused)
     }
 
-    /// Forget on an owner scooter: without a saved backup it needs the owner's own confirmation (the iPhone's sheet);
-    /// once a backup holding Scooters is saved (AppBackup.write records KeyBackups' fingerprint), Forget goes ahead on
-    /// that evidence and the sheet has no key left to save; a pending new key (in no backup) asks again.
+    /// Forget on an owner scooter follows Android: refused until a saved backup holds its key (no confirmation of the
+    /// owner's own counts); once a backup holding Scooters is saved (AppBackup.write records KeyBackups' fingerprint),
+    /// Forget goes ahead; a key changed since the backup needs a new one.
     func testForgetTakesASavedBackupAsEvidence() throws {
         let secrets = InMemorySecretBackend(), list = InMemoryScooterListStorage()
         let model = AppModel(storage: list, secrets: secrets, settings: settings, ridesRoot: folder)
@@ -50,25 +50,28 @@ final class BackupLaunchTests: XCTestCase {
         }
         XCTAssertFalse(model.backupHoldsKeys(id))
         XCTAssertEqual(model.keysToSaveBeforeForgetting(id).count, 1)
-        XCTAssertFalse(model.forget(id, ownerConfirmedSaved: false))
+        XCTAssertFalse(model.forget(id))
 
         let storage = try AppBackupStorage(root: folder.appendingPathComponent("stores"), defaults: settings, scooters: SavedScooterStore(storage: list),
                                            secrets: secrets, versionCode: 1, history: SQLiteHistoryDatabase(), layouts: FixtureLayoutReader())
         try AppBackup.write(storage, to: folder.appendingPathComponent("phone.voltbackup"), password: "a long backup password", categories: ["scooters"])
         XCTAssertTrue(model.backupHoldsKeys(id))
-        XCTAssertTrue(model.keysToSaveBeforeForgetting(id).isEmpty)
-
-        try model.keys.savePending("2A3B4C5D6E7F", for: id)
-        XCTAssertFalse(model.backupHoldsKeys(id), "a pending key is in no backup")
-        XCTAssertFalse(model.forget(id, ownerConfirmedSaved: false))
-        model.keys.discardPending(for: id)
+        XCTAssertGreaterThan(model.backupHeldAt(id), 0)
 
         // The other scooter's key changed after the backup: its record no longer matches.
         try model.keys.save("3A4B5C6D7E8F", for: other)
         XCTAssertFalse(model.backupHoldsKeys(other))
 
-        XCTAssertTrue(model.forget(id, ownerConfirmedSaved: false))
+        XCTAssertTrue(model.forget(id))
         XCTAssertNil(model.store.scooter(id))
         XCTAssertNil(model.keys.keyText(for: id))
+    }
+}
+
+extension AppModel {
+    /// Tests: KeyBackups' record of a saved backup holding this scooter's key (what AppBackup.write records), then Forget.
+    func forgetAfterBackup(_ id: UUID) -> Bool {
+        AppBackup.recordSaved(settings: settings, keys: keys, id)
+        return forget(id)
     }
 }
