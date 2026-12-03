@@ -14,6 +14,7 @@ final class RangeSourceAppTests: XCTestCase {
     private var model: AppModel!
     private var scooter: SavedScooter!
     private var root: URL!
+    private var transport: RenderSimulatedTransport?
 
     override func setUp() {
         suite = "volt-range-source-tests-\(UUID().uuidString)"
@@ -22,7 +23,11 @@ final class RangeSourceAppTests: XCTestCase {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("range-source-\(UUID().uuidString)")
         model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
                          makeScheduler: { [unowned self] in self.clock }, policyClock: clock, ridesRoot: root)
-        model.makeTransport = { [unowned self] _, _ in RenderSimulatedTransport(scheduler: self.clock, peripheral: self.scooter.peripheralID!) }
+        model.makeTransport = { [unowned self] _, _ in
+            let t = RenderSimulatedTransport(scheduler: self.clock, peripheral: self.scooter.peripheralID!)
+            self.transport = t
+            return t
+        }
         scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
         model.store.put(scooter)
         try? model.keys.save(RenderSetup.demoKey, for: scooter.id)
@@ -51,7 +56,8 @@ final class RangeSourceAppTests: XCTestCase {
         }
     }
 
-    /// Connected and reporting: the ride controller opened, the owner check passed, readings in.
+    /// Connected and reporting: the ride controller opened, the owner check passed, and a status report in: 50% and
+    /// the scooter's own 40 km.
     private func connect() throws -> ScooterConnection {
         model.appVisible(true)
         let end = Date().addingTimeInterval(30)
@@ -59,6 +65,10 @@ final class RangeSourceAppTests: XCTestCase {
         clock.advance(3_000)
         let c = try XCTUnwrap(model.connection)
         XCTAssertEqual(c.phase, .ready)
+        transport?.home(batteryPercent: 50, rangeKm: 40)
+        clock.advance(500)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        c.refresh()
         return c
     }
 

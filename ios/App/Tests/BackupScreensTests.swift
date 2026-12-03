@@ -357,11 +357,10 @@ final class BackupScreensTests: XCTestCase {
     /// Range source (range_source_<id>) goes with the scooter's preferences both ways: Android's backup brings scooter A's
     /// Learned choice to the iPhone under the id the iPhone reads it by, and an iPhone backup of it restores elsewhere.
     func testRangeSourceIsBackedUpAndRestored() throws {
+        // A fresh phone (Replace everything by default): nothing of its own to lose.
         let p = try phone("range-source")
-        _ = try withScooterC(p)
         let f = flow(p, .restore)
         try unlock(f)
-        f.setReplaceAll(true)
         f.next(); f.apply()
         XCTAssertEqual(f.status, L.backupRestored)
         let a = try XCTUnwrap(UUID(uuidString: Self.A)).uuidString
