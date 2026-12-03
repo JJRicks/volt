@@ -388,7 +388,8 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(model.forget(s.id))
         XCTAssertEqual(model.saved.count, 1)
         XCTAssertEqual(model.keysToSaveBeforeForgetting(s.id).map(\.key), ["860012345678", "ABCDEF012345"], "every key Forget would delete: saved and pending")
-        XCTAssertTrue(model.forgetAfterBackup(s.id))
+        XCTAssertFalse(model.forgetAfterBackup(s.id), "no backup holds the pending key")
+        XCTAssertTrue(model.forgetAfterBackup(s.id, pendingKeySaved: true))
         XCTAssertTrue(model.saved.isEmpty)
         XCTAssertTrue(secrets.accounts.isEmpty)
     }
@@ -444,15 +445,18 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(shown.map(\.pending), [false, true])
         XCTAssertFalse(model.forget(s.id))
         XCTAssertTrue(model.keys.hasPending(for: s.id))
-        XCTAssertTrue(model.forgetAfterBackup(s.id))
+        XCTAssertFalse(model.forgetAfterBackup(s.id), "a backup of the saved key doesn't cover the pending one (#724 review 1)")
+        XCTAssertTrue(model.keys.hasPending(for: s.id))
+        XCTAssertTrue(model.forgetAfterBackup(s.id, pendingKeySaved: true))
         XCTAssertFalse(model.keys.hasPending(for: s.id))
-        // A pending key alone (no owner key saved): not yet the scooter's owner key, so Android's rule lets it go; Forget's
-        // sheet shows it to copy first.
+        // A pending key alone (no owner key saved): no backup holds it either, so Forget's sheet shows it to copy and
+        // waits for the owner's word that it's saved.
         let t = SavedScooter(hardwareAddress: "22:22:33:44:55:66")
         model.store.put(t)
         try model.keys.savePending("ABCDEF012345", for: t.id)
         XCTAssertEqual(model.keysToSaveBeforeForgetting(t.id).map(\.key), ["ABCDEF012345"])
-        XCTAssertTrue(model.forget(t.id))
+        XCTAssertFalse(model.forget(t.id))
+        XCTAssertTrue(model.forget(t.id, pendingKeySaved: true))
     }
 
     func testAPendingKeySurvivesStopsThatArentARefusal() throws {

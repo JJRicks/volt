@@ -198,8 +198,8 @@ final class BackupLaunchTests: XCTestCase {
 
 extension AppModel {
     /// Tests: KeyBackups' record of a saved backup holding this scooter's key (what AppBackup.write records), then Forget.
-    func forgetAfterBackup(_ id: UUID) -> Bool {
+    func forgetAfterBackup(_ id: UUID, pendingKeySaved: Bool = false) -> Bool {
         AppBackup.recordSaved(settings: settings, keys: keys, id)
-        return forget(id)
+        return forget(id, pendingKeySaved: pendingKeySaved)
     }
 }
