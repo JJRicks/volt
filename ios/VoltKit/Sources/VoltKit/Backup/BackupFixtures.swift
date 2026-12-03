@@ -24,8 +24,25 @@ public struct FixtureHistoryDatabase: HistoryDatabase {
         }
         return result
     }
+    /// BackupTestStore.mergeHistory: rows are pid,key,wall,value, unique on pid,key,wall; this phone's row wins.
     public func merge(live: URL?, incoming: URL, mapping: [String: String], out: URL) throws {
-        throw BackupError.io("Not part of staging")
+        var merged = OrderedMap<String>()
+        if let live { for row in try rows(live) { let f = row.components(separatedBy: ","); merged.put(f[0] + "," + f[1] + "," + f[2], row) } }
+        for row in try rows(incoming) {
+            let f = row.components(separatedBy: ",")
+            guard let target = mapping[f[0]] else { continue }
+            let key = target + "," + f[1] + "," + f[2]
+            if !merged.contains(key) { merged.put(key, key + "," + f[3]) }
+        }
+        var text = Self.FAKE_DB
+        for row in merged.keys.map({ merged[$0]! }) { text += row + "\n" }
+        try FileManager.default.createDirectory(at: out.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: out)
+    }
+    private func rows(_ database: URL) throws -> [String] {
+        guard FileManager.default.fileExists(atPath: database.path) else { return [] }
+        let text = String(decoding: try Data(contentsOf: database), as: UTF8.self)
+        return text.components(separatedBy: "\n").filter { !$0.isEmpty && $0 != "VOLTTESTDB" }
     }
 }
 

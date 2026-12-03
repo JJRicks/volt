@@ -106,15 +106,17 @@ final class MemorySink: ByteSink {
     private(set) var bytes: [UInt8] = []
     func write(_ data: UnsafeRawBufferPointer) throws { bytes.append(contentsOf: data) }
 }
-/// Bytes written to a file, synced on close.
+/// Bytes written to a file, flushed on close with the full flush (Durable.sync: F_FULLFSYNC on Apple platforms).
 final class FileSink: ByteSink {
     private let handle: FileHandle
+    private let url: URL
     private(set) var written: Int64 = 0
     init(creating url: URL) throws {
         guard FileManager.default.createFile(atPath: url.path, contents: nil), let handle = FileHandle(forWritingAtPath: url.path) else {
             throw BackupError("backup_engine_there_not_enough_available")
         }
         self.handle = handle
+        self.url = url
     }
     func write(_ bytes: UnsafeRawBufferPointer) throws {
         guard bytes.count > 0 else { return }
@@ -122,7 +124,11 @@ final class FileSink: ByteSink {
         written += Int64(bytes.count)
     }
     func close(sync: Bool = true) throws {
-        do { if sync { try handle.synchronize() }; try handle.close() } catch { throw BackupError("backup_engine_there_not_enough_available") }
+        if sync {
+            guard Durable.sync(handle.fileDescriptor) else { try? handle.close(); throw BackupError("backup_engine_there_not_enough_available") }
+            Durable.observer?(.flushed(url.path))
+        }
+        do { try handle.close() } catch { throw BackupError("backup_engine_there_not_enough_available") }
     }
 }
 

@@ -151,17 +151,62 @@ public final class RealDataDigest {
         for (java.util.zip.ZipEntry e; (e = zip.getNextEntry()) != null; ) {
             String name = e.getName();
             boolean prefs = name.endsWith(".bin") && (name.startsWith("prefs/") || name.equals("preferences.bin"));
+            boolean manifest = name.equals("manifest.bin");
             java.security.MessageDigest sha = java.security.MessageDigest.getInstance("SHA-256");
-            java.io.ByteArrayOutputStream kept = prefs ? new java.io.ByteArrayOutputStream() : null;
+            java.io.ByteArrayOutputStream kept = prefs || manifest ? new java.io.ByteArrayOutputStream() : null;
             long size = 0;
             byte[] buffer = new byte[65536];
             for (int n; (n = zip.read(buffer)) != -1; ) { sha.update(buffer, 0, n); size += n; if (kept != null) kept.write(buffer, 0, n); }
             d.put("entry " + name, size + " " + hex(sha.digest()));
-            if (kept != null) {
+            if (manifest) manifest(kept.toByteArray(), d);
+            else if (kept != null) {
                 try { d.put("prefs " + name, typeCounts(AppDataArchive.decodePreferences(kept.toByteArray(), !name.equals("preferences.bin")))); }
                 catch (IOException unreadable) { /* left out on both sides */ }
             }
         }
+    }
+    /**
+     * The manifest's fields one by one (ReplayDigest+Backup.swift manifestFields): format, version, the creation time
+     * (its own field, as the one a rewrite changes), the app version code, and for a version 2 backup the registry
+     * version, the complete flag, each category's item count and bytes and the number of saved scooters; for a ride file
+     * the number of scooters; then the entry count and total bytes. Never a scooter's id, name or serial, nor a path.
+     * An unreadable manifest is one field, "manifest" = "unreadable".
+     */
+    static void manifest(byte[] bytes, Map<String, String> d) {
+        Map<String, String> m = new LinkedHashMap<>();
+        try {
+            java.io.DataInputStream in = new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes));
+            String format = in.readUTF();
+            m.put("manifest format", format);
+            m.put("manifest version", String.valueOf(in.readInt()));
+            m.put("manifest created", String.valueOf(in.readLong()));
+            if (format.equals(BackupArchive.FORMAT)) {
+                m.put("manifest appVersionCode", String.valueOf(in.readInt()));
+                m.put("manifest registry", String.valueOf(in.readInt()));
+                m.put("manifest complete", String.valueOf(in.readBoolean()));
+                StringBuilder categories = new StringBuilder();
+                for (int i = 0, n = in.readInt(); i < n; i++) {
+                    String id = in.readUTF(); int items = in.readInt(); long size = in.readLong();
+                    categories.append(i == 0 ? "" : " ").append(id).append('=').append(items).append('/').append(size);
+                }
+                m.put("manifest categories", categories.toString());
+                int profiles = in.readInt();
+                for (int i = 0; i < profiles; i++) { in.readUTF(); in.readUTF(); in.readUTF(); }
+                m.put("manifest profiles", String.valueOf(profiles));
+            } else if (format.equals("volt-full-app-data")) {
+                m.put("manifest appVersionCode", String.valueOf(in.readInt()));
+            } else if (format.equals("volt-ride-backup")) {
+                int profiles = in.readInt();
+                for (int i = 0; i < profiles; i++) { in.readUTF(); in.readUTF(); }
+                m.put("manifest profiles", String.valueOf(profiles));
+            } else throw new IOException("unknown format");
+            m.put("manifest entries", String.valueOf(in.readInt()));
+            m.put("manifest total", String.valueOf(in.readLong()));
+        } catch (IOException unreadable) {
+            m.clear();
+            m.put("manifest", "unreadable");
+        }
+        d.putAll(m);
     }
     /** "namespace:type=count,…" for each namespace holding keys (types: string, boolean, int, long, float, stringSet). */
     static String typeCounts(Map<String, Map<String, Object>> prefs) {
