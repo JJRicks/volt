@@ -312,13 +312,23 @@ final class RelaunchTests: XCTestCase {
     /// store opens), then makes the model; only then does the app delegate make the one central, so a relaunch that
     /// arrives while a restore was mid-way meets the recovered data. With no model (recovery needs the owner), no
     /// central is made and nothing is restored.
-    func testTheAppDelegateMakesNoCentralWithoutAModel() {
-        let kept = VoltAppDelegate.model
-        defer { VoltAppDelegate.model = kept }
-        VoltAppDelegate.model = nil
+    func testTheAppDelegateMakesNoCentralWithoutAModelOrARecoveredRestore() {
+        let kept = VoltAppDelegate.model, keptRecovered = VoltAppDelegate.recovered
+        defer { VoltAppDelegate.model = kept; VoltAppDelegate.recovered = keptRecovered }
         let before = BluetoothHub.centralsMade
+        VoltAppDelegate.model = nil
+        XCTAssertTrue(VoltAppDelegate().application(UIApplication.shared, didFinishLaunchingWithOptions: [.bluetoothCentrals: ["x"]]))
+        // A restore interrupted mid-way whose recovery needs the owner: the stores stay closed, nothing is restored.
+        let p = process()
+        VoltAppDelegate.model = p.model
+        VoltAppDelegate.recovered = { false }
         XCTAssertTrue(VoltAppDelegate().application(UIApplication.shared, didFinishLaunchingWithOptions: [.bluetoothCentrals: ["x"]]))
         XCTAssertEqual(BluetoothHub.centralsMade, before)
+        XCTAssertNil(p.model.bluetooth.onRestored, "startAtLaunch never ran (it sets the relaunch handler)")
+        // Recovered: the handler is set (the central itself waits for Bluetooth to be allowed).
+        VoltAppDelegate.recovered = { true }
+        XCTAssertTrue(VoltAppDelegate().application(UIApplication.shared, didFinishLaunchingWithOptions: nil))
+        XCTAssertNotNil(p.model.bluetooth.onRestored)
     }
 
     /// DEBUG: iOS relaunches with no arguments, so the wake log's own carry over to a background launch; the hold and the

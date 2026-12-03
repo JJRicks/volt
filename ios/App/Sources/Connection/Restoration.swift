@@ -87,11 +87,14 @@ final class RestorationHost {
 /// The app delegate, for the launch itself (didFinishLaunching runs before any scene, in a background relaunch too):
 /// the one central is made there, after the model, before anything else touches Bluetooth.
 final class VoltAppDelegate: NSObject, UIApplicationDelegate {
-    /// The model VoltApp made (VoltApp.init runs first).
+    /// The model VoltApp made (VoltApp.init runs first, after the backup restore's own launch recovery).
     static var model: AppModel?
+    /// Whether launch recovery finished (AppBackupHost.launch). If it needs the owner, the stores stay closed and
+    /// nothing is restored: no central, no relaunch work.
+    static var recovered: () -> Bool = { AppBackupHost.recoveryError == nil }
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        guard let model = VoltAppDelegate.model else { return true }
+        guard let model = VoltAppDelegate.model, VoltAppDelegate.recovered() else { return true }
         #if DEBUG
         if RenderSetup.current != nil { return true } // renders never touch Bluetooth
         // iOS names the centrals it is restoring (bluetoothCentrals) when it relaunched Volt for them.
