@@ -62,6 +62,7 @@ struct NotificationsOffLine: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button(L.notificationsAllow) { notices.allowTapped() }
                     .font(VoltType.caption.font.weight(.semibold))
+                    .foregroundStyle(VoltPalette.accentText)
                     .accessibilityHint(L.notificationsAllowDescription)
             }
             .accessibilityIdentifier("notifications_off")
