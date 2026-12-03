@@ -1,0 +1,140 @@
+// Data & history (Android's HubPages.DATA_STORAGE, MoreScreen.dataHistory), opened from the Data page's storage row:
+// Live Stats detail (comfortable or dense), the readings history switch, the local storage card (used of 50 MiB, a bar,
+// each tier's saved samples and how long it keeps them, the storage state), and clearing one scooter's history or all.
+// Ride auto-save belongs to the rides' export work and isn't on the iPhone yet.
+import SwiftUI
+import VoltKit
+
+struct DataStorageView: View {
+    @EnvironmentObject private var model: AppModel
+    @AppStorage("stats_density") private var density = "comfortable"
+    @State private var storage: TelemetryHistory.Storage?
+    @State private var confirmAll: Bool?
+    @State private var note: String?
+
+    var body: some View {
+        VoltPage(title: L.dataStorageTitle) {
+            UnitsField(title: L.statsDetail, options: [(L.statsComfortable, "comfortable"), (L.statsDense, "dense")], selection: $density)
+            SettingsLabel(text: L.historyHeading)
+            SettingsGroup {
+                SettingsToggleRow(title: L.historySave, subtitle: historyOn ? L.historyWhileConnected : L.historyOffKept, isOn: historySwitch)
+            }
+            storageCard
+            SettingsGroup {
+                dangerRow(L.historyClearScooter, "history-clear-scooter") { askClear(all: false) }
+                SettingsDivider()
+                dangerRow(L.historyClearAll, "history-clear-all") { askClear(all: true) }
+            }
+            if let note {
+                Text(note).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted).accessibilityIdentifier("history-note")
+            }
+        }
+        .onAppear(perform: refresh)
+        .alert(L.historyClearTitle, isPresented: Binding(get: { confirmAll != nil }, set: { if !$0 { confirmAll = nil } }), presenting: confirmAll) { all in
+            Button(L.cancel, role: .cancel) {}
+            Button(L.historyClear, role: .destructive) { clear(all: all) }
+        } message: { all in
+            Text(all ? L.historyClearAllBody : L.historyClearOneBody(model.activeScooter.map { model.displayName($0) } ?? ""))
+        }
+    }
+
+    private var historyOn: Bool { Prefs(UserDefaultsPrefStorage(model.settings)).get(PrefsRegistry.App.historyEnabled) ?? true }
+    private var historySwitch: Binding<Bool> {
+        Binding(get: { historyOn }, set: { Prefs(UserDefaultsPrefStorage(model.settings)).set(PrefsRegistry.App.historyEnabled, $0); model.objectWillChange.send() })
+    }
+
+    private var storageCard: some View {
+        VoltCard(padding: VoltMetrics.cardPadding) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(L.historyLocalStorage).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
+                    Spacer(minLength: 8)
+                    Text(storage.map { L.historyUsed(Self.mib($0.bytes, 1), Self.mib($0.limitBytes, 0)) } ?? L.historyChecking)
+                        .font(VoltType.rowTitle.weight(.bold).font)
+                        .foregroundStyle(VoltPalette.text)
+                        .multilineTextAlignment(.trailing)
+                        .accessibilityIdentifier("history-used")
+                }
+                usageBar.padding(.top, 12).padding(.bottom, 6)
+                tier(L.historyDetailed, storage?.detailedRows, L.history7Days, first: true)
+                tier(L.historyMinutes, storage?.minuteRows, L.history30Days, first: false)
+                tier(L.historyDaily, storage?.dailyRows, L.history2Years, first: false)
+                if let status = storage?.status {
+                    Text(L.historyStatus(status)).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
+                        .fixedSize(horizontal: false, vertical: true).padding(.top, 6)
+                }
+            }
+        }
+    }
+
+    /// A visible sliver shows that something is stored even when it rounds to nothing (Android's 2%).
+    private var usageBar: some View {
+        let used = storage.map { $0.limitBytes <= 0 ? 0 : min(1, max(0, Double($0.bytes) / Double($0.limitBytes))) } ?? 0
+        let share = (storage?.bytes ?? 0) > 0 ? max(used, 0.02) : used
+        return GeometryReader { g in
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 4).fill(VoltPalette.raised)
+                RoundedRectangle(cornerRadius: 4).fill(VoltPalette.accent).frame(width: g.size.width * share)
+            }
+        }
+        .frame(height: 8)
+        .accessibilityHidden(true)
+    }
+
+    private func tier(_ name: String, _ rows: Int64?, _ span: String, first: Bool) -> some View {
+        VStack(spacing: 0) {
+            if !first { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
+                    if let rows { Text(L.historySamplesSaved(rows)).font(VoltType.caption.font).foregroundStyle(VoltPalette.staleSmall) }
+                }
+                Spacer(minLength: 8)
+                Text(L.historyUpTo(span)).font(VoltType.rowValue.weight(.bold).font).foregroundStyle(VoltPalette.text)
+            }
+            .padding(.vertical, 8)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    /// MoreScreen.dangerRow: the action's name in red.
+    private func dangerRow(_ title: String, _ id: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(VoltType.body.font)
+                .foregroundStyle(VoltPalette.accentText)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+                .padding(.vertical, VoltMetrics.rowPaddingVertical)
+                .frame(minHeight: VoltMetrics.rowMinHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(id)
+    }
+
+    /// MoreScreen.mib: the stored size as Data's link shows it, "0.1 MiB".
+    static func shownMib(_ bytes: Int64) -> String {
+        TextCatalog.string("fmt_quantity", mib(bytes, 1), TextCatalog.string("more_unit_mib"))
+    }
+
+    /// Fmt.decimal(Locale.US, bytes / 1 MiB, digits).
+    static func mib(_ bytes: Int64, _ digits: Int) -> String {
+        String(format: "%.\(digits)f", locale: Locale(identifier: "en_US"), Double(bytes) / 1_048_576.0)
+    }
+
+    private func refresh() { model.history.storage { storage = $0 } }
+
+    private func askClear(all: Bool) {
+        if !all && model.activeScooter == nil { note = L.historyChooseScooter; return }
+        confirmAll = all
+    }
+
+    private func clear(all: Bool) {
+        model.clearHistory(all ? nil : model.activeScooter?.id.uuidString) {
+            note = L.historyCleared
+            refresh()
+        }
+    }
+}

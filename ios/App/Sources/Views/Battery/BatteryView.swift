@@ -3,8 +3,8 @@
 // CHARGING card: the charge limit, Scheduled charging and its start time, and Charge done by (one row; its sheet holds
 // the switch and the finish time), each drawn from ChargeScheduleController's view, so a switch shows the controller's
 // side, never a tap's guess. Battery modes and Estimates & charger follow as sections (one card per Android sub-page,
-// as the Controls page does). Not on iPhone yet, so not shown: History, charge recording, Live charging, charge alerts,
-// usable energy, the charger for estimates (work/ios-port/battery-page-STATE.md).
+// as the Controls page does). The HISTORY card (ChargeHistoryViews) opens Charge history & recordings. Not on iPhone
+// yet, so not shown: Live charging, charge alerts, usable energy (work/ios-port/battery-page-STATE.md).
 
 import SwiftUI
 import VoltKit
@@ -17,7 +17,7 @@ struct BatteryView: View {
     @EnvironmentObject private var router: Router
 
     var body: some View {
-        VoltPage(title: L.batteryTitle) {
+        VoltPage(title: L.batteryTitle, page: HubPages.battery) {
             BatteryContent(hub: model.chargeSchedule, connection: model.connection,
                            backgroundConnection: model.backgroundConnection,
                            exitSimulation: { model.exitSimulation(); router.path = [] })
@@ -27,6 +27,7 @@ struct BatteryView: View {
 }
 
 private struct BatteryContent: View {
+    @EnvironmentObject private var model: AppModel
     @ObservedObject var hub: ChargeScheduleHub
     let connection: ScooterConnection?
     let backgroundConnection: Bool
@@ -65,6 +66,7 @@ private struct BatteryContent: View {
                     .font(VoltType.body.font)
                     .foregroundStyle(VoltPalette.muted)
                 groupCard { scheduleRows }
+                BatteryHistory(model: model)
             }
         }
         .onAppear {
@@ -238,6 +240,7 @@ private struct PanelSections<Schedule: View>: View {
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
 
     struct Caution: Identifiable { let key: String; let value: Int; let words: String; var id: String { "\(key)=\(value)" } }
+    @EnvironmentObject private var model: AppModel
 
     var body: some View {
         let snapshot = connection.controls.shown(units: units)
@@ -249,6 +252,8 @@ private struct PanelSections<Schedule: View>: View {
             schedule
             ForEach(rest) { row in Rectangle().fill(VoltPalette.outline).frame(height: 1); ControlRowView(row: row, pick: pick) }
         }
+        // The Layout Plan's HISTORY card stands alone between the CHARGING rows and the rest.
+        BatteryHistory(model: model)
         if !modes.isEmpty {
             VoltSectionLabel(text: L.batteryModesTitle)
             groupCard { rows(modes) }
@@ -289,5 +294,14 @@ private struct PanelSections<Schedule: View>: View {
         VStack(spacing: 0) { content() }
             .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
             .padding(.vertical, VoltMetrics.groupCardPaddingVertical)
+    }
+}
+
+/// HISTORY: the label and the card (MainActivity's HISTORY card on Battery & charging).
+private struct BatteryHistory: View {
+    let model: AppModel
+    var body: some View {
+        VoltSectionLabel(text: L.historyLabel)
+        ChargeHistoryCardView(charges: model.charges, profile: model.activeScooter?.id.uuidString)
     }
 }

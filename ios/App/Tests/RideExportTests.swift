@@ -208,4 +208,82 @@ final class RideExportTests: XCTestCase {
         XCTAssertEqual(wide, "ride-\u{200B}2026-\u{200B}12-\u{200B}02_\u{200B}19-\u{200B}29-\u{200B}ea47eaf7-\u{200B}sensors.csv")
         XCTAssertEqual(wide.replacingOccurrences(of: "\u{200B}", with: ""), "ride-2026-12-02_19-29-ea47eaf7-sensors.csv")
     }
+
+    /// #729 F01: the phone recording is read on the export queue: with that queue held, the rides queue (which a stop
+    /// enters with queue.sync) is free, and the sheet's answer waits.
+    func testTheExportReadLeavesTheRidesQueueFree() throws {
+        let id = try seed()
+        let hold = DispatchSemaphore(value: 0)
+        RideController.exportQueue.async { hold.wait() }
+        var got: RideController.ExportRide?, done = false
+        rides.exportRide(id) { got = $0; done = true }
+        rides.queue.sync { }                  // the rides queue's quick part is done, the rest waits on the export queue
+        rides.queue.sync { }                  // and a stop's queue.sync would not wait behind it
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertFalse(done)
+        hold.signal()
+        spin { done }
+        XCTAssertEqual(got?.id, id)
+    }
+
+    /// #729 F02: every stop path ends Retry save's stale mode (the charge rule's and auto-stop's included): it is
+    /// cleared in stopped(), which they all go through.
+    func testAnyStopEndsTheStaleRetry() {
+        rides.staleRetry = true
+        rides.stopped(nil)
+        XCTAssertFalse(rides.staleRetry)
+    }
+
+    /// The full chart reads every kept point (RideStore.fullTrend), not the 600-point preview, off the rides queue.
+    func testTheFullChartReadsEveryPointOffTheRidesQueue() throws {
+        let id = try seed(rows: 1500)
+        let hold = DispatchSemaphore(value: 0)
+        RideController.chartQueue.async { hold.wait() }
+        var got: [RideChartData.Series]?, done = false, leftOut = true
+        let load = rides.loadFullChart(id, miles: false, inferRegen: false) { got = $0; leftOut = $1; done = true }
+        rides.queue.sync { }
+        rides.queue.sync { }                  // the replay waits on the chart queue, not here
+        XCTAssertFalse(done)
+        hold.signal()
+        spin { done }
+        _ = load
+        let power = try XCTUnwrap(got?.first)
+        XCTAssertEqual(power.values.count, 1500, "every kept point")
+        let preview = try XCTUnwrap(try RideLibrary(directory: root.appendingPathComponent("rides")).trend(id))
+        XCTAssertLessThanOrEqual(preview.count, RideStore.maxTrendPoints)
+        XCTAssertFalse(leftOut, "no phone journal")
+    }
+
+    /// A restored ride with a phone journal: its GPS lines aren't drawn yet, so the chart doesn't claim all samples.
+    func testAPhoneJournalIsReportedAsLeftOut() throws {
+        let id = try seed()
+        try FileManager.default.createDirectory(at: rides.phoneDirectory, withIntermediateDirectories: true)
+        try Data("synthetic\n".utf8).write(to: rides.phoneDirectory.appendingPathComponent(id + "-phone.csv"))
+        var leftOut = false, done = false
+        let load = rides.loadFullChart(id, miles: false, inferRegen: false) { leftOut = $1; done = true }
+        spin { done }
+        _ = load
+        XCTAssertTrue(leftOut)
+    }
+
+    /// Leaving the full chart cancels its read without a late answer.
+    func testLeavingTheFullChartDropsItsAnswer() throws {
+        let id = try seed()
+        let hold = DispatchSemaphore(value: 0)
+        RideController.chartQueue.async { hold.wait() }
+        var answered = false
+        let load = rides.loadFullChart(id, miles: false, inferRegen: false) { _, _ in answered = true }
+        load.cancel()
+        hold.signal()
+        RideController.chartQueue.sync { }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertFalse(answered)
+    }
+
+    /// A ride still recording has no full chart yet (RideStore.fullTrend: "Ride is still recording").
+    func testTheRecordingHasNoFullChart() throws {
+        let library = try RideLibrary(directory: root.appendingPathComponent("rides"))
+        let id = try library.start(scooterId: "UT5", label: "Ride", wallMs: 1_791_806_400_000, monoMs: 0)
+        XCTAssertThrowsError(try library.fullTrendSource(id)) { XCTAssertEqual($0 as? RideLibrary.FullTrendFailure, .stillRecording) }
+    }
 }

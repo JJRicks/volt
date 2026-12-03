@@ -85,6 +85,8 @@ final class RideController: ObservableObject {
     var beforeEachRead: (() -> Void)?
     /// The link's facts, gathered on the main thread (AppModel gives them).
     var facts: () -> Facts = { Facts() }
+    /// A charge recording's say on a ride started by hand (AppModel+Charging): nil lets it start, else the refusal's words.
+    var chargeGate: (() -> String?)?
 
     /// `root` holds rides, rides-held and rides-index (the app passes Application Support).
     init(root: URL, settings: UserDefaults, clock: SessionScheduler,
@@ -168,6 +170,8 @@ final class RideController: ObservableObject {
                     // what that save may have written: no record steps until a stop succeeds.
                     if staleFailed { stepsHeld = true; staleRetry = true; stopFailed() } else if summary != nil { startTicking() }
                     if let stale { stopped(stale) }
+                    // Rides still waiting for their automatic copy from before (ScooterService's start).
+                    autoExport.start()
                     onRecovered?(summary?.id)
                     then?()
                     if warmRecent { loadRecent() }
@@ -198,6 +202,9 @@ final class RideController: ObservableObject {
     /// named as it starts. A refusal says why in Android's words (recordingMessage), except "already recording".
     @discardableResult
     func start() -> Outcome {
+        // ScooterService.startRide's first step: an automatic charge recording ends (held, as a Stop) when the ride can
+        // start; a manual one refuses the ride ("Stop charge recording before starting a ride").
+        if let refusal = chargeGate?() { say(refusal); return .notStarted }
         let f = facts()
         let outcome: Outcome
         if recording { outcome = .alreadyRecording }
@@ -233,7 +240,9 @@ final class RideController: ObservableObject {
         return .stopped
     }
     /// The recovered ride's stale save failed: the next stop (Retry save) ends it as that recovery would have.
-    private(set) var staleRetry = false
+    internal(set) var staleRetry = false
+    /// Automatic copies (RideAutoExportRunner): each kept ride's Everything file into the chosen folder.
+    lazy var autoExport = RideAutoExportRunner(settings: settings, source: autoExportSource())
 
     /// ScooterService.stopRide's IOException, on any stop path: the ride stays, its error says so, and End becomes
     /// Retry save.
@@ -280,7 +289,8 @@ final class RideController: ObservableObject {
     func undo(_ id: String) {
         if undoOffer?.rideId == id { undoOffer = nil }
         let back = queue.sync { recorder?.undo(id) ?? false }
-        if back { rangeGeneration += 1; loadRecent() }
+        // As a kept ride: its automatic copy.
+        if back { rangeGeneration += 1; autoExport.queue(id); autoExport.start(); loadRecent() }
     }
 
     /// The bar was shown for its time and went.
@@ -304,6 +314,8 @@ final class RideController: ObservableObject {
         /// The selected scooter's charging state reading (ChargeAutoRecordPolicy.liveCharging), nil when stale or none.
         var liveCharging: Bool?
         var chargingMono: Int64 = -1
+        /// A charge is being recorded (isChargeRecording): auto-record rides doesn't start (AutoStartPolicy.shouldRecord).
+        var chargeRecording = false
         var movingFast = false
         var speedRaw = -1, speedMs: Int64 = 0
         var generation = 0
@@ -373,7 +385,7 @@ final class RideController: ObservableObject {
                                               transport: f.transport, riderDisconnects: f.riderDisconnects, ownPause: f.ownPause,
                                               speedRaw: f.speedRaw, speedSampleMs: f.speedMs, profile: f.profile, liveCharging: f.liveCharging,
                                               movingFast: f.movingFast, enabled: enabled, canStart: f.ready && f.profile != nil,
-                                              simulating: f.simulating)
+                                              chargeRecording: f.chargeRecording, simulating: f.simulating)
         let label = defaultName(f)
         let zone = timeZone().identifier
         let wall = wallClock()
@@ -554,6 +566,8 @@ final class RideController: ObservableObject {
     private var rangeWaiting: [String: [(LearnedRangeEstimate.Result?) -> Void]] = [:]
     /// A ride ending (kept, held or removed) makes the cached estimates old (ScooterService's capacityGeneration).
     var rangeGeneration = 0
+    /// An automatic end (parked, went quiet, no motion, a charge): the off-reconnect hold reads it (AppModel+OffHold).
+    var onAutoEnded: ((RideRecorder.StopOutcome) -> Void)?
     /// At launch: the announced automatic end of a recovered ride (its deadline as a wall time), and the ride that
     /// resumed after recovery (nil when none did).
     var announcedEnd: ((_ rideId: String) -> Int64?)?
@@ -585,9 +599,11 @@ final class RideController: ObservableObject {
         latestPoint = state.1
     }
 
-    /// After any stop: the live card goes, a short ride offers Undo, and the list reloads.
-    private func stopped(_ outcome: RideRecorder.StopOutcome?) {
+    /// After any stop (the rider's, auto-stop, a charge's end, a stale recovery): the live card goes, a short ride
+    /// offers Undo, Retry save's stale mode ends, and the list reloads.
+    func stopped(_ outcome: RideRecorder.StopOutcome?) {
         stepsHeld = false
+        staleRetry = false
         tickTimer?.invalidate(); tickTimer = nil
         holdBackground(false)
         rideEpoch += 1
@@ -600,10 +616,13 @@ final class RideController: ObservableObject {
         if let outcome {
             // Counted kept or not: a riding mode open for it closes either way (ScooterService.stopRide's autoEnds.stopped).
             if outcome.endedByItself { autoEnds += 1 }
+            // Saved: the ride waits for its automatic copy (a discarded one only after Undo).
+            if !outcome.discarded { autoExport.queue(outcome.rideId); autoExport.start() }
             if outcome.discarded { undoOffer = UndoOffer(rideId: outcome.rideId, offeredMs: clock.nowMs, onScreen: facts().visible) }
             // Parked, went quiet or no motion: "Ride saved automatically" (a charge's end says nothing).
             else if !outcome.reason.isEmpty, outcome.reason != RideStore.stopCharging { say(L.rideSavedAuto) }
         }
+        if let outcome, !outcome.reason.isEmpty { onAutoEnded?(outcome) }
         onStopped?(outcome)
         onRecordingChanged?()
         loadRecent()

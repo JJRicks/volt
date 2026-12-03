@@ -48,6 +48,11 @@ final class BackupScreensTests: XCTestCase {
         let watch = f.$page.sink { if $0 == .backUp || $0 == .ended { done.fulfill() } }
         wait(for: [done], timeout: 30)
         watch.cancel()
+        // The count's own bookkeeping comes back to the main queue after its page: let it land, or the flow stays
+        // "running" and refuses Close (seen on CI).
+        let deadline = Date().addingTimeInterval(30)
+        while f.running && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertFalse(f.running)
         f.worker = { $0() }
         f.toMain = { $0() }
         return f
@@ -181,7 +186,7 @@ final class BackupScreensTests: XCTestCase {
         f.next()
         XCTAssertEqual(f.page, .review)
         XCTAssertTrue(f.reviewReplace)
-        XCTAssertEqual(f.reviewLines.first, TextCatalog.render("backup_engine_plan_replace_everything", language: "en"))
+        XCTAssertEqual(f.reviewLines.first?.shown, TextCatalog.render("backup_engine_plan_replace_everything", language: "en"))
         f.apply()
         XCTAssertEqual(f.status, L.backupRestored)
         XCTAssertEqual(Set(p.storage.scooters.scooters.map(\.id.uuidString)), [Self.A, Self.B])
@@ -362,6 +367,43 @@ final class BackupScreensTests: XCTestCase {
     // MARK: - the screens' gates from #718's review
 
     /// Layout files are refused, with Android's words, until DashboardLayout's checks are ported (the app's host reader).
+    /// #724 r2 F05/F07: a file that only looks like Volt's (a ZIP that doesn't open with a ride backup's manifest, a JSON
+    /// file over Android's 1 MiB) is refused before any copy is made; a refused file handed to Volt (iOS's copy in
+    /// Documents/Inbox) doesn't stay there, whether the page or the session refuses it.
+    func testALookalikeIsRefusedBeforeItsCopy() throws {
+        let p = try phone("lookalike")
+        let f = flow(p, .restore)
+        let dir = root.appendingPathComponent("picked/" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let zip = dir.appendingPathComponent("photos.zip")
+        let header: [UInt8] = [0x50, 0x4b, 3, 4] + [UInt8](repeating: 0, count: 22) + [9, 0, 0, 0]
+        try Data(header + Array("photo.jpg".utf8) + [UInt8](repeating: 0, count: 64)).write(to: zip)
+        f.picked(zip)
+        XCTAssertEqual(f.status, TextCatalog.string("backup_engine_choose_volt_ride_backup"))
+        let json = dir.appendingPathComponent("big.json")
+        try Data(Array("{".utf8) + [UInt8](repeating: 0x20, count: 1024 * 1024)).write(to: json)
+        f.picked(json)
+        XCTAssertEqual(f.status, TextCatalog.string("backup_engine_backup_exceeds_supported_storage"))
+        let copies = FileManager.default.enumerator(atPath: root.path)?.compactMap { $0 as? String }.filter { $0.contains("picked-") } ?? []
+        XCTAssertEqual(copies, [], "nothing copied")
+        XCTAssertNil(BackupArchive.refusedBeforeCopy(Array(try Data(contentsOf: try file("rides.voltrides")).prefix(64)), size: nil), "a real ride backup passes")
+
+        let documents = try XCTUnwrap(FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first)
+        let inbox = documents.appendingPathComponent("Inbox", isDirectory: true)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        let handed = inbox.appendingPathComponent("photos-\(UUID().uuidString).zip")
+        try FileManager.default.copyItem(at: zip, to: handed)
+        f.picked(handed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: handed.path), "the page refused it")
+        try FileManager.default.copyItem(at: zip, to: handed)
+        let session = AppSession(make: { AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: p.defaults, ridesRoot: self.root) })
+        session.flow = backUpFlow(p)
+        session.open(handed)
+        XCTAssertEqual(session.prompt, .refused(TextCatalog.string("service_wait_backup")))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: handed.path), "the session refused it")
+        session.flow = nil
+    }
+
     func testALayoutFileIsRefusedUntilItsChecksArePorted() throws {
         let p = try phone("layout", layouts: RefusingLayoutReader())
         let before = try snapshot(p)
