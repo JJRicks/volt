@@ -49,6 +49,9 @@ struct RidingSnapshot: Equatable {
     /// Halo's ring and Trace's chart.
     var ringTop = 20.0
     var ringShare: Float = 0
+    /// The ring's caption: the last speed when the speed is gone, else this ride's max (Ring.show).
+    var ringCaption: String?
+    var ringMaxShare: Float = -1
     var speedTrace: [RidingValues.TracePoint] = []
     var powerTrace: [RidingValues.TracePoint] = []
     var nowMs: Int64 = 0
@@ -263,6 +266,15 @@ final class RidingModel: ObservableObject {
         if let seen = RidingFrames.fastest(session.values.speedTrace(now, RidingValues.TRACE_KEEP_MS), max?.value), seen > fastestKmh { fastestKmh = seen }
         next.ringTop = RidingFrames.ringTop(fastestKmh > 0 ? fastestKmh : nil, units)
         next.ringShare = RidingFrames.share(session.values.speed(now).kmh.map { RidingFocus.distance($0, units) }, next.ringTop)
+        if let maxKmh = session.maxKmh() {
+            next.ringMaxShare = RidingFrames.share(RidingFocus.distance(maxKmh, units), next.ringTop)
+        }
+        if let last = next.speedLast {
+            next.ringCaption = last
+        } else if let maxKmh = session.maxKmh() {
+            let figure = RidingShownFormat.quantity(RidingShownFormat.decimal(RidingFocus.distance(maxKmh, units), 1), RidingShownFormat.speedUnit(units))
+            next.ringCaption = TextCatalog.string("riding_ring_max", figure)
+        }
         next.speedTrace = session.values.speedTrace(now, RidingFrames.TRACE_WINDOW_MS)
         next.powerTrace = session.values.powerTrace(now, RidingFrames.TRACE_WINDOW_MS)
         // The stopped controls: one look at the gate.
@@ -483,6 +495,11 @@ final class RidingModel: ObservableObject {
     /// The tune disc: the picker opens only while the stopped controls show.
     func openPicker() -> Bool { picker.open(allowed: snapshot.stoppedShown && !closed) }
     func pickerDismissed() { picker.dismissed() }
+    #if DEBUG
+    /// Renders: the tune menu opened as the rider would (only where the stopped controls allow it).
+    @Published var editorRequested = false
+    func showEditorForRender() { if openPicker() { editorRequested = true } }
+    #endif
 
     /// A frame chosen in the picker (saved at once for this scooter, below the menu's close speed).
     func choose(_ frameId: String) {

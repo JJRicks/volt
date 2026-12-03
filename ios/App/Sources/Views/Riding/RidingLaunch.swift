@@ -5,9 +5,12 @@
 //                                               moving: a ride at ~18 mph; stopped: parked (the stopped controls show);
 //                                               night: stopped with night vision on; gone: the link drops after the
 //                                               first readings (stale, then gone)
+//   -VoltRidingRotate landscape                  turns riding mode sideways once open (the simulator has no hand to turn it)
+//   -VoltRidingSheet editor                      the tune menu (editor and settings) open over it
 
 #if DEBUG
 import Foundation
+import UIKit
 import VoltKit
 
 enum RidingLaunch {
@@ -22,7 +25,14 @@ enum RidingLaunch {
         if layout.setFrame(frame) { config.save(layout) }
         c.simulationScene?.speedRaw = scene == "moving" ? 290 : 0
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-            host.open(app)
+            let model = host.open(app)
+            if args.string(forKey: "VoltRidingRotate") == "landscape",
+               let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { _ in }
+            }
+            if args.string(forKey: "VoltRidingSheet") == "editor" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { model?.showEditorForRender() }
+            }
             if scene == "gone" { DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { app.disconnect() } }
         }
     }

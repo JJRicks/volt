@@ -1,6 +1,7 @@
 // The three frames (RidingScreen.focus, halo, trace) and their cells, chips, ring and chart, drawn from the snapshot.
 
 import SwiftUI
+import UIKit
 import VoltKit
 
 struct RidingFrameView: View {
@@ -24,6 +25,7 @@ struct RidingCell: View {
     let maxSize: CGFloat
     var showLabel = true
     var centered = false
+    var unitBelow = false
     var below: String? = nil
 
     var body: some View {
@@ -32,8 +34,8 @@ struct RidingCell: View {
             if showLabel {
                 RidingLadder(rungs: s.rungs + (s.icon.map { _ in [] } ?? []), size: RidingMetrics.labelSize, color: VoltPalette.muted)
             }
-            RidingNumber(shown: s, maxSize: maxSize)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: centered ? .center : .leading)
+            RidingNumber(shown: s, maxSize: maxSize, unitBelow: unitBelow, centered: centered)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             if let below {
                 Text(below).font(Saira.font(.regular, RidingMetrics.labelSize, relativeTo: .body)).foregroundStyle(RidingColors.dim)
                     .lineLimit(1)
@@ -44,24 +46,14 @@ struct RidingCell: View {
     }
 }
 
-/// The number large, the text before and after it small and muted (Android's NumberView): fills its box up to maxSize.
+/// The number at its largest or less until it fits its box (Android's NumberView: RidingNumberView).
 struct RidingNumber: View {
     let shown: RidingShown
     let maxSize: CGFloat
+    var unitBelow = false
+    var centered = false
     var body: some View {
-        let main = Text(shown.main + shown.fraction)
-            .font(Saira.font(.bold, maxSize, relativeTo: .largeTitle))
-            .foregroundColor(RidingColors.tone(shown.tone))
-        let unit = Text(shown.suffix)
-            .font(Saira.font(.medium, max(14, maxSize * 0.3), relativeTo: .title))
-            .foregroundColor(RidingColors.tone(shown.unitTone))
-        let prefix = Text(shown.prefix)
-            .font(Saira.font(.medium, max(14, maxSize * 0.3), relativeTo: .title))
-            .foregroundColor(RidingColors.tone(shown.unitTone))
-        (prefix + main + unit)
-            .lineLimit(1)
-            .minimumScaleFactor(0.2)
-            .monospacedDigit()
+        RidingNumberView(shown: shown, maxSize: maxSize, unitBelow: unitBelow, centered: centered)
     }
 }
 
@@ -116,7 +108,7 @@ struct RidingPowerReadout: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             RidingNumber(shown: snapshot.power, maxSize: maxSize)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             RidingLadder(rungs: [snapshot.powerCaption], size: RidingMetrics.labelSize, color: VoltPalette.muted)
                 .opacity(Double(snapshot.chromeAlpha))
         }
@@ -137,43 +129,51 @@ struct RidingFocusFrame: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     private var s: RidingSnapshot { model.snapshot }
     private var large: Bool { typeSize >= .xxxLarge }
+    /// RidingFocus.SHORT_HEIGHT_DP: a window this short sideways puts the speed's unit beside it.
+    private var short: Bool {
+        let b = UIScreen.main.bounds
+        return Int(min(b.width, b.height)) < RidingFocus.SHORT_HEIGHT_DP
+    }
 
     private func shown(_ spot: String) -> RidingShown? { s.spots[spot].flatMap { s.readings[$0] } }
 
     var body: some View {
         if side {
-            HStack(spacing: 24) {
-                VStack(spacing: 0) {
-                    head.layoutPriority(2.3)
+            // Speed and the power readout share the left column, so each reading on the right keeps a large number.
+            RidingWeights(axis: .horizontal, spacing: 24) {
+                RidingWeights {
+                    head.ridingWeight(2.3)
                     RidingDivider()
-                    RidingStoppedOver(model: model) { RidingPowerReadout(snapshot: s) }.layoutPriority(1)
+                    RidingStoppedOver(model: model) { RidingPowerReadout(snapshot: s) }.ridingWeight(1)
                 }
-                VStack(spacing: 0) {
-                    RidingCell(shown: shown("highlight"), maxSize: 84)
+                .ridingWeight(1.1)
+                RidingWeights {
+                    RidingCell(shown: shown("highlight"), maxSize: 84).ridingWeight(1.1)
                     RidingDivider()
-                    RidingCell(shown: shown(RidingFocus.BATTERY_ROW), maxSize: 84)
+                    batteryRow.ridingWeight(1)
                     RidingDivider()
-                    bottomRow
+                    bottomRow.ridingWeight(1)
                 }
+                .ridingWeight(1)
             }
         } else {
-            VStack(spacing: 0) {
-                head.frame(maxHeight: .infinity).layoutPriority(3.4)
+            RidingWeights {
+                head.ridingWeight(3.4)
                 RidingDivider()
-                RidingCell(shown: shown("highlight"), maxSize: 84).frame(maxHeight: .infinity).layoutPriority(1.5)
+                RidingCell(shown: shown("highlight"), maxSize: 84).ridingWeight(1.5)
                 RidingDivider()
-                batteryRow.frame(maxHeight: .infinity).layoutPriority(1.35)
+                batteryRow.ridingWeight(1.35)
                 RidingDivider()
-                bottomRow.frame(maxHeight: .infinity).layoutPriority(1.25)
+                bottomRow.ridingWeight(1.25)
                 RidingDivider()
-                RidingStoppedOver(model: model) { RidingPowerReadout(snapshot: s) }.frame(maxHeight: .infinity).layoutPriority(1.3)
+                RidingStoppedOver(model: model) { RidingPowerReadout(snapshot: s) }.ridingWeight(1.3)
             }
         }
     }
 
     private var head: some View {
         VStack(spacing: 0) {
-            RidingCell(shown: shown("big"), maxSize: 200, below: s.speedLast)
+            RidingCell(shown: shown("big"), maxSize: 200, unitBelow: !(side && short), below: s.speedLast)
             RidingChipRow(model: model, spots: RidingFrames.FOCUS_CHIPS)
         }
     }
@@ -218,59 +218,153 @@ struct RidingSegments: View {
 
 // MARK: Halo
 
+/// A reading as a card (Cell.card): a rounded surface, the number under its name, a bar under a battery.
+struct RidingCard: View {
+    let shown: RidingShown?
+    let maxSize: CGFloat
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            RidingCell(shown: shown, maxSize: maxSize)
+            if let b = shown, !b.percent.isNaN { RidingMeter(shown: b) }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 18).fill(VoltPalette.surface))
+    }
+}
+
+/// A battery's bar under its card's number (Meter).
+struct RidingMeter: View {
+    let shown: RidingShown
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(VoltPalette.track)
+                Capsule().fill(RidingColors.tone(shown.tone == .text ? .ok : shown.tone))
+                    .frame(width: g.size.width * CGFloat(max(0, min(1, shown.percent / 100))))
+            }
+        }
+        .frame(height: 6)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Two small readings side by side on one card, each name beside its number (strip, Cell.inline).
+struct RidingStrip: View {
+    let readings: [RidingShown?]
+    var body: some View {
+        HStack(spacing: 10) {
+            ForEach(Array(readings.enumerated()), id: \.offset) { i, r in
+                if i > 0 { Rectangle().fill(VoltPalette.outline).frame(width: 1).padding(.vertical, 8) }
+                let s = r ?? RidingShown()
+                HStack(spacing: 8) {
+                    RidingLadder(rungs: s.rungs, size: RidingMetrics.labelSize, color: VoltPalette.muted)
+                    RidingNumber(shown: s, maxSize: 30).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(s.spokenReading)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 18).fill(VoltPalette.surface))
+    }
+}
+
 struct RidingHalo: View {
     @ObservedObject var model: RidingModel
     let side: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
     private var s: RidingSnapshot { model.snapshot }
     private func shown(_ spot: String) -> RidingShown? { s.spots[spot].flatMap { s.readings[$0] } }
+    private var strip: [String] { RidingFrames.haloStrip(largeText: typeSize >= .xxxLarge && !side).filter { s.spots[$0].map(RidingLayout.shows) ?? false } }
 
     var body: some View {
         if side {
-            HStack(spacing: 16) {
-                RidingStoppedOver(model: model) { RidingPowerReadout(snapshot: s) }
-                ring
-                VStack(spacing: 10) {
-                    RidingCell(shown: shown("highlight"), maxSize: 96)
-                    tiles
+            RidingWeights(axis: .horizontal, spacing: 14) {
+                RidingWeights {
+                    Color.clear.ridingWeight(1.4)
+                    RidingStoppedOver(model: model) { RidingPowerReadout(snapshot: s) }.ridingWeight(1)
+                }
+                .ridingWeight(0.62)
+                RidingWeights {
+                    ring.ridingWeight(1)
+                    if !strip.isEmpty { RidingStrip(readings: strip.map(shown)).frame(height: 48) }
+                }
+                .ridingWeight(1.25)
+                RidingWeights(spacing: 10) {
+                    RidingCard(shown: shown("highlight"), maxSize: 96).ridingWeight(1)
+                    tiles(84).ridingWeight(1)
                     if s.chipsOn { RidingChipRow(model: model, spots: RidingFrames.HALO_CHIPS) }
                 }
+                .ridingWeight(1.15)
             }
         } else {
-            VStack(spacing: 8) {
-                ring.frame(maxHeight: .infinity).layoutPriority(3.3)
-                RidingCell(shown: shown("highlight"), maxSize: 76).frame(maxHeight: .infinity).layoutPriority(1.25)
-                tiles.frame(maxHeight: .infinity).layoutPriority(1.25)
-                RidingStoppedOver(model: model) { RidingPowerReadout(snapshot: s) }.frame(maxHeight: .infinity).layoutPriority(1.05)
+            RidingWeights(spacing: 8) {
+                ring.ridingWeight(3.3)
+                RidingCell(shown: shown("highlight"), maxSize: 76).ridingWeight(1.25)
+                tiles(56).ridingWeight(1.25)
+                if !strip.isEmpty { RidingStrip(readings: strip.map(shown)).ridingWeight(0.62) }
+                RidingStoppedOver(model: model) { RidingPowerReadout(snapshot: s) }.ridingWeight(1.05)
                 if s.chipsOn { RidingChipRow(model: model, spots: RidingFrames.HALO_CHIPS) }
             }
         }
     }
 
+    /// The ring with the speed in its middle (.64 by .46 of it, centred at .49) and its caption at .86 (Ring.onLayout).
     private var ring: some View {
-        ZStack {
-            RidingRing(share: s.ringShare)
-            RidingCell(shown: shown("big"), maxSize: 150, showLabel: false, centered: true, below: s.speedLast)
-                .padding(40)
+        GeometryReader { g in
+            let side = min(g.size.width, g.size.height)
+            let top = (g.size.height - side) / 2
+            ZStack(alignment: .topLeading) {
+                RidingRing(share: s.ringShare, maxShare: s.ringMaxShare)
+                    .frame(width: side, height: side)
+                    .position(x: g.size.width / 2, y: top + side / 2)
+                RidingNumber(shown: shown("big") ?? RidingShown(), maxSize: 150, unitBelow: true, centered: true)
+                    .frame(width: side * 0.64, height: side * 0.46)
+                    .position(x: g.size.width / 2, y: top + side * 0.49)
+                if let caption = s.ringCaption {
+                    Text(caption).font(Saira.font(.medium, RidingMetrics.labelSize, relativeTo: .body))
+                        .foregroundStyle(s.speedLast != nil ? RidingColors.dim : VoltPalette.muted)
+                        .lineLimit(1)
+                        .frame(width: side * 0.62)
+                        .position(x: g.size.width / 2, y: top + side * 0.86)
+                }
+            }
         }
-        .aspectRatio(1, contentMode: .fit)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(shown("big")?.spokenReading ?? "")
     }
 
-    private var tiles: some View {
-        HStack(spacing: 14) {
-            ForEach(RidingFrames.TILES, id: \.self) { spot in RidingCell(shown: shown(spot), maxSize: 56) }
+    private func tiles(_ maxSize: CGFloat) -> some View {
+        HStack(spacing: 12) {
+            ForEach(RidingFrames.TILES, id: \.self) { spot in RidingCard(shown: shown(spot), maxSize: maxSize) }
         }
     }
 }
 
-/// Halo's ring: a 270° track from 135°, filled to the speed's share of the ring's top (RidingFrames.ringAngle).
+/// Halo's ring: a 270° track from 135°, filled to the speed's share (RidingFrames.ringAngle), the ride's max marked by a
+/// dot; the stroke .065 of the ring's size (Ring.onDraw).
 struct RidingRing: View {
     let share: Float
+    var maxShare: Float = -1
     var body: some View {
-        let start = Double(RidingFrames.RING_START_DEG), end = Double(RidingFrames.ringAngle(share))
-        let full = Double(RidingFrames.RING_START_DEG + RidingFrames.RING_SWEEP_DEG)
-        ZStack {
-            RidingArc(from: start, to: full).stroke(VoltPalette.track, style: StrokeStyle(lineWidth: 14, lineCap: .round))
-            RidingArc(from: start, to: end).stroke(VoltPalette.accent, style: StrokeStyle(lineWidth: 14, lineCap: .round))
+        GeometryReader { g in
+            let s = min(g.size.width, g.size.height)
+            let stroke = s * 0.065
+            let start = Double(RidingFrames.RING_START_DEG), end = Double(RidingFrames.ringAngle(share))
+            let full = Double(RidingFrames.RING_START_DEG + RidingFrames.RING_SWEEP_DEG)
+            let r = s / 2 - stroke
+            ZStack {
+                RidingArc(from: start, to: full, inset: stroke).stroke(VoltPalette.surface, style: StrokeStyle(lineWidth: stroke, lineCap: .round))
+                if share > 0 {
+                    RidingArc(from: start, to: end, inset: stroke).stroke(VoltPalette.accent, style: StrokeStyle(lineWidth: stroke, lineCap: .round))
+                }
+                if maxShare >= 0 {
+                    let a = Double(RidingFrames.ringAngle(maxShare)) * .pi / 180
+                    Circle().fill(Color.white).frame(width: stroke * 0.4, height: stroke * 0.4)
+                        .position(x: g.size.width / 2 + r * cos(a), y: g.size.height / 2 + r * sin(a))
+                }
+            }
         }
         .accessibilityHidden(true)
     }
@@ -278,9 +372,10 @@ struct RidingRing: View {
 
 struct RidingArc: Shape {
     let from: Double, to: Double
+    var inset: CGFloat = 8
     func path(in rect: CGRect) -> Path {
         var p = Path()
-        let r = min(rect.width, rect.height) / 2 - 8
+        let r = min(rect.width, rect.height) / 2 - inset
         p.addArc(center: CGPoint(x: rect.midX, y: rect.midY), radius: r, startAngle: .degrees(from), endAngle: .degrees(to), clockwise: false)
         return p
     }
@@ -293,21 +388,54 @@ struct RidingTrace: View {
     let side: Bool
     private var s: RidingSnapshot { model.snapshot }
     private func shown(_ spot: String) -> RidingShown? { s.spots[spot].flatMap { s.readings[$0] } }
+    private var short: Bool { let b = UIScreen.main.bounds; return Int(min(b.width, b.height)) < RidingFocus.SHORT_HEIGHT_DP }
+
+    private var head: some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                RidingNumber(shown: shown("big") ?? RidingShown(), maxSize: side ? 120 : 150, unitBelow: !short)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if let last = s.speedLast {
+                    Text(last).font(Saira.font(.regular, RidingMetrics.labelSize, relativeTo: .body)).foregroundStyle(RidingColors.dim).lineLimit(1)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(shown("big")?.spokenReading ?? "")
+            if s.chipsOn { RidingChipColumn(model: model, spots: RidingFrames.TRACE_COLUMN) }
+        }
+    }
+
+    private var chart: some View { RidingChart(snapshot: s, content: s.spots["trace"] ?? RidingLayout.TRACE_SPEED_POWER) }
+
+    private func tiles(_ maxSize: CGFloat) -> some View {
+        HStack(spacing: 12) {
+            ForEach(RidingFrames.TILES, id: \.self) { spot in RidingCard(shown: shown(spot), maxSize: maxSize) }
+        }
+    }
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack(alignment: .top, spacing: 12) {
-                RidingCell(shown: shown("big"), maxSize: 150, below: s.speedLast)
-                if s.chipsOn { RidingChipColumn(model: model, spots: RidingFrames.TRACE_COLUMN) }
+        if side {
+            RidingWeights(axis: .horizontal, spacing: 18) {
+                RidingWeights(spacing: 8) {
+                    head.ridingWeight(1)
+                    chart.ridingWeight(1.35)
+                }
+                .ridingWeight(1.35)
+                RidingWeights(spacing: 10) {
+                    RidingCard(shown: shown("highlight"), maxSize: short ? 60 : 96).ridingWeight(1)
+                    tiles(short ? 48 : 84).ridingWeight(1)
+                    RidingStoppedOver(model: model) { RidingPowerReadout(snapshot: s) }.ridingWeight(0.9)
+                }
+                .ridingWeight(1)
             }
-            .frame(maxHeight: .infinity).layoutPriority(2)
-            RidingChart(snapshot: s, content: s.spots["trace"] ?? RidingLayout.TRACE_SPEED_POWER)
-                .frame(maxHeight: .infinity).layoutPriority(2)
-            HStack(spacing: 14) {
-                ForEach(RidingFrames.TILES, id: \.self) { spot in RidingCell(shown: shown(spot), maxSize: 52) }
+        } else {
+            RidingWeights(spacing: 10) {
+                head.ridingWeight(2)
+                chart.ridingWeight(2.5)
+                RidingCard(shown: shown("highlight"), maxSize: 72).ridingWeight(1.25)
+                tiles(56).ridingWeight(1.25)
+                RidingStoppedOver(model: model) { RidingPowerReadout(snapshot: s) }.ridingWeight(1.05)
             }
-            .frame(maxHeight: .infinity).layoutPriority(1)
-            RidingStoppedOver(model: model) { RidingPowerReadout(snapshot: s) }.frame(maxHeight: .infinity).layoutPriority(1)
         }
     }
 }

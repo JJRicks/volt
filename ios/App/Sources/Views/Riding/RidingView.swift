@@ -69,6 +69,9 @@ struct RidingView: View {
             RidingEditorSheet(model: model)
         }
         .onChange(of: model.picker.isOpen) { _, open in if !open { editorOpen = false } }
+        #if DEBUG
+        .onChange(of: model.editorRequested) { _, asked in if asked { editorOpen = true; model.editorRequested = false } }
+        #endif
     }
 }
 
