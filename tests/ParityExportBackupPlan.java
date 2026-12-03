@@ -220,11 +220,11 @@ final class ParityExportBackupPlan {
         blobs.put(hex.toString(), Base64.getEncoder().encodeToString(bytes));
         return hex.toString();
     }
-    private static void pairs(ParityExport.Json out, Map<String, String> map) {
+    static void pairs(ParityExport.Json out, Map<String, String> map) {
         out.open('['); for (Map.Entry<String, String> e : map.entrySet()) out.open('[').str(e.getKey()).str(e.getValue()).close(']'); out.close(']');
     }
     private static void stateJson(ParityExport.Json out, Map<String, String> state) { pairs(out, state); }
-    private static void planJson(ParityExport.Json out, BackupArchive.Plan plan) throws IOException {
+    static void planJson(ParityExport.Json out, BackupArchive.Plan plan) throws IOException {
         out.open('{').key("replace").bool(plan.replace).key("history").bool(plan.history);
         out.key("categories").open('['); for (String c : plan.categories) out.str(c); out.close(']');
         out.key("mapping").open('{'); for (Map.Entry<String, String> e : plan.mapping.entrySet()) out.key(e.getKey()).str(e.getValue()); out.close('}');

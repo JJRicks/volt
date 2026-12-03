@@ -64,6 +64,18 @@ public struct OrderedMap<Value: Equatable & Sendable>: Equatable, Sendable {
         return old
     }
     public var entries: [(key: String, value: Value)] { keys.map { ($0, storage[$0]!) } }
+    /// Map.remove: the removed value, if any.
+    @discardableResult public mutating func remove(_ key: String) -> Value? {
+        guard let old = storage.removeValue(forKey: key) else { return nil }
+        keys.removeAll { $0 == key }
+        return old
+    }
+    /// keySet().removeIf.
+    public mutating func removeAll(where drop: (String) -> Bool) {
+        let gone = keys.filter(drop)
+        for key in gone { storage.removeValue(forKey: key) }
+        if !gone.isEmpty { keys.removeAll { storage[$0] == nil } }
+    }
 }
 
 /// Namespace → key → value.

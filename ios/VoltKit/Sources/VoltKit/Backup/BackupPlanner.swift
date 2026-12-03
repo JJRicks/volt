@@ -1,0 +1,714 @@
+// What a restore will do, before it does anything (BackupArchive.java's inventory, hasData, destinations, plan,
+// replacement, checkStage, profiles; BackupProfiles' matching; the KeyBackups rule plan applies; NewOwnerKey's and
+// OdometerCarry's record merges; MaintenanceStore.movedToAnotherScooter; HomeStyle's restore rules). Pure: it reads the
+// store's settings and lists its recording folders; the only files it writes are the staged copies' re-associated
+// journals (private, in the staging folder), as Java's plan does. The review's lines are kept in English (Plan.lines),
+// which is what `same` compares; the screen (a later pull request) renders them in the shown language.
+import Foundation
+
+/// BackupArchive.Destination: where one backup scooter's data goes. `suggested` is pre-chosen; nil needs a choice.
+public struct BackupDestination: Equatable, Sendable {
+    public let source, name: String
+    public let suggested: String?
+    public let addable: Bool
+    /// Same-account owner profiles are choices, never proof of a physical scooter match.
+    public let accountMatches: [String]
+}
+
+/// The planner the transaction rebuilds its plan with (BackupTransaction.apply → BackupArchive.plan).
+public struct VoltBackupPlanner: BackupPlanner {
+    public init() {}
+    public func plan(_ storage: BackupRestoreStorage, _ prepared: BackupPrepared, categories: [String], replace: Bool, mapping: OrderedMap<String>) throws -> BackupPlan {
+        try BackupArchive.plan(storage, prepared, categories, replace: replace, chosen: mapping)
+    }
+}
+
+extension BackupProfile {
+    /// ScooterProfiles.Profile.configured: an owner or shared key of 12 hex digits.
+    var configured: Bool { (role == 0 || role == 1) && BackupProfiles.hex12(identity) }
+    /// A non-empty serial identifies the scooter; otherwise owner identity plus address.
+    func sameScooter(_ other: BackupProfile) -> Bool {
+        if !serial.isEmpty || !other.serial.isEmpty { return !serial.isEmpty && JavaText.equalsIgnoreCase(serial, other.serial) }
+        return !identity.isEmpty && !mac.isEmpty && JavaText.equalsIgnoreCase(identity, other.identity) && JavaText.equalsIgnoreCase(mac, other.mac)
+    }
+}
+
+extension BackupProfiles {
+    /// Local items followed by the additions, each element's text unchanged.
+    static func join(_ local: [BackupProfile], _ added: [BackupProfile]) -> String {
+        "[" + (local + added).map(\.raw).joined(separator: ",") + "]"
+    }
+    static func find(_ profiles: [BackupProfile], _ id: String) -> BackupProfile? { profiles.first { $0.id == id } }
+    /// Every entry parse() accepts on its own, skipping the rest (duplicate IDs all kept); none when the list can't be split.
+    static func readable(_ items: BackupValue?) -> [BackupProfile] {
+        guard case let .string(text)? = items, let raw = try? BackupJson.elements(text, MAX_DEPTH) else { return [] }
+        var result: [BackupProfile] = []
+        for element in raw { if let one = try? parse(.string("[" + element + "]")) { result += one } }
+        return result
+    }
+}
+
+/// KeyBackups: which owner keys a saved backup holds (the part BackupArchive.plan applies).
+enum KeyBackups {
+    static let PREFIX = "key_backup", FINGERPRINT_DIGITS = 16
+    static func guarded(_ role: Int) -> Bool { role == 0 }
+    static func key(_ profileId: String) -> String { PREFIX + profileId }
+    /// 16 lower-case hex digits: UUID.nameUUIDFromBytes(key + identity upper-cased)'s high 64 bits, shifted, led by "a".
+    static func fingerprint(_ profileId: String, _ identity: String) -> String {
+        var md5 = Backup.platform.md5(Array((key(profileId) + JavaText.upper(identity)).utf8))
+        md5[6] = (md5[6] & 0x0f) | 0x30
+        md5[8] = (md5[8] & 0x3f) | 0x80
+        var bits: UInt64 = 0
+        for i in 0..<8 { bits = bits << 8 | UInt64(md5[i]) }
+        return String((bits >> 4) | (0xa << 60), radix: 16)
+    }
+    /// When a backup holding this profile's current key was saved on this phone, or 0.
+    static func savedAt(_ appSettings: OrderedMap<BackupValue>?, _ profileId: String, _ identity: String) -> Int64 {
+        guard case let .string(text)? = appSettings?[key(profileId)], identity.utf16.count == 12 else { return 0 }
+        guard text.utf16.count > FINGERPRINT_DIGITS, text.hasPrefix(fingerprint(profileId, identity)) else { return 0 }
+        guard let time = ChargeJava.parseLong(String(text.dropFirst(FINGERPRINT_DIGITS))) else { return 0 }
+        return max(0, time)
+    }
+    /// Owner keys on this phone that replacing everything with `incoming` would remove.
+    static func dropped(_ live: BackupPrefs, _ incoming: [BackupProfile]) -> [BackupProfile] {
+        var result: [BackupProfile] = []
+        for p in BackupProfiles.readable(live["profiles"]?["items"]) where guarded(p.role) && p.configured {
+            let kept = incoming.contains { q in
+                guarded(q.role) && q.configured && JavaText.equalsIgnoreCase(q.identity, p.identity) && (q.id == p.id || p.sameScooter(q) || sameAddress(p, q))
+            }
+            if !kept { result.append(p) }
+        }
+        return result
+    }
+    /// The same scooter address with no conflicting serial.
+    private static func sameAddress(_ p: BackupProfile, _ q: BackupProfile) -> Bool {
+        let serialsAgree = p.serial.isEmpty || q.serial.isEmpty || JavaText.equalsIgnoreCase(p.serial, q.serial)
+        return !p.mac.isEmpty && JavaText.equalsIgnoreCase(p.mac, q.mac) && serialsAgree
+    }
+}
+
+/// NewOwnerKey's record (a made key's tie), as far as a restore merges it.
+enum NewOwnerKeyRecord {
+    static let PREFIX = "made_owner_key", MADE = "made", OFFERED = "offered"
+    static func key(_ profileId: String) -> String { PREFIX + profileId }
+    static func offered(_ record: String?) -> Bool { record != nil && record != MADE }
+    static func tie(_ record: String?) -> String { record == nil || record == MADE || record == OFFERED ? "" : record! }
+    /// NewOwnerKey.merged: this phone's record is never loosened.
+    static func merged(_ here: String?, _ incoming: String?) -> String? {
+        if !tie(here).isEmpty { return here }
+        if !tie(incoming).isEmpty { return incoming }
+        if offered(here) { return here }
+        if offered(incoming) { return incoming }
+        return here ?? incoming
+    }
+}
+
+/// OdometerCarry's stored record, as far as a restore merges it (read, merged, encode).
+enum OdometerRecord {
+    static let PREFIX = "odometer_record", MAX_CARRIES = 50, MAX_LENGTH = 16 * 1024, MAX_DEPTH = 4
+    static func key(_ profileId: String) -> String { PREFIX + profileId }
+    struct Carry { var wall: Int64; var fromKm, toKm: Double; var seen: Bool
+        func same(_ o: Carry) -> Bool { wall == o.wall && fromKm == o.fromKm && toKm == o.toKm } }
+    struct Record { var lastRawKm = Double.nan; var bits: Int64 = 0; var lastWall: Int64 = 0; var wrappedKm = 0.0; var leftOutKm = Double.nan; var carries: [Carry] = [] }
+
+    static func read(_ text: String?) -> Record? {
+        guard let text, text.utf16.count <= MAX_LENGTH, let o = try? BackupJson.object(BackupJson.parse(text, MAX_DEPTH)) else { return nil }
+        func number(_ v: BackupJsonValue?, _ fallback: Double) -> Double { v?.number ?? fallback }
+        var c = Record()
+        let raw = number(o["last_raw_km"], .nan)
+        c.lastRawKm = raw >= 0 && !raw.isInfinite ? raw : .nan
+        let bits = javaLong(number(o["bits"], 0))
+        c.bits = bits == 8 || bits == 16 || bits == 32 ? bits : 0
+        c.lastWall = max(0, javaLong(number(o["last_wall"], 0)))
+        let wrapped = number(o["wrapped_km"], 0)
+        c.wrappedKm = wrapped >= 0 && !wrapped.isInfinite ? wrapped : 0
+        let leftOut = number(o["left_out_km"], .nan)
+        c.leftOutKm = leftOut >= 0 && !leftOut.isInfinite ? leftOut : .nan
+        if case let .array(list)? = o["carries"] {
+            for item in list {
+                guard case let .object(m) = item, c.carries.count < MAX_CARRIES else { continue }
+                let from = number(m["from_km"], .nan), to = number(m["to_km"], .nan)
+                if !(from >= to) || to < 0 || from.isInfinite { continue }
+                var seen = false
+                if case .bool(true)? = m["seen"] { seen = true }
+                c.carries.append(Carry(wall: max(0, javaLong(number(m["wall"], 0))), fromKm: from, toKm: to, seen: seen))
+            }
+        }
+        return c
+    }
+    /// Java's (long) cast of a double: NaN → 0, saturating.
+    static func javaLong(_ d: Double) -> Int64 {
+        if d.isNaN { return 0 }
+        if d >= 9.223372036854775807e18 { return .max }
+        if d <= -9.223372036854775808e18 { return .min }
+        return Int64(d)
+    }
+    static func encode(_ c: Record) -> String {
+        var o = OrderedMap<BackupJsonValue>()
+        o.put("version", .long(1))
+        if !c.lastRawKm.isNaN { o.put("last_raw_km", .double(c.lastRawKm)) }
+        o.put("bits", .long(c.bits))
+        o.put("last_wall", .long(c.lastWall))
+        o.put("wrapped_km", .double(c.wrappedKm))
+        if !c.lastRawKm.isNaN && !c.leftOutKm.isNaN { o.put("left_out_km", .double(c.leftOutKm)) }
+        o.put("carries", .array(c.carries.map { x in
+            var m = OrderedMap<BackupJsonValue>()
+            m.put("wall", .long(x.wall)); m.put("from_km", .double(x.fromKm)); m.put("to_km", .double(x.toKm)); m.put("seen", .bool(x.seen))
+            return .object(m)
+        }))
+        return MaintenanceJson.write(.object(o))
+    }
+    /// OdometerCarry.merged: the newer record (this phone's on a tie); a carry-over either side has seen stays seen.
+    static func merged(_ here: String?, _ incoming: String?) -> String? {
+        let mine = read(here)
+        guard var theirs = read(incoming) else { return here }
+        guard var mineR = mine else { return incoming }
+        let keptIsTheirs = theirs.lastWall > mineR.lastWall
+        var changed = false
+        func mark(_ kept: inout Record, _ other: Record) {
+            for i in kept.carries.indices where !kept.carries[i].seen {
+                for o in other.carries where o.seen && o.same(kept.carries[i]) { kept.carries[i].seen = true; changed = true }
+            }
+        }
+        if keptIsTheirs { mark(&theirs, mineR); if changed { return encode(theirs) }; return incoming }
+        mark(&mineR, theirs)
+        if changed { return encode(mineR) }
+        return here
+    }
+}
+
+/// MaintenanceStore.write (Java's small JSON writer) and movedToAnotherScooter.
+enum MaintenanceJson {
+    static let PREFIX = "maintenance_v1_", MAX_DEPTH = 8, MAX_LENGTH = 256 * 1024
+    static func write(_ v: BackupJsonValue) -> String {
+        switch v {
+        case .null: return "null"
+        case let .string(s): return BackupJson.quote(s)
+        case let .bool(b): return b ? "true" : "false"
+        case let .long(l): return String(l)
+        case let .double(d):
+            if d.isNaN || d.isInfinite { return "null" }
+            if d == d.rounded(.toNearestOrEven) && abs(d) < 1e15 { return String(Int64(d)) + ".0" }
+            return ChargeJava.double(d)
+        case let .object(m): return "{" + m.entries.map { BackupJson.quote($0.key) + ":" + write($0.value) }.joined(separator: ",") + "}"
+        case let .array(a): return "[" + a.map(write).joined(separator: ",") + "]"
+        }
+    }
+    /// Onto another profile, a maintenance document drops the other scooter's raw odometer baseline.
+    static func movedToAnotherScooter(_ key: String, _ value: BackupValue) -> BackupValue {
+        guard key.hasPrefix(PREFIX), case let .string(text) = value, text.utf16.count <= MAX_LENGTH,
+              let parsed = try? BackupJson.parse(text, MAX_DEPTH), case var .object(o) = parsed,
+              case var .object(distance)? = o["distance"], distance.contains("lastRawKm") else { return value }
+        distance.remove("lastRawKm")
+        o.put("distance", .object(distance))
+        return .string(write(.object(o)))
+    }
+}
+
+/// HomeStyle's, HomeMoment's and AutoStartPolicy's keys and the rules a restore applies to them.
+enum HomeRestore {
+    static let KEY = "home_style", CHOSEN_KEY = "home_style_chosen", ORIGIN_KEY = "home_style_origin"
+    static let RESTORED_NOTICE_KEY = "home_whats_new_restored_notice", WIDGETS = "widgets"
+    static let ORIGIN_INSTALL = "install", ORIGIN_UPDATE = "update", BACKGROUND_SWITCH_VERSION_CODE: Int32 = 59
+    static let MOMENTS = ["home_moment_charging", "home_moment_ride", "home_moment_recording"]
+    static let AUTO_RECORD_KEY = "auto_record_rides", AUTO_RECORD_BACKGROUND_KEY = "auto_record_background"
+    static func preHubRestoreGivesWidgets(_ chosen: Bool, _ styleStored: Bool, _ origin: BackupValue?) -> Bool {
+        !chosen && (styleStored || origin == .string(ORIGIN_INSTALL))
+    }
+    static func preHubRestoreStoresWidgets(_ styleStored: Bool, _ origin: BackupValue?) -> Bool {
+        !styleStored && origin != .string(ORIGIN_INSTALL) && origin != .string(ORIGIN_UPDATE)
+    }
+    static func restoreMarksNotice(_ versionCode: Int32, _ preHub: Bool, _ backupHasSwitch: Bool, _ autoRecord: BackupValue?, _ background: BackupValue?) -> Bool {
+        if versionCode >= BACKGROUND_SWITCH_VERSION_CODE && backupHasSwitch { return false }
+        return preHub && !backupHasSwitch && autoRecord == .boolean(true) && background != .boolean(true)
+    }
+}
+
+extension BackupArchive {
+    public static let SKIP = ""
+    static let UUID_NAME = "[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}"
+
+    // MARK: - Export counts
+
+    /// Cheap counts for the Back up list: [items, bytes] per category. Files are listed, not parsed.
+    public static func inventory(_ storage: BackupRestoreStorage) throws -> OrderedMap<[Int64]> {
+        let live = try storage.preferences()
+        var result = OrderedMap<[Int64]>()
+        for category in CATEGORIES { result.put(category, [0, 0]) }
+        result.put("scooters", [Int64(try profiles(live).count), 0])
+        result.put("dashboards", [Int64(perProfile(live, "dashboards").count), 0])
+        result.put("scooter-preferences", [Int64(perProfile(live, "scooter-preferences").count), 0])
+        result.put("preferences", [Int64(subset(live, "preferences")["app_settings"]?.count ?? 0), 0])
+        for entry in try collect(BackupSourceFiles(files: storage.files, database: storage.database), Set(CATEGORIES)) {
+            var count = result[entry.category]!
+            count[1] += entry.length
+            if entry.name.hasPrefix("files/rides/") || entry.name.hasPrefix("files/charge-recordings/") || entry.name == DATABASE { count[0] += 1 }
+            result.put(entry.category, count)
+        }
+        return result
+    }
+    /// Unreadable saved data still requires an explicit Replace everything choice.
+    public static func hasData(_ storage: BackupRestoreStorage) -> Bool {
+        guard let counts = try? inventory(storage) else { return true }
+        return ["scooters", "rides", "charges", "history"].contains { counts[$0]![0] > 0 }
+    }
+
+    // MARK: - Plan
+
+    /// Backup scooters whose data the chosen categories would place, other than IDs already here.
+    public static func destinations(_ storage: BackupRestoreStorage, _ prepared: BackupPrepared, _ selected: [String]) throws -> [BackupDestination] {
+        try checkStage(storage, prepared)
+        let live = try storage.preferences()
+        let local = try profiles(live)
+        let active = live["profiles"]?["active"]
+        var result: [BackupDestination] = []
+        let referenced = referenced(prepared, Set(selected))
+        for info in prepared.sources where referenced.contains(info.id) {
+            let source = info.id
+            if BackupProfiles.find(local, source) != nil { continue }
+            let item = BackupProfiles.find(prepared.profiles, source)
+            let match = item ?? BackupProfile(id: source, name: info.name, identity: "", mac: "", serial: info.serial, raw: "", role: 0)
+            var matched: String?
+            var accountMatches: [String] = []
+            let unidentifiedOwner = prepared.kind == "owner" && item != nil && item!.serial.isEmpty && item!.mac.isEmpty
+            for p in local {
+                if p.sameScooter(match) && matched == nil { matched = p.id }
+                if unidentifiedOwner && p.role == item!.role && !p.identity.isEmpty && JavaText.equalsIgnoreCase(p.identity, item!.identity) { accountMatches.append(p.id) }
+            }
+            // A layout file belongs to no scooter: default to the selected one, as Home's import did.
+            if source == LAYOUT_SOURCE && !local.isEmpty {
+                if case let .string(a)? = active, BackupProfiles.find(local, a) != nil { matched = a } else { matched = local[0].id }
+            }
+            let addable = selected.contains("scooters") && item != nil && matched == nil
+            let suggested: String? = !accountMatches.isEmpty ? nil : matched ?? (addable ? source : nil)
+            result.append(BackupDestination(source: source, name: info.name, suggested: suggested, addable: addable, accountMatches: accountMatches))
+        }
+        return result
+    }
+
+    /// BackupArchive.plan: the complete effect against live data. Staged journals are re-associated here (private copies
+    /// only), so identity checks run after mapping and repeated imports stay idempotent.
+    public static func plan(_ storage: BackupRestoreStorage, _ prepared: BackupPrepared, _ selected: [String], replace: Bool, chosen: OrderedMap<String>?) throws -> BackupPlan {
+        try checkStage(storage, prepared); try ensureNoTransaction(storage)
+        let categories = CATEGORIES.filter { selected.contains($0) }
+        if categories.isEmpty || categories.count != Set(selected).count || !categories.allSatisfy({ prepared.categories.contains($0) }) {
+            throw BackupError("backup_engine_choose_what_restore")
+        }
+        if replace && (!prepared.complete || categories.count != CATEGORIES.count) { throw BackupError("backup_engine_replace_everything_needs_complete") }
+        let live = copy(try storage.preferences())
+        var lines: [String] = [], additions: [String] = []
+        var mapping = OrderedMap<String>(), historyMapping = OrderedMap<String>()
+        var result: BackupPrefs
+        let history: Bool
+        if replace {
+            // An owner key this phone holds that the backup lacks is gone once everything is replaced (KeyBackups).
+            for dropped in KeyBackups.dropped(live, prepared.profiles) where KeyBackups.savedAt(live["app_settings"], dropped.id, dropped.identity) == 0 {
+                throw BackupError("backup_engine_replace_owner_key_unsaved")
+            }
+            result = replacement(live, prepared.preferences)
+            let liveSettings = live["app_settings"]
+            let mineList = BackupProfiles.readable(live["profiles"]?["items"])
+            for mine in mineList {
+                if let theirs = BackupProfiles.find(prepared.profiles, mine.id), sameKey(mine, theirs), let liveSettings {
+                    madeKeyRecord(&result, mine.id, liveSettings[NewOwnerKeyRecord.key(mine.id)], result["app_settings"]![NewOwnerKeyRecord.key(mine.id)])
+                }
+            }
+            for mine in mineList where BackupProfiles.find(prepared.profiles, mine.id) != nil {
+                if let liveSettings {
+                    odometerRecord(&result, mine.id, liveSettings[OdometerRecord.key(mine.id)], result["app_settings"]![OdometerRecord.key(mine.id)])
+                }
+            }
+            history = true
+            lines.append(en("backup_engine_plan_replace_everything"))
+            for (category, items) in prepared.categories.entries { lines.append(label(category) + ": " + count(category, items)) }
+        } else {
+            let local = try profiles(live)
+            for source in referencedOrdered(prepared, Set(categories)) { mapping.put(source, source) }
+            let needed = try destinations(storage, prepared, categories)
+            for d in needed {
+                guard let target = chosen?[d.source] else { throw BackupError("backup_engine_choose_where_each_scooters") }
+                if target != SKIP && BackupProfiles.find(local, target) == nil && !(d.addable && target == d.source) { throw BackupError("backup_engine_choose_where_each_scooters") }
+                if !d.accountMatches.isEmpty && target != SKIP && target != d.source && !d.accountMatches.contains(target) {
+                    throw BackupError("backup_engine_choose_scooter_using_setup")
+                }
+                mapping.put(d.source, target)
+            }
+            var uses: [String: Int] = [:]
+            for target in mapping.entries.map(\.value) where target != SKIP { uses[target, default: 0] += 1 }
+            result = copy(live)
+            var names: [String: String] = [:]
+            for p in local { names[p.id] = p.name }
+            for s in prepared.sources where names[s.id] == nil { names[s.id] = s.name }
+            for d in needed {
+                let target = mapping[d.source]!
+                if target != SKIP && target != d.source && d.source != LAYOUT_SOURCE { lines.append(en("backup_engine_plan_destination", d.name, names[target] ?? "null")) }
+            }
+            if categories.contains("scooters") { scooters(prepared, live, local, mapping, &result, &lines) }
+            if categories.contains("dashboards") { perScooter("dashboards", prepared, mapping, uses, names, &result, &lines) }
+            if categories.contains("preferences") {
+                let incoming = subset(prepared.preferences, "preferences")
+                for name in BackupPreferences.namespaces {
+                    var values = result[name]!
+                    values.removeAll { PrefsRegistry.rule(name, $0)?.category?.rawValue == "preferences" }
+                    for (k, v) in incoming[name]!.entries { values.put(k, v) }
+                    result.put(name, values)
+                }
+                let n = BackupArchive.count(incoming)
+                lines.append(enPlural("backup_engine_plan_preferences", n, n))
+            }
+            if categories.contains("rides") { try recordings(storage, prepared.data, prepared.rides, false, mapping, &additions, &lines, prepared.orphans) }
+            if categories.contains("charges") { try recordings(storage, prepared.data, prepared.charges, true, mapping, &additions, &lines, nil) }
+            if categories.contains("history") {
+                var targets: [String] = []
+                var skipped = 0
+                for source in prepared.history {
+                    guard let target = mapping[source], target != SKIP else { skipped += 1; continue }
+                    historyMapping.put(source, target)
+                    if !targets.contains(target) { targets.append(target) }
+                }
+                lines.append(targets.isEmpty ? en("backup_engine_plan_history_nothing") : enPlural("backup_engine_plan_history_adds", targets.count, targets.count))
+                if skipped > 0 { lines.append(enPlural("backup_engine_plan_history_skipped", skipped, skipped)) }
+            }
+            if categories.contains("scooter-preferences") { perScooter("scooter-preferences", prepared, mapping, uses, names, &result, &lines) }
+            history = !historyMapping.isEmpty
+        }
+        try homeRules(prepared, live, categories, replace, &result, &lines)
+        var touched = BackupPrefs()
+        for name in BackupPreferences.namespaces where result[name]! != live[name]! { touched.put(name, result[name]!) }
+        return BackupPlan(prepared: prepared, categories: categories, replace: replace, mapping: mapping, historyMapping: historyMapping,
+                          additions: additions, lines: lines, preferences: touched, history: history)
+    }
+
+    /// HomeStyle, the background-recording notice, Clean Home's moments and the online-map line.
+    private static func homeRules(_ prepared: BackupPrepared, _ live: BackupPrefs, _ categories: [String], _ replace: Bool, _ result: inout BackupPrefs, _ lines: inout [String]) throws {
+        let backedUp = prepared.preferences["app_settings"] ?? OrderedMap(), mineNow = live["app_settings"]!
+        let preHub = !backedUp.contains(HomeRestore.KEY)
+        let preferences = categories.contains("preferences"), dashboards = categories.contains("dashboards")
+        var app = result["app_settings"]!
+        func keepMine(_ keys: [String]) {
+            for key in keys { if let mine = mineNow[key] { app.put(key, mine) } else { app.remove(key) } }
+        }
+        if (replace || preferences) && preHub { keepMine([HomeRestore.KEY, HomeRestore.CHOSEN_KEY]) }
+        if !replace && preferences && preHub && HomeRestore.preHubRestoreStoresWidgets(mineNow.contains(HomeRestore.KEY), mineNow[HomeRestore.ORIGIN_KEY]) {
+            app.put(HomeRestore.KEY, .string(HomeRestore.WIDGETS))
+        }
+        if (replace || preferences || dashboards) && preHub
+            && HomeRestore.preHubRestoreGivesWidgets(mineNow[HomeRestore.CHOSEN_KEY] == .boolean(true), mineNow.contains(HomeRestore.KEY), mineNow[HomeRestore.ORIGIN_KEY]) {
+            app.put(HomeRestore.KEY, .string(HomeRestore.WIDGETS))
+            app.remove(HomeRestore.CHOSEN_KEY)
+        }
+        if (replace || preferences) && HomeRestore.restoreMarksNotice(prepared.appVersionCode, preHub, backedUp.contains(HomeRestore.AUTO_RECORD_BACKGROUND_KEY),
+                                                                      app[HomeRestore.AUTO_RECORD_KEY], app[HomeRestore.AUTO_RECORD_BACKGROUND_KEY]) {
+            app.put(HomeRestore.RESTORED_NOTICE_KEY, .boolean(true))
+        }
+        if (replace || preferences) && preHub && !HomeRestore.MOMENTS.contains(where: { backedUp.contains($0) }) { keepMine(HomeRestore.MOMENTS) }
+        if (replace || preferences) && (app["map_basemap_enabled"] == .boolean(true) || app["just_back_basemap"] == .boolean(true)) {
+            lines.append(en("backup_engine_plan_online_map"))
+        }
+        result.put("app_settings", app)
+    }
+
+    private static func scooters(_ prepared: BackupPrepared, _ live: BackupPrefs, _ local: [BackupProfile], _ mapping: OrderedMap<String>,
+                                 _ result: inout BackupPrefs, _ lines: inout [String]) {
+        var added: [BackupProfile] = []
+        var here = 0, skipped = 0
+        for p in prepared.profiles {
+            let matched = BackupProfiles.find(local, p.id) != nil || local.contains { $0.sameScooter(p) }
+            let target = mapping[p.id]
+            if target == nil || target == SKIP { skipped += 1 }
+            else if matched || target != p.id { here += 1 }
+            else { added.append(p) }
+        }
+        var profiles = result["profiles"]!
+        if !added.isEmpty {
+            profiles.put("items", .string(BackupProfiles.join(local, added)))
+            if local.isEmpty {
+                if case let .string(a)? = prepared.preferences["profiles"]?["active"], BackupProfiles.find(added, a) != nil { profiles.put("active", .string(a)) }
+                else { profiles.put("active", .string(added[0].id)) }
+            }
+        }
+        result.put("profiles", profiles)
+        let liveApp = live["app_settings"]!, backupApp = prepared.preferences["app_settings"] ?? OrderedMap()
+        for p in prepared.profiles {
+            guard let target = mapping[p.id], target != SKIP else { continue }
+            if let mine = BackupProfiles.find(local, target) { if !sameKey(mine, p) { continue } } else if target != p.id { continue }
+            madeKeyRecord(&result, target, liveApp[NewOwnerKeyRecord.key(target)], backupApp[NewOwnerKeyRecord.key(p.id)])
+        }
+        for p in prepared.profiles where mapping[p.id] == p.id {
+            odometerRecord(&result, p.id, liveApp[OdometerRecord.key(p.id)], backupApp[OdometerRecord.key(p.id)])
+        }
+        profiles = result["profiles"]!
+        if !local.isEmpty || !added.isEmpty { profiles.put("legacy_migrated", .boolean(true)) }
+        result.put("profiles", profiles)
+        let alreadyConfigured = local.contains { $0.configured }
+        let configured = alreadyConfigured || added.contains { $0.configured }
+        if configured && (prepared.kind != "owner" || !alreadyConfigured) {
+            var onboarding = OrderedMap<BackupValue>()
+            onboarding.put("onboarding_done", .boolean(true))
+            result.put("onboarding", onboarding)
+        }
+        lines.append(en("backup_engine_plan_scooters", added.count, here))
+        if skipped > 0 { lines.append(enPlural("backup_engine_plan_scooters_skipped", skipped, skipped)) }
+    }
+    /// The same owner key: one identity, one role.
+    private static func sameKey(_ a: BackupProfile, _ b: BackupProfile) -> Bool { a.role == b.role && !a.identity.isEmpty && JavaText.equalsIgnoreCase(a.identity, b.identity) }
+    private static func madeKeyRecord(_ result: inout BackupPrefs, _ target: String, _ here: BackupValue?, _ incoming: BackupValue?) {
+        guard let kept = NewOwnerKeyRecord.merged(stringValue(here), stringValue(incoming)) else { return }
+        var app = result["app_settings"]!; app.put(NewOwnerKeyRecord.key(target), .string(kept)); result.put("app_settings", app)
+    }
+    private static func odometerRecord(_ result: inout BackupPrefs, _ id: String, _ here: BackupValue?, _ incoming: BackupValue?) {
+        guard let kept = OdometerRecord.merged(stringValue(here), stringValue(incoming)) else { return }
+        var app = result["app_settings"]!; app.put(OdometerRecord.key(id), .string(kept)); result.put("app_settings", app)
+    }
+    private static func stringValue(_ v: BackupValue?) -> String? { if case let .string(s)? = v { return s }; return nil }
+
+    /// Dashboards or scooter preferences: each mapped scooter's entries are replaced as a set.
+    private static func perScooter(_ category: String, _ prepared: BackupPrepared, _ mapping: OrderedMap<String>, _ uses: [String: Int], _ names: [String: String],
+                                   _ result: inout BackupPrefs, _ lines: inout [String]) {
+        var replaced: [String] = [], shared: [String] = []
+        var skipped = 0
+        for source in perProfile(prepared.preferences, category) {
+            guard let target = mapping[source], target != SKIP else { skipped += 1; continue }
+            if (uses[target] ?? 0) > 1 { if !shared.contains(target) { shared.append(target) }; continue }
+            if !replaced.contains(target) { replaced.append(target) }
+            for name in BackupPreferences.namespaces {
+                var values = result[name]!
+                values.removeAll { key in
+                    guard let rule = PrefsRegistry.rule(name, key), rule.perProfile, rule.profile(key) == target else { return false }
+                    return rule.category?.rawValue == category || (category == "dashboards" && rule.category == nil && rule.key.hasPrefix("dashboard_"))
+                }
+                for (key, value) in prepared.preferences[name]?.entries ?? [] {
+                    guard let rule = PrefsRegistry.rule(name, key), rule.category?.rawValue == category, rule.perProfile, rule.profile(key) == source,
+                          let renamed = rule.rename(key, to: target) else { continue }
+                    values.put(renamed, source == target ? value : MaintenanceJson.movedToAnotherScooter(key, value))
+                }
+                result.put(name, values)
+            }
+        }
+        if category == "dashboards" && !replaced.isEmpty, let columns = prepared.preferences["app_settings"]?["dashboard_columns"] {
+            var app = result["app_settings"]!; app.put("dashboard_columns", columns); result.put("app_settings", app)
+        }
+        let labels = replaced.map { names[$0] ?? "Saved scooter" }
+        let what = category == "dashboards" ? "layouts" : "settings"
+        lines.append(label(category) + ": " + (labels.isEmpty ? "nothing to replace" : "replaces " + what + " for " + labels.joined(separator: ", ")))
+        for target in shared { lines.append(en("backup_engine_plan_kept", label(category), names[target] ?? "Saved scooter")) }
+        if skipped > 0 { lines.append(enPlural("backup_engine_plan_category_skipped", skipped, label(category), skipped)) }
+    }
+
+    /// Add-only by UUID, then by scooter and START clocks; a differing local copy is kept.
+    private static func recordings(_ storage: BackupRestoreStorage, _ data: URL, _ staged: [BackupRecording], _ charges: Bool, _ mapping: OrderedMap<String>,
+                                   _ additions: inout [String], _ lines: inout [String], _ orphans: [String]?) throws {
+        let liveFolder = storage.files.appendingPathComponent(charges ? "charge-recordings" : "rides")
+        var clocks: [String: String] = [:]
+        var existing: [String]?
+        if FileManager.default.fileExists(atPath: liveFolder.path) {
+            guard let listed = try? FileManager.default.contentsOfDirectory(atPath: liveFolder.path) else { throw BackupError("backup_engine_saved_recordings_cannot_read") }
+            existing = listed
+        }
+        var kept = 0
+        for name in existing ?? [] {
+            let file = liveFolder.appendingPathComponent(name)
+            var key: String?
+            if charges && BackupFiles.matches(BackupFiles.whole("[a-f0-9-]{36}\\.(csv|active)"), name) { kept += 1 }
+            if charges && BackupFiles.matches(BackupFiles.whole(UUID_NAME + "\\.(csv|active)"), name) {
+                if let data = try? Data(contentsOf: file), let j = ChargeLibrary.inspectJournal(data) { key = "\(j.profile)|\(j.startedWall)|\(j.startedMono)" }
+            } else if !charges && BackupFiles.matches(BackupFiles.whole(UUID_NAME + "\\.csv"), name) {
+                if let s = rideStart(file) { key = "\(s.scooterId)|\(s.wallMs)|\(s.monotonicMs)" }
+            }
+            if let key { clocks[key] = JavaText.lower(String(name.prefix(36))) }
+        }
+        var identical = 0, conflicts = 0, notRestored = 0, unreadable = 0
+        var candidates: [BackupRecording] = []
+        for recording in staged {
+            guard recording.readable else { unreadable += 1; continue }
+            guard let target = mapping[recording.profile], target != SKIP else { notRestored += 1; continue }
+            if charges && !ChargeJava.validProfile(target) { notRestored += 1; continue }
+            let journal = try BackupFiles.contained(data, "files/" + recording.path)
+            let moves = recording.profile != target ? true : try current(journal, charges) != target
+            if moves {
+                if charges { try reassignCharge(journal, target) } else { try RideArchive.reassignJournal(journal, target) }
+            }
+            var exists = false, equal = true
+            let group = charges ? ["charge-recordings/" + recording.id + ".csv", "charge-recordings/" + recording.id + ".active"] : RideArchive.paths(recording.id)
+            for path in group {
+                let mine = storage.files.appendingPathComponent(path), incoming = data.appendingPathComponent("files/" + path)
+                let mineExists = FileManager.default.fileExists(atPath: mine.path) || BackupFiles.isLink(mine)
+                if mineExists {
+                    exists = true
+                    if BackupFiles.isLink(mine) || !BackupFiles.isFile(mine) { throw BackupError("backup_engine_unexpected_recording_file") }
+                }
+                let incomingFile = BackupFiles.isFile(incoming)
+                if FileManager.default.fileExists(atPath: mine.path) != incomingFile { equal = false }
+                else if FileManager.default.fileExists(atPath: mine.path) {
+                    if charges { if try chargeDigest(mine) != chargeDigest(incoming) { equal = false } }
+                    else {
+                        let (a, ah) = try RideArchive.digest(mine), (b, bh) = try RideArchive.digest(incoming)
+                        if a != b || ah != bh { equal = false }
+                    }
+                }
+            }
+            if exists { if equal { identical += 1 } else { conflicts += 1 }; continue }
+            let clock = "\(target)|\(recording.wall)|\(recording.mono)"
+            if clocks[clock] != nil { conflicts += 1; continue }
+            clocks[clock] = JavaText.lower(recording.id)
+            candidates.append(recording)
+        }
+        // The charge store rotates above MAX_RECORDINGS: add only the newest that fit.
+        var full = 0
+        let room = max(0, ChargeSessionStore.MAX_RECORDINGS - kept)
+        if charges && candidates.count > room {
+            let newest = candidates.sorted { $0.wall != $1.wall ? $0.wall > $1.wall : JavaText.javaLess($0.id, $1.id) }
+            let fit = Set(newest.prefix(room).map(\.path))
+            full = candidates.count - fit.count
+            candidates = candidates.filter { fit.contains($0.path) }
+        }
+        for recording in candidates { additions += recording.group }
+        let noun = charges ? "charge" : "ride"
+        lines.append(en(charges ? "backup_engine_plan_charges" : "backup_engine_plan_rides", candidates.count, identical, conflicts))
+        if full > 0 { lines.append(plural(full, noun) + " skipped · \(ChargeSessionStore.MAX_RECORDINGS)-charge limit") }
+        if notRestored > 0 { lines.append(plural(notRestored, noun) + " skipped · scooter not restored") }
+        if unreadable > 0 { lines.append(plural(unreadable, noun) + " skipped · unreadable") }
+        if let orphans, !orphans.isEmpty { lines.append(enPlural("backup_engine_plan_phone_files_skipped", orphans.count, orphans.count)) }
+    }
+    private static func current(_ journal: URL, _ charge: Bool) throws -> String {
+        if charge {
+            guard let data = try? Data(contentsOf: journal), let j = ChargeLibrary.inspectJournal(data) else { throw BackupError("backup_engine_backup_contains_unreadable_ride") }
+            return j.profile
+        }
+        guard let start = rideStart(journal) else { throw BackupError("backup_engine_backup_contains_unreadable_ride") }
+        return start.scooterId
+    }
+    static func rideStart(_ file: URL) -> RideJournal.Start? {
+        guard let head = try? ByteSource(file: file).readUpTo(4 * 64 * 1024) else { return nil }
+        return RideJournal.start(String(decoding: head, as: UTF8.self))
+    }
+    /// ChargeSessionStore.digest: the SHA-256 of a journal's plain text (a compressed one inflated).
+    static func chargeDigest(_ file: URL) throws -> [UInt8] {
+        let data = try Data(contentsOf: file)
+        let plain: Data
+        if ChargeGzip.compressed(data) {
+            guard let opened = ChargeGzip.open(data) else { throw BackupError("backup_engine_saved_recordings_cannot_read") }
+            plain = opened
+        } else { plain = data }
+        let hash = Backup.platform.sha256()
+        plain.withUnsafeBytes { hash.update($0) }
+        return hash.finish()
+    }
+    /// ChargeSessionStore.reassignJournal on a staged (private, plain) copy. As Java: the new file is written and flushed,
+    /// then given the journal's modification time (whole milliseconds, File.lastModified's), then renamed over it. The
+    /// charge store orders sessions by that date (staging set it to the charge's start), so a re-associated charge
+    /// keeps its place.
+    static func reassignCharge(_ journal: URL, _ profile: String) throws {
+        guard let rewritten = ChargeLibrary.reassignJournal(try Data(contentsOf: journal), profile: profile) else {
+            throw BackupError("backup_engine_backup_contains_unreadable_ride")
+        }
+        let modified = lastModifiedMs(journal)
+        let temporary = URL(fileURLWithPath: journal.path + ".mapping")
+        var bytes = [UInt8](rewritten)
+        do {
+            try Durable.writeFile(temporary, &bytes)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(modified) / 1000)], ofItemAtPath: temporary.path)
+            try Durable.replace(temporary, journal)
+        } catch { try? FileManager.default.removeItem(at: temporary); throw error }
+    }
+    /// File.lastModified: whole milliseconds, 0 when unknown.
+    static func lastModifiedMs(_ url: URL) -> Int64 {
+        guard let date = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date else { return 0 }
+        return Int64((date.timeIntervalSince1970 * 1000).rounded(.down))
+    }
+
+    /// Replace everything: backup values for every assigned and unassigned key, this phone's excluded keys kept; a
+    /// finished setup drops wizard progress and dashboard undo is dropped.
+    static func replacement(_ live: BackupPrefs, _ backup: BackupPrefs) -> BackupPrefs {
+        var result = BackupPrefs()
+        for name in BackupPreferences.namespaces {
+            var values = OrderedMap<BackupValue>()
+            for (key, value) in live[name]?.entries ?? [] {
+                if let rule = PrefsRegistry.rule(name, key), rule.category == nil, rule.key != "dashboard_restore_undo_v1_" { values.put(key, value) }
+            }
+            for (key, value) in backup[name]?.entries ?? [] {
+                let rule = PrefsRegistry.rule(name, key)
+                if rule == nil || rule!.category != nil { values.put(key, value) }
+            }
+            result.put(name, values)
+        }
+        if result["onboarding"]!["onboarding_done"] == .boolean(true) {
+            var onboarding = result["onboarding"]!
+            onboarding.removeAll { $0 != "onboarding_done" }
+            result.put("onboarding", onboarding)
+        }
+        return result
+    }
+    /// Every backup scooter referenced by the given categories, in a stable order.
+    static func referencedOrdered(_ prepared: BackupPrepared, _ categories: Set<String>) -> [String] {
+        var result: [String] = []
+        func add(_ id: String) { if !result.contains(id) { result.append(id) } }
+        if categories.contains("scooters") { prepared.profiles.forEach { add($0.id) } }
+        for category in ["dashboards", "scooter-preferences"] where categories.contains(category) { perProfile(prepared.preferences, category).forEach(add) }
+        if categories.contains("rides") { prepared.rides.filter(\.readable).forEach { add($0.profile) } }
+        if categories.contains("charges") { prepared.charges.filter(\.readable).forEach { add($0.profile) } }
+        if categories.contains("history") { prepared.history.forEach(add) }
+        return result
+    }
+    static func referenced(_ prepared: BackupPrepared, _ categories: Set<String>) -> Set<String> { Set(referencedOrdered(prepared, categories)) }
+
+    // MARK: - Helpers
+
+    static func checkStage(_ storage: BackupStorage, _ prepared: BackupPrepared?) throws {
+        guard let prepared, !prepared.consumed, BackupFiles.isStage(storage, prepared.directory), BackupTransaction.isDirectory(prepared.data) else {
+            throw BackupError("backup_engine_choose_backup_again")
+        }
+    }
+    static func profiles(_ prefs: BackupPrefs) throws -> [BackupProfile] {
+        do { return try BackupProfiles.parse(prefs["profiles"]?["items"]) } catch { throw BackupError("backup_engine_saved_scooters_phone_cant_read") }
+    }
+    /// Every namespace present, values copied.
+    static func copy(_ prefs: BackupPrefs) -> BackupPrefs {
+        var result = BackupPrefs()
+        for name in BackupPreferences.namespaces { result.put(name, prefs[name] ?? OrderedMap()) }
+        return result
+    }
+    static func label(_ category: String) -> String {
+        guard let c = PrefCategory(rawValue: category) else { return category }
+        let key: String
+        switch c {
+        case .scooters: key = "backup_engine_category_scooters"
+        case .dashboards: key = "backup_engine_category_dashboards"
+        case .preferences: key = "backup_engine_category_preferences"
+        case .rides: key = "backup_engine_category_rides"
+        case .charges: key = "backup_engine_category_charges"
+        case .history: key = "backup_engine_category_history"
+        case .scooterPreferences: key = "backup_engine_category_scooter_preferences"
+        }
+        return en(key)
+    }
+    private static func count(_ category: String, _ items: Int) -> String {
+        if ["scooters", "dashboards", "scooter-preferences", "history"].contains(category) { return plural(items, "scooter") }
+        if category == "preferences" { return plural(items, "setting") }
+        return plural(items, category == "rides" ? "ride" : "charge")
+    }
+    static func plural(_ count: Int, _ noun: String) -> String { "\(count) \(noun)" + (count == 1 ? "" : "s") }
+    static func en(_ key: String, _ args: TextArgument...) -> String { TextCatalog.render(key, language: "en", args: args.map(\.textArg)) }
+    static func enPlural(_ key: String, _ quantity: Int, _ args: TextArgument...) -> String {
+        TextCatalog.render(key, language: "en", quantity: Int64(quantity), args: args.map(\.textArg))
+    }
+}
+
+extension JavaText {
+    /// String.equalsIgnoreCase (the same length, each character equal up to case).
+    static func equalsIgnoreCase(_ a: String, _ b: String) -> Bool {
+        a.utf16.count == b.utf16.count && (a == b || a.uppercased() == b.uppercased() || a.lowercased() == b.lowercased())
+    }
+    static func upper(_ s: String) -> String { s.uppercased() }
+    static func lower(_ s: String) -> String { s.lowercased() }
+}
+
+/// BackupSelectAll: what the Back up and Restore pages' Select all box shows. Checked when every enabled category box is
+/// checked; while a backup is being made (frozen) it keeps what it shows.
+public enum BackupSelectAll {
+    public static func checked(shown: Bool, frozen: Bool, enabled: [Bool], checked: [Bool]) -> Bool {
+        if frozen { return shown }
+        for i in enabled.indices where enabled[i] && !checked[i] { return false }
+        return true
+    }
+}

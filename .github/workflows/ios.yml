@@ -107,6 +107,14 @@ on:
       - 'src/com/jjricks/volt/RideArchive.java'
       # The restore transaction (tests/ParityExportBackupPlan.java): Android's transaction and the store it replays.
       - 'tests/ParityExportBackupPlan.java'
+      # The restore planner (tests/ParityExportBackupPlanner.java): BackupArchive.plan and the records it merges.
+      - 'tests/ParityExportBackupPlanner.java'
+      - 'src/com/jjricks/volt/KeyBackups.java'
+      - 'src/com/jjricks/volt/NewOwnerKey.java'
+      - 'src/com/jjricks/volt/OdometerCarry.java'
+      - 'src/com/jjricks/volt/MaintenanceStore.java'
+      - 'src/com/jjricks/volt/HomeStyle.java'
+      - 'src/com/jjricks/volt/BackupSelectAll.java'
       - 'src/com/jjricks/volt/BackupTransaction.java'
       - 'src/com/jjricks/volt/RideStore.java'
       - 'res/values/strings_backup_engine.xml'
