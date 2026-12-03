@@ -8,6 +8,7 @@
 //   setup-connect | setup-connect-checking | setup-connect-refused      Find your scooter: the list, the checklist, a refusal
 //   setup-done | setup-done-made                            You're connected (a typed key, a made key)
 //   setup-key                                               the made-key popup counting down (-voltMadeKeySaved YES: after a save)
+//   setup-find                                              Find it nearby's list (-voltFindConfirm YES: the confirmation)
 
 #if DEBUG
 import Foundation
@@ -73,6 +74,14 @@ enum SetupRenders {
             model.store.put(s)
             model.select(s.id)
             router.path = [.setup(.done)]
+        case "setup-find":
+            // A saved scooter whose address changed: its old address isn't heard; the UT5 MAX nearby can be it, the
+            // other two models are hidden and counted.
+            let s = SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:09",
+                                 advertisedPid: "25382", serial: "N2538000US0000001")
+            model.store.put(s)
+            model.bluetooth.showDemoSightings()
+            router.path = [.scooters, .setup(.find(s.id))]
         default: break
         }
     }

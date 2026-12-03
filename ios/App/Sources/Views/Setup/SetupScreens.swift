@@ -13,6 +13,8 @@ import VoltKit
 /// A setup page (Route.setup).
 enum SetupStep: Hashable {
     case path, qr, identity, newKey, connect, done
+    /// Find it nearby's sheet as a page (renders only; My scooters opens it as a sheet).
+    case find(UUID)
 }
 
 /// What setup has gathered so far, kept across its pages (and a rebuilt page stack). One setup runs at a time.
@@ -64,6 +66,7 @@ struct SetupScreen: View {
         case .newKey: SetupNewKeyView()
         case .connect: SetupConnectView()
         case .done: SetupDoneView()
+        case .find(let id): FindNearbySheet(scooterID: id, asPage: true)
         }
     }
 }
@@ -128,23 +131,24 @@ struct SetupChoiceCard: View {
     let detail: String?
     let selected: Bool
     let action: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: VoltMetrics.rowIconGap) {
-                VoltIconSquare(symbol: symbol)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title)
-                        .font(VoltType.body.weight(.bold).font)
-                        .foregroundStyle(VoltPalette.text)
-                    if let detail {
-                        Text(detail)
-                            .font(VoltType.rowValue.font)
-                            .foregroundStyle(VoltPalette.muted)
+            Group {
+                // The largest text sizes: the icon and the ring above the words, so the words get the card's width.
+                if typeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack { VoltIconSquare(symbol: symbol); Spacer(minLength: 0); SetupRadio(on: selected) }
+                        words
+                    }
+                } else {
+                    HStack(spacing: VoltMetrics.rowIconGap) {
+                        VoltIconSquare(symbol: symbol)
+                        words
+                        SetupRadio(on: selected)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                SetupRadio(on: selected)
             }
             .padding(VoltMetrics.cardPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -157,6 +161,20 @@ struct SetupChoiceCard: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(VoltType.body.weight(.bold).font)
+                .foregroundStyle(VoltPalette.text)
+            if let detail {
+                Text(detail)
+                    .font(VoltType.rowValue.font)
+                    .foregroundStyle(VoltPalette.muted)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

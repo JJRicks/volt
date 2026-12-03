@@ -95,4 +95,16 @@ final class SetupFollowUpTests: XCTestCase {
             XCTAssertEqual($0 as? OwnerIdentityParser.Refusal, .emptyOrTooLarge)
         }
     }
+
+    // Find it nearby's save: record() never replaces a known address; found(at:) does, after the serial check.
+    func testFoundReplacesTheSavedAddress() {
+        let store = SavedScooterStore(storage: InMemoryScooterListStorage())
+        let s = SavedScooter(hardwareAddress: "02:00:00:00:00:09", serial: "N2538000US0000001")
+        store.put(s)
+        let moved = HardwareAddress(text: "02:00:00:00:00:01")!
+        store.record(s.id, address: moved)
+        XCTAssertEqual(store.scooter(s.id)?.hardwareAddress, "02:00:00:00:00:09")
+        store.found(s.id, at: moved)
+        XCTAssertEqual(store.scooter(s.id)?.hardwareAddress, "02:00:00:00:00:01")
+    }
 }

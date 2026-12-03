@@ -172,7 +172,7 @@ final class AppModel: ObservableObject {
     /// The connection for this saved scooter, starting one if needed. Connecting a scooter makes it the active one
     /// (Android's My scooters: Connect uses that profile), so Home shows it.
     @discardableResult
-    func connect(_ id: UUID, addPick: UUID? = nil, fresh: Bool = false) -> ScooterConnection? {
+    func connect(_ id: UUID, addPick: UUID? = nil, fresh: Bool = false, findAt: UUID? = nil) -> ScooterConnection? {
         guard store.scooter(id) != nil else { return nil }
         // A change of scooter (not the one connected, or with none, not the selected one) waits for the ride library and
         // never ends a recording.
@@ -183,7 +183,7 @@ final class AppModel: ObservableObject {
             if connection.phase == .closed || connection.phase == .idle || isStopped(connection.phase) { connection.start() }
             return connection
         }
-        let c = makeConnection(id, addPick: addPick)
+        let c = makeConnection(id, addPick: addPick, findAt: findAt) // findAt: Find it nearby's confirmed pick (Views/Setup)
         use(c)
         c.start()
         return c
@@ -196,22 +196,24 @@ final class AppModel: ObservableObject {
         use(makeConnection(id, addPick: nil))
     }
 
-    private func makeConnection(_ id: UUID, addPick: UUID?) -> ScooterConnection {
+    private func makeConnection(_ id: UUID, addPick: UUID?, findAt: UUID? = nil) -> ScooterConnection {
         let scooter = store.scooter(id)!
         dropConnection()
         let store = self.store, keys = self.keys
         let scheduler = makeScheduler()
         let transport = makeTransport?(id, scheduler)
-            ?? BluetoothTransport(hub: bluetooth, saved: { store.scooter(id) }, allSaved: { store.scooters })
+            ?? BluetoothTransport(hub: bluetooth, saved: { store.scooter(id) }, allSaved: { store.scooters }, target: findAt)
         let c = ScooterConnection(scooterID: id, title: displayName(scooter), transport: transport, scheduler: scheduler,
                                   saved: { store.scooter(id) }, allSaved: { store.scooters },
                                   keyFor: { keys.keyForOwnerCheck(id) },
-                                  keyUnreadable: { keys.keyStateForOwnerCheck(id) == .unreadable }, addPick: addPick)
+                                  keyUnreadable: { keys.keyStateForOwnerCheck(id) == .unreadable }, addPick: addPick, findPick: findAt)
         c.madeKeys = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))) // setup screens: the made-key tie
         c.onOpened = { serial, candidate, pid in
             // The owner check passed: a new key from Add becomes the saved one.
             keys.promotePending(for: id)
             store.record(id, peripheralID: candidate?.peripheralID, address: candidate?.hardwareAddress, advertisedPid: pid, serial: serial)
+            // Find it nearby: the saved serial answered at the new address, which replaces the old (Views/Setup).
+            if findAt != nil, let address = candidate?.hardwareAddress { store.found(id, at: address) }
         }
         // Home's last-known readings (Android's TelemetryHistory "latest"): kept per scooter, shown after a restart.
         let lastKnown = LastKnownStore(defaults: settings)

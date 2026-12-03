@@ -180,10 +180,15 @@ final class BluetoothTransport: ConnectionTransport {
     private var wantOpen = false
     private(set) var isSearching = false
 
-    init(hub: BluetoothHub, saved: @escaping () -> SavedScooter?, allSaved: @escaping () -> [SavedScooter]) {
+    /// Find it nearby: the confirmed peripheral to connect to instead of the saved scooter's own (ScooterConnection's
+    /// findPick decides whether it gets the key).
+    private let target: UUID?
+
+    init(hub: BluetoothHub, saved: @escaping () -> SavedScooter?, allSaved: @escaping () -> [SavedScooter], target: UUID? = nil) {
         self.hub = hub
         self.saved = saved
         self.allSaved = allSaved
+        self.target = target
     }
 
     var link: ScooterLink {
@@ -211,7 +216,8 @@ final class BluetoothTransport: ConnectionTransport {
             if hub.availability != .unknown { events?.transportUnavailable(hub.availability) }
             return
         }
-        if peripheral == nil, let id = saved()?.peripheralID { peripheral = hub.peripheral(id) }
+        if peripheral == nil, let target { peripheral = hub.peripheral(target) }
+        if peripheral == nil, target == nil, let id = saved()?.peripheralID { peripheral = hub.peripheral(id) }
         if let peripheral {
             events?.transportConnecting()
             hub.scooterLink?.connect(peripheral)
@@ -237,7 +243,8 @@ final class BluetoothTransport: ConnectionTransport {
     func bluetoothReady() { if wantOpen { open() } }
 
     func sighted(_ s: ScanSighting) {
-        guard isSearching, let mine = saved(), ScooterMatcher.mayOfferKey(of: mine, to: s.candidate, among: allSaved()),
+        guard isSearching, target == nil || s.id == target, let mine = saved(),
+              target != nil || ScooterMatcher.mayOfferKey(of: mine, to: s.candidate, among: allSaved()),
               let p = hub.peripheral(s.id) else { return }
         isSearching = false
         hub.stopSearchUnlessScanning()

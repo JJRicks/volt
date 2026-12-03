@@ -12,6 +12,8 @@ struct ScootersView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var router: Router
     @State private var forgetting: ScooterRow?
+    /// Find at a new address (Views/Setup/FindNearbySheet.swift).
+    @State private var finding: FindTarget?
 
     /// Android's Connect on a scooter row: that scooter becomes the active one (a simulation ends), connects, and Home
     /// shows it.
@@ -19,6 +21,13 @@ struct ScootersView: View {
         if model.connection?.isSimulated == true { model.disconnect() }
         model.connect(id)
         router.path = []
+    }
+
+    /// FindNearby.offerRow: a saved scooter with an address and a serial; never while simulating.
+    private func findAction(_ id: UUID) -> (() -> Void)? {
+        guard let s = model.saved.first(where: { $0.id == id }), model.connection?.isSimulated != true,
+              FindNearby.offerRow(savedMac: s.hardwareAddress, savedSerial: s.serial) else { return nil }
+        return { finding = FindTarget(id: id) }
     }
 
     var body: some View {
@@ -59,7 +68,8 @@ struct ScootersView: View {
                                     useAndGoHome(row.id)
                                 }
                             },
-                            forget: { forgetting = row })
+                            forget: { forgetting = row },
+                            find: findAction(row.id))
             }
 
             // Connection & recording (moved here from App preferences on Android): Connect automatically, then Stay
@@ -82,6 +92,9 @@ struct ScootersView: View {
             forgetting = row
         }
         #endif
+        .sheet(item: $finding, onDismiss: { if model.connection?.findPick != nil { router.path = [] } }) { target in
+            FindNearbySheet(scooterID: target.id).environmentObject(model).environmentObject(model.bluetooth)
+        }
         .sheet(item: $forgetting) { row in
             KeySaveSheet.forget(row: row, keys: model.keysToSaveBeforeForgetting(row.id)) { confirmed in
                 model.forget(row.id, ownerConfirmedSaved: confirmed)
@@ -101,6 +114,8 @@ struct ScooterCard: View {
     let open: () -> Void
     let toggle: () -> Void
     let forget: () -> Void
+    /// Find at a new address, when FindNearby offers it.
+    var find: (() -> Void)? = nil
     @ScaledMetric(relativeTo: .title3) private var pictureWidth: CGFloat = VoltMetrics.scooterPictureWidth
     @ScaledMetric(relativeTo: .title3) private var pictureHeight: CGFloat = VoltMetrics.scooterPictureHeight
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -147,6 +162,7 @@ struct ScooterCard: View {
             }
             .overlay(alignment: .topTrailing) {
                 Menu {
+                    if let find { Button(FindText.entry, systemImage: "dot.radiowaves.left.and.right", action: find) }
                     Button(L.forgetThis, systemImage: "trash", role: .destructive, action: forget)
                 } label: {
                     // Android's pencil button (MoreScreen.java:1000-1004): an 18 dp glyph on a raised 48 dp square, 14 dp corners.
@@ -160,6 +176,7 @@ struct ScooterCard: View {
             }
         }
         .contextMenu {
+            if let find { Button(FindText.entry, systemImage: "dot.radiowaves.left.and.right", action: find) }
             Button(L.forgetThis, systemImage: "trash", role: .destructive, action: forget)
         }
     }
@@ -298,3 +315,6 @@ struct KeySaveSheet: View {
         }.joined(separator: " ")
     }
 }
+
+/// The scooter Find at a new address is open for.
+struct FindTarget: Identifiable { let id: UUID }

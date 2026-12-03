@@ -112,6 +112,12 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private let saved: () -> SavedScooter?
     private let allSaved: () -> [SavedScooter]
     private let addPick: UUID?
+    /// Find it nearby: the peripheral the owner picked and confirmed for this saved scooter, at an address that isn't its
+    /// saved one (FindNearby.pick's FIND). Only that peripheral may get the key, its serial must be the saved one
+    /// (Session's expectedSerial) before anything is saved, and a link that ends first is never retried.
+    let findPick: UUID?
+    /// The words of a find that ended (found, another serial, unchecked), for the find sheet's caller.
+    @Published private(set) var findNotice: String?
     private let log = Logger(subsystem: "com.jjricks.volt", category: "connection")
     private(set) var session: Session?
     private var userClosed = false
@@ -163,7 +169,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     ///   - allSaved: every saved scooter, so an ambiguous match (two saved scooters fit equally) gets no key.
     init(scooterID: UUID?, title: String, transport: ConnectionTransport, scheduler: SessionScheduler,
          saved: @escaping () -> SavedScooter?, allSaved: @escaping () -> [SavedScooter] = { [] },
-         keyFor: @escaping () -> OwnerIdentity?, keyUnreadable: @escaping () -> Bool = { false }, addPick: UUID? = nil,
+         keyFor: @escaping () -> OwnerIdentity?, keyUnreadable: @escaping () -> Bool = { false }, addPick: UUID? = nil, findPick: UUID? = nil,
          defaults: UserDefaults = .standard) {
         self.scooterID = scooterID
         self.prefs = Prefs(UserDefaultsPrefStorage(defaults))
@@ -175,6 +181,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         self.keyFor = keyFor
         self.keyUnreadable = keyUnreadable
         self.addPick = addPick
+        self.findPick = findPick
         transport.events = self
         if let pref = chargeTimePref { chargeTimePreferred = ChargeTimeReadings.preferred(prefs.get(pref)) }
     }
@@ -252,7 +259,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             guard let candidate = transport.candidate else { return stop(L.notThisScooter) }
             if let mine = saved() {
                 // This saved scooter's key goes only to a scooter that is unambiguously this one.
-                guard ScooterMatcher.mayOfferKey(of: mine, to: candidate, among: allSaved()) else { return stop(L.notThisScooter) }
+                guard ScooterMatcher.mayOfferKey(of: mine, to: candidate, among: allSaved()) || mayOfferFound(mine, candidate) else {
+                    return stop(findPick == nil ? L.notThisScooter : findUnchecked)
+                }
             } else {
                 // Not saved: only the one the owner picked in Add a scooter, and only if no saved scooter claims it.
                 guard ScooterMatcher.keyOffer(candidate, saved: allSaved(), addPick: addPick) == .addPick else {
@@ -281,6 +290,18 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         s.linkReady()
         catchUp()
     }
+
+    /// Find it nearby's key boundary: exactly the confirmed peripheral, at an address no other saved scooter has, for a
+    /// saved scooter with an address and a serial (FindNearby.pick says FIND only then).
+    private func mayOfferFound(_ mine: SavedScooter, _ candidate: ScooterCandidate) -> Bool {
+        guard let findPick, candidate.peripheralID == findPick else { return false }
+        let others = allSaved().filter { $0.id != mine.id }
+        let elsewhere = ScooterMatcher.match(candidate, among: others) != nil
+        return FindNearby.pick(savedMac: mine.hardwareAddress, savedSerial: mine.serial, picked: candidate.hardwareAddress?.text,
+                               savedElsewhere: elsewhere, confirmed: true) == .FIND
+    }
+
+    private var findUnchecked: String { TextCatalog.string("ble_failed_find_unchecked", title) }
 
     /// The made-key rule just before the owner check (BleController.mayOffer, OnboardingScreen.keyOffered): the words
     /// for a key that must not go to this scooter, else nil. The scan's address saved by Add is no accepted address
@@ -327,6 +348,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         session?.linkLost()
         session = nil
         guard !userClosed, !isStopped else { return }
+        // A find's link ended before its serial was compared: never retried at that address.
+        if findPick != nil && !opened { return stop(findUnchecked) }
         phase = .reconnecting
         // A pending connect: CoreBluetooth keeps it until the scooter is back, in the background too.
         transport.open()
@@ -357,11 +380,18 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             adopt(s)
             phase = .ready
             if let serial = s.serial { onOpened?(serial, transport.candidate, transport.advertisedPid) }
+            // The serial matched and the link is ready (its status read): onOpened saved the new address.
+            if findPick != nil { findNotice = TextCatalog.string("ble_found_new_address", title) }
             publishReadings(s)
         case .failed(let failure):
             log.info("session ended: \(String(describing: failure), privacy: .public)")
             switch failure {
+            case .notExpectedScooter where findPick != nil:
+                // Another scooter's serial: nothing saved, no retry (FindNearby: MISMATCH).
+                stop(TextCatalog.string("ble_failed_find_mismatch", title), failure: failure)
             case .linkLost, .signalLost, .writeTimedOut, .writeFailed, .changeNotConfirmed:
+                // A find's link ended before its serial was compared: nothing saved, no retry (FindNearby: UNCHECKED).
+                if findPick != nil && !opened { return stop(findUnchecked, failure: failure) }
                 // Reconnect: the transport reports the drop (transportLost) and reopens. The session already closed a
                 // link it gave up on. A change with no readback in time restarts the connection too, as Android's
                 // does; the lock bar or the row says the change wasn't confirmed.
@@ -619,6 +649,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
 
     private func stop(_ why: String, failure: SessionFailure? = nil) {
+        if findPick != nil && !opened { findNotice = why }
         let s = session
         session = nil
         s?.close()
