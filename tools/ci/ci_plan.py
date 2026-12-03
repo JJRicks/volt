@@ -74,14 +74,16 @@ def english_needed(event, paths, file_count):
     return not all(_matches(path, ENGLISH_SKIPPABLE) for path in paths)
 
 
-def is_stale(event, sha, head_sha):
+def is_stale(event, sha, head_sha, head_has_run=False):
     """The run's commit is no longer its pull request's (or branch's) head. Unknown head: not stale.
 
-    Never for a push to main: a push that touches no iPhone file starts no run of this workflow, so main's run for an
-    iPhone merge may be the only one even when main has already moved on, and it is the backstop for what the pull
-    request's checks missed.
+    For a push to main, only when a run of this workflow exists for the newer head: a push that touches no iPhone file
+    starts no run of this workflow, so main's run for an iPhone merge may be the only one even when main has already
+    moved on, and it is the backstop for what the pull requests' checks missed.
     """
-    return event != "push" and bool(head_sha) and head_sha != sha
+    if not head_sha or head_sha == sha:
+        return False
+    return head_has_run if event == "push" else True
 
 
 def _start(run):
@@ -138,6 +140,17 @@ def _head(repo, pr, branch):
     return head if len(head) == 40 and all(c in "0123456789abcdef" for c in head) else ""
 
 
+def _has_run(repo, sha, run_id):
+    """Whether this workflow has a run for sha. An unreadable answer is no (the older run then goes ahead)."""
+    try:
+        me = json.loads(_gh(f"repos/{repo}/actions/runs/{run_id}", jq="{path}"))
+        workflow = os.path.basename(me["path"])
+        count = _gh(f"repos/{repo}/actions/workflows/{workflow}/runs?head_sha={sha}&per_page=1", jq=".total_count")
+        return int(count.strip()) > 0
+    except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def _runs(repo, sha, run_id):
     """(me, other runs of this workflow for the commit, with their jobs), or (None, []) if unreadable."""
     try:
@@ -177,7 +190,8 @@ def main(argv=None):
 
     run = True
     head = _head(repo, args.pr, args.branch)
-    if is_stale(event, args.sha, head):
+    head_has_run = event == "push" and bool(head) and head != args.sha and _has_run(repo, head, os.environ["GITHUB_RUN_ID"])
+    if is_stale(event, args.sha, head, head_has_run):
         print(f"{args.sha} is no longer the head ({head}): a newer commit's run checks the branch.", file=sys.stderr)
         run = False
     else:

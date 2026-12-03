@@ -162,10 +162,15 @@ class Stale(unittest.TestCase):
         self.assertFalse(ci_plan.is_stale("pull_request", "a" * 40, "a" * 40))
         self.assertFalse(ci_plan.is_stale("pull_request", "a" * 40, ""))
 
-    def test_never_for_a_push_to_main(self):
+    def test_a_push_to_main_only_when_the_newer_head_has_a_run(self):
         # An iPhone merge, then a docs-only merge seconds later (which starts no run of this workflow): main's run for
         # the iPhone merge still checks it.
         self.assertFalse(ci_plan.is_stale("push", "a" * 40, "b" * 40))
+        self.assertFalse(ci_plan.is_stale("push", "a" * 40, "b" * 40, head_has_run=False))
+        # Two iPhone merges seconds apart: the newer one has its own run, so the older stands down.
+        self.assertTrue(ci_plan.is_stale("push", "a" * 40, "b" * 40, head_has_run=True))
+        self.assertFalse(ci_plan.is_stale("push", "a" * 40, "a" * 40, head_has_run=True))
+        self.assertFalse(ci_plan.is_stale("push", "a" * 40, "", head_has_run=True))
 
 
 class Main(unittest.TestCase):
@@ -175,7 +180,8 @@ class Main(unittest.TestCase):
     SHA = "a" * 40
 
     def run_main(self, gh, mode, event):
-        argv = [mode, "--pr", "5"] + (["--sha", self.SHA, "--branch", "b"] if mode == "ios" else [])
+        # As the workflows pass it: a pull request number only for a pull_request event.
+        argv = [mode, "--pr", "5" if event == "pull_request" else ""] + (["--sha", self.SHA, "--branch", "b"] if mode == "ios" else [])
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.dict(os.environ, dict(self.ENV, GITHUB_EVENT_NAME=event)), \
                 mock.patch.object(ci_plan, "_gh", gh), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -200,6 +206,20 @@ class Main(unittest.TestCase):
         for event in ("pull_request", "workflow_dispatch", "push"):
             for name, gh in self.BROKEN.items():
                 self.assertEqual(self.run_main(gh, "ios", event), {"run": "true", "app": "true"}, (event, name))
+
+    def test_a_push_to_main_stands_down_only_for_a_newer_run(self):
+        def gh_for(total):
+            def gh(path, jq=None, paginate=False):
+                if path.startswith("repos/o/r/git/ref/heads/"):
+                    return "b" * 40 + "\n"
+                if jq == "{path}":
+                    return '{"path": ".github/workflows/ios.yml"}'
+                if ("runs?head_sha=" + "b" * 40) in path:
+                    return f"{total}\n"
+                return ""
+            return gh
+        self.assertEqual(self.run_main(gh_for(0), "ios", "push"), {"run": "true", "app": "true"})
+        self.assertEqual(self.run_main(gh_for(2), "ios", "push"), {"run": "false", "app": "true"})
 
     def test_an_exception_in_main_exits_non_zero(self):
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "ci", "ci_plan.py")
