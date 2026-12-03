@@ -30,9 +30,9 @@ final class RidesArea: VoltArea {
         }) { s, model, router in
             // All rides & compare's scenes (RenderRides.seedHistory): the list, a ride's details and chart, a comparison.
             model.rides.open()
-            UserDefaults.standard.set(s == "ride-graph" ? "power_w,speed_kmh,voltage_v" : "power_w,speed_kmh", forKey: "ride_chart_series")
+            model.rides.settings.set(s == "ride-graph" ? ["power_w", "speed_kmh", "voltage_v"] : ["power_w", "speed_kmh"], forKey: "ride_chart_series")
             if s == "ride-compare" { model.rides.comparisonChoice = Array(RenderRides.historyIds.prefix(2)); RenderRides.openComparison = true }
-            let detail = s == "ride-detail" || s == "ride-graph"
+            let detail = s == "ride-detail" || s == "ride-graph" || s.hasPrefix("ride-export")
             router.path = detail ? [.ride, .rides, .rideDetail(RenderRides.historyIds.first ?? "")] : [.ride, .rides]
         }
         r.scene(where: { $0.hasPrefix("rides-") || $0 == "home-recording" || $0 == "home-undo" }, savedScooters: true, options: { screen in

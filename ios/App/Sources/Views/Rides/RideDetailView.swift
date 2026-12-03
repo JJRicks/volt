@@ -1,7 +1,7 @@
 // A ride's details (RidesScreen.showDetails: buildOverview, then detailSections), as a page: the date and the name
 // with Rename; the readings chart; Journey and Battery & energy tiles; Electrical energy with its direction chip,
-// rows and split; Measurement quality; the recovered and Saved automatically pills; the note; Delete. The phone
-// sensors card, the route and map wait for the maps lane; Export waits for its own part (hidden until then).
+// rows and split; Measurement quality; the recovered and Saved automatically pills; the note; Export ride data; Delete.
+// The phone sensors card, the route and map wait for the maps lane.
 
 import SwiftUI
 import VoltKit
@@ -24,6 +24,8 @@ private struct RideDetailContent: View {
     @State private var trend: RideController.TrendLoad?
     @State private var renaming = false
     @State private var deleting = false
+    @State private var exporting: RideController.ExportRide?
+    @State private var exportLoading = false
 
     var body: some View {
         Group {
@@ -42,6 +44,7 @@ private struct RideDetailContent: View {
         .accessibilityIdentifier("ride-detail")
         .defaultScrollAnchor(showsTop ? nil : .bottom)
         .onAppear(perform: load)
+        .onAppear { if RideExportRender.scene != nil { RideExportRender.seed(id, in: rides); openExport() } }
         // Leaving the page drops a chart preview still being read.
         .onDisappear { trend?.cancel(); trend = nil }
         // A rename or the list reloading (a delete, a new save) brings the ride's current summary.
@@ -50,12 +53,13 @@ private struct RideDetailContent: View {
             if let ride {
                 RenameRideSheet(name: RideHistoryText.name(ride)) { name, done in
                     rides.rename(id, to: name) { ok in
-                        if ok { reloadSummary() } else { rides.notify(L.rideRenameFailed) }
+                        if ok { reloadSummary() }
                         done(ok)
                     }
                 }
             }
         }
+        .sheet(item: $exporting) { RideExportSheet(ride: $0, rides: rides) }
         .alert(L.rideDeleteTitle(ride?.label ?? ""), isPresented: $deleting) {
             Button(L.rideDeleteKeep, role: .cancel) {}
             Button(L.rideDeleteAction, role: .destructive) {
@@ -92,7 +96,7 @@ private struct RideDetailContent: View {
         return VoltPage(title: "") {
             if showsTop {
                 heading(s, d)
-                RideChartPanel(points: points, ride: s, units: units)
+                RideChartPanel(points: points, ride: s, units: units, settings: rides.settings)
                 SettingsLabel(text: L.rideJourney)
                 RideStatTiles(tiles: d.journey, reasons: [d.journeyReason, nil, nil, nil], descriptions: [nil, nil, nil, nil]) { rides.notify($0) }
                 SettingsLabel(text: L.rideBatteryEnergy)
@@ -124,12 +128,34 @@ private struct RideDetailContent: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+            // One button for every file this ride can export (RideExportFiles); the sheet says which apply.
+            Button(action: openExport) {
+                ViewThatFits(in: .horizontal) {
+                    Label(L.rideExportData, systemImage: "arrow.down.to.line")
+                    Label(L.rideExportDataShort, systemImage: "arrow.down.to.line")
+                    Image(systemName: "arrow.down.to.line").accessibilityLabel(L.rideExportData)
+                }
+            }
+            .buttonStyle(VoltSecondaryButtonStyle())
+            .disabled(exportLoading)
+            .padding(.top, 10)
+            .accessibilityLabel(L.rideExportData)
+            .accessibilityIdentifier("ride-export-open")
             Button(role: .destructive) { deleting = true } label: {
                 Label(L.rideDelete, systemImage: "trash")
             }
             .buttonStyle(RideDangerButtonStyle())
-            .padding(.top, 10)
             .accessibilityIdentifier("ride-delete")
+        }
+    }
+
+    /// RidesScreen.exportSheet: the ride's files read off the main thread, then the sheet; none without an analysis.
+    private func openExport() {
+        guard !exportLoading else { return }
+        exportLoading = true
+        rides.exportRide(id) { ride in
+            exportLoading = false
+            if let ride { exporting = ride } else { rides.notify(L.rideExportRecordingUnavailable) }
         }
     }
 
@@ -362,8 +388,21 @@ struct RenameRideSheet: View {
     let save: (String, @escaping (Bool) -> Void) -> Void
     @State private var empty = false
     @State private var saving = false
+    @State private var failed = false
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focused: Bool
+
+    /// The longest start of `text` within the journal's 200 UTF-16 units, never splitting a character.
+    static func limited(_ text: String, units: Int = 200) -> String {
+        if text.utf16.count <= units { return text }
+        var kept = "", count = 0
+        for character in text {
+            let size = character.utf16.count
+            if count + size > units { break }
+            kept.append(character); count += size
+        }
+        return kept
+    }
 
     init(name: String, save: @escaping (String, @escaping (Bool) -> Void) -> Void) {
         _name = State(initialValue: name)
@@ -381,9 +420,19 @@ struct RenameRideSheet: View {
                     .focused($focused)
                     .submitLabel(.done)
                     .onSubmit(commit)
-                    .onChange(of: name) { _, value in if value.count > 200 { name = String(value.prefix(200)) }; empty = false }
+                    // The journal keeps 200 UTF-16 units (RideStore.trim), so the field counts them, whole characters only.
+                    .onChange(of: name) { _, value in
+                        let kept = RenameRideSheet.limited(value)
+                        if kept != value { name = kept }
+                        empty = false; failed = false
+                    }
                     .accessibilityIdentifier("ride-rename-field")
                 if empty { Text(L.rideRenameEmpty).font(VoltType.caption.font).foregroundStyle(VoltPalette.accentText) }
+                // A failed write says so here, in the sheet that stays open (and to VoiceOver), not on the page behind it.
+                if failed {
+                    Text(L.rideRenameFailed).font(VoltType.caption.font).foregroundStyle(VoltPalette.accentText)
+                        .accessibilityIdentifier("ride-rename-failed")
+                }
                 Spacer()
             }
             .padding(VoltMetrics.pageSide)
@@ -401,7 +450,12 @@ struct RenameRideSheet: View {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { empty = true; return }
         saving = true
-        save(clean) { ok in saving = false; if ok { dismiss() } }
+        save(clean) { ok in
+            saving = false
+            if ok { dismiss(); return }
+            failed = true
+            UIAccessibility.post(notification: .announcement, argument: L.rideRenameFailed)
+        }
     }
 }
 

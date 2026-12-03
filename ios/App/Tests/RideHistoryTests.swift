@@ -171,4 +171,43 @@ final class RideHistoryTests: XCTestCase {
         XCTAssertEqual(result, true)
         XCTAssertEqual(rides.active?.label, "Live one")
     }
+
+    // MARK: #719 review gates (F04, F06, F09, F11)
+
+    /// F04: the rename field keeps what the journal keeps, 200 UTF-16 units, whole characters only.
+    func testTheRenameFieldCountsWhatTheJournalKeeps() {
+        let letters = String(repeating: "a", count: 199)
+        XCTAssertEqual(RenameRideSheet.limited(letters + "🛴"), letters, "an emoji past the 200 units isn't taken")
+        XCTAssertEqual(RenameRideSheet.limited(String(repeating: "a", count: 198) + "🛴").utf16.count, 200)
+        XCTAssertEqual(RenameRideSheet.limited("Café"), "Café")
+        let kept = RenameRideSheet.limited(String(repeating: "é", count: 300))
+        XCTAssertEqual(kept.utf16.count, 200)
+    }
+
+    /// F06: ride_chart_series is a string set (Android's and the registry's); an older comma string is read once and
+    /// rewritten as the set.
+    func testTheChartChoiceIsAStringSet() {
+        XCTAssertEqual(RideChartPanel.readChoice(settings), ["power_w", "speed_kmh"], "absent: the defaults")
+        settings.set("power_w,voltage_v", forKey: "ride_chart_series")
+        XCTAssertEqual(RideChartPanel.readChoice(settings), ["power_w", "voltage_v"])
+        XCTAssertEqual(settings.stringArray(forKey: "ride_chart_series"), ["power_w", "voltage_v"], "rewritten as the set")
+        settings.set(["battery_percent"], forKey: "ride_chart_series")
+        XCTAssertEqual(RideChartPanel.readChoice(settings), ["battery_percent"], "a set restored from a backup is read")
+    }
+
+    /// F09: a lone sample between two missing values draws as a dot; F11: before a touch the readout starts at the last
+    /// time every chosen series has a real reading.
+    func testALoneSampleIsADotAndTheReadoutStartsOnRealReadings() {
+        let values = [RideChartData.Value(time: 0, value: 1, segment: 0), RideChartData.Value(time: 1000, value: 2, segment: 0),
+                      RideChartData.Value(time: 2000, value: nil, segment: 0), RideChartData.Value(time: 3000, value: 5, segment: 0),
+                      RideChartData.Value(time: 4000, value: nil, segment: 0)]
+        let energy = RideChartData.Series(key: "wh_per_distance", unit: "Wh/mi", color: 0, index: 7, values: values, scale: nil)
+        let strokes = RideChartPanel.strokes(energy, 0, values.count)
+        XCTAssertEqual(strokes.runs, [[0, 1]])
+        XCTAssertEqual(strokes.lone, [3], "the reading between two missing ones is a dot")
+        let speed = RideChartData.Series(key: "speed_kmh", unit: "mph", color: 0, index: 1,
+                                         values: (0...4).map { RideChartData.Value(time: Int64($0) * 1000, value: 10, segment: 0) }, scale: nil)
+        XCTAssertEqual(RideChartData.lastSampleTime([speed, energy]), 3000, "not the ride's end, where energy has no value")
+        XCTAssertTrue(RideChartData.lastSampleTime([]).isNaN)
+    }
 }
