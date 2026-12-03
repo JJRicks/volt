@@ -6,12 +6,9 @@ import SwiftUI
 import VoltKit
 
 extension View {
-    /// The riding view through night vision's matrix while `on` (amount 1), untouched otherwise.
-    @ViewBuilder func nightVision(_ on: Bool) -> some View {
-        if on {
-            colorEffect(ShaderLibrary.nightVision(.floatArray(NightFade.matrix(1))))
-        } else {
-            self
-        }
+    /// The riding view through night vision's matrix while `on` (amount 1), untouched otherwise. The effect stays in the
+    /// view tree either way (isEnabled), so turning night vision on or off never rebuilds the riding view.
+    func nightVision(_ on: Bool) -> some View {
+        colorEffect(ShaderLibrary.nightVision(.floatArray(NightFade.matrix(1))), isEnabled: on)
     }
 }
