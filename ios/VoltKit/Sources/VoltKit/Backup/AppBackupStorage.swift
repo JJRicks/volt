@@ -140,7 +140,12 @@ public final class AppBackupStorage: BackupRestoreStorage {
             // Android shows translated (or as the model); a typed name is the rider's (name_default false, whatever the
             // extras kept from an earlier restore say).
             o.put("name", .string(s.name.isEmpty ? Self.DEFAULT_NAME : s.name))
-            o.put("name_default", .bool(s.name.isEmpty))
+            let kept = extras[s.id.uuidString].flatMap { try? BackupJson.parse($0, 8) }
+            var flagKept = false
+            if case let .object(more)? = kept { flagKept = more.contains("name_default") }
+            // A typed name with no flag kept is written as Android reads it anyway (optBoolean: false), so a profile that
+            // came without the flag goes back without it.
+            if s.name.isEmpty || flagKept { o.put("name_default", .bool(s.name.isEmpty)) }
             let key: String
             do { key = try secrets.read(account: s.id.uuidString).map { OwnerKeyText.normalize(String(decoding: $0, as: UTF8.self)) ?? "" } ?? "" }
             catch { throw BackupError("backup_engine_saved_scooters_phone_cant_read") }
