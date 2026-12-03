@@ -33,6 +33,8 @@ final class ChargingViewsParityTests: XCTestCase {
     }
     /// A value through libm: Java's "e" token; non-finite ones travel as "d".
     static func e(_ x: Double) -> String { x.isFinite ? "e" + String(format: "%.9e", x) : d(x) }
+    /// A float computed from a libm value: Java's "g" token.
+    static func g(_ x: Float) -> String { x.isFinite ? "g" + String(format: "%.6e", Double(x)) : f(x) }
     static func b(_ x: Bool) -> String { x ? "1" : "0" }
     @nonobjc static func n(_ x: Int?) -> String { x.map(String.init) ?? "-" }
     @nonobjc static func n(_ x: Int64?) -> String { x.map { String($0) } ?? "-" }
@@ -48,8 +50,10 @@ final class ChargingViewsParityTests: XCTestCase {
         let a = expected.split(separator: " ", omittingEmptySubsequences: false), b = actual.split(separator: " ", omittingEmptySubsequences: false)
         guard a.count == b.count else { return false }
         for (x, y) in zip(a, b) where x != y {
-            guard x.hasPrefix("e"), y.hasPrefix("e"), let u = Double(x.dropFirst()), let v = Double(y.dropFirst()) else { return false }
-            if abs(u - v) > 1e-8 * Swift.max(abs(u), abs(v)) + 1e-300 { return false }
+            // "e": a double through libm, within 1e-8; "g": a float computed from one, within 1e-6 (one float step).
+            guard let kind = x.first, kind == "e" || kind == "g", y.first == kind, let u = Double(x.dropFirst()), let v = Double(y.dropFirst()) else { return false }
+            let tolerance = kind == "e" ? 1e-8 : 1e-6
+            if abs(u - v) > tolerance * Swift.max(abs(u), abs(v)) + 1e-30 { return false }
         }
         return true
     }

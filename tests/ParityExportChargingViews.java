@@ -22,7 +22,8 @@ import java.util.Random;
  * Each case is {"in": [...], "out": [...]}: tokens Swift parses and prints the same way. A float is "f" and its eight
  * hex bit digits, a double "d" and its sixteen; a value that passes through log10, pow, hypot or exp is "e" and nine
  * digits after the point in scientific notation (Swift compares those within 1e-8 relative, and the text stays the same
- * across the JDK's platform math libraries); "-" is null.
+ * across the JDK's platform math libraries); a float computed from such a value is "g" and seven significant digits
+ * (compared within 1e-6 relative); "-" is null.
  */
 final class ParityExportChargingViews {
     private ParityExportChargingViews() {}
@@ -60,6 +61,9 @@ final class ParityExportChargingViews {
         group(out, "liveRules", ParityExportChargingViews::liveRules);
         group(out, "liveScripts", ParityExportChargingViews::liveScripts);
         group(out, "evidence", ParityExportChargingViews::evidence);
+        group(out, "wire", ParityExportChargingViews::wire);
+        group(out, "pulses", ParityExportChargingViews::pulses);
+        group(out, "comet", ParityExportChargingViews::comet);
         out.close('}');
         return out.toString();
     }
@@ -89,6 +93,7 @@ final class ParityExportChargingViews {
     static String d(double x) { return "d" + String.format(Locale.ROOT, "%016x", Double.doubleToRawLongBits(x)); }
     static String d(Double x) { return x == null ? "-" : d(x.doubleValue()); }
     static String e(double x) { return Double.isFinite(x) ? "e" + String.format(Locale.ROOT, "%.9e", x) : d(x); }
+    static String g(float x) { return Float.isFinite(x) ? "g" + String.format(Locale.ROOT, "%.6e", x) : f(x); }
     static String b(boolean x) { return x ? "1" : "0"; }
     static String n(long x) { return Long.toString(x); }
     static String n(Long x) { return x == null ? "-" : x.toString(); }
@@ -929,6 +934,148 @@ final class ParityExportChargingViews {
         byte[] all = Arrays.copyOf(body, body.length + 8); long v = crc.getValue();
         for (int i = 0; i < 8; i++) all[body.length + i] = (byte) (v >>> (56 - 8 * i));
         return all;
+    }
+
+
+    // ------------------------------------------------------------------------------------------------ the wire
+
+    private static void wire(Cases c) {
+        for (double ext : new double[]{320, 100, 800.5}) {
+            ChargeWire w = new ChargeWire(ChargeWireModels.UT5_MAX, ext);
+            c.add(in("path", d(ext)), e(w.ext), e(w.length), e(w.cableStart), e(w.step), n(w.count), n(w.cellCount), f(w.rx), f(w.ry), f(w.wall));
+            for (int i = 0; i < w.count; i += 97) c.add(in("sample", d(ext), n(i)), g(w.xs[i]), g(w.ys[i]));
+            c.add(in("sample", d(ext), n(w.count - 1)), g(w.xs[w.count - 1]), g(w.ys[w.count - 1]));
+            for (double sArc = -40.37; sArc < w.length + 60; sArc += 61.3) {
+                float[] pt = new float[2]; w.point(sArc, pt);
+                c.add(in("at", d(ext), d(sArc)), g(pt[0]), g(pt[1]), g(w.xAt(sArc)), n(w.after(sArc)));
+            }
+        }
+        ChargeWire w = new ChargeWire(ChargeWireModels.UT5_MAX);
+        for (int i = 0; i < w.cellCount; i++) c.add(in("cell", n(i)), f(w.cellX[i]), f(w.cellY[i]), n(w.cellRow[i]), n(w.cellColumn[i]));
+        for (int r = 0; r < ChargeWire.ROWS; r++) c.add(in("row", n(r)), f(w.rowY[r]));
+        c.add(in("panel"), d(w.panelTop()), d(w.panelBottom()), d(w.panelRight()), d(w.panelLeft(w.panelTop())), d(w.panelLeft(500.25)), d(w.panelLeft(w.panelBottom())));
+        c.add(in("constants"), d(ChargeWire.WALL), n(ChargeWire.HALF_COLUMNS));
+    }
+
+    static String state(ChargeWirePulses.State s) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < s.pulses; i++) out.append(s.number[i]).append(':').append(d(s.progress[i])).append(':').append(s.mode[i].name).append(',');
+        out.append('/');
+        for (int i = 0; i < s.lands; i++) out.append(d(s.since[i])).append(':').append(s.landMode[i].name).append(',');
+        return out.toString();
+    }
+
+    private static void pulses(Cases c) {
+        Double[] watts = {null, Double.NaN, 0d, 194.9, 195d, 199.9, 200d, 204.9, 205d, 600d};
+        for (Double w : watts) for (int run = 0; run < 3; run++) {
+            ChargeWirePulses.Mode running = run == 0 ? null : run == 1 ? ChargeWirePulses.STOCK : ChargeWirePulses.FAST;
+            c.add(in("mode", d(w), n(run)), ChargeWirePulses.mode(w).name, ChargeWirePulses.mode(running, w).name);
+        }
+        for (ChargeWirePulses.Mode m : new ChargeWirePulses.Mode[]{ChargeWirePulses.STOCK, ChargeWirePulses.FAST})
+            c.add(in("modeFacts", m.name), d(m.trip), d(m.period), d(m.trail), d(m.sweep), d(m.decay), e(m.peak), d(m.onCable()));
+        for (float scale : new float[]{Float.NaN, -1, 0, .5f, 1, 10, Float.POSITIVE_INFINITY}) c.add(in("timeScale", f(scale)), d(ChargeWirePulses.timeScale(scale)));
+        {
+            ChargeWirePulses.Clock clock = new ChargeWirePulses.Clock();
+            List<String> ops = Arrays.asList("start 1000 1", "at 2500", "rescale 3000 0.5", "at 3500", "rescale 3500 0.5", "rescale 4000 0", "at 6000", "start 7000 2", "at 9000");
+            List<String> outs = new ArrayList<>();
+            for (String op : ops) {
+                String[] p = op.split(" ");
+                if (p[0].equals("start")) clock.start(Long.parseLong(p[1]), Float.parseFloat(p[2]));
+                else if (p[0].equals("rescale")) clock.rescale(Long.parseLong(p[1]), Float.parseFloat(p[2]));
+                outs.add(d(clock.seconds(p[0].equals("at") ? Long.parseLong(p[1]) : Long.parseLong(p[1]))) + " " + d(clock.divisor()));
+            }
+            c.add(ops, outs);
+        }
+        for (double x = -0.5; x <= 3; x += 0.137) c.add(in("curves", d(x)), e(ChargeWirePulses.landing(x, .42)), d(ChargeWirePulses.easeIn(x)),
+                x >= 0 && x <= 1 ? e(ChargeWirePulses.easeOut(x, 1.25)) : "-", d(ChargeWirePulses.headVisible(x)), d(ChargeWirePulses.head(1734.5, x)));
+        for (long n : new long[]{Long.MIN_VALUE, -7, -1, 0, 4, 5, 12, Long.MAX_VALUE}) c.add(in("slot", n(n)), n(ChargeWirePulses.slot(n)));
+        for (ChargeWirePulses.Mode m : new ChargeWirePulses.Mode[]{ChargeWirePulses.STOCK, ChargeWirePulses.FAST}) {
+            c.add(in("trail", m.name), d(ChargeWirePulses.trail(1734.5, m)));
+            ChargeWirePulses.State st = new ChargeWirePulses.State();
+            float[] levels = new float[ChargeWire.HALF_COLUMNS];
+            for (double t = -1; t <= 12; t += 0.173) {
+                ChargeWirePulses.state(t, m, st);
+                double energy = ChargeWirePulses.cells(st, m, levels);
+                StringBuilder lv = new StringBuilder();
+                for (float l : levels) lv.append(lv.length() == 0 ? "" : ",").append(g(l));
+                c.add(in("state", m.name, d(t)), state(st), e(energy), lv.toString());
+            }
+        }
+        // Schedules: the power changing while the animation runs.
+        String[][] schedules = {
+                {"follow 150 0", "state 1", "state 3.3", "follow 250 3.4", "state 3.5", "state 4.6", "state 6", "follow 198 7", "state 7.2", "follow 150 7.5",
+                        "state 8", "state 10", "state 12.5", "follow - 13", "state 14"},
+                {"follow 300 0", "state 0.5", "follow 100 0.55", "follow 300 0.6", "follow 100 0.65", "follow 300 0.7", "follow 100 0.75", "state 1", "state 5", "reset",
+                        "follow 100 9", "state 9.5"},
+        };
+        for (String[] script : schedules) {
+            ChargeWirePulses.Schedule sched = new ChargeWirePulses.Schedule();
+            ChargeWirePulses.State st = new ChargeWirePulses.State();
+            List<String> outs = new ArrayList<>();
+            for (String op : script) {
+                String[] p = op.split(" ");
+                if (p[0].equals("follow")) outs.add(sched.follow(p[1].equals("-") ? null : Double.valueOf(p[1]), Double.parseDouble(p[2])).name);
+                else if (p[0].equals("reset")) { sched.reset(); outs.add(String.valueOf(sched.mode())); }
+                else { sched.state(Double.parseDouble(p[1]), st); outs.add(state(st)); }
+            }
+            c.add(Arrays.asList(script), outs);
+        }
+        for (double[] ws : new double[][]{{44, 11}, {24.2, 11}, {7.6, 11}, {0.5, 11}, {44, 0.25}}) {
+            double[] half = new double[ChargeWirePulses.GLOW_Z.length], profile = new double[ChargeWirePulses.GLOW_Z.length], alpha = new double[ChargeWirePulses.GLOW_Z.length];
+            int n = ChargeWirePulses.glowRings(ws[0], ws[1], half, profile);
+            List<String> outs = new ArrayList<>();
+            outs.add(n(n));
+            for (int k = 0; k < n; k++) outs.add(d(half[k]) + " " + e(profile[k]));
+            for (double peak : new double[]{0, .46, 1, 3}) {
+                ChargeWirePulses.glowAlphas(peak, profile, n, alpha);
+                StringBuilder sb = new StringBuilder();
+                for (int k = 0; k < n; k++) sb.append(e(alpha[k])).append(' ');
+                outs.add(sb.toString().trim());
+            }
+            c.add(Arrays.asList("glow", d(ws[0]), d(ws[1])), outs);
+        }
+    }
+
+    /** A sink that writes each stroke as Swift's test writes it. */
+    static final class Recorder implements ChargeWireComet.Sink {
+        final List<String> calls = new ArrayList<>();
+        @Override public void piece(double s0, double s1, int argb, float width) { calls.add("p " + e(s0) + " " + e(s1) + " " + Integer.toHexString(argb) + " " + f(width)); }
+        @Override public void cap(double s, int argb, float radius) { calls.add("c " + e(s) + " " + Integer.toHexString(argb) + " " + f(radius)); }
+        @Override public void glow(double s, int layer, float alpha) { calls.add("g " + e(s) + " " + layer + " " + g(alpha)); }
+    }
+
+    private static void comet(Cases c) {
+        int[][] palettes = {{0xff22c55e, 0xff16a34a, 0xffbbf7d0, 0xff4ade80, 0xfff0fdf4}, {0xff15803d, 0xff166534, 0xff86efac, 0xff22c55e, 0xffffffff}};
+        float[] shares = {1, .6f};
+        ChargeWire w = new ChargeWire(ChargeWireModels.UT5_MAX);
+        for (int pi = 0; pi < 2; pi++) {
+            int[] pal = palettes[pi];
+            ChargeWireComet comet = new ChargeWireComet(7.6f, pal[0], pal[1], pal[2], pal[3], pal[4], shares[pi]);
+            for (int j = 0; j < comet.layers.length; j++) {
+                ChargeWireComet.Layer layer = comet.layers[j];
+                StringBuilder colors = new StringBuilder();
+                for (int col : layer.colors) colors.append(colors.length() == 0 ? "" : ",").append(Integer.toHexString(col));
+                List<String> outs = new ArrayList<>(Arrays.asList(b(layer.glow), b(layer.head), f(layer.width), d(layer.length), n(layer.pieces), colors.toString(),
+                        n(layer.rings), e(layer.sigma), e(layer.radius), e(layer.spacing), e(layer.centre)));
+                for (double r = 0; r <= 40; r += 3.7) outs.add(e(layer.stamp(r)));
+                for (double t = -0.1; t <= 1.1; t += 0.0625) outs.add(g(layer.stampAlpha(t)));
+                for (double u = -0.05; u <= 1.05; u += 0.07) outs.add(Integer.toHexString(layer.colorAt(u)));
+                c.add(Arrays.asList("layer", n(pi), n(j)), outs);
+                if (layer.glow) c.add(Arrays.asList("stamp", n(pi), n(j)), Collections.singletonList(ints(ChargeWireComet.stampPixels(layer, pal[0], 12))));
+            }
+            ChargeWirePulses.State st = new ChargeWirePulses.State();
+            for (ChargeWirePulses.Mode m : new ChargeWirePulses.Mode[]{ChargeWirePulses.STOCK, ChargeWirePulses.FAST})
+                for (double t : new double[]{0.05, 0.9, 1.75, 2.1, 4.37}) for (double[] fade : new double[][]{{Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY}, {1200, 1500}}) {
+                    ChargeWirePulses.state(t, m, st);
+                    Recorder rec = new Recorder();
+                    int drawn = comet.draw(w, st, m, fade[0], fade[1], rec);
+                    List<String> outs = new ArrayList<>(rec.calls);
+                    outs.add(0, n(drawn));
+                    c.add(Arrays.asList("draw", n(pi), m.name, d(t), d(fade[0]), d(fade[1])), outs);
+                }
+        }
+        for (double x : new double[]{Double.NaN, 0, 1199, 1200, 1300, 1499.9, 1500, 2000}) c.add(in("fadeAt", d(x)), d(ChargeWireComet.fadeAt(x, 1200, 1500)));
+        for (float t : new float[]{0, .25f, .5f, 1}) c.add(in("mix", f(t)), Integer.toHexString(ChargeWireComet.mix(0xff102030, 0x80ffeedd, t)), Integer.toHexString(ChargeWireComet.withAlpha(0x12345678, (int) (t * 300) - 20)));
     }
 
     // ------------------------------------------------------------------------------------------------ ChargingFit
