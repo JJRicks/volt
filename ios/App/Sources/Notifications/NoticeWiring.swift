@@ -41,14 +41,16 @@ extension AppModel {
                                       rideId: { [weak self] in self?.rides.active?.id },
                                       defaults: settings)
         notices.rides = rideNotices
-        rides.onCountdown = { [weak rideNotices] wall in rideNotices?.countdown(wall) }
+        rides.onCountdown = { [weak rideNotices] wall, reason in rideNotices?.countdown(wall, reason: reason) }
         rides.onStopped = { [weak rideNotices] outcome in rideNotices?.stopped(outcome) }
         rides.announcedEnd = { [weak rideNotices] ride in rideNotices?.announcedEnd(ride) }
         // The ongoing notice as a Live Activity (LiveActivity/LiveActivities.swift): after recovery an earlier run's
         // activity is kept or ended.
         let live = LiveActivities(center: AppModel.makeLiveActivityCenter(), model: self)
         notices.live = live
-        rides.onRecovered = { [weak rideNotices, weak live] resumed in rideNotices?.recovered(resumed); live?.launched() }
+        rides.onRecovered = { [weak rideNotices, weak live] resumed, held in
+            rideNotices?.recovered(resumed, held: held); live?.launched()
+        }
         notices.liveWatches = [objectWillChange.sink { [weak live] _ in live?.changed() },
                                rides.objectWillChange.sink { [weak live] _ in live?.changed() },
                                chargeSchedule.objectWillChange.sink { [weak live] _ in live?.changed() },

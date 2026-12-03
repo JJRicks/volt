@@ -571,12 +571,97 @@ final class RideRecordingTests: XCTestCase {
         XCTAssertEqual(model.rides.stop(), .stopped)
         var reported: [Int64?] = []
         let hook = model.rides.onCountdown
-        model.rides.onCountdown = { reported.append($0); hook?($0) }
+        model.rides.onCountdown = { reported.append($0); hook?($0, $1) }
         settle()
         XCTAssertTrue(reported.allSatisfy { $0 == nil }, "the stopped ride's step never reports its countdown")
         XCTAssertNil(model.notices.rides?.deadlineWall)
         model.notices.rides?.wentOffScreen()
         XCTAssertNil(center.pending[NoticeRequest.id(.autoStop, scooter.id.uuidString)], "nothing planned for a ride ended by hand")
+    }
+
+    /// #731 F09: a plan an earlier build made with no announced end kept is taken back when recovery resumes the ride.
+    func testAPlanFromAnEarlierBuildIsTakenBackWhenTheRideResumes() throws {
+        let base: Int64 = 1_800_000_000_000
+        defer { AppModel.makeNoticeCenter = { SystemNoticeCenter() } }
+        let (deadline, center, id) = try countdownOutOfSight(base: base)
+        settings.removeObject(forKey: RideNotices.announcedKey)
+        clock.advance(deadline - (base + clock.nowMs) - 60_000)
+        let relaunched = relaunch(base: base)
+        XCTAssertEqual(relaunched.rides.active?.id, id, "before the deadline the ride resumes")
+        XCTAssertTrue(center.all.isEmpty, "the earlier build's 'Ride ended automatically' is taken back")
+    }
+
+    /// #731 F10: a recovery whose save fails (the disk full) keeps the announced deadline, so the launch after space is
+    /// freed still ends the ride as of it rather than resuming it.
+    func testAFailedSaveAtRecoveryKeepsTheAnnouncedDeadline() throws {
+        let base: Int64 = 1_800_000_000_000
+        defer { AppModel.makeNoticeCenter = { SystemNoticeCenter() } }
+        let (deadline, center, id) = try countdownOutOfSight(base: base)
+        center.fire(upTo: deadline, zone: .current)
+        clock.advance(deadline - (base + clock.nowMs) + 1_000)
+        let journal = root.appendingPathComponent("rides", isDirectory: true).appendingPathComponent(id + ".csv")
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: journal.path) }
+        func reopen(failing: Bool) -> (RideController, held: Bool?) {
+            let notices = Notices(center: center, defaults: settings)
+            let rideNotices = RideNotices(notices: notices, scope: { [unowned self] in self.scooter.id.uuidString }, visible: { false },
+                                          zone: { .current }, defaults: settings)
+            let rides = RideController(root: root, settings: settings, clock: clock, makeLibrary: { root in
+                let lib = try RideLibrary(directory: root.appendingPathComponent("rides", isDirectory: true),
+                                          heldDirectory: root.appendingPathComponent("rides-held", isDirectory: true))
+                // The disk fills after the open: the recovery's save fails.
+                if failing { try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: journal.path) }
+                return lib
+            })
+            rides.timerTicks = false
+            rides.wallClock = { [unowned self] in base + self.clock.nowMs }
+            rides.announcedEnd = { rideNotices.announcedEnd($0) }
+            var held: Bool?
+            rides.onRecovered = { resumed, h in held = h; rideNotices.recovered(resumed, held: h) }
+            rides.open()
+            let end = Date().addingTimeInterval(30)
+            while held == nil && Date() < end { rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            return (rides, held)
+        }
+        let first = reopen(failing: true)
+        XCTAssertEqual(first.held, true, "the save failed: the ride is held for Retry save")
+        XCTAssertNotNil(settings.string(forKey: RideNotices.announcedKey), "its announced deadline is kept")
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: journal.path)
+        clock.advance(1_000)
+        let second = reopen(failing: false)
+        XCTAssertEqual(second.held, false)
+        XCTAssertNil(second.0.active, "ended as of the deadline, not resumed")
+        let saved = try XCTUnwrap(try savedRides().first { $0.id == id })
+        XCTAssertTrue(saved.stopReason?.hasPrefix("AUTO_QUIET") == true)
+        XCTAssertLessThanOrEqual(saved.endWallMs, deadline)
+        XCTAssertNil(settings.string(forKey: RideNotices.announcedKey))
+    }
+
+    /// #731 F11: an announced no-motion end is saved as a no-motion end (its shown end the last motion), not a quiet one.
+    func testAnAnnouncedNoMotionEndIsSavedWithItsOwnReason() throws {
+        let base: Int64 = 1_800_000_000_000
+        defer { AppModel.makeNoticeCenter = { SystemNoticeCenter() } }
+        let center = FakeNoticeCenter()
+        center.permissionNow = .allowed
+        AppModel.makeNoticeCenter = { center }
+        model = makeModel()
+        model.rides.wallClock = { [unowned self] in base + self.clock.nowMs }
+        model.notices.visibleSource = { false }
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        let id = try XCTUnwrap(model.rides.active?.id)
+        ride(seconds: 60)
+        // Standing still, linked, out of sight: the no-motion countdown runs; iOS ends Volt close to its deadline.
+        ride(seconds: 9 * 60 + 30, speedTenths: 0)
+        XCTAssertTrue(model.rides.recording)
+        let deadline = try XCTUnwrap(model.notices.rides?.deadlineWall)
+        XCTAssertTrue(settings.string(forKey: RideNotices.announcedKey)?.hasSuffix("|" + RideStore.stopAutoNoMotion) == true,
+                      settings.string(forKey: RideNotices.announcedKey) ?? "none kept")
+        clock.advance(deadline - (base + clock.nowMs) + 1_000)
+        let relaunched = relaunch(base: base)
+        XCTAssertNil(relaunched.rides.active, "ended as of the announced deadline")
+        let s = try XCTUnwrap(try savedRides().first { $0.id == id })
+        XCTAssertEqual(s.stopReason, RideStore.stopAutoNoMotion)
+        XCTAssertLessThan(s.shownEndWallMs, deadline - 9 * 60_000, "shown as ending at the last motion")
     }
 
     /// F13: a ride too short to keep, ended out of sight, keeps its Undo until Volt is back; the bar's time starts then.

@@ -149,12 +149,13 @@ final class Notices: ObservableObject {
         center.removePending([id])
     }
 
-    /// Planned notices of this kind and scooter whose time has come (shown by iOS while Volt wasn't running) are
-    /// superseded by the notice Volt posts or withdraws now: they go, so one notice per scooter remains.
-    func supersedePlanned(_ kind: NoticeKind, _ scope: String, upTo wall: Int64) {
+    /// Planned notices of this kind and scooter whose time has come (`due`, judged on the tag; shown by iOS while Volt
+    /// wasn't running) are superseded by the notice Volt posts or withdraws now: they go, so one notice per scooter
+    /// remains.
+    func supersedePlanned(_ kind: NoticeKind, _ scope: String, due: (Substring) -> Bool) {
         let prefix = NoticeRequest.id(kind, scope) + "@"
         for id in plannedIDs where id.hasPrefix(prefix) {
-            guard let at = Int64(id.dropFirst(prefix.count)), at <= wall else { continue }
+            guard due(id.dropFirst(prefix.count)) else { continue }
             plannedIDs.remove(id)
             center.removeDelivered([id])
             center.removePending([id])
@@ -206,6 +207,9 @@ final class Notices: ObservableObject {
                 // A ride's plan is left for recovery (RideNotices.recovered), which a background launch doesn't run.
                 if !saved.contains(MaintenanceKeeper.profileOf(scope)) { self.withdraw(kind, scope) }
                 else if tagged && kind == .maintenance && delivered.contains(id) { fired.insert(scope) }
+                // A maintenance plan from a build before tagged plans: withdrawn (the plan that follows makes it again,
+                // tagged), so marking a reminder done takes it back (#731 F08).
+                else if !tagged && kind == .maintenance && pending.contains(id) { self.center.removePending([id]) }
             }
             then?(fired)
         }

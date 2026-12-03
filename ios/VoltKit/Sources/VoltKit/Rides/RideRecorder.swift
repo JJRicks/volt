@@ -227,15 +227,30 @@ public final class RideRecorder {
 
     /// At launch, a recovered ride whose automatic end was announced (the iPhone planned "Ride ended automatically" for
     /// its countdown's deadline before iOS ended Volt) is finished as of that deadline once it has passed, so the ride
-    /// file bears out what the notice said: the went-quiet reason finishStaleRecovery writes, at the deadline, never
-    /// before the last row. A deadline still ahead resumes the ride (the notice is taken back). iPhone-only.
-    public func finishAnnouncedEnd(deadlineWallMs: Int64, nowWallMs: Int64) throws -> StopOutcome? {
+    /// file bears out what the notice said: the countdown's own reason (`reason`, countdownReason when it was planned;
+    /// the went-quiet reason finishStaleRecovery writes for a plan that kept none), at the deadline, never before the
+    /// last row. A deadline still ahead resumes the ride (the notice is taken back). iPhone-only.
+    public func finishAnnouncedEnd(deadlineWallMs: Int64, nowWallMs: Int64, reason: String? = nil) throws -> StopOutcome? {
         guard let last = library.activeLast, nowWallMs >= deadlineWallMs else { return nil }
         let at = Swift.max(deadlineWallMs, last.wall)
         let (later, overflow) = at.subtractingReportingOverflow(last.wall)
         let mono = overflow ? last.mono : last.mono &+ later
-        let reason: String = RideStore.quietStopReason(disconnectCode: -1, phoneBluetoothOff: false)
-        return try stop(reason: reason, wallMs: at, monoMs: mono)
+        let saved: String = reason ?? RideStore.quietStopReason(disconnectCode: -1, phoneBluetoothOff: false)
+        return try stop(reason: saved, wallMs: at, monoMs: mono)
+    }
+
+    /// The reason the running countdown (RideAutoStopPolicy.nextDeadline) would end the ride with, as autoStopDue words
+    /// it (no loss code, as the tick's own call); nil with none running. iPhone-only.
+    public var countdownReason: String? {
+        guard let policy = autoStop else { return nil }
+        switch policy.nextCountdown {
+        case .PARKED: return policy.switchedOffCountdown ? RideStore.switchedOffStopReason() : RideStore.stopAutoParked
+        case .QUIET:
+            return policy.switchedOffCountdown ? RideStore.switchedOffStopReason()
+                : RideStore.quietStopReason(disconnectCode: -1, phoneBluetoothOff: policy.quiet == .PHONE_BLUETOOTH_OFF)
+        case .NO_MOTION: return RideStore.stopAutoNoMotion
+        case .NONE: return nil
+        }
     }
 
     /// A write to the recording failed: the next stop repairs the journal's tail first.
