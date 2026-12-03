@@ -33,11 +33,13 @@ enum RidingChipMeasure {
     }
 
     /// One chip's widths at each rung (RidingChipFit's rows: rung by chip).
-    static func widths(_ chips: [RidingShown], _ typeSize: DynamicTypeSize) -> [[Int]] {
+    /// `samples`: each chip's widest values (RidingChipSamples), measured with the value on show; the widest one counts.
+    static func widths(_ chips: [RidingShown], _ typeSize: DynamicTypeSize, samples: [[String]] = []) -> [[Int]] {
         let valueFont = font(.bold, valueSize, typeSize), nameFont = font(.medium, nameSize, typeSize)
         return (0..<RidingChipFit.RUNGS).map { rung in
-            chips.map { c in
-                let value = width(widest(c.prefix + c.main + c.fraction + c.suffix), valueFont)
+            chips.enumerated().map { i, c in
+                let shown = [c.prefix + c.main + c.fraction + c.suffix] + (i < samples.count ? samples[i] : [])
+                let value = shown.map { width(widest($0), valueFont) }.max() ?? 0
                 let step = RidingChipFit.nameStep(rung)
                 let names = c.rungs
                 var name: CGFloat = 0
@@ -56,16 +58,18 @@ struct RidingChipRow: View {
     let spots: [String]
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    private var chips: [RidingShown] {
-        spots.compactMap { model.snapshot.spots[$0] }.filter { RidingLayout.shows($0) }.compactMap { model.snapshot.readings[$0] }
+    private var contents: [String] {
+        spots.compactMap { model.snapshot.spots[$0] }.filter { RidingLayout.shows($0) }.filter { model.snapshot.readings[$0] != nil }
     }
 
     var body: some View {
-        let list = chips
+        let shownContents = contents
+        let list = shownContents.compactMap { model.snapshot.readings[$0] }
         if list.isEmpty { EmptyView() } else {
             GeometryReader { g in
                 let fit = model.chipFit(key: "row|\(spots.joined(separator: ","))|\(Int(g.size.width))|\(typeSize)") {
-                    RidingChipFit.choose(RidingChipMeasure.widths(list, typeSize), gap: RidingChipMeasure.gap, room: Int(g.size.width))
+                    RidingChipFit.choose(RidingChipMeasure.widths(list, typeSize, samples: shownContents.map(model.chipSamples)),
+                                         gap: RidingChipMeasure.gap, room: Int(g.size.width))
                 }
                 HStack(spacing: CGFloat(RidingChipMeasure.gap)) {
                     ForEach(Array(list.enumerated()), id: \.offset) { i, chip in
@@ -84,10 +88,11 @@ struct RidingChipColumn: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let list = spots.compactMap { model.snapshot.spots[$0] }.filter { RidingLayout.shows($0) }.compactMap { model.snapshot.readings[$0] }
+        let shownContents = spots.compactMap { model.snapshot.spots[$0] }.filter { RidingLayout.shows($0) }.filter { model.snapshot.readings[$0] != nil }
+        let list = shownContents.compactMap { model.snapshot.readings[$0] }
         GeometryReader { g in
             let fit = model.chipFit(key: "column|\(spots.joined(separator: ","))|\(Int(g.size.width))|\(typeSize)") {
-                RidingChipFit.stack(RidingChipMeasure.widths(list, typeSize), room: Int(g.size.width))
+                RidingChipFit.stack(RidingChipMeasure.widths(list, typeSize, samples: shownContents.map(model.chipSamples)), room: Int(g.size.width))
             }
             VStack(alignment: .trailing, spacing: CGFloat(RidingChipMeasure.gap)) {
                 ForEach(Array(list.enumerated()), id: \.offset) { i, chip in

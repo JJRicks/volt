@@ -94,6 +94,7 @@ final class RidingModel: ObservableObject {
     private var nightState = NightSchedule.state(mode: NightSchedule.OFF, schedule: nil, startMin: 0, endMin: 0, place: nil, zone: .current, nowMs: 0)
     private var fastestKmh = 0.0
     private var wasRecording = false
+    private var recordingId: String?
     private var savedWallMs: Int64?
     private var generationStart: (Int, Int64)?
     private let zoneTable: [String: [Double]]
@@ -101,6 +102,22 @@ final class RidingModel: ObservableObject {
     private var chipFits: [String: RidingChipFit] = [:]
     /// Tests: how many fits were worked out (a latched fit is never worked out again).
     private(set) var chipFitsMade = 0
+
+    /// A chip's widest values for its content (RidingScreen.samples with chip: true), in the rider's units, temperature
+    /// unit, clock and this scooter's drive modes.
+    func chipSamples(_ content: String) -> [String] {
+        let product = app?.connection?.session.map { ModelRegistry.driveModeLabelProduct($0.descriptor) } ?? 0
+        let clocks = RidingFocus.CLOCK_SAMPLES.map { hms -> String in
+            var day = Calendar(identifier: .gregorian)
+            day.timeZone = zone()
+            let start = day.startOfDay(for: Date(timeIntervalSince1970: Double(wall()) / 1000))
+            let at = start.addingTimeInterval(Double(hms[0] * 3600 + hms[1] * 60 + hms[2]))
+            let ms = Int64(at.timeIntervalSince1970 * 1000)
+            return clockSeconds ? clockSecondsText(ms) : clockText(ms)
+        }
+        return RidingChipSamples.samples(content, units: UnitPreferences.units(settings), tenths: layout.on(RidingLayout.TENTHS),
+                                         temperatureUnit: UnitPreferences.temperature(settings), driveModeProduct: product, clocks: clocks)
+    }
 
     func chipFit(key: String, _ make: () -> RidingChipFit) -> RidingChipFit {
         if let kept = chipFits[key] { return kept }
@@ -128,7 +145,17 @@ final class RidingModel: ObservableObject {
         let storage = UserDefaultsPrefStorage(settings)
         config = RidingConfig(storage, profileId: profile)
         layout = config.layout()
-        session = RidingSession(profileId: profile, scale: config.powerScale(), nowMs: clock.nowMs, resume: resume)
+        session = RidingSession(profileId: profile, scale: config.powerScale(), nowMs: clock.nowMs, resume: resume, autoEndsNow: app.rides.autoEnds)
+        // Range at this pace's starting point (MainActivity.openRidingSession): a synthetic battery model on the
+        // simulation (never saved), the learned estimate from this scooter's rides otherwise; a late answer for another
+        // scooter or a closed session is dropped (RidingSession.requestPrior).
+        if app.connection?.isSimulated == true && app.connection?.phase != .closed {
+            session.setPrior(LiveRangeEstimator.Prior.synthetic(whPerKm: 18, fullWh: 1000, lowestSeen: nil))
+        } else {
+            let rides = app.rides
+            session.requestPrior({ answer in rides.learnedRangeEstimate(profile: profile) { answer(LiveRangeEstimator.Prior.of($0)) } },
+                                 activeProfile: { [weak app] in app?.connection?.scooterID?.uuidString ?? app?.activeScooter?.id.uuidString ?? "simulation" })
+        }
         zoneTable = NightPlaces.bundledText().map { NightPlaces.zones($0) } ?? [:]
         // An iPhone has no ambient-light reading: a saved "auto" acts as the phone's own and stays saved.
         var level: Float = RidingBrightness.PHONE_LEVEL
@@ -140,8 +167,17 @@ final class RidingModel: ObservableObject {
 
     private var appWatch: AnyCancellable?
 
+    /// A recording that ended by itself since riding mode opened closes it, as Volt's own decision with no auto-open
+    /// hold (MainActivity.dropAutoEndedRiding): the phone's brightness and auto-lock come back with it.
+    private func autoEndedLeave() -> Bool {
+        guard !closed, let app, session.autoEnded(app.rides.autoEnds) else { return false }
+        onLeave?()
+        return true
+    }
+
     private func observeLink() {
         guard !closed, let app else { return }
+        if autoEndedLeave() { return }
         let c = app.connection
         let up = c.map { AppModel.linkUp($0.phase) } ?? false
         linkLog.observe(connected: up, ownPause: c?.pausedInBackground == true)
@@ -211,6 +247,7 @@ final class RidingModel: ObservableObject {
 
     func refresh() {
         guard !closed, let app else { return }
+        if autoEndedLeave() { return }
         let now = clock.nowMs
         let wallNow = wall()
         let units = UnitPreferences.units(settings)
@@ -223,8 +260,10 @@ final class RidingModel: ObservableObject {
         session.observeLink(connected: linkUp)
         let ride = app.rides.active
         let recordingMs: Int64? = ride.map { RecordingPill.elapsedMs(recordedElapsedMs: $0.elapsedMs, startWallMs: $0.startWallMs, wallNowMs: wallNow) }
-        if wasRecording && ride == nil { savedWallMs = wallNow }
+        // "Ride saved" only for a ride that was kept: one too short to keep is held with Undo, and the pill says nothing.
+        if wasRecording && ride == nil && (recordingId == nil || app.rides.undoOffer?.rideId != recordingId) { savedWallMs = wallNow }
         wasRecording = ride != nil
+        recordingId = ride?.id
         session.values.setRecordingStart(recordingMs.map { now - $0 })
         session.setRecordingKm(ride?.distanceKm)
         var metrics: [Metric] = []

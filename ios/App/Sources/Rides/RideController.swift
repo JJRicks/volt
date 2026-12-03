@@ -506,6 +506,19 @@ final class RideController: ObservableObject {
     /// The notifications lane: each step's running countdown deadline as a wall time (nil with none), and every stop.
     var onCountdown: ((Int64?) -> Void)?
     var onStopped: ((RideRecorder.StopOutcome?) -> Void)?
+    /// Recordings that ended by themselves in this run (RideAutoEnds' count): riding mode compares it with the count when
+    /// it opened and closes when it has grown (MainActivity.dropAutoEndedRiding).
+    private(set) var autoEnds: Int64 = 0
+
+    /// The learned range estimate for a scooter (ScooterService.requestLearnedRangeEstimate), worked out on the recorder's
+    /// queue from the saved rides and answered on the main thread; nil when the rides can't be read.
+    func learnedRangeEstimate(profile: String, _ done: @escaping (LearnedRangeEstimate.Result?) -> Void) {
+        let wall = wallClock()
+        queue.async { [weak self] in
+            let result = try? self?.recorder?.library.learnedRange(profile: profile, now: wall)
+            DispatchQueue.main.async { done(result) }
+        }
+    }
     private var releaseBackgroundTime: (() -> Void)?
     private func holdBackground(_ want: Bool) {
         if want, releaseBackgroundTime == nil, let hold = backgroundTime() {
@@ -545,6 +558,8 @@ final class RideController: ObservableObject {
         active = nil; latestPoint = nil
         queue.sync { queueError = nil; lastLink = nil }
         if let outcome {
+            // Counted kept or not: a riding mode open for it closes either way (ScooterService.stopRide's autoEnds.stopped).
+            if outcome.endedByItself { autoEnds += 1 }
             if outcome.discarded { undoOffer = UndoOffer(rideId: outcome.rideId, offeredMs: clock.nowMs, onScreen: facts().visible) }
             // Parked, went quiet or no motion: "Ride saved automatically" (a charge's end says nothing).
             else if !outcome.reason.isEmpty, outcome.reason != RideStore.stopCharging { say(L.rideSavedAuto) }

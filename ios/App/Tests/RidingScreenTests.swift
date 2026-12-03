@@ -459,4 +459,109 @@ final class RidingScreenTests: XCTestCase {
         print("pill after Disconnect: \(m.snapshot.statusRungs)")
         m.close()
     }
+
+    // MARK: the review of #725 (r1)
+
+    private func hostOnThisApp() -> RidingHost {
+        let host = RidingHost()
+        host.phone = owner
+        host.makeControls = { [unowned self] in self.phone }
+        return host
+    }
+
+    /// F17: a recording that ends by itself closes riding mode, and the phone's brightness and auto-lock come back
+    /// (MainActivity.dropAutoEndedRiding); no auto-open hold, since the rider didn't back out.
+    func testAnAutomaticEndClosesRidingModeAndPutsThePhoneBack() {
+        settings.set(RidingBrightness.FIXED, forKey: RidingBrightness.MODE_KEY)
+        app.rides.autoStartPolicy = AutoStartPolicy()
+        connect()
+        let host = hostOnThisApp()
+        let m = host.open(app)!
+        XCTAssertEqual(app.rides.start(), .started)
+        settle()
+        for i in 0..<60 { transport.ride(speedTenths: 150); clock.advance(1_000); app.rides.tick(); if i % 10 == 0 { settle() } }
+        XCTAssertNotNil(host.model)
+        XCTAssertTrue(phone.idle)
+        XCTAssertNotEqual(phone.brightness, 0.5, "riding brightness")
+        // Parked: no motion for ten minutes ends the ride by itself (RideAutoStopPolicy's rule 3).
+        for i in 0..<(11 * 60) where host.model != nil {
+            transport.ride(speedTenths: 0); clock.advance(1_000); app.rides.tick()
+            if i % 30 == 0 { settle() }
+        }
+        settle(); clock.advance(1_000); settle()
+        XCTAssertFalse(app.rides.recording, "ended by itself")
+        XCTAssertNil(host.model, "riding mode closed with it")
+        XCTAssertTrue(m.session.closed)
+        XCTAssertFalse(phone.idle, "auto-lock back")
+        XCTAssertEqual(phone.brightness, 0.5, "the phone's own brightness back")
+        XCTAssertTrue(transport.all.allSatisfy { $0.changes.isEmpty })
+    }
+
+    /// F01: a chip is measured on its reading's widest values, so one that opens on a dash has the room its value needs.
+    func testAChipOpeningOnADashIsMeasuredForItsWidestValues() {
+        connect()
+        let m = open()
+        for content in [RidingLayout.DRIVE_MODE, RidingLayout.BATTERY_TEMPERATURE, RidingLayout.CLOCK] {
+            var dash = RidingShown(); dash.main = RidingShownFormat.noValue; dash.rungs = ["M"]
+            let samples = m.chipSamples(content)
+            XCTAssertGreaterThan(samples.count, 1, content)
+            var value = RidingShown(); value.rungs = ["M"]
+            value.main = content == RidingLayout.DRIVE_MODE ? "SPORT" : content == RidingLayout.BATTERY_TEMPERATURE ? "23 °C" : "7:01 AM"
+            let open = RidingChipMeasure.widths([dash], .large, samples: [samples])
+            let later = RidingChipMeasure.widths([value], .large, samples: [samples])
+            XCTAssertEqual(open, later, "\(content): the same width before and after its value arrives")
+            XCTAssertGreaterThan(open[0][0], RidingChipMeasure.widths([dash], .large)[0][0], "\(content): wider than the dash")
+        }
+        m.close()
+    }
+
+    /// F24: a too-short ride stopped from riding mode is held with Undo, and the pill doesn't say it was saved.
+    func testATooShortRideIsNotCalledSaved() {
+        connect()
+        let m = open()
+        standStill(m)
+        m.recordTap(); settle()
+        XCTAssertTrue(app.rides.recording)
+        clock.advance(3_000); settle()
+        m.recordTap(); settle()
+        clock.advance(1_000); settle()
+        XCTAssertFalse(app.rides.recording)
+        XCTAssertNotNil(app.rides.undoOffer, "held, with Undo")
+        XCTAssertNotEqual(m.snapshot.pillLook, .SAVED, "not called saved")
+        m.close()
+    }
+
+    /// F15: Range at this pace gets its starting point: synthetic on the simulation, the learned estimate otherwise.
+    func testRangeAtThisPaceGetsItsPrior() {
+        connect()
+        let real = open()
+        settle()
+        app.rides.drain(); settle()
+        XCTAssertTrue(real.session.priorSet, "the learned estimate's answer landed (none yet: no rides)")
+        real.close()
+        app.disconnect(); settle()
+        _ = app.startSimulation(charge: SimulationScene.Charge(startPercent: 64, limit: 50))
+        clock.advance(3_000); settle()
+        let sim = open()
+        XCTAssertTrue(sim.session.priorSet)
+        XCTAssertNotNil(sim.session.learnedKm(64), "the synthetic battery model")
+        sim.close()
+    }
+
+    /// F10: auto ride mode opens only over the pages Android lists as clear (HubPages.CLEAR_FOR_RIDING).
+    func testAutoRideModeOpensOnlyOverClearPages() {
+        XCTAssertTrue(RidingHost.clearForRiding([]))
+        for page in [Route.ride, .rides, .moreReadings, .controls, .battery] { XCTAssertTrue(RidingHost.clearForRiding([page]), "\(page)") }
+        for page in [Route.settings, .scooters, .add, .units, .developer, .about, .service, .maintenance, .rideDetail("x")] {
+            XCTAssertFalse(RidingHost.clearForRiding([.ride, page]), "\(page)")
+        }
+        app.rides.autoStartPolicy = AutoStartPolicy()
+        settings.set(true, forKey: AutoStartPolicy.autoRideModeKey)
+        let host = hostOnThisApp()
+        connect()
+        transport.ride(speedTenths: 150); clock.advance(500); settle()
+        XCTAssertFalse(host.maybeAutoOpen(app, active: true, covered: false, pageClear: RidingHost.clearForRiding([.settings])))
+        XCTAssertTrue(host.maybeAutoOpen(app, active: true, covered: false, pageClear: RidingHost.clearForRiding([.controls])))
+        host.drop()
+    }
 }

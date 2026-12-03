@@ -112,12 +112,12 @@ final class RidingHost: ObservableObject {
     /// Auto ride mode (MainActivity.maybeAutoOpenRiding): at most once per connection, only while Volt is in front with
     /// nothing over its page (no sheet, dialog or keyboard), the switch on and the scooter moving on a real link.
     @discardableResult
-    func maybeAutoOpen(_ app: AppModel, active: Bool, covered: Bool) -> Bool {
+    func maybeAutoOpen(_ app: AppModel, active: Bool, covered: Bool, pageClear: Bool = true) -> Bool {
         guard model == nil else { return false }
         let f = app.rideFacts()
         let moving = !f.simulating && AutoStartPolicy.moving(connected: f.ready, speedRaw: f.speedRaw, sampleMs: f.speedMs, nowMs: app.rides.clock.nowMs)
         let clear = AutoStartPolicy.screenClear(resumed: active, windowFocused: !covered, ridingOpen: false, onboarding: false,
-                                                inSetupOrEditor: false, textEntry: false)
+                                                inSetupOrEditor: !pageClear, textEntry: false)
         let policy = app.rides.autoStartPolicy
         guard policy.shouldOpenRidingMode(enabled: app.settings.bool(forKey: AutoStartPolicy.autoRideModeKey), moving: moving, screenClear: clear) else { return false }
         policy.rideModeOpened()
@@ -134,6 +134,16 @@ final class RidingHost: ObservableObject {
         return keyboardUp
     }
     static var keyboardUp = false
+
+    /// HubPages.CLEAR_FOR_RIDING: Home, Ride, All rides, Data, Controls, Battery (and Lights, which the iPhone hasn't).
+    /// Setup flows, settings, a ride's details and every other page are not clear (MainActivity.inSetupOrEditor).
+    static func clearForRiding(_ path: [Route]) -> Bool {
+        guard let page = path.last else { return true }
+        switch page {
+        case .ride, .rides, .moreReadings, .controls, .battery: return true
+        default: return false
+        }
+    }
     /// The last time the rider left riding mode (auto ride mode's hold).
     private(set) var riderLeftAt: Int64?
 
@@ -159,6 +169,8 @@ final class RidingHost: ObservableObject {
 
 /// RootView's one line (`.ridingMode()`): riding mode over every page, its phone settings and its life with the scene.
 struct RidingModeHost: ViewModifier {
+    /// RootView's page stack: auto ride mode opens only over the pages Android lists as clear (HubPages.CLEAR_FOR_RIDING).
+    let router: Router?
     @EnvironmentObject private var app: AppModel
     @ObservedObject private var host = RidingHost.shared
     @Environment(\.scenePhase) private var scenePhase
@@ -167,7 +179,7 @@ struct RidingModeHost: ViewModifier {
         content
             .environmentObject(host)
             .fullScreenCover(isPresented: Binding(get: { host.model != nil }, set: { if !$0 { host.riderClosed() } })) {
-                if let model = host.model { RidingScreenCover(model: model, leave: { host.riderClosed() }) }
+                if let model = host.model { RidingScreenCover(model: model, leave: { host.riderClosed() }).environmentObject(app) }
             }
             .onChange(of: scenePhase) { _, phase in
                 host.model?.setForeground(phase == .active)
@@ -175,7 +187,7 @@ struct RidingModeHost: ViewModifier {
             // Auto ride mode looks at every change of the app's state (ScooterService.changed), as Android's activity does.
             .onReceive(app.objectWillChange.receive(on: DispatchQueue.main)) { _ in
                 guard scenePhase == .active, host.model == nil else { return }
-                host.maybeAutoOpen(app, active: true, covered: RidingHost.pageCovered())
+                host.maybeAutoOpen(app, active: true, covered: RidingHost.pageCovered(), pageClear: RidingHost.clearForRiding(router?.path ?? []))
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in RidingHost.keyboardUp = true }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in RidingHost.keyboardUp = false }
@@ -190,7 +202,7 @@ struct RidingModeHost: ViewModifier {
 }
 
 extension View {
-    func ridingMode() -> some View { modifier(RidingModeHost()) }
+    func ridingMode(router: Router? = nil) -> some View { modifier(RidingModeHost(router: router)) }
 }
 
 /// The cover: riding mode's view with the status bar by Android's setting and the home indicator hidden (Android hides
@@ -202,6 +214,9 @@ struct RidingScreenCover: View {
 
     var body: some View {
         RidingView(model: model, leave: leave)
+            // The ride messages and the too-short ride's Undo bar over riding mode, as Android's maybeShowUndoBar puts
+            // them over it (the cover would otherwise hide RootView's own).
+            .overlay(alignment: .bottom) { RideOverlay().padding(.bottom, 8) }
             .statusBarHidden(RidingBars.hidesStatusBar(hideStatusBar))
             .persistentSystemOverlays(.hidden)
     }

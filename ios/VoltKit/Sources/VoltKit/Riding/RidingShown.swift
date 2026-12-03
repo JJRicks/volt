@@ -269,3 +269,61 @@ public enum RidingShownFormat {
         return s
     }
 }
+
+
+/// The widest values a chip's reading can show, as `shown` would show them, with 8 for figures (RidingScreen.samples
+/// with chip: true). A chip is measured on these, never on the value on show, so a chip that opens on a dash keeps the
+/// room its reading needs when it arrives (the review of #725, F01). The names are the rider's units, temperature unit,
+/// clock and language; `driveModeProduct` the scooter's drive-mode labels (ModelRegistry.driveModeLabelProduct); `clocks` the clock samples formatted
+/// (RidingFocus.CLOCK_SAMPLES).
+public enum RidingChipSamples {
+    public static func samples(_ content: String, units: String, tenths: Bool, temperatureUnit: String?, driveModeProduct: Int,
+                               clocks: [String]) -> [String] {
+        let f = RidingShownFormat.self
+        let distance = f.distanceUnit(units), speed = f.speedUnit(units)
+        var out: [String] = []
+        switch content {
+        case RidingLayout.SPEED:
+            out.append(f.quantity("888" + (tenths ? ".8" : ""), speed))
+        case RidingLayout.RANGE_AT_PACE, RidingLayout.RANGE_SCOOTER, RidingLayout.RANGE_VOLT:
+            out.append(f.quantity("888", distance))
+            out.append(f.quantity(f.t("riding_approx", "888"), distance))
+            out.append(f.quantity(f.t("riding_approx", "88.8"), distance))
+            if content != RidingLayout.RANGE_SCOOTER { out.append(f.t("riding_range_almost_empty")) }
+        case RidingLayout.BATTERY:
+            out.append("888%")
+        case RidingLayout.TRIP:
+            out.append(f.quantity("888.8", distance))
+        case RidingLayout.RIDE_TIME, RidingLayout.RECORDING_TIME:
+            out.append(f.clockText(RidingFocus.STOPWATCH_SAMPLE_MS))
+        case RidingLayout.AVERAGE_SPEED, RidingLayout.MAX_SPEED:
+            out.append(f.quantity("88.8", speed))
+        case RidingLayout.BATTERY_TEMPERATURE:
+            let unit = temperatureUnit == "f" ? "f" : "c"
+            for celsius in [-88.0, 88.0] {
+                let v = DisplayTemperature.fromCelsius(celsius, unit)
+                if v.isFinite { out.append(f.quantity(f.decimal(v, 0), DisplayTemperature.symbol(unit))) }
+            }
+        case RidingLayout.DRIVE_MODE:
+            // The words this scooter's modes can show (raw codes never show).
+            for code in [2.0, 3, 5, 11] {
+                let label = Telemetry.drivingModeLabel(productId: driveModeProduct, code: code)
+                if !label.hasSuffix(Telemetry.rawSuffix) { out.append(label) }
+            }
+        case RidingLayout.CLOCK:
+            out.append(contentsOf: clocks)
+        case RidingLayout.POWER:
+            out.append("-8888 W")
+        case RidingLayout.VOLTAGE:
+            out.append("88.8 V")
+        case RidingLayout.CURRENT:
+            out.append("-88.8 A")
+        case RidingLayout.ODOMETER:
+            out.append(f.quantity("88888.8", distance))
+        default:
+            break
+        }
+        out.append(f.noValue)
+        return out
+    }
+}
