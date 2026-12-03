@@ -16,6 +16,7 @@ struct RideChartFullView: View {
     @ObservedObject var rides: RideController
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorScheme) private var scheme
     @State private var full: [RideChartData.Series]?
     @State private var failed = false
     @State private var load: RideController.TrendLoad?
@@ -36,28 +37,52 @@ struct RideChartFullView: View {
     var body: some View {
         let selected = series
         NavigationStack {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text(L.chartRide).font(VoltType.scooterName.font).foregroundStyle(VoltPalette.text).accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    status
+            Group {
+                // At accessibility sizes the readout outgrows the screen, so the page scrolls and the chart keeps a fixed
+                // height; otherwise the chart takes whatever the readout leaves.
+                if typeSize.isAccessibilitySize {
+                    ScrollView(.vertical) { page(selected, chartHeight: 360) }
+                } else {
+                    page(selected, chartHeight: nil)
                 }
-                GeometryReader { geo in chart(selected, size: geo.size) }
-                    .frame(minHeight: 280)
-                readout(selected)
-                controls(selected)
             }
-            .padding(.horizontal, VoltMetrics.pageSide).padding(.bottom, 12)
             .background(VoltPalette.background.ignoresSafeArea())
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.commonDone) { dismiss() } } }
         }
         .accessibilityIdentifier("ride-chart-full")
         .onAppear {
             if viewport.duration <= 1 { viewport = RideChartViewport(duration: duration) }
-            if RideExportRender.chartZoomed { viewport.zoomBy(4); viewport.inspect(at: 0.5) }
+            if RideExportRender.chartZoomed { viewport.zoomBy(4); viewport.inspect(at: 0.3) }
             loadFull()
         }
         .onDisappear { load?.cancel(); load = nil }
+    }
+
+    private func page(_ selected: [RideChartData.Series], chartHeight: CGFloat?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    title
+                    Spacer()
+                    status
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    title
+                    status
+                }
+            }
+            GeometryReader { geo in chart(selected, size: geo.size) }
+                .frame(minHeight: 280)
+                .frame(height: chartHeight)
+            readout(selected)
+            controls(selected)
+        }
+        .padding(.horizontal, VoltMetrics.pageSide).padding(.bottom, 12)
+    }
+
+    private var title: some View {
+        Text(L.chartRide).font(VoltType.scooterName.font).foregroundStyle(VoltPalette.text).accessibilityAddTraits(.isHeader)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     // MARK: loading
@@ -92,18 +117,20 @@ struct RideChartFullView: View {
 
     private static let axisColumn: CGFloat = 52
     private static let timeStrip: CGFloat = 32
+    private static let axisAbove: CGFloat = 36
+    private static let axisBelow: CGFloat = 12
 
     private func chart(_ selected: [RideChartData.Series], size: CGSize) -> some View {
         let axesWidth = min(CGFloat(selected.count) * Self.axisColumn, size.width / 3)
         let plotWidth = max(1, size.width - axesWidth - 8)
-        let plotHeight = max(1, size.height - Self.timeStrip - 24)
+        let plotHeight = max(1, size.height - Self.timeStrip - Self.axisAbove - Self.axisBelow)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 8) {
+                // The axes reach above the plot (each unit) and a little below it (the lowest number), never clipped.
                 ScrollView(.horizontal, showsIndicators: false) { axes(selected, height: plotHeight) }
-                    .frame(width: axesWidth)
-                plot(selected, width: plotWidth, height: plotHeight)
+                    .frame(width: axesWidth, height: plotHeight + Self.axisAbove + Self.axisBelow)
+                plot(selected, width: plotWidth, height: plotHeight).padding(.top, Self.axisAbove)
             }
-            .padding(.top, 24)
             timeline(width: plotWidth).padding(.leading, axesWidth + 8)
         }
     }
@@ -113,19 +140,30 @@ struct RideChartFullView: View {
         HStack(alignment: .top, spacing: 0) {
             ForEach(selected, id: \.key) { s in
                 ZStack(alignment: .topTrailing) {
-                    Text(s.unit).offset(y: -18)
+                    Text(s.unit)
                     ForEach(0..<5, id: \.self) { tick in
                         Text(s.available ? RideChartLabels.axisNumber(unit: s.unit, s.scale.at(1 - Double(tick) / 4)) : "—")
-                            .offset(y: height * CGFloat(tick) / 4 - 8)
+                            .offset(y: Self.axisAbove + height * CGFloat(tick) / 4 - 9)
                     }
                 }
                 .font(VoltType.caption.font).monospacedDigit().minimumScaleFactor(0.6).lineLimit(1)
-                .foregroundStyle(Color(hex: s.color))
-                .frame(width: Self.axisColumn - 6, height: height, alignment: .topTrailing)
+                // The chart's own labels grow to a point, as Android's axis text shrinks to its column: past it they'd
+                // overlap their neighbours (the readout below keeps the rider's full size).
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .foregroundStyle(axisColor(s, selected))
+                .frame(width: Self.axisColumn - 6, height: height + Self.axisAbove + Self.axisBelow, alignment: .topTrailing)
                 .padding(.trailing, 6)
             }
         }
         .accessibilityHidden(true)
+    }
+
+    /// RideChartView: the series' colour, darkened by a third on a light page so the numbers stay readable. (Android
+    /// mutes a scale two series share: only wheel and GPS speed do, and the phone's lines aren't here yet.)
+    private func axisColor(_ s: RideChartData.Series, _ selected: [RideChartData.Series]) -> Color {
+        if scheme == .dark { return Color(hex: s.color) }
+        let r = Double((s.color >> 16) & 0xFF) * 0.65, g = Double((s.color >> 8) & 0xFF) * 0.65, b = Double(s.color & 0xFF) * 0.65
+        return Color(red: r.rounded(.towardZero) / 255, green: g.rounded(.towardZero) / 255, blue: b.rounded(.towardZero) / 255)
     }
 
     private func plot(_ selected: [RideChartData.Series], width: CGFloat, height: CGFloat) -> some View {
@@ -173,13 +211,14 @@ struct RideChartFullView: View {
 
     /// The timeline: its ticks (RideChartLabels.tickTime), and a drag here pans.
     private func timeline(width: CGFloat) -> some View {
-        let ticks = max(2, min(7, Int(width / 60)))
+        let ticks = max(2, min(7, Int(width / (typeSize > .large ? 80 : 60))))
         let span = viewport.to - viewport.from
         let labels: [String] = (0...ticks).map { RideChartLabels.tickTime(viewport.from + span * Double($0) / Double(ticks), spacingMs: span / Double(ticks)) }
         return ZStack(alignment: .topLeading) {
             ForEach(Array(labels.enumerated()), id: \.offset) { i, label in
                 let x = width * CGFloat(i) / CGFloat(ticks)
                 Text(label).font(VoltType.caption.font).monospacedDigit().foregroundStyle(VoltPalette.muted).fixedSize()
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                     .position(x: i == 0 ? x + 18 : i == ticks ? x - 18 : x, y: 12)
             }
         }
@@ -244,7 +283,14 @@ struct RideChartFullView: View {
             Button { viewport.step(forward: false, selected) } label: { Image(systemName: "chevron.left") }
                 .buttonStyle(VoltSecondaryButtonStyle()).accessibilityLabel(L.chartPreviousSample)
             Button("−") { viewport.zoomBy(0.5) }.buttonStyle(VoltSecondaryButtonStyle()).accessibilityLabel(L.chartZoomOut)
-            Button(L.chartFit) { viewport.reset() }.buttonStyle(VoltSecondaryButtonStyle()).accessibilityLabel(L.chartFitDescription)
+            // The narrow-label ladder: the word, else an icon (never a word broken mid-way).
+            Button { viewport.reset() } label: {
+                ViewThatFits(in: .horizontal) {
+                    Text(L.chartFit).lineLimit(1).fixedSize()
+                    Image(systemName: "arrow.left.and.right")
+                }
+            }
+            .buttonStyle(VoltSecondaryButtonStyle()).accessibilityLabel(L.chartFitDescription)
             Button("+") { viewport.zoomBy(2) }.buttonStyle(VoltSecondaryButtonStyle()).accessibilityLabel(L.chartZoomIn)
             Button { viewport.step(forward: true, selected) } label: { Image(systemName: "chevron.right") }
                 .buttonStyle(VoltSecondaryButtonStyle()).accessibilityLabel(L.chartNextSample)
