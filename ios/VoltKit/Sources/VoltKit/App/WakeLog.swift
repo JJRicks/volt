@@ -13,7 +13,8 @@ import Foundation
 public protocol WakeTap: AnyObject {
     func received(cmd: Int, count: Int)
     func sent(_ kind: String)
-    func pollTimer()
+    /// The poll starts: from its timer, or (byReply) brought forward by a status reply after the interval.
+    func pollStarted(byReply: Bool)
     /// Whether this poll is withheld (WakeLog's quiet window).
     func withholdPoll() -> Bool
     func ended(_ failure: SessionFailure)
@@ -105,6 +106,9 @@ public final class WakeLog: WakeTap {
         if new == .background { backgroundSinceMs = monoMs() } else { backgroundSinceMs = nil }
         line("state \(new.rawValue)")
         bgLeft()
+        // Volt back in front ends a quiet window at once: controls need a fresh status (Session refuses a change on a
+        // status older than seven seconds), so the polls resume.
+        if new == .active, quietBeganMs != nil { endQuiet() }
     }
 
     public func link(_ what: String) { event("link \(what)") }
@@ -116,25 +120,37 @@ public final class WakeLog: WakeTap {
 
     public func received(cmd: Int, count: Int) { event(String(format: "rx 0x%02X %d", cmd, count)) }
     public func sent(_ kind: String) { event("tx \(kind)") }
-    public func pollTimer() { event("timer") }
-    public func ended(_ failure: SessionFailure) { lastFailure = WakeTapKind.name(failure) }
-    /// The session's last failure's case name, for the next "link lost" line.
+    public func pollStarted(byReply: Bool) { event(byReply ? "poll-on-reply" : "timer") }
+    public func ended(_ failure: SessionFailure) {
+        lastFailure = WakeTapKind.name(failure)
+        onFailure?()
+    }
+    /// The session's last failure's case name, for the next link line; whoever writes that line clears it.
     public var lastFailure: String?
+    /// Called on each session failure (the app decides: a "link failed" line now, or a "link lost" line next).
+    public var onFailure: (() -> Void)?
+
+    /// Any line the app writes (identity, simulated session, link failed).
+    public func note(_ text: String) { event(text) }
 
     public func withholdPoll() -> Bool {
         guard options.quietSeconds > 0, !quietDone else { return false }
         let now = monoMs()
         if let began = quietBeganMs {
             if now - began < options.quietSeconds * 1000 { return true }
-            quietBeganMs = nil
-            quietDone = true
-            event("quiet end")
+            endQuiet()
             return false
         }
         guard let since = backgroundSinceMs, now - since >= WakeLog.quietAfterMs else { return false }
         quietBeganMs = now
         event("quiet begin")
         return true
+    }
+
+    private func endQuiet() {
+        quietBeganMs = nil
+        quietDone = true
+        event("quiet end")
     }
 
     // MARK: lines
@@ -175,6 +191,9 @@ public final class WakeLogFile: WakeLogSink {
     private let handle: FileHandle?
     private var size: Int
 
+    /// Set once a write fails (a full disk): logging stops quietly.
+    public private(set) var failed = false
+
     public init?(folder: URL, startedAtMs: Int64) {
         let stamp = WakeLog.utc(startedAtMs).replacingOccurrences(of: ":", with: "-")
         url = folder.appendingPathComponent("wake-log-\(stamp).txt")
@@ -185,10 +204,10 @@ public final class WakeLogFile: WakeLogSink {
     }
 
     public func append(_ line: String) -> Bool {
-        guard let handle else { return false }
+        guard let handle, !failed else { return false }
         let data = Data((line + "\n").utf8)
         guard size + data.count <= WakeLog.capBytes else { return false }
-        handle.write(data)
+        do { try handle.write(contentsOf: data) } catch { failed = true; return false }
         size += data.count
         return true
     }

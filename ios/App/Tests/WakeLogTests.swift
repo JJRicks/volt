@@ -22,12 +22,13 @@ private final class WakeTransport: ConnectionTransport {
     let scheduler: ManualScheduler
     let candidate: ScooterCandidate?
     var advertisedPid: String? = "25382"
+    var scooterKey = testKey
     private(set) var scooter: SimulatedScooter?
     init(scheduler: ManualScheduler, candidate: ScooterCandidate?) { self.scheduler = scheduler; self.candidate = candidate }
     var link: ScooterLink { scooter! }
     var isSimulated: Bool { false }
     func open() {
-        scooter = SimulatedScooter(owner: testKey, style: .aes, serial: testSerial, scheduler: scheduler)
+        scooter = SimulatedScooter(owner: scooterKey, style: .aes, serial: testSerial, scheduler: scheduler)
         events?.transportConnecting()
         scheduler.after(100) { [weak self] in self?.events?.transportReady() }
     }
@@ -44,6 +45,8 @@ final class WakeLogTests: XCTestCase {
     private var transport: WakeTransport?
     private var lines: Lines!
     private var bgLeft = 29.5
+    /// The key each new simulated scooter holds (a wrong one makes the owner check fail).
+    private var transportKey = testKey
 
     override func setUp() {
         suite = "volt-wake-tests-\(UUID().uuidString)"
@@ -57,6 +60,7 @@ final class WakeLogTests: XCTestCase {
         try? model.keys.save(testKey, for: scooter.id)
         model.makeTransport = { [unowned self] _, _ in
             let t = WakeTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
+            t.scooterKey = self.transportKey
             self.transport = t
             return t
         }
@@ -183,7 +187,8 @@ final class WakeLogTests: XCTestCase {
         XCTAssertFalse(WakeLogOptions.parse(["Volt", "-VoltWakeLog", "-voltRender", "dashboard"]).any)
         XCTAssertFalse(WakeLogOptions.parse(["Volt", "-VoltWakeLog", "-VoltHardwareSweep", "list"]).any)
         XCTAssertFalse(WakeLogOptions.parse(["Volt"]).any, "no argument: install() does nothing at all")
-        _ = hook(["Volt", "-VoltWakeQuiet", "5"])
+        let h = hook(["Volt", "-VoltWakeQuiet", "5"])
+        defer { withExtendedLifetime(h) {} }
         model.appVisible(true)
         clock.advance(3_000)
         XCTAssertTrue(lines.lines.isEmpty, "the sink is never handed a line without -VoltWakeLog")
@@ -205,10 +210,85 @@ final class WakeLogTests: XCTestCase {
         XCTAssertFalse(text.contains(testSerial), "only the serial's last 4")
         XCTAssertFalse(text.contains("02:00:00:00:00:01"))
         let allowed = try NSRegularExpression(pattern:
-            "^\\S+ \\d+ (active|inactive|background) (state (active|inactive|background)|link (connecting|ready|lost: [a-zA-Z-]+)|rx 0x[0-9A-F]{2} \\d+|tx (poll|read|change|lock|owner-check)|timer|bg-left ([0-9]+\\.[0-9]|unlimited)|quiet (begin|end))$")
+            "^\\S+ \\d+ (active|inactive|background) (state (active|inactive|background)|link (connecting|ready|(lost|failed): [a-zA-Z-]+)|scooter [A-Za-z0-9 ?]+ …[A-Za-z0-9?]{1,4}|session simulated|rx 0x[0-9A-F]{2} \\d+|tx (poll|read|change|lock|owner-check)|timer|poll-on-reply|bg-left ([0-9]+\\.[0-9]|unlimited)|quiet (begin|end))$")
         for line in lines.lines.dropFirst(2) {
             XCTAssertNotNil(allowed.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)), line)
         }
+    }
+
+    // MARK: #722 review follow-ups
+
+    func testAThirtySecondQuietWindowWithASilentScooterKeepsTheLink() throws {
+        let h = hook(["Volt", "-VoltWakeLog", "-VoltWakeHold", "-VoltWakeQuiet", "30"])
+        model.appVisible(true)
+        clock.advance(3_000)
+        let c = try XCTUnwrap(model.connection)
+        h.log.setState(.background); model.appVisible(false)
+        clock.advance(20_000 + 35_000) // the window, and the scooter says nothing the whole time
+        XCTAssertTrue(events.contains { $0.hasSuffix(" quiet begin") })
+        XCTAssertTrue(events.contains { $0.hasSuffix(" quiet end") })
+        clock.advance(4_000)
+        XCTAssertEqual(c.phase, .ready, "the watchdog counts from the window's end")
+        XCTAssertFalse(events.contains { $0.contains("signalLost") }, events.suffix(12).joined(separator: "\n"))
+        let afterEnd = events.drop { !$0.hasSuffix(" quiet end") }
+        XCTAssertTrue(afterEnd.contains { $0.hasSuffix(" tx poll") }, "polls resume")
+    }
+
+    func testComingBackToTheFrontEndsTheWindowAndALockGoesOut() throws {
+        let h = hook(["Volt", "-VoltWakeLog", "-VoltWakeHold", "-VoltWakeQuiet", "120"])
+        model.appVisible(true)
+        clock.advance(3_000)
+        let c = try XCTUnwrap(model.connection)
+        h.log.setState(.background); model.appVisible(false)
+        clock.advance(20_000 + 15_000) // 15 s into the window: the status is long stale
+        XCTAssertFalse(events.contains { $0.hasSuffix(" quiet end") })
+        h.log.setState(.active); model.appVisible(true)
+        XCTAssertTrue(events.last?.hasSuffix(" quiet end") == true, "back in front: the window ends at once")
+        clock.advance(2_500) // the next poll brings a fresh status
+        let mark = events.count
+        c.lock(false)
+        clock.advance(2_000)
+        XCTAssertTrue(events[mark...].contains { $0.hasSuffix(" tx lock") }, Array(events[mark...]).joined(separator: "\n"))
+    }
+
+    func testAFailureBeforeReadyGetsItsOwnLineAndIsntBlamedLater() throws {
+        transportKey = "AAAAAAAAAAAA"
+        let h = hook(["Volt", "-VoltWakeLog"])
+        model.appVisible(true)
+        clock.advance(3_000)
+        XCTAssertTrue(events.contains { $0.contains(" link failed: owner") }, events.joined(separator: "\n"))
+        XCTAssertNil(h.log.lastFailure)
+        transportKey = testKey
+        model.connect(scooter.id, fresh: true)
+        clock.advance(3_000)
+        let c = try XCTUnwrap(model.connection)
+        XCTAssertEqual(c.phase, .ready)
+        c.transportLost()
+        XCTAssertEqual(events.last(where: { $0.contains("link lost") })?.split(separator: " ").last, "linkLost")
+    }
+
+    func testASimulatedSessionIsMarkedAndAnotherScooterIsNamed() throws {
+        let h = hook(["Volt", "-VoltWakeLog"]) // the app keeps its hook (WakeLogHook.current)
+        defer { withExtendedLifetime(h) {} }
+        // The simulation's session (built as AppModel.startSimulation builds it).
+        let sim = ScooterConnection(scooterID: nil, title: "Simulated", transport: SimulatedTransport(scheduler: clock, charge: .init()),
+                                    scheduler: clock, saved: { nil }, keyFor: { OwnerIdentity(hex: SimulationScene.ownerKey) })
+        sim.start()
+        clock.advance(1_000)
+        XCTAssertTrue(events.contains { $0.hasSuffix(" session simulated") }, lines.lines.joined(separator: "\n"))
+        sim.close()
+        // Another saved scooter's session: an identity line with its model and the serial's last 4, never the full serial.
+        let other = SavedScooter(name: "", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02",
+                                 advertisedPid: "24182", serial: "N2418000US0000042")
+        model.store.put(other)
+        let t = WakeTransport(scheduler: clock, candidate: ScooterCandidate(peripheralID: other.peripheralID!))
+        let c = ScooterConnection(scooterID: other.id, title: "Other", transport: t, scheduler: clock, saved: { other },
+                                  allSaved: { [other] }, keyFor: { OwnerIdentity(hex: testKey) })
+        c.start()
+        clock.advance(1_000)
+        XCTAssertTrue(events.contains { $0.hasSuffix(" …0042") }, events.joined(separator: "\n"))
+        XCTAssertFalse(lines.lines.joined().contains("N2418000US0000042"))
+        c.close()
     }
 }
 #endif

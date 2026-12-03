@@ -24,7 +24,7 @@ final class WakeLogCoreTests: XCTestCase {
         l.received(cmd: 0x70, count: 44)
         now = 500; l.setState(.background)
         now = 900; l.sent("poll"); l.tick()
-        now = 1_600; l.tick(); l.pollTimer()
+        now = 1_600; l.tick(); l.pollStarted(byReply: false); l.pollStarted(byReply: true)
         XCTAssertEqual(sink.lines, [
             "volt wake log · build 0.1.0 (7) · model UT5 MAX · serial …0001",
             "columns: utc, ms since launch, app state, event",
@@ -34,6 +34,7 @@ final class WakeLogCoreTests: XCTestCase {
             "2025-12-03T00:00:00.900Z 900 background tx poll",
             "2025-12-03T00:00:01.600Z 1600 background bg-left 12.3",
             "2025-12-03T00:00:01.600Z 1600 background timer",
+            "2025-12-03T00:00:01.600Z 1600 background poll-on-reply",
         ])
     }
 
@@ -49,6 +50,14 @@ final class WakeLogCoreTests: XCTestCase {
         now = 60_000; XCTAssertFalse(l.withholdPoll(), "once per launch")
         XCTAssertEqual(sink.lines.filter { $0.hasSuffix("quiet begin") || $0.hasSuffix("quiet end") }.count, 2)
         XCTAssertFalse(log(["-VoltWakeLog"], Lines()).withholdPoll(), "no -VoltWakeQuiet: never")
+        // Back in front mid-window: it ends at once, and for good.
+        let back = Lines()
+        let b = log(["-VoltWakeLog", "-VoltWakeQuiet", "60"], back)
+        now = 100_000; b.setState(.background)
+        now = 121_000; XCTAssertTrue(b.withholdPoll())
+        now = 130_000; b.setState(.active)
+        XCTAssertTrue(back.lines.last?.hasSuffix("quiet end") == true)
+        XCTAssertFalse(b.withholdPoll())
     }
 
     func testOptions() {

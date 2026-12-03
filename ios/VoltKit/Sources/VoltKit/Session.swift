@@ -389,7 +389,7 @@ public final class Session {
         observe(f)
         delegate?.sessionReadingsChanged(self)
         // Driven by replies too: a status reply that arrives after the interval brings the next poll forward.
-        if f.cmd == 0x70 && scheduler.awakeMs - lastPollMs >= Session.pollIntervalMs { pollTick() }
+        if f.cmd == 0x70 && scheduler.awakeMs - lastPollMs >= Session.pollIntervalMs { pollTick(byReply: true) }
     }
 
     private func feed(_ f: Frame) {
@@ -654,21 +654,28 @@ public final class Session {
         }
     }
 
-    private func pollTick() {
+    private func pollTick(byReply: Bool = false) {
         guard authenticated, !state.isTerminal else { return }
         let now = scheduler.awakeMs
+        var frameFrom: Int64 = lastFrameMs, statusFrom: Int64 = lastStatusMs
         #if DEBUG
-        // WakeLog's quiet window: the timer fires and nothing is polled; the silence watchdog waits it out.
-        wakeTap?.pollTimer()
-        if wakeTap?.withholdPoll() == true { wakeQuietEndMs = now; schedulePoll(); return }
-        if now - max(lastFrameMs, wakeQuietEndMs) > Session.silenceLimitMs { fail(.signalLost); return }
-        if lastStatusMs > 0 && now - max(lastStatusMs, wakeQuietEndMs) > Session.silenceLimitMs { fail(.signalLost); return }
+        // WakeLog's quiet window: nothing is polled (queued poll reads are dropped too), and the silence watchdog counts
+        // from the window's last tick, so the window itself never ends the link.
+        wakeTap?.pollStarted(byReply: byReply)
+        if wakeTap?.withholdPoll() == true {
+            wakeQuietEndMs = now
+            queue.removeAll { wakePollFrames.contains($0) }
+            wakePollFrames.removeAll()
+            schedulePoll(); return
+        }
+        frameFrom = max(frameFrom, wakeQuietEndMs)
+        if statusFrom > 0 { statusFrom = max(statusFrom, wakeQuietEndMs) }
         wakeInPoll = true
         defer { wakeInPoll = false }
         #endif
         // As BleController.silentLink: no frame at all, or no status read, for the limit. Pushes alone don't keep a
         // stale status looking live.
-        if now - lastFrameMs > Session.silenceLimitMs || (lastStatusMs > 0 && now - lastStatusMs > Session.silenceLimitMs) {
+        if now - frameFrom > Session.silenceLimitMs || (statusFrom > 0 && now - statusFrom > Session.silenceLimitMs) {
             fail(.signalLost); return
         }
         let policy = currentPolicy()
