@@ -146,10 +146,11 @@ final class SystemNoticeCenter: NSObject, NoticeCenter, UNUserNotificationCenter
         }
     }
 
-    // Volt in front: a notice that comes then (a planned one) goes to the list quietly, as Android's low channels do.
+    // Volt in front: a notice that comes then (a planned one) goes to the list quietly, as Android's low channels do. The
+    // battery alarm's sounds (Volt shows its own dialog for the alert).
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler([.list])
+        completionHandler(notification.request.content.sound != nil ? [.sound] : [.list])
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,

@@ -195,29 +195,37 @@ struct ChargeAlertSheet: View {
 
     private func toggleRow(symbol: String, title: String, detail: String? = nil, value: String?, on: Bool, id: String,
                            tap: @escaping () -> Void) -> some View {
-        Button(action: tap) {
-            VStack(alignment: .leading, spacing: 0) {
-                ScheduleRowLayout(symbol: symbol, title: title, muted: false) {
-                    if let value { Text(value).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted) }
-                    Toggle(title, isOn: Binding(get: { on }, set: { _ in tap() })).labelsHidden().tint(VoltPalette.accent)
-                }
-                if let detail {
-                    Text(detail)
-                        .font(VoltType.caption.font)
-                        .foregroundStyle(VoltPalette.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.leading, 2)
-                        .padding(.bottom, 8)
-                }
+        let state: String = on ? L.on : L.off
+        let spoken: String = detail.map { title + ", " + $0 } ?? title
+        let spokenValue: String = value.map { state + ", " + $0 } ?? state
+        return Button(action: tap) { toggleLabel(symbol: symbol, title: title, detail: detail, value: value, on: on, tap: tap) }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(spoken)
+            .accessibilityValue(spokenValue)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier(id)
+    }
+
+    @ViewBuilder
+    private func toggleLabel(symbol: String, title: String, detail: String?, value: String?, on: Bool,
+                             tap: @escaping () -> Void) -> some View {
+        let binding = Binding<Bool>(get: { on }, set: { _ in tap() })
+        VStack(alignment: .leading, spacing: 0) {
+            ScheduleRowLayout(symbol: symbol, title: title, muted: false) {
+                if let value { Text(value).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted) }
+                Toggle(title, isOn: binding).labelsHidden().tint(VoltPalette.accent)
+            }
+            if let detail {
+                Text(detail)
+                    .font(VoltType.caption.font)
+                    .foregroundStyle(VoltPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 2)
+                    .padding(.bottom, 8)
             }
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(detail.map { title + ", " + $0 } ?? title)
-        .accessibilityValue(value.map { (on ? L.on : L.off) + ", " + $0 } ?? (on ? L.on : L.off))
-        .accessibilityAddTraits(.isButton)
-        .accessibilityIdentifier(id)
     }
 
     private func levelSlider(value: Double, range: ClosedRange<Int>, label: String, shown: String, low: String, high: String,

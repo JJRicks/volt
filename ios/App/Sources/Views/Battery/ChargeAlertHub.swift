@@ -191,7 +191,8 @@ final class ChargeAlertHub: ObservableObject {
                 policy.idle()
             } else {
                 let l = link(here)
-                let t = l == .lost ? nil : connection?.session?.telemetry
+                // This scooter's readings, live or not: each carries its own time, and the policy judges freshness.
+                let t = connection?.scooterID?.uuidString == here ? connection?.session?.telemetry : nil
                 let state = t?.metric("charging_state"), soc = t?.metric("battery_percent")
                 let event = policy.step(nowMono(), nowWall(), true, visible || notificationsAllowed, l,
                                         state?.numericValue, state?.updatedMs ?? 0, soc?.numericValue, soc?.updatedMs ?? 0)
@@ -203,7 +204,7 @@ final class ChargeAlertHub: ObservableObject {
         if sounding {
             let now = nowMono()
             if now >= alarmEndMono { stopAlarm() }
-            else if now - alarmSoundedMono >= ChargeAlertHub.ALARM_REPEAT_MS, !visible { soundAgain(now) }
+            else if now - alarmSoundedMono >= ChargeAlertHub.ALARM_REPEAT_MS { soundAgain(now) }
         }
         let nextSettings = policy?.settings ?? .OFF
         if settings != nextSettings { settings = nextSettings }
@@ -233,7 +234,9 @@ final class ChargeAlertHub: ObservableObject {
         let alert = Shown(event: event, level: level, percent: policy.percent() ?? level, scooter: name, scope: here)
         shown = alert
         if choice.alarm { startAlarm() }
-        if visible { pending = alert; return }
+        // In sight: Volt's dialog; the alarm is the sounding notice's sound alone (the system center shows no banner
+        // for it while Volt is in front), taken back when the alarm ends.
+        if visible { pending = alert; if sounding { alertNotice(keep: false) }; return }
         if choice.notify || sounding { alertNotice(keep: choice.notify) }
     }
 

@@ -318,16 +318,28 @@ final class ChargeAlertTests: XCTestCase {
 
     func testInSightADialogNotANotice() throws {
         inSight = true
-        alertsOn(notify: true, alarm: true)
+        alertsOn(notify: true, alarm: false)
         try connect()
         charge(to: 81)
         let pending = try XCTUnwrap(hub.pending)
         XCTAssertEqual(pending.title, ChargeAlertPolicy.alertTitle(.charge, 80))
         XCTAssertNil(center.delivered[alertId], "in sight it is Volt's dialog")
-        XCTAssertTrue(hub.sounding)
         hub.dialogClosed()
         XCTAssertNil(hub.pending)
+    }
+
+    func testInSightTheAlarmIsTheSoundOnlyUntilTheDialogCloses() throws {
+        inSight = true
+        alertsOn(notify: true, alarm: true)
+        try connect()
+        charge(to: 81)
+        XCTAssertNotNil(hub.pending)
+        XCTAssertTrue(hub.sounding)
+        XCTAssertEqual(center.delivered[alertId]?.sound, true, "the alarm's sound")
+        run(10_000)
+        hub.dialogClosed()
         XCTAssertFalse(hub.sounding, "closing the dialog stops the alarm")
+        XCTAssertNil(center.delivered[alertId], "and its sound's notice goes")
     }
 
     // MARK: the watch lost

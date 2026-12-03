@@ -42,7 +42,7 @@ struct NoticeTaps: ViewModifier {
             }
         case .scheduleTest:
             if opened.scope == model.chargeSchedule.scope() { router.path = [.battery] }
-        case .autoStop, .chargeDone, .missedStart:
+        case .autoStop, .chargeDone, .missedStart, .chargeAlert, .alertPaused:
             break
         }
     }
