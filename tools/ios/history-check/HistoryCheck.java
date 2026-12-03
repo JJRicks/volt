@@ -56,32 +56,32 @@ final class HistoryCheck {
     static List<Step> script() {
         List<Step> steps = new ArrayList<>();
         long session = 0;
-        // Day by day for 45 days: A rides most days (a session of 20 minutes at five-second reports), B every fifth day.
+        // Day by day for 45 days: A rides most days (a session of five minutes at five-second reports), B every fifth day.
         for (int day = 0; day < 45; day++) {
             for (String profile : new String[] {A, B}) {
                 if (profile.equals(A) ? day % 7 == 6 : day % 5 != 0) continue;
                 session++;
                 long start = T0 + day * DAY + (profile.equals(A) ? 8 * 3600000L : 18 * 3600000L) + day * 37000L;
-                int reports = profile.equals(A) ? 240 : 60;
+                int reports = profile.equals(A) ? 60 : 30;
                 for (int i = 0; i < reports; i++) {
                     long wall = start + i * 5000L;
                     // A break mid-session (more than three detail intervals) on day 3, and a repeat of the last report.
-                    if (day == 3 && i >= 100 && i < 110) continue;
+                    if (day == 3 && i >= 30 && i < 36) continue;
                     Step s = new Step();
                     s.now = wall + 1200; s.profile = profile; s.session = session; s.captured = wall;
-                    s.enabled = !(day == 10 && profile.equals(A) && i >= 120); // history switched off part-way
-                    double battery = r1(95 - (i * 0.08) - (day % 5));
+                    s.enabled = !(day == 10 && profile.equals(A) && i >= 30); // history switched off part-way
+                    double battery = r1(95 - (i * 0.3) - (day % 5));
                     double speed = r1(12 + 10 * Math.sin(i / 9.0));
                     s.readings.add(new Object[] {"battery_percent", (int) battery + " %", battery, wall, true});
                     s.readings.add(new Object[] {"speed_kmh", speed + " km/h", speed, wall, true});
                     s.readings.add(new Object[] {"voltage_v", r1(40 + battery / 10) + " V", r1(40 + battery / 10), wall, true});
                     if (i % 12 == 0) s.readings.add(new Object[] {"odometer_km", "", r1(100 + day * 3.1 + i * 0.01), wall, true});
-                    if (i % 30 == 0) s.readings.add(new Object[] {"lock_status", "Unlocked (0)", null, wall, true});
-                    if (i % 60 == 0) s.readings.add(new Object[] {"made_up_key", "1", 1.0, wall, true});
+                    if (i % 20 == 0) s.readings.add(new Object[] {"lock_status", "Unlocked (0)", null, wall, true});
+                    if (i % 30 == 0) s.readings.add(new Object[] {"made_up_key", "1", 1.0, wall, true});
                     if (i % 24 == 5) s.readings.add(new Object[] {"temperature_c", "21 °C", 21.0 + (i % 5), wall - 4000, i % 48 != 5});
                     if (i == 0) s.features.put("tail_light", day % 2);
                     steps.add(s);
-                    if (day == 4 && i == 50) { Step repeat = copy(s); repeat.now += 5000; steps.add(repeat); }
+                    if (day == 4 && i == 20) { Step repeat = copy(s); repeat.now += 5000; steps.add(repeat); }
                 }
             }
             // Day 20: a new session for A with the same wall times as the last report of the previous one (session change

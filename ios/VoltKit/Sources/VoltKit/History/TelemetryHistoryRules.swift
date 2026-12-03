@@ -26,26 +26,11 @@ public struct HistoryReading: Equatable, Sendable {
     }
 }
 
-/// A Java LinkedHashMap's behaviour: insertion order kept, and a key put again keeps its place with the new value.
-public struct OrderedMap<Value: Equatable & Sendable>: Equatable, Sendable {
-    public private(set) var keys: [String] = []
-    private var storage: [String: Value] = [:]
-    public init() {}
-    public subscript(key: String) -> Value? {
-        get { storage[key] }
-        set {
-            if let newValue {
-                if storage[key] == nil { keys.append(key) }
-                storage[key] = newValue
-            } else if storage.removeValue(forKey: key) != nil {
-                keys.removeAll { $0 == key }
-            }
-        }
-    }
-    public mutating func putAll(_ other: OrderedMap<Value>) { for k in other.keys { self[k] = other[k] } }
-    public var values: [Value] { keys.map { storage[$0]! } }
-    public var count: Int { keys.count }
-    public var isEmpty: Bool { keys.isEmpty }
+extension OrderedMap {
+    /// Map.putAll: each key in the other's order; a key already here keeps its place with the new value.
+    public mutating func putAll(_ other: OrderedMap<Value>) { for (k, v) in other.entries { put(k, v) } }
+    /// Map.values, in order.
+    public var values: [Value] { entries.map(\.value) }
 }
 
 /// TelemetryHistory.Snapshot.
@@ -175,13 +160,13 @@ public enum HistoryJSON {
                 guard let item = r[m.key] as? [String: Any] else { continue }
                 let number: Double? = (item["number"] as? NSNumber).map { $0.doubleValue } ?? (isNull(item["number"]) ? nil : Double.nan)
                 let value: String? = isNull(item["value"]) ? nil : (item["value"] as? String) ?? (item["value"].map { "\($0)" })
-                readings[m.key] = HistoryReading(key: m.key, label: m.label, group: m.group, value: value, unit: HistoryCatalog.unitFor(m.key),
-                                                 number: number, capturedWallMs: (item["wall"] as? NSNumber)?.int64Value ?? 0, live: false)
+                readings.put(m.key, HistoryReading(key: m.key, label: m.label, group: m.group, value: value, unit: HistoryCatalog.unitFor(m.key),
+                                                 number: number, capturedWallMs: (item["wall"] as? NSNumber)?.int64Value ?? 0, live: false))
             }
         }
         if let f = root["features"] as? [String: Any] {
             for key in f.keys.sorted() where HistoryCatalog.safeFeature(key) {
-                features[key] = (f[key] as? NSNumber)?.intValue ?? 0
+                features.put(key, (f[key] as? NSNumber)?.intValue ?? 0)
             }
         }
         return HistorySnapshot(readings: readings, features: features, capturedWallMs: (root["wall"] as? NSNumber)?.int64Value ?? 0)
