@@ -163,10 +163,9 @@ final class HomeTests: XCTestCase {
         guard let variant = variants.first(where: { $0.id == "charge_limit.oem" }) else { return XCTFail("an OEM charge limit") }
         XCTAssertNil(HubSummaries.known(variant, 0), "the OEM limit's sentinel 0 is unknown")
         XCTAssertEqual(HubSummaries.known(variant, 80), 80)
-        let unknown = HubSummaries.battery(limitOffered: true, limit: HubSummaries.known(variant, 0), level: 76, charging: true)
-        XCTAssertFalse(unknown.map(HubSummaryText.battery)?.contains("0%") == true && unknown?.limit == true,
-                       "no Limit 0%: " + String(describing: unknown.map(HubSummaryText.battery)))
-        XCTAssertEqual(unknown?.limit, false)
+        // HubSubjects: with the limit offered but unknown, the Battery row has no summary line (never "Limit 0%").
+        XCTAssertNil(HubSummaries.battery(limitOffered: true, limit: HubSummaries.known(variant, 0), level: 76, charging: true))
+        XCTAssertEqual(HubSummaries.battery(limitOffered: true, limit: HubSummaries.known(variant, 80), level: 76, charging: true)?.percent, 80)
     }
 
     func testNothingIsSentWithoutALink() throws {
