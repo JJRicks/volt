@@ -1190,4 +1190,13 @@ final class RidingJavaTestsPorted: XCTestCase {
         r.setRangeSource(RidingLayout.SPEED) { _ in RidingValues.RangeReading(1, 1, RidingValues.RangeReading.VOLT) }
         XCTAssertNil(r.range(RidingLayout.SPEED, 0), "only range contents take a range source")
     }
+
+    /// MainActivity's keep-awake rule (KeepScreenOn.wanted) over every input.
+    func testKeepScreenOn() {
+        for bits in 0..<16 {
+            let resumed = bits & 1 != 0, setting = bits & 2 != 0, recording = bits & 4 != 0, riding = bits & 8 != 0
+            XCTAssertEqual(KeepScreenOn.wanted(resumed: resumed, keepAwakeSetting: setting, recording: recording, ridingShown: riding),
+                           resumed && (riding || setting && recording), "\(bits)")
+        }
+    }
 }

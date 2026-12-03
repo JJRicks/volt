@@ -336,3 +336,13 @@ public enum ReadingSpan {
         !sameSpace || natural > perRow && !lastMode
     }
 }
+
+/// When the screen stays awake (Android's KeepScreenOn.wanted, from MainActivity): always while riding mode is shown,
+/// otherwise while recording with the keep-awake setting on, and never in the background. On iOS the app's form of it
+/// is UIApplication.isIdleTimerDisabled (see riding-logic-STATE.md).
+public enum KeepScreenOn {
+    public static let SETTING_KEY = "keep_screen_awake"
+    public static func wanted(resumed: Bool, keepAwakeSetting: Bool, recording: Bool, ridingShown: Bool) -> Bool {
+        resumed && keepAwakeSetting && recording || resumed && ridingShown
+    }
+}
