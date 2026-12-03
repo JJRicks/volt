@@ -327,7 +327,7 @@ final class WakeLogTests: XCTestCase {
         XCTAssertFalse(window.isEmpty, events.suffix(20).joined(separator: "\n"))
         XCTAssertFalse(window.contains { $0.hasSuffix(" quiet end") })
         XCTAssertTrue(window.contains { $0.hasSuffix(" timer") }, window.joined(separator: "\n"))
-        XCTAssertFalse(window.contains { $0.hasSuffix(" tx poll") }, window.joined(separator: "\n"))
+        XCTAssertFalse(window.contains { $0.hasSuffix(" tx poll") || $0.hasSuffix(" tx read") }, "nothing is read: \(window)")
         transport!.scooter!.writeDelayMs = 5
         clock.advance(10_000)
         XCTAssertTrue(events.drop { !$0.hasSuffix(" quiet end") }.contains { $0.hasSuffix(" tx poll") }, "polls resume")
