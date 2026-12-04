@@ -117,40 +117,49 @@ struct ReportSheet: View {
         .alert(refusal ?? "", isPresented: Binding(get: { refusal != nil }, set: { if !$0 { refusal = nil } })) { Button(L.close, role: .cancel) {} }
     }
 
-    /// The Include diagnostics row: a check box, the label's narrow ladder (full, then short), Preview.
+    /// The Include diagnostics row: a check box, the label's narrow ladder (full, then short), Preview beside it; where
+    /// even the short label and Preview don't fit on one line (the largest text on a small iPhone), Preview goes below.
     private var includeRow: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) { includeToggle(L.reportInclude); previewButton }
+            HStack(spacing: 6) { includeToggle(L.reportIncludeShort); previewButton }
+            VStack(alignment: .leading, spacing: 0) { includeToggle(L.reportIncludeShort, fixed: false); previewButton }
+        }
+    }
+
+    private func includeToggle(_ label: String, fixed: Bool = true) -> some View {
         let enabled = draft.file != nil
         let on = enabled && include
-        return HStack(spacing: 6) {
-            Button { if enabled { include.toggle() } } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: on ? "checkmark.square.fill" : "square")
-                        .font(.system(size: 22)).foregroundStyle(!enabled ? VoltPalette.muted : on ? VoltPalette.accent : VoltPalette.muted)
-                        .frame(width: 36, height: 36)
-                    ViewThatFits(in: .horizontal) {
-                        Text(L.reportInclude).lineLimit(1).fixedSize()
-                        Text(L.reportIncludeShort).lineLimit(1).fixedSize()
-                    }
+        return Button { if enabled { include.toggle() } } label: {
+            HStack(spacing: 6) {
+                Image(systemName: on ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 22)).foregroundStyle(!enabled ? VoltPalette.muted : on ? VoltPalette.accent : VoltPalette.muted)
+                    .frame(width: 36, height: 36)
+                Text(label)
                     .font(VoltType.cardHeading.font)
                     .foregroundStyle(enabled ? VoltPalette.text : VoltPalette.muted)
-                    Spacer(minLength: 0)
-                }
-                .frame(minHeight: 48)
-                .contentShape(Rectangle())
+                    .fixedSize(horizontal: fixed, vertical: true)
+                    .lineLimit(fixed ? 1 : nil)
+                Spacer(minLength: 0)
             }
-            .buttonStyle(.plain)
-            .disabled(!enabled)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(L.reportInclude)
-            .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
-            .accessibilityIdentifier("diagnostics-row")
-            if enabled {
-                Button(L.reportPreview) { previewing = true }
-                    .font(VoltType.button.font).foregroundStyle(VoltPalette.accentText).lineLimit(1)
-                    .frame(minWidth: 48, minHeight: 48)
-                    .accessibilityLabel(L.reportPreviewDescription)
-                    .accessibilityIdentifier("diagnostics-preview")
-            }
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L.reportInclude)
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+        .accessibilityIdentifier("diagnostics-row")
+    }
+
+    @ViewBuilder private var previewButton: some View {
+        if draft.file != nil {
+            Button(L.reportPreview) { previewing = true }
+                .font(VoltType.button.font).foregroundStyle(VoltPalette.accentText).lineLimit(1).fixedSize()
+                .frame(minWidth: 48, minHeight: 48)
+                .accessibilityLabel(L.reportPreviewDescription)
+                .accessibilityIdentifier("diagnostics-preview")
         }
     }
 

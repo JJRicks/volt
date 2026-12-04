@@ -22,6 +22,8 @@ extension AppModel {
         var info = utsname()
         uname(&info)
         let machine = withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        // The simulator reports the Mac's architecture; it names the iPhone it simulates here.
+        if let simulated = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"], !simulated.isEmpty { return simulated }
         return machine.isEmpty ? "unknown" : machine
     }
 
