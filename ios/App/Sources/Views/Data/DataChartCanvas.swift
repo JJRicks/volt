@@ -56,13 +56,14 @@ struct DataChartCanvas: View {
         func resolved(_ s: String) -> GraphicsContext.ResolvedText {
             context.resolve(Text(s).font(.system(size: 13)).foregroundStyle(VoltPalette.muted))
         }
+        let unbounded = CGSize(width: CGFloat.infinity, height: CGFloat.infinity)
         let whole = resolved(words)
-        if whole.measure(in: CGSize(width: .infinity, height: .infinity)).width <= width { return whole }
+        if whole.measure(in: unbounded).width <= width { return whole }
         var cut = words
         while !cut.isEmpty {
             cut.removeLast()
             let shown = resolved(cut.trimmingCharacters(in: .whitespaces) + "…")
-            if shown.measure(in: CGSize(width: .infinity, height: .infinity)).width <= width { return shown }
+            if shown.measure(in: unbounded).width <= width { return shown }
         }
         return resolved("…")
     }
