@@ -75,8 +75,11 @@ final class DataChoices: ObservableObject {
     /// Data shows again (opened, or Volt back in front over it): ten seconds away, another boot, or a fresh start
     /// opens it on Overview (expireStatsSection(true)); the away clock stops (markStatsActive).
     func returned(nowMs: Int64 = DataChoices.nowMs(), boot: Int = DataChoices.bootID) {
-        if DataChoices.expireSection(settings, retainActive: true, nowMs: nowMs, boot: boot) { section = StatsKeys.overview }
+        DataChoices.expireSection(settings, retainActive: true, nowMs: nowMs, boot: boot)
         DataChoices.markActive(settings)
+        // The stored section, which an expiry over Data & history may have reset (#779 r1 F07).
+        let stored = StatsKeys.validSection(prefs.get(PrefsRegistry.App.statsSection))
+        if section != stored { section = stored }
     }
 
     /// The elapsed clock, deep sleep included (Android's elapsedRealtime; CLOCK_MONOTONIC counts sleep on Darwin).
@@ -120,6 +123,33 @@ final class DataChoices: ObservableObject {
     }
 }
 
+/// MainActivity's Live Stats clock on a page of Data's (Data, Data & history): leaving for a page outside Data, or Volt
+/// going out of sight over it, starts the clock (markStatsAway, leaving()); Volt back in front over it judges the
+/// absence (expireStatsSection(true), markStatsActive). `back` is Data's own return (DataChoices.returned).
+private struct DataAwayClock: ViewModifier {
+    let settings: UserDefaults
+    let back: () -> Void
+    @EnvironmentObject private var router: Router
+    @Environment(\.scenePhase) private var scenePhase
+
+    func body(content: Content) -> some View {
+        content
+            .onDisappear { if !inData { DataChoices.markAway(settings) } }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { DataChoices.markAway(settings) } else if phase == .active { back() }
+            }
+    }
+
+    /// The page shown is one of Data's (MainActivity.inData: its subject is Data).
+    private var inData: Bool { router.path.last.map { HubPages.subjectOf($0.page) == HubPages.data } ?? false }
+}
+
+extension View {
+    func dataAwayClock(_ settings: UserDefaults, back: @escaping () -> Void) -> some View {
+        modifier(DataAwayClock(settings: settings, back: back))
+    }
+}
+
 /// What the Data tabs read from the connection: Android's displayReadings (every reading supplied, live by its own rule,
 /// dated), in Telemetry's order.
 struct DataReadings {
@@ -134,7 +164,8 @@ struct DataReadings {
         // Dated from the last report's own wall and session times, so a reading's time doesn't move between redraws.
         let seen = c.lastSeen.flatMap { DisplayTime.wallMs($0) } ?? 0
         map = StatsDisplayReadings.make(metrics: metrics, liveKeys: c.readings.liveKeys, sessionNowMs: c.lastSeenSessionMs,
-                                        wallNow: seen, lastSeenWallMs: seen, keptWallMs: c.keptWallMs)
+                                        wallNow: seen, lastSeenWallMs: seen, keptWallMs: c.keptWallMs,
+                                        keptWallByKey: c.keptWallByKey)
         simulating = c.isSimulated
         linkUp = c.phase == .ready
         profile = c.scooterID?.uuidString
@@ -156,8 +187,6 @@ struct MoreReadingsView: View {
     /// The choices object, made once with the model's settings.
     final class ChoicesHolder: ObservableObject { var choices: DataChoices? }
 
-    @Environment(\.scenePhase) private var scenePhase
-
     var body: some View {
         let choices = holder.choices ?? makeChoices()
         DataPageBody(choices: choices, connection: model.connection, storedSize: storedSize,
@@ -165,14 +194,8 @@ struct MoreReadingsView: View {
             .onAppear { refreshSize(); choices.returned() }
             .onReceive(tick) { _ in refreshSize() }
             // MainActivity.leaving: a page of Data's own (Data & history) keeps the clock off; any other starts it.
-            .onDisappear { if !inData { DataChoices.markAway(model.settings) } }
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .background { DataChoices.markAway(model.settings) } else if phase == .active { choices.returned() }
-            }
+            .dataAwayClock(model.settings) { choices.returned() }
     }
-
-    /// The page shown is one of Data's (MainActivity.inData: its subject is Data).
-    private var inData: Bool { router.path.last.map { HubPages.subjectOf($0.page) == HubPages.data } ?? false }
 
     private func makeChoices() -> DataChoices {
         let made = DataChoices(settings: model.settings)

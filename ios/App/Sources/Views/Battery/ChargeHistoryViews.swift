@@ -192,18 +192,39 @@ struct ChargeHistoryBarsView: View {
 
 struct ChargeHistoryPage: View {
     @EnvironmentObject private var model: AppModel
+    /// Opened by the charge invite's Record this charge (ChargeInvite.RECORD_ANCHOR): the page brings its Record this
+    /// charge row on screen and asks its question when a recording can start now, else flashes the row and says why.
+    var recordOnOpen = false
+    static let recordAnchor = "charge-invite-record-this"
 
     var body: some View {
-        VoltPage(title: L.chargeHistoryPageTitle) {
-            ChargeHistoryContent(charges: model.charges, model: model)
+        // The reader wraps the page's scroll view, so the invite's Record this charge can bring its row on screen.
+        ScrollViewReader { scroll in
+            VoltPage(title: L.chargeHistoryPageTitle) {
+                ChargeHistoryContent(charges: model.charges, model: model, recordOnOpen: recordOnOpen, scroll: scroll)
+            }
         }
         .navigationTitle("")
+    }
+
+    /// MoreScreen.openHeld for the invite's anchor: the refusal said now (never an older outcome the status line may
+    /// still hold), and the row's own step (the charger question) only when a recording can start; none while one records.
+    static func recordOnOpen(recording: Bool, unavailable: String?, scooterChosen: Bool) -> (message: String?, ask: Bool) {
+        if recording { return (nil, false) }
+        if let unavailable { return (unavailable, false) }
+        if !scooterChosen { return (L.chooseScooterFirst, false) }
+        return (nil, true)
     }
 }
 
 private struct ChargeHistoryContent: View {
     @ObservedObject var charges: ChargeRecordingController
     let model: AppModel
+    var recordOnOpen = false
+    var scroll: ScrollViewProxy?
+    @State private var recordHandled = false
+    @State private var flashing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var asking = false
     @State private var clearing = false
     @State private var message: String?
@@ -232,6 +253,7 @@ private struct ChargeHistoryContent: View {
             dataGroup(profile)
             if let message { MessageCard(text: message) }
         }
+        .onAppear { if recordOnOpen && !recordHandled { recordHandled = true; DispatchQueue.main.async { openRecord() } } }
         .sheet(isPresented: $asking) { RecordChargeSheet(model: model, charges: charges) }
         .renderOpens(ChargeRenderFlags.list) { ChargeRecordingsView(charges: charges, profile: model.activeScooter?.id.uuidString ?? "") }
         .onAppear { if ChargeRenderFlags.recordSheet { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { asking = true } } }
@@ -255,6 +277,20 @@ private struct ChargeHistoryContent: View {
         return charges.outcomeOverReason(unavailable) ? charges.statusLine() : unavailable!
     }
 
+    /// The invite's Record this charge: the row on screen, then its question or a flash with the reason.
+    private func openRecord() {
+        if reduceMotion { scroll?.scrollTo(ChargeHistoryPage.recordAnchor, anchor: .center) }
+        else { withAnimation(.easeInOut(duration: 0.28)) { scroll?.scrollTo(ChargeHistoryPage.recordAnchor, anchor: .center) } }
+        let next = ChargeHistoryPage.recordOnOpen(recording: charges.recording, unavailable: charges.unavailable(),
+                                                  scooterChosen: model.activeScooter != nil)
+        if let shown = next.message { message = shown }
+        if next.ask { asking = true; return }
+        // HubSearchScreen.flash: the accent glow up and back down over 0.9 s; none with Reduce Motion.
+        guard !reduceMotion else { return }
+        withAnimation(.easeInOut(duration: 0.45)) { flashing = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { withAnimation(.easeInOut(duration: 0.45)) { flashing = false } }
+    }
+
     private var captureGroup: some View {
         let capturing = charges.recording
         let unavailable = charges.unavailable()
@@ -270,6 +306,11 @@ private struct ChargeHistoryContent: View {
             Rectangle().fill(VoltPalette.outline).frame(height: 1)
             AutoRecordRow(charges: charges)
         }
+        .overlay {
+            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(VoltPalette.accent.opacity(70.0 / 255))
+                .opacity(flashing ? 1 : 0).allowsHitTesting(false).accessibilityHidden(true)
+        }
+        .id(ChargeHistoryPage.recordAnchor)
     }
 
     private func dataGroup(_ profile: String?) -> some View {
@@ -305,9 +346,11 @@ private struct ChargeHistoryContent: View {
     }
 }
 
-/// Record charges automatically (charge_auto_record), off by default, with its sub-line.
-private struct AutoRecordRow: View {
+/// Record charges automatically (charge_auto_record), off by default, with its sub-line; also in the charge invite's
+/// sheet (ChargeInviteSheet.autoToggle: the same switch and preference).
+struct AutoRecordRow: View {
     @ObservedObject var charges: ChargeRecordingController
+    var identifier = ChargeAutoRecordPolicy.KEY
     @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
         Toggle(isOn: Binding(get: { charges.autoEnabled }, set: { charges.autoEnabled = $0 })) {
@@ -322,7 +365,7 @@ private struct AutoRecordRow: View {
         }
         .tint(VoltPalette.accent)
         .padding(.vertical, VoltMetrics.rowPaddingVertical)
-        .accessibilityIdentifier(ChargeAutoRecordPolicy.KEY)
+        .accessibilityIdentifier(identifier)
     }
 }
 
@@ -361,7 +404,8 @@ private struct LearningStatusCard: View {
     var body: some View {
         let profile = model.activeScooter?.id.uuidString ?? ""
         let c = model.connection
-        let effective: ChargeSessionStore.Charger? = c?.chosenCharger ?? c?.chargeEstimator?.charger(c?.nowMs ?? 0)
+        // effectiveChargeCharger: a running recording's label first, then the setting, then detection.
+        let effective: ChargeSessionStore.Charger? = c?.chargeEstimator?.charger(c?.nowMs ?? 0) ?? c?.chosenCharger
         let qualified = charges.loading ? -1 : effective.flatMap { charges.snapshot?.curve(profile, $0)?.qualifiedSessions } ?? 0
         let scope = qualified < 0 ? "" : effective == nil ? TextCatalog.string("more_dev_not_applied")
             : effective == .stock ? TextCatalog.string("more_dev_stock_charges") : TextCatalog.string("more_dev_fast_charges")
@@ -755,7 +799,7 @@ private struct ChargeChart: View {
                         .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
                             guard let frame = proxy.plotFrame else { return }
                             let x = drag.location.x - geo[frame].origin.x
-                            if let minutes: Double = proxy.value(atX: x) { cursor = Int64((minutes * 60000).rounded()) }
+                            if let minutes: Double = proxy.value(atX: x) { cursor = ChargeChartMs.whole(minutes * 60000) }
                         })
                 }
             }
@@ -780,7 +824,7 @@ private struct ChargeChart: View {
         return index % 3 == 0 ? [] : index % 3 == 1 ? [6, 4] : [2, 3]
     }
     private func axisLabel(_ s: ChargeChartData.Series, _ value: Double) -> String {
-        if s.chart.unit == ChargeChartData.UNIT_TIME { return L.clock(Int64(value.rounded())) }
+        if s.chart.unit == ChargeChartData.UNIT_TIME { return L.clock(ChargeChartMs.whole(value)) }
         let step = s.chart.max / 4 - s.chart.min / 4
         let places = step > 0 ? max(0, min(6, Int(ceil(-log10(step))))) : 0
         return JavaFormat.fixed(value, places) + " " + ChargeStatsUnit.symbol(s.chart.unit)
@@ -818,7 +862,7 @@ private struct ReadingsAtCursor: View {
 
     private func reading(_ s: ChargeChartData.Series, _ value: RideChartData.Value?) -> String {
         guard let value, let v = value.value, v.isFinite else { return "—" }
-        if s.chart.unit == ChargeChartData.UNIT_TIME { return ChargeHistoryText.dateTime(Int64(v.rounded())) }
+        if s.chart.unit == ChargeChartData.UNIT_TIME { return ChargeHistoryText.dateTime(ChargeChartMs.whole(v)) }
         return JavaFormat.fixed(v, abs(v) >= 100 ? 0 : 1) + " " + ChargeStatsUnit.symbol(s.chart.unit)
     }
 
@@ -863,5 +907,17 @@ enum ChargeStatsUnit {
     static func symbol(_ code: String) -> String {
         guard let key = keys[code], TextCatalog.has(key) else { return code }
         return TextCatalog.string(key)
+    }
+}
+
+/// A chart value as whole milliseconds, as Java's Math.round takes it: NaN is 0 and a value past the range saturates, so
+/// an absurd restored reading never traps (#730 r1 F12).
+enum ChargeChartMs {
+    static func whole(_ x: Double) -> Int64 {
+        if x.isNaN { return 0 }
+        if x >= 9.223372036854775807e18 { return Int64.max }
+        if x <= -9.223372036854775808e18 { return Int64.min }
+        let floor = x.rounded(.down)
+        return Int64(x - floor >= 0.5 ? floor + 1 : floor)
     }
 }
