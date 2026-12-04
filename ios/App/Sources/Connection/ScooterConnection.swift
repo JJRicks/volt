@@ -173,6 +173,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private(set) var planningEstimate: ChargingEstimate.Result?
     /// Hears every finished change of this connection's sessions (the charge schedule's driver).
     var onChangeFinished: ((Session, ChangeOutcome) -> Void)?
+    /// The report diagnostics' feeds (AppModel+Diagnostics): a connection event (BleController.recordDiagnostic's
+    /// reason and code, and the phase it happened in), and each change's end or refusal as its command event.
+    var onDiagnostic: ((ConnectionEventLog.Reason, Int, ConnectionEventLog.Phase) -> Void)?
+    var onCommand: ((Session?, ChangeOutcome?, CommandLog.Command?) -> Void)?
     /// Hears each change's frame as it goes out (the charge schedule's `sent`).
     var onChangeSent: ((Session, MutationFrame) -> Void)?
     /// The session clock (readings' updatedMs and the estimator use it).
@@ -306,6 +310,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         endFind()
         identifying = false
         guard phase != .closed else { return }
+        diagnostic(cause == .backgroundStop ? .BACKGROUND_PAUSE : .EXPLICIT_DISCONNECT)
         closeCause = cause
         keepLastKnown(force: true)
         userClosed = true
@@ -358,6 +363,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     func transportConnecting() {
         guard !userClosed, !isStopped else { return }
+        diagnostic(.CONNECT_ATTEMPT)
         phase = opened ? .reconnecting : .connecting
     }
 
@@ -478,6 +484,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         if findPick != nil && !opened { return stop(findUnchecked) }
         // Held after a ride ended with the scooter off, out of sight: no reconnect until the rider connects or Volt opens.
         guard mayReconnect() else { close(.offHold); return }
+        diagnostic(.NATIVE_DISCONNECT)
         phase = .reconnecting
         // A pending connect: CoreBluetooth keeps it until the scooter is back, in the background too.
         transport.open()
@@ -493,6 +500,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         keepLastKnown(force: true)
         session?.linkLost()
         session = nil
+        if why == .off { diagnostic(.ADAPTER_OFF) }
         phase = .waitingForBluetooth(why)
     }
 
@@ -523,6 +531,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             identifying = false
             opened = true
             adopt(s)
+            diagnostic(.AUTHENTICATED_READY)
             phase = .ready
             // The advertised model ID is kept unless it's a fallback ID that disagrees with the serial (remember()'s
             // FindNearby.captureModelId), so Identify reading a stray ID never saves it.
@@ -542,6 +551,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             publishReadings(s)
         case .failed(let failure):
             log.info("session ended: \(String(describing: failure), privacy: .public)")
+            let (reason, code) = ConnectionEventLog.reason(for: failure)
+            diagnostic(reason, code)
             switch failure {
             case .notExpectedScooter where findPick != nil:
                 // Another scooter's serial: nothing saved, no retry (FindNearby: MISMATCH).
@@ -577,6 +588,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     func sessionChangeSent(_ s: Session, _ frame: MutationFrame) { onChangeSent?(s, frame) }
 
     func sessionChangeFinished(_ s: Session, _ outcome: ChangeOutcome) {
+        onCommand?(s, outcome, nil)
         // The charge schedule's writes (ChargeScheduleHub) hear every outcome first; they match their own session.
         onChangeFinished?(s, outcome)
         // The panel's session, even when this connection already let it go (a change ends with its session).
@@ -591,6 +603,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     @discardableResult
     func lock(_ locked: Bool) -> ChangeRequest {
         let request = panel.lock(locked)
+        logRefusal(request, "lock", locked ? 1 : 0)
         publishControls()
         catchUp()
         return request
@@ -600,6 +613,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     @discardableResult
     func change(_ feature: String, to value: Int) -> ChangeRequest {
         let request = panel.change(feature, to: value)
+        logRefusal(request, feature, value)
         publishControls()
         catchUp()
         return request
@@ -857,6 +871,33 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let note = onStopped?(failure)
         heldNote = note ?? why
         phase = .stopped(note ?? why)
+    }
+
+    /// A connection event for the report diagnostics, in the phase it happened in (BleController.recordDiagnostic).
+    private func diagnostic(_ reason: ConnectionEventLog.Reason, _ code: Int = -1) { onDiagnostic?(reason, code, diagnosticPhase) }
+
+    /// The report diagnostics file's readings and tally: this connection's readings now (as Data › Diagnostics exports
+    /// them) on its monotonic clock.
+    var diagnosticReadings: (metrics: [Metric], nowMs: Int64, tally: DiagnosticsTally?) {
+        (telemetry?.metrics ?? [], scheduler.nowMs, telemetry?.tally)
+    }
+
+    /// BleController's state names for this connection's phase.
+    var diagnosticPhase: ConnectionEventLog.Phase {
+        switch phase {
+        case .idle, .stopped, .closed: return .DISCONNECTED
+        case .searching: return .SCANNING
+        case .connecting, .reconnecting: return .CONNECTING
+        case .checkingOwner, .opening: return .AUTHENTICATING
+        case .ready: return .READY
+        case .waitingForBluetooth: return .WAITING
+        }
+    }
+
+    /// A change the gate refused before sending: its command event (BleController logs Volt's refusals too).
+    private func logRefusal(_ request: ChangeRequest, _ feature: String, _ value: Int) {
+        guard case .refused(let reason, _) = request else { return }
+        onCommand?(session, nil, CommandLog.refused(feature, value: value, reason: reason, wallMs: Int64(Date().timeIntervalSince1970 * 1000)))
     }
 
     private func catchUp() { (scheduler as? CatchUpScheduler)?.runDue() }

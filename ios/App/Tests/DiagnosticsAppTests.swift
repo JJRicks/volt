@@ -1,0 +1,91 @@
+// The report diagnostics in the app: a connection's events reach the connection log, the file a report attaches is built
+// from the model with no key, serial, address or name in it, and the report email goes to Mail, or to the share sheet
+// where Mail can't send, with the file only while Include diagnostics is on.
+import XCTest
+import VoltKit
+@testable import Volt
+
+final class DiagnosticsAppTests: XCTestCase {
+    private var suite: String!
+    private var settings: UserDefaults!
+    private var folder: URL!
+    private var clock: ManualScheduler!
+    private var model: AppModel!
+    private var scooter: SavedScooter!
+    private let key = "0102030405060708090a0b0c0d0e0f10"
+    private let serial = "N2546ZZ9US1234567"
+    private let name = "Synthetic Blue Rocket"
+
+    override func setUpWithError() throws {
+        suite = "volt-diagnostics-tests-\(UUID().uuidString)"
+        settings = UserDefaults(suiteName: suite)!
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        clock = ManualScheduler()
+        model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+                         makeScheduler: { [unowned self] in self.clock }, policyClock: clock, ridesRoot: folder)
+        model.makeTransport = { [unowned self] _, _ in
+            SimScooterTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
+        }
+        scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+        scooter.name = name
+        scooter.serial = serial
+        model.store.put(scooter)
+        try model.keys.save(key, for: scooter.id)
+    }
+
+    override func tearDownWithError() throws {
+        model.connection?.close()
+        settings.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    private func flushMain() { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+
+    func testAConnectionsEventsReachTheLogAndTheFileKeepsNothingPrivate() throws {
+        model.appVisible(true)
+        flushMain(); clock.advance(3_000); flushMain()
+        XCTAssertEqual(model.connection?.phase, .ready)
+        model.connection?.close()
+        let reasons = model.connectionLog.snapshot().map(\.reason)
+        XCTAssertTrue(reasons.contains(.CONNECT_ATTEMPT), "\(reasons)")
+        XCTAssertTrue(reasons.contains(.AUTHENTICATED_READY), "\(reasons)")
+        XCTAssertEqual(reasons.last, .EXPLICIT_DISCONNECT)
+        XCTAssertEqual(model.connectJournal.records(scooter.id.uuidString).count, reasons.count, "this session's attempts for the offer (P8)")
+        // A setting holding a serial shows only as "(set)".
+        settings.set(serial, forKey: "theme")
+        let file = try XCTUnwrap(model.diagnosticsFile())
+        XCTAssertTrue(file.contains("\"connection_log\""))
+        XCTAssertTrue(file.contains("\"AUTHENTICATED_READY\""))
+        XCTAssertTrue(file.contains("\"theme\": \"(set)\""))
+        for secret in [key, key.uppercased(), serial, "02:00:00:00:00:01", "020000000001", scooter.id.uuidString, name] {
+            XCTAssertFalse(file.uppercased().contains(secret.uppercased()), secret)
+        }
+    }
+
+    func testAFileCarryingAScootersNameIsWithheld() throws {
+        // A name that leaks into a value (here a setting shaped like a choice) withholds the whole file.
+        scooter.name = "BlueRocket7"
+        model.store.put(scooter)
+        settings.set("BlueRocket7", forKey: "theme")
+        XCTAssertNil(model.diagnosticsFile())
+        settings.set("dark", forKey: "theme")
+        XCTAssertNotNil(model.diagnosticsFile())
+    }
+
+    func testTheReportGoesToMailOrTheShareSheetWithTheFileOnlyWhenIncluded() {
+        XCTAssertEqual(ReportDraft.delivery(canSendMail: true), .mail)
+        XCTAssertEqual(ReportDraft.delivery(canSendMail: false), .share)
+        let draft = ReportDraft(subject: "s", body: "b", file: "{}\n")
+        XCTAssertEqual(draft.attachment(include: true), "{}\n")
+        XCTAssertNil(draft.attachment(include: false))
+        XCTAssertNil(ReportDraft(subject: "s", body: "b", file: nil).attachment(include: true))
+        XCTAssertTrue(draft.shareText.contains(ReportInvite.ADDRESS), "a share sheet has no recipient: the address is in the text")
+        // Report an issue's draft: Volt's version, iOS and the iPhone model in Android's places; never the scooter's name.
+        let issue = ReportDraft.issue(model)
+        XCTAssertTrue(issue.subject.hasPrefix("Volt issue report · Volt "))
+        XCTAssertTrue(issue.body.contains(" · iOS "))
+        XCTAssertFalse(issue.body.contains(name))
+        XCTAssertNotNil(issue.file)
+    }
+}

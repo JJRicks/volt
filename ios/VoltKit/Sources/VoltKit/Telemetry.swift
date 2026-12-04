@@ -23,6 +23,9 @@ public struct Metric: Equatable, Sendable {
 }
 
 public final class Telemetry {
+    /// What this connection's readings showed, for the report diagnostics file (DiagnosticsTally): fed by every accepted
+    /// reading, cleared with the readings.
+    public let tally = DiagnosticsTally()
     public static let groupBattery = "Battery", groupRide = "Ride", groupSettings = "Settings"
     public static let groupDevice = "Device", groupDiagnostics = "Diagnostics"
 
@@ -236,6 +239,7 @@ public final class Telemetry {
 
     /// Start a fresh connection without applying sign-state flags from a previous scooter or session.
     public func clear() {
+        tally.clear()
         for key in order {
             let old = readings[key]!
             readings[key] = Metric(group: old.group, key: key, label: old.label, value: nil, numericValue: nil, sourceCmd: -1, updatedMs: -1)
@@ -505,6 +509,7 @@ public final class Telemetry {
         guard let previous = readings[key], previous.updatedMs <= time else { return }
         readings[key] = Metric(group: previous.group, key: key, label: previous.label, value: value, numericValue: numeric,
                                sourceCmd: cmd, updatedMs: time)
+        tally.note(key, numeric, cmd: cmd, time: time)
     }
 
     private func setStatus(_ cmd: Int, _ status: Int) {
