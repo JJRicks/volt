@@ -166,6 +166,7 @@ final class OffReconnectHoldAppTests: XCTestCase {
         XCTAssertEqual(c.phase, .ready)
         transport.events?.transportUnavailable(.off)
         XCTAssertEqual(c.phase, .closed, "held out of sight: no wait for Bluetooth")
+        XCTAssertEqual(c.closeCause, .offHold, "#745 review: the wake log names the hold, not the owner")
         model.appVisible(true)
         clock.advance(3_000)
         XCTAssertFalse(model.offHold.held(scooter.id.uuidString), "Volt opened: the hold ends")

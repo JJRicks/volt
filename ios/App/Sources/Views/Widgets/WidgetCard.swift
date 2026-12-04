@@ -160,6 +160,8 @@ struct WidgetReadings {
         let text: String
         let live: Bool
         let has: Bool
+        /// The reading in its stored metric unit (Metric.numericValue), for the gauge's arc against its metric bounds.
+        var metric: Double? = nil
         var spoken: String { has && !live ? text + ", " + L.lastKnown : text }
     }
 
@@ -169,12 +171,14 @@ struct WidgetReadings {
         if key == "remaining_range_km" { return Value(state.r.range) }
         if key == "battery_percent" {
             guard let p = state.r.batteryPercent else { return text(nil, live: false) }
-            return Value(shown: ShownValue(number: String(p), unit: "%"), text: String(p) + " %", live: state.r.batteryLive, has: true)
+            return Value(shown: ShownValue(number: String(p), unit: "%"), text: String(p) + " %", live: state.r.batteryLive, has: true,
+                         metric: Double(p))
         }
         let readings = connection.readings
         guard let metric = readings.groups.lazy.flatMap(\.metrics).first(where: { $0.key == key }) else { return text(nil, live: false) }
         let words = VoltDashboard.readingValue(metric, signed: readings.currentSigned)
-        return Value(shown: ShownValue.gauge(words), text: words, live: readings.liveKeys.contains(key), has: words != L.noReading)
+        return Value(shown: ShownValue.gauge(words), text: words, live: readings.liveKeys.contains(key), has: words != L.noReading,
+                     metric: metric.numericValue)
     }
 
     private func text(_ s: String?, live: Bool) -> Value {

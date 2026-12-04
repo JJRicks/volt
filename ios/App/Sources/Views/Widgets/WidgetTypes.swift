@@ -380,15 +380,20 @@ struct MetricWidget: View {
 
 /// Gauge: a 270° arc from the widget's minimum to its maximum, the value in its middle.
 struct GaugeWidget: View {
+    /// The arc's share: the reading in its metric unit against the saved bounds, which are metric too (a speed gauge
+    /// saved as 0 to 50 km/h fills to the same place whatever units are shown).
+    static func fraction(_ metric: Double?, minimum: Double, maximum: Double) -> Double {
+        guard let metric, metric.isFinite else { return 0 }
+        return max(0, min(1, (metric - minimum) / max(maximum - minimum, 0.000_001)))
+    }
+
     let widget: DashboardConfig.Widget
     let value: WidgetReadings.Value
     let label: String
     var rungs: [String] = []
 
     var body: some View {
-        let number = Double(value.shown.number.replacingOccurrences(of: ",", with: "")) ?? widget.minimum
-        let span = max(widget.maximum - widget.minimum, 0.000_001)
-        let fraction = value.has ? max(0, min(1, (number - widget.minimum) / span)) : 0
+        let fraction = GaugeWidget.fraction(value.has ? value.metric : nil, minimum: widget.minimum, maximum: widget.maximum)
         VStack(spacing: 2) {
             ZStack {
                 Circle().trim(from: 0, to: 0.75).stroke(VoltPalette.track, style: StrokeStyle(lineWidth: 10, lineCap: .round))
