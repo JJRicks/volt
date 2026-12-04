@@ -32,6 +32,8 @@ struct VoltDashboard: View {
     @AppStorage(PrefsRegistry.App.homeJustBackDismissed.name) private var dismissedRide = ""
     /// Which moment shows over refreshes, with the recording moment's hold until Just back finds its ride.
     @StateObject private var moments = HomeMomentKeeper()
+    /// Counts crossfade ends: each redraws the top area once the fade is over.
+    @State private var fadeEnded = 0
     /// The whole window (system bars included, as Android's Configuration gives it): TopArea's height follows it.
     @State private var window: CGSize = .zero
     /// The charging view's own height (its stand-in's while hidden): the area never cuts it.
@@ -133,15 +135,50 @@ struct VoltDashboard: View {
         let chosen = moments.next(chargingOn: chargingMomentOn, charging: state.charging != nil, recordingOn: recordingMomentOn,
                                   rideOn: rideMomentOn, rides: model.rides, dismissed: dismissedRide, now: now)
         let moment = chosen.moment
-        let charging: ChargingDisplay? = moment == .charging ? state.charging : nil
+        if moment == .charging, let shown = state.charging { moments.lastCharging = shown }
+        // A change crossfades (CleanHomeScreen.show): never on Home's first show, parked to charging or back, or with
+        // Reduce Motion on.
+        // Read here, so each crossfade's end (fadeEnded) draws the area again and its timeline pauses.
+        _ = fadeEnded
+        let fading = moments.show(moment, nowMs: VoltDashboard.wallMs(Date()), motion: !reduceMotion)
         let fit = parkedFit
         let area = areaHeight(fit)
+        return TimelineView(.animation(paused: !fading)) { context in
+            topArea(chosen: chosen, fit: fit, area: area, at: fadeClock(context.date))
+        }
+        // Each crossfade, when it begins, asks for a draw just after its end.
+        .onChange(of: moments.fade.startMs) { _, _ in
+            guard moments.fade.leaving != nil else { return }
+            let left = Double(MotionTiming.CROSSFADE_MS) / 1000 + 0.02
+            DispatchQueue.main.asyncAfter(deadline: .now() + left) { fadeEnded &+= 1 }
+        }
+        .frame(minHeight: area, alignment: .top)
+    }
+
+    /// The top area at one moment of a crossfade (or at rest): each moment at its opacity, the one leaving with its last
+    /// content and out of VoiceOver's reach, and no touches while the change runs (Motion.ignoreTouchesWhileChanging).
+    private func topArea(chosen: (moment: HomeMoment.Moment, ride: RideStore.Summary?), fit: ParkedCardLayout, area: CGFloat,
+                         at nowMs: Int64) -> some View {
+        let moment = chosen.moment
+        let fade = moments.fade
+        let leaving = fade.leavingNow(nowMs)
+        let charging: ChargingDisplay? = moment == .charging ? state.charging : leaving == .charging ? moments.lastCharging : nil
+        let chargingShows = moment == .charging || leaving == .charging
         return ZStack(alignment: .top) {
             batteryTile(fit, area: area)
-                .opacity(moment == .parked ? 1 : 0)
+                .opacity(fade.opacity(.parked, nowMs: nowMs))
                 .accessibilityHidden(moment != .parked)
-            if moment == .recording { HomeRecordingMoment(area: area, textScale: textScale, held: moments.held) }
-            if moment == .justBack, let ride = chosen.ride { JustBackMoment(ride: ride, area: area, textScale: textScale) }
+            if moment == .recording || leaving == .recording {
+                // Leaving, it keeps its last ride in its saved look (RecordingView keeps its last bind).
+                HomeRecordingMoment(area: area, textScale: textScale, held: moments.held || moment != .recording)
+                    .opacity(fade.opacity(.recording, nowMs: nowMs))
+                    .accessibilityHidden(moment != .recording)
+            }
+            if moment == .justBack || leaving == .justBack, let ride = chosen.ride {
+                JustBackMoment(ride: ride, area: area, textScale: textScale)
+                    .opacity(fade.opacity(.justBack, nowMs: nowMs))
+                    .accessibilityHidden(moment != .justBack)
+            }
             // The charging view's own height, measured on a hidden copy: the area takes at least that.
             ChargingHero(display: charging ?? .layoutStandIn(), preferred: state.chargeTimePreferred, switchTime: {})
                 .fixedSize(horizontal: false, vertical: true)
@@ -150,11 +187,25 @@ struct VoltDashboard: View {
                 .accessibilityHidden(true)
             ChargingHero(display: charging ?? .layoutStandIn(), preferred: state.chargeTimePreferred, switchTime: switchChargeTime)
                 .frame(height: area, alignment: .top)
-                .opacity(charging == nil ? 0 : 1)
-                .allowsHitTesting(charging != nil)
-                .accessibilityHidden(charging == nil)
+                .opacity(chargingShows && charging != nil ? fade.opacity(.charging, nowMs: nowMs) : 0)
+                .allowsHitTesting(moment == .charging && charging != nil)
+                .accessibilityHidden(moment != .charging || charging == nil)
         }
+        .allowsHitTesting(!fade.running(nowMs))
         .frame(minHeight: area, alignment: .top)
+    }
+
+    /// Wall ms of a date (the crossfade's clock: the timeline's own dates).
+    static func wallMs(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded(.down)) }
+
+    /// The crossfade's clock at a timeline date; renders (-voltFadeAt 0.5) hold a crossfade at that share of its time.
+    private func fadeClock(_ date: Date) -> Int64 {
+        #if DEBUG
+        if let held = UserDefaults.standard.string(forKey: "voltFadeAt").flatMap(Double.init), moments.fade.leaving != nil {
+            return moments.fade.startMs + Int64(held * Double(MotionTiming.CROSSFADE_MS))
+        }
+        #endif
+        return VoltDashboard.wallMs(date)
     }
 
     /// Volt's own text size times the system's (Android's ui.textScale times fontScale), as the body style scales.

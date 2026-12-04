@@ -22,7 +22,7 @@
 //                                                               stand-in transport): its connection ended by the
 //                                                               background stop (last readings, "Paused in background"),
 //                                                               and connected again with a refused attempt's held note
-//   -voltRender rides-empty | rides-three | rides-recording | rides-loading | home-recording | home-undo | home-just-back
+//   -voltRender rides-empty | rides-three | rides-recording | rides-loading | home-recording | home-undo | home-just-back | home-fade-close | home-fade-ride | home-fade-handoff
 //                                                               the Ride page with no rides, with four synthetic rides
 //                                                               (three shown), while recording, while a slow library loads
 //                                                               (placeholder rows, then the progress line); Home with the
