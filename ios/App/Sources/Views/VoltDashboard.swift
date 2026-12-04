@@ -47,6 +47,7 @@ struct VoltDashboard: View {
     @State private var grownCostsLines: FitKey? = nil
     @State private var showingCarry = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     static let lockBarID = "lock-bar"
     private var columns: Int { typeSize.isAccessibilitySize ? 1 : typeSize >= .xxLarge ? 2 : 3 }
@@ -150,6 +151,8 @@ struct VoltDashboard: View {
                 .hidden()
                 .accessibilityHidden(true)
             ChargingHero(display: charging ?? .layoutStandIn(), preferred: state.chargeTimePreferred, switchTime: switchChargeTime,
+                         area: area, photoKey: ModelRegistry.photo(model.homeDescriptor), photo: ParkedPhoto.image(for: model.homeDescriptor),
+                         screen: window, animates: charging != nil && scenePhase == .active,
                          below: charging == nil ? nil : AnyView(KeepOnHomeLines(hub: model.keepOn, minutesLeft: connection?.minutesLeft, shown: true)))
                 .frame(height: area, alignment: .top)
                 .opacity(charging == nil ? 0 : 1)
