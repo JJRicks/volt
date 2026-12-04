@@ -74,9 +74,6 @@ final class AppModel: ObservableObject {
     private(set) lazy var notices: Notices = makeNotices() // notifications (Notifications/NoticeWiring.swift)
     private(set) lazy var restoration = RestorationHost(model: self) // Bluetooth state restoration (Connection/Restoration.swift)
     private(set) lazy var releaseHolds = makeReleaseHolds() // unconfirmed releases (Connection/AppModel+Release.swift)
-    /// A charge limit write Home's bar was waiting on when it went away (its value and scooter): the bar watches it again
-    /// when it returns, so a change that didn't hold still says so (Views/Home/ChargeBarViews.swift).
-    var chargeBarWrite: (value: Int, scooter: String)?
     private var refreshTimer: Timer?
     private let log = Logger(subsystem: "com.jjricks.volt", category: "app")
 
@@ -553,6 +550,8 @@ final class AppModel: ObservableObject {
         connection = c
         // The charge recording's part in the charger in effect and in a charger choice (AppModel+Charging).
         wireCharging(c)
+        // A change's failure said wherever Volt is (Home's charge bar: ScooterConnection.announceOutcome).
+        c.onChangeWords = { [weak self] words in self?.rides.notify(words) }
         // The scooter list shows the connection's state.
         connectionWatch = c.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
