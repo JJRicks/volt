@@ -340,6 +340,11 @@ public final class MainActivity extends Activity implements ScreenHost {
         if(saved==null&&UpdateCheckJob.opened(getIntent()))openUpdateCheck(false);
         rebuild();
         maintenanceTapOther(tap);
+        // A setup link opened the app: add its owner key (or continue first-run setup from it). After rebuild, so
+        // onboarding exists for a fresh install. Not guarded on saved==null: a fresh install redirects through data
+        // recovery and recreate()s with a saved state, and this must still run then. Re-entry (a relaunch from
+        // recents, a restore after process death) is handled by consumeDeepLink, the history flag and the dedup below.
+        importDeepLinkKey(getIntent());
     }
     /** A notice for a saved scooter that isn't the active one: say which, and never switch scooters. */
     private void maintenanceTapOther(MaintenanceNotices.Tap tap){
@@ -349,6 +354,7 @@ public final class MainActivity extends Activity implements ScreenHost {
     @Override protected void onNewIntent(Intent intent){
         super.onNewIntent(intent);setIntent(intent);
         if(startupRedirect||preferences==null)return;
+        if(importDeepLinkKey(intent))return;
         if(UpdateCheckJob.opened(intent)){openUpdateCheck(true);return;}
         MaintenanceNotices.Tap tap=MaintenanceNotices.tapped(intent,preferences,scooterService!=null&&scooterService.profiles!=null?scooterService.profiles:new ScooterProfiles(this));
         if(tap==null)return;
@@ -5907,6 +5913,43 @@ public final class MainActivity extends Activity implements ScreenHost {
             // First-run setup shows its own inline "Not an owner file."; elsewhere the parser's reason is a toast.
             if(onboarding==null)toast(e instanceof IllegalArgumentException?e.getMessage():T.mainImportSetupUnreadable());else onboarding.onOwnerImported(false);}}
     }
+    /**
+     * A volt://setup/key setup link hands Volt an owner key to add (DeepLinkKey): staged into the same owner-import
+     * pipeline a picked file or a capture uses (KeyRoute.DEEPLINK), silently and with no new text. A link that is not
+     * ours is left for other handlers; a malformed or unknown-version one is consumed and does nothing. The link is
+     * exported and can come from any app or page, so the key it carries is inert until the rider connects near a
+     * scooter, and a hostile or garbled link only ever fails to stage. True when the intent was one of our links.
+     */
+    private boolean importDeepLinkKey(Intent intent){
+        if(intent==null||!Intent.ACTION_VIEW.equals(intent.getAction()))return false;
+        Uri data=intent.getData();
+        if(data==null||!"volt".equalsIgnoreCase(data.getScheme()))return false;
+        // A relaunch from recents redelivers the original VIEW intent; the key was already handled then, so drop it.
+        if((intent.getFlags()&Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)!=0){consumeDeepLink(intent);return true;}
+        DeepLinkKey.Result key=DeepLinkKey.parse(data.toString());
+        consumeDeepLink(intent);
+        if(key==null)return true;
+        // An import already waiting for the service is left to finish; a later link never overwrites it in flight.
+        if(pendingOwnerFile().exists())return true;
+        // A key Volt already keeps is not added again: a repeat link is a no-op, so the same key never makes two
+        // profiles. A different key still adds a scooter alongside the existing ones through the pipeline below.
+        ScooterProfiles existingProfiles=scooterService!=null?scooterService.profiles:new ScooterProfiles(this);
+        for(ScooterProfiles.Profile existing:existingProfiles.all())
+            if(existing.identity.equalsIgnoreCase(key.identity)&&existing.role==key.role)return true;
+        try{
+            // An explicit role and identity: a crafted name that reads like a second owner identity or role makes the
+            // parser refuse the whole setup (ConflictingIdentityException), never silently override the link's key.
+            JSONObject setup=new JSONObject();setup.put("owner_identity",key.identity);setup.put("role",key.role);setup.put("name",key.name==null?IMPORTED_NAME:key.name);
+            stageOwnerImport(setup.toString(),KeyRoute.DEEPLINK);
+            // During first-run setup the flow moves to its import step at once, before Nearby permission; the key
+            // applies when the service is available, as a picked file would, and setup continues NEARBY, CONNECT, DONE.
+            if(onboarding!=null)onboarding.onOwnerKeyStaged();
+            maybeApplyOwnerImport();
+        }catch(Exception ignored){}
+        return true;
+    }
+    /** Clears a handled setup link from the activity's intent so a rotation or resume never re-reads it. */
+    private void consumeDeepLink(Intent intent){intent.setData(null);intent.setAction(null);setIntent(intent);}
     /** A picked owner file, staged with its route: a helper's capture file takes the helper route setup is on (KeyRoute.ofFile). */
     private void stageOwnerImport(String text)throws Exception{stageOwnerImport(text,KeyRoute.ofFile(onboarding==null?null:onboarding.fileRouteHelper(),text));}
     /** Only the normalized owner setup is staged, never raw Bluetooth capture logs; with it, how the key came (KeyRoute). */

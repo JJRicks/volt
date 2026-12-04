@@ -313,6 +313,17 @@ public final class OnboardingScreen implements AppScreen {
         if (!closed) go(IMPORT);
     }
 
+    /**
+     * A whole owner key handed over by a setup link (volt://setup/key) has been staged. Show it on the import step
+     * like a backup import would (so the import card reads "key ready" and Back returns to the route list, not a
+     * helper page); the key applies when the service is available, after which setup continues to Nearby devices.
+     */
+    void onOwnerKeyStaged() {
+        if (closed) return;
+        prefs.edit().putString(KEY_PATH, BACKUP).apply();
+        go(IMPORT);
+    }
+
     /** System Back: closes the sheet or returns to the previous step. False on the first screen. */
     public boolean back() {
         if (closed) return false;
