@@ -24,6 +24,7 @@ extension L {
     static var alertPermApp: String { TextCatalog.string("main_alert_perm_app") }
     static var alertChooseDelivery: String { TextCatalog.string("main_alert_choose_delivery") }
     static var alertNotificationsOff: String { TextCatalog.string("main_alert_notifications_off") }
+    static var alertSoundsOff: String { TextCatalog.string("ios_alert_sounds_off") }
     static var alertWatching: String { TextCatalog.string("main_alert_watching") }
     static var alertStopAlarm: String { TextCatalog.string("main_alert_stop_alarm") }
     static var alertChooseScooter: String { TextCatalog.string("main_alert_choose_scooter") }
