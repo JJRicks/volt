@@ -670,6 +670,13 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let request = panel.change(feature, to: value, origin: origin)
         if origin == .user { switch request { case .sent, .alreadySet: onRiderChange?(feature); default: break } }
         publishControls()
+        if case .sent = request {
+            // PendingControl: the row's spinner is due a second after the tap (and its backstop after LIMIT_MS), whether
+            // or not a frame arrives then; a look on the session's clock, so tests move it with their scheduler.
+            for delay in [PendingControl.delayMs, PendingControl.limitMs] {
+                scheduler.after(delay) { [weak self] in self?.publishControls() }
+            }
+        }
         catchUp()
         return request
     }

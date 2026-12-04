@@ -21,30 +21,11 @@ struct HomeScreen: View {
     }
 }
 
-/// No saved scooter: Android opens on setup's Welcome ("Your scooter, no cloud", Get started). Get started opens setup's
-/// "How would you like to set up?" (Views/Setup) with the iPhone's ways to an owner key.
-/// Settings stays reachable for Units and Developer options' Simulation, as Android's Skip leads to Home's gear.
+/// No saved scooter: Android opens on setup's Welcome (Views/Setup/SetupWelcome.swift): Get started opens setup's
+/// "How would you like to set up?" with the iPhone's ways to an owner key. Settings stays reachable from its gear, for
+/// Units and Developer options' Simulation, as Android's Skip leads to Home's gear.
 struct EmptyHome: View {
-    @EnvironmentObject private var router: Router
-
-    var body: some View {
-        VoltPage(title: L.welcomeTitle, subtitle: L.emptyScooters) {
-            EmptyView()
-        } bottom: {
-            Button(L.getStarted) {
-                SetupSession.shared.reset()
-                router.path = [.setup(.path)]
-            }
-                .buttonStyle(VoltPrimaryButtonStyle())
-        }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { router.path = [.settings] } label: { Image(systemName: "gearshape") }
-                    .accessibilityLabel(L.settings)
-                    .tint(VoltPalette.text)
-            }
-        }
-    }
+    var body: some View { SetupWelcomeView() }
 }
 
 // Settings (HubPages.SETTINGS) is Views/Settings/SettingsView.swift.

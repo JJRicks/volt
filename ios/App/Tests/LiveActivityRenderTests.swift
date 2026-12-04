@@ -9,6 +9,18 @@ import VoltKit
 @testable import Volt
 
 final class LiveActivityRenderTests: XCTestCase {
+    /// Every check and render at both clocks: Settings' time format set to 12 and to 24 hours (the phone's own setting
+    /// otherwise decides, and a 12-hour "6:27 PM" is wider than "18:27": Dec 3 2026, the charge-recording card fit
+    /// 160 pt only with the 24-hour clock of the Mac that ran these tests).
+    static let clocks = ["12h", "24h"]
+    /// Settings' time format set to `clock`; returns what puts it back.
+    private func setClock(_ clock: String) -> () -> Void {
+        let key = PrefsRegistry.App.timeFormat.name
+        let before = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(clock, forKey: key)
+        return { UserDefaults.standard.set(before, forKey: key) }
+    }
+
     private func states() -> [(String, VoltLiveAttributes.ContentState, Bool)] {
         let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(),
                              settings: UserDefaults(suiteName: "volt-live-render")!, policyClock: ManualScheduler())
@@ -73,6 +85,9 @@ final class LiveActivityRenderTests: XCTestCase {
     func testTheLockScreenCardFitsAtEveryTextSize() throws {
         XCTAssertGreaterThan(VoltLiveStyle.lockLargest, DynamicTypeSize.large, "never below the default size")
         var report: [String] = []
+        for clock in Self.clocks {
+        let restore = setClock(clock)
+        defer { restore() }
         for (name, state, stale) in states() {
             for size in [DynamicTypeSize.large, .xLarge, .xxLarge, .xxxLarge, .accessibility1, .accessibility5] {
                 func height(_ only: VoltLiveLockScreen.Layout?) throws -> CGFloat {
@@ -85,13 +100,14 @@ final class LiveActivityRenderTests: XCTestCase {
                 }
                 // Each layout at its own height: iOS draws the first that fits (ViewThatFits), and the last always fits.
                 let last = try height(.limited)
-                let whole = try [VoltLiveLockScreen.Layout.beside, .buttonUp, .buttonUpNoName].map { try height($0) }
+                let whole = try VoltLiveLockScreen.Layout.ladder(state.actionLabelNarrow?.count ?? 0).filter { $0 != .limited }.map { try height($0) }
                 let drawn = whole.first { $0 <= VoltLiveStyle.lockHeight } ?? last
-                report.append("\(name) \(size): layouts \(whole.map { Int($0) }), limited \(Int(last)), drawn \(Int(drawn))")
-                XCTAssertLessThanOrEqual(last, VoltLiveStyle.lockHeight, "\(name) at \(size): the last layout")
+                report.append("\(name) \(clock) \(size): layouts \(whole.map { Int($0) }), limited \(Int(last)), drawn \(Int(drawn))")
+                XCTAssertLessThanOrEqual(last, VoltLiveStyle.lockHeight, "\(name) \(clock) at \(size): the last layout")
                 // At the default size nothing is cut: one of the whole layouts fits.
-                if size == .large { XCTAssertLessThanOrEqual(whole.min() ?? .infinity, VoltLiveStyle.lockHeight, "\(name) at the default size") }
+                if size == .large { XCTAssertLessThanOrEqual(whole.min() ?? .infinity, VoltLiveStyle.lockHeight, "\(name) \(clock) at the default size") }
             }
+        }
         }
         print(report.joined(separator: "\n"))
     }
@@ -99,6 +115,9 @@ final class LiveActivityRenderTests: XCTestCase {
     @MainActor
     func testRenders() throws {
         guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
+        for clock in Self.clocks {
+        let restore = setClock(clock)
+        defer { restore() }
         for (name, state, stale) in states() {
             for scheme in [ColorScheme.light, .dark] {
                 for (tag, size) in [("default", DynamicTypeSize.large), ("ax5", DynamicTypeSize.accessibility5)] {
@@ -142,10 +161,11 @@ final class LiveActivityRenderTests: XCTestCase {
                     let renderer = ImageRenderer(content: page)
                     renderer.scale = 2
                     let image = try XCTUnwrap(renderer.uiImage)
-                    let file = URL(fileURLWithPath: dir).appendingPathComponent((name.hasPrefix("livecharge") ? "" : "live-") + "\(name)-\(scheme == .dark ? "dark" : "light")-\(tag).png")
+                    let file = URL(fileURLWithPath: dir).appendingPathComponent((name.hasPrefix("livecharge") ? "" : "live-") + "\(name)-\(scheme == .dark ? "dark" : "light")-\(tag)-\(clock).png")
                     try XCTUnwrap(image.pngData()).write(to: file)
                 }
             }
+        }
         }
     }
 }
