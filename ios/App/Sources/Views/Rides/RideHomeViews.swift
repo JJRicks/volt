@@ -15,8 +15,13 @@ struct HomeRecordingMoment: View {
     var textScale: Float = 1
     /// Home holds the ride just stopped until Just back finds it (HomeMoment.holdRecording): "Ride saved", time frozen.
     var held = false
+    /// It is fading out (another moment arriving): it keeps the ride it last showed, so a stop that wasn't kept fades
+    /// rather than vanishing (#776 r2).
+    var leaving = false
     @EnvironmentObject private var model: AppModel
-    var body: some View { MomentContent(rides: model.rides, model: model, area: area, textScale: textScale, held: held) }
+    var body: some View {
+        MomentContent(rides: model.rides, model: model, area: area, textScale: textScale, held: held, leaving: leaving)
+    }
 }
 
 private struct MomentContent: View {
@@ -25,6 +30,7 @@ private struct MomentContent: View {
     let area: CGFloat
     let textScale: Float
     let held: Bool
+    let leaving: Bool
     /// The ride last shown, kept for the hand-off once it has stopped (RecordingView keeps its last bind).
     @State private var lastShown: RideStore.Summary?
     @EnvironmentObject private var router: Router
@@ -37,7 +43,7 @@ private struct MomentContent: View {
     @AppStorage(PrefsRegistry.App.homeMomentRecording.name) private var momentOn = true
 
     var body: some View {
-        if momentOn, let ride = rides.active ?? (held ? lastShown : nil) {
+        if momentOn, let ride = rides.active ?? (held || leaving ? lastShown : nil) {
             ZStack(alignment: .topLeading) {
                 Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
