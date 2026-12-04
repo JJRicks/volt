@@ -28,17 +28,21 @@ struct VoltDashboard: View {
     @EnvironmentObject private var model: AppModel
     @AppStorage(PrefsRegistry.App.homeMomentRecording.name) private var recordingMomentOn = true
     @AppStorage(PrefsRegistry.App.homeMomentCharging.name) private var chargingMomentOn = true
-    /// The top area's height (the charging view's, which sets it) and the battery card's content width: the photo's
-    /// measures (ParkedCardFit, TopArea.parkedPhotoDp).
-    @State private var areaHeight: CGFloat = 0
+    /// The whole window (system bars included, as Android's Configuration gives it): TopArea's height follows it.
+    @State private var window: CGSize = .zero
+    /// The charging view's own height (its stand-in's while hidden): the area never cuts it.
+    @State private var chargingHeight: CGFloat = 0
+    /// The battery card's content width (ParkedCardFit, TopArea.parkedPhotoDp).
     @State private var cardWidth: CGFloat = 0
-    /// The battery card's top row (the percentage and range line) and the whole card, for the photo's height
-    /// (TopArea.parkedPhotoHeight): the words' height at least, growing into the area's spare height up to its side.
+    /// The battery card's top row (the label, percentage and range line) and its readings, with the growth they were
+    /// measured at: the photo grows into what they leave, and the gaps share the rest (OverviewCard.spread).
     @State private var rowHeight: CGFloat = 0
+    @State private var readingsHeight: CGFloat = 0
+    @State private var measuredGrowth: Float = 0
+    /// The fit the grown sizes didn't fit (a line would give way): it stays at the 344 dp sizes until something changes.
+    @State private var grownCostsLines: FitKey? = nil
     @State private var showingCarry = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var tileHeight: CGFloat = 0
-    @State private var photoShownHeight: CGFloat = 0
 
     static let lockBarID = "lock-bar"
     private var columns: Int { typeSize.isAccessibilitySize ? 1 : typeSize >= .xxLarge ? 2 : 3 }
@@ -93,6 +97,11 @@ struct VoltDashboard: View {
         }
         #endif
         }
+        // The window's size, system bars included (Android 15's Configuration.screenWidthDp/screenHeightDp): TopArea.
+        .onGeometryChange(for: CGSize.self) { p in
+            CGSize(width: p.size.width + p.safeAreaInsets.leading + p.safeAreaInsets.trailing,
+                   height: p.size.height + p.safeAreaInsets.top + p.safeAreaInsets.bottom)
+        } action: { window = $0 }
         .background(VoltPalette.background.ignoresSafeArea())
         // Clean Home has no bar: its own header (status line, name, Settings) is the top of the page.
         .toolbar(.hidden, for: .navigationBar)
@@ -114,17 +123,87 @@ struct VoltDashboard: View {
         let moment = HomeMoment.choose(chargingOn: chargingMomentOn, charging: state.charging != nil, recordingOn: recordingMomentOn,
                                        rideOn: false, recording: recording, lastRideId: nil, lastRideEndWall: 0, dismissedId: nil, now: 0)
         let charging: ChargingDisplay? = moment == .charging ? state.charging : nil
+        let fit = parkedFit
+        let area = areaHeight(fit)
         return ZStack(alignment: .top) {
-            batteryTile
+            batteryTile(fit, area: area)
                 .opacity(moment == .parked ? 1 : 0)
                 .accessibilityHidden(moment != .parked)
-            if moment == .recording { HomeRecordingMoment() }
+            if moment == .recording { HomeRecordingMoment(area: area) }
+            // The charging view's own height, measured on a hidden copy: the area takes at least that.
+            ChargingHero(display: charging ?? .layoutStandIn(), preferred: state.chargeTimePreferred, switchTime: {})
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chargingHeight = $0 }
+                .hidden()
+                .accessibilityHidden(true)
             ChargingHero(display: charging ?? .layoutStandIn(), preferred: state.chargeTimePreferred, switchTime: switchChargeTime)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { areaHeight = $0 }
+                .frame(height: area, alignment: .top)
                 .opacity(charging == nil ? 0 : 1)
                 .allowsHitTesting(charging != nil)
                 .accessibilityHidden(charging == nil)
         }
+        .frame(minHeight: area, alignment: .top)
+    }
+
+    /// Volt's own text size times the system's (Android's ui.textScale times fontScale), as the body style scales.
+    private var textScale: Float {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
+        let scale: CGFloat = UIFontMetrics(forTextStyle: .body).scaledValue(for: 1, compatibleWith: traits) * VoltTextScale.factor(for: .body)
+        return Float(scale)
+    }
+
+    /// TopArea.heightDp for this window (CleanHomeScreen.topHeight; a phone, nothing shown over the area), 0 until the
+    /// window is measured.
+    private var areaTarget: Int {
+        guard window.width > 0, window.height > 0 else { return 0 }
+        return TopArea.heightDp(screenWidthDp: Int(window.width.rounded()), screenHeightDp: Int(window.height.rounded()),
+                                wide: false, textScale: textScale)
+    }
+
+    /// What the battery card's fit depends on: a change of any of it fits the grown sizes again.
+    private struct FitKey: Equatable {
+        let area: Int, width: Int, scale: Float, line: String?, keys: [String], photo: Bool
+    }
+
+    private var fitKey: FitKey {
+        FitKey(area: areaTarget, width: Int(cardWidth.rounded()), scale: textScale, line: state.rangeLine,
+               keys: model.homeReadingKeys(), photo: ParkedPhoto.image(for: model.homeDescriptor) != nil)
+    }
+
+    /// OverviewCard.onMeasure's choice for Clean: the content grown with the card from the 344 dp phone, unless that would
+    /// cost a line, the photo or the range line's end.
+    private var parkedFit: ParkedCardLayout {
+        let line = state.rangeLine
+        return ParkedCardLayout.fit(areaDp: areaTarget, contentDp: Float(cardWidth), textScale: textScale,
+                                    photoAllowed: ParkedPhoto.image(for: model.homeDescriptor) != nil, rangeWanted: line != nil,
+                                    linesFitGrown: grownCostsLines != fitKey) { g in
+            line.map { VoltDashboard.width(of: $0, VoltDashboard.grown(VoltType.rangeLine, by: ParkedCardFit.smallGrowth(g))) } ?? 0
+        }
+    }
+
+    /// The card's lines (top row, bar and readings with the bar's room around it), as measured at `fit`'s growth.
+    private func linesHeight(_ fit: ParkedCardLayout) -> Int {
+        let readings = Int(readingsHeight.rounded(.up))
+        let below = readings > 0 ? 2 * fit.around + Int(VoltMetrics.batteryBar) + readings : fit.around + Int(VoltMetrics.batteryBar)
+        return Int(rowHeight.rounded(.up)) + below
+    }
+
+    /// The top area's height: TopArea's, or more where the charging view or the card's lines need it (the iPhone's
+    /// largest text sizes are larger than Android's, and nothing here is cut to fit).
+    private func areaHeight(_ fit: ParkedCardLayout) -> CGFloat {
+        let parked = CGFloat(linesHeight(fit)) + 2 * VoltDashboard.parkedPaddingVertical
+        return max(CGFloat(areaTarget), chargingHeight, parked)
+    }
+
+    /// The battery card's padding above and below its content (Tile.onMeasure: 12 dp; 14 at the sides).
+    static let parkedPaddingVertical: CGFloat = 12
+
+    /// A type role at `factor` times its size (the parked card's growth): rounded where Android's FittedValue.grow
+    /// rounds (the percentage and the readings' values), as set where a TextView's size is set (the label, range line).
+    static func grown(_ spec: VoltTypeSpec, by factor: Float, rounded: Bool = false) -> VoltTypeSpec {
+        if factor <= 1 { return spec }
+        let size: Float = Float(spec.size) * factor
+        return VoltTypeSpec(spec.weight, rounded ? CGFloat(TopArea.round(size)) : CGFloat(size), spec.style)
     }
 
     private var header: some View {
@@ -216,59 +295,88 @@ struct VoltDashboard: View {
         }
     }
 
-    private var batteryTile: some View {
-        VoltTile {
-            // DashboardScreen.OverviewCard (:5108-5150): caption, percentage and range line stacked, the 8 dp bar 12 dp
-            // under them, the readings 12 dp under the bar.
+    /// Clean's battery card (DashboardScreen.OverviewCard with `fill`): the label, percentage and range line stacked
+    /// left of the photo, the 8 dp bar, then the readings, filling the top area: the content grown with the card
+    /// (TopArea.parkedTextGrowth), the photo grown into the spare height up to its side, and what's left spread over
+    /// four gaps (TopArea.parkedGaps), none of them a band.
+    private func batteryTile(_ fit: ParkedCardLayout, area: CGFloat) -> some View {
+        let budget = Int(area.rounded(.down)) - 2 * Int(VoltDashboard.parkedPaddingVertical)
+        let spread = fit.spread(budgetDp: budget, rowDp: Int(rowHeight.rounded(.up)), barDp: Int(VoltMetrics.batteryBar),
+                                readingsDp: Int(readingsHeight.rounded(.up)))
+        let gaps = spread.gaps.map { CGFloat($0) }
+        let around = CGFloat(fit.around)
+        let keys = model.homeReadingKeys()
+        return VoltTile(padding: VoltMetrics.cardPadding, vertical: VoltDashboard.parkedPaddingVertical) {
             VStack(alignment: .leading, spacing: 0) {
-                ViewThatFits(in: .horizontal) {
-                    HStack {
-                        batteryLabel
-                        Spacer()
-                        chargingPill
-                    }
-                    VStack(alignment: .leading, spacing: 6) {
-                        batteryLabel
-                        chargingPill
-                    }
-                }
-                HStack(alignment: .center, spacing: CGFloat(ParkedCardFit.photoGapDp)) {
+                HStack(alignment: .top, spacing: CGFloat(ParkedCardFit.photoGapDp)) {
                     VStack(alignment: .leading, spacing: 0) {
-                        percentAndRange
+                        ViewThatFits(in: .horizontal) {
+                            HStack {
+                                batteryLabel(fit)
+                                Spacer()
+                                chargingPill
+                            }
+                            VStack(alignment: .leading, spacing: 6) {
+                                batteryLabel(fit)
+                                chargingPill
+                            }
+                        }
+                        percentAndRange(fit)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = $0 }
-                    parkedPhoto
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = $0; measuredGrowth = fit.growth }
+                    parkedPhoto(fit, height: spread.photoHeight)
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { cardWidth = $0 }
+                .padding(.top, gaps[0])
                 ChargeBar(fraction: Double(state.r.batteryPercent ?? 0) / 100, charging: state.r.charging == true)
-                    .padding(.top, VoltMetrics.batteryBarAbove)
+                    .padding(.top, around + gaps[1])
                 // The two overview readings (Settings › Home style; Odometer and Drive mode unless changed).
-                let keys = model.homeReadingKeys()
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 16) {
-                        ForEach(keys, id: \.self) { readingCell($0).frame(maxWidth: .infinity, alignment: .leading) }
+                if !keys.isEmpty {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .top, spacing: 16) {
+                            ForEach(keys, id: \.self) { readingCell($0, small: fit.small).frame(maxWidth: .infinity, alignment: .leading) }
+                        }
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(keys, id: \.self) { readingCell($0, small: fit.small) }
+                        }
                     }
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(keys, id: \.self) { readingCell($0) }
-                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { readingsHeight = $0 }
+                    .padding(.top, around + gaps[2])
                 }
-                .padding(.top, VoltMetrics.batteryBarAbove)
+                Spacer(minLength: gaps[3])
             }
+            .frame(height: area - 2 * VoltDashboard.parkedPaddingVertical, alignment: .top)
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tileHeight = $0 }
+        // Lines measured at the grown sizes that don't fit the card: it fits at the 344 dp sizes instead (OverviewCard).
+        .onChange(of: fit.growth > 1 && measuredGrowth == fit.growth && linesHeight(fit) > areaTarget - 24, initial: true) { _, over in
+            if over { grownCostsLines = fitKey }
+        }
+        .onChange(of: keys.isEmpty, initial: true) { _, none in if none { readingsHeight = 0 } }
+        #if DEBUG
+        .onChange(of: "\(Int(area)) \(areaTarget) \(fit) \(spread.photoHeight) \(spread.gaps) \(rowHeight) \(readingsHeight) \(window)", initial: true) { _, line in
+            // Renders: the card's measures, for the size table against Android's (home-card-STATE.md).
+            if RenderSetup.current != nil { NSLog("volt-homecard %@", line) }
+        }
+        #endif
     }
 
-    /// The percentage and the range line, left of the photo (the battery card's top row).
-    @ViewBuilder private var percentAndRange: some View {
+    /// The percentage and the range line, left of the photo (the battery card's top row), at the card's growth: the
+    /// percentage 58 sp times it (FittedValue.grow), the range line 15 sp times half of it (TopArea.parkedSmallGrowth).
+    @ViewBuilder private func percentAndRange(_ fit: ParkedCardLayout) -> some View {
+        let hero = VoltDashboard.grown(VoltType.heroPercent, by: fit.growth, rounded: true)
+        let sign = VoltTypeSpec(VoltType.heroPercentSign.weight, (hero.size * 0.42).rounded(), VoltType.heroPercentSign.style)
+        let range = VoltDashboard.grown(VoltType.rangeLine, by: fit.small)
         HStack(alignment: .firstTextBaseline, spacing: 2) {
             Text(state.batteryText)
-                .font(VoltType.heroPercent.font)
+                .font(hero.font)
                 .monospacedDigit()
                 // Saira's line box is tall: pull the hero's empty space in a little.
-                .padding(.vertical, -6)
+                .padding(.vertical, -6 * hero.size / VoltType.heroPercent.size)
             if state.r.batteryPercent != nil {
-                Text("%").font(VoltType.heroPercentSign.font)
+                Text("%").font(sign.font)
             }
         }
         .foregroundStyle(state.r.batteryLive ? VoltPalette.text : VoltPalette.muted)
@@ -279,36 +387,22 @@ struct VoltDashboard: View {
         if let line = state.rangeLine {
             // The range estimate ages by its own rule too: a stale one is fainter and read as last known.
             Text(line)
-                .font(VoltType.rangeLine.font)
+                .font(range.font)
                 .foregroundStyle(state.r.range.live ? VoltPalette.muted : VoltPalette.stale(drawing: VoltType.rangeLine, at: typeSize))
                 .accessibilityValue(state.r.range.live ? "" : L.lastKnown)
         }
     }
 
     /// The model's photo right of the words (TopArea.parkedPhotoDp: 144 pt on the 344 dp phone, growing with the card,
-    /// while the words keep their room); nothing for a model without one, or where there's no room.
-    @ViewBuilder private var parkedPhoto: some View {
-        let d = model.homeDescriptor
-        if let image = ParkedPhoto.image(for: d), cardWidth > 0 {
-            let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
-            let scale: CGFloat = UIFontMetrics(forTextStyle: .body).scaledValue(for: 1, compatibleWith: traits) * VoltTextScale.factor(for: .body)
-            let card: Float = areaHeight > 0 ? Float(areaHeight - 2 * VoltMetrics.cardPadding) : ParkedCardFit.baseHeightDp
-            let words: Float = state.rangeLine.map { VoltDashboard.width(of: $0, VoltType.rangeLine) } ?? 0
-            let side = ParkedCardFit.photoSideDp(contentDp: Float(cardWidth), cardDp: card, textScale: Float(scale), textGrowth: 1, wordsDp: words)
-            if side > 0 {
-                // TopArea.parkedPhotoHeight: the row's height at least, growing into what the top area (the charging
-                // view's height) has spare beyond the card without that growth, up to the side; never taller.
-                let row = Int(rowHeight.rounded())
-                let grown = max(0, photoShownHeight - rowHeight)
-                let spare = areaHeight > 0 && tileHeight > 0 ? Int((areaHeight - (tileHeight - grown)).rounded(.down)) : 0
-                let height = ParkedCardFit.photoHeight(row: row, spare: spare, side: side)
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: CGFloat(side), height: CGFloat(height))
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { photoShownHeight = $0 }
-                    .accessibilityHidden(true)
-            }
+    /// while the words keep their room), `height` tall (TopArea.parkedPhotoHeight); nothing for a model without one, or
+    /// where there's no room.
+    @ViewBuilder private func parkedPhoto(_ fit: ParkedCardLayout, height: Int) -> some View {
+        if let image = ParkedPhoto.image(for: model.homeDescriptor), cardWidth > 0, fit.side > 0 {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .frame(width: CGFloat(fit.side), height: CGFloat(max(height, Int(rowHeight.rounded(.up)))))
+                .accessibilityHidden(true)
         }
     }
 
@@ -322,13 +416,13 @@ struct VoltDashboard: View {
     /// One overview reading: Odometer and Drive mode as before; any other as Data's readings show it (MoreReadingsView).
     /// A battery-card reading; the odometer, while anything is carried over from before a reset, opens the
     /// explanation on a tap and, until opened once, has the orange cue (DashboardScreen.markOdometer).
-    @ViewBuilder private func readingCell(_ key: String) -> some View {
-        let pair = reading(key)
+    @ViewBuilder private func readingCell(_ key: String, small: Float) -> some View {
+        let pair = reading(key).grown(small)
         if key == HomeReadings.odometer, let record = model.odometerRecord, record.carriedKm > 0 {
             let moving = state.r.speed.live && (state.r.speed.raw ?? 0) > 0
             let style = OdometerAttention.style(unacknowledged: record.unacknowledged, opens: true, motion: !reduceMotion, riding: false, moving: moving)
             Button { showingCarry = true } label: {
-                Pair(label: pair.label, value: pair.value, accent: pair.accent, cue: style)
+                Pair(label: pair.label, value: pair.value, accent: pair.accent, cue: style, small: pair.small)
                     .frame(minHeight: 48, alignment: .topLeading)
                     .contentShape(Rectangle())
             }
@@ -368,9 +462,9 @@ struct VoltDashboard: View {
 
     private var modeValue: ValueText { ValueText(text: state.r.driveMode ?? L.noReading, live: state.r.driveModeLive) }
 
-    private var batteryLabel: some View {
+    private func batteryLabel(_ fit: ParkedCardLayout) -> some View {
         Text(L.battery)
-            .font(VoltType.cardCaption.font)
+            .font(VoltDashboard.grown(VoltType.cardCaption, by: fit.small).font)
             .foregroundStyle(VoltPalette.muted)
             .fixedSize()
     }
@@ -398,11 +492,14 @@ private struct RidesObserver<Content: View>: View {
 
 struct VoltTile<Content: View>: View {
     var padding: CGFloat = VoltMetrics.cardPadding
+    /// Above and below, where it differs from the sides (the battery card's 12 dp).
+    var vertical: CGFloat? = nil
     @ViewBuilder let content: Content
 
     var body: some View {
         content
-            .padding(padding)
+            .padding(.horizontal, padding)
+            .padding(.vertical, vertical ?? padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: VoltMetrics.cardRadius, style: .continuous).fill(VoltPalette.surface))
     }
@@ -414,20 +511,31 @@ private struct Pair: View {
     var accent = false
     /// The odometer carry-over's cue (OdometerSonar): just past the number's end, level with the top of its digits.
     var cue: OdometerAttention.Style = .NONE
+    /// Clean's battery card grows its readings half as much as its percentage (TopArea.parkedSmallGrowth): the name
+    /// 12.5 sp and the value's largest size 20 sp times this.
+    var small: Float = 1
     @ScaledMetric(relativeTo: .title3) private var capHeight: CGFloat = 15
 
+    /// The same reading at the card's growth.
+    func grown(_ factor: Float) -> Pair {
+        var pair = self
+        pair.small = factor
+        return pair
+    }
+
     var body: some View {
+        let valueSpec = VoltDashboard.grown(VoltType.readingValue, by: small, rounded: true)
         VStack(alignment: .leading, spacing: 0) {
             Text(label)
-                .font(VoltType.readingLabel.font)
+                .font(VoltDashboard.grown(VoltType.readingLabel, by: small).font)
                 .foregroundStyle(VoltPalette.muted)
             HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(value.number).font(VoltType.readingValue.font).monospacedDigit()
-                if !value.unit.isEmpty { Text(value.unit).font(VoltType.unit(of: VoltType.readingValue).font) }
+                Text(value.number).font(valueSpec.font).monospacedDigit()
+                if !value.unit.isEmpty { Text(value.unit).font(VoltType.unit(of: valueSpec).font) }
                 if cue != .NONE {
                     // Just past the number's end, its top level with the digits' top (cap height above the baseline).
                     OdometerCarryDot(ringing: cue == .SONAR)
-                        .alignmentGuide(.firstTextBaseline) { $0[.top] + capHeight }
+                        .alignmentGuide(.firstTextBaseline) { $0[.top] + capHeight * valueSpec.size / VoltType.readingValue.size }
                         .padding(.leading, 1)
                 }
             }
