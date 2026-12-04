@@ -7,6 +7,10 @@
 //                                               first readings (stale, then gone)
 //   -VoltRidingRotate landscape                  turns riding mode sideways once open (the simulator has no hand to turn it)
 //   -VoltRidingSheet editor                      the tune menu (editor and settings) open over it
+//   -VoltRidingAlert low | charge | full | sounding
+//                                               a battery alert firing in riding mode (its banner): silent, or the
+//                                               charge alert with the alarm sounding (no sound in a render)
+//   -VoltRidingNightAmount <0...1>               night vision held part way through its fade
 
 #if DEBUG
 import Foundation
@@ -19,6 +23,7 @@ enum RidingLaunch {
         guard let frame = args.string(forKey: "VoltOpenRiding"), RidingLayout.FRAMES.contains(frame) else { return }
         let scene = args.string(forKey: "VoltRidingScene") ?? "moving"
         app.settings.set(scene == "night" ? NightSchedule.ON : NightSchedule.OFF, forKey: NightSchedule.MODE_KEY)
+        if let amount = args.object(forKey: "VoltRidingNightAmount") as? String, let value = Float(amount) { RidingModel.nightAmountOverride = value }
         let c = app.startSimulation(charge: SimulationScene.Charge(startPercent: 64, limit: 50))
         let config = RidingConfig(UserDefaultsPrefStorage(app.settings), profileId: c.scooterID?.uuidString ?? app.activeScooter?.id.uuidString ?? "simulation")
         let layout = config.layout()
@@ -42,6 +47,14 @@ enum RidingLaunch {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { model?.showEditorForRender() }
             }
             if scene == "gone" { DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { app.disconnect() } }
+            if let alert = args.string(forKey: "VoltRidingAlert") {
+                let event: ChargeAlertPolicy.Event = alert == "low" ? .low : alert == "full" ? .full : .charge
+                let level = event == .low ? 20 : event == .full ? 100 : 80
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                    app.chargeAlerts.renderRidingAlert(event, level: level, sounding: alert == "sounding")
+                    model?.refresh()
+                }
+            }
         }
     }
 }

@@ -13,9 +13,16 @@ import VoltKit
 
 struct RecordingSettingsView: View {
     @EnvironmentObject private var model: AppModel
+    /// MoreScreen.recording's first row: Keep screen awake (keep_screen_awake, on by default), the screen kept on while a
+    /// ride records and Volt is in front (RidingHost.keepAwakeForRecording).
+    @AppStorage(KeepScreenOn.SETTING_KEY) private var keepAwake = true
 
     var body: some View {
         VoltPage(title: L.recordingSettings) {
+            SettingsGroup {
+                SettingsToggleRow(title: TextCatalog.string("more_prefs_awake"), subtitle: TextCatalog.string("more_prefs_awake_sub"), isOn: $keepAwake)
+                    .accessibilityIdentifier("preference-keep-screen-awake")
+            }
             PhoneSensorsSection(rides: model.rides, phone: model.phone)
         }
         .navigationTitle("")
