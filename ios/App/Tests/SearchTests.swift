@@ -188,6 +188,20 @@ final class SearchTests: XCTestCase {
         XCTAssertTrue(drawn(Route(HubPages.security)).contains("lock"))
     }
 
+    /// #826 round 1 follow-up: Usable ride energy is found by name with or without a scooter, lands on Battery & charging's
+    /// row (drawn there), and Estimates & charger, which that row opens, is listed with it.
+    func testUsableRideEnergyIsFound() {
+        loadRides()
+        let all = index
+        let shown = HubSearch.search(all, "usable ride energy").compactMap(\.key)
+        XCTAssertTrue(shown.contains(HubSearchTables.rowUsableEnergy), "\(shown)")
+        let row = all.first { $0.key == HubSearchTables.rowUsableEnergy }
+        let place = row.flatMap { SearchDestination.place($0) }
+        XCTAssertEqual(place, SearchDestination.Place(route: Route(HubPages.battery), anchor: HubSearchTables.rowUsableEnergy))
+        XCTAssertTrue(drawn(Route(HubPages.battery)).contains(HubSearchTables.rowUsableEnergy))
+        XCTAssertTrue(all.contains { $0.kind == .page && $0.page == HubPages.batteryEstimates }, "Estimates & charger is listed")
+    }
+
     /// HubNav.Args.reading on Data (StatsScreen.pinned): Readings, with that row alone and its name in the field; nothing
     /// saved (the owner's own search and section stay as they were for the next visit).
     func testAReadingOpensDataWithThatRowAlone() {

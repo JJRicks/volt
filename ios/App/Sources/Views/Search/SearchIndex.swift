@@ -51,9 +51,12 @@ struct PhoneSearchGates: HubSearch.Gates {
     /// A sub-page shows when its link would (ControlsPages.linkShown, an Experimental entry counting) and the iPhone has it.
     func page(_ page: String) -> Bool {
         guard AreaRegistry.shared.hasPage(page) else { return false }
-        // Estimates & charger: Battery & charging links it only with its schedule test or charger row (BatteryLinks; its
-        // Range estimate row stands under History on the iPhone).
-        if page == HubPages.batteryEstimates { return handBuilt(HubSearchTables.rowScheduleTest) || handBuilt(HubSearchTables.rowCharger) }
+        // Estimates & charger: Battery & charging links it with its schedule test or charger row (BatteryLinks; its Range
+        // estimate row stands under History on the iPhone).
+        // Battery & charging's Usable ride energy row opens it too, and that row always shows (#826 round 1 follow-up).
+        if page == HubPages.batteryEstimates {
+            return handBuilt(HubSearchTables.rowUsableEnergy) || handBuilt(HubSearchTables.rowScheduleTest) || handBuilt(HubSearchTables.rowCharger)
+        }
         return ControlsPages.linkShown(page) { id in
             !ScooterCommands.known(id) || ordinary.contains(id) || experimental.contains(id) || id == "maximum_speed" && topSpeed
         }
@@ -99,6 +102,8 @@ struct PhoneSearchGates: HubSearch.Gates {
         case HubSearchTables.rowChargeAlert, HubSearchTables.rowLowAlert: return model.chargeAlerts.offered
         // keepOnOffered: Battery & charging draws the row only where it's offered (KeepOnRowContent).
         case HubSearchTables.rowKeepOn: return model.keepOn.offered
+        // Usable ride energy: Battery & charging always draws the row (UsableEnergyRow), scooter or not.
+        case HubSearchTables.rowUsableEnergy: return true
         default: return !SearchDestination.notOnPhone.contains(id)
         }
     }
