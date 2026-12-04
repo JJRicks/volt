@@ -58,6 +58,17 @@ final class RideListTests: XCTestCase {
         while !until() && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     }
 
+    /// Waits for the work already on the list queue (measureStorage, loadThumbnails), then for its hops back to the main
+    /// queue. The queue runs at background priority, which a busy runner can hold off past any fixed wait (GitHub's
+    /// Xcode runner held a thumbnail for over 30 s, #806's CI); a sync from here lends it this thread's priority and
+    /// returns once the queued reads have run, so the wait ends on their completion rather than on a clock.
+    private func drainList() {
+        RideController.listQueue.sync {}
+        var landed = false
+        DispatchQueue.main.async { landed = true }
+        while !landed { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    }
+
     /// Seconds of riding at 15 km/h, each a link change the auto start looks at.
     private func move(_ seconds: Int) {
         for _ in 0..<seconds where !model.rides.recording {
@@ -128,14 +139,15 @@ final class RideListTests: XCTestCase {
         try Data(journal.utf8).write(to: phone.appendingPathComponent(id + "-phone.csv"))
 
         model.rides.open()
-        settle { self.model.rides.history == .loaded && self.model.rides.storedBytes > 0 }
+        settle { self.model.rides.history == .loaded }
+        drainList()
         let expected = RouteThumbnail.bytes(root.appendingPathComponent("rides")) + RouteThumbnail.bytes(phone)
         XCTAssertEqual(model.rides.storedBytes, expected)
         XCTAssertTrue(RideHistoryText.historyCount(1, storedBytes: model.rides.storedBytes).hasPrefix("1 ride · "))
 
         XCTAssertNil(model.rides.thumbnails[id], "nothing until it's read")
         model.rides.loadThumbnails([id, "../escape", "no-such-ride"])
-        spin { self.model.rides.thumbnails[id] != nil && self.model.rides.thumbnails["no-such-ride"] != nil }
+        drainList()
         let route = try XCTUnwrap(model.rides.thumbnails[id])
         XCTAssertEqual(route, RouteThumbnail.read(phone.appendingPathComponent(id + "-phone.csv")))
         XCTAssertEqual(route.count, 2 + 2 * 10)
