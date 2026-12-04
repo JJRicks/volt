@@ -61,6 +61,12 @@ private final class LiveChargeTransport: ConnectionTransport {
         }
     }
 
+    /// A new charge on the same scooter: the scene starts again from `start`.
+    func recharge(from start: Double) {
+        scene = SimulationScene(scheduler: scheduler, charge: SimulationScene.Charge(startPercent: start, limit: charge.limit), serial: serial)
+        scene.pluggedIn = pluggedIn
+    }
+
     func attach(_ session: Session) { scene.scooter.session = session }
     func shutdown() { running = false; generation += 1; scene.scooter.close() }
     func drop() { running = false; generation += 1; events?.transportLost() }
@@ -424,5 +430,122 @@ final class LiveChargingTests: XCTestCase {
         let s = try XCTUnwrap(shown)
         XCTAssertEqual(s.barAlert, 90, "the charge alert is still on (skipped for this charge only): its point on the bar")
         XCTAssertNil(s.barLimit, "no charge limit of its own")
+    }
+
+    // MARK: round 1
+
+    /// F04: out of sight, the scooter switches itself off at full and the link drops: Volt is suspended (no ticks, no
+    /// main-queue work) except inside the background time the hub takes for the 18 s window, where the check ends the
+    /// hold, lets the link go and ends the card. Without background time nothing would run.
+    @MainActor
+    func testSuspendedTheLostScooterEndsTheCardInsideBackgroundTime() throws {
+        var suspended = false, held = false, offered = true, missed = 0
+        hub.backgroundTime = { offered ? { _ in held = true; return { held = false } } : nil }
+        hub.after = { [unowned self] ms, work in
+            self.clock.after(ms) { if suspended && !held { missed += 1; return }; work() }
+        }
+        try connect()
+        leave()
+        XCTAssertNotNil(shown)
+        XCTAssertFalse(held, "no short end pending: no background time")
+        // The scooter goes; the disconnect wakes Volt once, then iOS would suspend it.
+        transport.away = true
+        transport.drop()
+        drain()
+        XCTAssertTrue(hub.hold.reconnecting)
+        XCTAssertTrue(held, "background time taken for the reconnect window")
+        suspended = true
+        for _ in 0..<20 { clock.advance(1_000) }
+        XCTAssertFalse(hub.hold.active, "ended 18 s after the loss, while suspended")
+        XCTAssertNil(shown, "the card ended")
+        XCTAssertFalse(held, "background time let go")
+        XCTAssertEqual(model.connection?.phase, .closed, "the pending connect let go")
+        XCTAssertFalse(model.workReasons.chargeLiveHold)
+        XCTAssertEqual(missed, 0)
+    }
+
+    /// The control for the test above: with no background time, a suspended Volt runs nothing, and the hold is still up
+    /// 20 s after the loss (so the suspension the tests script is real).
+    @MainActor
+    func testSuspendedWithoutBackgroundTimeNothingRuns() throws {
+        var suspended = false, missed = 0
+        hub.backgroundTime = { nil }
+        hub.after = { [unowned self] ms, work in
+            self.clock.after(ms) { if suspended { missed += 1; return }; work() }
+        }
+        try connect()
+        leave()
+        transport.away = true
+        transport.drop()
+        drain()
+        suspended = true
+        for _ in 0..<20 { clock.advance(1_000) }
+        XCTAssertTrue(hub.hold.active, "nothing ran")
+        XCTAssertGreaterThan(missed, 0)
+    }
+
+    /// F06: each charge's "Charged to" notice posts, also while the last one still shows.
+    @MainActor
+    func testEachChargesDoneNoticePostsWhileTheLastStillShows() throws {
+        charge = SimulationScene.Charge(startPercent: 79.4, limit: 80)
+        try connect()
+        func finish() {
+            leave()
+            var waited = 0
+            while hub.hold.active && waited < 3_000 { run(10_000, step: 10_000); waited += 10 }
+            XCTAssertFalse(hub.hold.active)
+        }
+        finish()
+        XCTAssertNotNil(notices.delivered[doneId])
+        let adds = notices.adds
+        XCTAssertEqual(model.connection?.phase, .closed, "the hold's end let the link go out of sight")
+        transport.recharge(from: 79.4)
+        reopen()
+        finish()
+        XCTAssertEqual(notices.adds, adds + 1, "the second charge's notice posted")
+        XCTAssertNotNil(notices.delivered[doneId])
+    }
+
+    /// F11: with Background connection on, the card's Disconnect drops the link too.
+    @MainActor
+    func testDisconnectWithBackgroundConnectionOnDropsTheLink() throws {
+        model.backgroundConnection = true
+        try connect()
+        leave()
+        XCTAssertTrue(hub.holding)
+        XCTAssertNil(live.perform(action: ChargeLiveHub.stopAction, key: key))
+        drain()
+        XCTAssertFalse(hub.hold.active)
+        XCTAssertEqual(model.connection?.phase, .closed, "disconnected, as Android's noticeDisconnect")
+        XCTAssertTrue(transport.allChanges.isEmpty)
+    }
+
+    /// F09: a level no fresh reading confirms is drawn grey, with no dial.
+    func testAStaleLevelIsGrey() {
+        var input = ChargeLiveState.Input()
+        input.percent = 62; input.limit = 80; input.percentStale = true; input.scooter = "UT5 MAX"; input.nowWall = wall
+        let state = ChargeLiveState.of(input, clock: { L.clock($0) })
+        let words = ChargeLiveUpdate.words(state, recordingStopped: false, recordingTitle: "", levelTitle: nil, recordingStatus: "")
+        let card = ChargeLiveHub.Card(live: state, words: words, bar: ChargeLiveUpdate.of(state, alertAt: nil), recording: false)
+        let s = live.chargeState(card)
+        XCTAssertNil(s.dialPercent)
+        XCTAssertEqual(s.barRole, "STALE")
+        input.percentStale = false
+        let fresh = ChargeLiveState.of(input, clock: { L.clock($0) })
+        let freshCard = ChargeLiveHub.Card(live: fresh, words: words, bar: ChargeLiveUpdate.of(fresh, alertAt: nil), recording: false)
+        XCTAssertEqual(live.chargeState(freshCard).barRole, "CHARGING")
+    }
+
+    /// F13: a charge recording's card left from a process iOS ended: Stop ends the card rather than refusing.
+    @MainActor
+    func testALeftoverChargeRecordingCardEndsOnStop() throws {
+        activities.leave(key, VoltLiveAttributes.ContentState(
+            kind: LiveActivities.chargeKind, symbol: "bolt.fill", title: "t", text: nil, clockStart: nil, saving: false, reading: nil,
+            action: OngoingNotice.Action.stopChargeRecording.rawValue, actionLabel: "Stop", actionAccessibility: nil, staleTitle: "t",
+            staleText: "", staleTextShort: nil, staleKeeps: true, linkDown: false, plannedEnd: nil, endedTitle: nil, scooterName: "",
+            accessibility: "", staleAccessibility: ""))
+        XCTAssertFalse(model.charges.recording)
+        XCTAssertNil(live.perform(action: OngoingNotice.Action.stopChargeRecording.rawValue, key: key))
+        XCTAssertNil(shown, "the leftover card ended, no refusal shown")
     }
 }

@@ -303,7 +303,8 @@ final class LiveActivities {
             endedTitle: nil, scooterName: name, accessibility: spoken, staleAccessibility: [staleTitle, staleText].joined(separator: ", "),
             spokenBefore: nil, spokenAfter: nil, staleSpokenAfter: nil,
             barLevel: shown && !card.bar.indeterminate ? card.bar.progress : nil,
-            barRole: card.bar.segments.first?.role.rawValue,
+            // A level no reading confirms now (the dial gone) is drawn grey, as the out-of-reach bar.
+            barRole: live.percent != nil && live.dialPercent == nil ? ChargeLiveUpdate.Role.stale.rawValue : card.bar.segments.first?.role.rawValue,
             barLimit: points.first { $0.role == .limit }?.position,
             barAlert: points.first { $0.role == .alert }?.position,
             dialPercent: shown ? live.dialPercent : nil,
@@ -336,11 +337,20 @@ final class LiveActivities {
             // the scooter; it works whatever the link (after a cold launch it stores the Disconnect for this charge).
             guard key == holdKey() || current == nil else { return refuse(L.scheduleConnectYourScooter) }
             model.chargeLive.stop()
+            // Background connection on (owner, 2026-11-06, Option A): Disconnect also drops the link, as the plain
+            // notice's does (ScooterService's STOP_CHARGE_LIVE: noticeDisconnect).
+            if model.backgroundConnection { model.disconnect() }
             refresh()
             if current == nil { center.end(key: key) }
             return nil
         }
         guard let model, let action = OngoingNotice.Action(rawValue: raw) else { return nil }
+        // A charge recording's card left from a process iOS ended: that recording was ended at launch (INTERRUPTED),
+        // so Stop has nothing to stop: the card goes.
+        if action == .stopChargeRecording, !model.charges.recording, key == holdKey() {
+            if current?.key == key { end(key) } else { center.end(key: key) }
+            return nil
+        }
         guard key == holdKey(), let f = facts() else { return refuse(L.scheduleConnectYourScooter) }
         let offered = OngoingNotice.content(f)
         guard offered.action == action, offered.actionLabel != nil else { return refuse(L.scheduleConnectYourScooter) }

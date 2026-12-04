@@ -49,6 +49,14 @@ final class ChargeLiveHub: ObservableObject {
     private var watches: [AnyCancellable] = []
     private var connectionWatch: AnyCancellable?
     private var observer: NSObjectProtocol?
+    /// Background time held while a short end (the 18 s reconnect window, the 5 s charger-off window) is pending out of
+    /// sight; its release.
+    private var releaseBackgroundTime: (() -> Void)?
+    /// iOS's background time (AppModel.holdBackgroundTime, as a ride's countdown takes it): lets the check run while Volt
+    /// would otherwise be suspended. Tests stand in for it.
+    lazy var backgroundTime: () -> ((@escaping () -> Void) -> (() -> Void)?)? = { [weak self] in self?.model?.holdBackgroundTime }
+    /// The longest a pending end may be ahead for background time to be taken for it (iOS gives about 30 s).
+    static let backgroundWindowMs: Int64 = 30_000
 
     /// Tests: the clocks, "Volt is on screen", whether iOS allows Volt's Live Activities, and the delayed check.
     var monoSource: (() -> Int64)?
@@ -195,6 +203,7 @@ final class ChargeLiveHub: ObservableObject {
         saveStopped()
         if end == .finished { doneNotice(f) }
         scheduleCheck(now)
+        holdBackground(now)
         let next = holding
         if next != held {
             held = next
@@ -203,15 +212,38 @@ final class ChargeLiveHub: ObservableObject {
         model.notices.live?.changed()
     }
 
-    /// The reconnect window, the charger-off window and the hold limit pass without a new reading: a check then.
+    /// The reconnect window, the charger-off window and the hold limit pass without a new reading: a check then. Out
+    /// of sight the check runs inside background time (holdBackground), so a scooter that switched itself off at full
+    /// ends the card 18 s later (Android's updateChargeLive on its handler), not when Volt next wakes.
     private func scheduleCheck(_ now: Int64) {
         checkToken += 1
         let due = hold.nextCheck
         guard due > 0 else { return }
         let token = checkToken
         let wait = Swift.max(250, due - now)
-        let run: () -> Void = { [weak self] in guard let self, self.checkToken == token else { return }; self.update() }
+        let run: () -> Void = { [weak self] in
+            guard let self, self.checkToken == token else { return }
+            self.update()
+            // Out of sight nothing else drains the main queue for the card: it follows now.
+            self.model?.notices.live?.refresh()
+        }
         if let after { after(wait, run) } else { DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Int(wait)), execute: run) }
+    }
+
+    /// Takes background time while a short end is pending out of sight, and lets it go otherwise (or when iOS ends it:
+    /// the check runs then, a little early, and nothing is left waiting).
+    private func holdBackground(_ now: Int64) {
+        let due = hold.nextCheck
+        let want = hold.active && !visible && due > 0 && due - now <= ChargeLiveHub.backgroundWindowMs
+        if want, releaseBackgroundTime == nil, let take = backgroundTime() {
+            releaseBackgroundTime = take { [weak self] in
+                self?.releaseBackgroundTime = nil
+                self?.update()
+            }
+        } else if !want, let release = releaseBackgroundTime {
+            releaseBackgroundTime = nil
+            release()
+        }
     }
 
     /// chargeLiveDoneNotice: charging finished at its target out of sight: one quiet notice (Android's 79), unless a
@@ -223,6 +255,8 @@ final class ChargeLiveHub: ObservableObject {
         let title = level >= 100 ? TextCatalog.string("charging_alert_title_full")
             : TextCatalog.string("charging_alert_title_charged", String(level))
         let name = model.activeScooter.map(model.displayName) ?? TextCatalog.string("service_notice_scooter")
+        // Each charge's notice posts, as Android's 79 posts again: the last one, still showing, is taken back first.
+        model.notices.withdrawShowing(.chargeLive, f.profile)
         model.notices.post(NoticeRequest(kind: .chargeLive, scope: f.profile, title: title, body: name))
     }
 
