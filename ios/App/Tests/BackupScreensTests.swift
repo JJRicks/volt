@@ -378,6 +378,30 @@ final class BackupScreensTests: XCTestCase {
         b.requestClose()
     }
 
+    /// Couldn't connect's answer (connect_report_<id>) goes with the scooter's preferences both ways (BackupRegistry's
+    /// connect_report_ prefix): Android's "never" for A arrives under the id the iPhone reads it by, and an iPhone
+    /// backup of a "sent" restores on another phone.
+    func testConnectReportAnswersAreBackedUpAndRestored() throws {
+        let p = try phone("connect-report")
+        let f = flow(p, .restore)
+        try unlock(f)
+        f.next(); f.apply()
+        XCTAssertEqual(f.status, L.backupRestored)
+        let a = try XCTUnwrap(UUID(uuidString: Self.A)).uuidString, b = try XCTUnwrap(UUID(uuidString: Self.B)).uuidString
+        XCTAssertEqual(p.defaults.string(forKey: ConnectionReport.PREFIX + a), "never", "Android's backup: A said Don't ask again")
+        p.defaults.set("sent", forKey: ConnectionReport.PREFIX + b)
+        let backup = backUpFlow(p)
+        backup.createBackup(password: Self.password, repeated: Self.password)
+        let written = try XCTUnwrap(backup.exported)
+        let q = try phone("connect-report-other")
+        let g = flow(q, .restore)
+        g.picked(written); g.open(password: Self.password); XCTAssertEqual(g.page, .categories, g.status)
+        g.next(); g.apply()
+        XCTAssertEqual(q.defaults.string(forKey: ConnectionReport.PREFIX + a), "never")
+        XCTAssertEqual(q.defaults.string(forKey: ConnectionReport.PREFIX + b), "sent")
+        backup.requestClose()
+    }
+
     func testBackUpWithNothingChosen() throws {
         let p = try phone("nothing")
         _ = try withScooterC(p)

@@ -113,6 +113,30 @@ final class AppleMapsTests: XCTestCase {
         XCTAssertEqual(RouteThumb.outline("", area: &none), [])
         XCTAssertEqual(none, [1], "left alone without a route, as Android's")
     }
+
+    /// A ride across the 180th meridian keeps its shape, on the side its box takes (synthetic loop over open sea).
+    func testARideAcrossTheMeridianKeepsItsShape() {
+        func ride(_ centre: Double) -> String {
+            var csv = ""
+            for i in 0..<200 {
+                let lat = -20.0 + 0.004 * sin(Double(i) / 30)
+                var lon = centre + 0.008 * cos(Double(i) / 30)
+                if lon > 180 { lon -= 360 } else if lon < -180 { lon += 360 }
+                csv += "GPS,\(i),\(i),\(lat),\(lon),4.0\n"
+            }
+            return csv
+        }
+        var across: [Double]?, away: [Double]?
+        let crossing = RouteThumb.outline(ride(180.002), area: &across)
+        let plain = RouteThumb.outline(ride(170.002), area: &away)
+        XCTAssertEqual(crossing.count, plain.count)
+        for i in 0..<plain.count { XCTAssertEqual(crossing[i], plain[i], accuracy: 1e-4, "value \(i)") }
+        let box = across!, other = away!
+        XCTAssertEqual(box[2] - box[0], other[2] - other[0], accuracy: 1e-9, "the box is as narrow as the ride")
+        // The first fix is just east of the meridian (-179.99°), so the box runs on from x 0 to the west, below 0.
+        XCTAssertLessThan(box[0], 0, "west past the meridian, on the first fix's side")
+        XCTAssertGreaterThan(box[2], 0)
+    }
 }
 
 // MARK: - backups

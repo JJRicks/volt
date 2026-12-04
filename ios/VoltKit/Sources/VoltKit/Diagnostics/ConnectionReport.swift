@@ -77,6 +77,9 @@ public enum ConnectionReport {
         + "|Unsupported scooter|Unsupported firmware|Unrecognised scooter|Not the saved scooter|Bluetooth off"
         + "|Scooter may have restarted Bluetooth)"
         + "(?: · retrying| · change cancelled| · change not confirmed| · reconnecting to confirm)?(?: \\(-?\\d+\\))?)"
+    /// BleController's activity line for the link's MTU (onMtuChanged's event), a protocol step SAFE shares.
+    public static func mtuLine(_ mtu: Int) -> String { "Bluetooth MTU " + String(mtu) }
+
     public static func safe(_ line: String?) -> Bool { line.map { JavaRegex.matches($0, SAFE) } ?? false }
 
     /// The report: app, phone, the scooter's advertised Model ID if any, then the connection events (times relative to the

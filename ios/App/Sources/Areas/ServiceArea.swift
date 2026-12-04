@@ -32,6 +32,7 @@ final class ServiceArea: VoltArea {
         r.root { content in ReportRootSheet(content: content) }
         r.page(Route.compatibility.page) { _ in CompatibilityView() }
         r.root { content in CompatRootSheet(content: content) }
+        r.root { content in ConnectReportRoot(content: content) } // Couldn't connect (Views/Service/ConnectReportViews.swift)
         r.subject(HubPages.service, opens: .service, summary: { $0.serviceSummary() }, dot: { $0.serviceDue() })
         #if DEBUG
         r.scene(where: { $0.hasPrefix("compat") }) { s, model, router in
@@ -60,6 +61,10 @@ final class ServiceArea: VoltArea {
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 4) { openWhenFinished() }
             }
+        }
+        r.scene(where: { $0.hasPrefix("connect-report") }, savedScooters: true) { _, _, router in
+            // Couldn't connect's sheet on Home: the offer ("connect-report-offer") and the model question ("-picker").
+            router.path = []
         }
         r.scene(where: { $0.hasPrefix("report") }, savedScooters: true) { s, model, router in
             // Issue reports, the email sheet ("report-sheet") and its preview ("report-preview").
