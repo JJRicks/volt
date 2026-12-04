@@ -23,11 +23,13 @@ extension RideTotals {
     /// RideTotalsView.styled's size for the parts outside the numbers, in sp.
     public static let unitTextSp = 11.5
 
-    /// RideTotalsView.show's distance for a period in these units: the distance (one decimal), marked as at least the sum
-    /// for a partly measured period ("≥26.7 mi"); nil for no rides or an unmeasured period (its one dash, unstyled).
+    /// RideTotalsView.show's distance for a period in these units: the distance (one decimal; "0.0 mi" for a period with
+    /// no rides, as Android shows it), marked as at least the sum for a partly measured period ("≥26.7 mi"); nil for an
+    /// unmeasured period (its one dash, unstyled).
     public static func shownDistance(_ p: Period, units: String) -> RideFormatted? {
         switch distance(p) {
-        case .NO_RIDES, .UNMEASURED: return nil
+        case .UNMEASURED: return nil
+        case .NO_RIDES: return RideText.distance(p.km, units: units, decimals: 1)
         case .PARTIAL: return RideFormatted.compose(TextCatalog.template("rides_totals_distance_partial"), RideText.distance(p.km, units: units, decimals: 1))
         case .MEASURED: return RideText.distance(p.km, units: units, decimals: 1)
         }

@@ -33,6 +33,8 @@ final class RidesArea: VoltArea {
                 RenderRides.seedHistory(ridesRoot)
                 // …-phone: the ride has a synthetic phone recording (open ocean), drawn in the full chart.
                 if s.hasSuffix("-phone") { RenderPhoneHardware.seedPhoneRide(ridesRoot) }
+                // ride-list-routes: All rides with three rides' synthetic routes (open ocean) and two without GPS.
+                if s == "ride-list-routes" { RenderRides.seedRoutes(ridesRoot) }
             }
         }) { s, model, router in
             // All rides & compare's scenes (RenderRides.seedHistory): the list, a ride's details and chart, a comparison.
@@ -86,7 +88,9 @@ final class RidesArea: VoltArea {
             }
             model.connect(saved.id)
             model.rides.open()
-            router.path = s.hasPrefix("rides-") ? [.ride] : s == "phone-sensors-recording" ? [.ride, .recording] : []
+            // rides-recording-all: All rides while a ride records (its live card above Compare two rides).
+            router.path = s == "rides-recording-all" ? [.ride, .rides] : s.hasPrefix("rides-") ? [.ride]
+                : s == "phone-sensors-recording" ? [.ride, .recording] : []
             var odometer = 12_340
             let pushes = Timer(timeInterval: 1, repeats: true) { _ in
                 odometer += 1
@@ -95,7 +99,7 @@ final class RidesArea: VoltArea {
             }
             RunLoop.main.add(pushes, forMode: .common)
             func at(_ seconds: Double, _ work: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work) }
-            if s == "rides-recording" || s == "home-recording" || s == "home-undo" || s == "phone-sensors-recording" { at(1.5) { model.rides.start() } }
+            if s.hasPrefix("rides-recording") || s == "home-recording" || s == "home-undo" || s == "phone-sensors-recording" { at(1.5) { model.rides.start() } }
             if s == "home-undo" { at(3) { model.rides.stop() } }
         }
         #endif
@@ -233,6 +237,30 @@ extension RenderRides {
             ids.append(id)
         }
         historyIds = ids.reversed()
+    }
+
+    /// Renders only (ride-list-routes): phone journals for three of the history rides, each a different synthetic shape
+    /// (a loop, an out-and-back with a turn, a long north-south run) far out in the open ocean (0.5 N, 160 W: no real
+    /// place), with a few fixes too inaccurate to keep; the other two rides have no GPS, so their rows keep the glyph.
+    static func seedRoutes(_ root: URL) {
+        guard historyIds.count >= 5,
+              let journal = try? PhoneRideJournal(directory: root.appendingPathComponent("phone-rides", isDirectory: true)) else { return }
+        let shapes: [(String, (Double) -> (Double, Double))] = [
+            (historyIds[0], { t in (0.5 + 0.004 * sin(t * 2 * .pi) + 0.001 * sin(t * 6 * .pi), -160.0 + 0.006 * (1 - cos(t * 2 * .pi))) }),
+            (historyIds[2], { t in t < 0.5 ? (0.5 + t * 0.01, -160.0 + t * 0.004) : (0.505 + (t - 0.5) * 0.002, -159.998 + (t - 0.5) * 0.014) }),
+            (historyIds[3], { t in (0.5 + t * 0.03, -160.0 + 0.002 * sin(t * 5 * .pi)) })]
+        for (id, shape) in shapes {
+            try? journal.start(id, wallMs: 1_000, monoMs: 0)
+            var rows = ""
+            for i in 0..<240 {
+                let (lat, lon) = shape(Double(i) / 239)
+                let accuracy = i % 31 == 7 ? 60.0 : 4.0 + Double(i % 5)
+                rows += PhoneRideJournal.row("GPS", 1_000 + Int64(i) * 1000, Int64(i) * 1000,
+                                             [.double(lat), .double(lon), .double(accuracy), .double(5.5), .double(0.4), .double(12.0), .double(3.0)])
+            }
+            try? journal.appendBatch(id, journal: rows, motion: "")
+            try? journal.stop(id, wallMs: 241_000, monoMs: 240_000)
+        }
     }
 }
 #endif
