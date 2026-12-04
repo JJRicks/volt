@@ -1626,6 +1626,7 @@
 "ios_controls_experimental_not_on_phone":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Tried from Experimental controls, which aren't on iPhone yet."}}}},
 "ios_controls_not_connected":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Connect to change these controls."}}}},
 "ios_controls_unknown_model":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Volt doesn't know this model's controls yet. Readings and the lock work."}}}},
+"ios_dashboard_charging_check_value":{"comment":"Usable ride energy's Estimate details, Charging check: the charge per full gauge from completed charges (\"4.9 Ah\") and how many charges. Android writes it in English.","extractionState":"manual","localizations":{"en":{"variations":{"plural":{"one":{"stringUnit":{"state":"translated","value":"%1$@ · %2$@ charge"}},"other":{"stringUnit":{"state":"translated","value":"%1$@ · %2$@ charges"}}}}}}},
 "ios_direction_unknown":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"direction unknown"}}}},
 "ios_failure_change_not_confirmed":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"The scooter didn't confirm a change in time"}}}},
 "ios_failure_not_expected":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"This isn't the saved scooter (its serial is different)"}}}},

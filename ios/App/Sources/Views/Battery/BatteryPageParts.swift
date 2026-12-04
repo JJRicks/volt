@@ -87,7 +87,7 @@ enum BatteryLinks {
 // MARK: Estimates & charger
 
 /// HubPages.BATTERY_ESTIMATES: ControlsScreen over its spec (the charger row, then the schedule test), under the Last
-/// seen banner.
+/// seen banner, then Usable ride energy's panel (UsableEnergyViews.swift).
 struct BatteryEstimatesView: View {
     @EnvironmentObject private var model: AppModel
 
@@ -117,6 +117,8 @@ private struct BatteryEstimatesContent: View {
             if let connection {
                 EstimatesCard(connection: connection, hub: hub, testTap: { asking = ScheduleTestAsk.tap(hub, connection) })
             }
+            // Usable ride energy under the rows (UsableEnergyPanel), with or without a connection.
+            UsableEnergyPanel().padding(.top, -VoltMetrics.cardGap)
         }
         .onAppear { onPage = true; hub.tick(); clearLater() }
         .onDisappear { onPage = false; seenRun += 1 }

@@ -4,6 +4,8 @@
 //   -voltRender widgets-default            the simulated UT5 MAX parked at 78%, the release's default dashboard
 //   -voltRender widgets-charging           the same while charging from 41%
 //   -voltRender widgets-stale              the simulation's link ended: last-known readings
+//   -voltRender widgets-plug-in|-plug-out  the charging takeover opening or closing (-voltPlugAt holds it part way)
+//   -voltRender widgets-charging-tip       a saved scooter with no recording, charging: the estimate tip under the readings
 //   -voltRender widgets-gt3                a saved GT3 Max not connected: its default dashboard, its Setting tiles, dashes
 //   -voltRender widgets-all@<type>         the shipped "All widgets" example (slot 3) restored, scrolled to that card
 //   -voltRender widgets-dock-all           the dock's All sheet opens and Battery is picked: Battery's page on Home's stack
@@ -30,6 +32,25 @@ final class WidgetsArea: VoltArea {
             if screen != "widgets-charging" { c.simulationScene?.pluggedIn = false }
             if screen == "widgets-stale" { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { c.close() } }
             router.path = []
+        }
+        r.scene(["widgets-plug-in", "widgets-plug-out", "widgets-charging-tip"]) { screen, model, router in
+            // The charging takeover opening (the charger plugged in on the parked simulation) or closing (pulled out while
+            // it charges); -voltPlugAt holds it part way. widgets-charging-tip: a saved scooter with no recording, charging
+            // (Improve this estimate under the readings).
+            model.settings.set(HomeStyleChoice.widgets, forKey: HomeStyleChoice.key)
+            if screen == "widgets-charging-tip" {
+                let saved = SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01",
+                                         advertisedPid: SimulationScene.advertisedPid, serial: SimulationScene.serial)
+                model.store.put(saved)
+                model.select(saved.id)
+                model.startSimulation(charge: SimulationScene.Charge(startPercent: 41.5, limit: 100))
+                router.path = []
+                return
+            }
+            let out = screen == "widgets-plug-out"
+            let c = model.startSimulation(charge: SimulationScene.Charge(startPercent: 55.4, limit: 80, pluggedIn: out))
+            router.path = []
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { c.simulationScene?.pluggedIn = !out }
         }
         r.scene(where: { $0.hasPrefix("widgets-all") }) { _, model, router in
             model.settings.set(HomeStyleChoice.widgets, forKey: HomeStyleChoice.key)

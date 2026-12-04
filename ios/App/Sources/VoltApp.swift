@@ -115,6 +115,8 @@ struct RootView: View {
             }
             .background(VoltPalette.background.ignoresSafeArea())
             .modifier(AppSettingsRoot())
+            // Email to Volt's prepared email, presented wherever Volt is (ChargeEmailHost).
+            .modifier(ChargeEmailHost())
         ))
         .environmentObject(router)
         // Volt in front or not (Android's onResume/onPause: ScooterService.applyVisibility). Opening the app connects to

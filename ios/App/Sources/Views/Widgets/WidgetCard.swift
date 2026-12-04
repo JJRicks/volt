@@ -155,7 +155,7 @@ struct WidgetCard: View {
         case "trip": TripWidget(readings: readings)
         case "scooter": ScooterWidget(readings: readings, keys: widget.keys, descriptor: actions.descriptor)
         case "battery": BatteryWidget(readings: readings, keys: widget.keys, state: state)
-        case "capacity": CapacityWidget(widget: widget, simulated: state.isSimulated)
+        case "capacity": CapacityWidget(widget: widget, saved: actions.widgetsChanged)
         case "charging": ChargingWidget(state: state, readings: readings)
         default:
             // Live trend, History chart and Reported health: their charts come with the next pull request (STATE).

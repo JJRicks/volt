@@ -280,14 +280,14 @@ struct DashboardContent: View {
                       quickActions: AnyView(CleanHomeQuick(connection: connection, rides: model.rides, schedule: model.chargeSchedule)),
                       connection: connection, allowBluetooth: openSettings,
                       widgets: editor,
-                      widgetActions: widgetActions(state, rides),
+                      widgetActions: widgetActions(state, rides, editor),
                       openRide: { RidingHost.shared.open(model) }, // DashboardScreen host::openRiding: riding mode
                       openHomeStyle: { router.path = [.settings, Route(HubPages.settingsHome)] })
     }
 
     /// What Widgets Home's cards do (DashboardScreen's Actions): the lock, Connect and Cancel as the lock bar does them,
     /// a shortcut or setting tile as Clean's quick actions run it, and the recorder's disc as Record does.
-    private func widgetActions(_ state: DashboardState, _ rides: RideController) -> WidgetActions {
+    private func widgetActions(_ state: DashboardState, _ rides: RideController, _ editor: WidgetsEditor?) -> WidgetActions {
         var a = WidgetActions()
         // Android's dashboard lock is the same LockControl as Home's: its taps go through the lock queue
         // (LockControl.apply -> lockQueue.request -> pumpLockQueue), here ScooterConnection.homeLockTap.
@@ -323,6 +323,7 @@ struct DashboardContent: View {
         a.recordingClock = rides.active.map { DashboardRecorderWords.clock($0.elapsedMs) }
         a.descriptor = model.homeDescriptor
         a.homeReadings = model.homeReadingKeys()
+        a.widgetsChanged = { editor?.optionsChanged() }
         return a
     }
 

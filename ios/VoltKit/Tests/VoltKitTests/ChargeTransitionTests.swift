@@ -154,4 +154,63 @@ final class ChargeTransitionTests: XCTestCase {
         run.change(toCharging: false, nowMs: 200, level: 55)
         XCTAssertEqual(run.from, 1)
     }
+
+    // MARK: Widgets' takeover (styleWidgets, showAnimated's WIDGETS_ durations)
+
+    func testWidgetsTakeoverParts() {
+        XCTAssertEqual(T.WIDGETS_IN_MS, 600)
+        XCTAssertEqual(T.WIDGETS_OUT_MS, 300)
+        // It opens over p 0 to .45 (half at .225), before its parts arrive.
+        XCTAssertEqual(T.widgetsHeight(0), 0)
+        XCTAssertEqual(T.widgetsHeight(0.225), 0.5, accuracy: 1e-9)
+        XCTAssertEqual(T.widgetsHeight(0.45), 1)
+        let closed = T.widgets(0, into: true, level: 55, fill: T.Fill())
+        XCTAssertEqual(closed.height, 0)
+        XCTAssertEqual(closed.whole, 0)
+        XCTAssertEqual(closed.stage, 0)
+        XCTAssertEqual(closed.percent, 0)
+        XCTAssertEqual(closed.rows, 0)
+        XCTAssertEqual(closed.plug, 0)
+        let open = T.widgets(1, into: true, level: 55, fill: T.Fill())
+        XCTAssertEqual(open.height, 1)
+        XCTAssertEqual(open.whole, 1)
+        XCTAssertEqual(open.stage, 1)
+        XCTAssertEqual(open.percent, 1)
+        XCTAssertEqual(open.glow, 1)
+        XCTAssertEqual(open.line, 1)
+        XCTAssertEqual(open.rows, 1)
+        XCTAssertEqual(open.plug, 1)
+        XCTAssertNil(open.charge)
+        XCTAssertEqual(open.fill, 0.55, accuracy: 1e-12)
+        // Each part's own share, half way through it.
+        let f = T.Fill()
+        XCTAssertEqual(T.widgets(0.175, into: true, level: 55, fill: f).whole, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(T.widgets(0.34, into: true, level: 55, fill: f).stage, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(T.widgets(0.5, into: true, level: 55, fill: f).percent, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(T.widgets(0.6, into: true, level: 55, fill: f).glow, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(T.widgets(0.45, into: true, level: 55, fill: f).line, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(T.widgets(0.725, into: true, level: 55, fill: f).rows, 0.5, accuracy: 1e-9)
+        XCTAssertNil(T.widgets(0.5, into: false, level: 55, fill: f).charge, "no dash runs while it closes")
+    }
+
+    func testWidgetsTakeoverOverTime() {
+        var run = T.Run()
+        XCTAssertNil(run.widgetsParts(0, level: 55))
+        run.change(toCharging: true, nowMs: 1000, level: 55, inMs: T.WIDGETS_IN_MS, outMs: T.WIDGETS_OUT_MS)
+        XCTAssertEqual(run.durationMs, 600)
+        XCTAssertEqual(run.widgetsParts(1300, level: 55)?.height ?? -1, T.widgetsHeight(0.5), accuracy: 1e-12)
+        XCTAssertEqual(run.widgetsParts(1300, level: 55)?.holdPulse, true)
+        // Opened: at rest but the bay's light fading, as Clean's.
+        let opened = run.widgetsParts(1600, level: 55)
+        XCTAssertEqual(opened?.height, 1)
+        XCTAssertEqual(opened?.fill ?? -1, 0.55, accuracy: 1e-9)
+        XCTAssertEqual(run.endMs, 2300)
+        XCTAssertNil(run.widgetsParts(2300, level: 55))
+        // Unplugged at rest: it closes in 300 ms; turned back half way, in half that.
+        run.change(toCharging: false, nowMs: 5000, level: 55, inMs: T.WIDGETS_IN_MS, outMs: T.WIDGETS_OUT_MS)
+        XCTAssertEqual(run.durationMs, 300)
+        run.change(toCharging: true, nowMs: 5150, level: 55, inMs: T.WIDGETS_IN_MS, outMs: T.WIDGETS_OUT_MS)
+        XCTAssertEqual(run.from, 0.5, accuracy: 1e-12)
+        XCTAssertEqual(run.durationMs, 300)
+    }
 }

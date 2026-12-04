@@ -196,4 +196,9 @@
     <!-- VoiceOver: added to a chart line's spoken value when its scale is clipped (GPS accuracy; its axis mark reads
          "≥40"). %1$s: the scale's top with its unit, "40 ft". -->
     <string name="ios_chart_scale_clipped_spoken" volt:screen="Ride details" volt:purpose="accessibility">the scale stops at %1$s; higher readings are drawn at its top</string>
+    <!-- Usable ride energy's Estimate details, Charging check: the charge per full gauge from completed charges ("4.9 Ah") and how many charges. Android writes it in English. -->
+    <plurals name="ios_dashboard_charging_check_value">
+        <item quantity="one">%1$s · %2$s charge</item>
+        <item quantity="other">%1$s · %2$s charges</item>
+    </plurals>
 </resources>
