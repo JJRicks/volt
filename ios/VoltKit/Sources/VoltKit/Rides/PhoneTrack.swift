@@ -17,6 +17,31 @@ public final class PhoneTrack {
         public let distanceSoFarMeters: Double
     }
 
+    /// PhoneRideStore.AccuracySample: one fix's reported accuracy for the ride graph, rejected fixes included (a bad fix
+    /// is what the line is for), with its clocks and segment (each GAP row starts the next); no position.
+    public struct AccuracySample: Equatable, Sendable {
+        public let monoMs, wallMs, elapsedMs: Int64
+        public let metres: Double
+        public let segment: Int
+
+        /// AccuracySample.bounded: at most about `limit`; runs of consecutive samples in one segment become their worst
+        /// (largest), so a short spike of bad fixes still shows on a long ride's preview. A run never spans a segment.
+        static func bounded(_ all: [AccuracySample], limit: Int) -> [AccuracySample] {
+            if all.count <= limit { return all }
+            let stride = Swift.max(1, (all.count + limit - 1) / limit)
+            var out: [AccuracySample] = []
+            var worst: AccuracySample?
+            var count = 0
+            for s in all {
+                if let w = worst, count == stride || s.segment != w.segment { out.append(w); worst = nil; count = 0 }
+                if worst == nil || s.metres > worst!.metres { worst = s }
+                count += 1
+            }
+            if let worst { out.append(worst) }
+            return out
+        }
+    }
+
     public let id: String
     /// What an older Volt recorded in START ("mounted" or "pocket"); nil for a journal that leaves it empty.
     public let placement: String?
@@ -25,10 +50,15 @@ public final class PhoneTrack {
     public let motionSampleCount: Int64
     public let distanceMeters, ascentMeters, descentMeters: Double?
     public var locationCount: Int { points.count }
+    /// Every fix's accuracy (Track.fullAccuracy), and the graph preview's bounded list (Track.accuracy: about 3000).
+    public let fullAccuracy: [AccuracySample]
+    public let accuracy: [AccuracySample]
 
     init(id: String, placement: String?, points: [Point], rejected: Int, rejectedElevation: Int, motionCount: Int64,
-         distance: Double?, ascent: Double?, descent: Double?) {
+         distance: Double?, ascent: Double?, descent: Double?, accuracy: [AccuracySample] = []) {
         self.id = id; self.placement = placement; self.points = points
+        fullAccuracy = accuracy
+        self.accuracy = AccuracySample.bounded(accuracy, limit: 3000)
         rejectedLocationCount = rejected; rejectedElevationCount = rejectedElevation; motionSampleCount = motionCount
         distanceMeters = distance; ascentMeters = ascent; descentMeters = descent
     }
@@ -182,7 +212,8 @@ public final class PhoneTrack {
         var start: Int64 = 0, motionCount: Int64 = 0
         var motionPeak: Double?, filteredPressure: Double?, baseline: Double?
         var pressureTime: Int64 = -1
-        var rejected = 0, epoch = 0
+        var rejected = 0, epoch = 0, accuracySegment = 0
+        var accuracyRows: [AccuracySample] = []
         var gap = true
         if FileManager.default.fileExists(atPath: raw.path) {
             let size = (try? FileManager.default.attributesOfItem(atPath: raw.path)[.size] as? NSNumber)?.int64Value ?? 0
@@ -198,7 +229,7 @@ public final class PhoneTrack {
                         start = mono
                         placement = legacyPlacement(v)
                     case "GAP":
-                        gap = true; epoch += 1
+                        gap = true; epoch += 1; accuracySegment += 1
                         filteredPressure = nil; baseline = nil; pressureTime = -1
                     case "GPS":
                         var q = Fix()
@@ -207,6 +238,11 @@ public final class PhoneTrack {
                         q.speed = number(v, 6); q.speedAccuracy = number(v, 7); q.alt = number(v, 8); q.verticalAccuracy = number(v, 9)
                         q.gap = gap; q.epoch = epoch
                         gap = false
+                        // The accuracy line plots every fix the phone reported, the ones the route rejects as low
+                        // quality included; it keeps only the accuracy and clocks.
+                        if abs(q.lat) <= 90 && abs(q.lon) <= 180 && q.accuracy >= 0 {
+                            accuracyRows.append(AccuracySample(monoMs: mono, wallMs: wall, elapsedMs: 0, metres: q.accuracy, segment: accuracySegment))
+                        }
                         if abs(q.lat) > 90 || abs(q.lon) > 180 || q.accuracy < 0 || q.accuracy > 35 {
                             rejected += 1; gap = true; return
                         }
@@ -260,11 +296,12 @@ public final class PhoneTrack {
             }
         }
         return try build(id: id, placement: placement, start: start, fixes: fixes, pressures: pressures, telemetry: telemetry,
-                         rejected: rejected, motionCount: motionCount, cancelled: cancelled)
+                         rejected: rejected, motionCount: motionCount, accuracyRows: accuracyRows, cancelled: cancelled)
     }
 
     private static func build(id: String, placement: String?, start: Int64, fixes input: [Fix], pressures: [Pressure],
-                              telemetry: [Telemetry], rejected rejectedIn: Int, motionCount: Int64, cancelled: () -> Bool) throws -> PhoneTrack {
+                              telemetry: [Telemetry], rejected rejectedIn: Int, motionCount: Int64, accuracyRows: [AccuracySample],
+                              cancelled: () -> Bool) throws -> PhoneTrack {
         var rejected = rejectedIn
         var points: [Point] = []
         var window: [Int] = []          // indices into points
@@ -411,7 +448,9 @@ public final class PhoneTrack {
         }
         return PhoneTrack(id: id, placement: placement, points: points, rejected: rejected, rejectedElevation: rejectedElevation,
                           motionCount: motionCount, distance: hasDistance ? distance : nil, ascent: hasElevation ? ascent : nil,
-                          descent: hasElevation ? descent : nil)
+                          descent: hasElevation ? descent : nil,
+                          accuracy: accuracyRows.map { AccuracySample(monoMs: $0.monoMs, wallMs: $0.wallMs, elapsedMs: Swift.max(0, $0.monoMs &- start),
+                                                                      metres: $0.metres, segment: $0.segment) })
     }
 }
 

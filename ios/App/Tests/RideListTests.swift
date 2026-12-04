@@ -152,4 +152,37 @@ final class RideListTests: XCTestCase {
     func testUndoBarSizesAreAndroids() {
         XCTAssertEqual([ShortRideUndoLayout.maxWidth, ShortRideUndoLayout.margin, ShortRideUndoLayout.travel], [560, 12, 16])
     }
+
+    // MARK: #775 r1 and row 11
+
+    /// F02: Connect to record with Bluetooth not allowed opens Settings (Allow Bluetooth); with it off, the hint saying
+    /// where to turn it on; otherwise the scooter connects (Android's host.connect, the iPhone's connection details).
+    func testConnectToRecordFollowsBluetooth() {
+        XCTAssertEqual(AllRidesRecordCard.connectAction(.unauthorized), .allowBluetooth)
+        XCTAssertEqual(AllRidesRecordCard.connectAction(.off), .turnOnBluetooth)
+        for ready in [BluetoothAvailability.ready, .unknown, .unsupported] { XCTAssertEqual(AllRidesRecordCard.connectAction(ready), .connect) }
+    }
+
+    /// F01: the background switch's note says what the iPhone does: the route starts once Volt is opened
+    /// (PhoneSensors.cameOnScreen), where Android's ride never gets one.
+    func testTheBackgroundNoteSaysTheRouteStartsWhenVoltOpens() {
+        XCTAssertEqual(L.recordInBackgroundNote,
+                       "A ride that starts while Volt is in the background or with the screen locked has no GPS route until you open Volt.")
+    }
+
+    /// Row 11: the ride chart offers GPS accuracy and the distance line after build()'s eight, with Android's legend
+    /// names (the GPS track's distance says GPS) and accuracy's "±12 ft" and "≥" top mark.
+    func testTheRideChartOffersAccuracyAndDistance() {
+        XCTAssertEqual(L.chartLabel("gps_accuracy"), "GPS accuracy")
+        XCTAssertEqual(L.chartLabel(RideChartData.gpsDistanceLabel), TextCatalog.string("readings_chart_gps_distance"))
+        XCTAssertEqual(L.chartLabel(RideChartData.distanceKey), TextCatalog.string("readings_chart_distance"))
+        let offered = RideChartFullView.previewSeries([], phone: nil, miles: true, inferRegen: false)
+        XCTAssertEqual(offered.map(\.key).suffix(2), [GpsAccuracy.key, RideChartData.distanceKey])
+        let accuracy = RideChartData.Series(key: GpsAccuracy.key, unit: "ft", color: GpsAccuracy.color, index: GpsAccuracy.chartIndex,
+                                            values: [RideChartData.Value(time: 0, value: 12.4, segment: 0), RideChartData.Value(time: 1000, value: 95, segment: 0)],
+                                            scale: ChartScale.Range(0, 40))
+        XCTAssertEqual(RideChartPanel.sampleValue(accuracy, accuracy.values[0]), "±12 ft")
+        XCTAssertEqual(RideChartPanel.axisText(accuracy, 40), "≥40", "a worse fix draws at the top edge")
+        XCTAssertEqual(RideChartPanel.axisText(accuracy, 20), "20")
+    }
 }

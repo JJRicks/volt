@@ -65,6 +65,32 @@ struct AllRidesRecordCard: View {
     let model: AppModel
     let ready: Bool
     let simulating: Bool
+    @ObservedObject var bluetooth: BluetoothHub
+    @State private var showingBluetoothHint = false
+
+    init(rides: RideController, model: AppModel, ready: Bool, simulating: Bool) {
+        self.rides = rides; self.model = model; self.ready = ready; self.simulating = simulating; bluetooth = model.bluetooth
+    }
+
+    /// What Connect to record does (#775 r1 F02), as Android's host.connect and the iPhone's connection details: with
+    /// Bluetooth not allowed, Settings (Allow Bluetooth); with it off, the hint saying where to turn it on (no app can);
+    /// else the active scooter connects.
+    enum ConnectAction: Equatable { case connect, allowBluetooth, turnOnBluetooth }
+    static func connectAction(_ availability: BluetoothAvailability) -> ConnectAction {
+        switch availability {
+        case .unauthorized: return .allowBluetooth
+        case .off: return .turnOnBluetooth
+        default: return .connect
+        }
+    }
+
+    private func connectTapped() {
+        switch AllRidesRecordCard.connectAction(bluetooth.availability) {
+        case .allowBluetooth: if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+        case .turnOnBluetooth: showingBluetoothHint = true
+        case .connect: if let id = model.activeScooter?.id { model.connect(id) }
+        }
+    }
 
     var body: some View {
         if !rides.recording {
@@ -81,7 +107,7 @@ struct AllRidesRecordCard: View {
                 .accessibilityIdentifier("rides-start-recording")
                 .padding(.bottom, 4)
                 if !ready {
-                    Button(L.rideConnectToRecord) { if let id = model.activeScooter?.id { model.connect(id) } }
+                    Button(L.rideConnectToRecord) { connectTapped() }
                         .buttonStyle(VoltSecondaryButtonStyle())
                         .padding(.vertical, 4)
                         .accessibilityIdentifier("rides-connect-to-record")
@@ -92,6 +118,9 @@ struct AllRidesRecordCard: View {
             .padding(.top, 10)
             .padding(.bottom, 6)
             .background(RoundedRectangle(cornerRadius: VoltMetrics.cardRadius, style: .continuous).fill(VoltPalette.surface))
+            .alert(TextCatalog.string("ios_connection_bluetooth_off_hint"), isPresented: $showingBluetoothHint) {
+                Button(TextCatalog.string("common_ok")) {}
+            }
         }
     }
 
