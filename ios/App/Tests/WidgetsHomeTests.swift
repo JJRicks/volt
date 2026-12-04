@@ -129,4 +129,22 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertEqual(WordWrapText.longestWord("Shortcuts"), "Shortcuts")
         XCTAssertEqual(WordWrapText.longestWord(""), "")
     }
+
+    /// #745 review F16: a row picked in the dock's All sheet closes it and opens the page on Home's stack.
+    func testAllSheetOpensThePageOnHomesStack() {
+        let router = Router()
+        var closed = false
+        let battery = Route(HubPages.battery)
+        WidgetsDockRule.openFromAll(battery, router: router) { closed = true }
+        XCTAssertTrue(closed)
+        XCTAssertEqual(router.path, [battery])
+    }
+
+    /// #745 review F14: the gauge's arc is the metric reading against the metric bounds, whatever units are shown.
+    func testGaugeArcIsMetric() {
+        XCTAssertEqual(GaugeWidget.fraction(40.2336, minimum: 0, maximum: 50), 0.804672, accuracy: 0.000_001, "25 mph on a 0-50 km/h gauge")
+        XCTAssertEqual(GaugeWidget.fraction(nil, minimum: 0, maximum: 50), 0)
+        XCTAssertEqual(GaugeWidget.fraction(80, minimum: 0, maximum: 50), 1)
+        XCTAssertEqual(GaugeWidget.fraction(-5, minimum: 0, maximum: 50), 0)
+    }
 }

@@ -71,6 +71,13 @@ struct WidgetsGrid: View {
 
 /// What a card can do on Home (the dashboard's DashboardActions).
 struct WidgetActions {
+    /// MainActivity.toggleManualCharge: no scooter says connect; a blocked schedule says why; else the schedule flips.
+    static func toggleManualCharge(_ hub: ChargeScheduleHub, say: (String) -> Void) {
+        guard let v = hub.view else { say(L.scheduleConnectYourScooter); return }
+        if let blocked = v.manualBlockedReason { say(ChargeScheduleText.shown(blocked)); return }
+        hub.setManual(!v.manualEnabled)
+    }
+
     var lock: (Bool) -> Void = { _ in }
     var connect: (() -> Void)? = nil
     var connectTitle: String = L.connect

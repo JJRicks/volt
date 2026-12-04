@@ -6,6 +6,7 @@
 //   -voltRender widgets-stale              the simulation's link ended: last-known readings
 //   -voltRender widgets-gt3                a saved GT3 Max not connected: its default dashboard, its Setting tiles, dashes
 //   -voltRender widgets-all@<type>         the shipped "All widgets" example (slot 3) restored, scrolled to that card
+//   -voltRender widgets-all-open           the dock's All sheet opens and Battery is picked: Battery's page on Home's stack
 
 import SwiftUI
 import VoltKit
@@ -13,7 +14,7 @@ import VoltKit
 final class WidgetsArea: VoltArea {
     override class func register(_ r: AreaRegistry) {
         #if DEBUG
-        r.scene(["widgets-default", "widgets-charging", "widgets-stale"]) { screen, model, router in
+        r.scene(["widgets-default", "widgets-charging", "widgets-stale", "widgets-all-open"]) { screen, model, router in
             model.settings.set(HomeStyleChoice.widgets, forKey: HomeStyleChoice.key)
             let charge = screen == "widgets-charging" ? SimulationScene.Charge(startPercent: 41.5, limit: 100)
                 : SimulationScene.Charge(startPercent: 78, limit: 100)

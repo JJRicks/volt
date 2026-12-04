@@ -488,8 +488,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         session?.linkLost()
         session = nil
         // Held after a ride ended with the scooter off, out of sight: no wait for Bluetooth either, so Bluetooth coming
-        // back doesn't reopen it (BleController.applyHold ends a WAITING connection the same way).
-        guard mayReconnect() else { close(); return }
+        // back doesn't reopen it (BleController.applyHold ends a WAITING connection the same way). Logged as the hold's.
+        guard mayReconnect() else { close(.offHold); return }
         phase = .waitingForBluetooth(why)
     }
 

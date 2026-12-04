@@ -7,6 +7,12 @@ import SwiftUI
 import VoltKit
 
 enum WidgetsDockRule {
+    /// A row picked in the All sheet: the sheet closes and the page opens on Home's stack, as Android's sheet does.
+    static func openFromAll(_ route: Route, router: Router, close: () -> Void) {
+        close()
+        router.path.append(route)
+    }
+
     static let dockOrder = [HubPages.ride, HubPages.battery, HubPages.controls, HubPages.data, HubPages.lights, HubPages.service, HubPages.security]
     static let itemPt: CGFloat = 60
 
@@ -28,8 +34,11 @@ enum WidgetsDockRule {
 
 struct WidgetsDock: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var router: Router
     @State private var width: CGFloat = 0
     @State private var showingAll = false
+    /// The All sheet's own stack: a row's page is taken off it at once and opened on Home's (HubDock: the sheet closes).
+    @State private var allPath: [Route] = []
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -64,15 +73,29 @@ struct WidgetsDock: View {
         )
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .sheet(isPresented: $showingAll) {
-            NavigationStack {
+            NavigationStack(path: $allPath) {
                 ScrollView { CleanSubjectsList().padding(VoltMetrics.pageSide) }
                     .background(VoltPalette.background.ignoresSafeArea())
                     .navigationTitle(TextCatalog.string("hub_dock_all"))
                     .navigationBarTitleDisplayMode(.inline)
+                    .navigationDestination(for: Route.self) { _ in Color.clear }
+            }
+            .onChange(of: allPath) { _, picked in
+                guard let route = picked.first else { return }
+                allPath = []
+                WidgetsDockRule.openFromAll(route, router: router) { showingAll = false }
             }
             .presentationDetents([.medium, .large])
         }
         .accessibilityIdentifier("widgets-dock")
+        #if DEBUG
+        // Render widgets-all-open: All opens, a row is picked (Battery), the sheet closes and the page shows on Home's stack.
+        .onAppear {
+            guard RenderSetup.current?.screen == "widgets-all-open" else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { showingAll = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) { allPath = [AreaRegistry.shared.subjects[HubPages.battery]!.route] }
+        }
+        #endif
     }
 
     private func item(icon: String, name: String) -> some View {
