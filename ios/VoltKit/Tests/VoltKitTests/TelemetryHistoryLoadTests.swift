@@ -70,6 +70,116 @@ final class TelemetryHistoryLoadTests: XCTestCase {
         XCTAssertEqual(rows, 600 * Int64(Self.keys.count), "nothing lost across the pause")
     }
 
+    /// The pause's gap forced: a write accepted while pauseForBackup closes the file (the backup test's writer thread)
+    /// must wait for resumeAfterBackup. It used to run between the close and the queue being held, reopening the file
+    /// and writing into it while the backup copied it as paused (#753's hosted run: a journal while paused).
+    func testAWriteAcceptedDuringThePauseWaitsForTheResume() throws {
+        let file = folder.appendingPathComponent(TelemetryHistory.NAME)
+        let h = TelemetryHistory(file: file, now: { 1_800_000_000_000 }, reply: { $0() })
+        h.record("A", Self.snapshot(1_800_000_000_000, 0), session: 1, enabled: true)
+        h.drain()
+        let perSnapshot = Int64(Self.keys.count)
+        XCTAssertEqual(try Self.rows(file), perSnapshot)
+        h.afterPauseClosed = {
+            // The write comes in as the pause closes the file. Wait (up to 1 s) for the worker to take anything
+            // queued behind it: a held queue never does, so the wait only bounds the old gap.
+            h.record("A", Self.snapshot(1_800_000_000_000 + 5000, 1), session: 1, enabled: true)
+            let ran = DispatchSemaphore(value: 0)
+            h.worker.async { ran.signal() }
+            _ = ran.wait(timeout: .now() + 1)
+        }
+        h.pauseForBackup()
+        h.afterPauseClosed = nil
+        XCTAssertEqual(try Self.rows(file), perSnapshot, "the file doesn't change while paused")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path + "-journal"), "no transaction open while paused")
+        h.resumeAfterBackup()
+        h.drain()
+        XCTAssertEqual(try Self.rows(file), 2 * perSnapshot, "the held write lands after the resume, not dropped")
+        h.close()
+    }
+
+    /// AppSession.restart replaces the model while its history may still have writes queued (the gate holds them, as a
+    /// busy worker would). The new model's history waits for them and the old one's close, so a clear right after the
+    /// restart isn't undone by an old write recreating the cleared scooter.
+    func testAClosedHistorysQueuedWriteLandsBeforeTheNextOnesClear() throws {
+        let file = folder.appendingPathComponent(TelemetryHistory.NAME)
+        let old = TelemetryHistory(file: file, now: { 1_800_000_000_000 }, reply: { $0() })
+        let gate = DispatchSemaphore(value: 0)
+        old.worker.async { gate.wait() }
+        old.record("A", Self.snapshot(1_800_000_000_000, 0), session: 1, enabled: true)
+        old.close()
+        XCTAssertTrue(old.isClosed)
+        let new = TelemetryHistory(file: file, now: { 1_800_000_000_000 }, reply: { $0() })
+        let cleared = DispatchSemaphore(value: 0)
+        new.clear("A") { cleared.signal() }
+        // Without the hand-over the clear runs now, ahead of the held write; with it, it waits (this bounds that wait).
+        _ = cleared.wait(timeout: .now() + 1)
+        gate.signal()
+        old.drain()
+        var keys: [String] = ["unset"]
+        var latest = HistorySnapshot.empty
+        new.recordedKeys("A") { keys = $0 }
+        new.load("A") { latest = $0 }
+        new.drain()
+        XCTAssertEqual(keys, [], "the old write landed first and the clear removed it")
+        XCTAssertTrue(latest.readings.isEmpty)
+        XCTAssertEqual(try Self.rows(file), 0)
+        new.close()
+    }
+
+    /// The same hand-over against the new model's newer rows: the old history's older snapshot (same minute) lands
+    /// first, so the latest snapshot (INSERT OR REPLACE) and each minute's last value are the new session's.
+    func testAClosedHistorysQueuedWriteDoesntReplaceTheNextOnesNewerRows() throws {
+        let file = folder.appendingPathComponent(TelemetryHistory.NAME)
+        let t0: Int64 = 1_800_000_000_000
+        let old = TelemetryHistory(file: file, now: { t0 }, reply: { $0() })
+        let gate = DispatchSemaphore(value: 0)
+        old.worker.async { gate.wait() }
+        old.record("A", Self.snapshot(t0, 0), session: 1, enabled: true)
+        old.close()
+        let new = TelemetryHistory(file: file, now: { t0 + 5000 }, reply: { $0() })
+        new.record("A", Self.snapshot(t0 + 5000, 1), session: 2, enabled: true)
+        let written = DispatchSemaphore(value: 0)
+        new.load("A") { _ in written.signal() }
+        // Without the hand-over the new rows land now, ahead of the held write; with it, they wait (this bounds that wait).
+        _ = written.wait(timeout: .now() + 1)
+        gate.signal()
+        old.drain()
+        var latest = HistorySnapshot.empty
+        new.load("A") { latest = $0 }
+        new.drain()
+        XCTAssertEqual(latest.capturedWallMs, t0 + 5000, "the latest snapshot is the new session's")
+        let lastWalls: [Int64] = try new.worker.sync { try new.database().query("SELECT DISTINCT last_wall FROM minute").compactMap { $0[0].int } }
+        XCTAssertEqual(lastWalls, [t0 + 5000], "each minute's last value is the new session's")
+        XCTAssertEqual(try Self.rows(file), 2 * Int64(Self.keys.count), "both writes kept")
+        new.close()
+    }
+
+    /// Closing a paused history lifts the pause: its held work runs, then the close, so nothing waits on it forever.
+    func testClosingAPausedHistoryRunsItsHeldWork() throws {
+        let file = folder.appendingPathComponent(TelemetryHistory.NAME)
+        let h = TelemetryHistory(file: file, now: { 1_800_000_000_000 }, reply: { $0() })
+        h.pauseForBackup()
+        h.record("A", Self.snapshot(1_800_000_000_000, 0), session: 1, enabled: true)
+        h.close()
+        h.drain()
+        XCTAssertEqual(try Self.rows(file), Int64(Self.keys.count))
+        let next = TelemetryHistory(file: file, now: { 1_800_000_000_000 }, reply: { $0() })
+        next.drain()
+        next.close()
+    }
+
+    static func rows(_ file: URL) throws -> Int64 {
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(file.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { sqlite3_close(db); throw CocoaError(.fileReadUnknown) }
+        defer { sqlite3_close(db) }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM detail", -1, &statement, nil) == SQLITE_OK else { throw CocoaError(.fileReadCorruptFile) }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW else { throw CocoaError(.fileReadCorruptFile) }
+        return sqlite3_column_int64(statement, 0)
+    }
+
     /// #738 r1 F09: a malformed latest snapshot (a hand-edited restore) doesn't fail every later write for its scooter:
     /// the next record replaces it and its rows land.
     func testAMalformedLatestSnapshotIsReplaced() throws {
