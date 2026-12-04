@@ -30,5 +30,9 @@ enum BatteryRenders {
     static var opensDoneBySheet: Bool { RenderSetup.current?.screen.hasPrefix("battery-doneby-sheet") == true || opensDoneByTime }
     /// battery-doneby-time: the finish time's picker opens over the sheet.
     static var opensDoneByTime: Bool { RenderSetup.current?.screen == "battery-doneby-time" }
+    /// battery-invite: the page with a saved scooter chosen, so the charge invite shows; battery-invite-sheet: its sheet open.
+    static let inviteScenes = ["battery-invite", "battery-invite-sheet"]
+    /// battery-invite-sheet: the charge invite's sheet opens over the page.
+    static var opensInviteSheet: Bool { RenderSetup.current?.screen == "battery-invite-sheet" }
 }
 #endif

@@ -71,7 +71,8 @@ extension AppModel {
 
     /// ScooterService.diagnosticsBundle: the file a report email attaches, or nil when it would carry a private value
     /// (or can't be built). Main thread; it reads only what is in memory and the small log and crash files.
-    func diagnosticsFile() -> String? {
+    /// report: the compatibility report this file goes with (its email), else the connection's last finished check.
+    func diagnosticsFile(report: CompatibilityReport? = nil) -> String? {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         let c = connection
         let simulated = c?.isSimulated == true && c?.phase != .closed
@@ -83,7 +84,7 @@ extension AppModel {
         bundle.app(versionCode: AppModel.buildNumber, installer: AppModel.installSource).phoneState(diagnosticsDevice())
         bundle.settings(settings.dictionaryRepresentation(), profileId: selected?.id.uuidString)
             .scooterSetup(diagnosticsSetup())
-            .report(nil)
+            .report((report ?? c?.compatibilityReport())?.tree)
             .connections(events, loaded: connectionLog.loaded, healthy: connectionLog.storageHealthy)
             .commands(commandLog.snapshot(), loaded: commandLog.loaded, healthy: commandLog.storageHealthy)
             .readings(live?.metrics ?? [], nowElapsedMs: live?.nowMs ?? 0)

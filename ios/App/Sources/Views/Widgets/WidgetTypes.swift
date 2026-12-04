@@ -1,0 +1,604 @@
+// Each Widgets Home card's content (DashboardScreen.Tile.build and the classes it builds), drawn as Android draws it.
+
+import SwiftUI
+import VoltKit
+
+// MARK: Scooter overview (OverviewCard): Battery, the percentage, the range line, the photo, the bar, the readings.
+
+struct OverviewWidget: View {
+    let readings: WidgetReadings
+    let keys: [String]
+    let descriptor: DeviceDescriptor?
+
+    var body: some View {
+        let r = readings.state.r
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(TextCatalog.string("dashboard_battery")).font(VoltType.cardCaption.font).foregroundStyle(VoltPalette.muted)
+                    BatteryPercentText(percent: r.batteryPercent, live: r.batteryLive)
+                    if let range = r.rangeLeftText {
+                        Text(range).font(VoltType.rangeLine.font).foregroundStyle(VoltPalette.muted)
+                            .fixedSize(horizontal: false, vertical: true) // wraps between words, never cut
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+                if let image = ParkedPhoto.image(for: descriptor) {
+                    Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: 120, maxHeight: 120).accessibilityHidden(true)
+                }
+            }
+            WidgetBar(fraction: Double(r.batteryPercent ?? 0) / 100, live: r.batteryLive).padding(.top, 12)
+            if !keys.isEmpty {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(keys, id: \.self) { key in
+                        let value = readings.value(key)
+                        VStack(alignment: .leading, spacing: 2) {
+                            WidgetLabel(rungs: readings.rungs(key), glyph: WidgetReadings.glyph(key))
+                            WidgetValueText(value: value, size: 20, accent: key == "driving_mode")
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(readings.label(key) + ", " + value.spoken)
+                    }
+                }
+                .padding(.top, 12)
+            }
+        }
+    }
+}
+
+/// The battery's big percentage with its small %, muted while last known.
+struct BatteryPercentText: View {
+    let percent: Int?
+    let live: Bool
+    var size: CGFloat = 58
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 2) {
+            Text(percent.map(String.init) ?? L.noReading).font(VoltTypeSpec(.bold, size, .largeTitle).font)
+            if percent != nil { Text("%").font(VoltTypeSpec(.bold, (size * 0.42).rounded(), .title).font) }
+        }
+        .foregroundStyle(live || percent == nil ? VoltPalette.text : VoltPalette.stale)
+        .lineLimit(1)
+        .minimumScaleFactor(24 / size)
+        .accessibilityLabel(percent.map { String($0) + "%" + (live ? "" : ", " + L.lastKnown) } ?? L.noReading)
+    }
+}
+
+/// The battery bar: 8 pt, the accent over the track, muted while last known.
+struct WidgetBar: View {
+    let fraction: Double
+    let live: Bool
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(VoltPalette.track)
+                Capsule().fill(live ? VoltPalette.accent : VoltPalette.stale).frame(width: max(0, min(1, fraction)) * g.size.width)
+            }
+        }
+        .frame(height: 8)
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: Reading tiles (ReadingTiles): small separate cards, icon, name, value.
+
+struct ReadingTilesWidget: View {
+    let readings: WidgetReadings
+    let keys: [String]
+
+    var body: some View {
+        HStack(spacing: WidgetsGrid.gap) {
+            ForEach(keys, id: \.self) { key in
+                let value = readings.value(key)
+                VStack(alignment: .leading, spacing: 6) {
+                    WidgetGlyph(key: WidgetReadings.glyph(key), size: 18).foregroundStyle(VoltPalette.accentText)
+                    Spacer(minLength: 0)
+                    WidgetLabel(rungs: readings.rungs(key), glyph: WidgetReadings.glyph(key))
+                    WidgetValueText(value: value, size: 19)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(VoltPalette.surface))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(readings.label(key) + ", " + value.spoken)
+            }
+        }
+    }
+}
+
+// MARK: Setting tiles (QuickAccessGrid, tiles): the lead tile filled while live; toggles show their power cue.
+
+struct SettingTilesWidget: View {
+    let ids: [String]
+    @ObservedObject var connection: ScooterConnection
+    let actions: WidgetActions
+
+    var body: some View {
+        HStack(spacing: WidgetsGrid.gap) {
+            ForEach(Array(ids.enumerated()), id: \.element) { index, id in
+                if let entry = QuickAccessActions.find(id) {
+                    SettingTile(entry: entry, lead: index == 0, connection: connection, tap: { actions.quick(id) })
+                }
+            }
+        }
+    }
+}
+
+private struct SettingTile: View {
+    let entry: QuickAccessActions.Entry
+    let lead: Bool
+    @ObservedObject var connection: ScooterConnection
+    let tap: () -> Void
+    @EnvironmentObject private var model: AppModel
+
+    /// QuickAccessGrid.tileLabel: Top speed's and Charge schedule's own short names, the control's tile rung, else the
+    /// shortcut's short name.
+    static func label(_ entry: QuickAccessActions.Entry) -> String {
+        if entry.id == "feature:maximum_speed" { return TextCatalog.string("dashboard_model_tile_top_speed") }
+        if entry.id == "feature:timed_charging" { return TextCatalog.string("dashboard_model_tile_charge_schedule_short") }
+        return HomeRoundNames.rung(entry.featureKey) ?? entry.shortLabel
+    }
+
+    /// QuickAccessGrid.tileSpokenName.
+    static func spokenName(_ entry: QuickAccessActions.Entry) -> String {
+        entry.id == "feature:timed_charging" ? TextCatalog.string("dashboard_model_tile_charge_schedule") : entry.label
+    }
+
+    private struct Look { var value: String; var live: Bool; var toggle: Bool; var on: Bool; var available: Bool }
+
+    private func look() -> Look {
+        if let kind = HomeChargeQuick.kind(entry.id) {
+            // A charge control reads Volt's charge schedule (QuickAccessGrid's chargeControl), as Clean's actions do.
+            let plan = model.chargeSchedule.view.map(HomeChargeQuick.Plan.init)
+            let ready = connection.phase == .ready, measuring = model.chargeSchedule.measuring
+            let words = HomeChargeQuick.stateWords(kind, plan: plan, measuring: measuring, clock: CleanHomeQuickLogic.clockText,
+                                                   minuteClock: CleanHomeQuickLogic.minuteText) ?? L.noReading
+            let live = HomeChargeQuick.available(kind, plan: plan, live: ready, measuring: measuring) == true
+            return Look(value: words, live: live, toggle: kind == .manual, on: plan?.manualEnabled == true, available: live)
+        }
+        let row: ControlPanel.Row? = CleanHomeQuickLogic.row(connection, entry.featureKey)
+        let live = connection.controls.live && row != nil && row?.lastKnown == false
+        let value: String = row?.pending == true ? TextCatalog.string("dashboard_model_tile_updating") : (row?.currentText ?? L.noReading)
+        let toggle = row?.kind == .toggle
+        let on = toggle && row?.current != nil && row?.current == row?.onValue
+        return Look(value: value, live: live, toggle: toggle, on: on, available: live && row?.pending == false)
+    }
+
+    var body: some View {
+        let l = look()
+        let highlight = lead && l.live
+        let ink: Color = highlight ? .white : l.live ? VoltPalette.text : VoltPalette.muted
+        Button(action: tap) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    ViewThatFits(in: .horizontal) {
+                        Text(SettingTile.label(entry)).lineLimit(1).fixedSize()
+                        WidgetGlyph(key: entry.icon, size: 15)
+                    }
+                    .font(VoltTypeSpec(.regular, 14, .subheadline).font)
+                    .foregroundStyle(highlight ? Color.white.opacity(0.86) : VoltPalette.muted)
+                    Text(l.value).font(VoltTypeSpec(.bold, 19, .title3).font).foregroundStyle(ink).lineLimit(1).minimumScaleFactor(0.7)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if l.toggle {
+                    Image(systemName: "power").font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(l.on && l.available ? VoltPalette.accentText : VoltPalette.muted)
+                        .frame(width: 28, height: 28).overlay(Circle().strokeBorder(VoltPalette.muted.opacity(0.6), lineWidth: 1))
+                } else {
+                    Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(ink)
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(highlight ? Color(red: 0.72, green: 0.09, blue: 0.12) : l.on ? VoltPalette.accent.opacity(0.10) : VoltPalette.surface))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(l.on && !highlight ? VoltPalette.accent.opacity(0.4) : .clear, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(SettingTile.spokenName(entry))
+        .accessibilityValue(l.live ? l.value : ControlsText.lastKnownValue(l.value))
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+// MARK: Shortcuts (QuickAccessGrid): raised squares with the shortcut's icon and name, two to eight.
+
+struct ShortcutsWidget: View {
+    let ids: [String]
+    @ObservedObject var connection: ScooterConnection
+    let actions: WidgetActions
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var width: CGFloat = 0
+
+    /// QuickAccessGrid.onMeasure: a column per 72 pt of text (at most four, four in two rows rather than three and one).
+    static func columns(count: Int, width: CGFloat, textScale: CGFloat) -> Int {
+        var columns = min(min(4, count), max(1, Int((width + 6) / max(1, 72 * textScale + 6))))
+        if count == 4 && columns == 3 { columns = 2 }
+        return max(1, columns)
+    }
+
+    var body: some View {
+        let entries = ids.compactMap { QuickAccessActions.find($0) }
+        let scale = WidgetsGrid.textScale(typeSize)
+        let shownRows = max(1, (entries.count + ShortcutsWidget.columns(count: entries.count, width: width, textScale: scale) - 1)
+            / ShortcutsWidget.columns(count: entries.count, width: width, textScale: scale))
+        let required = CGFloat(shownRows) * 48 + CGFloat(shownRows - 1) * 6
+        GeometryReader { proxy in
+            let columns = ShortcutsWidget.columns(count: entries.count, width: proxy.size.width, textScale: scale)
+            let rows = max(1, (entries.count + columns - 1) / columns)
+            // The rows share the card's height, never under 48 pt; a short row puts the name beside the icon, and a
+            // narrow card (under 100 pt) shows the icons alone (iconsOnly; VoiceOver keeps the names).
+            let rowHeight = max(48, (proxy.size.height - CGFloat(rows - 1) * 6) / CGFloat(rows))
+            let iconsOnly = proxy.size.width < 100
+            let stacked = rowHeight >= 56 * max(1, scale)
+            VStack(spacing: 6) {
+                ForEach(0..<rows, id: \.self) { row in
+                    HStack(spacing: 6) {
+                        ForEach(Array(entries.enumerated()).filter { $0.offset / columns == row }, id: \.offset) { _, entry in
+                            cell(entry, iconsOnly: iconsOnly, stacked: stacked).frame(height: rowHeight)
+                        }
+                        if row == rows - 1 {
+                            ForEach(0..<(rows * columns - entries.count), id: \.self) { _ in Color.clear.frame(maxWidth: .infinity) }
+                        }
+                    }
+                }
+            }
+        }
+        // The rows fill the card (the card's viewport), or scroll in it at 48 pt each (Tile's viewport).
+        .containerRelativeFrame(.vertical) { length, _ in max(length, required) }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+
+    private func cell(_ entry: QuickAccessActions.Entry, iconsOnly: Bool, stacked: Bool) -> some View {
+        Button { actions.quick(entry.id) } label: {
+            Group {
+                if iconsOnly {
+                    WidgetGlyph(key: entry.icon, size: 20).foregroundStyle(VoltPalette.accentText)
+                } else if stacked {
+                    VStack(spacing: 4) {
+                        WidgetGlyph(key: entry.icon, size: 20).foregroundStyle(VoltPalette.accentText)
+                        name(entry)
+                    }
+                } else {
+                    HStack(spacing: 6) {
+                        WidgetGlyph(key: entry.icon, size: 18).foregroundStyle(VoltPalette.accentText)
+                        name(entry)
+                    }
+                }
+            }
+            .padding(6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(VoltPalette.raised))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(entry.label)
+    }
+
+    /// The name's ladder: the full name, the short one, the short one on two lines (between words).
+    private func name(_ entry: QuickAccessActions.Entry) -> some View {
+        ViewThatFits(in: .horizontal) {
+            Text(entry.label).lineLimit(1).fixedSize()
+            Text(entry.shortLabel).lineLimit(1).fixedSize()
+            WordWrapText(text: entry.shortLabel, lines: 2, alignment: .center)
+            Color.clear.frame(width: 0, height: 0) // the icon alone (QuickAccessGrid's iconsOnly)
+        }
+        .font(VoltTypeSpec(.regular, 12, .footnote).font).foregroundStyle(VoltPalette.text)
+    }
+}
+
+// MARK: Ride recorder (buildRecorder / refreshRecorder): the disc, "Record ride" or the clock, the chevron.
+
+struct RecorderWidget: View {
+    let actions: WidgetActions
+    let live: Bool
+    let busy: Bool
+    let width: CGFloat
+
+    var body: some View {
+        let recording = actions.recording
+        let enabled = recording || live
+        let title: String = recording ? TextCatalog.string("dashboard_recording_clock", actions.recordingClock ?? "0:00") : TextCatalog.string("dashboard_record_ride")
+        let brief: String = recording ? (actions.recordingClock ?? "0:00") : TextCatalog.string("dashboard_record_short")
+        Button(action: actions.record) {
+            HStack(spacing: 14) {
+                ZStack {
+                    Circle().fill(enabled ? VoltPalette.accent : VoltPalette.raised)
+                    Image(systemName: recording ? "stop.fill" : "record.circle")
+                        .font(.system(size: 18, weight: .semibold)).foregroundStyle(enabled ? .white : VoltPalette.muted)
+                }
+                .frame(width: 32, height: 32)
+                ViewThatFits(in: .horizontal) {
+                    Text(title).lineLimit(1).fixedSize()
+                    Text(brief).lineLimit(1).fixedSize()
+                    Color.clear.frame(width: 0)
+                }
+                .font(VoltTypeSpec(recording ? .semibold : .medium, 17, .headline).font)
+                .foregroundStyle(recording ? VoltPalette.accentText : enabled ? VoltPalette.text : VoltPalette.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(VoltPalette.muted)
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(recording ? title : DashboardRecorderWords.idle(ready: live, connecting: busy))
+        .accessibilityIdentifier("widget-recorder")
+    }
+}
+
+/// DashboardScreen.recordIdleSpoken.
+enum DashboardRecorderWords {
+    /// The recorder's clock (refreshRecorder): m:ss, or h:mm:ss from an hour.
+    static func clock(_ elapsedMs: Int64) -> String {
+        let seconds = max(0, elapsedMs / 1000)
+        if seconds >= 3600 { return String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60) }
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+
+    static func idle(ready: Bool, connecting: Bool) -> String {
+        TextCatalog.string(ready ? "dashboard_start_recording" : connecting ? "dashboard_record_connecting" : "dashboard_record_connect")
+    }
+}
+
+// MARK: Note, Single reading, Gauge, Readings, Trip overview
+
+struct NoteWidget: View {
+    let widget: DashboardConfig.Widget
+    var body: some View {
+        if widget.note.isEmpty {
+            HStack(spacing: 8) {
+                WidgetGlyph(key: "note", size: 18)
+                Text(TextCatalog.string("dashboard_empty_note"))
+            }
+            .font(VoltType.body.font).foregroundStyle(VoltPalette.muted).frame(minHeight: 48)
+        } else {
+            Text(DashboardConfig.displayNote(widget)).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
+                .frame(minHeight: 48, alignment: .topLeading).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+struct MetricWidget: View {
+    let value: WidgetReadings.Value
+    let label: String
+    var rungs: [String] = []
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            WidgetValueText(value: value, size: 34, minimum: 14)
+            WidgetLabel(rungs: rungs.isEmpty ? [label] : rungs, glyph: nil)
+        }
+        .frame(maxHeight: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label + ", " + value.spoken)
+    }
+}
+
+/// Gauge: a 270° arc from the widget's minimum to its maximum, the value in its middle.
+struct GaugeWidget: View {
+    /// The arc's share: the reading in its metric unit against the saved bounds, which are metric too (a speed gauge
+    /// saved as 0 to 50 km/h fills to the same place whatever units are shown).
+    static func fraction(_ metric: Double?, minimum: Double, maximum: Double) -> Double {
+        guard let metric, metric.isFinite else { return 0 }
+        return max(0, min(1, (metric - minimum) / max(maximum - minimum, 0.000_001)))
+    }
+
+    let widget: DashboardConfig.Widget
+    let value: WidgetReadings.Value
+    let label: String
+    var rungs: [String] = []
+
+    var body: some View {
+        let fraction = GaugeWidget.fraction(value.has ? value.metric : nil, minimum: widget.minimum, maximum: widget.maximum)
+        VStack(spacing: 2) {
+            ZStack {
+                Circle().trim(from: 0, to: 0.75).stroke(VoltPalette.track, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                    .rotationEffect(.degrees(135))
+                Circle().trim(from: 0, to: 0.75 * fraction).stroke(value.live ? VoltPalette.accent : VoltPalette.stale, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                    .rotationEffect(.degrees(135))
+                WidgetValueText(value: value, size: 26, minimum: 12)
+            }
+            .frame(maxWidth: 140, maxHeight: 140)
+            .padding(6)
+            WidgetLabel(rungs: rungs.isEmpty ? [label] : rungs, glyph: nil, alignment: .center)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label + ", " + value.spoken)
+    }
+}
+
+/// Readings (InfoTiles): two columns of name over value, on raised cells.
+struct InfoTilesWidget: View {
+    let readings: WidgetReadings
+    let keys: [String]
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
+            ForEach(keys, id: \.self) { key in
+                let value = readings.value(key)
+                VStack(alignment: .leading, spacing: 2) {
+                    WidgetLabel(rungs: readings.rungs(key), glyph: WidgetReadings.glyph(key))
+                    WidgetValueText(value: value, size: 19)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(VoltPalette.raised))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(readings.label(key) + ", " + value.spoken)
+            }
+        }
+    }
+}
+
+/// Trip overview (IconReadingStrip.STATS): speed, trip distance, trip time, top speed and odometer.
+struct TripWidget: View {
+    let readings: WidgetReadings
+    static let keys = ["speed_kmh", "trip_km", "trip_minutes", "maximum_speed_kmh", "odometer_km"]
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], alignment: .leading, spacing: 10) {
+            ForEach(TripWidget.keys, id: \.self) { key in
+                let value = readings.value(key)
+                VStack(alignment: .leading, spacing: 2) {
+                    WidgetLabel(rungs: readings.rungs(key), glyph: WidgetReadings.glyph(key))
+                    WidgetValueText(value: value, size: 18)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(readings.label(key) + ", " + value.spoken)
+            }
+        }
+    }
+}
+
+// MARK: Your scooter: the photo beside its readings.
+
+struct ScooterWidget: View {
+    let readings: WidgetReadings
+    let keys: [String]
+    let descriptor: DeviceDescriptor?
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Group {
+                if let image = ParkedPhoto.image(for: descriptor) {
+                    Image(uiImage: image).resizable().scaledToFit()
+                } else {
+                    WidgetGlyph(key: "scooter", size: 40).foregroundStyle(VoltPalette.muted)
+                }
+            }
+            .frame(width: 88, height: 100)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(keys, id: \.self) { key in
+                    let value = readings.value(key)
+                    VStack(alignment: .leading, spacing: 1) {
+                        WidgetLabel(rungs: readings.rungs(key), glyph: WidgetReadings.glyph(key))
+                        WidgetValueText(value: value, size: keys.count <= 2 ? 32 : 28, minimum: 14, accent: key == "driving_mode")
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(readings.label(key) + ", " + value.spoken)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+// MARK: Battery overview (BatteryCell and its strips).
+
+struct BatteryWidget: View {
+    let readings: WidgetReadings
+    let keys: [String]
+    let state: DashboardState
+    var body: some View {
+        let r = state.r
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(TextCatalog.string("dashboard_battery")).font(VoltType.cardCaption.font).foregroundStyle(VoltPalette.muted)
+                BatteryPercentText(percent: r.batteryPercent, live: r.batteryLive, size: 48)
+                if keys.contains("remaining_range_km"), let range = r.rangeLeftText {
+                    Text(range).font(VoltType.rangeLine.font).foregroundStyle(VoltPalette.muted)
+                            .fixedSize(horizontal: false, vertical: true) // wraps between words, never cut
+                }
+                WidgetBar(fraction: Double(r.batteryPercent ?? 0) / 100, live: r.batteryLive).padding(.top, 6)
+            }
+            .padding(6)
+            HStack(alignment: .top, spacing: 10) {
+                ForEach(keys.filter { $0 != "remaining_range_km" }, id: \.self) { key in
+                    let value = readings.value(key)
+                    VStack(alignment: .leading, spacing: 2) {
+                        WidgetGlyph(key: WidgetReadings.glyph(key), size: 16).foregroundStyle(VoltPalette.accentText)
+                        WidgetValueText(value: value, size: 15, minimum: 11)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(readings.label(key) + ", " + value.spoken)
+                }
+            }
+            .padding(.horizontal, 6)
+        }
+    }
+}
+
+// MARK: Usable ride energy (the capacity card): the simulation's sample; real rides' estimate in the next pull request.
+
+struct CapacityWidget: View {
+    let widget: DashboardConfig.Widget
+    let simulated: Bool
+    var body: some View {
+        let advertised: Double? = widget.advertisedWh > 0 ? widget.advertisedWh : nil
+        let sample: Double = advertised.map { $0 * 0.95 } ?? 610
+        let wh = TextCatalog.string("units_watt_hour")
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                WidgetGlyph(key: "lab", size: 18).foregroundStyle(VoltPalette.accentText)
+                ViewThatFits(in: .horizontal) {
+                    WordWrapText(text: DashboardConfig.displayTitle(widget))
+                    Text(DashboardConfig.displayTitle(widget)).lineLimit(1)
+                }
+                .font(VoltTypeSpec(.regular, 14, .subheadline).font).foregroundStyle(VoltPalette.muted)
+            }
+            if simulated {
+                Text(TextCatalog.string("dashboard_sample")).font(VoltType.tag.font).foregroundStyle(VoltPalette.muted)
+                    .padding(.horizontal, 10).padding(.vertical, 4).background(Capsule().fill(VoltPalette.raised))
+                Text(TextCatalog.string("dashboard_approx_energy", JavaFormat.fixed(sample, 0), wh))
+                    .font(VoltTypeSpec(.bold, 34, .title).font).foregroundStyle(VoltPalette.text).lineLimit(1).minimumScaleFactor(16 / 34)
+                    .padding(.top, 2)
+                // The range never breaks at its hyphen (a word joiner after it); the line wraps between words.
+                Text(TextCatalog.string("dashboard_sample_rides", JavaFormat.fixed(sample * 0.96, 0), JavaFormat.fixed(sample * 1.04, 0), wh)
+                    .replacingOccurrences(of: "-", with: "-\u{2060}"))
+                    .font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+            } else {
+                Text(TextCatalog.string("dashboard_processing")).font(VoltTypeSpec(.bold, 24, .title).font).foregroundStyle(VoltPalette.muted)
+                    .padding(.top, 8)
+                Text(TextCatalog.string("dashboard_checking_rides")).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: Charging: the charge's readings while charging, else the battery's state.
+
+struct ChargingWidget: View {
+    let state: DashboardState
+    let readings: WidgetReadings
+    var body: some View {
+        let r = state.r
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                BatteryPercentText(percent: r.batteryPercent, live: r.batteryLive, size: 40)
+                Text(state.chargingText).font(VoltType.cardHeading.font)
+                    .foregroundStyle(r.charging == true ? VoltPalette.ok : VoltPalette.muted).lineLimit(1)
+            }
+            WidgetBar(fraction: Double(r.batteryPercent ?? 0) / 100, live: r.batteryLive)
+            if let charging = state.charging {
+                HStack(spacing: 12) {
+                    chargeTile(TextCatalog.string("dashboard_charging_power"), charging.watts)
+                    chargeTile(charging.readings.first?.labels.first ?? TextCatalog.string("dashboard_time_to_full"), charging.readings.first?.value)
+                }
+            }
+        }
+    }
+
+    private func chargeTile(_ name: String, _ value: String?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            WidgetLabel(text: name, glyph: nil)
+            Text(value ?? L.noReading).font(VoltTypeSpec(.bold, 19, .title2).font).foregroundStyle(VoltPalette.text).lineLimit(1).minimumScaleFactor(0.6)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Live trend, History chart and Reported health until their charts land: the reading the chart follows, as Single
+/// reading draws it (work/ios-port/widgets-home-STATE.md).
+struct ChartPendingWidget: View {
+    let value: WidgetReadings.Value
+    let label: String
+    var rungs: [String] = []
+    var body: some View { MetricWidget(value: value, label: label, rungs: rungs) }
+}
