@@ -48,6 +48,14 @@ extension AppModel {
         return nil
     }
 
+    /// Android's hardwareMatch for the scan: a peripheral, or the address its packet carries, that is a saved
+    /// scooter's. Its packets reach Identify whatever they carry (BleController.scan's `known`).
+    static func savedMatch(_ id: UUID, _ address: HardwareAddress?, among saved: [SavedScooter]) -> Bool {
+        let candidate = ScooterCandidate(peripheralID: id, hardwareAddress: address, advertisedPid: nil)
+        // Any saved scooter it matches lets the packet through (a tie only decides which key may go, later).
+        return saved.contains { ScooterMatcher.basis(candidate, $0) != nil }
+    }
+
     /// The notice after Identify.
     func wireIdentify(_ c: ScooterConnection) {
         c.onIdentified = { [weak self] captured in
