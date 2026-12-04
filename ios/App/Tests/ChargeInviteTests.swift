@@ -87,4 +87,16 @@ final class ChargeInviteTests: XCTestCase {
         router.chargeRecordAsking = false
         XCTAssertTrue(router.sheets.isEmpty)
     }
+
+    /// #835 r1: the question over the whole app says a refused or failed start on the app's message line, as Home's
+    /// does, since Charge history's status line may be gone or off screen by then.
+    @MainActor func testRecordThisChargesRootQuestionSaysARefusalOnTheMessageLine() {
+        let suite = "charge-question-\(UUID().uuidString)"
+        let settings = UserDefaults(suiteName: suite)!
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        defer { settings.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, ridesRoot: root)
+        ChargeRecordRootSheet.refused(model)("Connect your scooter")
+        XCTAssertEqual(model.rides.message?.text, "Connect your scooter")
+    }
 }
