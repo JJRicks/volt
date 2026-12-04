@@ -81,7 +81,8 @@ struct VoltDashboard: View {
                     // Add widget and Layout under the header while editing (DashboardScreen's tools row).
                     if widgets.editing { WidgetsEditTools(editor: widgets, openHomeStyle: openHomeStyle) }
                     if let note = state.homeNote { noteTile(note.text, dismissable: note.dismissable) }
-                    if let findNearby { FindNearbyCard(text: findNearby.text, find: findNearby.find) }
+                    // Not while editing (DashboardScreen.refresh: find = !editing && ...).
+                    if let findNearby, !editing { FindNearbyCard(text: findNearby.text, find: findNearby.find) }
                     // Widgets' charging view sits above the grid while charging (DashboardScreen's ChargingHero.refresh).
                     if let charging = state.charging {
                         ChargingHero(display: charging, preferred: state.chargeTimePreferred, switchTime: switchChargeTime)
