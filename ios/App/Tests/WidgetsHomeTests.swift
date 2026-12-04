@@ -433,6 +433,20 @@ final class WidgetsHomeTests: XCTestCase {
 
     /// #813 r1 F11: a Lock tile reads the lock bar, never a control row; F07: each colour draws differently.
     /// #819 r1 F05: clearing this scooter's history tells its connection, whose charts drop their points.
+    /// #839 r1: a reading's tooltip is Android's label(key), cardLabel's full name, also before the scooter supplies it.
+    func testTooltipsUseTheFullName() throws {
+        let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+        model.store.put(scooter)
+        model.showIdle(scooter.id)
+        let c = try XCTUnwrap(model.connection)
+        let readings = WidgetReadings(connection: c, state: DashboardState(c))
+        for key in TripWidget.keys + ["battery_percent", "voltage_v", "power_w", "remaining_range_km", "driving_mode"] {
+            XCTAssertEqual(readings.tooltip(key), WidgetReadings.cardLabel(key), key)
+        }
+        // A key with no template keeps the card's own name.
+        XCTAssertEqual(readings.tooltip("no_such_key"), readings.label("no_such_key"))
+    }
+
     func testClearingHistoryReachesTheCharts() throws {
         let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
         model.store.put(scooter)

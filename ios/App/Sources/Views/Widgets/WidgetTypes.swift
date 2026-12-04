@@ -40,7 +40,7 @@ struct OverviewWidget: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(readings.label(key) + ", " + value.spoken)
-                        .widgetTooltip(readings.label(key))
+                        .widgetTooltip(readings.tooltip(key))
                     }
                 }
                 .padding(.top, 12)
@@ -104,7 +104,7 @@ struct ReadingTilesWidget: View {
                 .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(VoltPalette.surface))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(readings.label(key) + ", " + value.spoken)
-                .widgetTooltip(readings.label(key))
+                .widgetTooltip(readings.tooltip(key))
             }
         }
     }
@@ -507,6 +507,8 @@ struct TripWidget: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(readings.label(key) + ", " + value.spoken)
+                // IconReadingStrip's caption keeps the full name as its tooltip (#839 r1).
+                .widgetTooltip(readings.tooltip(key))
             }
         }
     }
@@ -538,7 +540,7 @@ struct ScooterWidget: View {
                     }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(readings.label(key) + ", " + value.spoken)
-                    .widgetTooltip(readings.label(key))
+                    .widgetTooltip(readings.tooltip(key))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
