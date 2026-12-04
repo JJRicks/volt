@@ -204,4 +204,23 @@ final class DataFollowUpTests: XCTestCase {
         choices.returned(nowMs: 21_000, boot: 7)
         XCTAssertEqual(choices.section, "Overview", "back on Data: the reset section")
     }
+
+    /// #791 follow-up: kept readings merged under a session that hasn't read a sign state bring their own (as a restore
+    /// does), so a kept unsigned current shows its unknown direction instead of passing as signed.
+    func testALateMergeBringsTheKeptSignState() throws {
+        _ = model.connect(scooter.id)
+        let c = try XCTUnwrap(model.connection)
+        // The history answers once the session has its first readings and before it reads a sign state.
+        var waited: Int64 = 0
+        while waited < 5_000 && !(!c.diagnosticRestored && !c.diagnosticMetrics.isEmpty && c.diagnosticMetrics.contains { $0.value != nil }) {
+            run(100); waited += 100
+        }
+        XCTAssertFalse(c.diagnosticRestored, "a session's readings")
+        XCTAssertNil(c.diagnosticMetrics.first { $0.key == "current_sign_state" }?.value, "no sign state read yet")
+        XCTAssertTrue(c.readings.currentSigned, "no sign state read: signed")
+        c.restore(LastKnownReadings(capturedWallMs: 1_764_800_000_000, entries: [
+            .init(key: "current_sign_state", value: "254 (raw)", number: 254, sourceCmd: 0x70),
+            .init(key: "current_a", value: "3.2 A", number: 3.2, sourceCmd: 0x70)]))
+        XCTAssertFalse(c.readings.currentSigned, "the kept unsigned state: the direction is unknown")
+    }
 }
