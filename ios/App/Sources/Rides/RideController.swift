@@ -244,6 +244,9 @@ final class RideController: ObservableObject {
         let asStale = staleRetry, announced = staleRetryAnnounced
         let outcome = queue.sync { () -> RideRecorder.StopOutcome? in
             guard let recorder else { return nil }
+            // An automatic end that fell due while Volt was suspended ends the ride at its deadline with its own reason,
+            // as the next wake's tick would have (#739 r1 F01: Stop tapped on a card past its end).
+            if !asStale, let overdue = overdueStop(now: now, wall: wall) { return overdue }
             do {
                 if asStale, let announced {
                     return try recorder.finishAnnouncedEnd(deadlineWallMs: announced.deadline, nowWallMs: Swift.max(wall, announced.deadline),
@@ -371,7 +374,9 @@ final class RideController: ObservableObject {
     private func observe(_ f: Facts, now: Int64) {
         publishLink(f)
         // Off the main thread: a link change never waits for a ride being read.
-        if recording {
+        // A held recovery (its save failed) ends only through Retry save, at its own deadline and reason (#739 r1 F09):
+        // no overdue automatic end and no charge rule runs on it.
+        if recording && !stepsHeld {
             let enabled = autoStopOn
             let wall = wallClock()
             queue.async { [self] in
@@ -389,7 +394,7 @@ final class RideController: ObservableObject {
                 // Android posts the charge end to its handler: it runs on the next turn, with the readings current then.
                 if posted { DispatchQueue.main.async { [weak self] in self?.runChargeEnd() } }
             }
-        } else if !f.simulating {
+        } else if !recording && !f.simulating {
             observeAutoStart(f, now: now)
         }
     }
