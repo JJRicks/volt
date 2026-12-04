@@ -1,8 +1,8 @@
 // My scooters (Settings › My scooters, HubPages.SETTINGS_SCOOTERS), as Android's (MoreScreen's scooter list): "Add a
-// scooter" first, then a card per saved scooter with its name, the "Current" pill (the active scooter) and connection
-// state, the model, and a Connect or Disconnect button; then Connection & recording's "Telemetry refresh", "Connect
-// automatically" and "Stay connected in background".
-// Tapping a card or its Connect makes that scooter the active one, connects, and goes back to Home, as Android does.
+// scooter" first, then a card per saved scooter (ScooterCards.swift: the photo and name, the Current pill and status on
+// the current card, the model, "Last connected …", and Connect / Disconnect / Cancel on the current card or "Use this
+// scooter" on the others, both in place); then Connection & recording's "Telemetry refresh", "Connect automatically"
+// and "Stay connected in background".
 
 import SwiftUI
 import UniformTypeIdentifiers
@@ -14,14 +14,6 @@ struct ScootersView: View {
     @State private var forgetting: ScooterRow?
     /// Find at a new address (Views/Setup/FindNearbySheet.swift).
     @State private var finding: FindTarget?
-
-    /// Android's Connect on a scooter row: that scooter becomes the active one (a simulation ends), connects, and Home
-    /// shows it.
-    private func useAndGoHome(_ id: UUID) {
-        if model.connection?.isSimulated == true { model.disconnect() }
-        model.connect(id)
-        router.path = []
-    }
 
     /// FindNearby.offerRow: a saved scooter with an address and a serial; never while simulating.
     private func findAction(_ id: UUID) -> (() -> Void)? {
@@ -55,21 +47,16 @@ struct ScootersView: View {
                     .foregroundStyle(VoltPalette.muted)
                     .padding(.vertical, 8)
             }
+            let unavailable = model.scooterChangeUnavailable() != nil
             ForEach(rows) { row in
-                ScooterCard(row: row,
-                            isCurrent: model.activeScooter?.id == row.id,
-                            linked: model.connection.map { $0.scooterID == row.id && !AppModel.disconnected($0.phase) } ?? false,
-                            open: { useAndGoHome(row.id) },
-                            toggle: {
-                                if model.connection?.scooterID == row.id,
-                                   let phase = model.connection?.phase, !AppModel.disconnected(phase) {
-                                    model.disconnect()
-                                } else {
-                                    useAndGoHome(row.id)
-                                }
-                            },
-                            forget: { forgetting = row },
-                            find: findAction(row.id))
+                if let state = model.cardState(row.id) {
+                    ScooterCard(row: row, state: state, photo: model.store.scooter(row.id).flatMap(ScooterCard.photo),
+                                blocked: unavailable,
+                                connect: { model.connectScooterInPlace(row.id) },
+                                use: { model.useScooter(row.id) },
+                                forget: { forgetting = row },
+                                find: findAction(row.id))
+                }
             }
 
             // Connection & recording (moved here from App preferences on Android): Telemetry refresh with its value,
@@ -180,11 +167,13 @@ private struct RefreshChoiceList: View {
 
 struct ScooterCard: View {
     let row: ScooterRow
-    let isCurrent: Bool
-    /// Connecting or connected: the button is Disconnect.
-    var linked = false
-    let open: () -> Void
-    let toggle: () -> Void
+    let state: ScooterCardState
+    /// The model's photo (ScooterPhotos.show), nil for the 28 dp scooter glyph.
+    let photo: UIImage?
+    /// A recording (or the ride library starting) blocks a change: the buttons dim but still say why when tapped.
+    var blocked = false
+    let connect: () -> Void
+    let use: () -> Void
     let forget: () -> Void
     /// Find at a new address, when FindNearby offers it.
     var find: (() -> Void)? = nil
@@ -192,45 +181,62 @@ struct ScooterCard: View {
     @ScaledMetric(relativeTo: .title3) private var pictureHeight: CGFloat = VoltMetrics.scooterPictureHeight
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    /// The saved scooter's photo (its saved model, as Android's item.savedDescriptor()).
+    static func photo(_ s: SavedScooter) -> UIImage? {
+        ParkedPhoto.image(for: DeviceDescriptor.of(serial: s.serial, advertisedPid: s.advertisedPid,
+                                                   advertisedWallMs: s.advertisedPid.isEmpty ? 0 : 1))
+    }
+
     var body: some View {
         // MoreScreen.ScooterCard (:986-1022): 16 dp inside (14 at the foot), the picture and name, the Current pill and
-        // status 8 dp under them, the model 8 dp under that, the button 12 dp under it.
+        // status 8 dp under them, the model 8 dp under that, "Last connected" 5 dp under it, the button 12 dp under it.
         VoltCard(padding: VoltMetrics.scooterCardPadding, outlined: true) {
-            VStack(alignment: .leading, spacing: 12) {
-                Button(action: open) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(alignment: .center, spacing: VoltMetrics.scooterPictureGap) {
-                            // Android shows the model's photo (28 dp fallback glyph); the iPhone app has no photos yet. At the
-                            // accessibility sizes the name takes the picture's room, so it never breaks inside a word.
-                            if !typeSize.isAccessibilitySize {
-                                Image(systemName: "scooter")
-                                    .voltSymbol(28, relativeTo: .title3)
-                                    .foregroundStyle(VoltPalette.muted)
-                                    .frame(width: pictureWidth, height: pictureHeight)
-                                    .accessibilityHidden(true)
-                            }
-                            Text(row.title)
-                                .font(VoltType.scooterName.font)
-                                .foregroundStyle(VoltPalette.text)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.trailing, VoltMetrics.scooterMenu)
-                        }
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 8) { pill; status }
-                            VStack(alignment: .leading, spacing: 6) { pill; status }
-                        }
-                        Text(row.model)
-                            .font(VoltType.caption.font)
-                            .foregroundStyle(VoltPalette.muted)
-                    }
-                    .contentShape(Rectangle())
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .center, spacing: VoltMetrics.scooterPictureGap) {
+                    // At the accessibility sizes the name takes the picture's room, so it never breaks inside a word.
+                    if !typeSize.isAccessibilitySize { picture }
+                    Text(row.title)
+                        .font(VoltType.scooterName.font)
+                        .foregroundStyle(VoltPalette.text)
+                        .lineLimit(3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.trailing, VoltMetrics.scooterMenu)
                 }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isButton)
-
-                Button(linked ? L.disconnect : L.connect, action: toggle)
-                    .buttonStyle(VoltPrimaryButtonStyle())
+                if state.stateLine {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { pill; status }
+                        VStack(alignment: .leading, spacing: 6) { pill; status }
+                    }
+                    .padding(.top, 8)
+                }
+                Text(state.model)
+                    .font(VoltType.caption.font)
+                    .foregroundStyle(VoltPalette.muted)
+                    .padding(.top, 8)
+                if let last = state.lastConnected {
+                    Text(last)
+                        .font(VoltType.caption.font)
+                        .foregroundStyle(VoltPalette.muted)
+                        .padding(.top, 5)
+                        .accessibilityIdentifier("scooter-last-connected")
+                }
+                Group {
+                    if state.current {
+                        Button(state.action, action: connect)
+                            .buttonStyle(VoltPrimaryButtonStyle())
+                            .accessibilityLabel(TextCatalog.string("more_scooters_action_named", state.action, row.title))
+                            .accessibilityIdentifier("scooter-connect")
+                    } else {
+                        Button(TextCatalog.string("more_scooters_use"), action: use)
+                            .buttonStyle(VoltSecondaryButtonStyle())
+                            .overlay(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous)
+                                .strokeBorder(VoltPalette.outline, lineWidth: 1))
+                            .accessibilityLabel(TextCatalog.string("more_scooters_use_named", row.title))
+                            .accessibilityIdentifier("scooter-use")
+                    }
+                }
+                .opacity(blocked ? 0.5 : 1)
+                .padding(.top, 12)
             }
             .overlay(alignment: .topTrailing) {
                 Menu {
@@ -254,18 +260,28 @@ struct ScooterCard: View {
         }
     }
 
+    /// The 52 × 58 dp picture: the model's photo fitted inside, else the 28 dp scooter glyph centred.
+    @ViewBuilder private var picture: some View {
+        Group {
+            if let photo {
+                Image(uiImage: photo).resizable().scaledToFit()
+            } else {
+                VoltLineIcon(key: "scooter", size: 28, fallback: "scooter").foregroundStyle(VoltPalette.muted)
+            }
+        }
+        .frame(width: pictureWidth, height: pictureHeight)
+        .accessibilityHidden(true)
+    }
+
     @ViewBuilder private var pill: some View {
-        if isCurrent { VoltPill(text: L.currentScooter) }
+        if state.current { VoltPill(text: L.currentScooter) }
     }
 
     private var status: some View {
-        HStack(spacing: 6) {
-            Circle().fill(row.live ? VoltPalette.ok : VoltPalette.muted.opacity(0.6)).frame(width: 8, height: 8)
-                .accessibilityHidden(true)
-            Text(row.status)
-                .font(VoltType.caption.font)
-                .foregroundStyle(VoltPalette.muted)
-        }
+        Text(state.status)
+            .font(VoltType.caption.font)
+            .foregroundStyle(VoltPalette.muted)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 

@@ -74,7 +74,7 @@ struct VoltDashboard: View {
                 if RenderSetup.current?.screen == "home-odometer-carry-sheet" {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) { showingCarry = true }
                 }
-                if RenderSetup.current?.screen == "home-connection" {
+                if RenderSetup.current?.screen.hasPrefix("home-connection") == true {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { showingDetails = true }
                 }
                 if RenderSetup.current?.screen == "home-due" {

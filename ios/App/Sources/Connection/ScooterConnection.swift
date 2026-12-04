@@ -99,6 +99,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// The last stop's note for the owner (a refused key, another scooter, no key): it stays, through the automatic
     /// reconnect and a later connection, until the owner dismisses it (dismissNote).
     @Published private(set) var heldNote: String?
+    /// The failure behind the last stop (nil for a stop without one): the connection details' owner-key link
+    /// (MainActivity.showConnectionDetails: OWNER_REJECTED).
+    private(set) var stopFailure: SessionFailure?
     var isSimulated: Bool { transport.isSimulated }
 
     /// Called once per session when it opens (serial read), to update the saved scooter.
@@ -845,6 +848,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         s?.close()
         transport.shutdown()
         let note = onStopped?(failure)
+        stopFailure = failure
         heldNote = note ?? why
         phase = .stopped(note ?? why)
     }
