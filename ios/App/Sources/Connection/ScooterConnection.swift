@@ -453,6 +453,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     func transportSearching() { if !userClosed, !isStopped { phase = .searching } }
 
     func transportConnecting() {
+        linkIsUp = false
         guard !userClosed, !isStopped else { return }
         lossRecorded = false
         diagnostic(.CONNECT_ATTEMPT)
@@ -473,12 +474,19 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// and the attempt's 18 s window is over. Its negotiated MTU goes in the report's activity (BleController's
     /// "Bluetooth MTU" line) once per link.
     private func linkUp() {
-        let first = !linkCameUp
+        let first = !linkIsUp
         linkCameUp = true
+        linkIsUp = true
         guard let mtu = transport.mtu else { return }
-        reportMtu = mtu
+        onLinkMtu?(mtu)
         if first { activity(ConnectionReport.mtuLine(mtu)) }
     }
+    /// The link is up now (from didConnect until it ends): an attempt that begins over it (a window opened during the
+    /// retry delay) starts with the link already up (#809 r2).
+    private var linkIsUp = false
+    /// Each link's negotiated MTU, for the Couldn't connect report (kept with the scooter's journal, so a fresh
+    /// connection from Try again doesn't lose it).
+    var onLinkMtu: ((Int) -> Void)?
 
     func transportReady() {
         guard !userClosed, !isStopped else { return }
@@ -620,6 +628,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let reason = lossReason ?? .NATIVE_DISCONNECT, code = lossCode
         lossReason = nil
         lossCode = -1
+        linkIsUp = false
         // The attempt this link was (Find it nearby's tally) ends with this reason before anything below changes the
         // phase: the session's end can move it to reconnecting, which begins the next attempt (#809 r1 F04).
         endAttempt(reason)
@@ -640,6 +649,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
 
     func transportUnavailable(_ why: BluetoothAvailability) {
+        linkIsUp = false
         guard !userClosed, !isStopped else { return }
         // Bluetooth went off or was refused: the find is dropped (Android's findAt with connect() refusing first), so the
         // connection that comes back with Bluetooth goes to the saved scooter. Identify ends too (Android refuses it
@@ -771,8 +781,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         onActivityLine?(DiagnosticsEventLog.line(text, wallMs: Int64(Date().timeIntervalSince1970 * 1000)))
     }
 
-    /// The last link's negotiated MTU (the report's "mtu"), nil until a link came up on this connection.
-    private(set) var reportMtu: Int?
+
 
     /// The Model ID the Couldn't connect report names (BleController.advertisedModelId): the one advertised for this
     /// scooter, else the saved one.
@@ -1105,7 +1114,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private func beginAttempt() {
         guard !transport.isSimulated, !attemptOpen, !userClosed, !isStopped, ScooterConnection.trying(phase) else { return }
         attemptOpen = true
-        linkCameUp = false
+        linkCameUp = linkIsUp
         attemptToken += 1
         let token = attemptToken
         onAttempt?(.began)
@@ -1114,8 +1123,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             self.diagnostic(.CONNECT_TIMEOUT)
             self.endAttempt(.CONNECT_TIMEOUT)
             // A link that is up (not ready yet) ends on its own, at the owner-check deadline or a drop; its reconnect
-            // begins the next attempt, so no second window opens over the same link.
-            if self.linkCameUp { return }
+            // begins the next attempt, so no second window opens over the same link, and its drop isn't recorded as a
+            // second failure of this attempt (#809 r2).
+            if self.linkCameUp { self.lossRecorded = true; return }
             let delay = ScooterConnection.retryDelayMs(self.attemptRetries)
             self.attemptRetries += 1
             let next = self.attemptToken
