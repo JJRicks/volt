@@ -148,7 +148,8 @@ struct RangeSourceSheetView: View {
                                        followsRidingMode: model.followsRidingMode, introSeen: model.rangeIntroSeen) {
         case .exitSimulation: model.rides.notify(L.rangeExitSimulation)
         case .checking: model.rides.notify(L.rangeChecking)
-        case .retry: request()
+        // Retry reads the rides again rather than answering from the kept result (#750 r1 F05).
+        case .retry: request(fresh: true)
         case .moreRides: explaining = .more
         case .apply(let on, let follow, let intro):
             model.useLearnedRange(on)
@@ -162,14 +163,14 @@ struct RangeSourceSheetView: View {
     }
 
     /// RangeSourceSheet.request: one read at a time; a late answer for an older request or another scooter is dropped.
-    private func request() {
+    private func request(fresh: Bool = false) {
         guard !pending, model.activeScooter?.id.uuidString == profile else { return }
         pending = true
         result = nil
         requestedRevision = model.learnedRangeRevision
         requestId += 1
         let id = requestId
-        model.requestLearnedRange { next in
+        model.requestLearnedRange(fresh: fresh) { next in
             guard id == requestId, model.activeScooter?.id.uuidString == profile else { return }
             result = next
             pending = false

@@ -148,4 +148,87 @@ final class RangeSourceAppTests: XCTestCase {
         XCTAssertEqual(RangeSource.learned(profileId: other.id.uuidString, stored: settings.string(forKey: RangeSource.key(other.id.uuidString))), false)
         XCTAssertEqual(PrefsRegistry.App.rangeSource(scooter.id.uuidString)?.name, "range_source_" + scooter.id.uuidString)
     }
+    // MARK: #750 round 1 follow-ups
+
+    /// F01: right after reconnecting, before the scooter reports its battery, the learned range reads the kept battery
+    /// level Home shows; once the scooter reports, its own.
+    func testTheLearnedRangeReadsTheKeptBatteryAfterAReconnect() {
+        let kept = LastKnownReadings(capturedWallMs: 1_700_000_000_000, entries: [
+            .init(key: "battery_percent", value: "67 %", number: 67, sourceCmd: 0x90),
+            .init(key: "remaining_range_km", value: "40 km", number: 40, sourceCmd: 0x90)]).telemetry()
+        let early = LastKnownReadings(capturedWallMs: 1_700_000_060_000, entries: [
+            .init(key: "speed_kmh", value: "0 km/h", number: 0, sourceCmd: 0x92)]).telemetry()
+        XCTAssertNil(early.number("battery_percent"), "the session has no battery report yet")
+        XCTAssertEqual(ScooterConnection.shownBattery(early, kept: kept), 67, "the kept level, as Home shows it")
+        let reported = LastKnownReadings(capturedWallMs: 1_700_000_060_000, entries: [
+            .init(key: "battery_percent", value: "50 %", number: 50, sourceCmd: 0x90)]).telemetry()
+        XCTAssertEqual(ScooterConnection.shownBattery(reported, kept: kept), 50, "the scooter's own once it reports")
+        XCTAssertEqual(ScooterConnection.shownBattery(reported, kept: nil), 50)
+    }
+
+    /// F02: a request made after the rides changed never joins a replay of the old rides: each answer comes with the
+    /// generation its replay read.
+    func testARequestNeverJoinsAReplayOfOlderRides() throws {
+        try seedRides()
+        let rides = model.rides
+        rides.rangeQueue.suspend()
+        var first: Int?, second: Int?
+        rides.learnedRange(profile: scooter.id.uuidString) { _, generation in first = generation }
+        rides.rangeGeneration += 1
+        rides.learnedRange(profile: scooter.id.uuidString) { _, generation in second = generation }
+        rides.rangeQueue.resume()
+        let end = Date().addingTimeInterval(20)
+        while (first == nil || second == nil) && Date() < end {
+            rides.rangeQueue.sync {}
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertEqual(first, rides.rangeGeneration - 1, "the first replay read the old rides")
+        XCTAssertEqual(second, rides.rangeGeneration, "the later request got its own replay of the new rides")
+    }
+
+    /// Whether an answer came at once (kept) rather than from a replay.
+    private func answersAtOnce(fresh: Bool = false) -> Bool {
+        var now = false
+        var done = false
+        model.rides.learnedRange(profile: scooter.id.uuidString, fresh: fresh) { _, _ in done = true }
+        now = done
+        let end = Date().addingTimeInterval(20)
+        while !done && Date() < end {
+            model.rides.rangeQueue.sync {}
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertTrue(done)
+        return now
+    }
+
+    /// F03: a kept estimate is good for the day it was read on; the next day it is read again (Android's daily cache).
+    /// F05: Retry (fresh) reads the rides again even with an answer kept.
+    func testTheKeptEstimateLastsADayAndRetryReadsAgain() throws {
+        try seedRides()
+        var wall = Int64(Date().timeIntervalSince1970 * 1000)
+        model.rides.wallClock = { wall }
+        XCTAssertFalse(answersAtOnce(), "the first read replays the rides")
+        XCTAssertTrue(answersAtOnce(), "the same day: kept")
+        XCTAssertFalse(answersAtOnce(fresh: true), "Retry: read again")
+        wall += 86_400_000
+        XCTAssertFalse(answersAtOnce(), "the next day: read again")
+        XCTAssertTrue(answersAtOnce())
+        XCTAssertNotEqual(RideController.rangeDay(wall), RideController.rangeDay(wall - 86_400_000))
+        XCTAssertEqual(RideController.rangeDay(wall), RideController.rangeDay(wall + 1))
+    }
+
+    /// F07: Home's Range shortcut says Learned or Scooter and opens the Range source sheet.
+    func testTheRangeShortcutSaysTheSourceAndOpensTheSheet() throws {
+        let c = try connect()
+        let id = QuickAccessActions.featurePrefix + "range_algorithm"
+        let entry = try XCTUnwrap(HomeQuickActions.entry(id))
+        let scooterWords = CleanHomeQuickLogic.item(id, entry, connection: c, recording: false, learnedRange: false).spokenState
+        XCTAssertEqual(scooterWords, TextCatalog.string("dashboard_model_tile_range_scooter"))
+        let learnedWords = CleanHomeQuickLogic.item(id, entry, connection: c, recording: false, learnedRange: true).spokenState
+        XCTAssertEqual(learnedWords, TextCatalog.string("dashboard_model_tile_range_learned"))
+        var opened: [String] = [], sheet = 0
+        CleanHomeQuickLogic.perform(id, connection: c, rides: model.rides, open: { opened.append($0) }, rangeSource: { sheet += 1 })
+        XCTAssertEqual(sheet, 1, "the Range source sheet")
+        XCTAssertTrue(opened.isEmpty, "not Battery & charging")
+    }
 }

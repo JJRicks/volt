@@ -650,26 +650,48 @@ final class RideController: ObservableObject {
     /// or a tick, and the main thread never waits on it. Cached per scooter until a ride ends; callers asking while it
     /// runs share the one replay. Answered on the main thread; nil when the rides can't be read.
     func learnedRangeEstimate(profile: String, _ done: @escaping (LearnedRangeEstimate.Result?) -> Void) {
-        if let cached = rangeCache[profile], cached.generation == rangeGeneration { done(cached.result); return }
-        if rangeWaiting[profile] != nil { rangeWaiting[profile]?.append(done); return }
-        rangeWaiting[profile] = [done]
-        let wall = wallClock(), generation = rangeGeneration
+        learnedRange(profile: profile) { result, _ in done(result) }
+    }
+
+    /// The same, with the ride generation the answer's replay read: a request joins only a replay of the same rides on
+    /// the same day (#750 r1 F02), and an answer is kept for that generation and day only (Android recomputes daily,
+    /// F03). `fresh` skips the kept answer (Retry, F05).
+    func learnedRange(profile: String, fresh: Bool = false, _ done: @escaping (LearnedRangeEstimate.Result?, Int) -> Void) {
+        let wall = wallClock(), generation = rangeGeneration, day = Self.rangeDay(wall)
+        if !fresh, let cached = rangeCache[profile], cached.generation == generation, cached.day == day {
+            done(cached.result, generation)
+            return
+        }
+        let job = RangeJob(profile: profile, generation: generation, day: day)
+        if rangeWaiting[job] != nil { rangeWaiting[job]?.append(done); return }
+        rangeWaiting[job] = [done]
         let directory = root.appendingPathComponent("rides", isDirectory: true)
         let recording = active?.id
         rangeQueue.async { [weak self] in
             let result = try? RideLibrary.learnedRange(directory: directory, excluding: recording, profile: profile, now: wall)
             DispatchQueue.main.async {
                 guard let self else { return }
-                if let result, generation == self.rangeGeneration { self.rangeCache[profile] = (generation, result) }
-                let waiting = self.rangeWaiting.removeValue(forKey: profile) ?? []
-                for answer in waiting { answer(result) }
+                if let result, generation == self.rangeGeneration {
+                    self.rangeCache[profile] = (generation, day, result)
+                }
+                let waiting = self.rangeWaiting.removeValue(forKey: job) ?? []
+                for answer in waiting { answer(result, generation) }
             }
         }
     }
+
+    /// The local day a wall time falls on (days since the epoch in this time zone): a learned estimate is good for a day.
+    static func rangeDay(_ wallMs: Int64) -> Int64 {
+        let offset = Int64(TimeZone.current.secondsFromGMT(for: Date(timeIntervalSince1970: Double(wallMs) / 1000))) * 1000
+        let local = wallMs + offset
+        return local >= 0 ? local / 86_400_000 : (local - 86_399_999) / 86_400_000
+    }
+
+    private struct RangeJob: Hashable { let profile: String; let generation: Int; let day: Int64 }
     /// Tests: the range replay's queue, to hold it and prove nothing else waits behind it.
     let rangeQueue = DispatchQueue(label: "com.jjricks.volt.rides.range", qos: .utility)
-    private var rangeCache: [String: (generation: Int, result: LearnedRangeEstimate.Result)] = [:]
-    private var rangeWaiting: [String: [(LearnedRangeEstimate.Result?) -> Void]] = [:]
+    private var rangeCache: [String: (generation: Int, day: Int64, result: LearnedRangeEstimate.Result)] = [:]
+    private var rangeWaiting: [RangeJob: [(LearnedRangeEstimate.Result?, Int) -> Void]] = [:]
     /// A ride ending (kept, held or removed) makes the cached estimates old (ScooterService's capacityGeneration).
     var rangeGeneration = 0
     /// An automatic end (parked, went quiet, no motion, a charge): the off-reconnect hold reads it (AppModel+OffHold).

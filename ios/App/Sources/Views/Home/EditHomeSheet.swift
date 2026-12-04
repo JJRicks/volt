@@ -98,7 +98,7 @@ private struct QuickActionPicker: View {
         let own = HomeQuickActions.ownEntries(chargeAlertsOffered: d.map { ChargeAlertPolicy.offered($0) } ?? false)
         out.append((TextCatalog.string("hub_subject_ride"), own))
         for entry in QuickAccessActions.catalog() where !(own.contains { $0.id == entry.id }) {
-            if let key = entry.featureKey, let d, !HomeQuickActions.controlOffered(d, key) { continue }
+            if let key = entry.featureKey, let d, !HomeQuickActions.offered(d, key) { continue }
             // A shortcut to a page the iPhone doesn't have yet (Search, Experimental controls, Data storage) isn't offered.
             if let page = HubRoutes.pageFor(entry.id), !AreaRegistry.shared.hasPage(page) { continue }
             if let i = out.firstIndex(where: { $0.0 == entry.group }) { out[i].1.append(entry) } else { out.append((entry.group, [entry])) }
