@@ -114,12 +114,14 @@ struct SettingTilesWidget: View {
     let ids: [String]
     @ObservedObject var connection: ScooterConnection
     let actions: WidgetActions
+    @EnvironmentObject private var model: AppModel
 
     var body: some View {
         HStack(spacing: WidgetsGrid.gap) {
             ForEach(Array(ids.enumerated()), id: \.element) { index, id in
                 if let entry = QuickAccessActions.find(id) {
-                    SettingTile(entry: entry, lead: index == 0, connection: connection, tap: { actions.quick(id) })
+                    SettingTile(entry: entry, lead: index == 0, connection: connection, alerts: model.chargeAlerts,
+                                tap: { actions.quick(id) })
                 }
             }
         }
@@ -134,12 +136,17 @@ enum SettingTileWords {
     }
 }
 
-private struct SettingTile: View {
+struct SettingTile: View {
     let entry: QuickAccessActions.Entry
     let lead: Bool
     @ObservedObject var connection: ScooterConnection
+    /// The Battery alerts tile redraws when the alerts change, as Clean Home's action does (#813 r2 F09).
+    @ObservedObject var alerts: ChargeAlertHub
     let tap: () -> Void
     @EnvironmentObject private var model: AppModel
+    /// Each tile's last drawn value by id, for the tests (as LimitedModelBanner.appearances).
+    nonisolated(unsafe) static var drawn: [String: String] = [:]
+    static func note(_ id: String, _ value: String) { drawn[id] = value }
 
     /// QuickAccessGrid.tileLabel: Top speed's and Charge schedule's own short names, the control's tile rung, else the
     /// shortcut's short name.
@@ -187,14 +194,14 @@ private struct SettingTile: View {
             return Look(value: words, live: bar.live, toggle: false, on: false, available: bar.live && !bar.pending)
         }
         if entry.featureKey == "range_algorithm" {
-            let live = connection.controls.live
-            let learned = live && model.activeScooter != nil && model.usesLearnedRange
-            let words = TextCatalog.string(learned ? "dashboard_model_tile_range_learned" : "dashboard_model_tile_range_scooter")
-            return Look(value: words, live: live, toggle: false, on: false, available: live)
+            // The saved Range source whenever a scooter is chosen, connected or not (Clean Home's item; #813 r2 F07).
+            let chosen = model.activeScooter != nil
+            let words = TextCatalog.string(chosen && model.usesLearnedRange ? "dashboard_model_tile_range_learned" : "dashboard_model_tile_range_scooter")
+            return Look(value: words, live: chosen, toggle: false, on: false, available: chosen)
         }
         if entry.id == QuickAccessActions.chargeAlertsId {
-            let offered = model.chargeAlerts.offered
-            let words = CleanHomeQuickLogic.alertsState(offered: offered, model.chargeAlerts.settings).1 ?? L.noReading
+            let offered = alerts.offered
+            let words = CleanHomeQuickLogic.alertsState(offered: offered, alerts.settings).1 ?? L.noReading
             return Look(value: words, live: offered, toggle: false, on: false, available: offered)
         }
         return nil
@@ -202,6 +209,7 @@ private struct SettingTile: View {
 
     var body: some View {
         let l = look()
+        let _ = SettingTile.note(entry.id, l.value)
         let highlight = lead && l.live
         let ink: Color = highlight ? .white : l.live ? VoltPalette.text : VoltPalette.muted
         Button(action: tap) {

@@ -397,5 +397,71 @@ final class WidgetsHomeTests: XCTestCase {
         w.color = 9
         XCTAssertEqual(WidgetCard.ink(w), red, "an unknown colour draws as the first")
     }
+
+    /// #813 r2 F06: a Lock tile's tap refused at once (another change in flight) says why, with no lock bar on Home to
+    /// show it; the tap still goes through the lock bar's write (panel.lock).
+    func testARefusedLockFromATileIsSaid() throws {
+        let c = model.startSimulation(charge: SimulationScene.Charge(startPercent: 78, limit: 100))
+        clock.advance(3_000)
+        let row = try XCTUnwrap(c.controls.sections.flatMap(\.rows).first { r in
+            r.kind == .toggle && r.current != nil && !r.pending && r.enabled
+        })
+        let target = row.current == row.options.first?.value ? row.options.last!.value : row.options.first!.value
+        guard case .sent = c.change(row.key, to: target) else { return XCTFail("the other change didn't go") }
+        let before = model.rides.message?.serial ?? 0
+        CleanHomeQuickLogic.perform("feature:lock", connection: c, rides: model.rides, open: { XCTFail("opened \($0)") })
+        XCTAssertEqual(model.rides.message?.text, ControlsText.waitCurrentChange)
+        XCTAssertGreaterThan(model.rides.message?.serial ?? 0, before)
+        XCTAssertFalse(c.controls.lock.pending, "nothing sent")
+        // Once that change is done, the tap goes and says nothing.
+        clock.advance(3_000)
+        let said = model.rides.message?.serial
+        CleanHomeQuickLogic.perform("feature:lock", connection: c, rides: model.rides, open: { XCTFail("opened \($0)") })
+        XCTAssertTrue(c.controls.lock.pending)
+        XCTAssertEqual(model.rides.message?.serial, said)
+    }
+
+    /// #813 r2 F03: a new overview card's Save resets Home style's two only when it still ends on the stock pair.
+    func testANewCardResetsHomeOnlyOnTheStockPair() {
+        let w = DashboardConfig.Widget(id: "o", type: "overview")
+        w.keys = HomeReadings.defaults
+        XCTAssertTrue(WidgetOptionsSheet.forgetsHome(armed: true, w))
+        XCTAssertFalse(WidgetOptionsSheet.forgetsHome(armed: false, w))
+        w.keys = Array(HomeReadings.defaults.reversed())
+        XCTAssertFalse(WidgetOptionsSheet.forgetsHome(armed: true, w), "a later pick of another pair disarms it")
+        let tiles = DashboardConfig.Widget(id: "t", type: "tiles")
+        tiles.keys = HomeReadings.defaults
+        XCTAssertFalse(WidgetOptionsSheet.forgetsHome(armed: true, tiles))
+    }
+
+    /// #813 r2 F07: the Range estimate tile shows the saved Range source with the scooter off, too.
+    @MainActor func testRangeTileShowsTheSavedSourceOffline() throws {
+        let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+        model.store.put(scooter)
+        model.showIdle(scooter.id)
+        let c = try XCTUnwrap(model.connection)
+        XCTAssertNotEqual(c.phase, .ready)
+        model.useLearnedRange(true)
+        XCTAssertTrue(model.usesLearnedRange)
+        let entry = try XCTUnwrap(QuickAccessActions.catalog().first { $0.featureKey == "range_algorithm" })
+        SettingTile.drawn = [:]
+        WidgetsHomeTests.host(SettingTile(entry: entry, lead: false, connection: c, alerts: model.chargeAlerts, tap: {}), model)
+        XCTAssertEqual(SettingTile.drawn[entry.id], TextCatalog.string("dashboard_model_tile_range_learned"))
+    }
+
+    /// A view on screen in a window for a moment, so it draws and follows what it observes.
+    @MainActor static func host<V: View>(_ view: V, _ model: AppModel, run: () -> Void = {}) {
+        let host = UIHostingController(rootView: view.environmentObject(model).environmentObject(Router()))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 200))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        func spin() { let end = Date().addingTimeInterval(0.4); while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) } }
+        spin()
+        run()
+        spin()
+        window.isHidden = true
+        window.rootViewController = nil
+    }
 }
 

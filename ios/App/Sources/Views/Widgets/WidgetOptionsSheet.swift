@@ -198,11 +198,17 @@ struct WidgetOptionsSheet: View {
         ("dashboard_color_rose", Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0xFF6B6E) : UIColor(hex: 0xC21F2E) }))
     ]
 
+    /// A new card's Save resets Home style's two only if a stock-pair pick armed it and the card still ends on the stock
+    /// pair: a later pick of another pair disarms it (#813 r2 F03).
+    static func forgetsHome(armed: Bool, _ widget: DashboardConfig.Widget) -> Bool {
+        armed && widget.type == "overview" && HomeReadings.followsHome(widget.keys)
+    }
+
     private var saveButton: some View {
         Button {
             applyTitle()
             if adding {
-                if editor.add(widget), forgetHomeAtSave { model.forgetHomeReadings() }
+                if editor.add(widget), WidgetOptionsSheet.forgetsHome(armed: forgetHomeAtSave, widget) { model.forgetHomeReadings() }
             } else { editor.optionsChanged() }
             dismiss()
         } label: {
