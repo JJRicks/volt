@@ -98,7 +98,8 @@ final class SearchTests: XCTestCase {
         var wanted: [String: Set<String>] = [:]
         var anchorless: [String] = []
         for entry in index {
-            guard let place = SearchDestination.place(entry), entry.target != .ride else { continue }
+            // Rides open their details; a reading opens Data with that row alone (testAReadingOpensDataWithThatRowAlone).
+            guard let place = SearchDestination.place(entry), entry.target != .ride, entry.target != .reading else { continue }
             guard let anchor = place.anchor else {
                 // A result for a row with nowhere to land would open its page without the row (round 1 F09).
                 if entry.kind == .setting && !SearchDestination.wholePage.contains(entry.key ?? "") { anchorless.append(entry.id) }
@@ -181,7 +182,26 @@ final class SearchTests: XCTestCase {
         XCTAssertTrue(all.contains { $0.kind == .page } && all.contains { $0.kind == .ride })
         XCTAssertFalse(all.contains { $0.anchor == "cruise_control" })
         XCTAssertNil(model.connection)
-        XCTAssertFalse(all.contains { $0.key == "lock" }, "no connection: Security draws no lock bar to land on")
+        let lock = all.first { $0.key == "lock" }
+        XCTAssertEqual(lock.flatMap { SearchDestination.place($0) }, SearchDestination.Place(route: Route(HubPages.security), anchor: "lock"),
+                       "Security's lock bar shows without a connection too")
+        XCTAssertTrue(drawn(Route(HubPages.security)).contains("lock"))
+    }
+
+    /// HubNav.Args.reading on Data (StatsScreen.pinned): Readings, with that row alone and its name in the field; nothing
+    /// saved (the owner's own search and section stay as they were for the next visit).
+    func testAReadingOpensDataWithThatRowAlone() {
+        simulate()
+        let voltage = index.first { $0.kind == .reading && $0.anchor == "voltage_v" } ?? index.first { $0.kind == .reading }
+        guard let entry = voltage, let key = entry.anchor else { return XCTFail("no reading result") }
+        XCTAssertEqual(SearchDestination.place(entry)?.route.page, HubPages.data)
+        let savedQuery = settings.string(forKey: StatsKeys.query)
+        SearchLanding.shared.askReading(key)
+        let rows = drawn(Route(HubPages.data))
+        let readingKeys = Set(model.connection!.readings.groups.flatMap(\.metrics).map(\.key))
+        XCTAssertEqual(rows.intersection(readingKeys), [key], "that row alone")
+        XCTAssertNil(SearchLanding.shared.takeReading(), "taken once")
+        XCTAssertEqual(settings.string(forKey: StatsKeys.query), savedQuery, "the owner's own search is kept")
     }
 
     /// Round 1 F09: what the iPhone doesn't draw is never listed, whatever the query (the PIN and proximity unlock, their

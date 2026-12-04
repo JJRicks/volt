@@ -121,6 +121,8 @@ struct AppSettingsRoot: ViewModifier {
             // Router's, so the same pages come back.
             .id(key)
             .environment(\.locale, AppSettingsState.displayLocale)
+            // Every switch plays Android's toggle haptic on the rider's flip (Haptics.FeedbackSwitch).
+            .toggleStyle(VoltSwitchStyle())
             .onAppear { AppSettingsState.applyAppearance(theme) }
             .onChange(of: theme) { _, new in AppSettingsState.applyAppearance(new) }
     }
@@ -145,6 +147,46 @@ struct AppSettingsRoot: ViewModifier {
 /// Every haptic Volt plays obeys Settings › Haptic feedback (Haptics.enabled: haptics_enabled, on by default).
 enum VoltHaptics {
     static var enabled: Bool { AppSettingsState.prefs.get(PrefsRegistry.App.hapticsEnabled) ?? true }
+    /// What was played, for tests: "tick", "toggle-on", "toggle-off".
+    @MainActor static var played: [String] = []
+
+    /// Haptics.tick: a selection moved one step (a segment chosen, a top speed tapped).
+    @MainActor static func tick() {
+        guard enabled else { return }
+        played.append("tick")
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
+
+    /// Haptics.toggle: a switch flipped by the rider, toward the side asked for (Android's TOGGLE_ON / TOGGLE_OFF: a
+    /// firmer click on, a lighter one off).
+    @MainActor static func toggle(_ on: Bool) {
+        guard enabled else { return }
+        played.append(on ? "toggle-on" : "toggle-off")
+        UIImpactFeedbackGenerator(style: on ? .rigid : .light).impactOccurred(intensity: on ? 0.7 : 0.5)
+    }
+}
+
+/// Every switch in the app (Haptics.FeedbackSwitch): the rider's flip plays the toggle haptic for the side asked for,
+/// even when a scooter setting then puts the switch back until the scooter replies; a change from code stays silent.
+/// Set once at the app's root, so each Toggle gets it.
+struct VoltSwitchStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Toggle(isOn: Binding(get: { configuration.isOn }, set: { on in
+            VoltHaptics.toggle(on)
+            configuration.isOn = on
+        })) { configuration.label }
+        .toggleStyle(.switch)
+    }
+}
+
+extension Binding where Value: Equatable {
+    /// A segmented choice (SegmentedSelector): a new selection by the rider ticks.
+    @MainActor func ticking() -> Binding<Value> {
+        Binding(get: { wrappedValue }, set: { new in
+            if new != wrappedValue { VoltHaptics.tick() }
+            wrappedValue = new
+        })
+    }
 }
 
 private struct VoltFeedback<Trigger: Equatable>: ViewModifier {

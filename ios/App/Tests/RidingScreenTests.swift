@@ -120,14 +120,38 @@ final class RidingScreenTests: XCTestCase {
         XCTAssertEqual(app.connection?.phase, .ready)
     }
 
+    /// Waits for the ride library's first open, which runs on the rides queue and lands on the main thread: a start
+    /// before it says noStorage. A fixed settle() was too short on GitHub's slower runner (#753's app job, Dec 3).
+    /// Real time only bounds a hang; nothing here is timed.
+    private func awaitLibrary() {
+        let deadline = Date().addingTimeInterval(30)
+        while !app.rides.storageReady && Date() < deadline { app.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertTrue(app.rides.storageReady, "the ride library opened")
+    }
+
     private func open(wall: Int64 = 1_783_000_000_000, zone: TimeZone = TimeZone(identifier: "America/Boise")!) -> RidingModel {
         let m = RidingModel(app: app, clock: clock, settings: settings, phone: owner, wall: { [unowned self] in wall + self.clock.nowMs },
                             zone: { zone })
         m.start()
-        // Range at this pace's learned prior answers from the recorder's queue: let it land before anything is compared.
-        app.rides.drain(); settle()
+        // Range at this pace's learned prior answers from the range replay's own queue (RideController.rangeQueue, #725 r2),
+        // not the recorder's: wait, bounded, until it has landed, so it never lands between a snapshot and the reference
+        // it's compared with (the #760 CI failure: range_at_pace "—" against "0 mi"). The same bounded wait as #753's
+        // awaitLibrary, for the prior.
+        awaitPrior(m)
         return m
     }
+
+    private func awaitPrior(_ m: RidingModel, file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(30)
+        while !m.session.priorSet && Date() < deadline {
+            app.rides.rangeQueue.sync {}
+            app.rides.drain()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertTrue(m.session.priorSet, "the learned prior landed", file: file, line: line)
+        settle()
+    }
+
 
     /// What the formatter gives for this content now, from the model's own session (the reference the view must equal).
     private func expected(_ m: RidingModel, _ content: String) -> RidingShown {
@@ -485,6 +509,7 @@ final class RidingScreenTests: XCTestCase {
         connect()
         let host = hostOnThisApp()
         let m = host.open(app)!
+        awaitLibrary()
         XCTAssertEqual(app.rides.start(), .started)
         settle()
         for i in 0..<60 { transport.ride(speedTenths: 150); clock.advance(1_000); app.rides.tick(); if i % 10 == 0 { settle() } }
@@ -641,6 +666,7 @@ final class RidingScreenTests: XCTestCase {
     /// never held behind a long history, and the main thread never waits on it.
     func testAStartIsNotHeldBehindTheRangeReplay() {
         connect()
+        awaitLibrary()
         app.rides.rangeQueue.suspend()
         let m = RidingModel(app: app, clock: clock, settings: settings, phone: owner)
         m.start()

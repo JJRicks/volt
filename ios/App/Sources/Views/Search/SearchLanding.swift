@@ -33,6 +33,11 @@ final class SearchLanding: ObservableObject {
 
     func ask(page: String, anchor: String?) { pending = anchor.map { Landing(page: page, anchor: $0) } }
 
+    /// A reading result's key, for Data to show that row alone (HubNav.Args.reading); taken once.
+    private(set) var reading: String?
+    func askReading(_ key: String) { reading = key }
+    func takeReading() -> String? { defer { reading = nil }; return reading }
+
     /// The anchor asked for this page, now taken (each landing happens once).
     func take(_ page: String?) -> String? {
         guard let page, let pending, pending.page == page else { return nil }

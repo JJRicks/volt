@@ -199,13 +199,13 @@ and refuses every such frame.
   value (not finite, beyond a four-byte field (2^32), a percentage outside 0...100) is dropped on restore.
 - **Search lists only what the iPhone draws.** Its index is Android's (HubSearch and HubSearchTables), gated by the
   iPhone's own pages: controls from its ControlPanel snapshot, pages it registers, and rows it draws. A result for a
-  row the iPhone doesn't have yet (the update checks, Map settings, ride auto-save, Service › Reports, Keep on while
-  charging, the headlight and clock rows, the handlebar PIN, proximity unlock and their link while Security hides them,
+  row the iPhone doesn't have yet (the update checks, Map settings, ride auto-save, the headlight and clock rows, the
+  handlebar PIN, proximity unlock and their link while Security hides them,
   Scooter name until My scooters can rename) is left out (`SearchDestination.notOnPhone`, which SearchTests checks is
-  still missing, and every result for a row must land on a row its page draws); the lock is listed only with a
-  connection, since Security draws its lock bar only then; Battery modes and Estimates & charger are sections of Battery & charging on the iPhone, so their
+  still missing, and every result for a row must land on a row its page draws); Language is listed once Settings
+  offers it; Battery modes and Estimates & charger are sections of Battery & charging on the iPhone, so their
   results land there; End rides automatically and Record rides automatically land where the iPhone has them, in My
-  scooters' Connection & recording card. A reading opens Data at its row (flashed) rather than Readings with that row alone, and a
+  scooters' Connection & recording card. A reading opens Data's Readings with that row alone and its name in the field, as Android's, and a
   saved reading has no "Last seen" line of its own (the page's connection line says it). Swift has no Unicode script
   property, so `displayFold` names the Latin, Greek and Cyrillic blocks whose accents it strips.
 - **The advertised model ID comes from the manufacturer data**, which iOS hands over already parsed. Android's fallback
@@ -291,6 +291,7 @@ or `ParityExport.main`), so exporters added in parallel don't conflict.
 | `controls-v1.json` | From `tests/ParityExportControls.java`: the catalogue and its builders, `validPayload` over every short payload, 1124 descriptors (every official-app and named model ID by region, firmware and identity) with their facts and rules, decisions and admissions with boundary values and frame bytes, the write gate by origin, `ScooterPowerState`, `KeepOnCharging`, the line-up and the simulator's models |
 | `models-v1.json` | The advertised model ID, and the model layer for serial and model ID combinations |
 | `controls-ui-v1.json` | `ControlsPages` (every page's rows, cards, links and Lab entries, `pageOf`) and the rows each of 53 models offers by MainActivity's rules (`tests/ParityExportControlsUi.java`) |
+| `data-tabs-v1.json` | Data's tabs (`tests/ParityExportDataTabs.java`): `StatsFavouriteOrder` over 8 tables (resolve, 76 moves, encode), the chart windows and their words, unit symbols, the simulation's parked chart previews (960 values), `ChartScale` on a relative axis for 66 synthetic series, the Overview's range headline (33) and words, and Diagnostics' payload block with the commands it hides |
 | `connection-v1.json` | `WorkReasons` over all 64 reason combinations with every answer, the ten-second background deadline, and the Background connection switch's key, default and English (`tests/ParityExportConnection.java`) |
 | `app-v1.json` | Model names and drive-mode name tables for serial and model ID combinations, typed owner keys, the simulator's serial region (`tests/ParityExportApp.java`) |
 | `rides-v1.json` | `tests/ParityExportRides.java`: PowerSign sequences; the live range over LiveRangeScenarios' rides and hand-made edges (compared within 1e-9 relative: it uses `exp`); the learned range over LearnedRangeEstimateTest's fixtures; 59 rides' summaries, evidence and shown text from their journal rows; 60 short rides through the keep rule; six rides' chart series (preview and full); the automatic ends; the riding totals across midnight, week, month and DST edges; the ladder and the averages |

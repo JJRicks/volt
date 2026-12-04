@@ -13,11 +13,14 @@ charging-views	ParityExportChargingViews.build
 connection	ParityExportConnection.connection
 controls	ParityExportControls.controls
 controls-ui	ParityExportControlsUi.build
+data-tabs	ParityExportDataTabs.build
+diagnostics	ParityExportDiagnostics.build
 frames	ParityExport.frames
 home	ParityExportHome.build
 maintenance	ParityExportMaintenance.build
 models	ParityExport.models
 odometer-carry	ParityExportOdometerCarry.build
+option-text	ParityExportOptionText.build
 phone-journal	ParityExportPhoneJournal.build
 prefs	ParityExportPrefs.build
 readings	ParityExport.readings

@@ -97,6 +97,8 @@ struct PhoneSearchGates: HubSearch.Gates {
         case HubSearchTables.rowScheduleTest: return model.chargeSchedule.testOffered
         case HubSearchTables.rowCharger: return model.connection.map { ChargerRow.offered($0) } ?? false
         case HubSearchTables.rowChargeAlert, HubSearchTables.rowLowAlert: return model.chargeAlerts.offered
+        // keepOnOffered: Battery & charging draws the row only where it's offered (KeepOnRowContent).
+        case HubSearchTables.rowKeepOn: return model.keepOn.offered
         default: return !SearchDestination.notOnPhone.contains(id)
         }
     }
@@ -123,7 +125,6 @@ enum SearchDestination {
     static let notOnPhone: Set<String> = [
         HubSearchTables.rowHeadlightInfo,          // the headlight's power-button row isn't on the iPhone's Lights & sound
         HubSearchTables.rowClockSync,              // no Sync scooter clock row on the iPhone
-        HubSearchTables.rowKeepOn,                 // Keep the scooter on while charging comes with #753
         HubSearchTables.settingUpdateAuto,         // updates come from the App Store
         HubSearchTables.settingCheckUpdates,
         HubSearchTables.settingRecordBackground,   // the iPhone records in the background without a switch
@@ -132,7 +133,6 @@ enum SearchDestination {
         HubSearchTables.settingMapStyle,           // Map settings aren't on the iPhone yet
         HubSearchTables.settingJustBackMap,
         HubSearchTables.settingMapStorage,
-        HubSearchTables.settingReportIssue,        // Service › Reports isn't on the iPhone yet
         "pin", "proximity_key",                    // Security hides the handlebar PIN and proximity unlock for now
         HubSearchTables.rowSecurityLink,           // and so its PIN & proximity unlock link
         HubSearchTables.rowScooterName,            // My scooters has no rename yet
@@ -174,8 +174,8 @@ extension AppModel {
         index += HubSearch.settings(gates)
         index += readingEntries(units: units, temperature: temperature)
         index += rideEntries(units: units)
-        // HubSearch lists the lock always, as Android's lock bar always shows; Security draws it only with a connection.
-        if connection == nil { index.removeAll { $0.key == "lock" } }
+        // Settings draws its Language row only once languages are offered (placeLanguageRow).
+        if !AppLanguages.offered() { index.removeAll { $0.key == HubSearchTables.settingLanguage } }
         return index.filter { SearchDestination.place($0) != nil }
     }
 
@@ -188,12 +188,14 @@ extension AppModel {
             for metric in group.metrics {
                 let key = metric.key
                 let signed = c.readings.currentSigned
-                let name = ReadingsList.label(metric, signed: signed)
-                let full = ReadingsList.label(metric, signed: signed, full: true), groupName = L.group(group.name)
+                let product = c.driveModeProduct
+                let name = ReadingsSection.label(metric, signed: signed, driveModeProduct: product)
+                let full = ReadingsSection.label(metric, signed: signed, full: true, driveModeProduct: product), groupName = L.group(group.name)
                 let english = name + " " + metric.label + " " + group.name + " " + full + " " + groupName
                 entries.append(HubSearch.reading(key, english: english, shown: name, words: [full, groupName], value: { [weak c] in
                     guard let c, let now = c.readings.groups.lazy.flatMap(\.metrics).first(where: { $0.key == key }) else { return nil }
-                    return ReadingsList.value(now, signed: c.readings.currentSigned, units: units, temperature: temperature)
+                    return ReadingsSection.value(now, signed: c.readings.currentSigned, units: units, temperature: temperature,
+                                                 driveModeProduct: c.driveModeProduct)
                 }, live: { [weak c] in
                     guard let c else { return false }
                     return c.readings.liveKeys.contains(key)

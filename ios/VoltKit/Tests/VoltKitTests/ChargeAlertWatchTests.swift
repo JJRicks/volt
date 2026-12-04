@@ -25,7 +25,7 @@ final class ChargeAlertWatchTests: XCTestCase {
         // Launched again with a watch begun nearly 12 hours before: it keeps that start and ends at the first one's limit.
         let relaunched = saved()
         let since = wall + 1_000 - ChargeAlertPolicy.HOLD_MS + 60_000
-        relaunched.restoreWatch(sinceWall: since)
+        relaunched.restoreWatch(sinceWall: since, sessionStart: 60)
         XCTAssertEqual(step(relaunched, 500, .lost), .none, "no link yet: nothing watched, the start kept for later")
         XCTAssertEqual(relaunched.watchWall, 0)
         XCTAssertEqual(step(relaunched, 1_000), .none)
@@ -39,19 +39,19 @@ final class ChargeAlertWatchTests: XCTestCase {
 
     func testANewChargeOrStopWatchingForgetsTheSavedStart() {
         let skipped = saved()
-        skipped.restoreWatch(sinceWall: wall - ChargeAlertPolicy.HOLD_MS)
+        skipped.restoreWatch(sinceWall: wall - ChargeAlertPolicy.HOLD_MS, sessionStart: 60)
         skipped.skip()
         XCTAssertFalse(skipped.chargePending())
         // A new charge (the battery well below the saved best ends that one): counted from now.
         let next = ChargeAlertPolicy(.init(true, 80, false, 20, true, false),
                                      ChargeAlertPolicy.State.decode("session=1;start=60;best=70;fired=0;seen=\(wall);low=0"))
-        next.restoreWatch(sinceWall: wall - ChargeAlertPolicy.HOLD_MS)
+        next.restoreWatch(sinceWall: wall - ChargeAlertPolicy.HOLD_MS, sessionStart: 60)
         XCTAssertEqual(next.step(1_000, wall + 1_000, true, true, .connected, 1, 1_000, 40, 1_000), .none)
         XCTAssertTrue(next.watching())
         XCTAssertEqual(next.watchWall, wall + 1_000)
         // A start later than now (a clock set back) is ignored.
         let ahead = saved()
-        ahead.restoreWatch(sinceWall: wall + 10 * 60_000)
+        ahead.restoreWatch(sinceWall: wall + 10 * 60_000, sessionStart: 60)
         _ = step(ahead, 1_000)
         XCTAssertEqual(ahead.watchWall, wall + 1_000)
     }
@@ -72,5 +72,33 @@ final class ChargeAlertWatchTests: XCTestCase {
         let back = saved()
         _ = step(back, 1_000); _ = step(back, 2_000, .reconnecting); _ = step(back, 3_000)
         XCTAssertEqual(back.pausedDeadline(), 0, "the link came back")
+    }
+
+    /// #751 F04, F10, F11: the saved start belongs to its charge; every way that charge's watch ends forgets it.
+    func testTheSavedStartIsTiedToItsChargeAndForgottenWhenItsWatchEnds() {
+        let other = saved()
+        other.restoreWatch(sinceWall: wall - 60_000, sessionStart: 55)
+        XCTAssertFalse(other.watchRestorePending, "saved with another charge (start 55): dropped")
+        XCTAssertEqual(saved().sessionStart, 60)
+        let off = saved()
+        off.restoreWatch(sinceWall: wall - 60_000, sessionStart: 60)
+        XCTAssertTrue(off.watchRestorePending)
+        off.settings(.init(false, 80, false, 20, true, false))
+        XCTAssertFalse(off.watchRestorePending, "the alert switched off (idle)")
+        let fired = ChargeAlertPolicy(.init(true, 80, false, 20, true, false),
+                                      ChargeAlertPolicy.State.decode("session=1;start=60;best=79;fired=0;seen=\(wall);low=0"))
+        fired.restoreWatch(sinceWall: wall - 60_000, sessionStart: 60)
+        XCTAssertEqual(fired.step(1_000, wall + 1_000, true, true, .connected, 1, 1_000, 80, 1_000), .charge)
+        XCTAssertFalse(fired.watchRestorePending, "an alert ends the watch")
+        // Restored past its 12 hours: capped at once, and nothing left to restore (the app then forgets the saved start).
+        let capped = saved()
+        capped.restoreWatch(sinceWall: wall - ChargeAlertPolicy.HOLD_MS - 60_000, sessionStart: 60)
+        XCTAssertEqual(step(capped, 1_000), .timeLimit)
+        XCTAssertFalse(capped.watchRestorePending)
+        XCTAssertEqual(capped.watchWall, 0)
+        capped.resume()
+        XCTAssertEqual(step(capped, 2_000), .none)
+        XCTAssertTrue(capped.watching(), "opening Volt lets the watch hold again, counted from now")
+        XCTAssertEqual(capped.watchWall, wall + 2_000)
     }
 }

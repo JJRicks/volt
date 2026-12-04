@@ -1,7 +1,7 @@
 // The Hub's search page (HubSearchScreen.java), opened by Home's search button: one field that finds any page, setting
 // or control, live reading (with its value now) or ride by name, each result with the path of pages it lives in.
 // Tapping a result opens its page, which brings the row on screen and flashes it once (SearchLanding); a reading opens
-// Data at its row, a ride opens its details. While the field is empty the page lists Home's seven subjects.
+// Data's Readings with that row alone (StatsScreen.pinned), a ride opens its details. While the field is empty the page lists Home's seven subjects.
 //
 // As the Layout Plan's mock-up: the field at the very top with Cancel beside it and no page header (HubSearch.headerHidden
 // with Cancel), the groups right under it with no count line (only "No matches"; the count is spoken with the field),
@@ -10,8 +10,7 @@
 // the keyboard away.
 //
 // Differences: Android's tabletop-posture pane (a folding phone's hinge) has no iPhone counterpart; a saved reading's
-// "Last seen" line under its value waits for the readings' own capture times (the page's connection line says it);
-// a reading opens Data at its row (flashed) rather than Readings showing that row alone, which waits for Data's tabs.
+// "Last seen" line under its value waits for the readings' own capture times (the page's connection line says it).
 
 import Combine
 import SwiftUI
@@ -106,6 +105,7 @@ struct HubSearchScreen: View {
         // The keyboard would cover the page that opens.
         focused = false
         SearchLanding.shared.ask(page: place.route.page, anchor: place.anchor)
+        if entry.target == .reading, let key = entry.anchor { SearchLanding.shared.askReading(key) }
         router.path.append(place.route)
     }
 }

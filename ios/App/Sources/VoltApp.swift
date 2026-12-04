@@ -9,6 +9,9 @@ struct VoltApp: App {
     @UIApplicationDelegateAdaptor(VoltAppDelegate.self) private var appDelegate
 
     init() {
+        // The next crash's note for a report's diagnostics file (CrashRecord.install; not under test, where XCTest's own
+        // handlers stay).
+        if NSClassFromString("XCTestCase") == nil { CrashReporter.install(file: AppModel.crashFile, appVersion: AppModel.appVersion) }
         // Before anything opens a store or reads a setting, a scooter, a ride or a recording (AppBackupHost).
         AppBackupHost.launch()
         // Made now, not when SwiftUI first reads it (StateObject's wrappedValue is an autoclosure): the model, and with it

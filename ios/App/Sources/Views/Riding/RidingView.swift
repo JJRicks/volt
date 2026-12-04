@@ -140,38 +140,94 @@ struct RidingTopBar: View {
     var body: some View {
         let hidden = RidingTopBar.hidden(alertOver: alertOver)
         HStack(spacing: 10) {
-            RidingDisc(symbol: "chevron.left", spoken: TextCatalog.string("riding_back"), action: leave)
+            RidingDisc(glyph: .back, spoken: TextCatalog.string("riding_back"), action: leave)
                 .accessibilityHidden(hidden.contains(.back))
             RidingStatusPill(snapshot: s).padding(.leading, 2)
                 .accessibilityHidden(hidden.contains(.status))
             if let code = s.warning { RidingWarningChip(code: code).accessibilityHidden(hidden.contains(.warning)) }
             if s.stoppedShown {
-                RidingDisc(symbol: "slider.horizontal.3", spoken: TextCatalog.string("riding_layout_choose"), action: openEditor)
+                RidingDisc(glyph: .tune, spoken: TextCatalog.string("riding_layout_choose"), action: openEditor)
                     .accessibilityHidden(hidden.contains(.tune))
                     .transition(.scale.combined(with: .opacity))
             }
-            RidingDisc(symbol: s.night ? "moon.fill" : "moon", spoken: s.nightSpoken, action: { model.toggleNight() })
+            RidingDisc(glyph: .moon(filled: s.night), spoken: s.nightSpoken, action: { model.toggleNight() })
                 .accessibilityHidden(hidden.contains(.moon))
         }
         .animation(RidingModel.reduceMotion() ? nil : .easeInOut(duration: 0.25), value: s.stoppedShown)
     }
 }
 
-/// A 56 pt round control on the raised colour (Android's disc()).
+/// A 56 pt round control (Android's disc()): the surface colour in dark, raised in light, with its line glyph in the
+/// text colour.
 struct RidingDisc: View {
-    let symbol: String
+    let glyph: RidingDiscGlyph
     let spoken: String
     let action: () -> Void
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
+        let fill = scheme == .dark ? VoltPalette.surface : VoltPalette.raised
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 22, weight: .semibold))
+            glyph.view(knockout: fill)
                 .foregroundStyle(VoltPalette.text)
                 .frame(width: RidingMetrics.touch, height: RidingMetrics.touch)
-                .background(Circle().fill(VoltPalette.raised))
+                .background(Circle().fill(fill))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(spoken)
+    }
+}
+
+/// The discs' glyphs as Android draws them: back (Ui's chevron, 26 dp), tune (Ui's three sliders, 24 dp), the moon
+/// (RidingNight.Moon, 26 dp: a 9-unit disc less a 7.5-unit bite, outlined at 1.8, filled while night vision is on) and
+/// the brightness slider's bold − and + (RidingDisplay.Sign, 24 dp, 3.5 dp round strokes 3 dp in).
+enum RidingDiscGlyph: Equatable {
+    case back, tune, moon(filled: Bool), sign(plus: Bool)
+
+    var size: CGFloat {
+        switch self {
+        case .back, .moon: return 26
+        case .tune, .sign: return 24
+        }
+    }
+
+    @ViewBuilder func view(knockout: Color) -> some View {
+        switch self {
+        case .back:
+            VoltLineIcon(key: "back", size: size)
+        default:
+            Canvas { context, canvas in draw(&context, side: min(canvas.width, canvas.height), knockout: knockout) }
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func draw(_ context: inout GraphicsContext, side: CGFloat, knockout: Color) {
+        switch self {
+        case .back:
+            break
+        case .sign(let plus):
+            var p = Path()
+            p.move(to: CGPoint(x: 3, y: side / 2)); p.addLine(to: CGPoint(x: side - 3, y: side / 2))
+            if plus { p.move(to: CGPoint(x: side / 2, y: 3)); p.addLine(to: CGPoint(x: side / 2, y: side - 3)) }
+            context.stroke(p, with: .foreground, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+        case .tune:
+            context.scaleBy(x: side / 24, y: side / 24)
+            let line = StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)
+            for i in 0..<3 {
+                let y = 5 + CGFloat(i) * 7, x: CGFloat = i == 1 ? 15 : 8
+                var rail = Path(); rail.move(to: CGPoint(x: 3, y: y)); rail.addLine(to: CGPoint(x: 21, y: y))
+                context.stroke(rail, with: .foreground, style: line)
+                context.fill(Path(ellipseIn: CGRect(x: x - 3, y: y - 3, width: 6, height: 6)), with: .color(knockout))
+                context.stroke(Path(ellipseIn: CGRect(x: x - 2.5, y: y - 2.5, width: 5, height: 5)), with: .foreground, style: line)
+            }
+        case .moon(let filled):
+            context.scaleBy(x: side / 24, y: side / 24)
+            let disc = Path(ellipseIn: CGRect(x: 3, y: 3, width: 18, height: 18))
+            let bite = Path(ellipseIn: CGRect(x: 9, y: 1, width: 15, height: 15))
+            let moon = disc.subtracting(bite)
+            if filled { context.fill(moon, with: .foreground) }
+            else { context.stroke(moon, with: .foreground, style: StrokeStyle(lineWidth: 1.8, lineJoin: .round)) }
+        }
     }
 }
 
@@ -231,7 +287,19 @@ struct RidingLadder: View {
     /// The ladder's icon rung (RidingLayout.icon's key): shown where no name fits, before nothing (the narrow-label
     /// ladder's full → short → icon).
     var icon: String? = nil
+    /// In a name group (`ridingNameGroup()`): this member's place, its reading's content key, and whether its first
+    /// rungs carry inferred power's cue. Nil: the ladder decides alone.
+    var member: Int? = nil
+    var content: String? = nil
+    var cue = false
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.ridingNameGroupIcons) private var groupIcons
+    /// This member's own ladder choice (RidingNameGroup's fit: the first rung that fits, -1 for none) and the names it
+    /// was measured for. A fit counts only for those names: once they change (inferred regen's three names back to
+    /// one, a spot given another reading) it is UNMEASURED until the new ladder has appeared, as Android's Label.set()
+    /// re-fits at once (#782 r1).
+    @State private var measured = RidingLadderMeasure(rungs: [], fit: RidingNameGroup.UNMEASURED)
+    private var fit: Int { measured.rungs == rungs ? measured.fit : RidingNameGroup.UNMEASURED }
     private var sizes: [CGFloat] {
         let top = RidingType.size(size, typeSize)
         guard autoSize, top > 12 else { return [top] }
@@ -248,6 +316,10 @@ struct RidingLadder: View {
     }
 
     var body: some View {
+        if let member, let groupIcons { grouped(member, icons: groupIcons) } else { alone }
+    }
+
+    private var alone: some View {
         ViewThatFits(in: .horizontal) {
             // One flat list: ViewThatFits takes its children in order.
             ForEach(Array(RidingLadder.rungs(rungs, sizes: sizes, icon: icon).enumerated()), id: \.offset) { _, rung in
@@ -260,6 +332,94 @@ struct RidingLadder: View {
         }
         .foregroundStyle(color)
     }
+
+    /// A group member (Android's Label in a NameGroup): its own ladder is measured hidden, at full size only, and gives
+    /// the frame; what shows over it is the group's choice, so a word and an icon never sit side by side. Only the rung
+    /// ViewThatFits picks appears (its preferences don't pass up, its onAppear runs), so that's how the fit is read.
+    private func grouped(_ member: Int, icons: Bool) -> some View {
+        let top = RidingType.size(size, typeSize)
+        let offered = RidingNameGroup.offered(icon, cueRungs: cue ? RidingPowerCue.NONE : 0, fit: fit)
+        let shown = RidingNameGroup.shown(fit, rungs: rungs.count, icon: offered != nil, icons: icons)
+        return ViewThatFits(in: .horizontal) {
+            ForEach(Array(rungs.enumerated()), id: \.offset) { i, name in
+                Text(name).font(.custom(weight.rawValue, fixedSize: top)).lineLimit(1).fixedSize()
+                    .onAppear { measured = RidingLadderMeasure(rungs: rungs, fit: i) }
+            }
+            Group {
+                if let icon { Image(systemName: RidingIcons.symbol(icon)).font(.system(size: top)).fixedSize() } else { Text("") }
+            }
+            .onAppear { measured = RidingLadderMeasure(rungs: rungs, fit: -1) }
+        }
+        // New names or icon: a new hidden ladder, whose chosen rung appears (and is read) afresh.
+        .id(RidingLadderMeasure.Key(rungs: rungs, icon: icon))
+        .opacity(0)
+        .overlay(alignment: .leading) {
+            if rungs.isEmpty {
+                Text("")
+            } else if shown == RidingNameGroup.ICON, let icon {
+                Image(systemName: RidingIcons.symbol(icon)).font(.system(size: top)).fixedSize()
+            } else {
+                Text(rungs[Swift.min(Swift.max(0, shown), rungs.count - 1)]).font(.custom(weight.rawValue, fixedSize: top)).lineLimit(1)
+            }
+        }
+        .preference(key: RidingNameFitKey.self, value: [member: RidingNameFit(fit: fit, icon: offered, content: content)])
+        .foregroundStyle(color)
+    }
+}
+
+/// A grouped ladder's measured fit and the names it was measured for.
+struct RidingLadderMeasure: Equatable {
+    struct Key: Hashable { let rungs: [String]; let icon: String? }
+    var rungs: [String]
+    var fit: Int
+}
+
+/// One member's choice, offered to its group (NameGroup.settle reads each Label's fit and groupIcon).
+struct RidingNameFit: Equatable {
+    var fit: Int
+    var icon: String?
+    var content: String?
+}
+
+struct RidingNameFitKey: PreferenceKey {
+    static let defaultValue: [Int: RidingNameFit] = [:]
+    static func reduce(value: inout [Int: RidingNameFit], nextValue: () -> [Int: RidingNameFit]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
+private struct RidingNameGroupIconsKey: EnvironmentKey {
+    static let defaultValue: Bool? = nil
+}
+
+extension EnvironmentValues {
+    /// The enclosing name group's choice (true: every member with an icon shows it); nil outside a group.
+    var ridingNameGroupIcons: Bool? {
+        get { self[RidingNameGroupIconsKey.self] }
+        set { self[RidingNameGroupIconsKey.self] = newValue }
+    }
+}
+
+/// Readings whose names share one presentation (RidingScreen.NameGroup, RidingNameGroup): Halo's two tiles and its
+/// strip. When one must fall back to its icon, every one that has an icon shows it.
+struct RidingNameGroupHolder: ViewModifier {
+    @State private var icons = false
+    func body(content: Content) -> some View {
+        content
+            .environment(\.ridingNameGroupIcons, icons)
+            .onPreferenceChange(RidingNameFitKey.self) { icons = RidingNameGroupHolder.icons($0) }
+            .transformPreference(RidingNameFitKey.self) { $0 = [:] }
+    }
+
+    /// The group's choice from its members' own, in member order.
+    static func icons(_ members: [Int: RidingNameFit]) -> Bool {
+        let order = members.keys.sorted()
+        return RidingNameGroup.icons(order.map { members[$0]!.fit }, order.map { members[$0]!.icon }, order.map { members[$0]!.content })
+    }
+}
+
+extension View {
+    func ridingNameGroup() -> some View { modifier(RidingNameGroupHolder()) }
 }
 
 // MARK: the power bar
@@ -309,7 +469,7 @@ struct RidingBrightnessSlider: View {
     @ObservedObject var model: RidingModel
     var body: some View {
         HStack(spacing: 10) {
-            RidingDisc(symbol: "minus", spoken: TextCatalog.string("riding_brightness_dimmer"), action: { model.brightnessStep(-1) })
+            RidingDisc(glyph: .sign(plus: false), spoken: TextCatalog.string("riding_brightness_dimmer"), action: { model.brightnessStep(-1) })
             GeometryReader { g in
                 let share = CGFloat(max(0, model.snapshot.notch)) / CGFloat(BrightnessCurve.NOTCHES)
                 ZStack(alignment: .leading) {
@@ -320,7 +480,7 @@ struct RidingBrightnessSlider: View {
                 .frame(maxHeight: .infinity)
             }
             .accessibilityHidden(true)
-            RidingDisc(symbol: "plus", spoken: TextCatalog.string("riding_brightness_brighter"), action: { model.brightnessStep(1) })
+            RidingDisc(glyph: .sign(plus: true), spoken: TextCatalog.string("riding_brightness_brighter"), action: { model.brightnessStep(1) })
         }
         .frame(height: RidingMetrics.touch)
         .padding(.top, 8)

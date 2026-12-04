@@ -265,7 +265,8 @@ struct RideStatTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                Image(systemName: Self.symbol(tile.glyph)).voltSymbol(14).foregroundStyle(VoltPalette.muted).accessibilityHidden(true)
+                // RidesScreen.tile: Android's own 16 dp line icon (ui.icon), muted.
+                RideGlyph(key: tile.glyph, size: 16).foregroundStyle(VoltPalette.muted)
                 Text(tile.label).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -284,17 +285,6 @@ struct RideStatTile: View {
             let (number, rest) = RideFormat.numberAndRest(text)
             (Text(number).font(VoltType.readingValue.font).foregroundStyle(VoltPalette.text)
              + Text(rest.isEmpty ? "" : " " + rest).font(VoltType.caption.weight(.medium).font).foregroundStyle(VoltPalette.muted))
-        }
-    }
-
-    static func symbol(_ glyph: String) -> String {
-        switch glyph {
-        case "route": return "point.topleft.down.to.point.bottomright.curvepath"
-        case "hill": return "mountain.2"
-        case "clock": return "clock"
-        case "speed": return "gauge.with.dots.needle.33percent"
-        case "battery": return "battery.75percent"
-        default: return "bolt"
         }
     }
 }

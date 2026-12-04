@@ -1,6 +1,6 @@
 // Settings › Home style (HomeStyleScreen): Clean Home's own choices. The iPhone has Clean only, so the Widgets / Clean
 // picker isn't here; the card has Quick actions (Edit Home), the two Overview readings the battery card shows
-// (HomeReadingsEditor) and the moments' switches. Just back isn't on the iPhone yet, so its switch isn't either.
+// (HomeReadingsEditor) and the moments' three switches, in the order the moments come (charging, recording, the last ride).
 
 import SwiftUI
 import VoltKit
@@ -10,6 +10,7 @@ struct HomeStylePage: View {
     @EnvironmentObject private var router: Router
     @AppStorage(PrefsRegistry.App.homeMomentCharging.name) private var chargingMoment = true
     @AppStorage(PrefsRegistry.App.homeMomentRecording.name) private var recordingMoment = true
+    @AppStorage(PrefsRegistry.App.homeMomentRide.name) private var rideMoment = true
     @State private var picking: ReadingSlot?
 
     var body: some View {
@@ -33,6 +34,8 @@ struct HomeStylePage: View {
                 SettingsToggleRow(title: TextCatalog.string("home_moment_charging"), isOn: $chargingMoment)
                 SettingsDivider()
                 SettingsToggleRow(title: TextCatalog.string("hub_moment_recording"), isOn: $recordingMoment)
+                SettingsDivider()
+                SettingsToggleRow(title: L.momentRide, isOn: $rideMoment)
             }
         }
         .sheet(item: $picking) { which in
