@@ -430,25 +430,27 @@ public final class AppBackupStorage: BackupRestoreStorage {
 
     /// A promotion a stop interrupted, or one a locked Keychain left open. Promoted (no key waiting, or the saved key
     /// already is the waiting one: the write went through and only the delete failed), the profile takes the
-    /// journalled role, if the saved key is still the one journalled (another key saved since has its own role).
-    /// Never promoted, nothing changes. Not known (a key couldn't be read), the journal stays for later (#789 r2).
-    /// Returns each profile finished with its promoted key's text, for the steps that follow a promotion.
-    @discardableResult
-    public static func finishPromotions(defaults: UserDefaults, promoted: (UUID) -> Bool?, savedKey: (UUID) -> String?,
-                                        pendingGone: (UUID) -> Bool) -> [UUID: String] {
+    /// journalled role, if the saved key is still the one journalled (another key saved since has its own role), and
+    /// `finished` takes onOpened's other steps with the promoted key's text before the journal goes. Never promoted, or
+    /// no saved key at all, nothing changes and the journal goes. Not known (a key couldn't be read: `promoted` nil, or
+    /// `savedKey` throwing), the journal stays, fingerprint and all, for later (#789 r2; #829 r1 F03).
+    public static func finishPromotions(defaults: UserDefaults, promoted: (UUID) -> Bool?, savedKey: (UUID) throws -> String?,
+                                        pendingGone: (UUID) -> Bool, finished: (UUID, String) -> Void) {
         let roles = (defaults.dictionary(forKey: PROMOTING) as? [String: Int]) ?? [:]
         let keys = (defaults.dictionary(forKey: PROMOTING_KEYS) as? [String: String]) ?? [:]
-        var finished: [UUID: String] = [:]
         for (key, role) in roles {
             guard let id = UUID(uuidString: key) else { setPromotingRaw(defaults, key); continue }
             guard let done = promoted(id) else { continue }
-            if done, let saved = savedKey(id), keys[key].map({ $0 == KeyBackups.fingerprint(key, saved) }) ?? true {
-                finishPromotion(defaults: defaults, id, role: role, pendingGone: pendingGone(id))
-                finished[id] = saved
+            if done {
+                let saved: String?
+                do { saved = try savedKey(id) } catch { continue }
+                if let saved, keys[key].map({ $0 == KeyBackups.fingerprint(key, saved) }) ?? true {
+                    finishPromotion(defaults: defaults, id, role: role, pendingGone: pendingGone(id))
+                    finished(id, saved)
+                }
             }
             setPromoting(defaults: defaults, id, role: nil)
         }
-        return finished
     }
 
     /// A promoted key's profile takes its role. The waiting key's role goes only with the waiting key: while a copy

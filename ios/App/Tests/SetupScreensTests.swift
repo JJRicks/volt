@@ -1313,6 +1313,29 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertNil(settings.object(forKey: AppBackupStorage.PROMOTING_KEYS))
     }
 
+    /// #829 r1 F03: the waiting copy is gone but the saved key can't be read (a locked Keychain at launch): the
+    /// promotion isn't known, so the journal stays, fingerprint and all, and the owner key never keeps the shared
+    /// rider's role for good. Once readable, it finishes.
+    func testAnUnreadableSavedKeyKeepsTheJournalWhenNothingWaits() throws {
+        let secrets = FlakySecrets()
+        let m = AppModel(storage: InMemoryScooterListStorage(), secrets: secrets, settings: settings,
+                         makeScheduler: { ManualScheduler() }, policyClock: ManualScheduler())
+        let s = try m.add(sighting, keyText: "ABCDEF012345", name: "", role: 1)
+        // The owner key's promotion went through (saved, waiting copy deleted), then Volt stopped before the role.
+        try m.keys.save("860012345678", for: s.id)
+        AppBackupStorage.setPromoting(defaults: settings, s.id, role: 0, key: "860012345678")
+        XCTAssertFalse(m.keys.hasPending(for: s.id))
+        secrets.failReads = s.id.uuidString // the saved slot only; the pending slot reads as empty
+        m.finishPromotions()
+        XCTAssertNotNil(settings.object(forKey: AppBackupStorage.PROMOTING), "kept: not known")
+        XCTAssertNotNil(settings.object(forKey: AppBackupStorage.PROMOTING_KEYS), "with its fingerprint")
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, s.id), 1, "unchanged until known")
+        secrets.failReads = nil
+        m.finishPromotions()
+        XCTAssertNil(settings.object(forKey: AppBackupStorage.PROMOTING))
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, s.id), 0, "the owner key is the owner's")
+    }
+
     /// A journal the locked Keychain kept open finishes before a key edit reads or writes roles (and before Forget and
     /// a backup, through the same AppModel.finishPromotions).
     func testAnOpenJournalFinishesBeforeAKeyEdit() throws {

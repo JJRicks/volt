@@ -178,15 +178,15 @@ final class AppModel: ObservableObject {
     /// replaced (MadeKeyPromptHost.retired); an account number's key gets its route word (AccountKeyOffers.promoted).
     static func finishPromotions(keys: OwnerKeyStore, settings: UserDefaults) {
         guard AppBackupStorage.promotionsOpen(defaults: settings) else { return }
-        let finished = AppBackupStorage.finishPromotions(defaults: settings, promoted: { id in
+        AppBackupStorage.finishPromotions(defaults: settings, promoted: { id in
             let done = keys.promoted(id)
             if done == true { keys.discardPending(for: id) }
             return done
-        }, savedKey: { keys.keyText(for: $0) }, pendingGone: { keys.pendingGone($0) })
-        for (id, key) in finished {
+        }, savedKey: { try keys.readKeyText(for: $0) }, pendingGone: { keys.pendingGone($0) }, finished: { id, key in
+            // Before the journal goes (#829 r1 F01): a stop here finishes them at the next launch.
             MadeKeyPromptHost.retired(id, settings: settings)
             AccountKeyOffers.promoted(defaults: settings, id, key: key)
-        }
+        })
     }
 
     /// `role`: the key's role when the rider gave one (a backup line's); nil for a bare key, which is the owner's,
