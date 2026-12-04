@@ -158,8 +158,8 @@ struct WidgetCard: View {
         case "capacity": CapacityWidget(widget: widget, saved: actions.widgetsChanged)
         case "charging": ChargingWidget(state: state, readings: readings)
         default:
-            // Live trend, History chart and Reported health: their charts come with the next pull request (STATE).
-            ChartPendingWidget(value: readings.value(widget.metric), label: readings.label(widget.metric), rungs: readings.rungs(widget.metric))
+            // Live trend, History chart and Reported health (WidgetCharts).
+            WidgetChartWidget(widget: widget, connection: connection, readings: readings)
         }
     }
 }

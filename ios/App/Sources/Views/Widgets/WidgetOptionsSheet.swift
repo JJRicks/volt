@@ -243,7 +243,8 @@ struct WidgetOptionsSheet: View {
         case .metric:
             WidgetMetricPicker(current: widget.metric) { key in widget.metric = key; changed(); done() }
         case .readings:
-            WidgetReadingsPicker(widget: widget, forgetHome: { if adding { forgetHomeAtSave = true } else { model.forgetHomeReadings() } }) {
+            WidgetReadingsPicker(widget: widget, forgetHome: { if adding { forgetHomeAtSave = true } else { model.forgetHomeReadings() } },
+                                 keepHome: { forgetHomeAtSave = false }) {
                 changed(); done()
             }
         case .note:
@@ -610,6 +611,9 @@ struct WidgetReadingsPicker: View {
     let widget: DashboardConfig.Widget
     /// forgetHomeReadings, or for a card not yet on Home, at its options' Save.
     let forgetHome: () -> Void
+    /// A later pick that leaves Home style's two as they are (Home's own pair re-picked on a card following them): an
+    /// earlier stock-pair pick's reset is called off (#813 r3).
+    var keepHome: () -> Void = {}
     let done: () -> Void
     @EnvironmentObject private var model: AppModel
     @State private var chosen: [String] = []
@@ -709,10 +713,12 @@ struct WidgetReadingsPicker: View {
         if !follows && HomeReadings.resetsHome(widget.type == "overview", picked, home) { forgetHome() }
         if !follows {
             widget.keys = picked
-        } else if HomeReadings.followsHome(picked) && picked != home {
+        } else if picked == home {
+            keepHome()
+        } else if HomeReadings.followsHome(picked) {
             // The stock pair picked here would only follow Home style again: Home style's two go back to the stock pair.
             forgetHome()
-        } else if picked != home {
+        } else {
             widget.keys = picked
         }
         done()
