@@ -164,11 +164,14 @@ final class LiveActivities {
 
     /// 30 s ahead; for a ride whose link is down with its automatic end planned, that end: the card keeps the ride
     /// (clock, Stop) until then, and then shows it ended, whether or not Volt runs again.
-    /// The button's narrow rung on the lock screen: "Stop" for the long "Stop …" actions (the card's title names what it
-    /// stops); nil when the words are already short.
-    static func shortLabel(_ action: OngoingNotice.Action) -> String? {
+    /// The button's narrower words on the lock screen, in order (the narrow-label ladder): a charge recording's card is
+    /// titled with the charge, so its words keep "recording" a rung longer; a ride's and a watch's titles name them.
+    /// nil when the words are already short.
+    static func narrowLabels(_ action: OngoingNotice.Action) -> [String]? {
+        let stop = TextCatalog.string("service_action_stop")
         switch action {
-        case .stopRecording, .stopChargeRecording, .stopAlertWatch: return TextCatalog.string("service_action_stop")
+        case .stopChargeRecording: return [TextCatalog.string("service_action_stop_recording"), stop]
+        case .stopRecording, .stopAlertWatch: return [stop]
         default: return nil
         }
     }
@@ -307,7 +310,7 @@ final class LiveActivities {
             kind: c.kind.rawValue, symbol: symbol, title: c.title, text: c.text,
             clockStart: c.clockStartWallMs.map { Date(timeIntervalSince1970: Double($0) / 1000) },
             saving: c.progressIndeterminate, reading: reading, action: c.action.rawValue, actionLabel: c.actionLabel,
-            actionLabelShort: c.actionLabel == nil ? nil : LiveActivities.shortLabel(c.action),
+            actionLabelNarrow: c.actionLabel == nil ? nil : LiveActivities.narrowLabels(c.action),
             actionAccessibility: c.actionLabel.map { $0 + ", " + c.title },
             staleTitle: c.title, staleText: staleText, staleTextShort: staleTextShort, staleKeeps: keeps, linkDown: !f.linked, plannedEnd: plannedEnd,
             endedTitle: plannedEnd == nil ? nil : L.rideEndedAutoTitle, scooterName: f.scooterName,
@@ -337,7 +340,7 @@ final class LiveActivities {
         return VoltLiveAttributes.ContentState(
             kind: LiveActivities.chargeKind, symbol: "bolt.fill", title: title, text: text, clockStart: nil, saving: false,
             reading: shown ? card.bar.shortCritical : nil, action: action, actionLabel: label,
-            actionLabelShort: card.recording ? TextCatalog.string("service_action_stop") : nil, actionAccessibility: label + ", " + title,
+            actionLabelNarrow: card.recording ? LiveActivities.narrowLabels(.stopChargeRecording) : nil, actionAccessibility: label + ", " + title,
             staleTitle: staleTitle, staleText: staleText, staleTextShort: nil, staleKeeps: true, linkDown: false, plannedEnd: nil,
             endedTitle: nil, scooterName: name, accessibility: spoken, staleAccessibility: [staleTitle, staleText].joined(separator: ", "),
             spokenBefore: nil, spokenAfter: nil, staleSpokenAfter: nil,
