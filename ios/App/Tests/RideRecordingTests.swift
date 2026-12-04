@@ -297,6 +297,10 @@ final class RideRecordingTests: XCTestCase {
         XCTAssertFalse(model.rides.recording)
         XCTAssertEqual(try XCTUnwrap(try savedRides().first).stopReason, RideStore.stopCharging)
         XCTAssertTrue(model.workReasons.holding || model.charges.recording, "chargeEndHolds (or the charge recording it waits for)")
+        let kept = (settings.object(forKey: RideController.chargeEndKeepKey) as? NSNumber)?.int64Value
+        let wall = model.rides.wallClock()
+        XCTAssertTrue((wall + RideController.chargeEndKeepMs - 2_000...wall + RideController.chargeEndKeepMs).contains(kept ?? 0),
+                      "the hold's end kept for a relaunch (#742 F04)")
         XCTAssertEqual(c.phase, .ready, "the link stays after the ride's stop")
         clock.advance(59_000)
         settle()
