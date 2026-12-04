@@ -4,6 +4,7 @@
 //   setup-path | setup-path-newkey                         How would you like to set up? (the QR code, then New key chosen)
 //   setup-qr                                                the QR code page (-voltCamera ask | denied | none)
 //   setup-identity | setup-identity-invalid | setup-identity-backup     Enter owner key: typed, not a key, a backup's text
+//   setup-identity-refused                                  Enter owner key: 8600 12 typed, then a letter that isn't hex refused
 //   setup-newkey | setup-newkey-ticked                      Make a new owner key without and with "Scooter isn't in the NAVEE app"
 //   setup-connect | setup-connect-checking | setup-connect-refused      Find your scooter: the list, the checklist, a refusal
 //   setup-done | setup-done-made                            You're connected (a typed key, a made key)
@@ -14,6 +15,7 @@
 //   setup-connect-cancelled                                 Find your scooter after Cancel (Try again)
 //   setup-settings-checklist | setup-bluetooth-refused      Settings with no scooter (the checklist), and with Bluetooth refused
 //   setup-account | setup-account-invalid                   Use your NAVEE account number: a synthetic number, a refused one
+//   setup-account-navee-id                                  the same with a synthetic 13-digit NAVEE ID (refused, guide link)
 //   setup-account-already | setup-account-other | setup-account-refused
 //                                                           Find your scooter after it: the key Volt has, a different saved
 //                                                           key, the scooter refusing the key
@@ -32,11 +34,14 @@ enum SetupRenders {
     static var accountKey: String { AccountNumberKey.key(accountNumber).key! }
     /// The account page's text for the render, read once by the page.
     static var accountText: String?
+    /// Enter owner key shows a refused letter (its error and red boxes), read once by the page.
+    static var keyRefused = false
 
     static func prepare(_ screen: String, model: AppModel, router: Router) {
         let session = SetupSession.shared
         session.reset()
         accountText = nil
+        keyRefused = false
         let demo = RenderSetup.demoKey
         switch screen {
         case "setup-path": router.path = [.setup(.path)]
@@ -47,6 +52,10 @@ enum SetupRenders {
         case "setup-identity", "setup-identity-invalid", "setup-identity-backup":
             session.identityText = screen == "setup-identity" ? demo : screen == "setup-identity-invalid" ? "8600 12G4" : backupText
             session.name = screen == "setup-identity" ? "Commuter" : ""
+            router.path = [.setup(.path), .setup(.identity)]
+        case "setup-identity-refused":
+            session.identityText = "8600 12"
+            keyRefused = true
             router.path = [.setup(.path), .setup(.identity)]
         case "setup-newkey", "setup-newkey-ticked":
             session.path = .newKey
@@ -122,6 +131,9 @@ enum SetupRenders {
             model.store.put(s)
             model.bluetooth.showDemoSightings()
             router.path = [.scooters, .setup(.find(s.id))]
+        case "setup-account-navee-id":
+            accountText = "1234567890123" // made up: a 13-digit number the size of a NAVEE ID
+            router.path = [.setup(.path), .setup(.identity), .setup(.accountNumber)]
         case "setup-account", "setup-account-invalid":
             accountText = screen == "setup-account" ? "12 345 678" : "1234.5"
             session.name = screen == "setup-account" ? "Commuter" : ""

@@ -358,28 +358,23 @@ enum SetupColors {
 struct SetupIdentityView: View {
     @EnvironmentObject private var router: Router
     @ObservedObject private var session = SetupSession.shared
-    @FocusState private var focused: Bool
+    @State private var focused = false
+    /// The last keystroke was a refused character that isn't hex (SetupKeyField): the boxes keep what was typed.
+    @State private var hexRefused = false
 
     var body: some View {
         let state = SetupFlow.identity(session.identityText)
         SetupPage(page: .identity, title: SetupText.enterTitle, subtitle: SetupText.notPassword) {
             ZStack {
-                TextField("", text: $session.identityText, prompt: Text(SetupText.identityHint))
-                    .focused($focused)
-                    .textInputAutocapitalization(.characters)
-                    .autocorrectionDisabled()
-                    .keyboardType(.asciiCapable)
-                    .foregroundStyle(.clear)
-                    .tint(.clear)
-                    .accessibilityLabel(SetupText.identityHint)
-                    .accessibilityValue(state.display)
-                SetupHexBoxes(text: state.display, invalid: state.invalid, active: focused)
+                SetupKeyField(text: $session.identityText, focused: $focused, hexRefused: $hexRefused,
+                              label: SetupText.identityHint, value: state.display)
+                SetupHexBoxes(text: state.display, invalid: state.invalid || hexRefused, active: focused)
                     .contentShape(Rectangle())
                     .onTapGesture { focused = true }
                     .accessibilityHidden(true)
             }
             .padding(.top, 18)
-            if let line = Self.status(state.status) {
+            if let line = Self.status(hexRefused ? .hexOnly : state.status) {
                 Text(line.text)
                     .font(VoltType.caption.font)
                     .foregroundStyle(line.ok ? VoltPalette.ok : VoltPalette.accentText)
@@ -397,7 +392,12 @@ struct SetupIdentityView: View {
             .buttonStyle(SetupPrimaryButtonStyle())
             .disabled(state.key == nil)
         }
-        .onAppear { if RenderMode.isOff { focused = true } }
+        .onAppear {
+            #if DEBUG
+            if SetupRenders.keyRefused { hexRefused = true }
+            #endif
+            if RenderMode.isOff { focused = true }
+        }
     }
 
     static func status(_ status: SetupFlow.Status) -> (text: String, ok: Bool)? {

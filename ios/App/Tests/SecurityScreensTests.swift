@@ -93,6 +93,18 @@ final class SecurityScreensTests: XCTestCase {
         while !drained && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     }
 
+    /// Waits for the charge library's first open, which runs on the charge queue and lands on the main thread: before it,
+    /// charges.unavailable() says the storage is unavailable, ahead of a Release's hold. GitHub's slower runner hadn't
+    /// opened it when testNoRideOrChargeRecordingStartsWhileReleaseWaits asked (#796's app job, Dec 4). Real time only
+    /// bounds a hang; nothing here is timed.
+    private func awaitChargeStore() {
+        let deadline = Date().addingTimeInterval(30)
+        while (!model.charges.storageReady || model.charges.loading) && Date() < deadline {
+            model.charges.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertTrue(model.charges.storageReady, "the charge library opened")
+    }
+
     private func securityFrames() -> [[UInt8]] {
         transport.scooter.written.compactMap { f -> [UInt8]? in
             switch f.kind {
@@ -486,6 +498,7 @@ extension SecurityScreensTests {
     func testNoRideOrChargeRecordingStartsWhileReleaseWaits() throws {
         _ = try connect()
         parked()
+        awaitChargeStore()
         AppBackup.recordSaved(settings: settings, keys: model.keys, scooter.id)
         transport.scooter.releaseStatus = nil
         XCTAssertFalse(model.rides.releaseWaiting())

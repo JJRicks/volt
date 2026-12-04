@@ -7,6 +7,8 @@
 // outside the official range. Never offered: the handlebar PIN, proximity unlock, releasing the scooter, firmware, and
 // time rows (charge scheduling).
 
+import Foundation
+
 public final class ControlPanel {
     /// A control's latest result, as Android's result chips word it.
     public enum Result: Equatable, Sendable {
@@ -88,6 +90,8 @@ public final class ControlPanel {
     public struct Option: Equatable, Sendable, Identifiable {
         public let value: Int
         public let label: String
+        /// The catalogue's English name (what the colour swatches go by: "Red", "Ice blue"); "" where unknown.
+        public var english: String = ""
         public var id: Int { value }
     }
 
@@ -140,6 +144,11 @@ public final class ControlPanel {
         public var offWords: String? = nil
         /// A number that opens Android's slider sheet (its variant has no explicit value list); else a choice sheet.
         public var sliderSheet: Bool = false
+        /// The row's phone-width name (MainActivity.shortLabel: "Pattern", "Color", "Boost color", "Charge limit"); sheets
+        /// and search keep `label`.
+        public var name: String = ""
+        /// The name the row shows: its short name, else the catalogue's.
+        public var rowName: String { name.isEmpty ? label : name }
         /// The sheet's explanation line (MainActivity.explanation): Lock duration's lock-out warning only.
         public var explanation: String? { key == "lock_expiry" && !about.isEmpty ? about : nil }
         /// A tap does something: it changes the value (enabled), or says why it can't (parked or switched off).
@@ -164,11 +173,27 @@ public final class ControlPanel {
         public let live: Bool
         /// A change is waiting for its readback (any control's): a sheet's choices wait for it (ChoiceSheet's enabled).
         public var busy: Bool = false
+        /// The Lights page's Scooter clock row (MainActivity's clockLine), nil with no session.
+        public var clock: ClockRow? = nil
         /// Whether the model is known to the resolver beyond the lock (else readings and lock only).
         public var hasControls: Bool { !sections.isEmpty }
         public static let empty = Snapshot(lock: LockBar(state: .unknown, live: false, pending: false, pendingLocks: nil, target: nil,
                                                          note: nil, confirmations: 0),
                                            sections: [], live: false)
+    }
+
+    /// The Scooter clock row (MainActivity.redraw's clock lines): Sync works while the clock decision is available or held
+    /// back only by riding (the gate then says why); a spinner while a sync waits; "Sent 3:05 PM" after the scooter
+    /// acknowledged one (there is no clock readback), else the failure's short words while they show.
+    public struct ClockRow: Equatable, Sendable {
+        /// The row shows (MainActivity.offered("clock_sync"): BleController.controlOffered).
+        public let offered: Bool
+        public let ready: Bool
+        public let pending: Bool
+        /// The wall time the last acknowledgement came, while it is the latest result (not while a sync waits).
+        public let sentWallMs: Int64?
+        /// Android's resultChip for clock_sync: "Rejected" or "Not confirmed", nil otherwise.
+        public let chip: String?
     }
 
     /// The pages the Controls page shows, in order (each a section).
@@ -191,6 +216,10 @@ public final class ControlPanel {
     private var rowConfirmations: [String: Int] = [:]
     /// When each control's waiting change was sent (the session clock), and its PendingControl.
     private var pendingSince: [String: Int64] = [:]
+    /// clock_sync's last acknowledgement, on the wall clock (BleController.commandResultTime), cleared by a new sync.
+    private var clockAcceptedWallMs: Int64?
+    /// The wall clock (tests set it).
+    public var wallNow: () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
     private var looks: [String: PendingControl] = [:]
 
     public init() {}
@@ -232,6 +261,22 @@ public final class ControlPanel {
         return record(feature, session.change(feature, to: value, origin: origin))
     }
 
+    /// The Scooter clock row's Sync (MainActivity: scooterService.ble.syncClock()): the phone's time and zone through the
+    /// session's gated clock write (Session.syncClock, the one Scheduled charging sends first).
+    public func syncClock(unixSeconds: Int64, tzOffsetSeconds: Int) -> ChangeRequest {
+        record("clock_sync", session?.syncClock(unixSeconds: unixSeconds, tzOffsetSeconds: tzOffsetSeconds))
+    }
+
+    private func clockRow(_ s: Session) -> ClockRow {
+        let decision = s.decision("clock_sync")
+        let pending = s.pendingChange?.request.feature == "clock_sync"
+        let accepted = !pending && clockAcceptedWallMs != nil && results["clock_sync"]?.result == .confirmed
+        let d = s.descriptor
+        let offered = decision.support == .knownEncoding || (!d.simulated && d.pidSource == .none)
+        return ClockRow(offered: offered, ready: decision.available || decision.blockedByRide, pending: pending,
+                        sentWallMs: accepted ? clockAcceptedWallMs : nil, chip: pending ? nil : chipWords("clock_sync"))
+    }
+
     /// The confirmation to ask before sending this value (ModelRegistry.caution: official-mapped models only), or nil.
     public func caution(_ feature: String, _ value: Int) -> String? {
         guard let session else { return nil }
@@ -244,8 +289,14 @@ public final class ControlPanel {
         let feature: String
         switch outcome {
         case .confirmed(let f, _): feature = f; result = .confirmed
+        case .clockAccepted:
+            // No readback for the clock: the acknowledgement is the result (Scheduled charging's sync counts too, as
+            // Android's shared commandResults do).
+            results["clock_sync"] = (.confirmed, from.runtime.nowMs)
+            clockAcceptedWallMs = wallNow()
+            return
         // A release's end is the Release flow's (Settings › My scooters), never a row's.
-        case .clockAccepted, .release: return
+        case .release: return
         case .rejected(let f, let status): feature = f; result = .rejected(status)
         case .acceptedUnreadable(let f): feature = f; result = .acceptedUnreadable
         case .notConfirmed(let f, _, _): feature = f; result = .notConfirmed
@@ -261,13 +312,17 @@ public final class ControlPanel {
 
     private func record(_ feature: String, _ request: ChangeRequest?) -> ChangeRequest {
         let request = request ?? .refused(.notConnected, ControlsText.reasonNotConnected)
+        // A sync that goes out replaces "Sent <time>"; a refused one keeps it (Android's commandResults keep the last
+        // acknowledgement until a new result arrives; #807 review).
+        if feature == "clock_sync", case .sent = request { clockAcceptedWallMs = nil }
         switch request {
         case .sent:
             results[feature] = nil
             pendingSince[feature] = session?.runtime.nowMs ?? 0
         case .alreadySet: results[feature] = nil
         case .refused(_, let words), .invalid(let words):
-            results[feature] = (.refused(words), session?.runtime.nowMs ?? 0)
+            // The clock's refusal is said when tapped and leaves its last result ("Sent <time>") in place.
+            if feature != "clock_sync" { results[feature] = (.refused(words), session?.runtime.nowMs ?? 0) }
         }
         return request
     }
@@ -276,8 +331,10 @@ public final class ControlPanel {
 
     public func snapshot() -> Snapshot {
         guard let session else { return Snapshot(lock: lockBar(nil), sections: [], live: false) }
-        return Snapshot(lock: lockBar(session), sections: sections(session, Inputs(session)), live: session.state == .ready,
-                        busy: session.pendingChange != nil)
+        var snapshot = Snapshot(lock: lockBar(session), sections: sections(session, Inputs(session)), live: session.state == .ready,
+                                busy: session.pendingChange != nil)
+        snapshot.clock = clockRow(session)
+        return snapshot
     }
 
     /// What every row's decision is made from (Session.decision's arguments), read once per snapshot: nothing a row
@@ -425,7 +482,8 @@ public final class ControlPanel {
     private func row(_ f: ScooterCommands.Feature, _ s: Session, _ inputs: Inputs, kind forced: Row.Kind?) -> Row {
         let decision = inputs.decision(f.key)
         let values = ControlPanel.offered(decision)
-        let options = values.map { Option(value: $0, label: decision.label($0)) }
+        // Option names in the shown language (FeatureVariant.text); the English stays the variant's label.
+        let options = values.map { Option(value: $0, label: ControlPanel.optionText(decision, $0), english: decision.label($0)) }
         let kind: Row.Kind = forced ?? {
             switch f.type {
             case .toggle: return values.count == 2 ? .toggle : .choice
@@ -459,9 +517,11 @@ public final class ControlPanel {
         let note: String? = kind == .topSpeed ? dropped ?? chip ?? (unconfirmed ? ControlsText.rowUnconfirmed : nil)
             : dropped ?? (live && !decision.parkedOnly && decision.rowRefusal != nil ? decision.reasonText : unconfirmed ? ControlsText.rowUnconfirmed : nil)
         var row = Row(key: f.key, label: f.label, about: f.description, kind: kind, unit: decision.variant?.unit ?? f.unit, options: options,
-                      current: current, currentText: current.map { decision.label($0) }, enabled: enabled, pendingValue: pending,
+                      current: current, currentText: current.map { ControlRowWords.value(f.key, $0, label: ControlPanel.optionText(decision, $0)) },
+                      enabled: enabled, pendingValue: pending,
                       note: note)
         row.lastKnown = remembered != nil
+        row.name = ControlRowWords.name(f.key, label: f.label)
         row.confirmations = rowConfirmations[f.key] ?? 0
         row.detail = ControlPanel.rowDetail(f.key)
         row.chip = kind == .topSpeed ? nil : chip
@@ -507,7 +567,14 @@ public final class ControlPanel {
     }
 
     private func experimentalRow(_ f: ScooterCommands.Feature, _ s: Session) -> Row {
-        Row(key: f.key, label: f.label, about: f.description, kind: .experimental, unit: f.unit, options: [], current: nil,
-            currentText: nil, enabled: false, pendingValue: nil, note: ControlsText.experimentalNotOnPhone)
+        var row = Row(key: f.key, label: f.label, about: f.description, kind: .experimental, unit: f.unit, options: [], current: nil,
+                      currentText: nil, enabled: false, pendingValue: nil, note: ControlsText.experimentalNotOnPhone)
+        row.name = ControlRowWords.name(f.key, label: f.label)
+        return row
+    }
+
+    /// An option's name in the shown language (FeatureVariant.text), or its number when the decision has no variant.
+    static func optionText(_ decision: CapabilityResolver.Decision, _ value: Int) -> String {
+        decision.variant?.text(value) ?? decision.label(value)
     }
 }
