@@ -118,7 +118,9 @@ struct VoltDashboard: View {
         // Observes the ride controller itself, so a recovered recording reaches the top area as it starts.
         RidesObserver(rides: model.rides) { _ in
             // Looks again on the clock too: Just back's hour ends, and the hand-off hold's few seconds.
-            TimelineView(.periodic(from: .now, by: moments.held ? 1 : 30)) { context in
+            // Every second while held, and from the stop itself (the hold begins inside this draw, after the interval
+            // is chosen), so the hold ends on time.
+            TimelineView(.periodic(from: .now, by: moments.held || model.rides.stopRecent ? 1 : 30)) { context in
                 topArea(now: Int64(context.date.timeIntervalSince1970 * 1000))
             }
         }

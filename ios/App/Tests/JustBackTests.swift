@@ -125,6 +125,56 @@ final class JustBackTests: XCTestCase {
         settle()
     }
 
+    /// #766 r1 F02: a ride too short to keep (held for Undo) is never held as "Ride saved": Android's RideStore.stop leaves
+    /// lastStopWallMs as it was for a discarded ride. A kept ride's stop sets it, and Home's clock looks every second for
+    /// the hand-off's five seconds (r1 F06).
+    func testATooShortRideIsNotHeldAsSaved() throws {
+        model.appVisible(true)
+        clock.advance(3_000)
+        settle { self.model.rides.storageReady && self.model.rides.history == .loaded }
+        let keeper = HomeMomentKeeper()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 8)
+        XCTAssertEqual(next(keeper).0, .recording)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        XCTAssertNotNil(model.rides.undoOffer, "too short: discarded, offered for Undo")
+        XCTAssertEqual(model.rides.lastStopWallMs, -1, "a discarded ride's stop isn't a saved ride's")
+        XCTAssertFalse(model.rides.stopRecent)
+        XCTAssertNotEqual(next(keeper).0, .recording, "no 'Ride saved' hold")
+        XCTAssertFalse(keeper.held)
+        settle()
+        // A kept ride: the stop is recorded, and the clock's one-second looks last the hand-off's five seconds.
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 90)
+        let kept = try XCTUnwrap(model.rides.active?.id)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        XCTAssertNotEqual(model.rides.undoOffer?.rideId, kept, "kept: no Undo for it")
+        XCTAssertEqual(model.rides.lastStopWallMs, wall)
+        XCTAssertTrue(model.rides.stopRecent)
+        clock.advance(HomeMoment.handoffMs)
+        XCTAssertFalse(model.rides.stopRecent)
+        settle()
+    }
+
+    /// #766 r1 F04: the distance fits the split's line box as well as the width (Android's uniform auto-size fits both),
+    /// never under its floor.
+    func testTheDistanceFitsTheSplitsHeight() {
+        let top: CGFloat = 60, floor: CGFloat = 28
+        let full = (top * CGFloat(JustBackFit.DISTANCE_LINE)).rounded()
+        XCTAssertEqual(JustBackBody.distanceSize(top: top, floor: floor, widthAtTop: 200, width: 393, box: full), top, "its whole box: full size")
+        XCTAssertEqual(JustBackBody.distanceSize(top: top, floor: floor, widthAtTop: 200, width: 393, box: 38), 32.75, "38 high: 38 / 1.16")
+        XCTAssertEqual(JustBackBody.distanceSize(top: top, floor: floor, widthAtTop: 600, width: 300, box: full), 30, "too wide: the width's fit")
+        XCTAssertEqual(JustBackBody.distanceSize(top: top, floor: floor, widthAtTop: 200, width: 393, box: 20), floor, "never under the floor")
+    }
+
+    /// #766 r1 F05: a dashed tile is read as its name and "no reading" (riding_reading_spoken_none).
+    func testADashedTileIsReadAsNoReading() {
+        let none = JustBackTiles.Cell(name: L.justBackBattery, full: nil, shorter: nil, spoken: nil)
+        XCTAssertEqual(JustBackTiles.spoken(none, shown: false), "Battery, no reading")
+        let some = JustBackTiles.Cell(name: L.justBackBattery, full: RideFormatted.whole("-4%"), shorter: nil, spoken: "-4%")
+        XCTAssertEqual(JustBackTiles.spoken(some, shown: true), "Battery, -4%")
+    }
+
     /// The tiles' words (HubText's Just back section).
     func testTheTilesWords() {
         XCTAssertEqual(L.justBackRideTimeValue(45_000), "45s")

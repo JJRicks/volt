@@ -70,7 +70,12 @@ struct JustBackMoment: View {
     /// CleanHomeScreen.loadRoute: the ride's route once, off the main thread, from its phone journal's GPS fixes.
     private func loadRoute(_ id: String) async {
         let url = model.rides.phoneDirectory.appendingPathComponent(id + "-phone.csv")
-        let outline = await Task.detached(priority: .utility) { RouteThumb.read(url) }.value
+        // After any phone recorder still finishing that ride has written its last batch (the ride page's loader too).
+        let phone = model.rides.phone
+        let outline = await Task.detached(priority: .utility) { () -> [Float]? in
+            phone?.drain()
+            return RouteThumb.read(url)
+        }.value
         route = outline
         routeRide = id
     }
@@ -122,7 +127,7 @@ struct JustBackBody: View {
                 closeButton
             }
             .frame(width: width, height: firstHeight)
-            distanceText(distance, top: distanceTop, floor: distanceFloor)
+            distanceText(distance, top: distanceTop, floor: distanceFloor, box: CGFloat(split[0]))
                 .frame(width: width, height: CGFloat(split[0]))
             if split[1] > 0 {
                 JustBackRoute(route: route, panel: scheme == .dark ? VoltPalette.surface : VoltPalette.raised, dark: scheme == .dark)
@@ -148,6 +153,14 @@ struct JustBackBody: View {
         }
     }
 
+    /// The distance's size: the largest from its floor to `top` whose line (DISTANCE_LINE of the size) fits the split's
+    /// box and whose text fits the width, to a hundredth; the floor when even that doesn't fit.
+    static func distanceSize(top: CGFloat, floor: CGFloat, widthAtTop: CGFloat, width: CGFloat, box: CGFloat) -> CGFloat {
+        let byWidth: CGFloat = widthAtTop <= width ? top : (top * width / max(1, widthAtTop) * 100).rounded(.down) / 100
+        let byHeight: CGFloat = (box / CGFloat(JustBackFit.DISTANCE_LINE) * 100).rounded(.down) / 100
+        return max(floor, min(top, byWidth, byHeight))
+    }
+
     private var closeButton: some View {
         Button(action: close) {
             ZStack {
@@ -164,11 +177,11 @@ struct JustBackBody: View {
     }
 
     /// The distance's numbers large, the rest (its unit, a second unit) at 0.4 of it, in the text colour; shrunk to its
-    /// width down to its floor (Android's uniform auto-size).
-    private func distanceText(_ value: RideFormatted?, top: CGFloat, floor: CGFloat) -> some View {
+    /// width and to the line box the split gave it, down to its floor (Android's uniform auto-size, which fits both).
+    private func distanceText(_ value: RideFormatted?, top: CGFloat, floor: CGFloat, box: CGFloat) -> some View {
         let text = value ?? RideFormatted.whole(RecordingFit.DASH)
         let wide = JustBackMeasure.width(text, size: top, ratio: CGFloat(JustBackFit.DISTANCE_UNIT_RATIO))
-        let size = wide <= width ? top : max(floor, (top * width / max(1, wide) * 100).rounded(.down) / 100)
+        let size = JustBackBody.distanceSize(top: top, floor: floor, widthAtTop: wide, width: width, box: box)
         return JustBackMeasure.styled(text, size: size, ratio: CGFloat(JustBackFit.DISTANCE_UNIT_RATIO))
             .foregroundColor(VoltPalette.text)
             .lineLimit(1)
@@ -283,6 +296,13 @@ struct JustBackTiles: View {
         height = heightAt(count, chosen == .twoTight)
     }
 
+    /// What VoiceOver reads for a tile: its name and value, or for a dash its name and "no reading"
+    /// (riding_reading_spoken_none).
+    static func spoken(_ cell: Cell, shown: Bool) -> String {
+        guard shown else { return TextCatalog.string("riding_reading_spoken_none", cell.name) }
+        return cell.spoken.map { TextCatalog.string("riding_reading_spoken", cell.name, $0) } ?? cell.name
+    }
+
     static func cellWidth(_ i: Int, _ count: Int, _ width: CGFloat) -> CGFloat {
         let spans = count != 3 && i == 2
         return max(0, spans ? width : (width - CGFloat(count - 1) * gap) / CGFloat(count))
@@ -355,7 +375,7 @@ struct JustBackTiles: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.raised))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(cell.spoken.map { TextCatalog.string("riding_reading_spoken", cell.name, $0) } ?? cell.name)
+        .accessibilityLabel(JustBackTiles.spoken(cell, shown: pick != nil))
     }
 }
 
