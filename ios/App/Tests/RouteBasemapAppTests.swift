@@ -66,10 +66,9 @@ final class RouteBasemapAppTests: XCTestCase {
         _ = store.set(.boolean(true), "app_settings", "map_basemap_enabled")
         _ = store.set(.boolean(true), "app_settings", "map_basemap_explained")
         _ = store.set(.boolean(true), "app_settings", AppleMaps.enabledKey)
-        _ = store.set(.boolean(true), "app_settings", AppleMaps.cardKey)
+        _ = store.set(.boolean(true), "app_settings", "just_back_basemap")
         let maps = MapSettingsModel(d)
         XCTAssertFalse(maps.rideMapsOn)
-        XCTAssertFalse(maps.cardOn)
         let before = RouteBasemap.made
         let (view, _) = stack(line(), on: maps.rideMapsOn)
         view.canvas.setNeedsDisplay(); view.canvas.layer.displayIfNeeded()
@@ -198,19 +197,25 @@ final class RouteBasemapAppTests: XCTestCase {
         XCTAssertEqual(paper.r, 0xEC, "the light theme's paper without the basemap")
     }
 
-    func testTheSettingsRowShowsWithEitherMapOn() {
+    /// #800 r1: the summary and Dark map follow the iPhone's ride map only; Android's Just back switch, restored and
+    /// with Apple's consent given, changes neither (the iPhone has no Home map yet).
+    func testTheSummaryAndDarkMapFollowOnlyTheRideMap() {
         let d = defaults()
         let store = UserDefaultsPrefStorage(d)
         let maps = MapSettingsModel(d)
-        XCTAssertFalse(MapStyle.shown(rideMaps: maps.rideMapsOn, card: maps.cardOn))
+        XCTAssertFalse(maps.darkMapShown)
         XCTAssertEqual(maps.summary, L.off)
-        _ = store.set(.boolean(true), "app_settings", AppleMaps.cardKey)
+        _ = store.set(.boolean(true), "app_settings", "just_back_basemap")
         _ = store.set(.boolean(true), "app_settings", AppleMaps.explainedKey)
         maps.refresh()
-        XCTAssertTrue(MapStyle.shown(rideMaps: maps.rideMapsOn, card: maps.cardOn))
-        XCTAssertEqual(maps.summary, "Apple Maps · " + L.mapsLastRide)
-        maps.approve()
+        XCTAssertFalse(maps.darkMapShown, "Android's card switch shows no Dark map here")
+        XCTAssertEqual(maps.summary, L.off, "nor a Home map in the summary")
+        XCTAssertEqual(maps.setRideMaps(true), false, "consent already given: on at once")
+        XCTAssertTrue(maps.darkMapShown)
         XCTAssertEqual(maps.summary, "Apple Maps")
+        XCTAssertEqual(maps.setRideMaps(false), false)
+        XCTAssertFalse(maps.darkMapShown, "Online map Off hides Dark map")
+        XCTAssertEqual(maps.summary, L.off)
     }
 
     // MARK: - full screen's Close (#793 review)
