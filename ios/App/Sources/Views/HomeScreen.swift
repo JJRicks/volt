@@ -40,7 +40,7 @@ struct DeveloperOptionsView: View {
             SettingsGroup {
                 SettingsToggleRow(title: L.simulateScooter, isOn: Binding(
                     get: { on },
-                    set: { if $0 { model.startSimulation() } else { model.exitSimulation() } }))
+                    set: { if $0 { model.startSimulation(charge: .start) } else { model.exitSimulation() } }))
             }
             if on {
                 // MoreScreen.developerOptions: the simulation's footnote in Ui's orange.

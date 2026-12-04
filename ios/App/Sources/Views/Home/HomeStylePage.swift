@@ -1,7 +1,6 @@
 // Settings › Home style (HomeStyleScreen): the Clean / Widgets choice (HomeStylePicker), then Clean Home's own choices:
-// Quick actions (Edit Home), the two Overview readings the battery card shows (HomeReadingsEditor) and the moments'
-// three switches, in the order the moments come (charging, recording, the last ride).
-
+// Quick actions (Edit Home), Overview readings (the battery card's two, one row opening their sheet: HomeReadingsSheet)
+// and the moments' three switches, in the order the moments come (charging, recording, the last ride).
 import SwiftUI
 import VoltKit
 
@@ -11,8 +10,9 @@ struct HomeStylePage: View {
     @AppStorage(PrefsRegistry.App.homeMomentCharging.name) private var chargingMoment = true
     @AppStorage(PrefsRegistry.App.homeMomentRecording.name) private var recordingMoment = true
     @AppStorage(PrefsRegistry.App.homeMomentRide.name) private var rideMoment = true
-    @State private var picking: ReadingSlot?
-    @State private var showingCarry = false
+    @State private var readingsOpen = false
+    @State private var carryOpen = false
+    @State private var carryAfterSheet = false
 
     var body: some View {
         VoltPage(title: TextCatalog.string("home_style_title")) {
@@ -25,12 +25,9 @@ struct HomeStylePage: View {
                         router.homeEdit = .slots
                     }
                     SettingsDivider()
-                    ForEach(0..<HomeReadings.count, id: \.self) { slot in
-                        if slot > 0 { SettingsDivider() }
-                        let key = model.homeReadingKeys()[slot]
-                        SettingsActionRow(title: TextCatalog.string(slot == 0 ? "dashboard_overview_reading_first" : "dashboard_overview_reading_second"),
-                                          value: HomeStylePage.name(key), identifier: "home-style-reading-\(slot + 1)") { picking = ReadingSlot(id: slot) }
-                    }
+                    // One row for the two (HomeReadingsEditor.Row): its title over their names, opening their sheet.
+                    SettingsActionRow(title: HomeReadingsText.title, subtitle: HomeReadingsText.summary(model.homeReadingKeys()),
+                                      identifier: "home-style-overview-readings") { readingsOpen = true }
                     SettingsDivider()
                 }
                 SettingsToggleRow(title: TextCatalog.string("home_moment_charging"), isOn: $chargingMoment)
@@ -39,39 +36,20 @@ struct HomeStylePage: View {
                 SettingsDivider()
                 SettingsToggleRow(title: L.momentRide, isOn: $rideMoment)
             }
-            if HomeStylePage.showsScooterRows(model), let line = HomeStylePage.carryLine(model.odometerRecord, odometer: HomeStylePage.odometerText) {
-                SettingsGroup {
-                    Button { showingCarry = true } label: {
-                        HStack(spacing: 12) {
-                            VoltLineIcon(key: "route", size: 20).foregroundStyle(VoltPalette.accentText)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(line.title).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
-                                Text(line.includes).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(VoltPalette.muted)
-                        }
-                        .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal).padding(.vertical, 8)
-                        .frame(minHeight: 60)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(line.title + ", " + line.includes)
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityIdentifier("home-style-odometer-carry")
-                }
-                .padding(.top, 12)
+        }
+        .sheet(isPresented: $readingsOpen, onDismiss: {
+            if carryAfterSheet { carryAfterSheet = false; carryOpen = true }
+        }) {
+            HomeReadingsSheet(openCarry: { carryAfterSheet = true })
+        }
+        .sheet(isPresented: $carryOpen) { OdometerCarrySheet() }
+        #if DEBUG
+        .onAppear {
+            if let screen = RenderSetup.current?.screen, screen.hasPrefix("home-readings-") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { readingsOpen = true }
             }
         }
-        .sheet(isPresented: $showingCarry) { OdometerCarrySheet() }
-        .sheet(item: $picking) { which in
-            ReadingPicker(slot: which.id, current: model.homeReadingKeys()[which.id]) { key in
-                model.chooseHomeReading(which.id, key)
-                picking = nil
-            }
-        }
+        #endif
     }
 
     /// HomeStyleScreen: the Quick actions and Overview readings rows only with a scooter saved (an active profile).
@@ -91,14 +69,14 @@ struct HomeStylePage: View {
         return (TextCatalog.string("dashboard_odometer_carry_title"), includes)
     }
 
-    private var quickNames: String {
-        model.homeQuickIDs().compactMap { HomeQuickActions.entry($0).map(EditHomeSheet.fullName) }.joined(separator: ", ")
-    }
-
     /// An odometer distance as Home writes one, in the unit settings.
     static func odometerText(_ km: Double) -> String {
         ReadingText.dashboard(key: "odometer_km", number: km, units: UnitPreferences.units(), temperature: UnitPreferences.temperature())
             ?? JavaFormat.fixed(km, 1)
+    }
+
+    private var quickNames: String {
+        model.homeQuickIDs().compactMap { HomeQuickActions.entry($0).map(EditHomeSheet.fullName) }.joined(separator: ", ")
     }
 
     /// A reading's name as the battery card labels it.
@@ -107,61 +85,6 @@ struct HomeStylePage: View {
         if key == HomeReadings.odometer { return L.odometer }
         let metric = Telemetry().metrics.first { $0.key == key }
         return ScooterReadingLabels.label(key, fallback: metric?.label ?? key)
-    }
-}
-
-/// A slot being picked for (a sheet's item).
-private struct ReadingSlot: Identifiable { let id: Int }
-
-/// The picker for one slot: the catalogue's readings by group, the slot's own checked.
-private struct ReadingPicker: View {
-    let slot: Int
-    let current: String
-    let pick: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
-                    ForEach(groups, id: \.0) { group in
-                        SettingsLabel(text: L.group(group.0))
-                        SettingsGroup {
-                            ForEach(Array(group.1.enumerated()), id: \.element) { index, key in
-                                if index > 0 { SettingsDivider() }
-                                Button { pick(key) } label: {
-                                    HStack {
-                                        Text(HomeStylePage.name(key)).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                        if key == current { Image(systemName: "checkmark").foregroundStyle(VoltPalette.accentText) }
-                                    }
-                                    .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
-                                    .frame(minHeight: 48)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityAddTraits(key == current ? .isSelected : [])
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, VoltMetrics.pageSide)
-                .padding(.bottom, 24)
-            }
-            .background(VoltPalette.background.ignoresSafeArea())
-            .navigationTitle(TextCatalog.string(slot == 0 ? "dashboard_overview_reading_first" : "dashboard_overview_reading_second"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(TextCatalog.string("common_close")) { dismiss() } } }
-        }
-    }
-
-    private var groups: [(String, [String])] {
-        var out: [(String, [String])] = []
-        for key in HomeReadings.catalog {
-            let group = HomeReadings.group(key) ?? ""
-            if let i = out.firstIndex(where: { $0.0 == group }) { out[i].1.append(key) } else { out.append((group, [key])) }
-        }
-        return out
     }
 }
 

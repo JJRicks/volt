@@ -54,13 +54,16 @@ struct ReadingsSection: View {
 
     private var catalog: [String] { HistoryCatalog.metrics.map(\.key) }
 
-    /// StatsScreen.applyFilter: the English name, label, key and group, as typed (case folded).
+    /// StatsScreen.applyFilter: the row's name, Telemetry's label, the key and group, as typed (case folded); when that
+    /// misses, the row's name, full name and group in the shown language, accents folded (StatsLabels.matchesShown).
     private func matches(_ m: Metric) -> Bool {
         let needle = choices.query.trimmingCharacters(in: .whitespaces).lowercased()
         if needle.isEmpty { return true }
-        let name = ReadingsSection.label(m, signed: connection.readings.currentSigned, driveModeProduct: connection.driveModeProduct)
+        let signed = connection.readings.currentSigned, product = connection.driveModeProduct
+        let name = ReadingsSection.label(m, signed: signed, driveModeProduct: product)
         let haystack = (name + " " + m.label + " " + m.key + " " + m.group).lowercased()
-        return haystack.contains(needle)
+        if haystack.contains(needle) { return true }
+        return StatsSearch.matchesShown(choices.query, [name, ScooterReadingLabels.full(m.key, fallback: m.label), ScooterReadingLabels.group(m.group)])
     }
 
     private func groupCard(_ name: String, _ metrics: [Metric]) -> some View {
@@ -88,11 +91,13 @@ struct ReadingsSection: View {
         let value = ReadingsSection.value(metric, signed: signed, units: units, temperature: temperature, driveModeProduct: product)
         // VoiceOver hears the full name, with its "(raw; unit unknown)" warning where the row shows the short one.
         let spokenName = ReadingsSection.label(metric, signed: signed, full: true, driveModeProduct: product)
-        let age = metric.value == nil ? L.statsAgeNotSupplied : live ? L.statsAgeLive : seen
+        let age = metric.value == nil ? L.statsAgeNotSupplied : live ? L.statsAgeLive : seen(metric)
         let size: CGFloat = dense ? 13 : 14
         return HStack(spacing: 12) {
             Button { details = metric.key } label: {
-                DataReadingPair(value: value, font: VoltTypeSpec(.bold, size, .body).font, color: live ? VoltPalette.text : VoltPalette.muted) {
+                DataReadingPair(value: value, font: VoltTypeSpec(.bold, size, .body).font, color: live ? VoltPalette.text : VoltPalette.muted,
+                                cue: DataDriveMode.cue(metric.key, number: metric.numericValue, value: metric.value, product: product),
+                                live: live && metric.value != nil) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(name).font(VoltTypeSpec(.regular, size, .body).font)
                             .foregroundStyle(live ? VoltPalette.text : VoltPalette.muted)
@@ -115,9 +120,9 @@ struct ReadingsSection: View {
         .frame(minHeight: dense ? 48 : 56)
     }
 
-    private var seen: String {
-        let wall = connection.lastSeen.flatMap { DisplayTime.wallMs($0) } ?? 0
-        return StatsOverview.savedTime(wall) { DataTime.recent($0) }
+    /// StatsScreen.savedTime of the reading's own last arrival (#743 r2 F08), not the connection's last report.
+    private func seen(_ metric: Metric) -> String {
+        StatsOverview.savedTime(connection.readingWallMs(metric)) { DataTime.recent($0) }
     }
 
     /// A scooter whose current carries no direction (PowerSign): current and power are magnitudes, so the "(signed)"
@@ -178,8 +183,7 @@ private struct DataReadingDetails: ViewModifier {
     private func detailText(_ key: String) -> String {
         guard let m = connection.readings.groups.flatMap(\.metrics).first(where: { $0.key == key }), m.value != nil else { return L.commonNotReported }
         let value = ReadingsSection.value(m, signed: connection.readings.currentSigned, units: units, temperature: temperature, driveModeProduct: connection.driveModeProduct)
-        let wall = connection.lastSeen.flatMap { DisplayTime.wallMs($0) } ?? 0
-        let when = connection.readings.liveKeys.contains(key) ? DataTime.recent(Int64(Date().timeIntervalSince1970 * 1000)) : DataTime.recent(wall)
+        let when = DataTime.recent(connection.readingWallMs(m))
         var text: String
         if connection.readings.liveKeys.contains(key) { text = when.isEmpty ? L.statsDetailLive(value) : L.statsDetailLiveWhen(value, when) }
         else { text = when.isEmpty ? L.statsDetailSeen(value) : L.statsDetailSeenWhen(value, when) }
@@ -203,6 +207,31 @@ enum DataDriveMode {
     static func name(_ key: String, number: Double?, product: Int) -> String? {
         guard known(key, product: product), let number else { return nil }
         return Telemetry.drivingModeLabel(productId: product, code: number)
+    }
+
+    /// Ui.DriveMode: the modes Volt gives a colour or a symbol, by Telemetry's English label.
+    enum Cue { case sport, eco, walk, other }
+
+    /// StatsScreen.driveMode + Ui.DriveMode.of: a known drive mode's cue (#743 r2 F07); .other for any other reading.
+    static func cue(_ key: String, number: Double?, value: String?, product: Int) -> Cue {
+        guard known(key, product: product), value != nil else { return .other }
+        switch number.map({ Telemetry.drivingModeLabel(productId: product, code: $0) }) ?? value {
+        case "SPORT": return .sport
+        case "ECO": return .eco
+        case "WALK": return .walk
+        default: return .other
+        }
+    }
+
+    /// Ui.styleDriveMode: SPORT red, ECO green, WALK in the text colour (drawn as the walker); last-known modes grey;
+    /// nil leaves the row's own colour.
+    static func color(_ cue: Cue, live: Bool) -> Color? {
+        switch cue {
+        case .sport: return live ? VoltPalette.accent : VoltPalette.muted
+        case .eco: return live ? VoltPalette.ok : VoltPalette.muted
+        case .walk: return live ? VoltPalette.text : VoltPalette.muted
+        case .other: return nil
+        }
     }
 }
 
@@ -337,12 +366,27 @@ struct DataReadingPair<Words: View>: View {
     let value: String
     let font: Font
     let color: Color
-    @ViewBuilder let words: Words
+    /// A known drive mode's cue (Ui.styleDriveMode), and whether the reading is live (its colour).
+    let cue: DataDriveMode.Cue
+    let live: Bool
+    let words: Words
+    /// Ui.styleDriveMode's walker: 24 dp at the default size, growing with the text to at most 36.
+    @ScaledMetric(relativeTo: .body) private var walker: CGFloat = 24
+
+    init(value: String, font: Font, color: Color, cue: DataDriveMode.Cue = .other, live: Bool = true, @ViewBuilder words: () -> Words) {
+        self.value = value; self.font = font; self.color = color; self.cue = cue; self.live = live; self.words = words()
+    }
 
     var body: some View {
+        let shown = DataDriveMode.color(cue, live: live) ?? color
         DataReadingRowLayout {
             words
-            Text(value).font(font).foregroundStyle(color).multilineTextAlignment(.leading).monospacedDigit()
+            if cue == .walk {
+                // The word's place: the row's spoken name keeps "WALK" (its accessibility label is the whole row's).
+                VoltLineIcon(key: "walk", size: min(36, max(24, walker))).foregroundStyle(shown)
+            } else {
+                Text(value).font(font).foregroundStyle(shown).multilineTextAlignment(.leading).monospacedDigit()
+            }
             Text(DataReadingRowLayout.longestWord(value)).font(font).monospacedDigit().fixedSize().hidden().accessibilityHidden(true)
         }
     }
