@@ -16,7 +16,7 @@ struct ChargeAlertRows: View {
     }
 }
 
-private struct ChargeAlertRowsContent: View {
+struct ChargeAlertRowsContent: View {
     @ObservedObject var hub: ChargeAlertHub
     @ObservedObject var notices: Notices
 
@@ -41,7 +41,7 @@ private struct ChargeAlertRowsContent: View {
         let a = hub.settings
         let on = low ? a.low : a.charge
         let value = !on ? L.off : low ? L.alertBelow(String(a.lowBelow)) : ChargeAlertPolicy.levelText(a.chargeAt)
-        let blocked = on ? ChargeAlertRowsContent.blocked(a, allowed: notices.allowed) : nil
+        let blocked = on ? ChargeAlertRowsContent.blocked(a, allowed: notices.allowed, soundsOff: notices.soundsOff) : nil
         let sub = blocked ?? (on && !low && hub.watching ? L.alertWatching : nil)
         let title = low ? L.alertLow : L.alertCharge
         return Button { hub.showSheet() } label: {
@@ -75,11 +75,13 @@ private struct ChargeAlertRowsContent: View {
     }
 
     /// MainActivity.chargeAlertBlocked: why an alert that is on can't reach the rider (no delivery chosen, or
-    /// notifications off; on the iPhone both of Android's checks are Volt's notification permission).
-    static func blocked(_ a: ChargeAlertPolicy.Settings, allowed: Bool) -> String? {
+    /// notifications off; on the iPhone both of Android's checks are Volt's notification permission). The iPhone adds
+    /// one: Alarm sound chosen while iOS's Sounds setting for Volt is off (the alarm would come silently).
+    static func blocked(_ a: ChargeAlertPolicy.Settings, allowed: Bool, soundsOff: Bool = false) -> String? {
         guard a.charge || a.low else { return nil }
         if !a.notify && !a.alarm { return L.alertChooseDelivery }
         if !allowed { return L.alertNotificationsOff }
+        if a.alarm && soundsOff { return L.alertSoundsOff }
         return nil
     }
 }
