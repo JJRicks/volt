@@ -60,7 +60,7 @@ final class WidgetChartRenderTests: XCTestCase {
                        number: number, capturedWallMs: wall, live: true)
     }
 
-    /// A saved scooter whose history holds the last 14 minutes of battery, health and charges, shown idle.
+    /// A saved scooter whose history holds the last 14 minutes of battery, health and charges, its connection idle.
     private func savedWithPoints() throws -> ScooterConnection {
         let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
         model.store.put(scooter)
@@ -75,9 +75,7 @@ final class WidgetChartRenderTests: XCTestCase {
                                  session: 1, enabled: true)
         }
         model.history.drain()
-        model.select(scooter.id)
-        model.showIdle(scooter.id)
-        let c = try XCTUnwrap(model.connection)
+        let c = model.makeConnection(scooter.id, addPick: nil)
         XCTAssertEqual(c.scooterID, scooter.id)
         return c
     }
@@ -90,9 +88,8 @@ final class WidgetChartRenderTests: XCTestCase {
         scenes.append(("empty", {
             let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "25382")
             self.model.store.put(scooter)
-            self.model.select(scooter.id)
-            self.model.showIdle(scooter.id)
-            let c = try XCTUnwrap(self.model.connection)
+            // Its own idle connection (showIdle keeps one already made).
+            let c = self.model.makeConnection(scooter.id, addPick: nil)
             XCTAssertEqual(c.scooterID, scooter.id, "the scooter with no history, not the first one")
             return (c, "battery_percent")
         }))
