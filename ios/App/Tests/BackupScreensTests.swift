@@ -378,6 +378,30 @@ final class BackupScreensTests: XCTestCase {
         b.requestClose()
     }
 
+    /// Couldn't connect's answer (connect_report_<id>) goes with the scooter's preferences both ways (BackupRegistry's
+    /// connect_report_ prefix): Android's "never" for A arrives under the id the iPhone reads it by, and an iPhone
+    /// backup of a "sent" restores on another phone.
+    func testConnectReportAnswersAreBackedUpAndRestored() throws {
+        let p = try phone("connect-report")
+        let f = flow(p, .restore)
+        try unlock(f)
+        f.next(); f.apply()
+        XCTAssertEqual(f.status, L.backupRestored)
+        let a = try XCTUnwrap(UUID(uuidString: Self.A)).uuidString, b = try XCTUnwrap(UUID(uuidString: Self.B)).uuidString
+        XCTAssertEqual(p.defaults.string(forKey: ConnectionReport.PREFIX + a), "never", "Android's backup: A said Don't ask again")
+        p.defaults.set("sent", forKey: ConnectionReport.PREFIX + b)
+        let backup = backUpFlow(p)
+        backup.createBackup(password: Self.password, repeated: Self.password)
+        let written = try XCTUnwrap(backup.exported)
+        let q = try phone("connect-report-other")
+        let g = flow(q, .restore)
+        g.picked(written); g.open(password: Self.password); XCTAssertEqual(g.page, .categories, g.status)
+        g.next(); g.apply()
+        XCTAssertEqual(q.defaults.string(forKey: ConnectionReport.PREFIX + a), "never")
+        XCTAssertEqual(q.defaults.string(forKey: ConnectionReport.PREFIX + b), "sent")
+        backup.requestClose()
+    }
+
     func testBackUpWithNothingChosen() throws {
         let p = try phone("nothing")
         _ = try withScooterC(p)
@@ -428,14 +452,30 @@ final class BackupScreensTests: XCTestCase {
         session.flow = nil
     }
 
-    func testALayoutFileIsRefusedUntilItsChecksArePorted() throws {
-        let p = try phone("layout", layouts: RefusingLayoutReader())
+    /// A layout file goes through Widgets Home's own checks (DashboardConfig.transferValues, the app's reader): this one's
+    /// widgets lack their fields, so it's refused with Android's words and nothing changes.
+    func testALayoutFileThatFailsItsChecksIsRefused() throws {
+        let p = try phone("layout", layouts: DashboardTransferLayoutReader())
         let before = try snapshot(p)
         let f = flow(p, .restore)
         f.picked(try file("layout.json"))
         XCTAssertEqual(f.page, .restore)
         XCTAssertEqual(f.status, TextCatalog.string("backup_engine_not_dashboard_layout_file"))
         XCTAssertEqual(try snapshot(p), before)
+    }
+
+    /// Android's own layout file (tests/fixtures/legacy/dashboards-v1.json) passes those checks and opens for review as a
+    /// layout file.
+    func testAndroidsLayoutFileOpensForReview() throws {
+        let p = try phone("layout-android", layouts: DashboardTransferLayoutReader())
+        let f = flow(p, .restore)
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../tests/fixtures/legacy/dashboards-v1.json")
+        let picked = root.appendingPathComponent("picked/" + UUID().uuidString + "/volt-dashboards.json")
+        try FileManager.default.createDirectory(at: picked.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: source, to: picked)
+        f.picked(picked)
+        XCTAssertEqual(f.page, .categories, f.status)
+        XCTAssertEqual(f.fileLine, L.backupFileLayout)
     }
 
     /// An old owner file (this one a shared user's, role 1): scooter access only, said on the categories and the review;

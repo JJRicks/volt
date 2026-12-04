@@ -15,10 +15,13 @@ final class AccountNumberKeyTests: XCTestCase {
         XCTAssertEqual(key("1"), "880000000001")
         // 2^40 - 1: the top byte is still zero, so it takes the marker.
         XCTAssertEqual(key("1099511627775"), "88FFFFFFFFFF")
-        // 2^40: the number fills the top byte, which is kept.
-        XCTAssertEqual(key("1099511627776"), "010000000000")
-        // 2^48 - 1: the largest six bytes hold.
-        XCTAssertEqual(key("281474976710655"), "FFFFFFFFFFFF")
+        // 2^40 up to 2^48 - 1: the top byte isn't zero. No ordinary account ID is that large: it's the NAVEE ID from the
+        // NAVEE app's Settings, refused with its own words.
+        XCTAssertEqual(refusal("1099511627776"), .naveeID)
+        XCTAssertEqual(refusal("281474976710655"), .naveeID)
+        // The rule itself still covers them (the top byte is the number's).
+        XCTAssertEqual(AccountNumberKey.key(number: 1 << 40), "010000000000")
+        XCTAssertEqual(AccountNumberKey.key(number: AccountNumberKey.maxNumber), "FFFFFFFFFFFF")
         // 2^48 and anything longer: too long, never wrapped or cut.
         XCTAssertEqual(refusal("281474976710656"), .tooLong)
         XCTAssertEqual(refusal("18446744073709551615"), .tooLong, "UInt64's largest")
@@ -30,7 +33,7 @@ final class AccountNumberKeyTests: XCTestCase {
         // 0x0102030405 = 4328719365: five low bytes in order, top byte zero -> marker.
         XCTAssertEqual(key("4328719365"), "880102030405")
         // 0x7F0102030405: the top byte is the number's.
-        XCTAssertEqual(key(String(UInt64(0x7F01_0203_0405))), "7F0102030405")
+        XCTAssertEqual(AccountNumberKey.key(number: 0x7F01_0203_0405), "7F0102030405")
         XCTAssertEqual(AccountNumberKey.key(number: 0x00AB_CDEF_0123), "88ABCDEF0123")
     }
 
@@ -50,7 +53,7 @@ final class AccountNumberKeyTests: XCTestCase {
             XCTAssertEqual(UInt64(AccountNumberKey.key(number: n), radix: 16), n)
         }
         // NAVEE's rule, as written: a number whose top byte is already 0x88 makes the same key as the one below 2^40.
-        XCTAssertEqual(key(String(UInt64(0x8800_0000_0001))), key("1"))
+        XCTAssertEqual(AccountNumberKey.key(number: 0x8800_0000_0001), key("1"))
     }
 
     // MARK: what is read
@@ -79,6 +82,18 @@ final class AccountNumberKeyTests: XCTestCase {
         XCTAssertEqual(refusal(String(repeating: "9", count: 20) + "x"), .notANumber)
     }
 
+    // The NAVEE app's Settings show a 13-digit "NAVEE ID" with a Copy button; it isn't the account's user ID (usually 8
+    // digits). Synthetic numbers.
+    func testANaveeIDIsRefusedWithItsOwnWords() {
+        for text in ["1234567890123", "9876543210987", "1 234 567 890 123", " 5000000000000\n", "0001234567890123"] {
+            XCTAssertEqual(refusal(text), .naveeID, text)
+        }
+        XCTAssertEqual(refusal("12345678901234567"), .tooLong, "2^48 and over stays too long")
+        XCTAssertEqual(key("1099511627775"), "88FFFFFFFFFF", "13 digits below 2^40 still fit the rule")
+        XCTAssertEqual(key("12345678"), "880000BC614E", "an 8-digit user ID")
+        XCTAssertEqual(AccountNumberKey.Refusal.naveeID.textKey, "ios_setup_account_navee_id")
+    }
+
     func testRefusalsAreCatalogText() {
         for r in AccountNumberKey.Refusal.allCases {
             XCTAssertTrue(TextCatalog.has(r.textKey), r.textKey)
@@ -90,8 +105,8 @@ final class AccountNumberKeyTests: XCTestCase {
 
     func testRoundTripThroughTheKeyParsers() throws {
         var rng = SplitMix(seed: 48)
-        var numbers: [UInt64] = [1, 255, 256, (1 << 40) - 1, 1 << 40, AccountNumberKey.maxNumber]
-        for _ in 0..<500 { numbers.append(1 + rng.next() % AccountNumberKey.maxNumber) }
+        var numbers: [UInt64] = [1, 255, 256, 12345678, 99999999, (1 << 40) - 1]
+        for _ in 0..<500 { numbers.append(1 + rng.next() % ((1 << 40) - 1)) }
         for n in numbers {
             let k = try XCTUnwrap(AccountNumberKey.key(String(n)).key)
             XCTAssertEqual(OwnerKeyText.normalize(k), k, "the twelve-digit form Volt stores")

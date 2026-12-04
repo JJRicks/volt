@@ -49,6 +49,7 @@
 //   -voltRender battery[-idle|-disconnected|-scheduled|-doneby|-doneby-sheet|-measuring|-result|-invite|-invite-sheet]
 //                                                               Battery & charging (BatteryRenders)
 //   -voltRender home-edit | home-edit-picker | home-due | page@<HubPages id>   Edit Home, its picker, a check due, a page
+//   -voltRender home-find-nearby | connect-report-offer | connect-report-picker   Find it nearby's card, Couldn't connect
 //   -dashboardLook volt | ios                                 the dashboard's look (also the DEBUG switch's setting)
 
 #if DEBUG

@@ -15,6 +15,8 @@ import VoltKit
 
 struct AboutView: View {
     @State private var licenses = false
+    /// A Connect tap while Bluetooth hadn't answered yet: its words come with the first answer (#754 review).
+    @State private var awaitingBluetooth = false
     @StateObject private var permissions = AboutPermissions()
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var router: Router
@@ -74,7 +76,12 @@ struct AboutView: View {
         .navigationTitle("")
         .sheet(isPresented: $licenses) { LicensesSheet() }
         .onAppear { permissions.refresh() }
-        .onReceive(model.bluetooth.$availability) { _ in permissions.refresh() }
+        .onReceive(model.bluetooth.$availability) { availability in
+            permissions.refresh()
+            guard awaitingBluetooth, availability != .unknown else { return }
+            awaitingBluetooth = false
+            if let words = AboutPermissions.bluetoothWords(availability) { model.rides.notify(words) }
+        }
         .onReceive(model.notices.$permission) { _ in permissions.refresh() }
         // Back from the iPhone's Settings: the states as they are now.
         .onChange(of: scenePhase) { _, phase in if phase == .active { permissions.refresh() } }
@@ -96,11 +103,26 @@ struct AboutView: View {
     /// and a scooter with no owner key yet opens Settings. With Bluetooth off, not allowed or missing, it says so, as
     /// Android's connect does (it asks to turn Bluetooth on, or says there is none).
     private func connect() {
-        switch model.connectLast() {
-        case .noScooter: router.path = [.settings, .scooters]
-        case .notConfigured: router.path = [.settings]
-        default:
-            if let words = AboutPermissions.bluetoothWords(model.bluetooth.availability) { model.rides.notify(words) }
+        switch AboutView.connectAnswer(model.connectLast(), model.bluetooth.availability) {
+        case .open(let path): router.path = path
+        case .say(let words): model.rides.notify(words)
+        case .waitForBluetooth: awaitingBluetooth = true
+        case .nothing: break
+        }
+    }
+
+    /// What Connect selected scooter does after connectLast: My scooters with no scooter, Settings for one without its
+    /// key (Android's checklist lives there), nothing more while simulating (the simulation stays), else why Bluetooth
+    /// can't be used, or, while Bluetooth hasn't answered yet, those words once it does.
+    enum ConnectAnswer: Equatable { case open([Route]), say(String), waitForBluetooth, nothing }
+    static func connectAnswer(_ result: AppModel.ConnectLast, _ availability: BluetoothAvailability) -> ConnectAnswer {
+        switch result {
+        case .noScooter: return .open([.settings, .scooters])
+        case .notConfigured: return .open([.settings])
+        case .simulation: return .nothing
+        case .alreadyConnecting, .connecting:
+            if availability == .unknown { return .waitForBluetooth }
+            return AboutPermissions.bluetoothWords(availability).map { .say($0) } ?? .nothing
         }
     }
 }

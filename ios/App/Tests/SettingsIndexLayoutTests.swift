@@ -104,4 +104,15 @@ final class SettingsIndexLayoutTests: XCTestCase {
     func testFirmwareRefusalIsAndroids() {
         XCTAssertEqual(L.failure(.unsupportedFirmware), "Unsupported firmware")
     }
+
+    /// About's Connect selected scooter (#754 review): no words for the simulation (it stays), and while Bluetooth
+    /// hasn't answered yet the words wait for its first answer.
+    func testAboutConnectAnswers() {
+        XCTAssertEqual(AboutView.connectAnswer(.noScooter, .ready), .open([.settings, .scooters]))
+        XCTAssertEqual(AboutView.connectAnswer(.notConfigured, .off), .open([.settings]))
+        XCTAssertEqual(AboutView.connectAnswer(.simulation, .off), .nothing, "never 'Bluetooth is off' for the simulation")
+        XCTAssertEqual(AboutView.connectAnswer(.alreadyConnecting, .unknown), .waitForBluetooth)
+        XCTAssertEqual(AboutView.connectAnswer(.connecting(UUID()), .off), .say(L.bluetoothOff))
+        XCTAssertEqual(AboutView.connectAnswer(.connecting(UUID()), .ready), .nothing)
+    }
 }

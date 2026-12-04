@@ -454,6 +454,7 @@ final class SetupScreensTests: XCTestCase {
         // No role field (the profile's lastConnected is there once connected, #761 r1 F08).
         let kept = (settings.dictionary(forKey: "volt.backup.profileExtras.v1") as? [String: String])?[scooter.id.uuidString]
         XCTAssertFalse(kept?.contains("\"role\"") ?? false, kept ?? "")
+        XCTAssertGreaterThan(AppBackupStorage.profileLastConnected(defaults: settings, scooter.id), 0, "reaching it marks it (#809 r1 F07)")
     }
 
     /// A refused shared key, then the same key as the owner's: saveIdentity reuses its created profile only for the same

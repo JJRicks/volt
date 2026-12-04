@@ -30,6 +30,9 @@ final class AppModel: ObservableObject {
     let commandLog: CommandLog
     /// This app session's attempts on the scooter connected last (ConnectionReport.Journal), for lane P8's offer.
     let connectJournal = ConnectionReport.Journal()
+    /// Find it nearby's tally (BleController's FindNearby.Timeouts, in memory only): failed attempts at the saved address,
+    /// and those in this stay on Home. Connection/AppModel+FindNearby.swift feeds it.
+    @Published var findTimeouts = FindNearby.Timeouts()
     /// What feeds it from the connection (ScooterService.observeTelemetry and persistHistory); "history_enabled" (Data &
     /// history's switch, default on) decides the timelines, never the latest snapshot.
     private(set) lazy var historyObserver: HistoryObserver = { [settings, history] in
@@ -404,6 +407,11 @@ final class AppModel: ObservableObject {
                 MadeKeyPromptHost.accepted(id, settings: settings)
             }
             store.record(id, peripheralID: candidate?.peripheralID, address: candidate?.hardwareAddress, advertisedPid: pid, serial: serial)
+            // Reached (BleController's ready path: profile.lastConnected), which the Couldn't connect report reads, at once
+            // rather than with the first readings.
+            if c?.isSimulated != true {
+                AppBackupStorage.markConnected(defaults: settings, id, nowMs: Int64(Date().timeIntervalSince1970 * 1000))
+            }
             // Find it nearby: the saved serial answered at the new address, which replaces the old (Views/Setup).
             if c?.findPick != nil { FindNearbyModel.saveFound(id, serial: serial, candidate: candidate, store: store) }
         }
@@ -428,6 +436,7 @@ final class AppModel: ObservableObject {
         wireLearnedRange(c, id)
         wireIdentify(c) // Connection/AppModel+Identify.swift
         wireDiagnostics(c, id) // Diagnostics/AppModel+Diagnostics.swift
+        wireFindTally(c, id) // Connection/AppModel+FindNearby.swift
         // Telemetry refresh, read at every poll tick (BleController.pollTick): BleController's recording flag is
         // isRecording() || isChargeRecording() || holding() (ScooterService.bleVisibility's argument).
         c.batteryReadIntervalMs = { [weak self] in

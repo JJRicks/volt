@@ -1,0 +1,72 @@
+// Home's Find it nearby (FindNearby.offerHome, entry A): the tally of failed attempts at the saved address
+// (FindNearby.Timeouts, fed as BleController feeds it), each stay on Home (MainActivity.watchHome), and whether Home
+// offers the card now (BleController.findNearbyOffered with ScooterService's recording).
+
+import SwiftUI
+import VoltKit
+
+extension AppModel {
+    /// Feeds the tally from this scooter's connection: each attempt, each failed one (with the saved address it is
+    /// compared to) and each connection that reached ready.
+    func wireFindTally(_ c: ScooterConnection, _ id: UUID) {
+        let profile = id.uuidString
+        // BleController.findNearbyOffered's timeouts.active: another scooter's connection starts the tally again.
+        changeTally { $0.active(profile) }
+        c.onAttempt = { [weak self] attempt in
+            guard let self else { return }
+            let savedMac = self.saved.first { $0.id == id }?.hardwareAddress
+            self.changeTally { t in
+                switch attempt {
+                case .began: t.attempt(profile)
+                case .failed(let reason, let neverConnected, let address):
+                    t.failed(profile, attemptMac: address, savedMac: savedMac, reason: reason, neverConnected: neverConnected)
+                case .ready: t.connected()
+                }
+            }
+        }
+    }
+
+    /// Home is (true) or is no longer (false) the page shown with Volt in front (BleController.homeShown): only attempts
+    /// begun and ended in one such stay count for the card.
+    func homeShown(_ shown: Bool) { changeTally { $0.home(shown) } }
+
+    /// Publishes only a real change, so a refresh telling it the same thing redraws nothing.
+    private func changeTally(_ change: (inout FindNearby.Timeouts) -> Void) {
+        var t = findTimeouts
+        change(&t)
+        if t != findTimeouts { findTimeouts = t }
+    }
+
+    /// Whether Home offers Find it nearby now (BleController.findNearbyOffered): a saved scooter with an address and a
+    /// serial that Volt is trying to reach, two failed attempts at its saved address in this stay on Home, and nothing
+    /// else going on (not connected, a link at the saved address not answering yet, no simulation, no recording, no
+    /// change in flight; recording is BleController's flag: a ride, a charge recording or a measuring hold). A link
+    /// that came up counts as connected, so a card drawn before the scooter answered is stale.
+    func homeFindOffered() -> Bool {
+        guard let s = activeScooter, let c = connection, c.scooterID == s.id else { return false }
+        let wanted = ScooterConnection.trying(c.phase)
+        let answering = c.phase == .checkingOwner || c.phase == .opening
+        return FindNearby.offerHome(savedMac: s.hardwareAddress, savedSerial: s.serial, wanted: wanted,
+                                    stuck: findTimeouts.stuckOnHome(s.id.uuidString), connected: c.phase == .ready || answering,
+                                    simulating: c.isSimulated, recording: checkBlockedByRecording, pending: c.session?.pendingChange != nil)
+    }
+}
+
+/// MainActivity.watchHome: Home is the page shown (nothing pushed over it, no riding mode, a saved scooter's Home rather
+/// than setup's Welcome) while Volt is in front. Any change of that starts a new stay.
+struct HomeStayWatch: ViewModifier {
+    let path: [Route]
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var riding = RidingHost.shared
+    @Environment(\.scenePhase) private var scenePhase
+
+    func body(content: Content) -> some View {
+        let shown = HomeStayWatch.shown(path: path, active: scenePhase == .active, riding: riding.model != nil,
+                                        scooter: model.activeScooter != nil || model.connection?.isSimulated == true)
+        content.onChange(of: shown, initial: true) { _, now in model.homeShown(now) }
+    }
+
+    static func shown(path: [Route], active: Bool, riding: Bool, scooter: Bool) -> Bool {
+        path.isEmpty && active && !riding && scooter
+    }
+}

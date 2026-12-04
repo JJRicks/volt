@@ -139,11 +139,19 @@ final class ControlsTests: XCTestCase {
         let snapshot = c.controls
         let shown = Set(snapshot.sections.flatMap { s in s.rows.map(\.key) })
         let lights = snapshot.sections.filter { $0.page == HubPages.lights }.flatMap(\.rows)
-        let cards = ControlsView.cards(HubPages.lights, rows: lights, shown: shown)
+        let cards = ControlsView.cards(HubPages.lights, rows: lights, shown: shown, clock: snapshot.clock)
         XCTAssertEqual(cards.count, 1, "one card")
         let order = cards[0].map { item -> String in
-            switch item { case .row(let r): return r.key; case .link(let page): return "link:" + page }
+            switch item {
+            case .row(let r): return r.key
+            case .link(let page): return "link:" + page
+            case .headlight: return ControlsPages.headlightInfo
+            case .clock: return ControlsPages.clockSync
+            }
         }
+        // MainActivity: the read-only Headlight row heads the card, the Scooter clock row ends it.
+        XCTAssertEqual(order.first, ControlsPages.headlightInfo, "\(order)")
+        XCTAssertEqual(order.last, ControlsPages.clockSync, "\(order)")
         let firstLink = order.firstIndex { $0.hasPrefix("link:") }
         let sound = order.firstIndex(of: "turn_sound")
         if let firstLink, let sound {
@@ -156,6 +164,70 @@ final class ControlsTests: XCTestCase {
         XCTAssertTrue(controlCards.last!.allSatisfy { if case .link = $0 { return true } else { return false } }, "Controls' links card")
         XCTAssertFalse(controlCards.flatMap { $0 }.contains { if case .row(let r) = $0 { return r.kind == .topSpeed } else { return false } },
                        "the top speed card is drawn on its own")
+    }
+
+    /// The Scooter clock row (MainActivity's clockLine): offered and ready on the simulation; Sync goes through the gated
+    /// clock write (pending, with the spinner), and the scooter's acknowledgement shows "Sent <time>" (no clock readback).
+    /// Connection double only: the simulated scooter.
+    func testScooterClockRowSyncsThroughTheGate() throws {
+        let (c, clock) = simulation()
+        let idle = try XCTUnwrap(c.controls.clock)
+        XCTAssertTrue(idle.offered)
+        XCTAssertTrue(idle.ready)
+        XCTAssertFalse(idle.pending)
+        XCTAssertNil(idle.sentWallMs)
+        guard case .sent = c.syncClock() else { return XCTFail("the sync was refused") }
+        XCTAssertEqual(c.controls.clock?.pending, true)
+        XCTAssertNil(c.controls.clock?.sentWallMs, "not Sent while it waits")
+        clock.advance(1_500)
+        let sent = try XCTUnwrap(c.controls.clock)
+        XCTAssertFalse(sent.pending)
+        XCTAssertNotNil(sent.sentWallMs, "acknowledged: Sent <time>")
+        XCTAssertNil(sent.chip)
+        // While another change waits, the gate refuses a sync (BUSY) and says so; a refused sync keeps "Sent <time>"
+        // (Android keeps the last acknowledgement until a sync goes out; #807 review).
+        let sentAt = sent.sentWallMs
+        guard case .sent = c.change("energy_recovery", to: 60) else { return XCTFail("change refused") }
+        if case .sent = c.syncClock() { XCTFail("a second write while one waits") }
+        XCTAssertEqual(c.controls.clock?.sentWallMs, sentAt, "a refused sync keeps Sent")
+    }
+
+    /// Option names in the shown language and Android's short words on the rows: "Scooter display units" with
+    /// "Miles" or "Kilometers"; the Line and Star pages' "Pattern" and "Color".
+    func testRowsUseAndroidsShortWords() throws {
+        let (c, _) = simulation()
+        do {
+            let units = try XCTUnwrap(row(c, "display_units"))
+            XCTAssertEqual(units.rowName, "Scooter display units")
+            XCTAssertTrue(["Miles", "Kilometers"].contains(units.currentText ?? ""), units.currentText ?? "nil")
+            let rows = c.controls.sections.flatMap(\.rows)
+            for r in rows where r.key.hasSuffix("_pattern") { XCTAssertEqual(r.rowName, "Pattern") }
+            for r in rows where r.key.hasSuffix("_color") && !r.key.hasSuffix("_boost_color") { XCTAssertEqual(r.rowName, "Color") }
+            XCTAssertTrue(rows.contains { $0.key.hasSuffix("_pattern") }, "the simulation has pattern rows")
+        }
+    }
+
+    /// What the Line and Star lights rows draw (InlineLook, #807 review): usable while live; while another change waits
+    /// (BUSY) the name is muted, the choices are disabled at half opacity and a tap does nothing, as Android's inline
+    /// ControlRow; a value is never shown without its state.
+    func testInlineLightRowsDrawTheirState() throws {
+        let (c, _) = simulation()
+        let pattern = try XCTUnwrap(c.controls.sections.flatMap(\.rows).first { $0.key.hasSuffix("_pattern") })
+        let live = InlineLook(pattern)
+        XCTAssertTrue(live.usable)
+        XCTAssertTrue(live.tappable)
+        XCTAssertEqual(live.choicesOpacity, 1)
+        XCTAssertFalse(live.lineDimmed)
+        XCTAssertEqual(live.sub, pattern.current == nil ? ControlsText.notReported : pattern.note)
+        guard case .sent = c.change("energy_recovery", to: 60) else { return XCTFail("change refused") }
+        let busyRow = try XCTUnwrap(c.controls.sections.flatMap(\.rows).first { $0.key == pattern.key })
+        let busy = InlineLook(busyRow)
+        XCTAssertFalse(busy.usable, "no row is usable while a change waits")
+        XCTAssertFalse(busy.tappable)
+        XCTAssertEqual(busy.choicesOpacity, 0.5)
+        if let option = busyRow.options.first(where: { $0.value == busyRow.current }) {
+            XCTAssertEqual(InlineLook.spokenValue(busyRow, option), busyRow.lastKnown ? ControlsText.lastKnownValue(option.label) : "")
+        }
     }
 
     /// Haptics.tick and Haptics.toggle: a segmented choice ticks only on a new value; a switch's flip plays its side.
