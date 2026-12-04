@@ -429,7 +429,7 @@ struct RecordChargeSheet: View {
                 Text(title).font(VoltType.pageTitle.font).foregroundStyle(VoltPalette.text).accessibilityAddTraits(.isHeader)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(L.recordBody).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
-                Picker(L.attachedCharger, selection: $selected) {
+                Picker(L.attachedCharger, selection: $selected.ticking()) {
                     Text(L.stockCharger).tag(Optional(ChargeSessionStore.Charger.stock))
                     Text(L.highSpeedCharger).tag(Optional(ChargeSessionStore.Charger.highSpeed))
                 }

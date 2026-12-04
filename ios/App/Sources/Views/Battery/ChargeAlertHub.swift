@@ -170,6 +170,8 @@ final class ChargeAlertHub: ObservableObject {
         ensurePolicy()
         if let pref = PrefsRegistry.App.chargeAlerts(here) { prefs.set(pref, next.encode()) }
         policy?.settings(next)
+        // The charge alert off: a paused notice planned for its watch (by this run or an earlier one) goes too.
+        if !next.charge { notices?.withdrawPlanned(.alertPaused, here) }
         saveState()
         if !next.alarm { stopAlarm() }
         update()
@@ -181,6 +183,8 @@ final class ChargeAlertHub: ObservableObject {
         ensurePolicy()
         guard let policy else { return }
         policy.skip()
+        // A paused notice planned for this watch goes with it, also one an earlier run planned (#751 F07).
+        notices?.withdrawPlanned(.alertPaused, policyScope)
         saveState()
         update()
     }
@@ -228,25 +232,67 @@ final class ChargeAlertHub: ObservableObject {
         let choices = PrefsRegistry.App.chargeAlerts(id).flatMap { prefs.get($0) }
         let state = PrefsRegistry.App.chargeAlertState(id).flatMap { prefs.get($0) }
         let made = ChargeAlertPolicy(ChargeAlertPolicy.Settings.decode(choices), ChargeAlertPolicy.State.decode(state))
-        let since = Int64(defaults.integer(forKey: ChargeAlertHub.watchKey(id)))
-        if since > 0 { made.restoreWatch(sinceWall: since) }
+        // The saved watch start, only for the charge it was saved with (its start level); anything else is dropped.
+        // A start saved by an earlier build as a bare number belonged to the charge then in progress: it's read as that
+        // charge's (the saved state's start level), and saved again in today's form when the watch takes it up.
+        if let saved = ChargeAlertHub.savedWatch(defaults.object(forKey: ChargeAlertHub.watchKey(id)), legacyStart: made.sessionStart) {
+            made.restoreWatch(sinceWall: saved.since, sessionStart: saved.start)
+        }
         policy = made
         lastWatchWall = 0
         pausedPlanned = 0
+        // An alert kept for this visit (out of sight with notifications off) outlives the process that fired it.
+        if pending == nil, let kept = ChargeAlertHub.savedPending(defaults.string(forKey: ChargeAlertHub.pendingKey(id)), scope: id) {
+            pending = kept
+        }
     }
 
-    /// iPhone only: when the watch of the charge in progress began (wall ms), beside Android's charge_alert_state.
+    /// iPhone only: when the watch of the charge in progress began (wall ms) and that charge's start level
+    /// ("<since>;<start>"), beside Android's charge_alert_state.
     static func watchKey(_ id: String) -> String { "charge_alert_watch_" + id }
+    static func savedWatch(_ text: String?) -> (since: Int64, start: Int)? {
+        guard let parts = text?.split(separator: ";"), parts.count == 2, let since = Int64(parts[0]), let start = Int(parts[1]),
+              since > 0 else { return nil }
+        return (since, start)
+    }
+    /// The stored value as saved by this build ("<since>;<start>"), or by an earlier one (a bare wall-ms number, saved as
+    /// a number or as text), which is taken as the charge in progress's (`legacyStart`; none without one).
+    static func savedWatch(_ stored: Any?, legacyStart: Int?) -> (since: Int64, start: Int)? {
+        if let text = stored as? String, text.contains(";") { return savedWatch(text) }
+        guard let legacyStart else { return nil }
+        let since: Int64?
+        if let number = stored as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() { since = number.int64Value }
+        else if let text = stored as? String { since = Int64(text) }
+        else { since = nil }
+        guard let since, since > 0 else { return nil }
+        return (since, legacyStart)
+    }
+
+    /// iPhone only: the alert kept for Volt's next visit (out of sight with notifications off), until its dialog closes.
+    static func pendingKey(_ id: String) -> String { "charge_alert_pending_" + id }
+    static func encodePending(_ a: Shown) -> String {
+        let fields: [String: Any] = ["event": a.event.rawValue, "level": a.level, "percent": a.percent, "scooter": a.scooter]
+        guard let data = try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys]) else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+    static func savedPending(_ text: String?, scope: String) -> Shown? {
+        guard let data = text?.data(using: .utf8), let f = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let raw = f["event"] as? String, let event = ChargeAlertPolicy.Event(rawValue: raw),
+              let level = f["level"] as? Int, let percent = f["percent"] as? Int, let scooter = f["scooter"] as? String else { return nil }
+        return Shown(event: event, level: level, percent: percent, scooter: scooter, scope: scope)
+    }
 
     private func saveState() {
         guard let policy, !policyScope.isEmpty else { return }
-        // The watch's start: saved when a watch begins, removed when this run sees it end.
-        let wall = policy.watchWall
-        if wall != lastWatchWall {
-            if wall != 0 { defaults.set(wall, forKey: ChargeAlertHub.watchKey(policyScope)) }
-            else { defaults.removeObject(forKey: ChargeAlertHub.watchKey(policyScope)) }
-            lastWatchWall = wall
+        // The watch's start, with its charge: saved when a watch begins; removed when it ends, and whenever no watch
+        // holds and no restored start waits (Stop watching, an alert, the alert off, the charge's end: #751 F04/F10/F11).
+        let wall = policy.watchWall, key = ChargeAlertHub.watchKey(policyScope)
+        if wall != 0 {
+            if wall != lastWatchWall, let start = policy.sessionStart { defaults.set("\(wall);\(start)", forKey: key) }
+        } else if !policy.watchRestorePending && defaults.object(forKey: key) != nil {
+            defaults.removeObject(forKey: key)
         }
+        lastWatchWall = wall
         guard policy.takeDirty(), let pref = PrefsRegistry.App.chargeAlertState(policyScope) else { return }
         prefs.set(pref, policy.state.encode())
     }
@@ -308,8 +354,15 @@ final class ChargeAlertHub: ObservableObject {
         // The scooter's name as Volt shows it (Android's profile name, or its default name's words).
         let name = model.flatMap { m in m.activeScooter.map(m.displayName) } ?? ""
         if event == .paused || event == .timeLimit {
-            // A paused notice planned for this moment is iOS's to show (it may have already): not posted twice.
-            if event == .paused && pausedPlanned > 0 { return }
+            // A paused notice planned for this moment is iOS's to show (it may have already): not posted twice. A
+            // definite loss before then (Bluetooth off) is posted now, in place of the planned one (#751 F05).
+            if event == .paused && pausedPlanned > 0 {
+                if nowMono() >= pausedPlanned { return }
+                notices?.withdrawPlanned(.alertPaused, here)
+            }
+            // The time limit reached in the reconnect window: the planned paused notice goes first, and the time-limit
+            // notice posted in its place stays (planPaused leaves it: #753 r1 F03).
+            if event == .timeLimit && pausedPlanned > 0 { notices?.withdrawPlanned(.alertPaused, here) }
             if !visible {
                 notices?.post(NoticeRequest(kind: .alertPaused, scope: here, title: ChargeAlertPolicy.alertTitle(event, 0),
                                             body: ChargeAlertPolicy.alertText(event, name, 0)))
@@ -324,11 +377,22 @@ final class ChargeAlertHub: ObservableObject {
         shown = alert
         // Out of sight with Volt's notifications off, neither the notice nor the alarm (a notification here) reaches the
         // rider: the alert waits for Volt's next visit, as its dialog, instead of being spent.
-        if !visible && !notificationsAllowed { pending = alert; return }
+        if !visible && !notificationsAllowed {
+            pending = alert
+            // Kept until its dialog closes, even if iOS ends Volt first (#751 F06).
+            defaults.set(ChargeAlertHub.encodePending(alert), forKey: ChargeAlertHub.pendingKey(here))
+            return
+        }
         if choice.alarm { startAlarm() }
         // In sight: Volt's dialog; the alarm is the sounding notice's sound alone (the system center shows no banner
         // for it while Volt is in front), taken back when the alarm ends.
-        if visible { pending = alert; if sounding { alertNotice(keep: false) }; return }
+        if visible {
+            pending = alert
+            // Riding mode open: its banner takes the alert instead of the dialog (MainActivity.maybeShowChargeAlert).
+            if ridingOpen() { _ = showInRiding() }
+            if sounding { alertNotice(keep: false) }
+            return
+        }
         if choice.notify || sounding { alertNotice(keep: choice.notify) }
     }
 
@@ -347,8 +411,13 @@ final class ChargeAlertHub: ObservableObject {
                                   body: ChargeAlertPolicy.alertText(.paused, name, 0))
             r.at = MaintenanceNotices.fields(wall, zone: zoneSource())
             notices?.plan(r)
+        } else if event == .timeLimit && !visible {
+            // The time-limit notice deliver() has just posted carries the paused notice's id, and deliver() took the
+            // planned one back first: the posted one stays (#753 r1 F03).
         } else if event != .paused {
-            notices?.withdrawPlanned(.alertPaused, here)
+            // The link came back (or the watch ended otherwise): the planned notice goes, and one iOS already showed
+            // for a reconnect after the deadline goes too (#751 F08).
+            notices?.withdraw(.alertPaused, here)
         }
         pausedPlanned = deadline
     }
@@ -408,6 +477,7 @@ final class ChargeAlertHub: ObservableObject {
     /// Only the alert that dialog showed: a newer one waiting behind it stays, with its alarm (nil: whatever waits).
     func dialogClosed(_ alert: Shown? = nil) {
         guard alert == nil || pending == alert else { return }
+        if let closed = pending { defaults.removeObject(forKey: ChargeAlertHub.pendingKey(closed.scope)) }
         pending = nil
         stopAlarm()
     }
@@ -424,7 +494,76 @@ final class ChargeAlertHub: ObservableObject {
         update()
     }
 
+    // MARK: riding mode's banner (ScooterService.showChargeAlertInRiding, ridingAlert, closeRidingAlert, ridingModeClosed)
+
+    /// Whether riding mode is open now (RidingHost sets it).
+    var ridingOpen: () -> Bool = { false }
+    private var riding: Shown?
+    private var ridingSeen = RidingAlert.Seen()
+    private var ridingSounded = false, ridingOnScreen = false
+    private(set) var ridingAlertId: Int64 = 0
+
+    /// Riding mode takes the pending alert as its banner instead of a dialog; a newer alert replaces the one showing.
+    /// False with none pending.
+    @discardableResult
+    func showInRiding() -> Bool {
+        guard let alert = pending else { return false }
+        pending = nil
+        riding = alert
+        ridingSeen = RidingAlert.Seen()
+        ridingSounded = sounding
+        ridingOnScreen = false
+        ridingAlertId += 1
+        return true
+    }
+
+    /// The banner put this alert on screen: from now on leaving riding mode counts it as shown.
+    func ridingAlertOnScreen(_ id: Int64) { if riding != nil && id == ridingAlertId { ridingOnScreen = true } }
+
+    /// The banner's alert while it shows, else nil; one whose time has passed is dropped, so it never shows again.
+    /// inView: no sheet of Volt's covers riding mode; only that time counts toward a silent banner's ten seconds.
+    func ridingAlert(_ nowMs: Int64, inView: Bool) -> RidingAlert? {
+        guard let alert = riding else { return nil }
+        let shown = RidingAlert(event: alert.event, level: alert.level, id: ridingAlertId, seenMs: ridingSeen.tick(nowMs, inView: inView),
+                                sounded: ridingSounded, text: alert.text)
+        if shown.shown(sounding: sounding) { return shown }
+        riding = nil
+        return nil
+    }
+
+    /// Stop sound or close: the banner goes and the alarm ends; a close meant for an older banner leaves a newer one.
+    func closeRidingAlert(_ id: Int64) {
+        guard riding != nil, id == ridingAlertId else { return }
+        riding = nil
+        stopAlarm()
+    }
+
+    /// Riding mode closed with its banner up (RidingAlert.leave): a sounding alarm keeps its timeout with Stop on its
+    /// notice (or stops where notices aren't allowed); a silent alert the banner showed counts as shown; one never seen
+    /// goes back to Volt's usual path, the dialog in view or the alert notice out of view.
+    func ridingModeClosed() {
+        let held = riding
+        let unseen = held != nil && !ridingOnScreen
+        riding = nil
+        let leave = RidingAlert.leave(held: held != nil, unseen: unseen, sounding: sounding, visible: visible, notify: settings.notify,
+                                      noticesAllowed: notices?.allowed ?? false)
+        switch leave {
+        case .NOTICE: alertNotice(keep: false)
+        case .STOP: stopAlarm()
+        case .POST where held == shown: alertNotice(keep: true)
+        case .NOTHING: break
+        default: if pending == nil { pending = held }
+        }
+    }
+
     #if DEBUG
+    /// Renders: an alert firing in sight while riding mode is open (its banner), silent or with the alarm sounding (no
+    /// notice, no sound).
+    func renderRidingAlert(_ event: ChargeAlertPolicy.Event, level: Int, sounding: Bool) {
+        pending = Shown(event: event, level: level, percent: level, scooter: "", scope: scope(), firedMono: nowMono())
+        if sounding { startAlarm() } else { stopAlarm() }
+    }
+
     /// Renders: the alert at the chosen level as it fires in sight, the alarm sounding (no notice, no sound).
     func renderAlert(name: String) {
         let here = scope()

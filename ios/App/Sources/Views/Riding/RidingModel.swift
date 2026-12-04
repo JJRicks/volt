@@ -44,13 +44,19 @@ struct RidingSnapshot: Equatable {
     var power = RidingShown()
     var powerCaption = ""
     var barWatts: Double?
-    var barRegen = false
+    /// The bar's direction: green only for regen the scooter confirmed, muted where the direction isn't known.
+    var barDirection: RidingValues.Direction = .UNKNOWN
     var scaleDrawW = 1000.0, scaleRegenW = 500.0
     /// Halo's ring and Trace's chart.
     var ringTop = 20.0
     var ringShare: Float = 0
     /// The ring's caption: the last speed when the speed is gone, else this ride's max (Ring.show).
     var ringCaption: String?
+    /// The ring's caption as heard (a bare percentage says what it is), and the ring's colour.
+    var ringCaptionSpoken: String?
+    /// The caption dimmed (Ring.show's dimCaption): the battery's sample stale, or the speed ring with no live speed.
+    var ringCaptionDim = false
+    var ringTone: RidingShown.Tone = .text
     var ringMaxShare: Float = -1
     var speedTrace: [RidingValues.TracePoint] = []
     var powerTrace: [RidingValues.TracePoint] = []
@@ -63,9 +69,14 @@ struct RidingSnapshot: Equatable {
     /// Night vision now, and the moon's words.
     var night = false
     var nightSpoken = ""
+    /// Night vision's amount on screen: 0 normal, 1 night vision, between while it fades (NightFade.FADE_MS).
+    var nightAmount: Float = 0
     /// The burn-in drift (points) and the chrome's alpha.
     var driftX: Float = 0, driftY: Float = 0
     var chromeAlpha: Float = 1
+    /// The battery alert banner (RidingAlertBanner), and whether the link is ready (it sits over the top bar only then).
+    var alert: RidingAlertLook?
+    var ready = false
     /// The brightness slider: shown, and its notch.
     var sliderShown = false
     var notch = -1
@@ -84,7 +95,9 @@ final class RidingModel: ObservableObject {
     let settings: UserDefaults
     private(set) weak var app: AppModel?
     let phone: RidingPhone
-    let brightness: RidingBrightness
+    /// Riding mode's brightness, made again when its mode changes (Android rebuilds the screen after the menu).
+    private(set) var brightness: RidingBrightness
+    private var brightnessMode: String
     let picker = RidingFrames.PickerSheet()
     private let wall: () -> Int64
     private let zone: () -> TimeZone
@@ -97,7 +110,6 @@ final class RidingModel: ObservableObject {
     private var recordingId: String?
     private var savedWallMs: Int64?
     private var generationStart: (Int, Int64)?
-    private let zoneTable: [String: [Double]]
     /// The chips' fits, latched by row, width and text size until the layout changes or riding mode is left.
     private var chipFits: [String: RidingChipFit] = [:]
     /// Tests: how many fits were worked out (a latched fit is never worked out again).
@@ -139,7 +151,7 @@ final class RidingModel: ObservableObject {
         let ready = c.phase == .ready
         let moving = CapabilityResolver.text(.moving)
         let s = c.session
-        let still = RidingFrames.still(stationary: s?.stationary ?? false, liveKmh: liveKmh(s, now: now))
+        let still = lockStill(s, now: now)
         if ready {
             if lockQueue.stoppedGateClosed(stopped: snapshot.stoppedShown, moving) == .revert { lockNote = lockQueue.takeFailure(); return }
             switch lockQueue.untilStill(now: now, still: still, moving) {
@@ -149,22 +161,60 @@ final class RidingModel: ObservableObject {
             }
         }
         let bar = c.controls.lock
-        switch lockQueue.step(now: now, ready: ready, confirmed: lockConfirmed(), lockPending: bar.pending, gate: .open) {
+        // The gate every write passes, judged as if the scooter were idle (BleController.decisionOnceIdle): behind another
+        // setting's write the tap waits for it; a real refusal behind it is given at once (MainActivity.pumpLockQueue).
+        let gate = lockGate(s)
+        if gate.gate == .refuse && gate.otherWrite && lockQueue.reject(gate.why) == .revert { lockNote = lockQueue.takeFailure(); return }
+        switch lockQueue.step(now: now, ready: ready, confirmed: lockConfirmed(), lockPending: bar.pending, gate: gate.gate) {
         case .send:
             let target = lockQueue.requestedTarget ?? false
             lockQueue.sending(true)
             lockQueue.sent()
             let request = c.lock(target)
-            lockQueue.sending(false)
             switch request {
-            case .refused(_, let words), .invalid(let words): lockQueue.refused(); lockNote = words; return
+            case .refused(_, let words), .invalid(let words): lockQueue.sending(false); lockQueue.refused(); lockNote = words; return
             default: break
             }
+            // A riding-mode tap stays held to the complete stop until its frame goes out: a read in flight can leave it
+            // queued past this point (MainActivity.pumpLockQueue's holdUnsent).
+            if lockQueue.stoppedOnly {
+                s?.holdUnsent("lock", condition: { [weak self, weak s] in self?.lockStill(s, now: self?.clock.nowMs ?? 0) ?? false },
+                              closed: { [weak self] in self?.stoppedLockCancelled() })
+            }
+            lockQueue.sending(false)
         case .revert:
             lockNote = lockQueue.takeFailure()
         default:
             break
         }
+    }
+
+    /// Riding mode's complete stop (its still gate): the scooter's own stationary flag and the live speed.
+    private func lockStill(_ s: Session?, now: Int64) -> Bool {
+        RidingFrames.still(stationary: s?.stationary ?? false, liveKmh: liveKmh(s, now: now))
+    }
+
+    /// A stopped-only tap whose frame hadn't left the phone when the scooter started moving: nothing went out, the bar
+    /// goes back with the moving words (MainActivity.stoppedLockCancelled).
+    private func stoppedLockCancelled() {
+        lockQueue.refused()
+        lockNote = CapabilityResolver.text(.moving)
+        objectWillChange.send()
+    }
+
+    /// The lock's gate once the scooter is idle, for the direction asked (BleController.decisionOnceIdle admits the
+    /// value: an unlock passes where a lock would be refused), and whether another setting's write is in flight
+    /// (pumpLockQueue's gate). `target` nil: the waiting tap's direction (an unlock without one, as Java's TRUE.equals).
+    func lockGate(_ s: Session?, target: Bool? = nil) -> (gate: LockTapQueue.Gate, otherWrite: Bool, why: String?) {
+        guard let s else { return (.wait, false, nil) }
+        var idle = s.runtime
+        idle.busy = false
+        let locking = target ?? lockQueue.requestedTarget ?? false
+        let d = CapabilityResolver.admit("lock", locking ? 1 : 0, s.descriptor, s.status, idle)
+        let pending: String? = s.pendingChange?.request.feature
+        let otherWrite = pending != nil && pending != "lock"
+        return (LockTapQueue.gate(availableOnceIdle: d.available, reasonOnceIdle: d.reason, switchedOff: d.switchedOff, otherWritePending: otherWrite),
+                otherWrite, d.reasonText)
     }
 
     private func driveModeProduct() -> Int {
@@ -186,8 +236,9 @@ final class RidingModel: ObservableObject {
     }
 
     func chipFit(key view: String, _ make: () -> RidingChipFit) -> RidingChipFit {
-        // What the samples depend on is in the key too: clock seconds and the scooter's drive-mode labels.
-        let key = view + "|" + (clockSeconds ? "s" : "m") + "|" + String(driveModeProduct())
+        // What the samples depend on is in the key too: clock seconds, the 12 or 24 hour clock and the scooter's
+        // drive-mode labels.
+        let key = view + "|" + (clockSeconds ? "s" : "m") + (use24Hour ? "24" : "12") + "|" + String(driveModeProduct())
         if let kept = chipFits[key] { return kept }
         let fit = make()
         chipFitsMade += 1
@@ -202,8 +253,10 @@ final class RidingModel: ObservableObject {
     static let refreshMs: Int64 = 1000
 
     init(app: AppModel, clock: SessionScheduler, settings: UserDefaults, phone: RidingPhone, resume: RidingSession.Resume? = nil,
-         wall: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }, zone: @escaping () -> TimeZone = { TimeZone.current }) {
+         wall: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }, zone: @escaping () -> TimeZone = { TimeZone.current },
+         linkLog: RidingLink.Log = RidingLink.Log(process: Int64(ProcessInfo.processInfo.processIdentifier))) {
         self.app = app
+        self.linkLog = linkLog
         self.clock = clock
         self.settings = settings
         self.phone = phone
@@ -224,13 +277,17 @@ final class RidingModel: ObservableObject {
             session.requestPrior({ answer in rides.learnedRangeEstimate(profile: profile) { answer(LiveRangeEstimator.Prior.of($0)) } },
                                  activeProfile: { [weak app] in app?.connection?.scooterID?.uuidString ?? app?.activeScooter?.id.uuidString ?? "simulation" })
         }
-        zoneTable = NightPlaces.bundledText().map { NightPlaces.zones($0) } ?? [:]
         // An iPhone has no ambient-light reading: a saved "auto" acts as the phone's own and stays saved.
-        var level: Float = RidingBrightness.PHONE_LEVEL
-        brightness = RidingBrightness(store: RidingBrightnessDefaults(settings), window: { level = $0 }, lightSensor: false)
-        windowLevel = { level }
+        let level = LevelBox()
+        brightness = RidingBrightness(store: RidingBrightnessDefaults(settings), window: { level.value = $0 }, lightSensor: false)
+        brightnessMode = RidingModel.storedBrightnessMode(settings)
+        levelBox = level
         // RidingLink judges a return by every rise and fall of the link while away, not only those a refresh saw.
         appWatch = app.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { self?.observeLink() } }
+        // Night's ride area, read each time riding mode opens once the rider agreed (RidingNight's constructor).
+        if RidingNightArea.usesRideArea(settings) {
+            RidingNightArea.readRideArea(app.rides.phoneDirectory) { [weak self] in self?.refresh() }
+        }
     }
 
     private var appWatch: AnyCancellable?
@@ -250,15 +307,40 @@ final class RidingModel: ObservableObject {
         let up = c.map { AppModel.linkUp($0.phase) } ?? false
         linkLog.observe(connected: up, ownPause: c?.pausedInBackground == true)
         session.observeLink(connected: up)
+        // A waiting lock tap looks again at every change of the connection, so a readback that settles it clears the
+        // waiting look at once, not at the next refresh.
+        if lockQueue.waiting { pumpLock() }
     }
 
-    private let windowLevel: () -> Float
+    private var wantAwake = true, wantHold = true
+    private final class LevelBox { var value: Float = RidingBrightness.PHONE_LEVEL }
+    private let levelBox: LevelBox
+    private func windowLevel() -> Float { levelBox.value }
+
+    static func storedBrightnessMode(_ settings: UserDefaults) -> String {
+        RidingBrightness.mode(settings.string(forKey: RidingBrightness.MODE_KEY), lightSensor: false)
+    }
+
+    /// A brightness mode changed in the tune menu or on the settings page applies at the next look, not only after
+    /// riding mode is reopened (Android's applyAfterMenu rebuilds the screen with it).
+    private func followBrightnessMode(_ now: Int64) {
+        let stored = RidingModel.storedBrightnessMode(settings)
+        guard stored != brightnessMode else { return }
+        brightnessMode = stored
+        brightness.stop()
+        let level = levelBox
+        brightness = RidingBrightness(store: RidingBrightnessDefaults(settings), window: { level.value = $0 }, lightSensor: false)
+        brightness.start(now)
+    }
 
     // MARK: life
 
-    /// Riding mode is on screen: the phone's changes start and the refreshes run.
-    func start() {
+    /// Riding mode is on screen: the phone's changes start and the refreshes run. `inFront`: whether Volt is in front
+    /// now, given to the phone before it enters, so an open while Volt is away changes nothing until it's back (never a
+    /// brightness or keep-awake set and put back in the same turn).
+    func start(inFront: Bool = true) {
         guard !closed else { return }
+        phone.setForeground(inFront)
         phone.enter()
         brightness.start(clock.nowMs)
         refresh()
@@ -275,10 +357,13 @@ final class RidingModel: ObservableObject {
         }
     }
 
-    /// Riding mode left, by any path: the timers stop and the phone is put back.
-    func close() {
+    /// Riding mode left, by any path: the timers stop and the phone is put back. Its battery alert banner goes with it,
+    /// counted as shown (ScooterService.ridingModeClosed), except when only the scene is rebuilt (Android's
+    /// isChangingConfigurations), which brings riding mode and its banner back.
+    func close(rebuild: Bool = false) {
         guard !closed else { return }
         closed = true
+        if !rebuild { app?.chargeAlerts.ridingModeClosed() }
         appWatch = nil
         token += 1
         hideToken += 1
@@ -308,8 +393,9 @@ final class RidingModel: ObservableObject {
         schedule()
     }
 
-    /// The connection's ups and downs as RidingLink sees them (observed at each refresh).
-    let linkLog = RidingLink.Log(process: Int64(ProcessInfo.processInfo.processIdentifier))
+    /// The connection's ups and downs as RidingLink sees them (observed at each refresh): the host's, for the whole
+    /// process (ScooterService.rideLink()), so a rebuilt scene is judged on the log its leave came from.
+    let linkLog: RidingLink.Log
 
     // MARK: refresh
 
@@ -338,7 +424,12 @@ final class RidingModel: ObservableObject {
         if let s, ready {
             metrics = s.telemetry.metrics
             let number = app.rides.connectionNumber(s)
-            if generationStart?.0 != number { generationStart = (number, now) }
+            if generationStart?.0 != number {
+                // A new connection: Max and Avg stand, and the gap across it is never moving time (Telemetry's
+                // speedFollower.connectionReset on Android).
+                if generationStart != nil { session.speedCollector().connectionReset() }
+                generationStart = (number, now)
+            }
             session.values.setLinkGeneration(number, connectionStartMs: generationStart!.1)
         }
         let charging = (s?.telemetry.number("charging_state") ?? 0) > 0
@@ -365,23 +456,17 @@ final class RidingModel: ObservableObject {
             next.spots[spot.id] = content
             if next.readings[content] == nil { next.readings[content] = RidingShownFormat.shown(content, session: session, context) }
         }
-        status(&next, ready: ready, linkUp: linkUp, phase: c?.phase, mode: mode, recordingMs: recordingMs, now: now, wallNow: wallNow)
+        // Switched off but still answering (BleController.scooterOffShown, as Home reads it).
+        let rt: CapabilityResolver.Runtime? = ready ? s?.runtime : nil
+        let off = rt.map { $0.scooterOff && !$0.offWordsSuspended } ?? false
+        status(&next, ready: ready, linkUp: linkUp, phase: c?.phase, mode: mode, recordingMs: recordingMs, now: now, wallNow: wallNow, off: off)
         speedLast(&next, now: now, units: units)
         power(&next, now: now)
         // The ring's and chart's scales only grow while riding mode is open.
         let max = session.values.reading("maximum_speed_kmh", now)
         if let seen = RidingFrames.fastest(session.values.speedTrace(now, RidingValues.TRACE_KEEP_MS), max?.value), seen > fastestKmh { fastestKmh = seen }
         next.ringTop = RidingFrames.ringTop(fastestKmh > 0 ? fastestKmh : nil, units)
-        next.ringShare = RidingFrames.share(session.values.speed(now).kmh.map { RidingFocus.distance($0, units) }, next.ringTop)
-        if let maxKmh = session.maxKmh() {
-            next.ringMaxShare = RidingFrames.share(RidingFocus.distance(maxKmh, units), next.ringTop)
-        }
-        if let last = next.speedLast {
-            next.ringCaption = last
-        } else if let maxKmh = session.maxKmh() {
-            let figure = RidingShownFormat.quantity(RidingShownFormat.decimal(RidingFocus.distance(maxKmh, units), 1), RidingShownFormat.speedUnit(units))
-            next.ringCaption = TextCatalog.string("riding_ring_max", figure)
-        }
+        ring(&next, content: layout.content("ring") ?? RidingLayout.RING_SPEED, now: now, units: units, context: context)
         next.speedTrace = session.values.speedTrace(now, RidingFrames.TRACE_WINDOW_MS)
         next.powerTrace = session.values.powerTrace(now, RidingFrames.TRACE_WINDOW_MS)
         // The stopped controls: one look at the gate.
@@ -398,19 +483,27 @@ final class RidingModel: ObservableObject {
         nightState = nightNow(wallNow)
         next.night = NightSchedule.shown(nightState, override, wallNow)
         next.nightSpoken = TextCatalog.string(next.night ? "riding_night_button_on" : "riding_night_button_off")
+        next.nightAmount = nightFade(to: next.night, now: now)
+        #if DEBUG
+        if let held = RidingModel.nightAmountOverride { next.nightAmount = held; next.night = held > 0 }
+        #endif
         // OLED care.
         let offset = RidingBurnIn.offsetDp(now - session.openedMs)
         next.driftX = offset.x; next.driftY = offset.y
         next.chromeAlpha = RidingBurnIn.chromeAlpha(now - session.openedMs)
         // The phone: brightness (night dims it), awake while riding mode shows, the rotation setting.
+        followBrightnessMode(now)
         _ = brightness.tick(now)
         next.sliderShown = brightness.showsSlider
         next.notch = brightness.notch()
         let day = windowLevel()
-        let level = next.night ? NightFade.level(day, 1) : day
-        phone.want(level: level < 0 ? nil : Double(level),
-                   awake: KeepScreenOn.wanted(resumed: true, keepAwakeSetting: true, recording: recording, ridingShown: true),
-                   holdOrientation: RidingRotation.locks(settings.string(forKey: RidingRotation.KEY)))
+        let level = NightFade.level(day, next.nightAmount)
+        wantAwake = KeepScreenOn.wanted(resumed: true, keepAwakeSetting: settings.object(forKey: KeepScreenOn.SETTING_KEY) as? Bool ?? true,
+                                        recording: recording, ridingShown: true)
+        wantHold = RidingRotation.locks(settings.string(forKey: RidingRotation.KEY))
+        phone.want(level: level < 0 ? nil : Double(level), awake: wantAwake, holdOrientation: wantHold)
+        next.ready = ready
+        next.alert = alertNow(now)
         if next != snapshot { snapshot = next }
         pumpLock()
         onRefresh?(now)
@@ -450,8 +543,8 @@ final class RidingModel: ObservableObject {
         RidingShownFormat.clockSeconds(wallMs: wallMs, use24Hour: use24Hour, zone: zone(), locale: Locale.current)
     }
 
-    private func status(_ n: inout RidingSnapshot, ready: Bool, linkUp: Bool, phase: ScooterConnection.Phase?, mode: String?,
-                        recordingMs: Int64?, now: Int64, wallNow: Int64) {
+    func status(_ n: inout RidingSnapshot, ready: Bool, linkUp: Bool, phase: ScooterConnection.Phase?, mode: String?,
+                recordingMs: Int64?, now: Int64, wallNow: Int64, off: Bool = false) {
         let reconnecting = !ready && phase.map { p -> Bool in
             switch p {
             case .reconnecting, .connecting, .searching, .checkingOwner, .opening, .waitingForBluetooth: return true
@@ -459,8 +552,13 @@ final class RidingModel: ObservableObject {
             }
         } ?? false
         let link = RidingFocus.link(ready: ready, reconnecting: reconnecting)
-        n.connectedTone = link == .CONNECTED
+        // Switched off but answering: Scooter off, orange, never a green Connected (RidingFocus.showsOff).
+        let shownOff = RidingFocus.showsOff(link, switchedOff: off)
+        n.connectedTone = link == .CONNECTED && !shownOff
         switch link {
+        case .CONNECTED where shownOff:
+            n.statusRungs = [TextCatalog.string("ble_status_scooter_off"), TextCatalog.string("common_off")]
+            n.statusSpoken = n.statusRungs[0]
         case .CONNECTED:
             if let mode {
                 n.statusRungs = [TextCatalog.string("riding_status_connected_mode", mode), TextCatalog.string("riding_status_connected_mode_short"), ""]
@@ -485,12 +583,20 @@ final class RidingModel: ObservableObject {
             }
         }
         let savedAgo = savedWallMs.map { wallNow - $0 }
-        let look = RecordingPill.look(recordingMs, link, savedAgoMs: savedAgo, automatic: false, off: false)
+        let look = RecordingPill.look(recordingMs, link, savedAgoMs: savedAgo, automatic: false, off: off)
         n.pillLook = look
         n.pulses = RecordingPill.pulses(look, motionEnabled: !RidingModel.reduceMotion())
         if look == .SAVED {
             n.statusRungs = [TextCatalog.string("riding_status_ride_saved"), TextCatalog.string("riding_status_ride_saved_short")]
             n.statusSpoken = RecordingPill.savedSpokenText(automatic: false, connection: n.statusSpoken)
+        } else if look != .STATUS, let ms = recordingMs, shownOff {
+            // Switched off while recording: the red pill names it, the time and Scooter off taking turns (Off where the
+            // words don't fit), held on the words with motion off (RecordingPill.offRungs and offSpoken).
+            let clock = RidingShownFormat.clockText(ms)
+            let offWords = TextCatalog.string("ble_status_scooter_off")
+            n.statusRungs = RecordingPill.offShowsTime(nowMs: now, motionEnabled: !RidingModel.reduceMotion())
+                ? [TextCatalog.string("riding_status_recording", clock), clock] : [offWords, TextCatalog.string("common_off")]
+            n.statusSpoken = TextCatalog.string("riding_reading_spoken", RidingModel.recordingSpoken(ms), offWords)
         } else if look != .STATUS, let ms = recordingMs {
             let clock = RidingShownFormat.clockText(ms)
             switch RecordingPill.rung(link, roomForBoth: true, nowMs: now, motionEnabled: !RidingModel.reduceMotion()) {
@@ -510,6 +616,68 @@ final class RidingModel: ObservableObject {
         if let code = session.values.reading("warning_code", now), RidingValues.round(code.value) > 0 {
             n.warning = String(RidingValues.round(code.value))
         }
+    }
+
+    /// Halo's ring by its chosen reading (Ring.show): speed against the ring's top with this ride's max, the battery
+    /// against 100 in its band's colour with its percentage as the caption, or power against the scale in its direction's
+    /// colour.
+    func ring(_ n: inout RidingSnapshot, content: String, now: Int64, units: String, context: RidingShownContext) {
+        let v = session.values
+        n.ringMaxShare = -1
+        n.ringCaption = nil
+        n.ringCaptionSpoken = nil
+        n.ringCaptionDim = false
+        if content == RidingLayout.BATTERY {
+            n.ringTone = .ok
+            n.ringShare = 0
+            guard let sample = v.reading(RidingValues.BATTERY_KEY, now) else { return }
+            n.ringShare = RidingFrames.share(sample.value, 100)
+            n.ringTone = RidingModel.bandTone(RidingValues.band(sample.value), stale: sample.stale)
+            let battery = n.readings[RidingLayout.BATTERY] ?? RidingShownFormat.shown(RidingLayout.BATTERY, session: session, context)
+            if battery.main != RidingShownFormat.noValue {
+                n.ringCaption = battery.prefix + battery.main + battery.fraction + battery.suffix
+                n.ringCaptionSpoken = battery.spokenReading
+                n.ringCaptionDim = sample.stale
+            }
+            return
+        }
+        if content == RidingLayout.POWER {
+            let p = v.power(now)
+            n.ringTone = .text
+            n.ringShare = 0
+            guard let watts = p.watts else { return }
+            let regen = p.direction.regen && watts < 0
+            n.ringTone = regen && p.direction == .REGEN ? .ok : p.direction == .UNKNOWN || p.direction == .REGEN_INFERRED ? .muted : .text
+            n.ringShare = RidingFrames.share(Swift.abs(watts), regen ? v.scale.regenW : v.scale.drawW)
+            return
+        }
+        let speed = v.speed(now)
+        n.ringTone = speed.kmh != nil && speed.stale ? .dim : .text
+        n.ringCaptionDim = speed.kmh == nil
+        n.ringShare = RidingFrames.share(speed.kmh.map { RidingFocus.distance($0, units) }, n.ringTop)
+        if let maxKmh = session.maxKmh() {
+            n.ringMaxShare = RidingFrames.share(RidingFocus.distance(maxKmh, units), n.ringTop)
+        }
+        if let last = n.speedLast {
+            n.ringCaption = last
+        } else if let maxKmh = session.maxKmh() {
+            let figure = RidingShownFormat.quantity(RidingShownFormat.decimal(RidingFocus.distance(maxKmh, units), 1), RidingShownFormat.speedUnit(units))
+            n.ringCaption = TextCatalog.string("riding_ring_max", figure)
+        }
+    }
+
+    /// The recording's time in words (RecordingPill.spoken's time): whole seconds in its first minute, whole minutes after.
+    static func recordingSpoken(_ ms: Int64) -> String {
+        let t = RecordingPill.spokenTime(ms)
+        if let seconds = t.seconds { return TextCatalog.plural("riding_status_recording_spoken_seconds", Int(seconds), Int(seconds)) }
+        let minutes = Int(t.minutes ?? 0)
+        return TextCatalog.plural("riding_status_recording_spoken_minutes", minutes, minutes)
+    }
+
+    /// The battery's band colour (RidingScreen.bandColor): dim when stale.
+    static func bandTone(_ band: RidingValues.Band, stale: Bool) -> RidingShown.Tone {
+        if stale { return .dim }
+        return band == .RED ? .danger : band == .AMBER ? .orange : .ok
     }
 
     private func speedLast(_ n: inout RidingSnapshot, now: Int64, units: String) {
@@ -549,7 +717,7 @@ final class RidingModel: ObservableObject {
         n.power = shown
         n.powerCaption = inferred ? TextCatalog.string("riding_power_unknown") : caption ?? brief
         n.barWatts = watts
-        n.barRegen = p.direction.regen
+        n.barDirection = p.direction
     }
 
     struct PowerCaptions: RidingPowerCue.Captions {
@@ -559,15 +727,97 @@ final class RidingModel: ObservableObject {
         }
     }
 
+    // MARK: the battery alert banner
+
+    private var alertShownId: Int64 = -1
+    private var alertToken = 0
+
+    /// The banner now (RidingAlertBanner.refresh): an alert that fires in sight is taken from the dialog's place; a
+    /// silent one waits while the tune sheet covers riding mode; a look is booked for when a silent one's time runs out.
+    private func alertNow(_ now: Int64) -> RidingAlertLook? {
+        guard let hub = app?.chargeAlerts else { return nil }
+        if hub.pending != nil { hub.showInRiding() }
+        let over = picker.isOpen
+        guard let alert = hub.ridingAlert(now, inView: !over) else { alertShownId = -1; return nil }
+        let sounding = hub.sounding
+        if alert.id != alertShownId && RidingAlert.waits(sounding: sounding, covered: over) { return nil }
+        if alert.id != alertShownId {
+            alertShownId = alert.id
+            hub.ridingAlertOnScreen(alert.id)
+        }
+        if !sounding && !over { lookAgainForAlert(alert.silentLeft) }
+        return RidingAlertLook(id: alert.id, titles: alert.titles, spoken: alert.spoken, sounding: sounding)
+    }
+
+    private func lookAgainForAlert(_ inMs: Int64) {
+        alertToken += 1
+        let mine = alertToken
+        clock.after(Swift.max(0, inMs) + 20) { [weak self] in
+            guard let self, !self.closed, self.alertToken == mine else { return }
+            self.refresh()
+        }
+    }
+
+    /// The banner's Stop sound or close: the alarm ends and the banner goes; a newer alert that arrived meanwhile stays.
+    func closeAlert() {
+        guard !closed, let id = snapshot.alert?.id else { return }
+        app?.chargeAlerts.closeRidingAlert(id)
+        refresh()
+    }
+
     // MARK: night
 
     private func nightNow(_ wallNow: Int64) -> NightSchedule.State {
-        let tz = zone()
-        let place = RidingNight.place(rideArea: nil, areaSetting: settings.string(forKey: NightSchedule.AREA_KEY), zoneId: tz.identifier, table: zoneTable)
-        let start = settings.object(forKey: NightSchedule.START_KEY) as? Int
-        let end = settings.object(forKey: NightSchedule.END_KEY) as? Int
-        return RidingNight.state(mode: settings.string(forKey: NightSchedule.MODE_KEY), schedule: settings.string(forKey: NightSchedule.SCHEDULE_KEY),
-                                 startMin: start, endMin: end, place: place, zone: tz, nowMs: wallNow)
+        RidingNightArea.state(settings, zone: zone(), nowMs: wallNow)
+    }
+
+    // The fade (RidingNight.fadeTo): from what shows now to the new look over NightFade.FADE_MS, eased in and out as
+    // Android's ValueAnimator, the filter and the brightness together; at once when reduce motion is on (Android's
+    // animator scale 0) and when riding mode opens.
+    private var fadeShown: Float = -1
+    private var fadeFrom: Float = 0, fadeTo: Float = 0
+    private var fadeStartMs: Int64 = -1
+    private var fadeToken = 0
+    static let fadeFrameMs: Int64 = 16
+
+    /// Android's AccelerateDecelerateInterpolator.
+    static func eased(_ p: Float) -> Float { Float(cos((Double(NightFade.clamp(p)) + 1) * Double.pi) / 2 + 0.5) }
+
+    private func nightFade(to on: Bool, now: Int64) -> Float {
+        let target: Float = on ? 1 : 0
+        if fadeShown < 0 || RidingModel.reduceMotion() {
+            fadeShown = target; fadeTo = target; fadeStartMs = -1
+            return target
+        }
+        if target != fadeTo {
+            fadeFrom = fadeShown; fadeTo = target; fadeStartMs = now
+            fadeToken += 1
+            scheduleFadeFrame(fadeToken)
+        }
+        return fadeAmount(now)
+    }
+
+    private func fadeAmount(_ now: Int64) -> Float {
+        guard fadeStartMs >= 0 else { return fadeShown }
+        let p = Float(now - fadeStartMs) / Float(NightFade.FADE_MS)
+        if p >= 1 { fadeStartMs = -1; fadeShown = fadeTo; return fadeTo }
+        fadeShown = NightFade.between(fadeFrom, fadeTo, RidingModel.eased(p))
+        return fadeShown
+    }
+
+    /// One frame of the fade: the filter's amount and the dimmed brightness, without a whole refresh.
+    private func scheduleFadeFrame(_ mine: Int) {
+        clock.after(RidingModel.fadeFrameMs) { [weak self] in
+            guard let self, !self.closed, self.fadeToken == mine else { return }
+            let amount = self.fadeAmount(self.clock.nowMs)
+            var next = self.snapshot
+            next.nightAmount = amount
+            if next != self.snapshot { self.snapshot = next }
+            let day = self.windowLevel()
+            let level = NightFade.level(day, amount)
+            self.phone.want(level: level < 0 ? nil : Double(level), awake: self.wantAwake, holdOrientation: self.wantHold)
+            if self.fadeStartMs >= 0 { self.scheduleFadeFrame(mine) }
+        }
     }
 
     /// The moon: night vision on or off until the next scheduled switch (NightSchedule.tap).
@@ -587,7 +837,16 @@ final class RidingModel: ObservableObject {
         let action = RidingFrames.recordAction(connected: ready, shown: snapshot.stoppedShown, recording: recording, ready: ready,
                                                showingStop: snapshot.recording)
         switch action {
-        case RidingFrames.START: _ = app.rides.start()
+        case RidingFrames.START:
+            // Home's Record (RidePageContent.recordTapped): GPS route's location ask first when never asked, then the
+            // notifications prompt from this tap and the Live Activity once the ride is recording.
+            let rides = app.rides
+            rides.startFromTap { [weak self, weak app] _ in
+                guard let app, rides.recording else { return }
+                app.notices.askFromTap()
+                app.notices.live?.riderStartedRecording()
+                self?.refresh()
+            }
         case RidingFrames.STOP: _ = app.rides.stop()
         default: break
         }
@@ -603,6 +862,9 @@ final class RidingModel: ObservableObject {
     /// The tune disc: the picker opens only while the stopped controls show.
     func openPicker() -> Bool { picker.open(allowed: snapshot.stoppedShown && !closed) }
     func pickerDismissed() { picker.dismissed() }
+    /// The tune menu's settings save only while it's open and the live speed is under the menu's close speed, judged at
+    /// the moment of the change (RidingScreen.menuChangeAllowed), not only at the next refresh.
+    func settingsMayChange() -> Bool { !closed && picker.accept(speedKmh: liveKmh(app?.connection?.session, now: clock.nowMs)) }
     #if DEBUG
     /// Renders: the tune menu opened as the rider would (only where the stopped controls allow it).
     @Published var editorRequested = false
@@ -633,6 +895,10 @@ final class RidingModel: ObservableObject {
         refresh()
     }
 
+    #if DEBUG
+    /// Renders only: night vision held part way through its fade (-VoltRidingNightAmount).
+    nonisolated(unsafe) static var nightAmountOverride: Float?
+    #endif
     static var reduceMotionOverride: Bool?
     static func reduceMotion() -> Bool {
         if let reduceMotionOverride { return reduceMotionOverride }

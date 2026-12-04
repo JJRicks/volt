@@ -2,9 +2,7 @@
 // ride records, the Record ride tile (RideRecordTile), Connect to record while the scooter isn't ready, the totals
 // (RideTotalsView), and the three most recent rides, with Android's placeholder rows while they load.
 //
-// Left out until the iPhone has them (work/ios-port/ride-screens-STATE.md): the Riding mode tile, the live card's
-// sensor icons, chart and Notes, the rows' ride details, All rides & compare, and the Riding settings link. Ride
-// backups opens Back up & restore with Rides chosen (BackupFlow).
+// Ride backups opens Back up & restore with Rides chosen (BackupFlow).
 
 import SwiftUI
 import VoltKit
@@ -46,6 +44,18 @@ extension RidePageContent {
         }
     }
 
+    /// recordingNotes' Save: written only while the same ride records; else "Ride ended · notes not saved", or the
+    /// failure.
+    static func saveNotes(_ rides: RideController, _ ride: RideStore.Summary, _ text: String) {
+        rides.saveNotes(text, for: ride.id) { result in
+            switch result {
+            case .saved: break
+            case .ended: rides.notify(L.rideNotesNotSaved)
+            case .failed: rides.notify(L.rideNotesFailed)
+            }
+        }
+    }
+
     /// The link's facts as values, so the page body redraws when they change.
     private var page: some View {
         let f = model.rideFacts()
@@ -67,19 +77,23 @@ private struct RidePageBody: View {
     let ready: Bool
     let simulating: Bool
     let linkUp: Bool
+    @State private var notesFor: NotesTarget?
 
     var body: some View {
         VoltPage(title: L.ridePage, page: HubPages.ride) {
             if let active = rides.active {
-                LiveRideCard(ride: active, latest: rides.latestPoint, error: L.ridePaused(rides.pause, full: true) ?? rides.recordingError, units: units,
-                             disconnected: !linkUp, end: { rides.stop() },
-                             reconnect: { if let id = model.activeScooter?.id { model.connect(id) } })
+                LiveRideCard(ride: active, latest: rides.latestPoint, trend: rides.liveTrend, error: L.ridePaused(rides.pause, full: true) ?? rides.recordingError, units: units,
+                             disconnected: !linkUp, phone: model.phone, end: { rides.stop() },
+                             reconnect: { if let id = model.activeScooter?.id { model.connect(id) } },
+                             openNotes: { ride in notesFor = NotesTarget(ride: ride) })
             }
+            // The two equal tiles, 8 dp apart, as tall as the taller one.
             HStack(alignment: .top, spacing: 8) {
                 RidingModeTile()
                 RecordTile(look: RideRecordLook.of(recording: rides.recording, simulating: simulating),
                            storage: rides.storageReady, ready: ready, tap: tapRecord)
             }
+            .fixedSize(horizontal: false, vertical: true)
             if !ready && !rides.recording {
                 Button(L.rideConnectToRecord) { if let id = model.activeScooter?.id { model.connect(id) } }
                     .buttonStyle(VoltSecondaryButtonStyle())
@@ -87,17 +101,25 @@ private struct RidePageBody: View {
             // RideTotalsView: gone until the rides are read, and while there are no saved rides.
             if rides.history == .loaded && !rides.rides.isEmpty { RideTotalsTiles(totals: rides.totals(), units: units) }
             RecentRidesSection(rides: rides, units: units)
-            // HubPages.RIDE's settings link (Riding settings waits for riding mode), and RidesScreen's Ride backups (its
+            // HubPages.RIDE's two settings links (Recording settings, Riding mode), and RidesScreen's Ride backups (its
             // one home, the Ride page: Back up & restore with Rides chosen).
             SettingsGroup {
                 SettingsLinkRow(title: L.recordingSettings, route: .recording)
                     .accessibilityIdentifier("ride-recording-settings")
+                SettingsDivider()
+                SettingsLinkRow(title: TextCatalog.string("hub_page_ride_riding"), route: .ridingSettings)
+                    .accessibilityIdentifier("ride-riding-settings")
                 SettingsDivider()
                 SettingsActionRow(title: L.ridesBackups, identifier: "ride-backups-menu") { AppSession.current?.askBackup(preselect: "rides") }
             }
         }
         .navigationTitle("")
         .onAppear { rides.open() }
+        // On the page, not the card: a ride that ends while the sheet is open (a charger plugged in) keeps the draft, and
+        // Save then says "Ride ended · notes not saved", as Android's dialog does.
+        .sheet(item: $notesFor) { target in
+            RideNotesSheet(ride: target.ride) { text in RidePageContent.saveNotes(rides, target.ride, text) }
+        }
     }
 
     private func tapRecord() { RidePageContent.recordTapped(model) }
@@ -115,8 +137,9 @@ enum RideRecordLook: Equatable {
     func dim(storage: Bool, ready: Bool) -> Bool { self == .start && !(storage && ready) }
 }
 
-/// The Record ride tile: its glyph and name ("Record ride", "Recording", "Simulating · Exit"), dim while a start can't
-/// happen; a tap starts a ride or leaves the simulation, as the Start recording button did.
+/// The Record ride tile (RidesScreen.rideTile on the surface): its record glyph in the accent and its name ("Record
+/// ride", "Recording", "Simulating · Exit"), both dim while a start can't happen; a tap starts a ride or leaves the
+/// simulation, as the Start recording button did.
 struct RecordTile: View {
     let look: RideRecordLook
     let storage: Bool
@@ -125,23 +148,16 @@ struct RecordTile: View {
 
     var body: some View {
         let dim = look.dim(storage: storage, ready: ready)
-        let ink: Color = dim ? VoltPalette.stale : look == .simulating ? VoltPalette.muted : VoltPalette.text
+        let ink: Color = dim ? RidingColors.dim : look == .simulating ? VoltPalette.muted : VoltPalette.text
         Button(action: { if look.taps(storage: storage, ready: ready) { tap() } }) {
-            VStack(alignment: .leading, spacing: 8) {
-                Image(systemName: look == .recording ? "record.circle.fill" : "record.circle")
-                    .voltSymbol(22)
-                    .foregroundStyle(dim || look == .simulating ? ink : VoltPalette.accent)
+            RideTile(glyph: "record", glyphColor: dim || look == .simulating ? ink : VoltPalette.accent, fill: VoltPalette.surface) {
                 ViewThatFits(in: .horizontal) {
                     ForEach(names, id: \.self) { name in
-                        Text(name).font(VoltType.tileWord.font).foregroundStyle(ink).lineLimit(1)
+                        Text(name).font(VoltType.rideTileName.font).foregroundStyle(ink).lineLimit(1)
                     }
-                    Text(names.last ?? "").font(VoltType.tileWord.font).foregroundStyle(ink).fixedSize(horizontal: false, vertical: true)
+                    Text(names.last ?? "").font(VoltType.rideTileName.font).foregroundStyle(ink).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(.horizontal, 12).padding(.vertical, 14)
-            .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: VoltMetrics.tileRadius, style: .continuous).fill(VoltPalette.surface))
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         // Recording is a state, not unavailable: only a start that can't happen yet is drawn dim (RideRecordTile.dim).
@@ -182,27 +198,30 @@ struct VoltSecondaryButtonStyle: ButtonStyle {
     }
 }
 
-/// Android's orange (Ui.orange): a gap, a lost link, energy below the coverage per-distance figures need.
+/// Android's orange (Ui.orange, #A8650F / #E8A23A): a gap, a lost link, energy below the coverage per-distance figures need.
 enum RideColors {
     /// Ui.blue: the Saved automatically pill.
     static let blue = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x8FC2FF) : UIColor(hex: 0x2F6DB5) })
-    static let orange = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 1, green: 0.66, blue: 0.27, alpha: 1)
-                                                                       : UIColor(red: 0.71, green: 0.33, blue: 0, alpha: 1) })
+    static let orange = RidingColors.orange
 }
 
 // MARK: the live card
 
-/// The live recording card (RidesScreen's activeCard): the dot and "Recording · name", the time, distance, power now,
-/// energy and the battery's change, the gap and recovered chips, the coverage, the error line, Reconnect and End.
+/// The live recording card (RidesScreen's activeCard): the recording dot and "Recording · name" in the danger colour, the
+/// time, distance, power now, energy and the battery's change (with its battery glyph), the phone-sensor icons, the gap
+/// and recovered chips and the coverage, the error line, the live chart, Reconnect, and Notes beside End.
 struct LiveRideCard: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let ride: RideStore.Summary
     let latest: RideStore.Point?
+    var trend: [RideStore.Point] = []
     let error: String?
     let units: String
     let disconnected: Bool
+    var phone: PhoneSensors?
     let end: () -> Void
     let reconnect: () -> Void
+    var openNotes: (RideStore.Summary) -> Void = { _ in }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -218,74 +237,98 @@ struct LiveRideCard: View {
         let percent = L.percentText(String(Int((ride.electricalCoverage * 100).rounded())))
         let title = error == nil ? L.rideLiveTitle(name) : L.rideLiveTitleAttention(name)
         let clock = Text(RideFormat.clock(elapsed))
-            .font(VoltType.chargeTileValue.font).foregroundStyle(VoltPalette.text).monospacedDigit()
+            .font(VoltType.liveClock.font).foregroundStyle(VoltPalette.text).monospacedDigit()
             .accessibilityLabel(L.rideElapsedSpoken(RideFormat.duration(elapsed)))
-        return VStack(alignment: .leading, spacing: 10) {
-            if typeSize.isAccessibilitySize {
+        let large = typeSize.isAccessibilitySize
+        return VStack(alignment: .leading, spacing: 0) {
+            if large {
                 // The largest text: the title gets the card's width (never cut mid-word), the time under it.
                 LiveTitle(title: title, disconnected: disconnected, wraps: true)
-                clock
+                clock.padding(.top, 10)
             } else {
-                HStack(alignment: .center, spacing: 8) {
+                HStack(alignment: .center, spacing: 0) {
                     LiveTitle(title: title, disconnected: disconnected, wraps: false)
-                    Spacer(minLength: 8)
+                    Spacer(minLength: 10)
                     clock
                 }
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: typeSize.isAccessibilitySize ? 2 : 4),
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: large ? 2 : 4),
                       alignment: .leading, spacing: 10) {
                 stat(distance.map { RideFormat.numberAndRest($0.text).0 } ?? L.noReading,
                      distance.map { RideFormat.numberAndRest($0.text).1 } ?? RideFormat.distanceUnit(units))
                 stat(fresh ? String(format: "%.0f", latest!.powerW!) : L.noReading, L.rideLivePowerNow)
                 stat(ride.measuredThroughputWh.map { String(format: "%.1f", $0) } ?? L.noReading, L.rideWattHour,
                      color: ride.measuredThroughputWh != nil && ride.electricalCoverage < RideStore.minEfficiencyCoverage ? RideColors.orange : VoltPalette.text)
-                stat(RideFormat.change(ride.batteryDropPercent) ?? L.noReading, L.rideLiveBattery)
+                stat(RideFormat.change(ride.batteryDropPercent) ?? L.noReading, L.rideLiveBattery, glyph: "battery")
             }
-            HStack(spacing: 8) {
-                if ride.gapCount > 0 { chip(L.rideGaps(Int(ride.gapCount))) }
-                if ride.recovered { chip(L.rideRecoveredGap) }
+            .padding(.top, 14).padding(.bottom, 8)
+            // Sensor icons, then the chips that apply, then the coverage, wrapping as Android's Flow does.
+            RideFlow {
+                if let phone { LiveSensorIcons(phone: phone) }
+                if ride.gapCount > 0 { RideLivePill(text: L.rideGaps(Int(ride.gapCount)), minHeight: 28) }
+                if ride.recovered { RideLivePill(text: L.rideRecoveredGap, minHeight: 28) }
                 Text(L.rideCoverage(percent)).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                    .frame(minHeight: 28)
                     .accessibilityLabel(L.rideCoverageSpoken(percent, RideFormat.duration(ride.electricalCoverageMs), RideFormat.duration(ride.elapsedMs)))
             }
+            .padding(.bottom, 4)
             if let error {
-                Text(error).font(VoltType.caption.font).foregroundStyle(VoltPalette.accentText)
+                Text(error).font(VoltType.caption.font).foregroundStyle(RidingColors.danger)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            // The chosen reading's chart (the chips, then 180 dp of chart).
+            RideLiveChartView(trend: trend, units: units)
             if disconnected {
-                Button(L.rideReconnect, action: reconnect).buttonStyle(VoltSecondaryButtonStyle())
+                Button(action: reconnect) { RideIconLabel(title: L.rideReconnect, glyph: "bluetooth") }
+                    .buttonStyle(VoltSecondaryButtonStyle())
                     .accessibilityLabel(L.rideReconnectSpoken)
             }
-            Button(error == nil ? L.rideEnd : L.rideRetrySave, action: end)
-                .buttonStyle(VoltPrimaryButtonStyle())
-                .accessibilityLabel(error == nil ? L.rideEndSpoken : L.rideRetrySave)
-                .accessibilityIdentifier("ride-end")
+            // RidesScreen.pair: Notes and End side by side, 10 dp apart, one line each; stacked where the largest text
+            // can't keep them on one line.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { notesButton; endButton }
+                VStack(spacing: 10) { notesButton; endButton }
+            }
+            .padding(.top, 10).padding(.bottom, 6)
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: VoltMetrics.cardRadius, style: .continuous)
-            .fill(VoltPalette.accent.opacity(error == nil ? 0.08 : 0.14)))
-        .overlay(RoundedRectangle(cornerRadius: VoltMetrics.cardRadius, style: .continuous)
-            .strokeBorder(VoltPalette.accent.opacity(0.35), lineWidth: 1))
+        .background(LiveCardBackground(error: error != nil))
     }
 
-    private func stat(_ value: String, _ caption: String, color: Color = VoltPalette.text) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(value).font(VoltType.tileValue.font).foregroundStyle(color).lineLimit(1)
+    private var notesButton: some View {
+        Button { openNotes(ride) } label: {
+            RideIconLabel(title: L.rideNotes, glyph: "note").lineLimit(1)
+        }
+        .buttonStyle(VoltSecondaryButtonStyle())
+        .accessibilityLabel(L.rideNotesSpoken)
+        .accessibilityIdentifier("ride-notes")
+    }
+
+    private var endButton: some View {
+        Button(action: end) { RideIconLabel(title: error == nil ? L.rideEnd : L.rideRetrySave, glyph: "stop").lineLimit(1) }
+            .buttonStyle(VoltPrimaryButtonStyle())
+            .accessibilityLabel(error == nil ? L.rideEndSpoken : L.rideRetrySave)
+            .accessibilityIdentifier("ride-end")
+    }
+
+    /// RidesScreen.stat: a 21 sp value over a muted caption 3 dp below it; the battery's value has its 15 dp glyph 3 dp
+    /// before it.
+    private func stat(_ value: String, _ caption: String, color: Color = VoltPalette.text, glyph: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 3) {
+                if let glyph { VoltLineIcon(key: glyph, size: 15).foregroundStyle(VoltPalette.muted) }
+                Text(value).font(VoltType.liveValue.font).foregroundStyle(color).lineLimit(1)
+            }
             Text(caption).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel((value == L.noReading ? L.rideNotMeasured : value) + " " + caption)
     }
-
-    private func chip(_ text: String) -> some View {
-        Text(text).font(VoltType.pill.font)
-            .padding(.horizontal, VoltMetrics.pillPaddingHorizontal).padding(.vertical, VoltMetrics.pillPaddingVertical)
-            .foregroundStyle(RideColors.orange)
-            .background(Capsule().fill(RideColors.orange.opacity(0.14)))
-    }
 }
 
-/// The live card's dot, "Recording · name" and the lost-link chip.
+/// The live card's recording dot, "Recording · name" (14 sp bold, danger, one line) and the lost-link pill 8 dp after it.
 private struct LiveTitle: View {
     let title: String
     let disconnected: Bool
@@ -293,16 +336,11 @@ private struct LiveTitle: View {
 
     var body: some View {
         HStack(alignment: wraps ? .firstTextBaseline : .center, spacing: 8) {
-            Circle().fill(VoltPalette.accent).frame(width: 12, height: 12).accessibilityHidden(true)
-            Text(title).font(VoltType.cardHeading.font).foregroundStyle(VoltPalette.accentText)
+            RideRecordingDot()
+            Text(title).font(VoltType.liveTitle.font).foregroundStyle(RidingColors.danger)
                 .lineLimit(wraps ? 3 : 1)
                 .fixedSize(horizontal: false, vertical: wraps)
-            if disconnected {
-                Text(L.rideLiveDisconnected).font(VoltType.pill.font)
-                    .padding(.horizontal, VoltMetrics.pillPaddingHorizontal).padding(.vertical, VoltMetrics.pillPaddingVertical)
-                    .foregroundStyle(RideColors.orange)
-                    .background(Capsule().fill(RideColors.orange.opacity(0.14)))
-            }
+            if disconnected { RideLivePill(text: L.rideLiveDisconnected) }
         }
     }
 }
@@ -349,7 +387,7 @@ struct RideTotalsTiles: View {
     /// Nil before the width is known (the first pass): the widest rung.
     private func chosen() -> RideTotalsLadder.Choice? {
         guard width > 0 else { return nil }
-        let caption = VoltType.caption.uiFont(typeSize), big = VoltType.tileValue.uiFont(typeSize)
+        let caption = VoltType.caption.uiFont(typeSize), big = VoltType.tileValue.uiFont(typeSize), small = Self.unitSpec.uiFont(typeSize)
         return RideTotalsLadder.choose(dual: units == "dual") { index in
             let rung = RideTotalsLadder.rungs[index]
             let columns = CGFloat(rung[RideTotalsLadder.columns])
@@ -357,19 +395,19 @@ struct RideTotalsTiles: View {
             let look = Look(short: rung[RideTotalsLadder.shortLabels] == 1, twoLines: rung[RideTotalsLadder.twoLines] == 1,
                             stacked: rung[RideTotalsLadder.stacked] == 1, wrap: false)
             return (0..<RideTotals.periods).allSatisfy { i in
-                content(i, look, caption: caption, big: big) + 2 * Self.pad <= column
+                content(i, look, caption: caption, big: big, small: small) + 2 * Self.pad <= column
             }
         }
     }
 
     /// RideTotalsView.Tiles.fits: the widest line of one tile at a rung.
-    private func content(_ i: Int, _ look: Look, caption: UIFont, big: UIFont) -> CGFloat {
+    private func content(_ i: Int, _ look: Look, caption: UIFont, big: UIFont, small: UIFont) -> CGFloat {
         let p = totals?[i]
         var widest = Self.measure(L.rideTotalsLabel(i, short: look.short), caption)
         if look.stacked {
-            widest = max(widest, Self.measure(value(p, units: "mi"), big), Self.measure(metric(p) ?? "", big))
+            widest = max(widest, Self.measureValue(p, units: "mi", big, small), Self.measureMetric(p, big, small))
         } else {
-            widest = max(widest, Self.measure(value(p, units: units), big))
+            widest = max(widest, Self.measureValue(p, units: units, big, small))
         }
         widest = max(widest, Self.measure(detail(p, twoLines: look.twoLines), caption))
         if look.twoLines, let p, p.rides > 0 { widest = max(widest, Self.measure(L.rideTime(p.elapsedMs), caption)) }
@@ -380,16 +418,61 @@ struct RideTotalsTiles: View {
         ceil((text as NSString).size(withAttributes: [.font: font]).width)
     }
 
+    /// RideTotalsView.styled: the text outside the numbers (the unit, the space before it, the partial mark) at 11.5 in
+    /// the value's weight and muted, the numbers in the value's size and colour. Same text style as the value, so both
+    /// grow together, as Android's two sp sizes do.
+    static let unitSpec = VoltTypeSpec(VoltType.tileValue.weight, CGFloat(RideTotals.unitTextSp), VoltType.tileValue.style)
+
+    /// The distance as a tile shows it: styled, or the plain dash (loading, unmeasured).
+    private static func shown(_ p: RideTotals.Period?, units: String) -> RideFormatted? { p.flatMap { RideTotals.shownDistance($0, units: units) } }
+
+    private static func measureValue(_ p: RideTotals.Period?, units: String, _ big: UIFont, _ small: UIFont) -> CGFloat {
+        guard let f = shown(p, units: units) else { return measure(p == nil ? L.noReading : L.rideTotalsDistanceNone, big) }
+        return measureStyled(f, big, small)
+    }
+
+    private static func measureMetric(_ p: RideTotals.Period?, _ big: UIFont, _ small: UIFont) -> CGFloat {
+        guard let p, RideTotals.distance(p) != .UNMEASURED, let f = shown(p, units: "km") else { return 0 }
+        return measureStyled(f, big, small)
+    }
+
+    private static func measureStyled(_ f: RideFormatted, _ big: UIFont, _ small: UIFont) -> CGFloat {
+        let text = NSMutableAttributedString(string: f.text, attributes: [.font: big])
+        for span in f.outsideNumbers { text.addAttribute(.font, value: small, range: NSRange(location: span.lowerBound, length: span.count)) }
+        return ceil(text.size().width)
+    }
+
+    private static func styled(_ f: RideFormatted) -> AttributedString {
+        var text = AttributedString(f.text)
+        text.font = VoltType.tileValue.font
+        text.foregroundColor = VoltPalette.text
+        let utf16 = f.text.utf16
+        for span in f.outsideNumbers {
+            guard let from = utf16.index(utf16.startIndex, offsetBy: span.lowerBound, limitedBy: utf16.endIndex),
+                  let to = utf16.index(utf16.startIndex, offsetBy: span.upperBound, limitedBy: utf16.endIndex),
+                  let lower = AttributedString.Index(from, within: text), let upper = AttributedString.Index(to, within: text) else { continue }
+            text[lower..<upper].font = unitSpec.font
+            text[lower..<upper].foregroundColor = VoltPalette.muted
+        }
+        return text
+    }
+
+    /// A tile's distance line: styled, or the dash in the value's size.
+    private func valueText(_ p: RideTotals.Period?, units: String) -> Text {
+        if let f = Self.shown(p, units: units) { return Text(Self.styled(f)) }
+        return Text(p == nil ? L.noReading : L.rideTotalsDistanceNone).font(VoltType.tileValue.font).foregroundColor(VoltPalette.text)
+    }
+
     private func tile(_ i: Int, _ look: Look, column: CGFloat?) -> some View {
         let p = totals?[i]
         let lines: Int? = look.wrap ? nil : 1
         return VStack(alignment: .leading, spacing: 0) {
             Text(L.rideTotalsLabel(i, short: look.short)).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
                 .lineLimit(lines)
-            Text(value(p, units: look.stacked ? "mi" : units)).font(VoltType.tileValue.font).foregroundStyle(VoltPalette.text)
+            valueText(p, units: look.stacked ? "mi" : units)
                 .lineLimit(lines).padding(.top, 6)
-            if look.stacked, let km = metric(p) {
-                Text(km).font(VoltType.tileValue.font).foregroundStyle(VoltPalette.text).lineLimit(lines).padding(.top, 2)
+            if look.stacked, let p, RideTotals.distance(p) != .UNMEASURED {
+                valueText(p, units: "km").lineLimit(lines).padding(.top, 2)
             }
             Text(detail(p, twoLines: look.twoLines)).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
                 .lineLimit(lines).padding(.top, 5)
@@ -405,24 +488,6 @@ struct RideTotalsTiles: View {
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(VoltPalette.surface))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken(p, L.rideTotalsLabel(i)))
-    }
-
-    /// The kilometres line of a stacked tile; nil for an unmeasured period (its one dash stands alone).
-    private func metric(_ p: RideTotals.Period?) -> String? {
-        guard let p else { return nil }
-        switch RideTotals.distance(p) {
-        case .NO_RIDES, .UNMEASURED: return nil
-        default: return value(p, units: "km")
-        }
-    }
-
-    private func value(_ p: RideTotals.Period?, units: String) -> String {
-        guard let p else { return L.noReading }
-        switch RideTotals.distance(p) {
-        case .NO_RIDES, .UNMEASURED: return L.rideTotalsDistanceNone
-        case .PARTIAL: return L.rideTotalsDistancePartial(RideText.distance(p.km, units: units, decimals: 1).text)
-        case .MEASURED: return RideText.distance(p.km, units: units, decimals: 1).text
-        }
     }
 
     /// RideTotalsView.detailText: "2 rides · 36m", or the count alone with the time on its own line (TWO_LINES).
@@ -502,7 +567,7 @@ struct RecentRidesSection: View {
         switch rides.history {
         case .loading: return ""
         case .unreadable: return L.ridesUnreadable
-        case .loaded: return L.ridesCount(saved)
+        case .loaded: return RideHistoryText.historyCount(saved, storedBytes: rides.storedBytes)
         }
     }
 }

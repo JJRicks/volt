@@ -24,6 +24,11 @@ import VoltKit
 
 final class LiveActivities {
     static let gapMs: Int64 = 10_000
+    /// Live charging's form (ChargeLiveHub.Card): its kind in the state.
+    static let chargeKind = "chargeLive"
+    /// The card the last state was built from, and the pacing of its reposts (ChargeLiveState.Reposts).
+    private var shownCard: ChargeLiveHub.Card?
+    private var chargeReposts = ChargeLiveState.Reposts()
     static let staleMs: Int64 = 30_000
 
     let center: LiveActivityCenter
@@ -36,9 +41,9 @@ final class LiveActivities {
     var visible: () -> Bool = { UIApplication.shared.applicationState == .active }
     /// The running automatic end's deadline (wall ms) of the ride being recorded, nil with none (RideNotices).
     lazy var plannedEndWall: () -> Int64? = { [weak self] in self?.model?.notices.rides?.deadlineWall }
-    /// The recorded ride's last journal row (wall ms), nil with none: when the scooter was last heard after a relaunch
-    /// that recovered a ride with the link still down.
-    lazy var lastRideRowWall: () -> Int64? = { [weak self] in self?.model?.rides.active.map { $0.endWallMs }.flatMap { $0 > 0 ? $0 : nil } }
+    /// The recorded ride's last reading from the scooter (wall ms), nil with none: when the scooter was last heard after
+    /// a relaunch that recovered a ride with the link still down. Heartbeat and gap rows don't count (#739 r1 F03).
+    lazy var lastRideRowWall: () -> Int64? = { [weak self] in self?.model?.rides.active.map { $0.lastReadingWallMs }.flatMap { $0 > 0 ? $0 : nil } }
     /// Tests: every call that reached the center.
     private(set) var log: [String] = []
     private var watches: [AnyCancellable] = []
@@ -60,6 +65,8 @@ final class LiveActivities {
 
     /// iOS ended the activity (eight hours) or the rider dismissed it: it is no longer up, so the next hold starts one.
     func endedOutside(_ key: String) {
+        // The card kept at launch for a watch, dismissed before the watch came back: nothing to take up (#751 F01).
+        if awaitingWatch == key { awaitingWatch = nil; log.append("gone " + key) }
         guard current?.key == key else { return }
         log.append("gone " + key)
         current = nil
@@ -90,21 +97,28 @@ final class LiveActivities {
 
     /// The rider started a recording by hand (Volt is in front): its activity starts now.
     func riderStartedRecording() { startIfHolding() }
-    /// Volt is about to leave the screen, still in front: a hold active now gets its activity.
-    func leaving() { startIfHolding() }
+    /// Volt is about to leave the screen, still in front: a hold active now gets its activity. Live charging arms
+    /// here first (ScooterService.armChargeLive runs as Volt leaves), so its card can start while iOS still allows it.
+    func leaving() { model?.chargeLive.leaving(); startIfHolding() }
 
     func refresh() {
         if current == nil, let key = awaitingWatch { takeUpWatch(key) }
         guard let cur = current else { return }
         guard let f = facts(), holdKey() == cur.key else { end(cur.key); return }
         let next = state(f)
-        let changedState = next.kind != cur.state.kind || next.title != cur.state.title || next.actionLabel != cur.state.actionLabel
+        var changedState = next.kind != cur.state.kind || next.title != cur.state.title || next.actionLabel != cur.state.actionLabel
             || next.action != cur.state.action || next.saving != cur.state.saving || next.text != cur.state.text && cur.state.reading == nil
             || next.linkDown != cur.state.linkDown || next.endedTitle != cur.state.endedTitle
             || (next.plannedEnd == nil) != (cur.state.plannedEnd == nil)
-            // With the link down nothing else renews it, so a planned end that moved goes out; linked, with the readings.
+            // With the link down nothing else renews it, so a planned end that moved goes out; linked, with the readings,
+            // except one that moved later while the card holds an end due before its next stale date (#739 r1 F04): that
+            // card would turn ended there if Volt stopped running first.
             || next.linkDown && abs((next.plannedEnd?.timeIntervalSince1970 ?? 0) - (cur.state.plannedEnd?.timeIntervalSince1970 ?? 0)) > 1
+            || LiveActivities.endMovedLater(cur.state.plannedEnd, next.plannedEnd, now())
         if next.kind != cur.state.kind || next.actionLabel != cur.state.actionLabel { actionInFlight = nil }
+        // Live charging: what the card shows changed (ChargeLiveState.Reposts: a whole percent, the finish time, the
+        // state, the power by 10 W and 10 % at most every 30 s) goes out at once; the rest renews it every gapMs.
+        if next.kind == LiveActivities.chargeKind, let card = shownCard, chargeReposts.due(card.live, now()) { changedState = true }
         current = (cur.key, next)
         // The link dropping is a change of state, sent at once (the stale form, a ride's clock and Stop kept). With the
         // link down nothing else is renewed, so a reading the scooter no longer confirms never stays drawn as current.
@@ -116,6 +130,8 @@ final class LiveActivities {
     /// when the watch can no longer come back or another scooter is chosen.
     private func takeUpWatch(_ key: String) {
         guard key == holdKey() else { awaitingWatch = nil; end(key); return }
+        // Gone already (iOS ended it, or the rider dismissed it): never taken up as a phantom.
+        guard center.running().contains(key) else { awaitingWatch = nil; return }
         if let f = facts() {
             awaitingWatch = nil
             log.append("resume " + key)
@@ -136,6 +152,7 @@ final class LiveActivities {
         if center.start(key: key, state: s, staleDate: stale) {
             current = (key, s)
             lastSentMs = now()
+            if s.kind == LiveActivities.chargeKind, let card = shownCard { chargeReposts.posted(card.live, lastSentMs) }
         }
     }
 
@@ -144,18 +161,33 @@ final class LiveActivities {
         let t = now()
         guard force || t - lastSentMs >= LiveActivities.gapMs else { return }
         lastSentMs = t
+        if cur.state.kind == LiveActivities.chargeKind, let card = shownCard { chargeReposts.posted(card.live, t) } else { chargeReposts.reset() }
         log.append("update " + cur.key + " " + cur.state.kind)
         center.update(key: cur.key, state: cur.state, staleDate: LiveActivities.staleDate(cur.state, t))
     }
 
     /// 30 s ahead; for a ride whose link is down with its automatic end planned, that end: the card keeps the ride
     /// (clock, Stop) until then, and then shows it ended, whether or not Volt runs again.
+    /// The button's narrower words on the lock screen, in order (the narrow-label ladder). Only the charge recording's
+    /// "Stop charge recording" has one, "Stop recording" (never a bare "Stop": the card is titled with the charge, so it
+    /// could read as stop charging): with a 12-hour clock it made the card too tall (Dec 3 2026). Every other card fits
+    /// with its full words; a battery watch's "Stop watching" is safety text, never reworded to fit a layout.
+    static func narrowLabels(_ action: OngoingNotice.Action) -> [String]? {
+        action == .stopChargeRecording ? [TextCatalog.string("service_action_stop_recording")] : nil
+    }
+
     static func staleDate(_ s: VoltLiveAttributes.ContentState, _ t: Int64) -> Date {
         let soon = Date(timeIntervalSince1970: Double(t + LiveActivities.staleMs) / 1000)
         guard s.endedTitle != nil, let end = s.plannedEnd else { return soon }
         // Link down: nothing renews it, so the planned end is when the card turns. Linked: renewed as usual, and turned
         // at the end if that comes first.
         return s.linkDown ? end : Swift.min(soon, end)
+    }
+
+    /// The planned end moved more than a second later while the one shown is due before the card's next stale date.
+    static func endMovedLater(_ shown: Date?, _ next: Date?, _ t: Int64) -> Bool {
+        guard let shown, let next, next.timeIntervalSince(shown) > 1 else { return false }
+        return shown.timeIntervalSince1970 * 1000 <= Double(t + LiveActivities.staleMs)
     }
 
     private func end(_ key: String) {
@@ -207,14 +239,23 @@ final class LiveActivities {
         f.watching = alerts.hold && alerts.watching && !alerts.sounding
         f.watchTitle = ChargeAlertPolicy.watchTitle(alerts.settings.chargeAt)
         f.watchText = ChargeAlertPolicy.watchText(alerts.watchPercent.percent, alerts.watchPercent.fresh, alerts.settings.chargeAt)
+        // A charge recording (isChargeRecording) and Live charging's hold (chargeLiveHold).
+        let charges = model.charges
+        f.chargeRecording = charges.recording
+        f.chargeReconnecting = charges.active?.recovering ?? false
+        f.chargeStatus = charges.recording ? charges.statusLine() : nil
+        let charging = model.chargeLive.holding
         // Android holds (reasons()): a recording, measuring, a test, the battery alerts, or the background connection while
         // linked.
         let kept = model.backgroundConnection && linked
-        guard f.recording || f.measureActive || f.testStatus != nil || f.alarming || f.watching || kept else { return nil }
+        guard f.recording || f.measureActive || f.testStatus != nil || f.alarming || f.watching || kept || f.chargeRecording || charging
+        else { return nil }
         return f
     }
 
     func state(_ f: OngoingNotice.Facts) -> VoltLiveAttributes.ContentState {
+        shownCard = model?.chargeLive.card()
+        if let card = shownCard { return chargeState(card, linked: f.linked) }
         let c = OngoingNotice.content(f)
         let symbol: String
         switch c.kind {
@@ -242,7 +283,13 @@ final class LiveActivities {
         let keeps = f.recording || f.watching
         let staleText: String
         if !f.linked && !keeps { staleText = TextCatalog.string("ble_status_disconnected") }
-        else if keeps && c.kind != .rideActive && c.kind != .watching, let text = c.text { staleText = text }
+        else if c.kind == .watching, let model {
+            // A watch's own words for a reading not vouched for ("Last seen 62% · alert at 80%"), never "now", and not
+            // wrapped in a second last-seen (#751 F02).
+            let alerts = model.chargeAlerts
+            staleText = ChargeAlertPolicy.watchText(alerts.watchPercent.percent, false, alerts.settings.chargeAt)
+        }
+        else if keeps && c.kind != .rideActive, let text = c.text { staleText = text }
         else if let text = c.text {
             staleText = TextCatalog.string("main_status_last_seen", text, heard)
             staleTextShort = TextCatalog.string("main_status_last_seen_short", text, heard)
@@ -262,17 +309,54 @@ final class LiveActivities {
         // An automatic end counting down (the link lost, no motion, a switch-off): the clock stops there and the card
         // shows the ride ended once it comes (Volt may be suspended by then; the notice fires on its own). #731 r3 F04:
         // whatever the link, as RideAutoStopPolicy.nextDeadline has one.
+        // Only one still ahead (#739 r1 F06): a deadline already past but held (a reconnect's carry) isn't an end yet.
         let plannedEnd: Date? = keeps && c.clockStartWallMs != nil
-            ? plannedEndWall().map { Date(timeIntervalSince1970: Double($0) / 1000) } : nil
+            ? plannedEndWall().flatMap { $0 > t ? Date(timeIntervalSince1970: Double($0) / 1000) : nil } : nil
         return VoltLiveAttributes.ContentState(
             kind: c.kind.rawValue, symbol: symbol, title: c.title, text: c.text,
             clockStart: c.clockStartWallMs.map { Date(timeIntervalSince1970: Double($0) / 1000) },
             saving: c.progressIndeterminate, reading: reading, action: c.action.rawValue, actionLabel: c.actionLabel,
+            actionLabelNarrow: c.actionLabel == nil ? nil : LiveActivities.narrowLabels(c.action),
             actionAccessibility: c.actionLabel.map { $0 + ", " + c.title },
             staleTitle: c.title, staleText: staleText, staleTextShort: staleTextShort, staleKeeps: keeps, linkDown: !f.linked, plannedEnd: plannedEnd,
             endedTitle: plannedEnd == nil ? nil : L.rideEndedAutoTitle, scooterName: f.scooterName,
             accessibility: spoken, staleAccessibility: staleSpoken, spokenBefore: spokenBefore, spokenAfter: spokenAfter,
             staleSpokenAfter: staleSpokenAfter)
+    }
+
+    /// Live charging's form (ScooterService.chargeLiveCard): the card's words as the lock screen choice gives them
+    /// (Details, Level without the name and the power, Hidden with only Volt's name), the bar, the dial and the island's
+    /// chip. Its button: Disconnect, or a charge recording's Stop. Stale (Volt not running): the level as last seen.
+    func chargeState(_ card: ChargeLiveHub.Card, linked: Bool = true) -> VoltLiveAttributes.ContentState {
+        let t = now()
+        let live = card.live
+        let hidden = card.words.publicTitle == nil
+        let title = card.words.publicTitle ?? TextCatalog.string("app_name")
+        let text: String? = hidden ? nil : card.words.publicText
+        let name = live.publicSubText ?? ""
+        if linked { lastHeardMs = t } else if lastHeardMs == 0 { lastHeardMs = t }
+        let heard = L.clock(lastHeardMs)
+        let staleTitle = hidden ? title : live.percent.map { TextCatalog.string("charge_live_title_last_seen", String($0)) } ?? title
+        let staleText = TextCatalog.string("dashboard_last_seen", heard)
+        let action = card.recording ? OngoingNotice.Action.stopChargeRecording.rawValue : ChargeLiveHub.stopAction
+        let label = card.recording ? TextCatalog.string("service_action_stop_charge") : ChargeLiveState.actionLabel()
+        let shown = !hidden
+        let points = card.bar.points
+        let spoken = [title, text, name.isEmpty ? nil : name].compactMap { $0 }.joined(separator: ", ")
+        return VoltLiveAttributes.ContentState(
+            kind: LiveActivities.chargeKind, symbol: "bolt.fill", title: title, text: text, clockStart: nil, saving: false,
+            reading: shown ? card.bar.shortCritical : nil, action: action, actionLabel: label,
+            actionLabelNarrow: card.recording ? LiveActivities.narrowLabels(.stopChargeRecording) : nil, actionAccessibility: label + ", " + title,
+            staleTitle: staleTitle, staleText: staleText, staleTextShort: nil, staleKeeps: true, linkDown: false, plannedEnd: nil,
+            endedTitle: nil, scooterName: name, accessibility: spoken, staleAccessibility: [staleTitle, staleText].joined(separator: ", "),
+            spokenBefore: nil, spokenAfter: nil, staleSpokenAfter: nil,
+            barLevel: shown && !card.bar.indeterminate ? card.bar.progress : nil,
+            // A level no reading confirms now (the dial gone) is drawn grey, as the out-of-reach bar.
+            barRole: live.percent != nil && live.dialPercent == nil ? ChargeLiveUpdate.Role.stale.rawValue : card.bar.segments.first?.role.rawValue,
+            barLimit: points.first { $0.role == .limit }?.position,
+            barAlert: points.first { $0.role == .alert }?.position,
+            dialPercent: shown ? live.dialPercent : nil,
+            dialText: live.dialPercent.map { TextCatalog.string("fmt_percent", String($0)) })
     }
 
     // MARK: the button (VoltLiveActionIntent)
@@ -295,14 +379,35 @@ final class LiveActivities {
     /// the activity shows them. A cold launch has no link: everything that needs the scooter refuses, nothing waits.
     @MainActor
     func perform(action raw: String, key: String) -> String? {
-        guard let model, let action = OngoingNotice.Action(rawValue: raw) else { return nil }
         let refuse: (String) -> String = { [weak self] words in self?.showRefusal(words, key: key); return words }
+        if raw == ChargeLiveHub.stopAction, let model {
+            // Disconnect on the live charging card (ScooterService.stopChargeLive): Volt's hold ends, nothing is sent to
+            // the scooter; it works whatever the link (after a cold launch it stores the Disconnect for this charge).
+            guard key == holdKey() || current == nil else { return refuse(L.scheduleConnectYourScooter) }
+            model.chargeLive.stop()
+            // Background connection on (owner, 2026-11-06, Option A): Disconnect also drops the link, as the plain
+            // notice's does (ScooterService's STOP_CHARGE_LIVE: noticeDisconnect).
+            if model.backgroundConnection { model.disconnect() }
+            refresh()
+            if current == nil { center.end(key: key) }
+            return nil
+        }
+        guard let model, let action = OngoingNotice.Action(rawValue: raw) else { return nil }
+        // A charge recording's card left from a process iOS ended: that recording was ended at launch (INTERRUPTED),
+        // so Stop has nothing to stop: the card goes.
+        if action == .stopChargeRecording, !model.charges.recording, key == holdKey() {
+            if current?.key == key { end(key) } else { center.end(key: key) }
+            return nil
+        }
         // Stop watching on a card whose watch hasn't reattached (iOS ended Volt; this launch is for the tap): the skip goes
         // on the saved charge, as Stop recording ends a recovered ride, and the card ends with the watch.
         if action == .stopAlertWatch, key == holdKey(), facts()?.watching != true {
             guard model.chargeAlerts.skipSaved() else { return refuse(L.scheduleConnectYourScooter) }
             log.append("skipped " + key)
-            end(key)
+            // As the warm path: the card follows what still holds (a ride being recorded takes it over), else it ends
+            // (#751 F03).
+            if current == nil && awaitingWatch == nil && center.running().contains(key) { awaitingWatch = key }
+            refresh()
             return nil
         }
         guard key == holdKey(), let f = facts() else { return refuse(L.scheduleConnectYourScooter) }
@@ -333,8 +438,8 @@ final class LiveActivities {
             // Stop watching: no charge alert for the rest of this charge (ChargeAlertHub.skip, Android's skipChargeAlert).
             model.chargeAlerts.skip()
         case .stopChargeRecording:
-            actionInFlight = nil
-            return nil
+            // The notice's Stop charge recording (ScooterService.stopChargeCapture): the page's own Stop.
+            model.charges.stop()
         }
         refresh()
         return nil

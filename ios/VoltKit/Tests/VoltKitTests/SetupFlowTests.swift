@@ -7,7 +7,8 @@ final class SetupFlowTests: XCTestCase {
     let key = "860012345678"
 
     func testPathsInTheIPhonesOrder() {
-        XCTAssertEqual(SetupFlow.paths(), [.qr, .newKey, .restore, .identity])
+        XCTAssertEqual(SetupFlow.paths(), [.qr, .newKey, .restore, .ownerFile, .identity])
+        XCTAssertEqual(SetupFlow.Path.ownerFile.rawValue, "backup", "Android's BACKUP path value")
         XCTAssertEqual(SetupFlow.Path.newKey.rawValue, "new_key", "Android's onboarding path value")
         XCTAssertEqual(SetupFlow.Path.identity.rawValue, "identity")
     }
@@ -28,14 +29,18 @@ final class SetupFlowTests: XCTestCase {
         XCTAssertNil(tooLong.key); XCTAssertEqual(tooLong.status, .hexOnly)
         let backup = SetupFlow.identity("{\"identity\": \"" + key + "\", \"role\": 0}")
         XCTAssertEqual(backup.key, key); XCTAssertEqual(backup.status, .backupOwner); XCTAssertEqual(backup.display, key)
-        // A shared rider's key: Android takes it (role 1); the iPhone refuses it for now and says why.
+        XCTAssertEqual(backup.role, 0)
+        // A shared rider's key: taken as Android takes it (OnboardingScreen's identity step), with role 1 and its words.
         let shared = SetupFlow.identity("{\"identity\": \"" + key + "\", \"role\": 1}")
-        XCTAssertNil(shared.key); XCTAssertEqual(shared.status, .sharedUnsupported)
+        XCTAssertEqual(shared.key, key); XCTAssertEqual(shared.status, .backupShared); XCTAssertEqual(shared.role, 1)
+        // Typed or pasted hex, and a backup line without a role, are the owner's (Android: optInt("role", 0)).
+        XCTAssertEqual(SetupFlow.identity("8600 1234 5678").role, 0)
+        XCTAssertEqual(SetupFlow.identity("{\"identity\": \"" + key + "\"}").role, 0)
         // Each identity case agrees with OwnerIdentityParser.identityStep, which the Java parity covers.
-        for raw in ["", "86", "8600 1234 5678", "zz", "{\"identity\": \"" + key + "\"}"] {
+        for raw in ["", "86", "8600 1234 5678", "zz", "{\"identity\": \"" + key + "\"}", "{\"identity\": \"" + key + "\", \"role\": 1}"] {
             let step = OwnerIdentityParser.identityStep(raw), s = SetupFlow.identity(raw)
             XCTAssertEqual(s.display, step.display); XCTAssertEqual(s.invalid, step.invalid)
-            XCTAssertEqual(s.key != nil, step.parsed != nil && step.parsed!.role == 0)
+            XCTAssertEqual(s.key != nil, step.parsed != nil); XCTAssertEqual(s.role, step.parsed?.role ?? 0)
         }
     }
 
