@@ -141,7 +141,8 @@ struct SimulationBand: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .frame(maxWidth: .infinity, minHeight: 48)
-                .background(VoltPalette.accent)
+                // Under the status bar, not behind it: Android's band starts below the system bar.
+                .background(VoltPalette.accent, ignoresSafeAreaEdges: [])
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

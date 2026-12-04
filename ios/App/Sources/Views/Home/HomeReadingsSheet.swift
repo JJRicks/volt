@@ -225,6 +225,13 @@ struct HomeReadingPicker: View {
 
     /// The reading's latest value in the owner's units, or nil where this scooter has none yet.
     private func value(_ key: String) -> String? {
+        // Odometer and Drive mode as the card shows them (in the units; the mode's name), every other as Data's readings.
+        if let c = model.homeConnection, key == HomeReadings.driveMode || key == HomeReadings.odometer {
+            let r = DashboardState(c).r
+            if key == HomeReadings.driveMode { return r.driveMode }
+            guard r.odometer.raw != nil, let number = r.odometer.number else { return nil }
+            return r.odometer.unit.isEmpty ? number : number + " " + r.odometer.unit
+        }
         guard let readings = model.homeConnection?.readings,
               let metric = readings.groups.lazy.flatMap(\.metrics).first(where: { $0.key == key }), metric.value != nil else { return nil }
         return VoltDashboard.readingValue(metric, signed: readings.currentSigned)
