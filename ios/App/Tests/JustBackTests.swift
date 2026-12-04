@@ -165,6 +165,30 @@ final class JustBackTests: XCTestCase {
         settle()
     }
 
+    /// #776 r2: the hold follows the ride that stopped. A ride too short to keep, stopped within five seconds of a saved
+    /// one's stop, is never held as "Ride saved".
+    func testAShortRideRightAfterASavedOneIsNotHeld() throws {
+        model.appVisible(true)
+        clock.advance(3_000)
+        settle { self.model.rides.storageReady && self.model.rides.history == .loaded }
+        let keeper = HomeMomentKeeper()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 90)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        XCTAssertTrue(model.rides.stopRecent)
+        settle()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 2)
+        XCTAssertEqual(next(keeper).0, .recording)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        XCTAssertNotNil(model.rides.undoOffer, "too short: discarded, offered for Undo")
+        XCTAssertFalse(model.rides.lastStopKept)
+        XCTAssertFalse(model.rides.stopRecent, "the saved ride's stop was under five seconds ago, but this one wasn't kept")
+        XCTAssertNotEqual(next(keeper).0, .recording, "no 'Ride saved' hold")
+        XCTAssertFalse(keeper.held)
+        settle()
+    }
+
     /// #766 r1 F04: the distance fits the split's line box as well as the width (Android's uniform auto-size fits both),
     /// never under its floor.
     func testTheDistanceFitsTheSplitsHeight() {
