@@ -25,20 +25,44 @@ final class WidgetsEditor: ObservableObject {
         self.config = config
         self.editing = editing
         self.remember = remember
+        // A Restore defaults still pending from before a relaunch comes back into Undo (resumeRestoreUndo).
+        DashboardRestoreUndo.resume(config, editing: editing, history: history)
+        seenSteps = history.recordedSteps
     }
 
-    private func changed() { revision += 1 }
+    /// The history's recorded steps as last seen: a newer one ends a pending Restore defaults Undo (recordEdit).
+    private var seenSteps = 0
+
+    private func changed() {
+        if history.recordedSteps != seenSteps {
+            seenSteps = history.recordedSteps
+            DashboardRestoreUndo.clear(config)
+        }
+        revision += 1
+    }
 
     /// The pencil and Done (toggleEditing): a gesture under way is cancelled and the history ends either way.
     func toggleEditing() {
         cancelGesture()
         history.clear()
+        DashboardRestoreUndo.clear(config)
         editing.toggle()
         remember?(editing)
         changed()
     }
 
     func endEditing() { if editing { toggleEditing() } }
+
+    /// Another scooter's editor was opened or closed: Android keeps one dashboard_editing for every scooter (each
+    /// DashboardScreen reads it as it's built), so this one follows, its gesture cancelled and its history ended.
+    func follow(editing on: Bool) {
+        guard editing != on else { return }
+        cancelGesture()
+        history.clear()
+        DashboardRestoreUndo.clear(config)
+        editing = on
+        changed()
+    }
 
     // MARK: move and resize
 
@@ -84,6 +108,7 @@ final class WidgetsEditor: ObservableObject {
     func step(forward: Bool) {
         guard editing else { return }
         cancelGesture()
+        DashboardRestoreUndo.clear(config)
         let done = (try? (forward ? history.redo(config) : history.undo(config))) ?? false
         if done { config.save() }
         changed()
@@ -94,14 +119,37 @@ final class WidgetsEditor: ObservableObject {
     /// One lock control per dashboard: the palette leaves the other lock type out while one is there.
     var hasLock: Bool { config.widgets.contains { DashboardEdits.lockType($0.type) } }
 
+    /// The palette's pick (DashboardScreen.palette): a new card of the type, kept off Home (and out of Undo and saved
+    /// layouts) until its options' Save; nil at the limit, or for a second lock card.
+    func draft(_ type: String) -> DashboardConfig.Widget? {
+        guard editing, !full, !(DashboardEdits.lockType(type) && hasLock) else { return nil }
+        return config.newWidget(type)
+    }
+
+    /// The options' Save for a new card: it joins Home below everything, settles, and joins Undo.
     @discardableResult
-    func add(_ type: String) -> DashboardConfig.Widget? {
-        guard editing, !full else { return nil }
+    func add(_ widget: DashboardConfig.Widget) -> Bool {
+        guard editing, !full, !config.widgets.contains(where: { $0 === widget }),
+              !(DashboardEdits.lockType(widget.type) && hasLock) else { return false }
         cancelGesture()
-        let widget = config.newWidget(type)
         DashboardEdits.add(config, widget, grid: grid, history: history)
         changed()
+        return true
+    }
+
+    /// A pick and its Save at once (the tests' shorthand for the palette, then Save).
+    @discardableResult
+    func add(_ type: String) -> DashboardConfig.Widget? {
+        guard let widget = draft(type), add(widget) else { return nil }
         return widget
+    }
+
+    /// A change in a card's options (changedWidget): saved, and Home redrawn. Options never join Undo, as on Android.
+    func optionsChanged() {
+        let before = config.storedWidgetsJson()
+        config.save()
+        DashboardRestoreUndo.moveAlong(config, before: before)
+        changed()
     }
 
     func duplicate(_ widget: DashboardConfig.Widget) {
@@ -135,7 +183,14 @@ final class WidgetsEditor: ObservableObject {
     @discardableResult
     func restoreDefaults() -> Bool {
         cancelGesture()
+        let previous = config.widgetsJson(), columns = config.columnPreference()
         let recorded = DashboardEdits.restoreDefaults(config, history: history)
+        if recorded {
+            // recordEdit ends any older offer; this one waits under dashboard_restore_undo_v1_ for a relaunch.
+            seenSteps = history.recordedSteps
+            DashboardRestoreUndo.clear(config)
+            DashboardRestoreUndo.remember(config, previousWidgets: previous, columns: columns)
+        }
         changed()
         return recorded
     }
@@ -157,6 +212,7 @@ final class WidgetsEditor: ObservableObject {
     func restoreSlot(_ index: Int) -> Bool {
         cancelGesture()
         let restored = DashboardEdits.restoreSlot(config, index, history: history)
+        if restored { DashboardRestoreUndo.clear(config) }
         changed()
         return restored
     }

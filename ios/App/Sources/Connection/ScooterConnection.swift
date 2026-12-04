@@ -93,7 +93,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
 
     let scooterID: UUID?
-    let title: String
+    /// The scooter's name as Home shows it; a rename (the Scooter card's Scooter name) changes it in place, as Android
+    /// rebuilds Home after renameScooter.
+    @Published private(set) var title: String
+    func renamed(_ name: String) { title = name }
     @Published private(set) var phase: Phase = .idle {
         didSet {
             guard phase != oldValue else { return }
@@ -553,7 +556,20 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             switch NewOwnerKey.offerTo(records, profileId: mine.id.uuidString, savedMac: accepted, address: offerAddress()) {
             case .ELSEWHERE: return TextCatalog.string("ble_failed_new_key_elsewhere")
             case .UNSAVED: return TextCatalog.string("ble_failed_new_key_unsaved")
-            case .SEND, .TIE: continue
+            case .TIE: continue
+            case .SEND:
+                // A made or account key sent on a profile whose saved address or serial rules (a restored profile that
+                // kept its serial and was given the key, iPhone only): offer() sends without a tie, so the record would
+                // still say "never offered" (MADE) or, after a refusal, untied (OFFERED), and setup could take the key
+                // back or give it to another scooter (#789 r1, r2). Every send of an untied key with a record is
+                // recorded first, as the tie it would have been, and nothing goes out if that can't be saved.
+                let k = NewOwnerKey.key(mine.id.uuidString)
+                guard let record = records.get(k), NewOwnerKey.tie(record).isEmpty else { continue }
+                let value = offerAddress() ?? NewOwnerKey.OFFERED
+                guard value != record else { continue }
+                if !NewOwnerKey.save(records, key: k, before: record, value: value) {
+                    return TextCatalog.string("ble_failed_new_key_unsaved")
+                }
             }
         }
         return nil

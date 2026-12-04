@@ -575,10 +575,12 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, shared.id), 1)
         _ = try m.add(sighting, keyText: "860012345678", name: "")
         XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, shared.id), 0)
-        // The waiting key typed again keeps its own role; given with a role, it takes that one.
+        // The waiting key typed again keeps its own role; given in another role, that is a change to the waiting key,
+        // made only once the owner confirmed it saved (#777 r3).
         _ = try m.add(sighting, keyText: "860012345678", name: "")
         XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, shared.id), 0)
-        _ = try m.add(sighting, keyText: "860012345678", name: "", role: 1)
+        XCTAssertThrowsError(try m.add(sighting, keyText: "860012345678", name: "", role: 1))
+        _ = try m.add(sighting, keyText: "860012345678", name: "", pendingKeySaved: true, role: 1)
         XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, shared.id), 1)
     }
 
@@ -764,6 +766,91 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertEqual(other.error, SetupText.pickSaved)
     }
 
+    // MARK: - #777 r3 follow-ups: the key and its role, together
+
+    /// F1: a restored shared rider's profile with no key takes a bare key in its own role (1), and checks in as 1.
+    func testARestoredKeylessSharedRiderKeepsItsRoleForABareKey() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let restored = SavedScooter(name: "Spare", peripheralID: sighting.id, hardwareAddress: sighting.address?.text, advertisedPid: "25382")
+        m.store.put(restored)
+        settings.set([restored.id.uuidString: "{\"role\":1}"], forKey: "volt.backup.profileExtras.v1")
+        let session = SetupSession()
+        session.identityText = "8600 1234 5678"
+        XCTAssertNil(session.givenRole)
+        let transport = setupTransport(m, owner: "860012345678")
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, restored.id)
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, restored.id), 1)
+        clock.advance(3_000)
+        XCTAssertEqual(m.connection?.phase, .ready)
+        XCTAssertEqual(ownerChecks(transport()).first?.bytes[6], 1)
+    }
+
+    /// F2: a waiting owner's key with the saved shared key's bytes keeps its role when the bytes are typed bare again,
+    /// and the same bytes given in the other role count as a change (shown first).
+    func testAWaitingKeysRoleIsKeptAndProtected() throws {
+        let m = model(ManualScheduler())
+        let s = try m.add(sighting, keyText: "860012345678", name: "", role: 1)
+        _ = try m.add(sighting, keyText: "860012345678", name: "", role: 0)
+        XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, s.id), 0)
+        _ = try m.add(sighting, keyText: "8600 1234 5678", name: "")
+        XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, s.id), 0, "a bare key keeps the waiting key's role")
+        XCTAssertNil(m.pendingKeyAtRisk(sighting, keyText: "860012345678"))
+        XCTAssertEqual(m.pendingKeyAtRisk(sighting, keyText: "860012345678", role: 1), "860012345678", "the other role is a change")
+        XCTAssertThrowsError(try m.add(sighting, keyText: "860012345678", name: "", role: 1)) {
+            XCTAssertEqual($0 as? AppModel.AddError, .pendingKeyNotSaved)
+        }
+        XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, s.id), 0)
+    }
+
+    /// F3: a promotion a stop interrupted is finished at launch: promoted, the profile takes the journalled role; not
+    /// promoted, nothing changes. Either way the journal goes.
+    func testAnInterruptedPromotionIsFinishedAtLaunch() throws {
+        let m = model(ManualScheduler())
+        let promoted = try m.add(sighting, keyText: "860012345678", name: "", role: 1)
+        let waiting = try m.add(sightingB, keyText: "ABCDEF012345", name: "", role: 1)
+        try m.keys.savePending("111122223333", for: waiting.id)
+        AppBackupStorage.setPendingRole(defaults: settings, waiting.id, role: 0)
+        AppBackupStorage.setPromoting(defaults: settings, promoted.id, role: 0) // its key passed, then Volt stopped
+        AppBackupStorage.setPromoting(defaults: settings, waiting.id, role: 0)  // stopped before the promotion
+        AppBackupStorage.finishPromotions(defaults: settings, promoted: { m.keys.promoted($0) }, pendingGone: { m.keys.pendingGone($0) })
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, promoted.id), 0)
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, waiting.id), 1, "never promoted: unchanged")
+        XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, waiting.id), 0)
+        XCTAssertNil(settings.object(forKey: AppBackupStorage.PROMOTING))
+    }
+
+    /// F6: a shared rider's line for an owner's scooter with a key waiting is refused with its own words first.
+    func testASharedLineForAnOwnersScooterIsRefusedBeforeTheWaitingKeySheet() throws {
+        let m = model(ManualScheduler())
+        let owner = try m.add(sighting, keyText: "860012345678", name: "Commuter")
+        _ = try m.add(sighting, keyText: "ABCDEF012345", name: "")
+        XCTAssertNotNil(m.pendingKeyAtRisk(sighting, keyText: "111122223333", role: 1))
+        XCTAssertEqual(m.sharedOverOwner(sighting, role: 1), TextCatalog.string("ios_add_shared_over_owner", "Commuter"))
+        XCTAssertNil(m.sharedOverOwner(sighting, role: nil))
+        XCTAssertEqual(m.keys.pendingKeyText(for: owner.id), "ABCDEF012345")
+    }
+
+    /// F7: the same bytes as the saved shared key, imported as the owner's and refused: Try again offers the owner's
+    /// role again (the key and its role together), never the shared one.
+    func testTryAgainAfterARefusedRoleChangeOffersTheNewRole() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let s = try m.add(sighting, keyText: "860012345678", name: "", role: 1)
+        let session = SetupSession()
+        session.identityText = "{\"identity\": \"860012345678\", \"role\": 0}"
+        XCTAssertEqual(session.givenRole, 0)
+        _ = setupTransport(m, owner: "111122223333") // refuses
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, s.id)
+        XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, s.id), 0)
+        clock.advance(3_000)
+        XCTAssertEqual(m.connection?.phase, .stopped(L.keptPreviousKey))
+        XCTAssertFalse(m.keys.hasPending(for: s.id))
+        SetupConnectView.tryAgain(model: m, session: session)
+        XCTAssertEqual(m.keys.pendingKeyText(for: s.id), "860012345678")
+        XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, s.id), 0, "the owner's role offered again")
+    }
+
     // MARK: - #756 r3 follow-ups: made keys on restored scooters, and a second key after a lost reply
 
     private var records: NewOwnerKey.PrefRecords { NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))) }
@@ -884,6 +971,346 @@ final class SetupScreensTests: XCTestCase {
         _ = SetupConnectView.add(sightingB, model: m, session: session)
         XCTAssertEqual(m.store.scooter(first.id)?.peripheralID, sighting.id)
         XCTAssertEqual(m.store.scooter(first.id)?.hardwareAddress, sighting.address?.text)
+    }
+
+    // MARK: - #785 r1 follow-ups: the restored scooter's made key goes to one scooter only
+
+    /// F6: a made key given to restored scooter A, offered there (reply lost: tied to A), is refused for scooter B
+    /// after Continue reuses it.
+    func testARestoredScootersOfferedMadeKeyNeverGoesToAnotherScooter() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let restored = restoredKeyless(m, at: sighting)
+        let session = SetupSession()
+        session.unownedTicked = true
+        session.makeKey()
+        let made = session.key!
+        m.makeTransport = { [sighting] _, scheduler in
+            let t = SetupTransport(scheduler: scheduler as! ManualScheduler, owner: made, peripheral: sighting.id, address: sighting.address)
+            t.dropOwnerCheckReply = true
+            return t
+        }
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, restored.id)
+        clock.advance(3_000)
+        XCTAssertEqual(records.get(NewOwnerKey.key(restored.id.uuidString)), sighting.address!.text, "tied to A")
+        session.scooterID = nil
+        XCTAssertEqual(SetupNewKeyView.earlierMadeKey(model: m, session: session), made)
+        XCTAssertTrue(SetupConnectView.tiedElsewhere(sightingB, model: m, session: session))
+        XCTAssertNil(SetupConnectView.add(sightingB, model: m, session: session))
+        XCTAssertEqual(session.error, TextCatalog.string("ble_failed_new_key_elsewhere"))
+        XCTAssertEqual(m.saved.count, 1)
+        XCTAssertEqual(m.keys.keyText(for: restored.id), made, "A keeps it")
+    }
+
+    /// F6: a made key given to restored scooter A but never offered goes back when B is picked: A is keyless again, and
+    /// only B's new entry holds the key.
+    func testARestoredScootersUnofferedMadeKeyMovesToTheNewPick() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let restored = restoredKeyless(m, at: sighting)
+        let session = SetupSession()
+        session.unownedTicked = true
+        session.makeKey()
+        let made = session.key!
+        _ = setupTransport(m, owner: made)
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, restored.id)
+        XCTAssertEqual(records.get(NewOwnerKey.key(restored.id.uuidString)), NewOwnerKey.MADE, "not offered yet")
+        session.scooterID = nil
+        let b = try XCTUnwrap(SetupConnectView.add(sightingB, model: m, session: session))
+        XCTAssertNotEqual(b.id, restored.id)
+        XCTAssertNil(m.keys.keyText(for: restored.id), "A keyless again")
+        XCTAssertNil(records.get(NewOwnerKey.key(restored.id.uuidString)))
+        XCTAssertEqual(m.keys.keyText(for: b.id), made)
+        XCTAssertNil(session.madeKeylessID)
+    }
+
+    /// F4: the restored scooter's made key isn't retried while another key waits for it (the owner check would send
+    /// that one): refused with the saved-scooter words instead.
+    func testARestoredScootersMadeKeyIsntRetriedOverAWaitingKey() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let restored = restoredKeyless(m, at: sighting)
+        let session = SetupSession()
+        session.unownedTicked = true
+        session.makeKey()
+        _ = setupTransport(m, owner: "860012345678") // refuses the made key
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, restored.id)
+        clock.advance(3_000)
+        try m.keys.savePending("860012345678", for: restored.id) // a typed key, its attempt left unfinished
+        session.scooterID = nil
+        XCTAssertNil(SetupConnectView.add(sighting, model: m, session: session))
+        XCTAssertEqual(session.error, SetupText.pickSaved)
+        XCTAssertEqual(m.keys.pendingKeyText(for: restored.id), "860012345678", "the waiting key stays")
+    }
+
+    /// F1: accepting a made key that waited (MadeKeyPromptHost.accepted) tells the popup host to check at once.
+    func testAMadeKeysAcceptanceTellsThePopupHost() {
+        let id = UUID()
+        MadeKeyPromptHost.newKey(id, settings: settings)
+        let told = expectation(forNotification: MadeKeyPromptHost.acceptedNotice, object: nil)
+        MadeKeyPromptHost.accepted(id, settings: settings)
+        wait(for: [told], timeout: 1)
+        XCTAssertFalse((settings.stringArray(forKey: MadeKeyPromptHost.awaitingKey) ?? []).contains(id.uuidString))
+    }
+
+    // MARK: - #789 r1
+
+    /// A key store whose writes or deletes to accounts ending in a suffix fail (the Keychain refusing).
+    private final class FlakySecrets: SecretBackend {
+        let inner = InMemorySecretBackend()
+        var failWrites: String?
+        var failDeletes: String?
+        var failReads: String?
+        func read(account: String) throws -> Data? {
+            if let f = failReads, account.hasSuffix(f) { throw SecretStoreError.invalidKey }
+            return try inner.read(account: account)
+        }
+        func write(_ data: Data, account: String) throws {
+            if let f = failWrites, account.hasSuffix(f) { throw SecretStoreError.invalidKey }
+            try inner.write(data, account: account)
+        }
+        func delete(account: String) throws {
+            if let f = failDeletes, account.hasSuffix(f) { throw SecretStoreError.invalidKey }
+            try inner.delete(account: account)
+        }
+    }
+
+    /// P2: a made key given to a restored profile that kept its serial is sent without a tie (the serial rules), so the
+    /// send itself is recorded; with the reply lost, another pick neither takes the key back nor gets it.
+    func testASentMadeKeyOnARestoredProfileWithASerialIsKept() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let restored = restoredKeyless(m, at: sighting, serial: "N2538000US0000001")
+        let session = SetupSession()
+        session.unownedTicked = true
+        session.makeKey()
+        let made = session.key!
+        m.makeTransport = { [sighting] _, scheduler in
+            let t = SetupTransport(scheduler: scheduler as! ManualScheduler, owner: made, peripheral: sighting.id, address: sighting.address)
+            t.dropOwnerCheckReply = true
+            return t
+        }
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, restored.id)
+        clock.advance(3_000)
+        XCTAssertFalse(SetupAcceptance.accepted(restored.id, settings: settings), "the reply was lost")
+        XCTAssertTrue(NewOwnerKey.offered(records.get(NewOwnerKey.key(restored.id.uuidString))), "the send is recorded")
+        session.scooterID = nil
+        XCTAssertNil(SetupConnectView.add(sightingB, model: m, session: session))
+        XCTAssertEqual(session.error, TextCatalog.string("ble_failed_new_key_elsewhere"))
+        XCTAssertEqual(m.keys.keyText(for: restored.id), made, "kept: the scooter may hold it")
+        XCTAssertEqual(m.saved.count, 1)
+    }
+
+    /// P3 2: a key save that fails puts the old role back: the waiting key stays in its own role.
+    func testAFailedSaveKeepsTheWaitingKeysRole() throws {
+        let secrets = FlakySecrets()
+        let m = AppModel(storage: InMemoryScooterListStorage(), secrets: secrets, settings: settings,
+                         makeScheduler: { ManualScheduler() }, policyClock: ManualScheduler())
+        let s = try m.add(sighting, keyText: "860012345678", name: "", role: 1)
+        _ = try m.add(sighting, keyText: "ABCDEF012345", name: "", role: 1)
+        XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, s.id), 1)
+        secrets.failWrites = ".pending"
+        XCTAssertThrowsError(try m.add(sighting, keyText: "111122223333", name: "", pendingKeySaved: true, role: 0))
+        XCTAssertEqual(m.keys.pendingKeyText(for: s.id), "ABCDEF012345")
+        XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, s.id), 1, "the waiting key keeps its role")
+    }
+
+    /// P3 3: a made key taken back from a restored profile leaves it in the role it was restored with.
+    func testATakenBackMadeKeyRestoresTheProfilesRole() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let restored = restoredKeyless(m, at: sighting)
+        settings.set([restored.id.uuidString: "{\"role\":1}"], forKey: "volt.backup.profileExtras.v1")
+        let session = SetupSession()
+        session.unownedTicked = true
+        session.makeKey()
+        _ = setupTransport(m, owner: session.key!)
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, restored.id)
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, restored.id), 0, "a made key is the owner's")
+        session.scooterID = nil
+        _ = try XCTUnwrap(SetupConnectView.add(sightingB, model: m, session: session))
+        XCTAssertNil(m.keys.keyText(for: restored.id))
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, restored.id), 1, "back to its restored role")
+    }
+
+    /// P3 4: Try again repeats the role the first attempt used, the waiting key's own for bare bytes.
+    func testTryAgainRepeatsTheRoleTheAttemptUsed() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let s = try m.add(sighting, keyText: "ABCDEF012345", name: "", role: 1)
+        try m.keys.savePending("860012345678", for: s.id)
+        AppBackupStorage.setPendingRole(defaults: settings, s.id, role: 1)
+        let session = SetupSession()
+        session.identityText = "8600 1234 5678" // bare: keeps the waiting key's role 1
+        _ = setupTransport(m, owner: "111122223333") // refuses
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, s.id)
+        XCTAssertEqual(session.keyUpdateRole, 1)
+        clock.advance(3_000)
+        XCTAssertFalse(m.keys.hasPending(for: s.id))
+        SetupConnectView.tryAgain(model: m, session: session)
+        XCTAssertEqual(m.keys.pendingKeyText(for: s.id), "860012345678")
+        XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, s.id), 1, "the same role as the first attempt")
+    }
+
+    /// P3 5: a promotion whose delete failed (the saved key already is the waiting one) counts as done: the role is
+    /// finished, now and at launch.
+    func testAPromotionWhoseDeleteFailedIsFinished() throws {
+        let secrets = FlakySecrets()
+        let clock = ManualScheduler()
+        let m = AppModel(storage: InMemoryScooterListStorage(), secrets: secrets, settings: settings,
+                         makeScheduler: { clock }, policyClock: clock)
+        let s = try m.add(sighting, keyText: "ABCDEF012345", name: "", role: 1)
+        _ = try m.add(sighting, keyText: "860012345678", name: "", role: 0)
+        secrets.failDeletes = ".pending"
+        _ = setupTransport(m, owner: "860012345678")
+        m.connect(s.id, addPick: sighting.id, fresh: true)
+        clock.advance(3_000)
+        XCTAssertEqual(m.keys.keyText(for: s.id), "860012345678")
+        XCTAssertEqual(m.keys.promoted(s.id), true)
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, s.id), 0)
+        // The same at launch, from the journal.
+        AppBackupStorage.setProfileRole(defaults: settings, s.id, role: 1)
+        AppBackupStorage.setPromoting(defaults: settings, s.id, role: 0)
+        AppBackupStorage.finishPromotions(defaults: settings, promoted: { m.keys.promoted($0) }, pendingGone: { m.keys.pendingGone($0) })
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, s.id), 0)
+    }
+
+    // MARK: - #789 r2
+
+    /// P2: a made key on a restored profile with a serial is refused, then retried: the retry's send is recorded too, so
+    /// with its reply lost another scooter is refused and the key is kept.
+    func testARetriedMadeKeyOnARestoredProfileIsRecordedAgain() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let restored = restoredKeyless(m, at: sighting, serial: "N2538000US0000001")
+        let session = SetupSession()
+        session.unownedTicked = true
+        session.makeKey()
+        let made = session.key!
+        _ = setupTransport(m, owner: "860012345678") // the scooter still holds an old binding: refused
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, restored.id)
+        clock.advance(3_000)
+        let k = NewOwnerKey.key(restored.id.uuidString)
+        XCTAssertEqual(records.get(k), NewOwnerKey.OFFERED, "refused: offered, untied")
+        // The owner clears the binding; the retry is accepted, and its reply is lost.
+        m.makeTransport = { [sighting] _, scheduler in
+            let t = SetupTransport(scheduler: scheduler as! ManualScheduler, owner: made, peripheral: sighting.id, address: sighting.address)
+            t.dropOwnerCheckReply = true
+            return t
+        }
+        _ = m.connect(restored.id, fresh: true)
+        clock.advance(3_000)
+        XCTAssertFalse(NewOwnerKey.tie(records.get(k)).isEmpty, "the retry's send is recorded as a tie")
+        session.scooterID = nil
+        XCTAssertNil(SetupConnectView.add(sightingB, model: m, session: session))
+        XCTAssertEqual(session.error, TextCatalog.string("ble_failed_new_key_elsewhere"))
+        XCTAssertEqual(m.keys.keyText(for: restored.id), made, "kept: the scooter may hold it")
+        XCTAssertEqual(m.saved.count, 1)
+    }
+
+    /// P3 2: a made key that can't be deleted when another scooter is picked stays, in the owner's role, and the pick
+    /// saves nothing.
+    func testAMadeKeyThatCantBeTakenBackKeepsTheOwnersRole() throws {
+        let secrets = FlakySecrets()
+        let clock = ManualScheduler()
+        let m = AppModel(storage: InMemoryScooterListStorage(), secrets: secrets, settings: settings,
+                         makeScheduler: { clock }, policyClock: clock)
+        let restored = restoredKeyless(m, at: sighting)
+        settings.set([restored.id.uuidString: "{\"role\":1}"], forKey: "volt.backup.profileExtras.v1")
+        let session = SetupSession()
+        session.unownedTicked = true
+        session.makeKey()
+        let made = session.key!
+        _ = setupTransport(m, owner: made)
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, restored.id)
+        session.scooterID = nil
+        secrets.failDeletes = restored.id.uuidString
+        XCTAssertNil(SetupConnectView.add(sightingB, model: m, session: session))
+        XCTAssertEqual(session.error, SetupText.newSaveFailed)
+        XCTAssertEqual(m.keys.keyText(for: restored.id), made)
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, restored.id), 0, "never labelled shared")
+        XCTAssertEqual(records.get(NewOwnerKey.key(restored.id.uuidString)), NewOwnerKey.MADE, "its record stays")
+        XCTAssertEqual(m.saved.count, 1)
+    }
+
+    /// P3 3: a shared rider's new shared key passes but the waiting copy can't be deleted: the copy keeps its role 1,
+    /// now and at launch, and the role goes with the copy once it can be deleted.
+    func testAWaitingCopyKeepsItsRoleUntilItGoes() throws {
+        let secrets = FlakySecrets()
+        let clock = ManualScheduler()
+        let m = AppModel(storage: InMemoryScooterListStorage(), secrets: secrets, settings: settings,
+                         makeScheduler: { clock }, policyClock: clock)
+        let s = try m.add(sighting, keyText: "ABCDEF012345", name: "", role: 1)
+        _ = try m.add(sighting, keyText: "860012345678", name: "", role: 1)
+        secrets.failDeletes = ".pending"
+        _ = setupTransport(m, owner: "860012345678")
+        m.connect(s.id, addPick: sighting.id, fresh: true)
+        clock.advance(3_000)
+        XCTAssertEqual(m.keys.keyText(for: s.id), "860012345678")
+        XCTAssertTrue(m.keys.hasPending(for: s.id), "the delete failed")
+        XCTAssertEqual(AppBackupStorage.pendingRoleEntry(defaults: settings, s.id), 1, "the copy keeps its role")
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, s.id), 1)
+        AppBackupStorage.setPromoting(defaults: settings, s.id, role: 1) // a stop mid-promotion, as journalled
+        let finish = { AppBackupStorage.finishPromotions(defaults: self.settings, promoted: { id in
+            let done = m.keys.promoted(id)
+            if done == true { m.keys.discardPending(for: id) }
+            return done
+        }, pendingGone: { m.keys.pendingGone($0) }) }
+        finish()
+        XCTAssertEqual(AppBackupStorage.pendingRoleEntry(defaults: settings, s.id), 1, "still waiting: still role 1")
+        secrets.failDeletes = nil
+        AppBackupStorage.setPromoting(defaults: settings, s.id, role: 1)
+        finish()
+        XCTAssertFalse(m.keys.hasPending(for: s.id))
+        XCTAssertNil(AppBackupStorage.pendingRoleEntry(defaults: settings, s.id), "gone with the copy")
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, s.id), 1)
+    }
+
+    /// P3 4: the saved key can't be read at launch: the promotion isn't known, so its journal stays; once readable, the
+    /// promotion is finished with its role.
+    func testAnUnreadableKeyKeepsThePromotionJournal() throws {
+        let secrets = FlakySecrets()
+        let clock = ManualScheduler()
+        let m = AppModel(storage: InMemoryScooterListStorage(), secrets: secrets, settings: settings,
+                         makeScheduler: { clock }, policyClock: clock)
+        let s = try m.add(sighting, keyText: "ABCDEF012345", name: "", role: 1)
+        _ = try m.add(sighting, keyText: "860012345678", name: "", role: 0)
+        // Volt stopped after the saved-key write, before the waiting copy's delete.
+        try secrets.inner.write(XCTUnwrap(secrets.inner.read(account: s.id.uuidString + ".pending")), account: s.id.uuidString)
+        AppBackupStorage.setPromoting(defaults: settings, s.id, role: 0)
+        secrets.failReads = s.id.uuidString
+        XCTAssertNil(m.keys.promoted(s.id))
+        AppBackupStorage.finishPromotions(defaults: settings, promoted: { m.keys.promoted($0) }, pendingGone: { m.keys.pendingGone($0) })
+        XCTAssertNotNil(settings.object(forKey: AppBackupStorage.PROMOTING), "kept for later")
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, s.id), 1)
+        secrets.failReads = nil
+        AppBackupStorage.finishPromotions(defaults: settings, promoted: { m.keys.promoted($0) }, pendingGone: { m.keys.pendingGone($0) })
+        XCTAssertNil(settings.object(forKey: AppBackupStorage.PROMOTING))
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, s.id), 0, "the owner key is labelled the owner's")
+    }
+
+    /// #773 reconcile: an account number's key is recorded before every untied send too. Its scooter accepted it once
+    /// (the serial rules, so offer() sends without a tie), then refused it (untied). A retry whose reply is lost is
+    /// tied first: the record says which scooter may hold it, and the key is kept.
+    func testAnUntiedAccountKeysRetryIsRecorded() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let key = AccountNumberKey.key("12345678").key!
+        let p = restoredKeyless(m, at: sighting, serial: "N2538000US0000001")
+        try m.keys.save(key, for: p.id)
+        let offers = AccountKeyOffers.Records(settings)
+        let k = NewOwnerKey.key(p.id.uuidString)
+        _ = try offers.write(k, NewOwnerKey.OFFERED)
+        m.makeTransport = { [sighting] _, scheduler in
+            let t = SetupTransport(scheduler: scheduler as! ManualScheduler, owner: key, peripheral: sighting.id, address: sighting.address)
+            t.dropOwnerCheckReply = true
+            return t
+        }
+        _ = m.connect(p.id, fresh: true)
+        drainMain(); clock.advance(3_000); drainMain()
+        XCTAssertNotEqual(m.connection?.phase, .ready, "the reply was lost")
+        XCTAssertEqual(offers.get(k), sighting.address!.text, "tied before the owner check")
+        XCTAssertEqual(m.keys.keyText(for: p.id), key, "kept: the scooter may hold it")
     }
 
     /// Advance until the owner check passed (the session is opening: serial and status not read yet), then drop the link.

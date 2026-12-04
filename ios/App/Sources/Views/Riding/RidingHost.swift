@@ -265,7 +265,9 @@ struct RidingModeHost: ViewModifier {
             .onReceive(app.objectWillChange.receive(on: DispatchQueue.main)) { _ in
                 host.keepAwakeForRecording(app, active: scenePhase == .active)
                 guard scenePhase == .active, host.model == nil else { return }
-                host.maybeAutoOpen(app, active: true, covered: RidingHost.pageCovered(), pageClear: RidingHost.clearForRiding(router.path))
+                // Home in edit mode is busy (DashboardScreen.busy: editing), as a page that isn't clear for riding.
+                let homeBusy = router.path.isEmpty && app.widgetsHomeEditing
+                host.maybeAutoOpen(app, active: true, covered: RidingHost.pageCovered(), pageClear: RidingHost.clearForRiding(router.path) && !homeBusy)
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in RidingHost.keyboardUp = true }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in RidingHost.keyboardUp = false }

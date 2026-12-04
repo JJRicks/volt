@@ -59,6 +59,19 @@ final class SubPageAwayTests: XCTestCase {
                        [HubPages.home, HubPages.battery, HubPages.batteryHistory, HubPages.batteryHistory])
     }
 
+    /// The charge invite's two answers open Charge history through the router too (#798 round 2 P3), so the minute counts
+    /// them; Record this charge is the same page, asking to record as it opens.
+    func testTheChargeInviteOpensChargeHistoryAsAPageTheMinuteCounts() {
+        XCTAssertEqual(ChargeInviteOpen.history.route, .batteryHistory)
+        XCTAssertEqual(ChargeInviteOpen.record.route.page, HubPages.batteryHistory)
+        XCTAssertNotEqual(ChargeInviteOpen.record.route, .batteryHistory, "it carries the ask to record")
+        for open in [ChargeInviteOpen.history, .record] {
+            router.path = [.battery, open.route]
+            awayFor(60_000)
+            XCTAssertEqual(router.path, [.battery], "Charge history closes back to Battery & charging")
+        }
+    }
+
     func testPagesOpenedThroughAnotherSubjectClose() {
         router.path = [.battery, .moreReadings, .dataStorage]
         awayFor(61_000)

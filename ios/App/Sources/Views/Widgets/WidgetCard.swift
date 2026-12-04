@@ -14,6 +14,13 @@ struct WidgetCard: View {
     let actions: WidgetActions
     let size: CGSize
 
+    /// DashboardScreen.color: the widget's colour (accent, blue, orange, danger), as its gauge arc, heading icon and
+    /// chart line draw it (#813 r1 F07).
+    static func ink(_ widget: DashboardConfig.Widget) -> Color {
+        let i = Int(widget.color)
+        return WidgetOptionsSheet.swatches[i >= 0 && i < WidgetOptionsSheet.swatches.count ? i : 0].color
+    }
+
     static func untitled(_ type: String) -> Bool {
         ["lock", "battery", "scooter", "ride", "capacity", "lockbar", "overview", "tiles", "shortcuts"].contains(type)
     }
@@ -68,7 +75,9 @@ struct WidgetCard: View {
                 .foregroundStyle(VoltPalette.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if widget.type == "metric" {
-                WidgetGlyph(key: WidgetReadings.glyph(widget.metric), size: 19).foregroundStyle(VoltPalette.accentText)
+                // headingIcon: the widget's colour while the reading is live, dim otherwise.
+                let live = WidgetReadings(connection: connection, state: state).value(widget.metric).live
+                WidgetGlyph(key: WidgetReadings.glyph(widget.metric), size: 19).foregroundStyle(live ? WidgetCard.ink(widget) : VoltPalette.muted)
             }
         }
         .accessibilityAddTraits(.isHeader)
@@ -78,12 +87,33 @@ struct WidgetCard: View {
         let readings = WidgetReadings(connection: connection, state: state)
         switch widget.type {
         case "lockbar":
-            LockBarView(bar: state.controls.lock, connect: actions.connect, connectTitle: actions.connectTitle, toggle: actions.lock,
-                        cancel: actions.cancel, compact: true)
-                .frame(maxHeight: .infinity)
+            // makeCompactLock: connected, the widget's Disconnect option puts Disconnect beside the slider, 10 pt from it;
+            // where its word doesn't fit it becomes a 48 pt icon button (CompactLockRow), its name kept for VoiceOver.
+            HStack(spacing: 10) {
+                LockBarView(bar: state.lockBar, connect: actions.connect, connectTitle: actions.connectTitle, toggle: actions.lock,
+                            cancel: actions.cancel, compact: true)
+                if state.live, widget.showDisconnect, let disconnect = actions.disconnect {
+                    Button(action: disconnect) {
+                        ViewThatFits(in: .horizontal) {
+                            Text(L.disconnect).font(VoltType.button.font).lineLimit(1).fixedSize().padding(.horizontal, 16)
+                            Image(systemName: "xmark").font(.system(size: 16, weight: .semibold)).frame(width: 48)
+                        }
+                        .frame(minWidth: 48, maxHeight: .infinity)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.raised))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1))
+                        .foregroundStyle(VoltPalette.text)
+                    }
+                    .buttonStyle(.plain)
+                    .frame(maxWidth: 140)
+                    .accessibilityLabel(TextCatalog.string("main_action_disconnect_description"))
+                    .accessibilityIdentifier("widget-lockbar-disconnect")
+                }
+            }
+            .frame(maxHeight: .infinity)
         case "lock":
             // MainActivity.makeDashboardLock: the state on one line over the 58 pt slider (LockHeading), or the offline row.
-            let bar = state.controls.lock
+            // The queued tap shows on the card (DashboardState.lockBar: Home's lock queue), as on Clean's bar.
+            let bar = state.lockBar
             VStack(alignment: .leading, spacing: 10) {
                 if bar.live || bar.pending {
                     // Android's lockTitle: one line, autosized 12 to 15 sp.
@@ -93,8 +123,25 @@ struct WidgetCard: View {
                 LockBarView(bar: bar, connect: actions.connect, connectTitle: actions.connectTitle, toggle: actions.lock,
                             // Cancel shows while connecting whatever the Disconnect option (updateConnectionAction: !ready || show).
                             cancel: actions.cancel, wordInside: false)
+                // Connected, the widget's Disconnect option (on by default) puts Disconnect under the slider, in the busy
+                // style (makeDashboardLock's connectionAction: shown while ready only when showDisconnect).
+                if state.live, widget.showDisconnect, let disconnect = actions.disconnect {
+                    Button(action: disconnect) {
+                        Text(L.disconnect).font(VoltType.button.font).lineLimit(1).minimumScaleFactor(12 / 14)
+                            .frame(maxWidth: .infinity, minHeight: VoltMetrics.minTap)
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.raised))
+                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1))
+                            .foregroundStyle(VoltPalette.text)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(TextCatalog.string("main_action_disconnect_description"))
+                    .accessibilityIdentifier("widget-lock-disconnect")
+                }
             }
-        case "overview": OverviewWidget(readings: readings, keys: WidgetReadings.limited(widget.keys, 0), descriptor: actions.descriptor)
+        case "overview":
+            // overviewKeys: the stock pair follows Settings › Home style's two; a list picked in the card's Readings stays.
+            OverviewWidget(readings: readings, keys: WidgetReadings.limited(HomeReadings.followsHome(widget.keys) ? actions.homeReadings : widget.keys, 0),
+                           descriptor: actions.descriptor)
         case "tiles": ReadingTilesWidget(readings: readings, keys: WidgetReadings.limited(widget.keys, 1))
         case "shortcuts":
             SettingTilesWidget(ids: DashboardConfig.normalizeShortcuts(widget.quickActions, 1, 4), connection: connection, actions: actions)
@@ -195,19 +242,16 @@ struct WidgetReadings {
         return HomeStylePage.name(key)
     }
 
-    /// readingCaption's rungs: the full name, ScooterReadingLabels' normal and compact names, each once.
+    /// DashboardScreen.cardLabel, for a reading not read yet too (the options' Parameter row).
+    static func cardLabel(_ key: String) -> String { VoltDashboard.cardLabel(key) }
+
+    /// readingCaption's rungs: the full name, ScooterReadingLabels' normal and compact names, each once. Android's widgets
+    /// add no "(direction unknown)" to any of them (#795 r1 F05), so neither do these.
     func rungs(_ key: String) -> [String] {
         let full = label(key)
-        var normal = ScooterReadingLabels.label(key, fallback: full)
-        var compact = ScooterReadingLabels.compact(key, fallback: normal)
-        // A current without direction keeps saying so on narrow cards too (#745 review: the shorter names dropped it).
-        if !connection.readings.currentSigned, key == "current_a" || key == "power_w" {
-            let note = " (" + L.directionUnknown + ")"
-            if !normal.hasSuffix(note) { normal += note }
-            if !compact.hasSuffix(note) { compact += note }
-        }
+        let normal = ScooterReadingLabels.label(key, fallback: full)
         var out: [String] = []
-        for r in [full, normal, compact] where !out.contains(r) { out.append(r) }
+        for r in [full, normal, ScooterReadingLabels.compact(key, fallback: normal)] where !out.contains(r) { out.append(r) }
         return out
     }
 

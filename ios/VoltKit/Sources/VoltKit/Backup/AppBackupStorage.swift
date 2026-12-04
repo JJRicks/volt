@@ -396,10 +396,52 @@ public final class AppBackupStorage: BackupRestoreStorage {
         ((defaults.dictionary(forKey: PENDING_ROLES) as? [String: Int]) ?? [:])[id.uuidString] == 1 ? 1 : 0
     }
 
+    /// The waiting key's role as kept: nil when none is (pendingRole reads that as the owner's).
+    public static func pendingRoleEntry(defaults: UserDefaults, _ id: UUID) -> Int? {
+        ((defaults.dictionary(forKey: PENDING_ROLES) as? [String: Int]) ?? [:])[id.uuidString]
+    }
+
     public static func setPendingRole(defaults: UserDefaults, _ id: UUID, role: Int?) {
         var roles = (defaults.dictionary(forKey: PENDING_ROLES) as? [String: Int]) ?? [:]
         roles[id.uuidString] = role
         if roles.isEmpty { defaults.removeObject(forKey: PENDING_ROLES) } else { defaults.set(roles, forKey: PENDING_ROLES) }
+    }
+
+    /// The promotion of a waiting key, journalled with its role (#777 r3): written before the key is promoted and
+    /// cleared after the profile took the role, so a stop between the two is finished at the next launch
+    /// (finishPromotions) and the old key is never labelled with the new key's role.
+    public static let PROMOTING = "volt.app.promotingKeyRole.v1"
+
+    public static func setPromoting(defaults: UserDefaults, _ id: UUID, role: Int?) {
+        var roles = (defaults.dictionary(forKey: PROMOTING) as? [String: Int]) ?? [:]
+        roles[id.uuidString] = role
+        if roles.isEmpty { defaults.removeObject(forKey: PROMOTING) } else { defaults.set(roles, forKey: PROMOTING) }
+    }
+
+    /// At launch: a promotion a stop interrupted. Promoted (no key waiting, or the saved key already is the waiting one:
+    /// the write went through and only the delete failed), the profile takes the journalled role. Never promoted,
+    /// nothing changes. Not known (a key couldn't be read), the journal stays for the next launch (#789 r2).
+    public static func finishPromotions(defaults: UserDefaults, promoted: (UUID) -> Bool?, pendingGone: (UUID) -> Bool) {
+        let roles = (defaults.dictionary(forKey: PROMOTING) as? [String: Int]) ?? [:]
+        for (key, role) in roles {
+            guard let id = UUID(uuidString: key) else { setPromotingRaw(defaults, key); continue }
+            guard let done = promoted(id) else { continue }
+            if done { finishPromotion(defaults: defaults, id, role: role, pendingGone: pendingGone(id)) }
+            setPromoting(defaults: defaults, id, role: nil)
+        }
+    }
+
+    /// A promoted key's profile takes its role. The waiting key's role goes only with the waiting key: while a copy
+    /// still waits (its delete failed), it keeps its role, since a waiting key with none reads as the owner's (#789 r2).
+    public static func finishPromotion(defaults: UserDefaults, _ id: UUID, role: Int, pendingGone: Bool) {
+        setProfileRole(defaults: defaults, id, role: role)
+        if pendingGone { setPendingRole(defaults: defaults, id, role: nil) }
+    }
+
+    private static func setPromotingRaw(_ defaults: UserDefaults, _ key: String) {
+        var roles = (defaults.dictionary(forKey: PROMOTING) as? [String: Int]) ?? [:]
+        roles[key] = nil
+        if roles.isEmpty { defaults.removeObject(forKey: PROMOTING) } else { defaults.set(roles, forKey: PROMOTING) }
     }
 
     /// The rider typed a name for this scooter: a name_default flag kept from a restore no longer applies.
