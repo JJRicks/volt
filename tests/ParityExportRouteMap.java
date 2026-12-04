@@ -16,6 +16,9 @@ import java.util.Random;
  * - "blend": RouteSpeedScale.blend over the ramp's ends and fractions outside 0..1.
  * - "popup": RoutePopupPlacement.top and clearOfPoint over RoutePopupPlacementTest's sizes, swept in quarter points.
  * - "wrap": SelectorWrap's columns, balancedColumns, rows and oneRow.
+ * - "style": MapStyle's dark, picked and flipped over every stored value in both themes, pick, shown, and beside swept
+ *   over widths and label widths.
+ * - "summary": JustBackBasemap.summary over both switches.
  *
  * Every value is plain arithmetic (no exp, log or pow), so the Swift side compares every bit.
  */
@@ -26,13 +29,15 @@ final class ParityExportRouteMap {
         ParityExport.Json out = new ParityExport.Json();
         out.open('{');
         out.key("format").str("volt-parity").key("version").num(ParityExport.VERSION).key("generator").str("tests/ParityExportRouteMap.java")
-                .key("covers").str("RouteSpeedScale, RoutePopupPlacement, SelectorWrap");
+                .key("covers").str("RouteSpeedScale, RoutePopupPlacement, SelectorWrap, MapStyle, JustBackBasemap.summary");
         speed(out);
         labels(out);
         power(out);
         blend(out);
         popup(out);
         wrap(out);
+        style(out);
+        summary(out);
         out.close('}');
         return out.toString();
     }
@@ -224,6 +229,43 @@ final class ParityExportRouteMap {
             out.open('[').num(count).num(natural).num(available).num(word).bool(SelectorWrap.oneRow(natural, available)).num(columns)
                     .num(SelectorWrap.balancedColumns(count, natural, available, word)).num(SelectorWrap.rows(count, columns)).close(']');
         }
+        out.close(']');
+    }
+
+    // ---------------------------------------------------------------- MapStyle
+
+    private static void style(ParityExport.Json out) {
+        out.key("style").open('{');
+        out.key("states").open('[');
+        for (String stored : new String[]{null, "dark", "light", "Dark", "", "auto"})
+            for (boolean theme : new boolean[]{false, true}) {
+                out.open('[');
+                if (stored == null) out.nul(); else out.str(stored);
+                out.bool(theme).bool(MapStyle.dark(stored, theme)).bool(MapStyle.picked(stored)).str(MapStyle.flipped(stored, theme)).close(']');
+            }
+        out.close(']');
+        out.key("pick").open('[').str(MapStyle.pick(false)).str(MapStyle.pick(true)).close(']');
+        out.key("shown").open('[');
+        for (boolean rides : new boolean[]{false, true}) for (boolean card : new boolean[]{false, true})
+            out.open('[').bool(rides).bool(card).bool(MapStyle.shown(rides, card)).close(']');
+        out.close(']');
+        out.key("beside").open('[');
+        Random random = new Random(4804);
+        for (int c = 0; c < 300; c++) {
+            int width = random.nextInt(500) - 10, gap = random.nextInt(20), inset = random.nextInt(8), half = (width - gap - inset) / 2;
+            int basemap = c % 3 == 0 ? half + random.nextInt(3) - 1 : random.nextInt(260), style = c % 4 == 0 ? half + random.nextInt(3) - 1 : random.nextInt(260);
+            out.open('[').num(width).num(gap).num(inset).num(basemap).num(style).bool(MapStyle.beside(width, gap, inset, basemap, style)).close(']');
+        }
+        out.close(']');
+        out.close('}');
+    }
+
+    // ---------------------------------------------------------------- JustBackBasemap.summary
+
+    private static void summary(ParityExport.Json out) {
+        out.key("summary").open('[');
+        for (boolean rides : new boolean[]{false, true}) for (boolean card : new boolean[]{false, true})
+            out.open('[').bool(rides).bool(card).str(JustBackBasemap.summary(rides, card, "Apple Maps", "Off", "Last ride")).close(']');
         out.close(']');
     }
 }

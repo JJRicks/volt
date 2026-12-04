@@ -5,7 +5,9 @@
 // make one from bytes, and the session transmits it only as its one admitted mutation (MutationGate.mayTransmit),
 // then confirms it by reading the setting back, as BleController does.
 //
-// Never: releasing the scooter (0x50), the PIN (0x63, 0x7A), proximity unlock (0x61), firmware, unbind or reset.
+// Never from admit, admitChargeStart or admitClock: releasing the scooter (0x50), the PIN (0x63, 0x7A), proximity unlock
+// (0x61), firmware, unbind or reset. The Security page's writes have their own admit functions (SecurityWrites.swift),
+// each through its own MutationGate kind and sealed to its own opcode; firmware, unbind and reset have none.
 
 /// One admitted change's frame. Built only by ControlWriter.
 public struct MutationFrame: Equatable, Sendable, CustomStringConvertible {
@@ -21,8 +23,15 @@ public struct MutationFrame: Equatable, Sendable, CustomStringConvertible {
         self.request = request; self.bytes = bytes; self.target = target; self.time = time; self.variant = variant
     }
 
+    /// The security kinds' frame (ControlWriter.sealSecurity only).
+    init(security request: MutationGate.Request, bytes: [UInt8], target: Int, variant: FeatureVariant?) {
+        self.request = request; self.bytes = bytes; self.target = target; self.time = nil; self.variant = variant
+    }
+
     public var cmd: Int { Int(bytes[3]) }
     public var description: String { String(format: "change %@ (0x%02X)", request.feature, cmd) }
+    /// Whether this is one of the Security page's writes (PIN, proximity unlock, release).
+    public var security: Bool { ![.set, .chargeStart, .clock].contains(request.kind) }
 
     public static func == (a: MutationFrame, b: MutationFrame) -> Bool { a.request == b.request && a.bytes == b.bytes && a.time == b.time }
 }

@@ -100,6 +100,15 @@ final class HomeArea: VoltArea {
             model.startSimulation(charge: charge)
             router.path = []
         }
+        r.scene(["home-plug-in", "home-plug-out", "home-plug-in-photo"]) { screen, model, router in
+            // Plug in (ChargeTransition): the charger plugged in on the parked simulation, or pulled out while it charges;
+            // -voltPlugAt holds the change part way. -photo: a model that keeps its photo (no charging picture).
+            ChargePictureTour.key = screen == "home-plug-in-photo" ? "-photo" : nil
+            let out = screen == "home-plug-out"
+            let c = model.startSimulation(charge: SimulationScene.Charge(startPercent: 55.4, limit: 80, pluggedIn: out))
+            router.path = []
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { c.simulationScene?.pluggedIn = !out }
+        }
         r.scene(["bluetooth-off", "bluetooth-denied", "bluetooth-unsupported"], savedScooters: true) { screen, model, _ in
             let why: BluetoothAvailability = screen == "bluetooth-off" ? .off : screen == "bluetooth-denied" ? .unauthorized : .unsupported
             model.makeTransport = { _, _ in UnavailableTransport(why) }

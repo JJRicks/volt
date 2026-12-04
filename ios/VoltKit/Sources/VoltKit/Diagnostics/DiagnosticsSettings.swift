@@ -22,6 +22,9 @@ public enum DiagnosticsSettings {
         "riding_night_vision", "riding_night_schedule", "riding_brightness", "riding_rotation",
         // Reports and updates
         "report_diagnostics", "update_auto_check"]
+    /// The iPhone's own settings (AppleMaps' online map switch and consent), listed after Android's only when set, so a
+    /// file from a phone that never changed them is Android's byte for byte (an absent key is the default: off).
+    public static let IPHONE_KEYS = [AppleMaps.enabledKey, AppleMaps.explainedKey]
     /// Per-scooter keys (prefix + profile id), shown for the selected scooter under the prefix's name.
     public static let SCOOTER_PREFIXES = ["charge_alerts_", "charge_charger_", "range_source_", "range_follow_mode_", "home_reading_1_v1_", "home_reading_2_v1_"]
     public static let SET = "(set)"
@@ -33,6 +36,7 @@ public enum DiagnosticsSettings {
         var out = DiagnosticsMap()
         var app = DiagnosticsMap()
         for key in KEYS { app.put(key, value(stored?[key])) }
+        for key in IPHONE_KEYS where stored?[key] != nil { app.put(key, value(stored?[key])) }
         out.put("app", .map(app))
         if let profileId, !profileId.isEmpty {
             var scooter = DiagnosticsMap()
