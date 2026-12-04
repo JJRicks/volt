@@ -85,18 +85,20 @@ extension EditHomeSheet {
 }
 
 /// The quick-action picker: Clean's own, then the catalogue by group, the controls this scooter offers. An action
-/// already in another slot is shown but can't be chosen (Android disables it).
-private struct QuickActionPicker: View {
+/// already in another slot is shown but can't be chosen (Android disables it). A widget's picker (`own` false) has no
+/// Clean actions of its own, as Android's chooseQuickAction gives a widget none.
+struct QuickActionPicker: View {
     let current: String
     let used: Set<String>
+    var own = true
     let pick: (String) -> Void
     @EnvironmentObject private var model: AppModel
 
     private var groups: [(String, [QuickAccessActions.Entry])] {
         let d = model.homeDescriptor
         var out: [(String, [QuickAccessActions.Entry])] = []
-        let own = HomeQuickActions.ownEntries(chargeAlertsOffered: d.map { ChargeAlertPolicy.offered($0) } ?? false)
-        out.append((TextCatalog.string("hub_subject_ride"), own))
+        let own = self.own ? HomeQuickActions.ownEntries(chargeAlertsOffered: d.map { ChargeAlertPolicy.offered($0) } ?? false) : []
+        if !own.isEmpty { out.append((TextCatalog.string("hub_subject_ride"), own)) }
         for entry in QuickAccessActions.catalog() where !(own.contains { $0.id == entry.id }) {
             if let key = entry.featureKey, let d, !HomeQuickActions.offered(d, key) { continue }
             // A shortcut to a page the iPhone doesn't have yet (Search, Experimental controls, Data storage) isn't offered.

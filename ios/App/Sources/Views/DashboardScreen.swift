@@ -238,6 +238,8 @@ struct DashboardContent: View {
     @EnvironmentObject private var router: Router
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
     @AppStorage(UnitPreferences.temperatureKey) private var temperature = UnitPreferences.temperatureDefault
+    /// The Range estimate shortcut's Range source sheet (MainActivity.quickAction: showRangeSource), as on Clean.
+    @State private var choosingRange = false
 
     var body: some View {
         let state = DashboardState(connection, units: units, temperature: temperature)
@@ -254,6 +256,7 @@ struct DashboardContent: View {
         case .ios: IOSDashboard(state: state, retry: retry, dismissNote: { connection.dismissNote() })
         }
         }
+        .sheet(isPresented: $choosingRange) { RangeSourceSheetView() }
         // The connection's haptics are Android's connection cues (ConnectionCues, at the app's root).
     }
 
@@ -275,10 +278,13 @@ struct DashboardContent: View {
     /// a shortcut or setting tile as Clean's quick actions run it, and the recorder's disc as Record does.
     private func widgetActions(_ state: DashboardState, _ rides: RideController) -> WidgetActions {
         var a = WidgetActions()
-        a.lock = { connection.lock($0) }
+        // Android's dashboard lock is the same LockControl as Home's: its taps go through the lock queue
+        // (LockControl.apply -> lockQueue.request -> pumpLockQueue), here ScooterConnection.homeLockTap.
+        a.lock = { connection.homeLockTap($0) }
         a.connect = state.canConnect ? (state.bluetooth == .unauthorized ? openSettings : retry) : nil
         a.connectTitle = state.connectTitle
         a.cancel = state.busy && !state.isSimulated ? { model.disconnect() } : nil
+        a.disconnect = state.live ? { if connection.isSimulated { model.exitSimulation(); router.path = [] } else { model.disconnect() } } : nil
         let open: (String) -> Void = { page in
             // The iPhone has no Search page yet: "Search settings" (the Controls shortcut) opens Settings instead.
             if page == HubPages.search, !AreaRegistry.shared.hasPage(page) { router.path = [.settings]; return }
@@ -293,7 +299,10 @@ struct DashboardContent: View {
             }
             CleanHomeQuickLogic.perform(id, connection: connection, rides: rides, open: open,
                                         ask: { ask in open(CleanHomeQuickLogic.pageOf(ask.key) ?? HubPages.controls) },
-                                        askNotifications: { model.notices.askFromTap() }, alerts: model.chargeAlerts)
+                                        askNotifications: { model.notices.askFromTap() }, alerts: model.chargeAlerts, rangeSource: {
+                // No saved scooter: Android's "Choose a scooter first", as Clean and the Battery row say it.
+                if model.activeScooter == nil { rides.notify(L.alertChooseScooter) } else { choosingRange = true }
+            })
         }
         a.record = {
             if !rides.recording && !state.live && state.canConnect { retry(); return }
@@ -303,6 +312,7 @@ struct DashboardContent: View {
         a.recording = rides.recording
         a.recordingClock = rides.active.map { DashboardRecorderWords.clock($0.elapsedMs) }
         a.descriptor = model.homeDescriptor
+        a.homeReadings = model.homeReadingKeys()
         return a
     }
 

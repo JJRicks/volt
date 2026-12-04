@@ -12,6 +12,7 @@
 //   -voltRender widgets-edit-undo          editing after a move (Undo lit)
 //   -voltRender widgets-edit-add           editing, Add widget's list open
 //   -voltRender widgets-edit-layout        editing, the Layout sheet open (Home style, columns, saved layouts, defaults)
+//   -voltRender widgets-edit-options@<type> editing, the options of that type's card open (one added if none)
 
 import SwiftUI
 import VoltKit
@@ -42,6 +43,10 @@ final class WidgetsArea: VoltArea {
             let editor = model.widgetsEditor(for: c)
             if !editor.editing { editor.toggleEditing() }
             router.path = []
+            if screen.hasPrefix("widgets-edit-options@") {
+                let type = String(screen.dropFirst("widgets-edit-options@".count))
+                if !editor.config.widgets.contains(where: { $0.type == type }) { editor.add(type) }
+            }
             guard let tile = editor.config.widgets.first(where: { $0.type == "tiles" }) ?? editor.config.widgets.last else { return }
             if screen == "widgets-edit-move" {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3) { editor.begin(tile, resize: false); editor.drag(column: 0, row: 0) }

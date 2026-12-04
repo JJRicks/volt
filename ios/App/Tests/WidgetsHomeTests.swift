@@ -263,4 +263,101 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertFalse(twoColumns.compact)
         XCTAssertEqual(twoColumns.target, 48)
     }
+
+    /// The palette's pick (pendingAddedWidgetId): the new card stays off Home, out of Undo and unsaved until its
+    /// options' Save; one lock card per dashboard.
+    func testAddedCardJoinsAtItsOptionsSave() throws {
+        let (editor, scooter) = try savedEditor()
+        editor.toggleEditing()
+        let key = "dashboard_v1_" + scooter.id.uuidString
+        let before = try XCTUnwrap(settings.string(forKey: key))
+        let gauge = try XCTUnwrap(editor.draft("gauge"))
+        XCTAssertFalse(editor.config.widgets.contains { $0 === gauge })
+        gauge.title = "Speed"
+        XCTAssertEqual(settings.string(forKey: key), before, "an option set before Save stores nothing")
+        XCTAssertFalse(editor.canUndo)
+        XCTAssertTrue(editor.add(gauge))
+        XCTAssertTrue(editor.config.widgets.contains { $0 === gauge })
+        XCTAssertTrue(try XCTUnwrap(settings.string(forKey: key)).contains("Speed"))
+        XCTAssertTrue(editor.canUndo, "Save is one Undo step")
+        XCTAssertFalse(editor.add(gauge), "never twice")
+        XCTAssertTrue(editor.hasLock)
+        XCTAssertNil(editor.draft("lockbar"), "one lock card per dashboard")
+    }
+
+    /// changedWidget: a card already on Home saves each option at once, outside Undo.
+    func testOptionsOfACardOnHomeSaveAtOnce() throws {
+        let (editor, scooter) = try savedEditor()
+        editor.toggleEditing()
+        let key = "dashboard_v1_" + scooter.id.uuidString
+        let note = try XCTUnwrap(editor.config.widgets.first { $0.type != "note" })
+        note.title = "Mine"
+        note.color = 2
+        editor.optionsChanged()
+        let stored = try XCTUnwrap(settings.string(forKey: key))
+        XCTAssertTrue(stored.contains("Mine"))
+        XCTAssertFalse(editor.canUndo, "options never join Undo, as on Android")
+    }
+
+    /// The rows each type's options show, in options' order.
+    func testOptionRowsByType() {
+        XCTAssertEqual(WidgetOptionsSheet.rows("gauge"), ["metric", "minimum", "maximum"])
+        XCTAssertEqual(WidgetOptionsSheet.rows("scooter"), ["name", "readings"])
+        XCTAssertEqual(WidgetOptionsSheet.rows("lock"), ["disconnect"])
+        XCTAssertEqual(WidgetOptionsSheet.rows("lockbar"), ["disconnect"])
+        XCTAssertEqual(WidgetOptionsSheet.rows("shortcuts"), ["quick"])
+        XCTAssertEqual(WidgetOptionsSheet.rows("note"), ["note"])
+        XCTAssertEqual(WidgetOptionsSheet.rows("capacity"), ["capacity"])
+        XCTAssertEqual(WidgetOptionsSheet.rows("tiles"), ["readings"])
+        XCTAssertEqual(WidgetOptionsSheet.rows("trip"), [])
+    }
+
+    /// F20: Restore defaults' Undo waits under dashboard_restore_undo_v1_ for a relaunch while editing; a newer step,
+    /// Undo or Done ends it.
+    func testRestoreDefaultsUndoSurvivesARelaunch() throws {
+        let (editor, scooter) = try savedEditor()
+        editor.toggleEditing()
+        let undoKey = "dashboard_restore_undo_v1_" + scooter.id.uuidString
+        editor.remove(try XCTUnwrap(editor.config.widgets.last))
+        let custom = editor.config.widgets.map(\.id)
+        XCTAssertTrue(editor.restoreDefaults())
+        XCTAssertNotNil(settings.string(forKey: undoKey))
+        model.forgetDashboards()
+        let relaunched = model.widgetsEditor(for: try XCTUnwrap(model.connection))
+        XCTAssertTrue(relaunched.editing)
+        XCTAssertTrue(relaunched.canUndo, "the restore comes back into Undo")
+        relaunched.step(forward: false)
+        XCTAssertEqual(relaunched.config.widgets.map(\.id), custom)
+        XCTAssertNil(settings.string(forKey: undoKey), "Undo ends the offer")
+        XCTAssertTrue(relaunched.restoreDefaults())
+        XCTAssertNotNil(settings.string(forKey: undoKey))
+        relaunched.grid = DashboardEdits.GridContext(columns: 2, widthDp: 361, textScale: 1)
+        relaunched.displayed = relaunched.config.layout(2, nil)
+        relaunched.move(try XCTUnwrap(relaunched.config.widgets.last), column: 0, row: 0)
+        XCTAssertNil(settings.string(forKey: undoKey), "a newer step ends the offer")
+        XCTAssertTrue(relaunched.restoreDefaults())
+        relaunched.toggleEditing()
+        XCTAssertNil(settings.string(forKey: undoKey), "Done ends it")
+    }
+
+    /// Grid.scrollFrame: 9 pt a frame within 64 pt of the visible top or bottom.
+    func testEdgeScrollBands() {
+        XCTAssertEqual(WidgetEdgeScroll.speed(100, top: 50, bottom: 800), -9)
+        XCTAssertEqual(WidgetEdgeScroll.speed(120, top: 50, bottom: 800), 0)
+        XCTAssertEqual(WidgetEdgeScroll.speed(740, top: 50, bottom: 800), 9)
+        XCTAssertEqual(WidgetEdgeScroll.speed(700, top: 50, bottom: 800), 0)
+    }
+
+    /// The overview card follows Home style's two while its list is the stock pair; forgetHomeReadings puts them back;
+    /// Scooter name renames the scooter Home shows.
+    func testHomeReadingsAndScooterName() throws {
+        let (_, scooter) = try savedEditor()
+        let other = try XCTUnwrap(HomeReadings.catalog.first { !HomeReadings.defaults.contains($0) })
+        model.chooseHomeReading(0, other)
+        XCTAssertEqual(model.homeReadingKeys().first, other)
+        model.forgetHomeReadings()
+        XCTAssertEqual(model.homeReadingKeys(), HomeReadings.defaults)
+        XCTAssertTrue(model.renameActiveScooter("Red one"))
+        XCTAssertEqual(model.store.scooter(scooter.id)?.name, "Red one")
+    }
 }

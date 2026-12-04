@@ -78,12 +78,33 @@ struct WidgetCard: View {
         let readings = WidgetReadings(connection: connection, state: state)
         switch widget.type {
         case "lockbar":
-            LockBarView(bar: state.controls.lock, connect: actions.connect, connectTitle: actions.connectTitle, toggle: actions.lock,
-                        cancel: actions.cancel, compact: true)
-                .frame(maxHeight: .infinity)
+            // makeCompactLock: connected, the widget's Disconnect option puts Disconnect beside the slider, 10 pt from it;
+            // where its word doesn't fit it becomes a 48 pt icon button (CompactLockRow), its name kept for VoiceOver.
+            HStack(spacing: 10) {
+                LockBarView(bar: state.lockBar, connect: actions.connect, connectTitle: actions.connectTitle, toggle: actions.lock,
+                            cancel: actions.cancel, compact: true)
+                if state.lockBar.live, widget.showDisconnect, let disconnect = actions.disconnect {
+                    Button(action: disconnect) {
+                        ViewThatFits(in: .horizontal) {
+                            Text(L.disconnect).font(VoltType.button.font).lineLimit(1).fixedSize().padding(.horizontal, 16)
+                            Image(systemName: "xmark").font(.system(size: 16, weight: .semibold)).frame(width: 48)
+                        }
+                        .frame(minWidth: 48, maxHeight: .infinity)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.raised))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1))
+                        .foregroundStyle(VoltPalette.text)
+                    }
+                    .buttonStyle(.plain)
+                    .frame(maxWidth: 140)
+                    .accessibilityLabel(TextCatalog.string("main_action_disconnect_description"))
+                    .accessibilityIdentifier("widget-lockbar-disconnect")
+                }
+            }
+            .frame(maxHeight: .infinity)
         case "lock":
             // MainActivity.makeDashboardLock: the state on one line over the 58 pt slider (LockHeading), or the offline row.
-            let bar = state.controls.lock
+            // The queued tap shows on the card (DashboardState.lockBar: Home's lock queue), as on Clean's bar.
+            let bar = state.lockBar
             VStack(alignment: .leading, spacing: 10) {
                 if bar.live || bar.pending {
                     // Android's lockTitle: one line, autosized 12 to 15 sp.
@@ -93,8 +114,25 @@ struct WidgetCard: View {
                 LockBarView(bar: bar, connect: actions.connect, connectTitle: actions.connectTitle, toggle: actions.lock,
                             // Cancel shows while connecting whatever the Disconnect option (updateConnectionAction: !ready || show).
                             cancel: actions.cancel, wordInside: false)
+                // Connected, the widget's Disconnect option (on by default) puts Disconnect under the slider, in the busy
+                // style (makeDashboardLock's connectionAction: shown while ready only when showDisconnect).
+                if bar.live, widget.showDisconnect, let disconnect = actions.disconnect {
+                    Button(action: disconnect) {
+                        Text(L.disconnect).font(VoltType.button.font).lineLimit(1).minimumScaleFactor(12 / 14)
+                            .frame(maxWidth: .infinity, minHeight: VoltMetrics.minTap)
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.raised))
+                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1))
+                            .foregroundStyle(VoltPalette.text)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(TextCatalog.string("main_action_disconnect_description"))
+                    .accessibilityIdentifier("widget-lock-disconnect")
+                }
             }
-        case "overview": OverviewWidget(readings: readings, keys: WidgetReadings.limited(widget.keys, 0), descriptor: actions.descriptor)
+        case "overview":
+            // overviewKeys: the stock pair follows Settings › Home style's two; a list picked in the card's Readings stays.
+            OverviewWidget(readings: readings, keys: WidgetReadings.limited(HomeReadings.followsHome(widget.keys) ? actions.homeReadings : widget.keys, 0),
+                           descriptor: actions.descriptor)
         case "tiles": ReadingTilesWidget(readings: readings, keys: WidgetReadings.limited(widget.keys, 1))
         case "shortcuts":
             SettingTilesWidget(ids: DashboardConfig.normalizeShortcuts(widget.quickActions, 1, 4), connection: connection, actions: actions)

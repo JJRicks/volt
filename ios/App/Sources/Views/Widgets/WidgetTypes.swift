@@ -160,7 +160,9 @@ private struct SettingTile: View {
         }
         let row: ControlPanel.Row? = CleanHomeQuickLogic.row(connection, entry.featureKey)
         let live = connection.controls.live && row != nil && row?.lastKnown == false
-        let value: String = row?.pending == true ? TextCatalog.string("dashboard_model_tile_updating") : (row?.currentText ?? L.noReading)
+        // No current value (a short status frame left it out): no state at all, never Off (QuickAccessGrid: value null).
+        let value: String = row?.pending == true ? TextCatalog.string("dashboard_model_tile_updating")
+            : row?.current == nil ? L.noReading : (row?.currentText ?? L.noReading)
         let toggle = row?.kind == .toggle
         let on = toggle && row?.current != nil && row?.current == row?.onValue
         return Look(value: value, live: live, toggle: toggle, on: on, available: live && row?.pending == false)
@@ -256,8 +258,9 @@ struct ShortcutsWidget: View {
     /// A toggle shortcut's state (QuickAccessGrid.refresh): on while its control is live and switched on; nil for the rest.
     private func switchedOn(_ entry: QuickAccessActions.Entry) -> Bool? {
         guard let row = CleanHomeQuickLogic.row(connection, entry.featureKey), row.kind == .toggle else { return nil }
-        let live = connection.controls.live && !row.lastKnown
-        return live && row.current != nil && row.current == row.onValue
+        // Only a live, reported value is a state; otherwise there's none to show or say (never Off by default).
+        guard connection.controls.live, !row.lastKnown, let current = row.current else { return nil }
+        return current == row.onValue
     }
 
     private func cell(_ entry: QuickAccessActions.Entry, iconsOnly: Bool, stacked: Bool) -> some View {

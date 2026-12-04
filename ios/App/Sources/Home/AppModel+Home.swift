@@ -133,6 +133,25 @@ extension AppModel {
         settings.set(next[1], forKey: HomeReadings.key(1, id.uuidString))
     }
 
+    /// forgetHomeReadings: Settings › Home style's two go back to the stock pair (Odometer, Drive mode).
+    func forgetHomeReadings() {
+        objectWillChange.send()
+        if homeConnection?.isSimulated == true { homeReadingsSimulation = nil; return }
+        guard let id = activeScooter?.id else { return }
+        settings.removeObject(forKey: HomeReadings.key(0, id.uuidString))
+        settings.removeObject(forKey: HomeReadings.key(1, id.uuidString))
+    }
+
+    /// MainActivity.renameScooter: the scooter Home shows gets the typed name (no longer a restore's default name);
+    /// false with no scooter saved.
+    func renameActiveScooter(_ name: String) -> Bool {
+        guard var s = activeScooter else { return false }
+        s.name = name
+        store.put(s)
+        AppBackupStorage.nameTyped(defaults: settings, s.id)
+        return true
+    }
+
     private static var simulationReadingsKey: UInt8 = 0
     var homeReadingsSimulation: [String]? {
         get { objc_getAssociatedObject(self, &AppModel.simulationReadingsKey) as? [String] }
