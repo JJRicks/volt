@@ -20,11 +20,13 @@ extension VoltType {
     static let sheetChoice = VoltTypeSpec(.regular, 15, .body)
 }
 
-/// The sheets' frame: Volt's background, the control's name as the title, and Close.
+/// The sheets' frame: Volt's background, the control's name as the title, and Close. Its height fits what it holds, as
+/// Android's bottom sheet wraps its content (showSheet: WRAP_CONTENT), up to the full height.
 private struct ControlSheetFrame<Content: View>: View {
     let title: String
     @ViewBuilder let content: Content
     @Environment(\.dismiss) private var dismiss
+    @State private var contentHeight: CGFloat = 240
 
     var body: some View {
         NavigationStack {
@@ -33,13 +35,16 @@ private struct ControlSheetFrame<Content: View>: View {
                     .padding(.horizontal, VoltMetrics.pageSide)
                     .padding(.top, 8)
                     .padding(.bottom, 18)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
             }
             .background(VoltPalette.background.ignoresSafeArea())
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L.close) { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
+        // The navigation bar's room above the content (about 64 pt with the grabber).
+        .presentationDetents([.height(contentHeight + 64), .large])
+        .presentationDragIndicator(.visible)
     }
 }
 

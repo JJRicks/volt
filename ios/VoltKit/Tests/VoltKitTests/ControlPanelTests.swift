@@ -131,7 +131,10 @@ final class ControlPanelTests: XCTestCase {
         XCTAssertEqual(rig.row("cruise_control")?.pendingValue, 1)
         XCTAssertNil(rig.row("cruise_control")?.note, "rows never say Confirming… (Android: TalkBack only)")
         XCTAssertEqual(rig.row("cruise_control")?.waiting, false, "nothing new for the first second (PendingControl)")
-        XCTAssertEqual(rig.row("energy_recovery")?.enabled, true, "another row stays as it is (Android's usable has no pending term)")
+        // Android: BleController.runtime sets busy while a change waits, so every row's decision is BUSY and no row is
+        // usable (its name muted, its control disabled) until the readback; no row says why (rowRefusal skips BUSY).
+        XCTAssertEqual(rig.row("energy_recovery")?.enabled, false, "one change at a time (the decision is BUSY)")
+        XCTAssertNil(rig.row("energy_recovery")?.note)
         XCTAssertEqual(rig.panel.change("energy_recovery", to: 60), .refused(.busy, ControlsText.reasonBusy), "one change at a time: the gate")
         XCTAssertEqual(ControlPanel.tapWords(.refused(.busy, ControlsText.reasonBusy)), "Wait for the current change to finish.")
         rig.run(1)

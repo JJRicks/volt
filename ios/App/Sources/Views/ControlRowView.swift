@@ -4,7 +4,7 @@
 // - a waiting change shows nothing new for its first second (PendingControl), a switch staying on the asked side; then a
 //   spinner takes the control's slot until the readback, a timeout or a drop ends it;
 // - a failed change is a small red pill ("Rejected" / "Not confirmed") on the row's line before the control;
-// - another control's waiting change leaves this row as it is: its tap is refused in the gate's words;
+// - while any change waits every row's decision is BUSY: not usable (name muted, control disabled), as Android's;
 // - a parked-only control while riding greys to 45% and its tap says "Stop to change"; a switched-off scooter's says why;
 // - a switch the scooter doesn't report is drawn off and disabled ("Not reported");
 // - a choice opens a sheet titled with its name, a number its slider sheet (ControlSheetViews.swift).
@@ -228,10 +228,7 @@ struct ControlRowView: View {
         guard row.enabled else { return }
         switch row.kind {
         case .toggle: flip(!shownOn)
-        case .choice, .slider, .topSpeed:
-            // Android opens nothing while a change waits (showChoice, editFeature); the iPhone says why.
-            if connection.controls.busy { model.rides.notify(ControlsText.waitCurrentChange); return }
-            choosing = true
+        case .choice, .slider, .topSpeed: choosing = true
         case .experimental: break
         }
     }

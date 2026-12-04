@@ -227,8 +227,11 @@ final class ControlFeedbackTests: XCTestCase {
 
     func testTheSliderSheetOffersOnlyTheRowsValuesAndReloadsAChangedReadback() {
         let rig = open()
-        guard let limit = rig.row("speed_limit") else { return XCTFail("no speed limit row") }
-        XCTAssertEqual(limit.kind, .slider)
+        // The US UT5 MAX's number rows (its Speed limit is Experimental there): the first slider it offers.
+        let sliders = rig.panel.snapshot().sections.flatMap(\.rows).filter { $0.kind == .slider }
+        guard let limit = sliders.first(where: { $0.sliderSheet && $0.current != nil && $0.options.count > 2 }) else {
+            return XCTFail("no slider row: \(sliders.map(\.key))")
+        }
         XCTAssertTrue(limit.sliderSheet, "the UT5 MAX catalogue's slider: no explicit value list")
         let values = limit.options.map(\.value)
         XCTAssertTrue(values.allSatisfy { limit.options.map(\.value).contains($0) })
@@ -246,6 +249,6 @@ final class ControlFeedbackTests: XCTestCase {
         XCTAssertEqual(sheet.apply(live: true, latest: values[1]), .send(values[0]))
         XCTAssertFalse(sheet.tried(.refused(.busy, ControlsText.reasonBusy)))
         XCTAssertEqual(sheet.error, "Wait for the current change to finish.")
-        XCTAssertTrue(sheet.tried(rig.panel.change("speed_limit", to: values[0] == limit.current ? values[1] : values[0])), "sent: the sheet closes")
+        XCTAssertTrue(sheet.tried(rig.panel.change(limit.key, to: values[0] == limit.current ? values[1] : values[0])), "sent: the sheet closes")
     }
 }

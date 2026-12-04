@@ -127,7 +127,7 @@ final class ControlsTests: XCTestCase {
         XCTAssertEqual(row(c, "cruise_control")?.waiting, false, "the first second shows nothing new")
         clock.advance(1)
         XCTAssertEqual(row(c, "cruise_control")?.waiting, true, "the spinner at 1 s")
-        XCTAssertEqual(row(c, "energy_recovery")?.enabled, true, "other rows stay as they are")
+        XCTAssertEqual(row(c, "energy_recovery")?.enabled, false, "no row is usable while a change waits (BUSY), as Android's")
         XCTAssertTrue(c.controls.busy)
         XCTAssertEqual(ControlPanel.tapWords(c.change("energy_recovery", to: 60)), "Wait for the current change to finish.")
     }

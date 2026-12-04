@@ -403,9 +403,9 @@ public final class ControlPanel {
         let pending = s.pendingChange.flatMap { $0.request.feature == f.key ? $0.request.value : nil }
         // A toggle with no reported value is unknown (never shown or written as Off).
         let unknownToggle = kind == .toggle && current == nil
-        // MainActivity.ControlRow.refresh: available needs a live value; another control's waiting change doesn't grey
-        // this row (its tap is refused by the gate, in its words). A parked-only control while moving, or a switched-off
-        // scooter's, greys to 45% and its tap says why without sending (parkedBlocked, offWords).
+        // MainActivity.ControlRow.refresh: available needs a live value and a tappable decision (a waiting change makes
+        // every decision BUSY, so no row is usable until it settles). A parked-only control while moving, or a
+        // switched-off scooter's, greys to 45% and its tap says why without sending (parkedBlocked, offWords).
         let available = live && decision.rowTappable && !values.isEmpty && !unknownToggle && remembered == nil
         let parkedBlocked = available && decision.parkedOnly
         let offWords: String? = available && !decision.available && !decision.parkedOnly ? decision.reasonText : nil
