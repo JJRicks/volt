@@ -114,24 +114,39 @@ struct SettingTilesWidget: View {
     let ids: [String]
     @ObservedObject var connection: ScooterConnection
     let actions: WidgetActions
+    @EnvironmentObject private var model: AppModel
 
     var body: some View {
         HStack(spacing: WidgetsGrid.gap) {
             ForEach(Array(ids.enumerated()), id: \.element) { index, id in
                 if let entry = QuickAccessActions.find(id) {
-                    SettingTile(entry: entry, lead: index == 0, connection: connection, tap: { actions.quick(id) })
+                    SettingTile(entry: entry, lead: index == 0, connection: connection, alerts: model.chargeAlerts,
+                                tap: { actions.quick(id) })
                 }
             }
         }
     }
 }
 
-private struct SettingTile: View {
+/// A Lock Setting tile's words: Updating while a change waits, else Locked or Unlocked, a dash when unknown.
+enum SettingTileWords {
+    static func lock(_ bar: ControlPanel.LockBar) -> String {
+        bar.pending ? TextCatalog.string("dashboard_model_tile_updating")
+            : bar.state == .locked ? L.locked : bar.state == .unlocked ? L.unlocked : L.noReading
+    }
+}
+
+struct SettingTile: View {
     let entry: QuickAccessActions.Entry
     let lead: Bool
     @ObservedObject var connection: ScooterConnection
+    /// The Battery alerts tile redraws when the alerts change, as Clean Home's action does (#813 r2 F09).
+    @ObservedObject var alerts: ChargeAlertHub
     let tap: () -> Void
     @EnvironmentObject private var model: AppModel
+    /// Each tile's last drawn value by id, for the tests (as LimitedModelBanner.appearances).
+    nonisolated(unsafe) static var drawn: [String: String] = [:]
+    static func note(_ id: String, _ value: String) { drawn[id] = value }
 
     /// QuickAccessGrid.tileLabel: Top speed's and Charge schedule's own short names, the control's tile rung, else the
     /// shortcut's short name.
@@ -158,16 +173,43 @@ private struct SettingTile: View {
             let live = HomeChargeQuick.available(kind, plan: plan, live: ready, measuring: measuring) == true
             return Look(value: words, live: live, toggle: kind == .manual, on: plan?.manualEnabled == true, available: live)
         }
+        if let own = ownLook() { return own }
         let row: ControlPanel.Row? = CleanHomeQuickLogic.row(connection, entry.featureKey)
         let live = connection.controls.live && row != nil && row?.lastKnown == false
-        let value: String = row?.pending == true ? TextCatalog.string("dashboard_model_tile_updating") : (row?.currentText ?? L.noReading)
+        // No current value (a short status frame left it out): no state at all, never Off (QuickAccessGrid: value null).
+        let value: String = row?.pending == true ? TextCatalog.string("dashboard_model_tile_updating")
+            : row?.current == nil ? L.noReading : (row?.currentText ?? L.noReading)
         let toggle = row?.kind == .toggle
         let on = toggle && row?.current != nil && row?.current == row?.onValue
         return Look(value: value, live: live, toggle: toggle, on: on, available: live && row?.pending == false)
     }
 
+    /// The tiles that aren't control rows (QuickAccessGrid): Lock from the lock bar (Locked or Unlocked, a dash when
+    /// unknown, never guessed; #813 r1 F11), Range estimate as Volt's own Range source, and Battery alerts as Volt's own
+    /// saved alerts, which never wait for a connection (#813 r1 F10).
+    private func ownLook() -> Look? {
+        if entry.featureKey == "lock" {
+            let bar = connection.controls.lock
+            let words = SettingTileWords.lock(bar)
+            return Look(value: words, live: bar.live, toggle: false, on: false, available: bar.live && !bar.pending)
+        }
+        if entry.featureKey == "range_algorithm" {
+            // The saved Range source whenever a scooter is chosen, connected or not (Clean Home's item; #813 r2 F07).
+            let chosen = model.activeScooter != nil
+            let words = TextCatalog.string(chosen && model.usesLearnedRange ? "dashboard_model_tile_range_learned" : "dashboard_model_tile_range_scooter")
+            return Look(value: words, live: chosen, toggle: false, on: false, available: chosen)
+        }
+        if entry.id == QuickAccessActions.chargeAlertsId {
+            let offered = alerts.offered
+            let words = CleanHomeQuickLogic.alertsState(offered: offered, alerts.settings).1 ?? L.noReading
+            return Look(value: words, live: offered, toggle: false, on: false, available: offered)
+        }
+        return nil
+    }
+
     var body: some View {
         let l = look()
+        let _ = SettingTile.note(entry.id, l.value)
         let highlight = lead && l.live
         let ink: Color = highlight ? .white : l.live ? VoltPalette.text : VoltPalette.muted
         Button(action: tap) {
@@ -256,8 +298,9 @@ struct ShortcutsWidget: View {
     /// A toggle shortcut's state (QuickAccessGrid.refresh): on while its control is live and switched on; nil for the rest.
     private func switchedOn(_ entry: QuickAccessActions.Entry) -> Bool? {
         guard let row = CleanHomeQuickLogic.row(connection, entry.featureKey), row.kind == .toggle else { return nil }
-        let live = connection.controls.live && !row.lastKnown
-        return live && row.current != nil && row.current == row.onValue
+        // Only a live, reported value is a state; otherwise there's none to show or say (never Off by default).
+        guard connection.controls.live, !row.lastKnown, let current = row.current else { return nil }
+        return current == row.onValue
     }
 
     private func cell(_ entry: QuickAccessActions.Entry, iconsOnly: Bool, stacked: Bool) -> some View {
@@ -409,7 +452,7 @@ struct GaugeWidget: View {
             ZStack {
                 Circle().trim(from: 0, to: 0.75).stroke(VoltPalette.track, style: StrokeStyle(lineWidth: 10, lineCap: .round))
                     .rotationEffect(.degrees(135))
-                Circle().trim(from: 0, to: 0.75 * fraction).stroke(value.live ? VoltPalette.accent : VoltPalette.stale, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                Circle().trim(from: 0, to: 0.75 * fraction).stroke(value.live ? WidgetCard.ink(widget) : VoltPalette.stale, style: StrokeStyle(lineWidth: 10, lineCap: .round))
                     .rotationEffect(.degrees(135))
                 WidgetValueText(value: value, size: 26, minimum: 12)
             }
