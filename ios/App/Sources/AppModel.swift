@@ -263,6 +263,7 @@ final class AppModel: ObservableObject {
                                   keyFor: { keys.keyForOwnerCheck(id) },
                                   keyUnreadable: { keys.keyStateForOwnerCheck(id) == .unreadable }, addPick: addPick, findPick: findAt)
         c.madeKeys = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))) // setup screens: the made-key tie
+        c.accountKeys = AccountKeyOffers.Records(settings) // and an account number's key (#773)
         // Setup's recovery never removes or strips a scooter whose key passed an owner check (SetupAcceptance).
         c.onOwnerAccepted = { SetupAcceptance.record(id, settings: settings) }
         c.onFindRefused = { serial, candidate in

@@ -192,6 +192,34 @@ final class AccountNumberKeyTests: XCTestCase {
     }
 }
 
+extension AccountNumberKeyTests {
+    /// #773 r2: an account key's offer record, NewOwnerKey's rule in its own store: released when never offered or
+    /// refused, kept while tied to the scooter it went to.
+    func testAccountKeyOfferRecords() throws {
+        let suite = "volt-account-offers-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let records = AccountKeyOffers.Records(defaults)
+        let id = "A0000000-0000-4000-8000-00000000000A", key = NewOwnerKey.key(id), a = "02:00:00:00:00:01"
+        XCTAssertTrue(AccountKeyOffers.releasable(records.get(key)), "no record")
+        XCTAssertTrue(NewOwnerKey.recordNew(records, profileId: id))
+        XCTAssertEqual(records.get(key), NewOwnerKey.MADE)
+        XCTAssertTrue(AccountKeyOffers.releasable(records.get(key)), "never offered")
+        XCTAssertEqual(NewOwnerKey.offerTo(records, profileId: id, savedMac: nil, address: a), .SEND)
+        XCTAssertEqual(records.get(key), a)
+        XCTAssertFalse(AccountKeyOffers.releasable(records.get(key)), "tied: that scooter may hold it")
+        XCTAssertEqual(NewOwnerKey.offerTo(records, profileId: id, savedMac: nil, address: "02:00:00:00:00:02"), .ELSEWHERE)
+        XCTAssertTrue(NewOwnerKey.refusedBy(records, profileId: id, address: a))
+        XCTAssertEqual(records.get(key), NewOwnerKey.OFFERED)
+        XCTAssertTrue(AccountKeyOffers.releasable(records.get(key)), "refused by the scooter it went to")
+        // Its own store: never a made key's record, and no registered preference (so no backup carries it).
+        XCTAssertNil(defaults.object(forKey: key))
+        XCTAssertNil(PrefsRegistry.rule(UserDefaultsPrefStorage.appNamespace, AccountKeyOffers.STORE))
+        XCTAssertTrue(try records.write(key, nil))
+        XCTAssertNil(records.get(key))
+    }
+}
+
 /// A small seeded generator for synthetic numbers (SplitMix64).
 private struct SplitMix {
     var state: UInt64

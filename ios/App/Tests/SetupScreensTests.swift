@@ -681,27 +681,38 @@ final class SetupScreensTests: XCTestCase {
     private let sightingB = ScanSighting(id: UUID(), name: "NAVEE", rssi: -60, advertisedPid: "25382",
                                          address: HardwareAddress(text: "02:00:00:00:00:02"))
 
-    /// F06: a key from an account number that went to a scooter whose reply was lost is never deleted when the rider
-    /// tries again (an unowned scooter takes the first owner key it hears). A typed key's profile still goes.
-    func testAnAccountKeyIsNeverDeletedOnARetry() {
+    /// r2 F12 (r1 F06): an account key that went to a scooter with no answer (the reply lost: an unowned scooter may now
+    /// hold it) keeps its scooter whole, key, identifier and address, when the rider tries another number on another
+    /// scooter. A typed key's profile is still released.
+    func testALostReplyKeepsTheFirstScooterWhole() {
         let clock = ManualScheduler()
         let m = model(clock)
         let wrong = AccountNumberKey.key("12345679").key!, right = AccountNumberKey.key("12345678").key!
-        accountTransport(m, owner: wrong)
+        m.makeTransport = { [sighting] _, scheduler in
+            let t = SetupTransport(scheduler: scheduler as! ManualScheduler, owner: right, peripheral: sighting.id, address: sighting.address)
+            t.dropAfterReady = true
+            return t
+        }
         let session = SetupSession()
         session.useAccount(wrong)
         let first = SetupConnectView.add(sighting, model: m, session: session)!
-        // No reply comes (the link drops before the owner check's answer); the rider goes back with another number and
-        // picks another scooter.
-        drainMain()
-        session.useAccount(right)
+        let offers = AccountKeyOffers.Records(settings)
+        XCTAssertEqual(offers.get(NewOwnerKey.key(first.id.uuidString)), NewOwnerKey.MADE, "recorded, not offered yet")
+        drainMain(); clock.advance(150); drainMain()
+        XCTAssertEqual(offers.get(NewOwnerKey.key(first.id.uuidString)), sighting.address!.text, "tied before the owner check")
+        XCTAssertNil(NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))).get(NewOwnerKey.key(first.id.uuidString)),
+                     "never a made key's record")
+        // The same key can't go to another scooter meanwhile.
+        XCTAssertNil(SetupConnectView.add(sightingB, model: m, session: session))
+        XCTAssertEqual(session.error, TextCatalog.string("ble_failed_new_key_elsewhere"))
+        session.useAccount(AccountNumberKey.key("22222222").key!)
         let second = SetupConnectView.add(sightingB, model: m, session: session)!
         XCTAssertNotEqual(second.id, first.id)
-        XCTAssertEqual(m.keys.keyText(for: first.id), wrong, "the key the first scooter may hold is kept")
         let kept = m.store.scooter(first.id)!
-        XCTAssertNil(kept.peripheralID, "kept aside: it claims no scooter by identifier")
-        XCTAssertNil(kept.hardwareAddress)
-        XCTAssertEqual(m.keys.keyText(for: second.id), right)
+        XCTAssertEqual(m.keys.keyText(for: first.id), wrong, "the key the first scooter may hold is kept")
+        XCTAssertEqual(kept.peripheralID, sighting.id, "whole: its identifier")
+        XCTAssertEqual(kept.hardwareAddress, sighting.address!.text, "and its address")
+        XCTAssertFalse(MadeKeyPromptHost.due(kept, key: wrong, settings: settings), "no made-key popup")
 
         // A typed key's unaccepted profile is still released, as before (the rider has that key).
         let n = model(ManualScheduler())
@@ -714,6 +725,46 @@ final class SetupScreensTests: XCTestCase {
         typed.identityText = "8600 1234 5679"
         _ = SetupConnectView.add(sightingB, model: n, session: typed)
         XCTAssertNil(n.store.scooter(p.id))
+    }
+
+    /// r2 F11: the scooter refused the key from a mistyped number: nothing holds it, so the corrected number leaves one
+    /// scooter in My scooters, not a dead copy per wrong number.
+    func testARefusalThenTheRightNumberLeavesOneScooter() {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let right = AccountNumberKey.key("12345678").key!
+        accountTransport(m, owner: right)
+        let session = SetupSession()
+        for wrong in ["12345679", "12345680"] {
+            session.useAccount(AccountNumberKey.key(wrong).key!)
+            let p = SetupConnectView.add(sighting, model: m, session: session)!
+            drainMain(); clock.advance(3_000); drainMain()
+            guard case .stopped(let why)? = m.connection?.phase else { return XCTFail("refused") }
+            XCTAssertEqual(why, L.failure(.ownerRejected(1)))
+            XCTAssertEqual(AccountKeyOffers.Records(settings).get(NewOwnerKey.key(p.id.uuidString)), NewOwnerKey.OFFERED, "untied")
+        }
+        session.useAccount(right)
+        let final = SetupConnectView.add(sighting, model: m, session: session)!
+        XCTAssertEqual(m.store.scooters.count, 1, "one scooter")
+        XCTAssertEqual(m.store.scooters.first?.id, final.id)
+        drainMain(); clock.advance(3_000); drainMain()
+        XCTAssertEqual(m.connection?.phase, .ready)
+        XCTAssertEqual(m.keys.keyText(for: final.id), right)
+    }
+
+    /// r2: a key never offered to any scooter (no owner check went out) is released on a retry, as before.
+    func testANeverOfferedAccountKeyIsReleased() {
+        let m = model(ManualScheduler())
+        accountTransport(m, owner: "000000000000")
+        let session = SetupSession()
+        session.useAccount(AccountNumberKey.key("12345679").key!)
+        let first = SetupConnectView.add(sighting, model: m, session: session)!
+        session.useAccount(AccountNumberKey.key("12345678").key!)
+        let second = SetupConnectView.add(sightingB, model: m, session: session)!
+        XCTAssertNil(m.store.scooter(first.id))
+        XCTAssertNil(m.keys.keyText(for: first.id))
+        XCTAssertNil(AccountKeyOffers.Records(settings).get(NewOwnerKey.key(first.id.uuidString)), "its record goes too")
+        XCTAssertEqual(m.store.scooters.map(\.id), [second.id])
     }
 
     /// F02: a mistyped number refused by the scooter can be corrected after leaving setup: the earlier profile, never

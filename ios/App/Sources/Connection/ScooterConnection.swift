@@ -116,6 +116,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// first scooter offered it, on disk before the owner check, and goes to no other until that one refuses it. Nil:
     /// no made-key rule (tests that don't need it).
     var madeKeys: NewOwnerKey.Records?
+    /// The same rule for a key setup made from an account number (AccountKeyOffers), in its own store.
+    var accountKeys: NewOwnerKey.Records?
 
     /// How long an owner check may wait for the scooter's answer once its frame is written (the write itself has
     /// Session.writeTimeoutMs). Then the attempt fails and reconnects, as a lost link does.
@@ -439,13 +441,17 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// for a key that must not go to this scooter, else nil. The scan's address saved by Add is no accepted address
     /// (NewOwnerKey.acceptedAddress), so the first offer still ties the key.
     private func madeKeyRefusal() -> String? {
-        guard let records = madeKeys, let mine = saved() else { return nil }
+        guard let mine = saved() else { return nil }
         let accepted = NewOwnerKey.acceptedAddress(saved: mine.hardwareAddress, serial: mine.serial)
-        switch NewOwnerKey.offerTo(records, profileId: mine.id.uuidString, savedMac: accepted, address: offerAddress()) {
-        case .ELSEWHERE: return TextCatalog.string("ble_failed_new_key_elsewhere")
-        case .UNSAVED: return TextCatalog.string("ble_failed_new_key_unsaved")
-        case .SEND, .TIE: return nil
+        // A key with no record in a store is sent as it is (offerTo: SEND, nothing written).
+        for records in [madeKeys, accountKeys].compactMap({ $0 }) {
+            switch NewOwnerKey.offerTo(records, profileId: mine.id.uuidString, savedMac: accepted, address: offerAddress()) {
+            case .ELSEWHERE: return TextCatalog.string("ble_failed_new_key_elsewhere")
+            case .UNSAVED: return TextCatalog.string("ble_failed_new_key_unsaved")
+            case .SEND, .TIE: continue
+            }
         }
+        return nil
     }
 
     /// The address a made key is tied to: the advertised hardware address, else (none advertised) this phone's
@@ -562,8 +568,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                 if transport.isSimulated { session = nil; transport.open() }
             default:
                 // The scooter refused the owner key: a made key tied to it is untied (OnboardingScreen.keyRefused).
-                if case .ownerRejected = failure, let records = madeKeys, let mine = saved(), !transport.isSimulated {
-                    _ = NewOwnerKey.refusedBy(records, profileId: mine.id.uuidString, address: offerAddress())
+                if case .ownerRejected = failure, let mine = saved(), !transport.isSimulated {
+                    for records in [madeKeys, accountKeys].compactMap({ $0 }) {
+                        _ = NewOwnerKey.refusedBy(records, profileId: mine.id.uuidString, address: offerAddress())
+                    }
                 }
                 stop(L.failure(failure), failure: failure)
             }
