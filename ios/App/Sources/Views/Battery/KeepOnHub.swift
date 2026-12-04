@@ -45,6 +45,8 @@ final class KeepOnHub: ObservableObject {
     var wallSource: (() -> Int64)?
     /// Tests: every write asked for, in order ("raise 3", "restore 1").
     private(set) var log: [String] = []
+    /// Tests: stands in for the connection's change (the lock duration's value asked for).
+    var changeSource: ((ScooterConnection, Int) -> ChangeRequest)?
 
     init(model: AppModel, defaults: UserDefaults) {
         self.model = model
@@ -134,8 +136,9 @@ final class KeepOnHub: ObservableObject {
         return s.decision(KeepOnCharging.feature).current
     }
 
-    /// BleController.locked(): from the status, while ready.
-    private func locked(_ s: Session) -> Bool? { s.decision("lock").current.map { $0 != 0 } }
+    /// BleController.locked(), by the newest lock report: the status read (0x70) or the scooter's push (0x90), whichever
+    /// came last, as the lock bar shows it (#753 r1 F05; Android's reads the status only).
+    private func locked(_ s: Session) -> Bool? { s.lastReported("lock", s.decision("lock")).map { $0 != 0 } }
 
     /// keepOnPercent and keepOnLimit, for KeepOnCharging.finished.
     private func finished(_ s: Session, _ charging: Bool?) -> Bool {
@@ -184,10 +187,14 @@ final class KeepOnHub: ObservableObject {
     private func write(_ action: KeepOnCharging.Action, _ target: Int, _ c: ScooterConnection, _ s: Session) {
         log.append((action == .raise ? "raise " : "restore ") + String(target))
         let connection = connectionNumber
-        switch c.change(KeepOnCharging.feature, to: target, origin: .automaticKeepOn) {
-        case .sent: flight = (s, action, target, connection)
-        case .alreadySet: completed(action, true, connection)
-        case .refused, .invalid: completed(action, false, connection)
+        // In flight before the call: a change the session cancels inside it (its pump re-checks the gate) reaches
+        // finished() before change returns, and is settled there (#753 r1 F06).
+        flight = (s, action, target, connection)
+        let request = changeSource?(c, target) ?? c.change(KeepOnCharging.feature, to: target, origin: .automaticKeepOn)
+        switch request {
+        case .sent: break
+        case .alreadySet: flight = nil; completed(action, true, connection)
+        case .refused, .invalid: flight = nil; completed(action, false, connection)
         }
     }
 

@@ -145,6 +145,46 @@ public enum ControlsText {
     public static var controlsNotConnected: String { TextCatalog.string("ios_controls_not_connected") }
     /// main_join_note
     public static func joinNote(_ a: String, _ b: String) -> String { TextCatalog.string("main_join_note", a, b) }
+    /// MainActivity.joinNote: a row's detail and note joined ("85% · Unconfirmed here"); either alone when the other is missing.
+    public static func joinNote(_ text: String?, note: String?) -> String? {
+        guard let note else { return text }
+        guard let text, !text.isEmpty else { return note }
+        return joinNote(text, note)
+    }
+
+    // The rows' own words (MainActivity.ControlRow, TopSpeedCard, ChoiceSheet, editFeature, the Last seen banner).
+    /// main_detail_parking, main_detail_low_power: the only rows with a sub-line (rowDetail).
+    public static var detailParking: String { TextCatalog.string("main_detail_parking") }
+    public static var detailLowPower: String { TextCatalog.string("main_detail_low_power") }
+    /// main_speed_title: "Maximum speed · Sport", how the card says the cap is Sport only.
+    public static var speedTitle: String { TextCatalog.string("main_speed_title") }
+    /// main_row_stop_to_change: a parked-only row's tap while the scooter moves (quickRefusal PARKED).
+    public static var stopToChange: String { TextCatalog.string("main_row_stop_to_change") }
+    /// main_row_stop_part: the same row's spoken state (", stop to change").
+    public static var stopPart: String { TextCatalog.string("main_row_stop_part") }
+    /// main_row_confirming_part: a waiting row's spoken state.
+    public static var confirmingPart: String { TextCatalog.string("main_row_confirming_part") }
+    /// main_row_state_note: a row's note in its spoken state.
+    public static func stateNote(_ note: String) -> String { TextCatalog.string("main_row_state_note", note) }
+    /// ble_wait_current_change: BleController.refused's words for a change refused while another waits.
+    public static var waitCurrentChange: String { TextCatalog.string("ble_wait_current_change") }
+    /// main_controls_last_seen, ble_status_connecting: the disconnected banner's words.
+    public static var lastSeenBanner: String { TextCatalog.string("main_controls_last_seen") }
+    public static var connectingBanner: String { TextCatalog.string("ble_status_connecting") }
+    /// main_action_connect and its spoken form.
+    public static var connectAction: String { TextCatalog.string("main_action_connect") }
+    public static var connectActionSpoken: String { TextCatalog.string("main_action_connect_description") }
+    /// The slider sheet: main_edit_apply, main_edit_not_connected, main_edit_updated.
+    public static var editApply: String { TextCatalog.string("main_edit_apply") }
+    public static var editNotConnected: String { TextCatalog.string("main_edit_not_connected") }
+    public static var editUpdated: String { TextCatalog.string("main_edit_updated") }
+    /// common_selected, main_edit_not_selected: a choice's spoken state in the radio list.
+    public static var selected: String { TextCatalog.string("common_selected") }
+    public static var notSelected: String { TextCatalog.string("main_edit_not_selected") }
+    /// main_confirm_continue: the official app's caution's go-ahead (confirmChange).
+    public static var confirmContinue: String { TextCatalog.string("main_confirm_continue") }
+    /// common_not_reported: a switch the scooter doesn't report.
+    public static var notReported: String { TextCatalog.string("common_not_reported") }
 
     /// hub_subject_* and hub_page_*: the Controls page's sections, by ControlsPages page id.
     public static var pageTitles: [String: String] { [

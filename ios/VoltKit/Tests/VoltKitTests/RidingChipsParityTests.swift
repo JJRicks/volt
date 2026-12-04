@@ -87,6 +87,18 @@ final class RidingChipsParityTests: XCTestCase {
         }
     }
 
+    /// #782 r1: a fit measured for a longer ladder never names a rung past the new last one (inferred regen's three names
+    /// back to one; a Halo spot given a one-name reading).
+    func testNameGroupShownStaysInsideTheLadder() {
+        XCTAssertEqual(RidingNameGroup.shown(2, rungs: 1, icon: false, icons: false), 0, "3 names to 1: the one name")
+        XCTAssertEqual(RidingNameGroup.shown(2, rungs: 2, icon: true, icons: false), 1, "the last rung, not past it")
+        XCTAssertEqual(RidingNameGroup.shown(1, rungs: 3, icon: true, icons: false), 1, "in range: unchanged")
+        XCTAssertEqual(RidingNameGroup.shown(-1, rungs: 2, icon: false, icons: false), 1, "no fit, no icon: the last rung")
+        XCTAssertEqual(RidingNameGroup.shown(-1, rungs: 0, icon: false, icons: false), 0, "no names: never negative")
+        XCTAssertEqual(RidingNameGroup.shown(2, rungs: 1, icon: true, icons: true), RidingNameGroup.ICON, "the group's icons")
+        XCTAssertEqual(RidingNameGroup.shown(RidingNameGroup.UNMEASURED, rungs: 1, icon: true, icons: true), 0)
+    }
+
     func testHelpers() throws {
         let h = try json()["helpers"] as! [String: Any]
         for s in h["spread"] as! [[Any]] {

@@ -30,11 +30,13 @@ public struct StatsDiagnosticsExport {
         self.connection = connection; self.fields = fields; self.frames = frames
     }
 
-    /// Telemetry's metrics as the file's fields: age from the session clock (null for one never read).
-    public static func fields(_ metrics: [Metric], nowMs: Int64) -> [Field] {
+    /// Telemetry's metrics as the file's fields: age from the session clock (null for one never read). `restored`:
+    /// the readings are kept from an earlier session (no session has opened), read at no time of this one; Android's
+    /// export never holds them (its telemetry is the session's), so each has no age (#743 r2 F10).
+    public static func fields(_ metrics: [Metric], nowMs: Int64, restored: Bool = false) -> [Field] {
         metrics.map { m in
             Field(group: m.group, key: m.key, label: m.label, value: m.value, number: m.numericValue,
-                  ageMs: m.updatedMs < 0 ? nil : nowMs - m.updatedMs, sourceCmd: m.sourceCmd)
+                  ageMs: restored || m.updatedMs < 0 ? nil : nowMs - m.updatedMs, sourceCmd: m.sourceCmd)
         }
     }
 

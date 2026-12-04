@@ -117,6 +117,61 @@ final class RecordingMomentTests: XCTestCase {
         XCTAssertEqual(RangeFigure.approxPrimary(37, units: "dual").text, "≈ 23 mi")
     }
 
+    /// RecordingFitTest.readings with Saira's own widths (#758 r1 F04): with units set to both, Trip and Range keep both
+    /// units at 1x on every phone checked and on two panes; on the narrowest phone with large text they take their first
+    /// unit, together; in miles, the mock-up's equal thirds at 20.
+    func testTheReadingsRowWithSairasWidths() {
+        func width(_ weight: Saira.Weight, _ size: CGFloat, _ text: String) -> Float {
+            let font = UIFont(name: weight.rawValue, size: size) ?? .systemFont(ofSize: size)
+            return Float((text as NSString).size(withAttributes: [.font: font]).width)
+        }
+        func row(_ content: Float, _ scale: Float, dual: Bool) -> [Float]? {
+            let top = CGFloat(20 * scale), unit = CGFloat(13 * scale), label = CGFloat(13 * scale)
+            let trip = dual ? width(.bold, top, "2.5") + width(.semibold, unit, " mi") + width(.bold, top, " / 4.0") + width(.semibold, unit, " km")
+                : width(.bold, top, "2.5") + width(.semibold, unit, " mi")
+            let range = dual ? width(.bold, top, "\u{2248} 23") + width(.semibold, unit, " mi") + width(.bold, top, " / 37") + width(.semibold, unit, " km")
+                : width(.bold, top, "\u{2248} 23") + width(.semibold, unit, " mi")
+            let battery = width(.bold, top, "73%")
+            let labels = [width(.regular, label, "Trip"), width(.regular, label, "Battery"), width(.regular, label, "Range")]
+            return RecordingFit.row(labels: labels, values: [trip + 2, battery + 2, range + 2], pads: [0, 13, 13], room: content - 16,
+                                    top: Float(top), floor: 12 * scale)
+        }
+        XCTAssertNotNil(UIFont(name: Saira.Weight.bold.rawValue, size: 20), "Saira is bundled")
+        for content: Float in [312, 328, 358, 380, 330] {
+            let fit = row(content, 1, dual: true)
+            XCTAssertNotNil(fit, "\(content) wide at 1x: both units")
+            if let fit {
+                XCTAssertGreaterThanOrEqual(fit[0], 12 - 0.01, "\(content): at the readable floor or larger")
+                XCTAssertEqual(fit[1] + fit[2] + fit[3], content - 16, accuracy: 0.5, "\(content): the columns fill the row")
+            }
+        }
+        XCTAssertNil(row(248, 1.4, dual: true), "280 wide at 1.4x: the first unit alone")
+        let miles = row(358, 1, dual: false)
+        XCTAssertEqual(miles?[0], 20, "miles at 390: full size")
+        XCTAssertTrue(miles.map { $0[1] == $0[2] && $0[2] == $0[3] } ?? false, "the mock-up's equal thirds")
+        let large = row(312, 1.3, dual: true)
+        print("RecordingMomentTests: 344 wide at 1.3x, both units " + (large == nil ? "don't fit: the first unit" : "fit at \(large![0] / 1.3)"))
+    }
+
+    /// F02: connected only once the link is ready, as riding mode's REC pill: a reconnect's owner check is still
+    /// reconnecting (no pulse, the words say so).
+    func testConnectedOnlyWhenReady() {
+        let f = RideController.Facts()
+        XCTAssertEqual(RecordingMomentFacts.link(f, .ready), .CONNECTED)
+        XCTAssertEqual(RecordingMomentFacts.link(f, .checkingOwner), .RECONNECTING)
+        XCTAssertEqual(RecordingMomentFacts.link(f, .reconnecting), .RECONNECTING)
+        XCTAssertEqual(RecordingMomentFacts.link(f, nil), .NOT_CONNECTED)
+        XCTAssertEqual(RecordingMomentFacts.link(f, .closed), .NOT_CONNECTED)
+        XCTAssertFalse(RecordingPill.pulses(RecordingFit.look(5_000, RecordingMomentFacts.link(f, .checkingOwner), off: false, paused: false),
+                                            motionEnabled: true))
+    }
+
+    /// F01: a damaged journal's start near Int64.max never traps the tick's start.
+    func testTheTickSaturates() {
+        XCTAssertEqual(RecordingMomentFacts.tick(1_000).timeIntervalSince1970, 1.015, accuracy: 1e-6)
+        XCTAssertGreaterThan(RecordingMomentFacts.tick(Int64.max - 3).timeIntervalSince1970, 9e15)
+    }
+
     /// The pulse: full to 30% over 0.8 s, easing in and out, and back.
     func testThePulsesCurve() {
         XCTAssertEqual(RecordingDot.alpha(0), 1, accuracy: 0.001)

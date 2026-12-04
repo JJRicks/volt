@@ -173,6 +173,9 @@ final class BluetoothHub: ObservableObject {
     }
 
     #if DEBUG
+    /// Renders only: what CoreBluetooth would report (the Simulator has no Bluetooth), e.g. refused.
+    func showAvailability(_ value: BluetoothAvailability) { availability = value }
+
     /// Renders and UI checks in the Simulator (no Bluetooth there): made-up sightings, clearly not real scooters.
     func showDemoSightings() {
         availability = .ready

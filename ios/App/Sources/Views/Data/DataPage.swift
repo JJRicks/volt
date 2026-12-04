@@ -69,6 +69,55 @@ final class DataChoices: ObservableObject {
         let family = id.hasPrefix("c:") ? PrefsRegistry.App.statsChartGroup : PrefsRegistry.App.statsGroup
         if let pref = family(name) { _ = prefs.set(pref, open) }
     }
+
+    // MARK: MainActivity's Live Stats return (#743 r2 F04)
+
+    /// Data shows again (opened, or Volt back in front over it): ten seconds away, another boot, or a fresh start
+    /// opens it on Overview (expireStatsSection(true)); the away clock stops (markStatsActive).
+    func returned(nowMs: Int64 = DataChoices.nowMs(), boot: Int = DataChoices.bootID) {
+        if DataChoices.expireSection(settings, retainActive: true, nowMs: nowMs, boot: boot) { section = StatsKeys.overview }
+        DataChoices.markActive(settings)
+    }
+
+    /// The elapsed clock, deep sleep included (Android's elapsedRealtime; CLOCK_MONOTONIC counts sleep on Darwin).
+    static func nowMs() -> Int64 { Int64(clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1_000_000) }
+
+    /// This boot (Android's boot count): the boot time, in seconds.
+    static let bootID: Int = {
+        var time = timeval()
+        var size = MemoryLayout<timeval>.size
+        guard sysctlbyname("kern.boottime", &time, &size, nil, 0) == 0 else { return -1 }
+        return Int(time.tv_sec)
+    }()
+
+    /// expireStatsSection: Overview again, and the away clock cleared, when StatsSectionReturn says the absence was too
+    /// long. retainActive false is a fresh start of Volt (AppModel's launch). True when the section changed.
+    @discardableResult
+    static func expireSection(_ settings: UserDefaults, retainActive: Bool, nowMs: Int64 = nowMs(), boot: Int = bootID) -> Bool {
+        let p = Prefs(UserDefaultsPrefStorage(settings))
+        let away = p.get(PrefsRegistry.App.statsAwayElapsed) ?? -1
+        let awayBoot = p.get(PrefsRegistry.App.statsAwayBoot) ?? -1
+        guard StatsSectionReturn.expired(awayAtMs: away, awayBoot: awayBoot, nowMs: nowMs, boot: boot, retainActive: retainActive) else { return false }
+        let changed = StatsKeys.validSection(p.get(PrefsRegistry.App.statsSection)) != StatsKeys.overview
+        _ = p.set(PrefsRegistry.App.statsSection, StatsKeys.overview)
+        markActive(settings)
+        return changed
+    }
+
+    /// markStatsAway: Data left (another subject's page, or Volt out of sight over it); the first leave starts the clock.
+    static func markAway(_ settings: UserDefaults, nowMs: Int64 = nowMs(), boot: Int = bootID) {
+        let p = Prefs(UserDefaultsPrefStorage(settings))
+        if (p.get(PrefsRegistry.App.statsAwayElapsed) ?? -1) >= 0 { return }
+        _ = p.set(PrefsRegistry.App.statsAwayElapsed, nowMs)
+        _ = p.set(PrefsRegistry.App.statsAwayBoot, boot)
+    }
+
+    /// markStatsActive.
+    static func markActive(_ settings: UserDefaults) {
+        let p = Prefs(UserDefaultsPrefStorage(settings))
+        _ = p.remove(PrefsRegistry.App.statsAwayElapsed)
+        _ = p.remove(PrefsRegistry.App.statsAwayBoot)
+    }
 }
 
 /// What the Data tabs read from the connection: Android's displayReadings (every reading supplied, live by its own rule,
@@ -85,7 +134,7 @@ struct DataReadings {
         // Dated from the last report's own wall and session times, so a reading's time doesn't move between redraws.
         let seen = c.lastSeen.flatMap { DisplayTime.wallMs($0) } ?? 0
         map = StatsDisplayReadings.make(metrics: metrics, liveKeys: c.readings.liveKeys, sessionNowMs: c.lastSeenSessionMs,
-                                        wallNow: seen, lastSeenWallMs: seen)
+                                        wallNow: seen, lastSeenWallMs: seen, keptWallMs: c.keptWallMs)
         simulating = c.isSimulated
         linkUp = c.phase == .ready
         profile = c.scooterID?.uuidString
@@ -107,13 +156,23 @@ struct MoreReadingsView: View {
     /// The choices object, made once with the model's settings.
     final class ChoicesHolder: ObservableObject { var choices: DataChoices? }
 
+    @Environment(\.scenePhase) private var scenePhase
+
     var body: some View {
         let choices = holder.choices ?? makeChoices()
         DataPageBody(choices: choices, connection: model.connection, storedSize: storedSize,
                      exitSimulation: { model.exitSimulation(); router.path = [] })
-            .onAppear { refreshSize() }
+            .onAppear { refreshSize(); choices.returned() }
             .onReceive(tick) { _ in refreshSize() }
+            // MainActivity.leaving: a page of Data's own (Data & history) keeps the clock off; any other starts it.
+            .onDisappear { if !inData { DataChoices.markAway(model.settings) } }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { DataChoices.markAway(model.settings) } else if phase == .active { choices.returned() }
+            }
     }
+
+    /// The page shown is one of Data's (MainActivity.inData: its subject is Data).
+    private var inData: Bool { router.path.last.map { HubPages.subjectOf($0.page) == HubPages.data } ?? false }
 
     private func makeChoices() -> DataChoices {
         let made = DataChoices(settings: model.settings)
@@ -140,7 +199,6 @@ private struct DataPageBody: View {
     var body: some View {
         VoltPage(title: "", page: HubPages.data) {
             if let connection { DataTitle(connection: connection) } else { DataTitleText(live: false) }
-            if connection?.isSimulated == true { SimulationBanner(exit: exitSimulation) }
             DataSectionTabs(selection: $choices.section)
                 .padding(.top, 2).padding(.bottom, 2)
             section

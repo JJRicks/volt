@@ -74,6 +74,9 @@ final class AppModel: ObservableObject {
          makeScheduler: @escaping () -> SessionScheduler = { DispatchSessionScheduler() },
          policyClock: SessionScheduler? = nil, ridesRoot: URL? = nil, phoneHardware: PhoneSensorHardware? = nil) {
         self.settings = settings
+        // A fresh start of Volt opens Data on Overview unless it left Data under ten seconds ago (MainActivity.onCreate's
+        // expireStatsSection(saved != null): the iPhone never restores a page stack).
+        DataChoices.expireSection(settings, retainActive: false)
         maintenance = MaintenanceBook(storage: UserDefaultsMaintenanceStorage(settings))
         self.policyClock = policyClock ?? DispatchSessionScheduler()
         rides = RideController(root: ridesRoot ?? RideController.applicationSupport(), settings: settings, clock: self.policyClock)
@@ -277,15 +280,25 @@ final class AppModel: ObservableObject {
                                   keyUnreadable: { keys.keyStateForOwnerCheck(id) == .unreadable }, addPick: addPick, findPick: findAt)
         c.madeKeys = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))) // setup screens: the made-key tie
         // Setup's recovery never removes or strips a scooter whose key passed an owner check (SetupAcceptance).
-        c.onOwnerAccepted = { SetupAcceptance.record(id, settings: settings) }
+        c.onOwnerAccepted = {
+            SetupAcceptance.record(id, settings: settings)
+            // A made key given to a restored profile may have its popup now (MadeKeyPromptHost.newKey).
+            if !keys.hasPending(for: id) { MadeKeyPromptHost.accepted(id, settings: settings) }
+        }
+        // The key offered is a pending one (a key update), never the profile's made key: a refusal or a tie is about
+        // the made key only (#756 r3).
+        c.offeringPending = { keys.hasPending(for: id) }
         c.onFindRefused = { serial, candidate in
             FindNearbyModel.otherSaved(id, serial: serial, candidate: candidate, store: store)
                 .map { TextCatalog.string("ble_failed_other_saved", AppModel.displayName($0)) }
         }
         c.onOpened = { [weak c] serial, candidate, pid in
             SetupAcceptance.record(id, settings: settings)
-            // The owner check passed: a new key from Add becomes the saved one.
+            // The owner check passed: a new key from Add becomes the saved one. It is never a key Volt made, so a
+            // made-key record the profile held goes with the key it replaced (no write-down popup for it).
+            let hadPending = keys.hasPending(for: id)
             keys.promotePending(for: id)
+            if hadPending, !keys.hasPending(for: id) { MadeKeyPromptHost.retired(id, settings: settings) }
             // A profile restored as a shared user's is its owner's from here (Replace everything then guards its key).
             AppBackupStorage.ownerKeyAccepted(defaults: settings, id)
             store.record(id, peripheralID: candidate?.peripheralID, address: candidate?.hardwareAddress, advertisedPid: pid, serial: serial)
