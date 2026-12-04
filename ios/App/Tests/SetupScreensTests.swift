@@ -671,5 +671,6 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertFalse(session.fromAccount)
         XCTAssertNil(session.notice)
         XCTAssertEqual(SetupStep.accountNumber.id, "account_number")
+        XCTAssertTrue(AreaRegistry.shared.hasPage(Route.setup(.accountNumber).page), "the page opens (SetupArea)")
     }
 }
