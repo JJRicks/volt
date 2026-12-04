@@ -512,7 +512,9 @@ public final class DiagnosticsBundle {
     }
     /// A charge recording's last CHARGE_TAIL_BYTES of text: read through (and checked) for a compressed one; for a plain
     /// one, only when ChargeSessionStore.Session.parse reads it (a plain journal cut mid-sample is no recording, #788 r1
-    /// P3), which also bounds it (parse refuses past MAX_FILE_BYTES). Nil when unreadable.
+    /// P3), which also bounds it (parse refuses past MAX_FILE_BYTES), and its last line is complete: the recorder ends
+    /// every line with a newline, and parse still reads a sample cut just after its last comma (an empty optional field),
+    /// #788 r2 P3. Nil when unreadable.
     static func chargeTail(_ f: URL) -> [UInt8]? {
         guard let handle = try? FileHandle(forReadingFrom: f) else { return nil }
         defer { try? handle.close() }
@@ -523,7 +525,7 @@ public final class DiagnosticsBundle {
         }
         guard let length = try? handle.seekToEnd(), length <= UInt64(ChargeSessionStore.MAX_FILE_BYTES + 1024),
               (try? handle.seek(toOffset: 0)) != nil, let plain = try? handle.readToEnd() ?? Data(),
-              ChargeSessionStore.Session.parse(plain) != nil else { return nil }
+              plain.last == 0x0A, ChargeSessionStore.Session.parse(plain) != nil else { return nil }
         return Array(plain.suffix(CHARGE_TAIL_BYTES))
     }
     /// The newest finished charge recording's length and end, from its first line and its last few kilobytes only. A
