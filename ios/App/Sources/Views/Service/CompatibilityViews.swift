@@ -30,6 +30,9 @@ struct CompatibilityView: View {
     @State private var expanded: Set<String> = ["reads", "controls"]
     @State private var preview: CompatibilityReport?
     @State private var showJson = false
+    /// The report's monospaced text: 12 pt at the default size (Android's 12 sp), scaled with the iPhone's text size, and
+    /// with Volt's own Text size where it's drawn.
+    @ScaledMetric(relativeTo: .caption) private var monoSize: CGFloat = 12
     @State private var sharing: CompatibilityReport?
     @State private var refusal: String?
 
@@ -236,8 +239,8 @@ struct CompatibilityView: View {
                 // The report, and anything shared or emailed from it, stays English; a translated page says so.
                 if !TextCatalog.language.hasPrefix("en") { muted(L.compatReportInEnglish) }
                 Text(showJson ? report.json() : report.summary())
-                    // Android's 12 sp: 12 pt at the default size, growing with the text size.
-                    .font(.system(.caption, design: .monospaced)).foregroundStyle(VoltPalette.text).textSelection(.enabled)
+                    // Android's 12 sp: 12 pt at the default size, growing with the iPhone's and Volt's text size.
+                    .font(.system(size: monoSize * VoltTextScale.factor(for: .caption), design: .monospaced)).foregroundStyle(VoltPalette.text).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true).padding(.top, 4)
                     .accessibilityIdentifier("compat-report-text")
             }
@@ -299,11 +302,13 @@ struct CompatRootSheet: View {
     }
 
     /// MainActivity.maybeInviteReport's screen rules: never during setup (Android's onboarding; every setup page is a
-    /// "setup." route), over another sheet, dialog or riding mode (anything presented over the page, or the keyboard),
-    /// or while Volt isn't in front.
+    /// "setup." route, and Add a scooter with its owner-key page, which Android runs as onboarding again), over another
+    /// sheet, dialog or riding mode (anything presented over the page, or the keyboard), or while Volt isn't in front.
     static func screenAllows(path: [Route], sheetsOpen: Bool, covered: Bool, active: Bool) -> Bool {
-        active && !sheetsOpen && !covered && !path.contains { $0.page.hasPrefix("setup.") }
+        active && !sheetsOpen && !covered && !path.contains { onboardingPages.contains($0.page) || $0.page.hasPrefix("setup.") }
     }
+    /// Add a scooter's pages (MoreScreen.addScooter restarts OnboardingScreen on Android).
+    static let onboardingPages: Set<String> = [Route.add.page, "settings.scooters.add.key"]
 }
 
 /// The offer, then "Which scooter is this?" while the check runs, then the email, in one sheet.

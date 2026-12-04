@@ -187,6 +187,9 @@ struct ReportSheet: View {
 struct DiagnosticsPreview: View {
     let file: String
     @Environment(\.dismiss) private var dismiss
+    /// The report's monospaced text: 12 pt at the default size (Android's 12 sp), scaled with the iPhone's text size, and
+    /// with Volt's own Text size where it's drawn.
+    @ScaledMetric(relativeTo: .caption) private var monoSize: CGFloat = 12
 
     var body: some View {
         let bytes = file.utf8.count
@@ -201,7 +204,7 @@ struct DiagnosticsPreview: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(DiagnosticsBundle.previewBlocks(file).enumerated()), id: \.offset) { _, block in
-                        Text(block).font(.system(.caption, design: .monospaced)).foregroundStyle(VoltPalette.text).textSelection(.enabled)
+                        Text(block).font(.system(size: monoSize * VoltTextScale.factor(for: .caption), design: .monospaced)).foregroundStyle(VoltPalette.text).textSelection(.enabled)
                     }
                 }
                 .padding(12)
