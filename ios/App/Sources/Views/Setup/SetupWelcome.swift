@@ -32,16 +32,19 @@ struct SetupWelcomeView: View {
             }
             .accessibilityIdentifier("setup-have-owner-file")
         }
-        // Welcome is Home's root: the gear (Settings) stays in the bar, the page's own header is none.
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { router.path = [.settings] } label: { Image(systemName: "gearshape") }
-                    .accessibilityLabel(L.settings)
-                    .tint(VoltPalette.text)
+        // Welcome is Home's root: the gear (Settings) floats in the corner over the hero, so the page starts where
+        // Android's does (no bar above it).
+        .overlay(alignment: .topTrailing) {
+            Button { router.path = [.settings] } label: {
+                VoltLineIcon(key: "gear", size: 20)
+                    .foregroundStyle(VoltPalette.text)
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(VoltPalette.surface))
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L.settings)
+            .padding(.trailing, SetupLayout.pageSide).padding(.top, SetupLayout.pageTop)
         }
-        .toolbarBackground(VoltPalette.background, for: .navigationBar)
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

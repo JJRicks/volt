@@ -50,8 +50,8 @@ struct SetupPage<Content: View, Bottom: View>: View {
                 .background(VoltPalette.background.opacity(Bottom.self == EmptyView.self ? 0 : 1))
         }
         .background(VoltPalette.background.ignoresSafeArea())
-        // Welcome is Home's root and keeps the bar for its gear; every other setup page draws its own header instead.
-        .toolbar(page == .welcome ? .automatic : .hidden, for: .navigationBar)
+        // Setup draws Android's own header (none on Welcome and the last page) instead of the bar.
+        .toolbar(.hidden, for: .navigationBar)
     }
 }
 
