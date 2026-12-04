@@ -329,6 +329,7 @@ final class SetupScreensTests: XCTestCase {
         let clock = ManualScheduler()
         let m = model(clock)
         let saved = try m.add(sighting, keyText: "860012345678", name: "")
+        SetupAcceptance.record(saved.id, settings: settings) // the saved key worked before
         let session = SetupSession()
         session.identityText = "1111 2222 3333"
         m.makeTransport = { [sighting] _, scheduler in
@@ -526,6 +527,7 @@ final class SetupScreensTests: XCTestCase {
         let clock = ManualScheduler()
         let m = model(clock)
         let shared = try m.add(sighting, keyText: "ABCDEF012345", name: "", role: 1)
+        SetupAcceptance.record(shared.id, settings: settings) // the shared key worked before
         _ = try m.add(sighting, keyText: "111122223333", name: "")
         let transport = setupTransport(m, owner: "860012345678")
         m.connect(shared.id, addPick: sighting.id, fresh: true)
@@ -715,6 +717,7 @@ final class SetupScreensTests: XCTestCase {
         let clock = ManualScheduler()
         let m = model(clock)
         let saved = try m.add(sighting, keyText: "ABCDEF012345", name: "")
+        SetupAcceptance.record(saved.id, settings: settings) // the saved key worked before
         let session = SetupSession()
         session.identityText = "8600 1234 5678"
         var owner = "111111111111"
@@ -836,6 +839,7 @@ final class SetupScreensTests: XCTestCase {
         let clock = ManualScheduler()
         let m = model(clock)
         let s = try m.add(sighting, keyText: "860012345678", name: "", role: 1)
+        SetupAcceptance.record(s.id, settings: settings) // the shared key worked before
         let session = SetupSession()
         session.identityText = "{\"identity\": \"860012345678\", \"role\": 0}"
         XCTAssertEqual(session.givenRole, 0)
@@ -959,7 +963,9 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertNotNil(session.keyUpdatePick, "the key-update path")
         XCTAssertEqual(m.keys.pendingKeyText(for: first.id), "111122223333")
         clock.advance(3_000)
-        XCTAssertEqual(m.connection?.phase, .stopped(L.keptPreviousKey))
+        // K1 never passed an owner check (its reply was lost): the stop says the scooter refused K2, never that K1
+        // "worked before" (#831 r1 F01).
+        XCTAssertEqual(m.connection?.phase, .stopped(L.failure(.ownerRejected(1))))
         XCTAssertEqual(records.get(NewOwnerKey.key(first.id.uuidString)), sighting.address!.text, "K1 still tied to A")
         XCTAssertEqual(m.keys.keyText(for: first.id), made)
         SetupConnectView.tryAgain(model: m, session: session)
@@ -1347,6 +1353,63 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertEqual(m.keys.pendingKeyText(for: first.id), right)
         XCTAssertEqual(m.saved.count, 1)
         XCTAssertFalse(MadeKeyPromptHost.due(kept!, key: typo, settings: settings), "no made-key popup for a typed key")
+    }
+
+    /// #831 r1 F03: after a relaunch Volt reconnects by the saved identifier, with no advertisement to read an address
+    /// from. The scooter that took the typed key (tied to its address) is that very scooter, never "another scooter":
+    /// the owner check goes out, and Try again recovers without a scan. Made and account keys share the path.
+    func testAfterARelaunchTheTiedScooterIsStillItself() {
+        let clock = ManualScheduler()
+        let storage = InMemoryScooterListStorage(), secrets = InMemorySecretBackend()
+        let m = AppModel(storage: storage, secrets: secrets, settings: settings, makeScheduler: { clock }, policyClock: clock)
+        let typo = "860012345679"
+        m.makeTransport = { [sighting] _, scheduler in
+            let t = SetupTransport(scheduler: scheduler as! ManualScheduler, owner: typo, peripheral: sighting.id, address: sighting.address)
+            t.dropOwnerCheckReply = true
+            return t
+        }
+        let session = SetupSession()
+        session.identityText = typo
+        let first = SetupConnectView.add(sighting, model: m, session: session)!
+        clock.advance(3_000)
+        let k = NewOwnerKey.key(first.id.uuidString)
+        XCTAssertEqual(AccountKeyOffers.Records(settings).get(k), sighting.address!.text, "tied to its address")
+        m.dropConnection()
+        // Volt relaunches: the same stores, a new model, and a reconnect by the saved identifier (no address heard).
+        let again = AppModel(storage: storage, secrets: secrets, settings: settings, makeScheduler: { clock }, policyClock: clock)
+        again.makeTransport = { [sighting] _, scheduler in
+            SetupTransport(scheduler: scheduler as! ManualScheduler, owner: typo, peripheral: sighting.id, address: nil)
+        }
+        _ = again.connect(first.id, fresh: true)
+        clock.advance(3_000)
+        XCTAssertEqual(again.connection?.phase, .ready, "the owner check went to the scooter that holds the key")
+        XCTAssertEqual(AccountKeyOffers.Records(settings).get(k), sighting.address!.text, "still tied to the same address")
+    }
+
+    /// #831 r1 F01: the corrected key goes to the kept scooter the pending way; when the scooter refuses it, the stop
+    /// never claims the mistyped key "worked before": it was never accepted.
+    func testARefusedCorrectionNeverSaysTheKeptKeyWorked() {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let typo = "860012345679", right = "860012345678"
+        m.makeTransport = { [sighting] _, scheduler in
+            let t = SetupTransport(scheduler: scheduler as! ManualScheduler, owner: typo, peripheral: sighting.id, address: sighting.address)
+            t.dropOwnerCheckReply = true
+            return t
+        }
+        let session = SetupSession()
+        session.identityText = typo
+        let first = SetupConnectView.add(sighting, model: m, session: session)!
+        clock.advance(3_000)
+        _ = setupTransport(m, owner: typo) // it holds the mistyped key and answers this time: the correction is refused
+        session.identityText = right
+        session.scooterID = nil
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, first.id)
+        clock.advance(3_000)
+        guard case .stopped(let why)? = m.connection?.phase else { return XCTFail("refused") }
+        XCTAssertNotEqual(why, L.keptPreviousKey, "the mistyped key never passed an owner check")
+        XCTAssertEqual(m.keys.keyText(for: first.id), typo, "and it is kept")
+        XCTAssertFalse(m.keys.hasPending(for: first.id))
     }
 
     /// The same correction after the scooter refused the mistyped key: nothing holds it, so it goes as before and the

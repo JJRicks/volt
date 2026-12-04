@@ -445,7 +445,10 @@ final class AppModel: ObservableObject {
             // The key goes first, then its role: a key that survives a failed removal keeps the role it is sent with.
             keys.discardPending(for: id)
             if !keys.hasPending(for: id) { AppBackupStorage.setPendingRole(defaults: settings, id, role: nil) }
-            return keys.hasKey(for: id) ? L.keptPreviousKey : nil
+            // "Volt kept the key that worked before" only when it did work: the saved key passed an owner check (setup
+            // saw it, or a serial was saved). Otherwise the stop says the scooter refused this key (#831 r1 F01).
+            let worked = SetupAcceptance.accepted(id, settings: settings) || !(store.scooter(id)?.serial ?? "").isEmpty
+            return keys.hasKey(for: id) && worked ? L.keptPreviousKey : nil
         }
         return c
     }

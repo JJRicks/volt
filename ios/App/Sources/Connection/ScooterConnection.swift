@@ -553,7 +553,15 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// identifier for the scooter.
     private func offerAddress() -> String? {
         guard let candidate = transport.candidate else { return nil }
-        return candidate.hardwareAddress?.text ?? NewOwnerKey.peripheralAddress(candidate.peripheralID.uuidString)
+        if let advertised = candidate.hardwareAddress?.text { return advertised }
+        // No advertisement (a reconnect by the saved identifier after a relaunch): the profile saved its identifier and
+        // address from one sighting, so this very peripheral is the scooter at that address. Its tie is that address,
+        // never "peripheral <id>", which would read as another scooter and refuse the one that took the key (#831 r1
+        // F03; made, account and typed keys alike).
+        if let mine = saved(), mine.peripheralID == candidate.peripheralID, let address = mine.hardwareAddress, !address.isEmpty {
+            return address
+        }
+        return NewOwnerKey.peripheralAddress(candidate.peripheralID.uuidString)
     }
 
     /// The phone was unlocked (protected data available): an owner check that waited for the key goes out now.
