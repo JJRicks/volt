@@ -194,6 +194,12 @@ public enum AppLanguages {
     public static func choices(_ statuses: [String]) -> [Int] { statuses.indices.filter { shipped(statuses[$0]) } }
     public static func inProgress(_ statuses: [String]) -> [Int] { statuses.indices.filter { statuses[$0] == "draft" } }
 
+    /// LanguageSheet.offered: Settings shows its Language row only once a language other than English ships (beta or
+    /// stable); until then there is no row at all. On the iPhone that's a finished language (iosStatuses).
+    public static func offered(_ statuses: [String] = iosStatuses()) -> Bool {
+        statuses.indices.contains { shipped(statuses[$0]) && tags[$0] != english }
+    }
+
     /// AppLanguages.resolve: a finished language's tag, else English.
     public static func resolve(_ tag: String, statuses: [String] = iosStatuses()) -> String {
         let i = indexOf(tag)
