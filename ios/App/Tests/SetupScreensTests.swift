@@ -1312,6 +1312,65 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertEqual(m.keys.keyText(for: p.id), key, "kept: the scooter may hold it")
     }
 
+    // MARK: - #823 r1 F02: a typed key's send is held as a made or account key's is
+
+    /// A mistyped key an unowned scooter took, its reply lost: the rider corrects the typo, and the key the scooter may
+    /// hold (one the rider doesn't know) is kept, whole, with the scooter's identifier and address. The corrected key
+    /// goes to the same scooter the pending way, so the saved key stays until the scooter accepts the new one.
+    func testATypedKeyWhoseReplyWasLostIsKeptWhenCorrected() {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let typo = "860012345679", right = "860012345678"
+        m.makeTransport = { [sighting] _, scheduler in
+            let t = SetupTransport(scheduler: scheduler as! ManualScheduler, owner: typo, peripheral: sighting.id, address: sighting.address)
+            t.dropOwnerCheckReply = true // the scooter took the mistyped key; its answer never came
+            return t
+        }
+        let session = SetupSession()
+        session.identityText = typo
+        let first = SetupConnectView.add(sighting, model: m, session: session)!
+        let offers = AccountKeyOffers.Records(settings), k = NewOwnerKey.key(first.id.uuidString)
+        XCTAssertEqual(offers.get(k), NewOwnerKey.MADE, "recorded before the scooter exists")
+        clock.advance(3_000)
+        XCTAssertFalse(SetupAcceptance.accepted(first.id, settings: settings), "the reply was lost")
+        XCTAssertEqual(offers.get(k), sighting.address!.text, "tied before the owner check")
+        // The rider sees the typo, goes back and types the right key.
+        session.identityText = right
+        session.scooterID = nil
+        let second = SetupConnectView.add(sighting, model: m, session: session)
+        let kept = m.store.scooter(first.id)
+        XCTAssertNotNil(kept, "never released: the scooter may hold the mistyped key")
+        XCTAssertEqual(m.keys.keyText(for: first.id), typo, "the key the scooter may hold is kept")
+        XCTAssertEqual(kept?.peripheralID, sighting.id, "whole: its identifier")
+        XCTAssertEqual(kept?.hardwareAddress, sighting.address!.text, "and its address")
+        XCTAssertEqual(second?.id, first.id, "the corrected key goes to that scooter, the pending way")
+        XCTAssertEqual(m.keys.pendingKeyText(for: first.id), right)
+        XCTAssertEqual(m.saved.count, 1)
+        XCTAssertFalse(MadeKeyPromptHost.due(kept!, key: typo, settings: settings), "no made-key popup for a typed key")
+    }
+
+    /// The same correction after the scooter refused the mistyped key: nothing holds it, so it goes as before and the
+    /// corrected key gets a fresh scooter entry (one scooter in My scooters, not a dead copy per typo).
+    func testARefusedTypedKeyIsStillReleasedWhenCorrected() {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let typo = "860012345679", right = "860012345678"
+        _ = setupTransport(m, owner: right) // refuses the typo
+        let session = SetupSession()
+        session.identityText = typo
+        let first = SetupConnectView.add(sighting, model: m, session: session)!
+        clock.advance(3_000)
+        XCTAssertEqual(AccountKeyOffers.Records(settings).get(NewOwnerKey.key(first.id.uuidString)), NewOwnerKey.OFFERED, "untied")
+        session.identityText = right
+        session.scooterID = nil
+        let second = SetupConnectView.add(sighting, model: m, session: session)!
+        XCTAssertNil(m.store.scooter(first.id), "released: the scooter refused it")
+        XCTAssertNil(AccountKeyOffers.Records(settings).get(NewOwnerKey.key(first.id.uuidString)), "its record goes too")
+        XCTAssertNotEqual(second.id, first.id)
+        XCTAssertEqual(m.keys.keyText(for: second.id), right)
+        XCTAssertEqual(m.saved.count, 1)
+    }
+
     /// Advance until the owner check passed (the session is opening: serial and status not read yet), then drop the link.
     private func dropAfterOwnerCheck(_ m: AppModel, _ clock: ManualScheduler, _ transport: () -> SetupTransport?) {
         for _ in 0..<5_000 where m.connection?.phase != .opening { clock.advance(1) }

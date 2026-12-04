@@ -113,7 +113,7 @@ struct SetupConnectView: View {
             session.error = TextCatalog.string("ble_failed_new_key_elsewhere")
             return nil
         }
-        // The same for an account number's key tied to the scooter it went to (AccountKeyOffers), on any route.
+        // The same for any other key of this setup tied to the scooter it went to (AccountKeyOffers), on any route.
         if accountTiedElsewhere(s, key: key, model: model, session: session) {
             session.error = TextCatalog.string("ble_failed_new_key_elsewhere")
             return nil
@@ -135,25 +135,26 @@ struct SetupConnectView: View {
         // saved scooter like any other, on the key-update path, never a second entry for the same scooter.
         if case .handled(let scooter) = toSaved(s, key: key, model: model, session: session, pendingKeySaved: pendingKeySaved) { return scooter }
         let id = UUID()
-        // A made key's record, or an account key's (AccountKeyOffers), before the scooter exists: the connection ties it
-        // to the scooter before the owner check, so a retry knows whether that scooter may hold it.
+        // Every key's record before the scooter exists: a made key's in its own store, any other key's (typed, pasted,
+        // scanned, from a file or an account number) in AccountKeyOffers'. The connection ties it to the scooter before
+        // the owner check, so a correction or retry knows whether that scooter may hold it: an unowned scooter takes the
+        // first owner key it hears, and a mistyped key it took is one the rider doesn't know (#823 r1 F02).
         let records: NewOwnerKey.Records = session.made ? NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
             : AccountKeyOffers.Records(model.settings)
-        let recorded = session.made || session.fromAccount
-        if recorded, !NewOwnerKey.recordNew(records, profileId: id.uuidString) {
+        if !NewOwnerKey.recordNew(records, profileId: id.uuidString) {
             session.error = SetupText.newSaveFailed
             return nil
         }
         let scooter: SavedScooter
         do { scooter = try model.add(s, keyText: key, name: session.name, id: id, role: session.givenRole) } catch {
-            if recorded { _ = try? records.write(NewOwnerKey.key(id.uuidString), nil) }
+            _ = try? records.write(NewOwnerKey.key(id.uuidString), nil)
             session.error = L.saveFailed
             return nil
         }
         // model.add matched a saved scooter after all: it took the key the pending way. It isn't this setup's own, and
         // the record written for the unused ID goes.
         if scooter.id != id {
-            if recorded { _ = try? records.write(NewOwnerKey.key(id.uuidString), nil) }
+            _ = try? records.write(NewOwnerKey.key(id.uuidString), nil)
             session.scooterID = scooter.id
             model.connect(scooter.id, addPick: s.id, fresh: true)
             return scooter
@@ -358,9 +359,10 @@ struct SetupConnectView: View {
         var p = created
         let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
         let record = records.get(NewOwnerKey.key(created.id.uuidString))
-        // A key from an account number (AccountKeyOffers): tied to the scooter it went to, with no answer, that scooter
-        // may hold it (an unowned one takes the first owner key it hears), so the scooter stays whole, key, identifier
-        // and address, and Volt can still reach it; never offered, or refused by every scooter it went to, it goes.
+        // A key that isn't a made one (AccountKeyOffers: typed, pasted, scanned, from a file or an account number): tied
+        // to the scooter it went to, with no answer, that scooter may hold it (an unowned one takes the first owner key
+        // it hears), so the scooter stays whole, key, identifier and address, and Volt can still reach it; never
+        // offered, or refused by every scooter it went to, it goes (#823 r1 F02: a typed key too).
         let accountRecords = AccountKeyOffers.Records(model.settings)
         let accountRecord = accountRecords.get(NewOwnerKey.key(created.id.uuidString))
         if accountRecord != nil {
@@ -385,8 +387,8 @@ struct SetupConnectView: View {
         session.createdID = nil
     }
 
-    /// This setup's account key would go to a scooter other than the one it is tied to: the same key re-picked for
-    /// another scooter (reuse would point the profile there) while the first may hold it.
+    /// This setup's key (not a made one) would go to a scooter other than the one it is tied to: the same key re-picked
+    /// for another scooter (reuse would point the profile there) while the first may hold it.
     static func accountTiedElsewhere(_ s: ScanSighting, key: String, model: AppModel, session: SetupSession) -> Bool {
         // Any route (#773 r3, 13): the official app's QR code carries the same account key.
         guard let created = unaccepted(session.createdID, model: model),

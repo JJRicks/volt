@@ -162,7 +162,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// first scooter offered it, on disk before the owner check, and goes to no other until that one refuses it. Nil:
     /// no made-key rule (tests that don't need it).
     var madeKeys: NewOwnerKey.Records?
-    /// The same rule for a key setup made from an account number (AccountKeyOffers), in its own store.
+    /// The same rule for any other key setup gave (AccountKeyOffers: typed, scanned, from a file or an account number),
+    /// in its own store.
     var accountKeys: NewOwnerKey.Records?
     /// Whether the key this connection offers is a pending one (a key update), not the profile's saved key: the made-key
     /// tie and its refusal (NewOwnerKey) are about the saved made key only.

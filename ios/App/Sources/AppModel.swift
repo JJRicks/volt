@@ -354,7 +354,7 @@ final class AppModel: ObservableObject {
                                   keyFor: { keys.keyForOwnerCheck(id) },
                                   keyUnreadable: { keys.keyStateForOwnerCheck(id) == .unreadable }, addPick: addPick, findPick: findAt)
         c.madeKeys = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))) // setup screens: the made-key tie
-        c.accountKeys = AccountKeyOffers.Records(settings) // and an account number's key (#773)
+        c.accountKeys = AccountKeyOffers.Records(settings) // and any other key setup gave (#773, #823 r1 F02)
         // The role of the key being offered (BleController.authenticate's Protocol.auth(identity, 1, role)): a new key
         // waiting for its check goes with its own role, else the profile's (ScooterProfiles.Profile.role).
         c.roleFor = {
