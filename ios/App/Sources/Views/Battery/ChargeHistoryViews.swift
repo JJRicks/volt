@@ -651,35 +651,91 @@ struct ChargeRecordingDetail: View {
     }
 }
 
-/// The Panel: Charge readings, the series to show (kept under charge_chart_series), the chart, and the readings at the
-/// cursor with each estimate's provenance.
+/// The Panel: Charge readings with Expand, the series to show (kept under charge_chart_series), the chart, the readings
+/// at the cursor with each estimate's provenance, and the zoom row (−, Fit, +), as ChargeHistoryDialog.Panel. Expand
+/// opens the same panel full screen at this one's span and cursor, and hands them back when it closes.
 struct ChargePanel: View {
     let session: ChargeSessionStore.HistorySession
+    /// The full-screen panel (Panel's `full`): no heading of its own (the cover has it), the chart fills the height.
+    var full = false
     @AppStorage("charge_chart_series") private var chosenRaw = ChargeChartData.defaults().joined(separator: ",")
     @AppStorage(UnitPreferences.temperatureKey) private var temperature = UnitPreferences.temperatureDefault
     @State private var cursor: Int64?
+    /// The visible span (ms from the start): RideChartView's limits (never under a second, never past the charge).
+    @State private var viewport: RideChartViewport?
+    @State private var expanded = false
+    /// The full panel's span and cursor, handed back on close (the expanded dialog's dismiss).
+    var handBack: ((RideChartViewport?, Int64?) -> Void)? = nil
+    var opening: (RideChartViewport?, Int64?)? = nil
 
     var body: some View {
         let data = ChargeChartData.build(session, fahrenheit: temperature == "f")
         let history = ChargeEstimateHistory.build(session, toLimit: false)
         let chosen = Set(chosenRaw.split(separator: ",").map(String.init))
         let shown = data.filter { chosen.contains($0.key) && $0.chart.available }
+        let duration = Double(max(1, data.compactMap { $0.chart.values.last?.time }.max() ?? 1))
+        let span = viewport ?? RideChartViewport(duration: duration)
         VStack(alignment: .leading, spacing: 10) {
-            Text(L.chargeReadings).font(VoltType.readingValue.font).foregroundStyle(VoltPalette.text).accessibilityAddTraits(.isHeader)
+            if !full {
+                HStack(spacing: 8) {
+                    // Panel's heading: 18 sp bold, the Expand icon button beside it.
+                    Text(L.chargeReadings).font(VoltTypeSpec(.bold, 18, .title3).font).foregroundStyle(VoltPalette.text)
+                        .accessibilityAddTraits(.isHeader)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button { expanded = true } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right").voltSymbol(18).foregroundStyle(VoltPalette.text)
+                            .frame(width: 48, height: 48).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(TextCatalog.string("stats_charge_expand"))
+                    .accessibilityIdentifier("charge-history-expand")
+                }
+            }
             SeriesChips(data: data, chosen: chosen) { key, on in
                 var next = chosen
                 if on { next.insert(key) } else { next.remove(key) }
                 chosenRaw = data.map(\.key).filter(next.contains).joined(separator: ",")
             }
             Text(comparisonNote).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
-            ChargeChart(series: shown, cursor: $cursor)
-                .frame(height: 280)
+            ChargeChart(series: shown, cursor: $cursor, from: span.from, to: span.to)
+                .frame(height: full ? 420 : 280)
                 .accessibilityLabel(L.chargeChart)
                 .accessibilityValue(spokenSummary)
+                .accessibilityAction(named: TextCatalog.string("stats_charge_zoom_in")) { zoom(2, span) }
+                .accessibilityAction(named: TextCatalog.string("stats_charge_zoom_out")) { zoom(0.5, span) }
             ReadingsAtCursor(series: shown, history: history, time: cursor ?? shown.first?.chart.values.last?.time ?? 0)
+            // The zoom row: 48 dp buttons sharing the width, 3 dp either side of each (Panel: −, Fit, +).
+            HStack(spacing: 6) {
+                Button("−") { zoom(0.5, span) }.buttonStyle(VoltSecondaryButtonStyle())
+                    .accessibilityLabel(TextCatalog.string("stats_charge_zoom_out")).accessibilityIdentifier("charge-history-zoom-out")
+                Button(TextCatalog.string("stats_charge_fit")) { var v = span; v.reset(); viewport = v }.buttonStyle(VoltSecondaryButtonStyle())
+                    .accessibilityLabel(TextCatalog.string("stats_charge_fit_whole")).accessibilityIdentifier("charge-history-fit")
+                Button("+") { zoom(2, span) }.buttonStyle(VoltSecondaryButtonStyle())
+                    .accessibilityLabel(TextCatalog.string("stats_charge_zoom_in")).accessibilityIdentifier("charge-history-zoom-in")
+            }
+            .padding(.top, 6)
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(VoltPalette.surface))
+        .background(RoundedRectangle(cornerRadius: full ? 0 : 20, style: .continuous).fill(VoltPalette.surface))
+        .onAppear {
+            if let opening { viewport = opening.0; cursor = opening.1 }
+            #if DEBUG
+            if !full && ChargeRenders.opensExpanded { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { expanded = true } }
+            #endif
+        }
+        .onDisappear { handBack?(viewport, cursor) }
+        .fullScreenCover(isPresented: $expanded) {
+            ExpandedChargePanel(session: session, opening: (viewport, cursor)) { v, c in viewport = v; cursor = c }
+        }
+    }
+
+    /// RideChartView.zoomBy: about the cursor where there is one in view, else the middle.
+    private func zoom(_ amount: Double, _ span: RideChartViewport) {
+        var v = span
+        if let cursor, Double(cursor) >= v.from, Double(cursor) <= v.to, v.to > v.from {
+            v.zoom(amount, focus: (Double(cursor) - v.from) / (v.to - v.from))
+        } else { v.zoomBy(amount) }
+        viewport = v
     }
 
     /// Panel.comparisonNote.
@@ -756,9 +812,42 @@ struct ChargeChipFlow: Layout {
 /// axis), elapsed time across, a segment break wherever the recording has a gap (never a line across it), and the
 /// cursor where the rider touches. Each series' axis ends (its scale's bottom and top, with its unit) stand at the
 /// left in its colour.
+/// The expanded chart (ChargeHistoryDialog.expand): Charge readings at 20 sp with Close, then the panel full screen.
+private struct ExpandedChargePanel: View {
+    let session: ChargeSessionStore.HistorySession
+    let opening: (RideChartViewport?, Int64?)
+    let handBack: (RideChartViewport?, Int64?) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text(L.chargeReadings).font(VoltTypeSpec(.bold, 20, .title2).font).foregroundStyle(VoltPalette.text)
+                    .accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button { dismiss() } label: {
+                    VoltLineIcon(key: "close", size: 18).foregroundStyle(VoltPalette.text).frame(width: 48, height: 48).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(TextCatalog.string("stats_charge_close_expanded"))
+                .accessibilityIdentifier("charge-history-fullscreen-close")
+            }
+            .padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 4)
+            ScrollView {
+                ChargePanel(session: session, full: true, handBack: handBack, opening: opening)
+            }
+        }
+        .background(VoltPalette.background.ignoresSafeArea())
+        .accessibilityIdentifier("charge-history-fullscreen")
+    }
+}
+
 private struct ChargeChart: View {
     let series: [ChargeChartData.Series]
     @Binding var cursor: Int64?
+    /// The visible span, ms from the charge's start.
+    var from: Double = 0
+    var to: Double = .infinity
 
     struct Point: Identifiable { let id: String; let key: String; let segment: Int; let t: Double; let y: Double }
 
@@ -786,6 +875,8 @@ private struct ChargeChart: View {
                 }
             }
             .chartYScale(domain: 0...1)
+            .chartXScale(domain: xDomain)
+            .chartPlotStyle { $0.clipped() }
             .chartYAxis(.hidden)
             .chartXAxis {
                 AxisMarks { value in
@@ -804,6 +895,13 @@ private struct ChargeChart: View {
                 }
             }
         }
+    }
+
+    /// The span in minutes (the chart's x unit); the whole charge until zoomed.
+    private var xDomain: ClosedRange<Double> {
+        let last = series.compactMap { $0.chart.values.last?.time }.max().map { Double($0) } ?? 1
+        let lo = max(0, from) / 60000, hi = min(to, max(last, 1)) / 60000
+        return hi > lo ? lo...hi : lo...(lo + 1.0 / 60)
     }
 
     private func makePoints() -> [Point] {
