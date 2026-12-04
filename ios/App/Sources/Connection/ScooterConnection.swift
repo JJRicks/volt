@@ -1219,8 +1219,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             guard let self, self.deadlineToken == token, self.phase == .checkingOwner, !self.userClosed,
                   let s, s === self.session else { return }
             self.log.info("owner check got no answer in time")
-            // An owner check that got no answer, as Android ends it (BleController.authenticate after its rounds:
-            // AUTHENTICATION_FAILED, which the Couldn't connect report counts). The drop that follows isn't a second event.
+            // An owner check that went unanswered, as Android ends one after its rounds (AUTHENTICATION_FAILED, which the
+            // connection report counts as a failed attempt): the drop that follows isn't a second event.
             if !self.transport.isSimulated {
                 self.diagnostic(.AUTHENTICATION_FAILED)
                 self.lossRecorded = true
