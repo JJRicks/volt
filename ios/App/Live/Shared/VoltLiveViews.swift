@@ -63,7 +63,12 @@ extension VoltLiveAttributes.ContentState {
 /// each (ending in "…", never a word broken). The type stops
 /// growing at `lockLargest`; the default size is Android's.
 struct VoltLiveLockScreen: View {
-    enum Layout: CaseIterable { case beside, buttonUp, buttonUpNoName, limited }
+    /// The lock screen's ladder, the first that fits drawn: the button beside the details, then beside the title, then
+    /// without the scooter's name, then the lines limited. Each whole layout tries the button's full words before its
+    /// narrow rung (the narrow-label ladder: the title already names what the short "Stop" stops), so the words give way
+    /// before any content does (Dec 3 2026: with a 12-hour clock, "Stop charge recording" beside "Done 6:27 PM · 412 W"
+    /// made the charge-recording card 175 pt, over iOS's 160).
+    enum Layout: CaseIterable { case beside, besideShort, buttonUp, buttonUpShort, buttonUpNoName, buttonUpNoNameShort, limited }
     let key: String
     let state: VoltLiveAttributes.ContentState
     let stale: Bool
@@ -83,9 +88,11 @@ struct VoltLiveLockScreen: View {
 
     private func card(_ layout: Layout) -> some View {
         let limit: Int? = layout == .limited ? 2 : nil
-        // The button beside the title only in the middle two: the last keeps the title full width, so with its lines
+        // The button beside the title only in the middle ones: the last keeps the title full width, so with its lines
         // limited no word is ever broken.
-        let up = layout == .buttonUp || layout == .buttonUpNoName
+        let up = [.buttonUp, .buttonUpShort, .buttonUpNoName, .buttonUpNoNameShort].contains(layout)
+        let short = [.besideShort, .buttonUpShort, .buttonUpNoNameShort, .limited].contains(layout)
+        let named = [.beside, .besideShort, .buttonUp, .buttonUpShort].contains(layout)
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 10) {
                 VoltLiveIcon(state: state, stale: stale)
@@ -98,12 +105,12 @@ struct VoltLiveLockScreen: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityLabel(state.spoken(stale))
-                if up && !state.bare(stale) { VoltLiveButton(key: key, state: state) }
+                if up && !state.bare(stale) { VoltLiveButton(key: key, state: state, short: short) }
             }
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     VoltLiveDetail(state: state, stale: stale, lineLimit: limit)
-                    if !state.scooterName.isEmpty && (layout == .beside || layout == .buttonUp) {
+                    if !state.scooterName.isEmpty && named {
                         Text(state.scooterName)
                             .font(VoltLiveStyle.saira(13, "Saira-Regular", relativeTo: .footnote))
                             .foregroundStyle(.secondary)
@@ -115,7 +122,7 @@ struct VoltLiveLockScreen: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityHidden(true)
-                if !up && !state.bare(stale) { VoltLiveButton(key: key, state: state) }
+                if !up && !state.bare(stale) { VoltLiveButton(key: key, state: state, short: short) }
             }
         }
         .padding(14)
@@ -166,9 +173,11 @@ struct VoltLiveDetail: View {
 struct VoltLiveButton: View {
     let key: String
     let state: VoltLiveAttributes.ContentState
+    /// The narrow rung (actionLabelShort) when there is one.
+    var short = false
 
     var body: some View {
-        if let label = state.actionLabel {
+        if let label = short ? state.actionLabelShort ?? state.actionLabel : state.actionLabel {
             Button(intent: VoltLiveActionIntent(action: state.action, key: key)) {
                 Text(label)
                     .font(VoltLiveStyle.saira(15, "Saira-SemiBold", relativeTo: .subheadline))

@@ -98,7 +98,7 @@ final class LiveActivityRenderTests: XCTestCase {
                 }
                 // Each layout at its own height: iOS draws the first that fits (ViewThatFits), and the last always fits.
                 let last = try height(.limited)
-                let whole = try [VoltLiveLockScreen.Layout.beside, .buttonUp, .buttonUpNoName].map { try height($0) }
+                let whole = try VoltLiveLockScreen.Layout.allCases.filter { $0 != .limited }.map { try height($0) }
                 let drawn = whole.first { $0 <= VoltLiveStyle.lockHeight } ?? last
                 report.append("\(name) \(clock) \(size): layouts \(whole.map { Int($0) }), limited \(Int(last)), drawn \(Int(drawn))")
                 XCTAssertLessThanOrEqual(last, VoltLiveStyle.lockHeight, "\(name) \(clock) at \(size): the last layout")

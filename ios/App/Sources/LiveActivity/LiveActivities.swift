@@ -164,6 +164,15 @@ final class LiveActivities {
 
     /// 30 s ahead; for a ride whose link is down with its automatic end planned, that end: the card keeps the ride
     /// (clock, Stop) until then, and then shows it ended, whether or not Volt runs again.
+    /// The button's narrow rung on the lock screen: "Stop" for the long "Stop …" actions (the card's title names what it
+    /// stops); nil when the words are already short.
+    static func shortLabel(_ action: OngoingNotice.Action) -> String? {
+        switch action {
+        case .stopRecording, .stopChargeRecording, .stopAlertWatch: return TextCatalog.string("service_action_stop")
+        default: return nil
+        }
+    }
+
     static func staleDate(_ s: VoltLiveAttributes.ContentState, _ t: Int64) -> Date {
         let soon = Date(timeIntervalSince1970: Double(t + LiveActivities.staleMs) / 1000)
         guard s.endedTitle != nil, let end = s.plannedEnd else { return soon }
@@ -298,6 +307,7 @@ final class LiveActivities {
             kind: c.kind.rawValue, symbol: symbol, title: c.title, text: c.text,
             clockStart: c.clockStartWallMs.map { Date(timeIntervalSince1970: Double($0) / 1000) },
             saving: c.progressIndeterminate, reading: reading, action: c.action.rawValue, actionLabel: c.actionLabel,
+            actionLabelShort: c.actionLabel == nil ? nil : LiveActivities.shortLabel(c.action),
             actionAccessibility: c.actionLabel.map { $0 + ", " + c.title },
             staleTitle: c.title, staleText: staleText, staleTextShort: staleTextShort, staleKeeps: keeps, linkDown: !f.linked, plannedEnd: plannedEnd,
             endedTitle: plannedEnd == nil ? nil : L.rideEndedAutoTitle, scooterName: f.scooterName,
@@ -326,7 +336,8 @@ final class LiveActivities {
         let spoken = [title, text, name.isEmpty ? nil : name].compactMap { $0 }.joined(separator: ", ")
         return VoltLiveAttributes.ContentState(
             kind: LiveActivities.chargeKind, symbol: "bolt.fill", title: title, text: text, clockStart: nil, saving: false,
-            reading: shown ? card.bar.shortCritical : nil, action: action, actionLabel: label, actionAccessibility: label + ", " + title,
+            reading: shown ? card.bar.shortCritical : nil, action: action, actionLabel: label,
+            actionLabelShort: card.recording ? TextCatalog.string("service_action_stop") : nil, actionAccessibility: label + ", " + title,
             staleTitle: staleTitle, staleText: staleText, staleTextShort: nil, staleKeeps: true, linkDown: false, plannedEnd: nil,
             endedTitle: nil, scooterName: name, accessibility: spoken, staleAccessibility: [staleTitle, staleText].joined(separator: ", "),
             spokenBefore: nil, spokenAfter: nil, staleSpokenAfter: nil,
