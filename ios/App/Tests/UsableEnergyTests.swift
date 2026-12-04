@@ -153,6 +153,26 @@ final class UsableEnergyTests: XCTestCase {
         XCTAssertEqual(result.qualifiedRides + result.proxyRides + result.rejectedRides, 2)
     }
 
+    /// #780 r2: an estimate asked for one scooter, which another replaced and the simulation then started on before it
+    /// answered, is asked again: its caller gets the simulation's answer, never the first scooter's real rides.
+    func testAnAnswerReadBeforeTheSimulationNeverReachesItsCaller() throws {
+        model.store.put(scooter)
+        try seedRides()
+        openRides()
+        model.rides.rangeQueue.suspend()
+        let answer = ask()
+        let other = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "25382")
+        model.store.put(other)
+        model.select(other.id)
+        _ = model.startSimulation()
+        clock.advance(3_000)
+        model.rides.rangeQueue.resume()
+        // Waits on the answer itself, bounded (a slow runner answers after a fixed settle).
+        let end = Date().addingTimeInterval(60)
+        while answer() == nil && Date() < end { settle() }
+        XCTAssertEqual(answer()?.unavailableReason, "Sample data")
+    }
+
     func testAndroidsReasonsWhenItCantRun() throws {
         // No scooter saved.
         XCTAssertEqual(ask()()?.unavailableReason, "No scooter set up")
