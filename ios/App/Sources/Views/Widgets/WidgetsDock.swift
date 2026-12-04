@@ -89,9 +89,9 @@ struct WidgetsDock: View {
         }
         .accessibilityIdentifier("widgets-dock")
         #if DEBUG
-        // Render widgets-all-open: All opens, a row is picked (Battery), the sheet closes and the page shows on Home's stack.
+        // Render widgets-dock-all: All opens, a row is picked (Battery), the sheet closes and the page shows on Home's stack.
         .onAppear {
-            guard RenderSetup.current?.screen == "widgets-all-open" else { return }
+            guard RenderSetup.current?.screen == "widgets-dock-all" else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { showingAll = true }
             DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) { allPath = [AreaRegistry.shared.subjects[HubPages.battery]!.route] }
         }
