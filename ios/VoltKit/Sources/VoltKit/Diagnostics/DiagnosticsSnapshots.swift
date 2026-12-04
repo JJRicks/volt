@@ -20,7 +20,9 @@ public enum DiagnosticsSnapshots {
         let folder = directory.appendingPathComponent(id, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         let file = folder.appendingPathComponent(NAME)
-        try Data(json.utf8).write(to: file, options: [.atomic, .withoutOverwriting])
+        // A fresh folder with a random name, so the file can't exist yet. One option only: Foundation traps on
+        // .atomic together with .withoutOverwriting (try can't catch it).
+        try Data(json.utf8).write(to: file, options: .withoutOverwriting)
         return file
     }
 

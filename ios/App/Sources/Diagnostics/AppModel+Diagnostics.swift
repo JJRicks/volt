@@ -12,6 +12,11 @@ extension AppModel {
     static func diagnosticsFolder(_ root: URL?) -> URL {
         (root ?? RideController.applicationSupport()).appendingPathComponent("diagnostics", isDirectory: true)
     }
+    /// Makes the logs' folder and keeps it out of iCloud backups, as Android keeps them in no-backup storage.
+    static func prepareDiagnosticsFolder(_ folder: URL) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        RideController.excludeFromBackup(folder)
+    }
     static var crashFile: URL { diagnosticsFolder(nil).appendingPathComponent(CrashRecord.FILE_NAME) }
 
     static var appVersion: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown" }
@@ -84,17 +89,20 @@ extension AppModel {
             .readings(live?.metrics ?? [], nowElapsedMs: live?.nowMs ?? 0)
             .tally(live?.tally, simulated: simulated)
             .pushFrames(nil)
-            .chargeSchedule(nil)
+            .chargeSchedule(chargeSchedule.controller.diagnostics())
         var recordings = DiagnosticsBundle.Recordings()
         recordings.nowWallMs = now
         let root = RideController.applicationSupport()
         recordings.rideFolder = root.appendingPathComponent("rides"); recordings.phoneRideFolder = root.appendingPathComponent("phone-rides")
         recordings.chargeFolder = root.appendingPathComponent("charge-recordings")
+        recordings.rides = rides.history == .loaded ? rides.rides : nil
         recordings.rideActive = rides.recording
         recordings.chargeActive = charges.recording
+        recordings.chargeActiveSamples = Int64(charges.active?.samples ?? -1)
         bundle.recordings(recordings)
         let free = (try? root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage)
-        bundle.storage(freeBytes: free, rideStoreOpen: true, rideWriteFailed: nil, chargeStoreOpen: true)
+        bundle.storage(freeBytes: free, rideStoreOpen: rides.storageReady, rideWriteFailed: rides.storageReady ? rides.recordingError != nil : nil,
+                       chargeStoreOpen: charges.storageReady)
             .crash(CrashRecord.read(AppModel.crashFile))
             .clockChanges(events)
         var identities: [String] = [], names: [String] = []

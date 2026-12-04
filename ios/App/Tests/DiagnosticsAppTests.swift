@@ -111,4 +111,25 @@ final class DiagnosticsAppTests: XCTestCase {
         XCTAssertFalse(issue.body.contains(scooterName))
         XCTAssertNotNil(issue.file)
     }
+
+    /// Where Mail can't send, the share sheet gets the text and the file: a new snapshot each time (this write trapped
+    /// before #770 r1's fix, so the fallback crashed whenever diagnostics were included).
+    func testTheShareFallbackCarriesTheFile() throws {
+        let caches = folder.appendingPathComponent("caches")
+        let draft = ReportDraft(subject: "s", body: "b", file: "{\"format\": \"volt-diagnostics-v1\"}\n")
+        for _ in 0..<2 {
+            let items = ReportShareSheet.items(draft, attachment: draft.attachment(include: true), caches: caches, nowMs: 1_800_000_000_000)
+            XCTAssertEqual(items.count, 2)
+            XCTAssertEqual(items.first as? String, draft.shareText)
+            let file = try XCTUnwrap(items.last as? URL)
+            XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), draft.file)
+        }
+        XCTAssertEqual(ReportShareSheet.items(draft, attachment: draft.attachment(include: false), caches: caches, nowMs: 0).count, 1, "Include off: text only")
+    }
+
+    /// The logs' folder stays out of iCloud backups (Android keeps them in no-backup storage).
+    func testTheLogsFolderIsKeptOutOfBackups() throws {
+        let values = try AppModel.diagnosticsFolder(folder).resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(values.isExcludedFromBackup, true)
+    }
 }
