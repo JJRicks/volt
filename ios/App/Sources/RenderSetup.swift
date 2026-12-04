@@ -117,6 +117,15 @@ final class RenderSimulatedTransport: ConnectionTransport {
     }
     func attach(_ session: Session) { scooter?.session = session }
     func shutdown() { scooter?.close() }
+    /// A 0x90 status report (SimulationScene.homeReport's layout): battery (%), the scooter's remaining range (km), unlocked.
+    func home(batteryPercent: Int, rangeKm: Int) {
+        var d = [UInt8](repeating: 0, count: 19)
+        d[2] = 3
+        d[3] = UInt8(batteryPercent)
+        d[7] = UInt8(rangeKm)
+        d[8] = 1
+        scooter?.push(0x90, d)
+    }
     /// A 0x92 ride report: speed (0.1 km/h) and odometer (0.1 km).
     func ride(speedTenths: Int, odometerTenths: Int) {
         var d = [UInt8](repeating: 0, count: 19)

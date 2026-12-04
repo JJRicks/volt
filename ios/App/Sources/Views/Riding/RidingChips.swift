@@ -135,17 +135,28 @@ struct RidingChip: View {
     }
 }
 
-/// Android's riding icons by key, as SF Symbols.
+/// Android's riding icons by key (RidingLayout.icon), as SF Symbols: one symbol per key, so two readings never share one
+/// (average and max speed included).
 enum RidingIcons {
-    static func symbol(_ key: String) -> String {
-        switch key {
-        case "speed": return "speedometer"
-        case "route": return "point.topleft.down.to.point.bottomright.curvepath"
-        case "battery": return "battery.75percent"
-        case "temperature": return "thermometer.medium"
-        case "clock": return "clock"
-        case "power": return "bolt"
-        default: return "circle"
-        }
-    }
+    static let symbols: [String: String] = [
+        "speed": "speedometer",
+        "speed_average": "gauge.with.dots.needle.33percent",
+        "speed_max": "gauge.with.dots.needle.100percent",
+        "route": "point.topleft.down.to.point.bottomright.curvepath",
+        "trip": "flag.checkered",
+        "distance": "road.lanes",
+        "battery": "battery.75percent",
+        "temperature": "thermometer.medium",
+        "clock": "clock",
+        "stopwatch": "stopwatch",
+        "recording": "record.circle",
+        "power": "bolt",
+        "energy": "bolt.batteryblock",
+        "efficiency": "leaf",
+        "voltage": "v.circle",
+        "current": "a.circle",
+        "mode": "gauge.open.with.lines.needle.33percent.and.arrowtriangle",
+        "gps_accuracy": "location.circle",
+    ]
+    static func symbol(_ key: String) -> String { symbols[key] ?? "circle" }
 }

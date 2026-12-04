@@ -41,6 +41,9 @@ public final class BluetoothScooterLink: NSObject, ScooterLink {
     public var onBluetoothReady: (() -> Void)?
     public var onBluetoothUnavailable: ((LinkError) -> Void)?
     public var onSighting: ((ScooterSighting) -> Void)?
+    /// Whether a peripheral, or the address its manufacturer data carries, is a saved scooter's: its packets are
+    /// reported even without the NAVEE name, service or a listed model ID (BleController.scan's `known`).
+    public var isKnown: ((UUID, [UInt8]?) -> Bool)?
     public var onConnected: (() -> Void)?
     /// Notifications are on: the session may start.
     public var onReady: (() -> Void)?
@@ -78,8 +81,10 @@ public final class BluetoothScooterLink: NSObject, ScooterLink {
 
     /// Foreground scan with no service filter (the scooter doesn't advertise its service). Sightings are reported as
     /// ScooterAdvertisement.isScooter decides: a "navee" name, the service, or a listed model ID with an address.
-    public func startScan() {
-        central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+    /// - Parameter everyPacket: report every packet rather than one per peripheral (Identify's scan, which waits for a
+    ///   packet carrying the model ID, as Android's scan sees every packet). Only for a bounded scan.
+    public func startScan(everyPacket: Bool = false) {
+        central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: everyPacket])
     }
 
     public func stopScan() { central.stopScan() }
@@ -200,7 +205,8 @@ extension BluetoothScooterLink: CBCentralManagerDelegate {
         let services = (ad[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID]) ?? []
         let advertises = services.contains(ScooterGATT.service)
         let manufacturer = (ad[CBAdvertisementDataManufacturerDataKey] as? Data).map { [UInt8]($0) }
-        guard ScooterAdvertisement.isScooter(name: name, advertisesService: advertises, manufacturerData: manufacturer) else { return }
+        let known = isKnown?(p.identifier, manufacturer) ?? false
+        guard ScooterAdvertisement.reported(name: name, advertisesService: advertises, manufacturerData: manufacturer, known: known) else { return }
         onSighting?(ScooterSighting(peripheral: p, name: name, rssi: rssi.intValue, advertisesService: advertises,
                                     advertised: manufacturer.flatMap { AdvertisedIdentity.parse(manufacturerData: $0) },
                                     hardwareAddress: manufacturer.flatMap { AdvertisedIdentity.hardwareAddress(manufacturerData: $0) }))

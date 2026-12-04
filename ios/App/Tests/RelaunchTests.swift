@@ -260,6 +260,38 @@ final class RelaunchTests: XCTestCase {
         XCTAssertEqual(p.model.connection?.phase, .closed, "the hold ends: out of sight with nothing keeping it")
     }
 
+    /// #742 F04: a charge ended the ride and iOS ended Volt inside ScooterService's CHARGE_END_KEEP_MS; the relaunch
+    /// takes back what's left of the minute (here 40 s), not ten seconds, then the policy runs again.
+    func testARelaunchKeepsWhatsLeftOfAChargeEndHold() throws {
+        let first = process()
+        first.model.appVisible(true)
+        first.clock.advance(3_000)
+        let relaunchAt = first.clock.nowMs + 20_000
+        // What the ended process wrote when the charge ended its ride (RideController.holdAfterChargeEnd): 40 s left.
+        settings.set(NSNumber(value: base + relaunchAt + 40_000), forKey: RideController.chargeEndKeepKey)
+        let p = relaunch(after: first, restored: [scooter.peripheralID!])
+        XCTAssertEqual(p.model.connection?.phase, .ready)
+        XCTAssertTrue(p.model.workReasons.holding, "the charge-end hold, restored")
+        p.clock.advance(30_000) // well past the ten seconds
+        XCTAssertEqual(p.model.connection?.phase, .ready)
+        p.clock.advance(8_000) // 41 s after the relaunch: the hold has ended and the policy runs again
+        flushMain(p)
+        XCTAssertFalse(p.model.workReasons.holding)
+        XCTAssertEqual(p.model.connection?.phase, .closed)
+    }
+
+    func testAnExpiredChargeEndHoldIsNotRestored() throws {
+        let first = process()
+        first.model.appVisible(true)
+        first.clock.advance(3_000)
+        settings.set(NSNumber(value: base + first.clock.nowMs + 5_000), forKey: RideController.chargeEndKeepKey) // ends before the relaunch
+        let p = relaunch(after: first, restored: [scooter.peripheralID!])
+        XCTAssertFalse(p.model.workReasons.holding)
+        p.clock.advance(7_500)
+        XCTAssertEqual(p.model.connection?.phase, .closed, "the usual ten seconds")
+        XCTAssertNil(settings.object(forKey: RideController.chargeEndKeepKey), "a spent hold is cleared")
+    }
+
     func testTheBackgroundConnectionKeepsTheRestoredLink() throws {
         settings.set(true, forKey: AppModel.backgroundConnectionKey)
         let p = relaunch(after: process(), restored: [scooter.peripheralID!])

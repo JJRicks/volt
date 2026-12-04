@@ -368,7 +368,9 @@ jobs:
       group: ios-app-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
       cancel-in-progress: true
     runs-on: macos-15
-    timeout-minutes: 30
+    # 45, not 30 (Dec 3 2026): a passing run took 26 to 30 minutes on the hosted runner and four were cut off at 30 in
+    # one hour. Hosted macOS runners cost nothing on this public repository.
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: ios/App
