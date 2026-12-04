@@ -54,6 +54,8 @@ struct RidingSnapshot: Equatable {
     var ringCaption: String?
     /// The ring's caption as heard (a bare percentage says what it is), and the ring's colour.
     var ringCaptionSpoken: String?
+    /// The caption dimmed (Ring.show's dimCaption): the battery's sample stale, or the speed ring with no live speed.
+    var ringCaptionDim = false
     var ringTone: RidingShown.Tone = .text
     var ringMaxShare: Float = -1
     var speedTrace: [RidingValues.TracePoint] = []
@@ -149,7 +151,7 @@ final class RidingModel: ObservableObject {
         let ready = c.phase == .ready
         let moving = CapabilityResolver.text(.moving)
         let s = c.session
-        let still = RidingFrames.still(stationary: s?.stationary ?? false, liveKmh: liveKmh(s, now: now))
+        let still = lockStill(s, now: now)
         if ready {
             if lockQueue.stoppedGateClosed(stopped: snapshot.stoppedShown, moving) == .revert { lockNote = lockQueue.takeFailure(); return }
             switch lockQueue.untilStill(now: now, still: still, moving) {
@@ -169,11 +171,17 @@ final class RidingModel: ObservableObject {
             lockQueue.sending(true)
             lockQueue.sent()
             let request = c.lock(target)
-            lockQueue.sending(false)
             switch request {
-            case .refused(_, let words), .invalid(let words): lockQueue.refused(); lockNote = words; return
+            case .refused(_, let words), .invalid(let words): lockQueue.sending(false); lockQueue.refused(); lockNote = words; return
             default: break
             }
+            // A riding-mode tap stays held to the complete stop until its frame goes out: a read in flight can leave it
+            // queued past this point (MainActivity.pumpLockQueue's holdUnsent).
+            if lockQueue.stoppedOnly {
+                s?.holdUnsent("lock", condition: { [weak self, weak s] in self?.lockStill(s, now: self?.clock.nowMs ?? 0) ?? false },
+                              closed: { [weak self] in self?.stoppedLockCancelled() })
+            }
+            lockQueue.sending(false)
         case .revert:
             lockNote = lockQueue.takeFailure()
         default:
@@ -181,12 +189,28 @@ final class RidingModel: ObservableObject {
         }
     }
 
-    /// The lock's gate once the scooter is idle, and whether another setting's write is in flight (pumpLockQueue's gate).
-    func lockGate(_ s: Session?) -> (gate: LockTapQueue.Gate, otherWrite: Bool, why: String?) {
+    /// Riding mode's complete stop (its still gate): the scooter's own stationary flag and the live speed.
+    private func lockStill(_ s: Session?, now: Int64) -> Bool {
+        RidingFrames.still(stationary: s?.stationary ?? false, liveKmh: liveKmh(s, now: now))
+    }
+
+    /// A stopped-only tap whose frame hadn't left the phone when the scooter started moving: nothing went out, the bar
+    /// goes back with the moving words (MainActivity.stoppedLockCancelled).
+    private func stoppedLockCancelled() {
+        lockQueue.refused()
+        lockNote = CapabilityResolver.text(.moving)
+        objectWillChange.send()
+    }
+
+    /// The lock's gate once the scooter is idle, for the direction asked (BleController.decisionOnceIdle admits the
+    /// value: an unlock passes where a lock would be refused), and whether another setting's write is in flight
+    /// (pumpLockQueue's gate). `target` nil: the waiting tap's direction (an unlock without one, as Java's TRUE.equals).
+    func lockGate(_ s: Session?, target: Bool? = nil) -> (gate: LockTapQueue.Gate, otherWrite: Bool, why: String?) {
         guard let s else { return (.wait, false, nil) }
         var idle = s.runtime
         idle.busy = false
-        let d = CapabilityResolver.decide("lock", s.descriptor, s.status, idle)
+        let locking = target ?? lockQueue.requestedTarget ?? false
+        let d = CapabilityResolver.admit("lock", locking ? 1 : 0, s.descriptor, s.status, idle)
         let pending: String? = s.pendingChange?.request.feature
         let otherWrite = pending != nil && pending != "lock"
         return (LockTapQueue.gate(availableOnceIdle: d.available, reasonOnceIdle: d.reason, switchedOff: d.switchedOff, otherWritePending: otherWrite),
@@ -229,8 +253,10 @@ final class RidingModel: ObservableObject {
     static let refreshMs: Int64 = 1000
 
     init(app: AppModel, clock: SessionScheduler, settings: UserDefaults, phone: RidingPhone, resume: RidingSession.Resume? = nil,
-         wall: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }, zone: @escaping () -> TimeZone = { TimeZone.current }) {
+         wall: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }, zone: @escaping () -> TimeZone = { TimeZone.current },
+         linkLog: RidingLink.Log = RidingLink.Log(process: Int64(ProcessInfo.processInfo.processIdentifier))) {
         self.app = app
+        self.linkLog = linkLog
         self.clock = clock
         self.settings = settings
         self.phone = phone
@@ -364,8 +390,9 @@ final class RidingModel: ObservableObject {
         schedule()
     }
 
-    /// The connection's ups and downs as RidingLink sees them (observed at each refresh).
-    let linkLog = RidingLink.Log(process: Int64(ProcessInfo.processInfo.processIdentifier))
+    /// The connection's ups and downs as RidingLink sees them (observed at each refresh): the host's, for the whole
+    /// process (ScooterService.rideLink()), so a rebuilt scene is judged on the log its leave came from.
+    let linkLog: RidingLink.Log
 
     // MARK: refresh
 
@@ -559,6 +586,14 @@ final class RidingModel: ObservableObject {
         if look == .SAVED {
             n.statusRungs = [TextCatalog.string("riding_status_ride_saved"), TextCatalog.string("riding_status_ride_saved_short")]
             n.statusSpoken = RecordingPill.savedSpokenText(automatic: false, connection: n.statusSpoken)
+        } else if look != .STATUS, let ms = recordingMs, shownOff {
+            // Switched off while recording: the red pill names it, the time and Scooter off taking turns (Off where the
+            // words don't fit), held on the words with motion off (RecordingPill.offRungs and offSpoken).
+            let clock = RidingShownFormat.clockText(ms)
+            let offWords = TextCatalog.string("ble_status_scooter_off")
+            n.statusRungs = RecordingPill.offShowsTime(nowMs: now, motionEnabled: !RidingModel.reduceMotion())
+                ? [TextCatalog.string("riding_status_recording", clock), clock] : [offWords, TextCatalog.string("common_off")]
+            n.statusSpoken = TextCatalog.string("riding_reading_spoken", RidingModel.recordingSpoken(ms), offWords)
         } else if look != .STATUS, let ms = recordingMs {
             let clock = RidingShownFormat.clockText(ms)
             switch RecordingPill.rung(link, roomForBoth: true, nowMs: now, motionEnabled: !RidingModel.reduceMotion()) {
@@ -588,6 +623,7 @@ final class RidingModel: ObservableObject {
         n.ringMaxShare = -1
         n.ringCaption = nil
         n.ringCaptionSpoken = nil
+        n.ringCaptionDim = false
         if content == RidingLayout.BATTERY {
             n.ringTone = .ok
             n.ringShare = 0
@@ -598,6 +634,7 @@ final class RidingModel: ObservableObject {
             if battery.main != RidingShownFormat.noValue {
                 n.ringCaption = battery.prefix + battery.main + battery.fraction + battery.suffix
                 n.ringCaptionSpoken = battery.spokenReading
+                n.ringCaptionDim = sample.stale
             }
             return
         }
@@ -613,6 +650,7 @@ final class RidingModel: ObservableObject {
         }
         let speed = v.speed(now)
         n.ringTone = speed.kmh != nil && speed.stale ? .dim : .text
+        n.ringCaptionDim = speed.kmh == nil
         n.ringShare = RidingFrames.share(speed.kmh.map { RidingFocus.distance($0, units) }, n.ringTop)
         if let maxKmh = session.maxKmh() {
             n.ringMaxShare = RidingFrames.share(RidingFocus.distance(maxKmh, units), n.ringTop)
@@ -623,6 +661,14 @@ final class RidingModel: ObservableObject {
             let figure = RidingShownFormat.quantity(RidingShownFormat.decimal(RidingFocus.distance(maxKmh, units), 1), RidingShownFormat.speedUnit(units))
             n.ringCaption = TextCatalog.string("riding_ring_max", figure)
         }
+    }
+
+    /// The recording's time in words (RecordingPill.spoken's time): whole seconds in its first minute, whole minutes after.
+    static func recordingSpoken(_ ms: Int64) -> String {
+        let t = RecordingPill.spokenTime(ms)
+        if let seconds = t.seconds { return TextCatalog.plural("riding_status_recording_spoken_seconds", Int(seconds), Int(seconds)) }
+        let minutes = Int(t.minutes ?? 0)
+        return TextCatalog.plural("riding_status_recording_spoken_minutes", minutes, minutes)
     }
 
     /// The battery's band colour (RidingScreen.bandColor): dim when stale.

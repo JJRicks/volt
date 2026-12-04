@@ -357,7 +357,7 @@ struct RidingHalo: View {
                     .position(x: g.size.width / 2, y: top + side * 0.49)
                 if let caption = s.ringCaption {
                     RidingLadder(rungs: [caption], size: RidingMetrics.labelSize, weight: .medium,
-                                 color: s.speedLast != nil ? RidingColors.dim : VoltPalette.muted)
+                                 color: s.ringCaptionDim ? RidingColors.dim : VoltPalette.muted)
                         .frame(width: side * 0.62)
                         .position(x: g.size.width / 2, y: top + side * 0.86)
                 }
