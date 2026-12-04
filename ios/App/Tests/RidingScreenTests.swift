@@ -114,6 +114,15 @@ final class RidingScreenTests: XCTestCase {
         XCTAssertEqual(app.connection?.phase, .ready)
     }
 
+    /// Waits for the ride library's first open, which runs on the rides queue and lands on the main thread: a start
+    /// before it says noStorage. A fixed settle() was too short on GitHub's slower runner (#753's app job, Dec 3).
+    /// Real time only bounds a hang; nothing here is timed.
+    private func awaitLibrary() {
+        let deadline = Date().addingTimeInterval(30)
+        while !app.rides.storageReady && Date() < deadline { app.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertTrue(app.rides.storageReady, "the ride library opened")
+    }
+
     private func open(wall: Int64 = 1_783_000_000_000, zone: TimeZone = TimeZone(identifier: "America/Boise")!) -> RidingModel {
         let m = RidingModel(app: app, clock: clock, settings: settings, phone: owner, wall: { [unowned self] in wall + self.clock.nowMs },
                             zone: { zone })
@@ -479,6 +488,7 @@ final class RidingScreenTests: XCTestCase {
         connect()
         let host = hostOnThisApp()
         let m = host.open(app)!
+        awaitLibrary()
         XCTAssertEqual(app.rides.start(), .started)
         settle()
         for i in 0..<60 { transport.ride(speedTenths: 150); clock.advance(1_000); app.rides.tick(); if i % 10 == 0 { settle() } }
@@ -635,6 +645,7 @@ final class RidingScreenTests: XCTestCase {
     /// never held behind a long history, and the main thread never waits on it.
     func testAStartIsNotHeldBehindTheRangeReplay() {
         connect()
+        awaitLibrary()
         app.rides.rangeQueue.suspend()
         let m = RidingModel(app: app, clock: clock, settings: settings, phone: owner)
         m.start()
