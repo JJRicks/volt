@@ -392,7 +392,12 @@ struct SetupIdentityView: View {
             .buttonStyle(SetupPrimaryButtonStyle())
             .disabled(state.key == nil)
         }
-        .onAppear { if RenderMode.isOff { focused = true } }
+        .onAppear {
+            #if DEBUG
+            if SetupRenders.keyRefused { hexRefused = true }
+            #endif
+            if RenderMode.isOff { focused = true }
+        }
     }
 
     static func status(_ status: SetupFlow.Status) -> (text: String, ok: Bool)? {
