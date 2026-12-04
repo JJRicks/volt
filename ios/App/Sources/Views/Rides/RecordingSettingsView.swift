@@ -46,15 +46,18 @@ struct RecordingOptionsCard: View {
             SettingsDivider()
             SettingsToggleRow(title: L.rideAutoStop, subtitle: L.rideAutoStopSub, isOn: $autoStop)
                 .accessibilityIdentifier("setting-ride-auto-stop")
+                .searchAnchor(HubSearchTables.settingRideAutoStop)
             SettingsDivider()
             SettingsToggleRow(title: L.rideAutoRecord, subtitle: L.rideAutoRecordSub, isOn: autoRecordBinding)
                 .accessibilityIdentifier("setting-riding-auto-record")
+                .searchAnchor(HubSearchTables.settingRidingAutoRecord)
             SettingsDivider()
             RecordingDependentSwitch(title: L.recordInBackground, subtitle: L.recordInBackgroundNote,
                                      isOn: Binding(get: { AutoStartPolicy.backgroundSwitchDrawnOn(autoRecord: autoRecord, backgroundAllowed: background) },
                                                    set: { background = $0 }),
                                      enabled: autoRecord)
                 .accessibilityIdentifier("setting-record-background")
+                .searchAnchor(HubSearchTables.settingRecordBackground)
             SettingsDivider()
             MapSettingsRow(title: L.mapsRow, defaults: model.settings, identifier: "preference-map")
         }

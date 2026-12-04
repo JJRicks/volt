@@ -6,9 +6,9 @@
 // two lines of whole words at full size, two lines smaller; only then is its second line cut (CleanHeaderFit.name).
 // Each button is a 40 pt disc (raised on light, the surface on dark) with an 18 pt line icon in a 48 pt target.
 //
-// Search: Android's phone header has Search before Settings. The iPhone has no Search page yet, so its header is
-// Android's one-button header (the wide Home's scooter pane, whose search lives elsewhere): Settings alone, the name's
-// room less one button (CleanHeaderFit.nameRoomDp(row, 1)).
+// Search: Android's phone header has Search before Settings, the name's room less two buttons
+// (CleanHeaderFit.nameRoomDp(row, 2)); without a Search action it is Android's one-button header (Settings alone).
+
 
 import SwiftUI
 import VoltKit
@@ -21,12 +21,15 @@ struct CleanHomeHeader: View {
     var allowBluetooth: () -> Void
     var openScooters: (() -> Void)?
     var openSettings: (() -> Void)?
+    /// Hub search (HubSearchScreen), from its button before Settings.
+    var openSearch: (() -> Void)? = nil
     @State private var showingDetails = false
     @State private var rowWidth: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    /// Buttons beside the name: Settings only until the iPhone has a Search page.
-    static let buttons = 1
+    /// Buttons beside the name: Search and Settings, as Android's phone header.
+    static let buttons = 2
+    private var buttonCount: Int { (openSearch == nil ? 0 : 1) + (openSettings == nil ? 0 : 1) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -43,9 +46,15 @@ struct CleanHomeHeader: View {
             }
             HStack(alignment: .bottom, spacing: 0) {
                 nameView
-                if let openSettings {
-                    CleanHeaderButton(icon: "gear", spoken: L.settings, action: openSettings)
+                if let openSearch {
+                    CleanHeaderButton(icon: "search", spoken: HubSearch.fieldDescription, action: openSearch)
+                        .accessibilityIdentifier("home-search")
                         .padding(.leading, CGFloat(CleanHeaderFit.buttonGapDp))
+                }
+                if let openSettings {
+                    // The gap stands between the name and the first button only (CleanHeaderFit.buttonsDp).
+                    CleanHeaderButton(icon: "gear", spoken: L.settings, action: openSettings)
+                        .padding(.leading, openSearch == nil ? CGFloat(CleanHeaderFit.buttonGapDp) : 0)
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
@@ -62,7 +71,7 @@ struct CleanHomeHeader: View {
     }
 
     /// The name's fit for the row's room (CleanHeaderFit.name), widths at its full size.
-    static func fit(_ name: String, rowWidth: CGFloat, font: UIFont) -> CleanHeaderFit.Name {
+    static func fit(_ name: String, rowWidth: CGFloat, font: UIFont, buttons: Int = CleanHomeHeader.buttons) -> CleanHeaderFit.Name {
         let room: Float = CleanHeaderFit.nameRoomDp(Float(rowWidth), buttons: buttons)
         return CleanHeaderFit.name(name, room) { text in
             Float(ceil((text as NSString).size(withAttributes: [.font: font]).width))
@@ -71,7 +80,7 @@ struct CleanHomeHeader: View {
 
     private var nameView: some View {
         let full = VoltType.homeName
-        let fit: CleanHeaderFit.Name = rowWidth > 0 ? CleanHomeHeader.fit(state.title, rowWidth: rowWidth, font: full.uiFont(typeSize))
+        let fit: CleanHeaderFit.Name = rowWidth > 0 ? CleanHomeHeader.fit(state.title, rowWidth: rowWidth, font: full.uiFont(typeSize), buttons: buttonCount)
             : CleanHeaderFit.name(nil, 0) { _ in 0 }   // unmeasured: one line at full size
         let spec = VoltTypeSpec(full.weight, full.size * CGFloat(fit.scale), full.style)
         let text = Text(state.title)

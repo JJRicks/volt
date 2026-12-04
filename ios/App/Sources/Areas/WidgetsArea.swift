@@ -12,6 +12,8 @@
 //   -voltRender widgets-edit-undo          editing after a move (Undo lit)
 //   -voltRender widgets-edit-add           editing, Add widget's list open
 //   -voltRender widgets-edit-layout        editing, the Layout sheet open (Home style, columns, saved layouts, defaults)
+//   -voltRender widgets-dock-open          the dock's All sheet open: Search and Settings, then the subjects
+//   -voltRender widgets-long-name          a saved scooter with a ten-letter name, not connected: the header's room
 
 import SwiftUI
 import VoltKit
@@ -19,7 +21,7 @@ import VoltKit
 final class WidgetsArea: VoltArea {
     override class func register(_ r: AreaRegistry) {
         #if DEBUG
-        r.scene(["widgets-default", "widgets-charging", "widgets-stale", "widgets-dock-all"]) { screen, model, router in
+        r.scene(["widgets-default", "widgets-charging", "widgets-stale", "widgets-dock-all", "widgets-dock-open"]) { screen, model, router in
             model.settings.set(HomeStyleChoice.widgets, forKey: HomeStyleChoice.key)
             let charge = screen == "widgets-charging" ? SimulationScene.Charge(startPercent: 41.5, limit: 100)
                 : SimulationScene.Charge(startPercent: 78, limit: 100)
@@ -50,9 +52,11 @@ final class WidgetsArea: VoltArea {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3) { editor.move(tile, column: 0, row: 0) }
             }
         }
-        r.scene(["widgets-gt3"], options: { _ in
+        r.scene(["widgets-gt3", "widgets-long-name"], options: { screen in
             AreaRegistry.ModelOptions(prepareModel: { model in
-                let gt3 = SavedScooter(name: "GT3 Max", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:03", advertisedPid: "24431")
+                // A made-up ten-letter name (round 2 F01 on #769: the name's room beside RIDE and the gear).
+                let name = screen == "widgets-long-name" ? "Wanderlust" : "GT3 Max"
+                let gt3 = SavedScooter(name: name, peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:03", advertisedPid: "24431")
                 model.store.put(gt3)
                 model.settings.set(HomeStyleChoice.widgets, forKey: HomeStyleChoice.key)
             })

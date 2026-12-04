@@ -35,10 +35,13 @@ struct ReadingsSection: View {
 
     var body: some View {
         let groups = connection.readings.groups
-        let shown = groups.map { g in (name: g.name, metrics: g.metrics.filter { matches($0) }) }
+        let pinned = choices.pinned
+        let shown = groups.map { g in (name: g.name, metrics: g.metrics.filter { m in pinned.map { m.key == $0 } ?? matches(m) }) }
         let count = shown.reduce(0) { $0 + $1.metrics.count }
         VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
-            DataSearchField(text: $choices.query, description: L.statsReadingsSearchDescription)
+            // A pinned reading's name stands in the field until the owner types there (StatsScreen.pinned).
+            DataSearchField(text: Binding(get: { pinnedName ?? choices.query }, set: { choices.pinned = nil; choices.query = $0 }),
+                            description: L.statsReadingsSearchDescription)
             Text(count == 0 ? L.statsReadingsNoMatches : L.statsReadingsCount(count))
                 .font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
                 .frame(maxWidth: .infinity, minHeight: 32, alignment: .trailing)
@@ -54,6 +57,11 @@ struct ReadingsSection: View {
 
     private var catalog: [String] { HistoryCatalog.metrics.map(\.key) }
 
+    private var pinnedName: String? {
+        guard let key = choices.pinned, let m = connection.readings.groups.lazy.flatMap(\.metrics).first(where: { $0.key == key }) else { return nil }
+        return ReadingsSection.label(m, signed: connection.readings.currentSigned, driveModeProduct: connection.driveModeProduct)
+    }
+
     /// StatsScreen.applyFilter: the row's name, Telemetry's label, the key and group, as typed (case folded); when that
     /// misses, the row's name, full name and group in the shown language, accents folded (StatsLabels.matchesShown).
     private func matches(_ m: Metric) -> Bool {
@@ -67,7 +75,7 @@ struct ReadingsSection: View {
     }
 
     private func groupCard(_ name: String, _ metrics: [Metric]) -> some View {
-        let open = choices.isOpen("r:" + name) || !choices.query.trimmingCharacters(in: .whitespaces).isEmpty
+        let open = choices.isOpen("r:" + name) || !choices.query.trimmingCharacters(in: .whitespaces).isEmpty || choices.pinned != nil
         return VoltCard(padding: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 DataGroupHeader(title: L.group(name), open: open,
@@ -118,6 +126,8 @@ struct ReadingsSection: View {
         // StatsScreen: 8 dp above and below (4 dense), at least 56 dp (48 dense).
         .padding(.vertical, dense ? 4 : 8)
         .frame(minHeight: dense ? 48 : 56)
+        // A reading search result lands here (its key).
+        .searchAnchor(metric.key)
     }
 
     /// StatsScreen.savedTime of the reading's own last arrival (#743 r2 F08), not the connection's last report.
