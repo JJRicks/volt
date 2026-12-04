@@ -367,9 +367,12 @@ final class KeepOnTests: XCTestCase {
         XCTAssertFalse(hub.suggested(minutesLeft: 600), "never again")
         run(3_000)
         XCTAssertEqual(writes, [3], "Turn on acts on this charge")
-        XCTAssertEqual(L.keepOnLine(24, 6), "Lock duration 24 h while charging · back to 6 h after")
-        XCTAssertEqual(L.keepOnLineShort(24, 6), "Lock 24 h · then 6 h")
-        XCTAssertEqual(L.keepOnTipText(L.hoursShort(6)),
+        // Each number is kept with its unit by a no-break space.
+        let plain = { (text: String) in text.replacingOccurrences(of: "\u{00A0}", with: " ") }
+        XCTAssertEqual(L.hoursShort(6), "6\u{00A0}h")
+        XCTAssertEqual(plain(L.keepOnLine(24, 6)), "Lock duration 24 h while charging · back to 6 h after")
+        XCTAssertEqual(plain(L.keepOnLineShort(24, 6)), "Lock 24 h · then 6 h")
+        XCTAssertEqual(plain(L.keepOnTipText(L.hoursShort(6))),
                        "A locked scooter turns itself off when its lock duration runs out, here after 6 h, before this charge is done. Volt can set 24 h while it charges and put 6 h back after.")
     }
 

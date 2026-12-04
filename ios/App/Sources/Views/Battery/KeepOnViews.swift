@@ -60,7 +60,7 @@ struct KeepOnHomeLines: View {
 
     var body: some View {
         let back = hub.backToHours
-        let tip = ChargeEstimateTip.withKeepOn(nil, true, hub.suggested(minutesLeft: minutesLeft)) == .keepOn
+        let tip = showsTip()
         VStack(spacing: 0) {
             if let back { KeepOnLine(set: KeepOnCharging.hours(KeepOnCharging.raisedValue), back: back).transition(.opacity) }
             if tip {
@@ -82,9 +82,20 @@ struct KeepOnHomeLines: View {
         }
         .animation(.easeInOut(duration: 0.25), value: back)
         .animation(.easeInOut(duration: 0.25), value: tip)
+        #if DEBUG
+        .onAppear { if KeepOnRenders.showsTip { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { sheet = true } } }
+        #endif
         .sheet(isPresented: $sheet) {
             KeepOnTipSheet(hours: hub.lockHours, turnOn: { hub.tipAnswered(turnOn: true) }, notNow: { hub.tipAnswered(turnOn: false) })
         }
+    }
+
+    /// ChargeEstimateTip.withKeepOn: the suggestion comes first (the iPhone shows no other estimate tip yet).
+    private func showsTip() -> Bool {
+        #if DEBUG
+        if KeepOnRenders.showsTip { return true }
+        #endif
+        return ChargeEstimateTip.withKeepOn(nil, true, hub.suggested(minutesLeft: minutesLeft)) == .keepOn
     }
 
     private func tipLabel(_ words: String) -> some View {

@@ -7,8 +7,11 @@ import VoltKit
 extension L {
     static var keepOnRow: String { TextCatalog.string("charging_keep_on_row") }
     static var keepOnRowDetail: String { TextCatalog.string("charging_keep_on_row_detail") }
-    /// "24 h": MainActivity's main_value_hours_short.
-    static func hoursShort(_ hours: Int) -> String { TextCatalog.string("main_value_hours_short", String(hours)) }
+    /// "24 h": MainActivity's main_value_hours_short, the number kept with its unit (a no-break space: never "6" at a
+    /// line's end and "h" on the next).
+    static func hoursShort(_ hours: Int) -> String {
+        TextCatalog.string("main_value_hours_short", String(hours)).replacingOccurrences(of: " ", with: "\u{00A0}")
+    }
     /// Home's line: "Lock duration 24 h while charging · back to 6 h after", and its short rung "Lock 24 h · then 6 h".
     static func keepOnLine(_ set: Int, _ back: Int) -> String { TextCatalog.string("charging_keep_on_line", hoursShort(set), hoursShort(back)) }
     static func keepOnLineShort(_ set: Int, _ back: Int) -> String {
