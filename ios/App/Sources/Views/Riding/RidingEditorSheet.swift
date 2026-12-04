@@ -183,7 +183,8 @@ struct RidingSettingsSections: View {
                 RidingNightConsent(allow: { answer(NightSchedule.AREA_ALLOW) }, zone: { answer(NightSchedule.AREA_DECLINE) })
             }
             .sheet(item: $timeEditing) { edit in
-                RidingTimeSheet(title: edit.title, minutes: NightSchedule.minutes(settings.object(forKey: edit.key) as? Int ?? edit.fallback, edit.fallback)) { minutes in
+                RidingTimeSheet(title: edit.title, minutes: NightSchedule.minutes(settings.object(forKey: edit.key) as? Int ?? edit.fallback, edit.fallback),
+                                settings: settings, zone: zone()) { minutes in
                     guard allowed() else { return }
                     settings.set(minutes, forKey: edit.key)
                     tick += 1
@@ -371,10 +372,7 @@ struct RidingSettingsContent: View {
     /// A custom time as the phone's clock shows it today.
     private func clock(_ key: String, _ fallback: Int) -> String {
         let minutes = NightSchedule.minutes(settings.object(forKey: key) as? Int ?? fallback, fallback)
-        var day = Calendar(identifier: .gregorian)
-        day.timeZone = zone
-        let start = day.startOfDay(for: Date(timeIntervalSince1970: Double(now) / 1000))
-        let at = start.addingTimeInterval(Double(minutes * 60))
+        let at = RidingNightTimes.date(minutes: minutes, on: Date(timeIntervalSince1970: Double(now) / 1000), zone: zone)
         return wallClock(Int64(at.timeIntervalSince1970 * 1000))
     }
 }
@@ -418,9 +416,44 @@ struct RidingNightConsent: View {
 }
 
 /// A custom time's picker (Android's TimePickerDialog): the phone's 12 or 24 hour wheel, saved with Done.
+/// A custom night time (minutes after midnight, Android's key) on a day's clock: by the clock's hour and minute, so the
+/// two days the clocks change keep 22:00 at 22:00; the wheel in Volt's own 12/24-hour style.
+enum RidingNightTimes {
+    static func calendar(_ zone: TimeZone) -> Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = zone
+        return c
+    }
+
+    /// `minutes` on `day`'s date in `zone`. A time the clocks skip (spring forward) is the next one that exists.
+    static func date(minutes: Int, on day: Date, zone: TimeZone) -> Date {
+        let c = calendar(zone)
+        let m = ((minutes % 1440) + 1440) % 1440
+        return c.date(bySettingHour: m / 60, minute: m % 60, second: 0, of: day)
+            ?? c.startOfDay(for: day).addingTimeInterval(Double(m * 60))
+    }
+
+    /// The clock time a picked date shows in `zone`, as minutes after midnight.
+    static func minutes(_ date: Date, zone: TimeZone) -> Int {
+        let parts = calendar(zone).dateComponents([.hour, .minute], from: date)
+        return (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+    }
+
+    /// The wheel's locale: the app's language with Volt's time format setting (as the battery's time picker does).
+    static func pickerLocale(_ settings: UserDefaults, base: Locale = AppSettingsState.displayLocale,
+                             phone24Hour: Bool = DisplayTime.phone24Hour()) -> Locale {
+        var parts = Locale.Components(locale: base)
+        let use24 = DisplayTime.is24Hour(settings.string(forKey: PrefsRegistry.App.timeFormat.name), phone24Hour: phone24Hour)
+        parts.hourCycle = use24 ? .zeroToTwentyThree : .oneToTwelve
+        return Locale(components: parts)
+    }
+}
+
 struct RidingTimeSheet: View {
     let title: String
     let minutes: Int
+    let settings: UserDefaults
+    let zone: TimeZone
     let save: (Int) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var picked = Date()
@@ -430,6 +463,8 @@ struct RidingTimeSheet: View {
             DatePicker(title, selection: $picked, displayedComponents: .hourAndMinute)
                 .datePickerStyle(.wheel)
                 .labelsHidden()
+                .environment(\.locale, RidingNightTimes.pickerLocale(settings))
+                .environment(\.timeZone, zone)
                 .frame(maxWidth: .infinity)
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
@@ -437,8 +472,7 @@ struct RidingTimeSheet: View {
                     ToolbarItem(placement: .cancellationAction) { Button(TextCatalog.string("common_cancel")) { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {
                         Button(TextCatalog.string("common_done")) {
-                            let parts = Calendar.current.dateComponents([.hour, .minute], from: picked)
-                            save((parts.hour ?? 0) * 60 + (parts.minute ?? 0))
+                            save(RidingNightTimes.minutes(picked, zone: zone))
                             dismiss()
                         }
                     }
@@ -446,7 +480,7 @@ struct RidingTimeSheet: View {
         }
         .presentationDetents([.medium])
         .onAppear {
-            picked = Calendar.current.startOfDay(for: Date()).addingTimeInterval(Double(minutes * 60))
+            picked = RidingNightTimes.date(minutes: minutes, on: Date(), zone: zone)
         }
     }
 }
