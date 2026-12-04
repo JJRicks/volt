@@ -58,8 +58,12 @@ final class PlugInTests: XCTestCase {
 
     func testTheFlightStartsOnTheCard() {
         let parts = ChargeTransition.clean(0, into: true, level: 55, fill: ChargeTransition.Fill())
-        let f = PlugIn.frame(parts, hero: hero, parked: parked, lineShare: 1.2)
+        let f = PlugIn.frame(parts, hero: hero, parked: parked, lineShare: 1.2, ascenderShare: 0.8)
         XCTAssertEqual(f.flight, CGRect(x: 200, y: 20, width: 140, height: 100), "the copy on the card's photo")
+        // The shade follows the number's baseline, unscaled (Android's Shade.draw): the card's baseline is 40 + .8 x 40,
+        // the charging one 120 + .8 x 80.
+        XCTAssertEqual(f.look.shadeShift.width, 30 - 136, accuracy: 1e-9)
+        XCTAssertEqual(f.look.shadeShift.height, (40 + 32) - (120 + 64), accuracy: 1e-9)
         XCTAssertEqual(f.flightAlpha, 1)
         XCTAssertFalse(f.parkedPhoto)
         XCTAssertEqual(f.parkedNumber, 0)
@@ -90,16 +94,19 @@ final class PlugInTests: XCTestCase {
         XCTAssertEqual(f.look.percentScale, 1, accuracy: 1e-9)
         XCTAssertEqual(f.look.percentShift.width, 0, accuracy: 1e-9)
         XCTAssertEqual(f.look.percentShift.height, 0, accuracy: 1e-9)
+        XCTAssertEqual(f.look.shadeShift, .zero)
         XCTAssertEqual(f.look.arrival, ChargeArrival(plug: 1, charge: nil, fill: 0.55))
         XCTAssertEqual(f.look.lineOffset, 0)
     }
 
     func testNothingToTravelBetweenCrossfadesTheNumbers() {
-        // No photo in the card (or no picture or photo in the stage): no copy, the card's own number fades with it.
+        // No photo in the card (or no picture or photo in the stage), or either side's number the no-reading dash (it
+        // reports no number, #802 r1): no copy, the card's own number fades with it.
         let parts = ChargeTransition.clean(0.15, into: true, level: 55, fill: ChargeTransition.Fill())
         for (h, p) in [(hero, PlugIn.Parked(photo: nil, digits: parked.digits)),
                        (PlugIn.Hero(stage: hero.stage, image: nil, percent: hero.percent, percentSize: 80), parked),
-                       (PlugIn.Hero(stage: hero.stage, image: hero.image, percent: nil, percentSize: 0), parked)] {
+                       (PlugIn.Hero(stage: hero.stage, image: hero.image, percent: nil, percentSize: 0), parked),
+                       (hero, PlugIn.Parked(photo: parked.photo, digits: nil))] {
             let f = PlugIn.frame(parts, hero: h, parked: p, lineShare: 1.2)
             XCTAssertNil(f.flight)
             XCTAssertTrue(f.parkedPhoto)
