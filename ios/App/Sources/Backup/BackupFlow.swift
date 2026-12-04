@@ -508,8 +508,7 @@ final class BackupFlow: ObservableObject {
         ownerOnly = owner
         reviewLines = plan.messages
         reviewReplace = plan.replace
-        let cant = BackupScreenText.cantConnectYet(plan)
-        reviewNotes = cant.noAddress.map(L.backupNoAddress) + cant.sharedUser.map(L.backupSharedUser)
+        reviewNotes = BackupScreenText.cantConnectYet(plan).map(L.backupNoAddress)
         if let note { status = note }
     }
     /// applyRestore: the approved plan, applied with every writer paused. A changed phone gets a fresh review, never the
