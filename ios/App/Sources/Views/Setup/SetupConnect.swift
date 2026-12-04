@@ -36,22 +36,24 @@ struct SetupConnectView: View {
     }
 
     var body: some View {
-        VoltPage(title: SetupText.connectTitle) {
-            if session.scooterID == nil {
-                SetupScanList(pick: pick)
-            } else if let connection {
-                SetupConnectProgress(connection: connection, made: session.made, retry: retry, otherWay: otherWay) {
-                    // Ready: on to You're connected, once.
-                    if router.path.last != .setup(.done) { router.path.append(.setup(.done)) }
+        if let connection {
+            SetupConnectAttempt(connection: connection, made: session.made, retry: retry, otherWay: otherWay) {
+                // Ready: on to You're connected, once.
+                if router.path.last != .setup(.done) { router.path.append(.setup(.done)) }
+            }
+        } else {
+            SetupPage(page: .connect, title: SetupText.connectTitle) {
+                if session.scooterID == nil {
+                    VStack(spacing: VoltMetrics.cardGap) { SetupScanList(pick: pick) }
+                        .padding(.top, SetupLayout.checklistTop)
+                }
+                if let error = session.error {
+                    Text(error).font(VoltType.body.weight(.semibold).font).foregroundStyle(VoltPalette.accentText).padding(.top, 10)
                 }
             }
-            if let error = session.error {
-                Text(error).font(VoltType.body.weight(.semibold).font).foregroundStyle(VoltPalette.accentText)
-            }
+            .onAppear { if RenderMode.isOff, session.scooterID == nil { hub.startScan() } }
+            .onDisappear { if RenderMode.isOff { hub.stopScan() } }
         }
-        .navigationTitle("")
-        .onAppear { if RenderMode.isOff, session.scooterID == nil { hub.startScan() } }
-        .onDisappear { if RenderMode.isOff { hub.stopScan() } }
     }
 
     private func pick(_ s: ScanSighting) {
@@ -204,51 +206,87 @@ struct SetupNotice: View {
     }
 }
 
-/// Android's checklist while connecting: Found your scooter, Bluetooth connected, Checking owner key, Saving this
-/// scooter; then the stop's words with Try again and Set up another way.
-struct SetupConnectProgress: View {
+/// connectScooter once a scooter was picked: the heading says "Connecting to <name>" while it tries, the four-row
+/// checklist, the problem in the 12 sp status line, then Try again; Cancel while it tries; Set up another way only
+/// after a scooter refused a key Volt made (SetupLayout.connectFooter).
+struct SetupConnectAttempt: View {
     @ObservedObject var connection: ScooterConnection
     let made: Bool
     let retry: () -> Void
     let otherWay: () -> Void
     let ready: () -> Void
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var session = SetupSession.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: VoltMetrics.cardGap) { content }
-            .onChange(of: connection.phase, initial: true) { _, phase in if phase == .ready { ready() } }
+        let state = SetupConnectState.of(connection.phase)
+        let busy = Self.busy(state)
+        let why: String? = { if case .stopped(let w) = state { return w } else { return nil } }()
+        let refused = made && why == L.failure(.ownerRejected(1))
+        let footer = SetupLayout.connectFooter(busy: busy, tried: true, refusedMadeKey: refused)
+        SetupPage(page: .connect, title: Self.title(state, connection: connection)) {
+            SetupConnectProgress(connection: connection).padding(.top, SetupLayout.checklistTop)
+            if let why {
+                Text(refused ? SetupText.newRefused : why)
+                    .font(VoltTypeSpec(.regular, CGFloat(SetupLayout.statusSize), .footnote).font)
+                    .lineSpacing(2)
+                    .foregroundStyle(VoltPalette.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, SetupLayout.statusTop)
+                    .accessibilityIdentifier("setup-connect-status")
+            }
+        } bottom: {
+            if footer.connect {
+                Button(footer.tryAgain ? SetupText.tryAgain : SetupText.connect, action: retry)
+                    .buttonStyle(SetupPrimaryButtonStyle())
+                    .accessibilityIdentifier("setup-connect-retry")
+            }
+            if footer.cancel {
+                SetupLink(title: SetupText.cancel) { SetupBack.stopConnecting(model: model, session: session) }
+                    .accessibilityIdentifier("setup-connect-cancel")
+            }
+            if footer.otherWay {
+                SetupLink(title: SetupText.otherWay, action: otherWay).accessibilityIdentifier("setup-other-way")
+            }
+        }
+        .onChange(of: connection.phase, initial: true) { _, phase in if phase == .ready { ready() } }
     }
 
-    @ViewBuilder private var content: some View {
+    /// Android's busy: not ready, and connecting or linked. A stopped or closed attempt isn't.
+    static func busy(_ state: SetupConnectState) -> Bool {
+        guard case .stage(let s) = state else { return false }
+        return s != .looking && s != .ready
+    }
+
+    /// "Connecting to <name>" from the first connecting row on (progress 1 and up), "Find your scooter" otherwise.
+    static func title(_ state: SetupConnectState, connection: ScooterConnection) -> String {
+        guard case .stage(let s) = state else { return SetupText.connectTitle }
+        return SetupLayout.connectRetitled(progress: s.rawValue, hasScooter: true) ? SetupText.connecting(connection.title) : SetupText.connectTitle
+    }
+}
+
+/// Android's checklist: Found your scooter, Bluetooth connected, Checking owner key, Saving this scooter, in one card.
+struct SetupConnectProgress: View {
+    @ObservedObject var connection: ScooterConnection
+
+    var body: some View {
         let state = SetupConnectState.of(connection.phase)
         let stage: SetupFlow.Stage = { if case .stage(let s) = state { return s } else { return .checking } }()
-        if case .stage = state {
-            Text(SetupText.connecting(connection.title))
-                .font(VoltType.body.font)
-                .foregroundStyle(VoltPalette.muted)
-        }
+        let busy = SetupConnectAttempt.busy(state)
         VStack(alignment: .leading, spacing: 0) {
             let states = SetupFlow.rows(stage)
             ForEach(SetupFlow.Row.allCases, id: \.self) { row in
-                if row != .found { Divider().overlay(VoltPalette.outline).padding(.horizontal, VoltMetrics.cardPadding) }
-                SetupChecklistRow(title: Self.title(row), state: Self.stoppedRow(state, row, states[row.rawValue]))
+                if row != .found { Divider().overlay(VoltPalette.outline) }
+                SetupChecklistRow(title: Self.title(row), state: Self.shownRow(busy: busy, states[row.rawValue]))
             }
         }
-        .background(RoundedRectangle(cornerRadius: VoltMetrics.cardRadius, style: .continuous).fill(VoltPalette.surface))
-        if case .stopped(let why) = state {
-            Text(made && why == L.failure(.ownerRejected(1)) ? SetupText.newRefused : why)
-                .font(VoltType.body.weight(.semibold).font)
-                .foregroundStyle(VoltPalette.accentText)
-            Button(SetupText.connect, action: retry).buttonStyle(VoltPrimaryButtonStyle())
-            Button(SetupText.otherWay, action: otherWay)
-                .font(VoltType.body.weight(.semibold).font)
-                .foregroundStyle(VoltPalette.accentText)
-                .frame(maxWidth: .infinity, minHeight: 44)
-        }
+        .padding(.horizontal, SetupLayout.checklistPaddingH).padding(.vertical, SetupLayout.checklistPaddingV)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(VoltPalette.surface))
     }
 
-    /// A stopped connection leaves the row it stopped at not done (no spinner).
-    static func stoppedRow(_ state: SetupConnectState, _ row: SetupFlow.Row, _ s: SetupFlow.RowState) -> SetupFlow.RowState {
-        if case .stopped = state, s == .inProgress { return .notYet }
+    /// The row an attempt is on spins only while it tries (StateDot.ACTIVE needs busy): stopped or closed, it waits.
+    static func shownRow(busy: Bool, _ s: SetupFlow.RowState) -> SetupFlow.RowState {
+        if !busy, s == .inProgress { return .notYet }
         return s
     }
 
@@ -303,51 +341,56 @@ struct SetupDoneView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var router: Router
     @ObservedObject private var session = SetupSession.shared
+    @State private var windowHeight: CGFloat = 0
 
     var body: some View {
         let scooter = session.scooterID.flatMap { id in model.saved.first { $0.id == id } }
-        VoltPage(title: "") {
-            // Android's hero (the scooter with a green check); the iPhone has no scooter picture yet, so its symbol.
-            ZStack(alignment: .topTrailing) {
-                Image(systemName: "scooter")
-                    .voltSymbol(120, weight: .light)
-                    .foregroundStyle(VoltPalette.muted)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 24)
-                Image(systemName: "checkmark.circle.fill")
-                    .voltSymbol(48)
-                    .foregroundStyle(VoltPalette.ok)
-                    .padding(.trailing, 40)
+        let configured = scooter.map { model.keys.hasKey(for: $0.id) } ?? false
+        let place = SetupLayout.backupPlace(madeKey: session.made && configured, configured: configured)
+        let hero = SetupLayout.heroHeight(madeKey: place == .footer, screenHeight: Double(windowHeight))
+        SetupPage(page: .done) {
+            SetupHero(badge: true, descriptor: scooter.map(Self.descriptor))
+                .frame(height: CGFloat(hero))
+            SetupHeading(text: SetupText.doneTitle, big: true, centred: true)
+                .padding(.top, SetupLayout.heroGap)
+            SetupParagraph(text: scooter.map { SetupText.ready(model.displayName($0)) } ?? SetupText.readyDefault, centred: true)
+            if place == .content {
+                backup.padding(.top, SetupLayout.backupGroupTop).padding(.bottom, SetupLayout.backupBelow)
             }
-            .accessibilityHidden(true)
-            Text(SetupText.doneTitle)
-                .font(VoltType.pageTitle.font)
-                .foregroundStyle(VoltPalette.text)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
-                .accessibilityAddTraits(.isHeader)
-            Text(scooter.map { SetupText.ready(model.displayName($0)) } ?? SetupText.readyDefault)
-                .font(VoltType.body.font)
-                .foregroundStyle(VoltPalette.muted)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
-            if session.made {
+            // Android's Home style choice (homeStyleChoice) comes here once the iPhone has the Widgets style (PHASE39).
+        } bottom: {
+            if place == .footer {
+                // A key Volt made exists only on this phone: why the backup matters, then Back up Volt, both pinned.
                 Text(SetupText.madeKeyNote)
-                    .font(VoltType.rowValue.font)
+                    .font(VoltTypeSpec(.regular, CGFloat(SetupLayout.madeNoteSize), .subheadline).font)
+                    .lineSpacing(2)
                     .foregroundStyle(VoltPalette.muted)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, SetupLayout.madeNoteTop).padding(.bottom, SetupLayout.madeNoteBelow)
+                backup.padding(.bottom, SetupLayout.backupBelow)
             }
-            // Android's Home style choice goes here; it belongs to the Widgets Home lane.
-        } bottom: {
-            Button(SetupText.goHome) {
-                session.reset()
-                router.path = []
-            }
-            .buttonStyle(VoltPrimaryButtonStyle())
+            Button(SetupText.goHome) { SetupBack.finish(router: router, session: session) }
+                .buttonStyle(SetupPrimaryButtonStyle())
+                .accessibilityIdentifier("setup-go-home")
         }
-        .navigationTitle("")
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { windowHeight = $0 }
+        // Android's Back here is Go to Home (back(): DONE → home()); no swipe back into the connect step.
         .navigationBarBackButtonHidden(true)
+    }
+
+    /// Back up Volt (Ui.secondaryButton with the shield): the backup screens' Back up, nothing chosen ahead.
+    private var backup: some View {
+        Button(SetupText.backupVolt) { AppSession.current?.askBackup(restore: false) }
+            .buttonStyle(SetupSecondaryButtonStyle(icon: "shield", minHeight: CGFloat(SetupLayout.backupMinHeight)))
+            .accessibilityLabel(SetupText.backupVoltSpoken)
+            .accessibilityIdentifier("onboarding-create-backup")
+    }
+
+    /// The scooter's model, as Home reads a saved one (AppModel.homeDescriptor).
+    static func descriptor(_ s: SavedScooter) -> DeviceDescriptor {
+        DeviceDescriptor.of(serial: s.serial, advertisedPid: s.advertisedPid, advertisedWallMs: s.advertisedPid.isEmpty ? 0 : 1)
     }
 }
 
