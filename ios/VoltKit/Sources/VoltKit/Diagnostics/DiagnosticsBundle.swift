@@ -525,17 +525,18 @@ public final class DiagnosticsBundle {
         guard (try? handle.seek(toOffset: length - tail)) != nil, let end = try? handle.read(upToCount: Int(tail)) ?? Data() else { return nil }
         return [UInt8](end)
     }
-    /// The newest finished charge recording's length and end, from its first line and its last few kilobytes only.
+    /// The newest finished charge recording's length and end, from its first line and its last few kilobytes only. A
+    /// newest one whose end can't be read (a compressed file cut short after its start) gives way to the next newest, so
+    /// one damaged file never hides the last readable charge.
     static func lastCharge(_ dir: URL?) -> DiagnosticsMap? {
         guard let dir, let names = files(dir) else { return nil }
-        var newest: URL?
-        var newestStart = Int64.min
-        for name in names where name.hasSuffix(".csv") {
-            let f = dir.appendingPathComponent(name)
-            let start = chargeStart(f)
-            if newest == nil || start > newestStart { newest = f; newestStart = start }
-        }
-        guard let newest, let end = chargeTail(newest) else { return nil }
+        // Newest start first; among equal starts, the listing's order (the first one wins, as Android's strict >).
+        let candidates = names.filter { $0.hasSuffix(".csv") }.enumerated()
+            .map { (index: $0.offset, file: dir.appendingPathComponent($0.element)) }
+            .map { (index: $0.index, file: $0.file, start: chargeStart($0.file)) }
+            .sorted { $0.start != $1.start ? $0.start > $1.start : $0.index < $1.index }
+        guard let (newest, newestStart, end) = candidates.lazy.compactMap({ c in chargeTail(c.file).map { (c.file, c.start, $0) } }).first
+        else { return nil }
         let length = (try? FileManager.default.attributesOfItem(atPath: newest.path)[.size] as? Int64) ?? 0
         let tail = String(decoding: end, as: UTF8.self)
         var stop: String?

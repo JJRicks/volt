@@ -898,9 +898,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             guard let self, self.deadlineToken == token, self.phase == .checkingOwner, !self.userClosed,
                   let s, s === self.session else { return }
             self.log.info("owner check got no answer in time")
-            // A silent link, as Android's watchdog records it (READ_TIMEOUT): the drop that follows isn't a second event.
+            // An owner check that went unanswered, as Android ends one after its rounds (AUTHENTICATION_FAILED, which the
+            // connection report counts as a failed attempt): the drop that follows isn't a second event.
             if !self.transport.isSimulated {
-                self.diagnostic(.READ_TIMEOUT)
+                self.diagnostic(.AUTHENTICATION_FAILED)
                 self.lossRecorded = true
             }
             self.session = nil

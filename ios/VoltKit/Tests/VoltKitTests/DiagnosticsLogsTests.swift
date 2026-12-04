@@ -306,6 +306,15 @@ final class DiagnosticsLogsTests: XCTestCase {
         try journal(3_000_000, samples: 5_000, end: "STOPPED").write(to: plain, atomically: true, encoding: .utf8)
         XCTAssertEqual(DiagnosticsBundle.chargeTail(plain).map { $0.count }, DiagnosticsBundle.CHARGE_TAIL_BYTES)
         XCTAssertEqual(DiagnosticsBundle.lastCharge(dir)?["end"], .string("stopped"))
+        // A newer compressed recording cut short after its start: its end can't be read, so the last readable charge
+        // (the plain one) still shows (#783 r1 F02).
+        let damaged = dir.appendingPathComponent("d.csv")
+        let newer = try XCTUnwrap(ChargeGzip.write(Data(journal(4_000_000, samples: 60_000, end: "COMPLETE").utf8), comment: "facts"))
+        try newer.prefix(3_000).write(to: damaged)
+        XCTAssertEqual(DiagnosticsBundle.chargeStart(damaged), 4_000_000)
+        XCTAssertNil(DiagnosticsBundle.chargeTail(damaged))
+        XCTAssertEqual(DiagnosticsBundle.lastCharge(dir)?["end"], .string("stopped"))
+        XCTAssertEqual(DiagnosticsBundle.lastCharge(dir)?["duration_s"], .long(4_999))
     }
 
     /// DiagnosticsProvider's snapshots: each write makes its own new file (it used to trap on .atomic with
