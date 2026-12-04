@@ -930,6 +930,23 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         return request
     }
 
+    /// The Scooter clock row's Sync (MainActivity: ble.syncClock()): the phone's time and zone now, through the session's
+    /// gated clock write, the same one Scheduled charging sends first (ControlPanel.syncClock).
+    @discardableResult
+    func syncClock(now: Date = Date(), zone: TimeZone = .current) -> ChangeRequest {
+        let request = panel.syncClock(unixSeconds: Int64(now.timeIntervalSince1970), tzOffsetSeconds: zone.secondsFromGMT(for: now))
+        // A refused sync is logged as every refused change is (the diagnostics' REFUSED entry, #807 review).
+        logRefusal(request, "clock_sync", 0)
+        publishControls()
+        if case .sent = request {
+            for delay in [PendingControl.delayMs, PendingControl.limitMs] {
+                scheduler.after(delay) { [weak self] in self?.publishControls() }
+            }
+        }
+        catchUp()
+        return request
+    }
+
     /// The confirmation to ask before this change (official-mapped models only), or nil.
     func caution(_ feature: String, _ value: Int) -> String? { panel.caution(feature, value) }
 

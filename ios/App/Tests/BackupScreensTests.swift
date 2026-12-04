@@ -452,14 +452,30 @@ final class BackupScreensTests: XCTestCase {
         session.flow = nil
     }
 
-    func testALayoutFileIsRefusedUntilItsChecksArePorted() throws {
-        let p = try phone("layout", layouts: RefusingLayoutReader())
+    /// A layout file goes through Widgets Home's own checks (DashboardConfig.transferValues, the app's reader): this one's
+    /// widgets lack their fields, so it's refused with Android's words and nothing changes.
+    func testALayoutFileThatFailsItsChecksIsRefused() throws {
+        let p = try phone("layout", layouts: DashboardTransferLayoutReader())
         let before = try snapshot(p)
         let f = flow(p, .restore)
         f.picked(try file("layout.json"))
         XCTAssertEqual(f.page, .restore)
         XCTAssertEqual(f.status, TextCatalog.string("backup_engine_not_dashboard_layout_file"))
         XCTAssertEqual(try snapshot(p), before)
+    }
+
+    /// Android's own layout file (tests/fixtures/legacy/dashboards-v1.json) passes those checks and opens for review as a
+    /// layout file.
+    func testAndroidsLayoutFileOpensForReview() throws {
+        let p = try phone("layout-android", layouts: DashboardTransferLayoutReader())
+        let f = flow(p, .restore)
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../tests/fixtures/legacy/dashboards-v1.json")
+        let picked = root.appendingPathComponent("picked/" + UUID().uuidString + "/volt-dashboards.json")
+        try FileManager.default.createDirectory(at: picked.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: source, to: picked)
+        f.picked(picked)
+        XCTAssertEqual(f.page, .categories, f.status)
+        XCTAssertEqual(f.fileLine, L.backupFileLayout)
     }
 
     /// An old owner file (this one a shared user's, role 1): scooter access only, said on the categories and the review;

@@ -177,8 +177,10 @@ struct SettingTile: View {
         let row: ControlPanel.Row? = CleanHomeQuickLogic.row(connection, entry.featureKey)
         let live = connection.controls.live && row != nil && row?.lastKnown == false
         // No current value (a short status frame left it out): no state at all, never Off (QuickAccessGrid: value null).
+        // Otherwise the full option name (DisplayUnits.featureValueText, "6 hours"), not the phone row's short form.
+        let full: String? = row.flatMap { r in r.options.first { $0.value == r.current }?.label } ?? row?.currentText
         let value: String = row?.pending == true ? TextCatalog.string("dashboard_model_tile_updating")
-            : row?.current == nil ? L.noReading : (row?.currentText ?? L.noReading)
+            : row?.current == nil ? L.noReading : (full ?? L.noReading)
         let toggle = row?.kind == .toggle
         let on = toggle && row?.current != nil && row?.current == row?.onValue
         return Look(value: value, live: live, toggle: toggle, on: on, available: live && row?.pending == false)

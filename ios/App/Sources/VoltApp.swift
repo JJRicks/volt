@@ -76,7 +76,20 @@ struct VoltApp: App {
 final class Router: ObservableObject {
     @Published var path: [Route] = [] {
         // An owner-key form's entry lives while its page is in the stack.
-        didSet { ownerKeyEntries = ownerKeyEntries.filter { path.contains(.addKey($0.key)) } }
+        didSet {
+            ownerKeyEntries = ownerKeyEntries.filter { path.contains(.addKey($0.key)) }
+            handledOnce = handledOnce.filter { path.contains($0) }
+        }
+    }
+    /// Pages in the stack whose one-time step on opening (the charge invite's Record this charge) has run, kept here
+    /// rather than in the page, so a rebuild of the page stack never runs it again. A route leaving the stack forgets it.
+    private var handledOnce: Set<Route> = []
+
+    /// True the first time it's asked for a route in the stack, then false until that route leaves the stack.
+    func once(_ route: Route) -> Bool {
+        guard path.contains(route), !handledOnce.contains(route) else { return false }
+        handledOnce.insert(route)
+        return true
     }
     /// The owner-key forms' entries (what's typed), kept here rather than in the page, so a rebuild of the page stack
     /// (Settings › Text size or Language) never clears a half-typed key or name.

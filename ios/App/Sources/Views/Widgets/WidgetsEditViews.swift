@@ -5,6 +5,7 @@
 
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import VoltKit
 
 // MARK: header
@@ -92,7 +93,7 @@ struct WidgetsEditTools: View {
         .onAppear {
             let screen = RenderSetup.current?.screen
             if screen == "widgets-edit-add" { DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { adding = true } }
-            if screen == "widgets-edit-layout" { DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { arranging = true } }
+            if screen?.hasPrefix("widgets-edit-layout") == true { DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { arranging = true } }
         }
         #endif
     }
@@ -410,20 +411,28 @@ struct WidgetsPaletteSheet: View {
 
 // MARK: Layout
 
-/// The Layout sheet (DashboardScreen.layoutOptions): Home style, the column choice, the three saved layouts, and
-/// Restore default widgets.
+/// The Layout sheet (DashboardScreen.layoutOptions): Home style, the column choice, the three saved layouts with Export
+/// and Import (a layout file), and Restore default widgets.
 struct WidgetsLayoutSheet: View {
     @ObservedObject var editor: WidgetsEditor
     let openHomeStyle: () -> Void
+    @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var saving: Int?
     @State private var restoring: Int?
     @State private var typed = ""
     @State private var notice: String?
+    /// The file Export is saving (MainActivity.saveText's "volt-dashboards.json").
+    @State private var exportFile: LayoutFileDocument?
+    @State private var importing = false
+    /// A checked file waiting for the owner's yes (confirmDashboardImport): its text and the scooter it was picked for.
+    @State private var pendingImport: (text: String, profile: String)?
 
     var body: some View {
         let _ = editor.revision
         NavigationStack {
+            ScrollViewReader { scroller in
             List {
                 Section {
                     Button { dismiss(); editor.endEditing(); openHomeStyle() } label: {
@@ -440,6 +449,7 @@ struct WidgetsLayoutSheet: View {
                 Section(TextCatalog.string("dashboard_columns")) { columnChoices }
                 Section(TextCatalog.string("dashboard_saved_layouts")) {
                     ForEach(0..<DashboardConfig.slotCount, id: \.self) { slotRow($0) }
+                    transfers
                 }
                 Section(TextCatalog.string("dashboard_default_layout")) {
                     Button {
@@ -451,6 +461,14 @@ struct WidgetsLayoutSheet: View {
                     }
                 }
                 if let notice { Text(notice).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted) }
+            }
+            #if DEBUG
+            .onAppear {
+                if RenderSetup.current?.screen == "widgets-edit-layout-files" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { scroller.scrollTo(Self.filesRow, anchor: .center) }
+                }
+            }
+            #endif
             }
             .navigationTitle(TextCatalog.string("dashboard_layout_title"))
             .navigationBarTitleDisplayMode(.inline)
@@ -464,6 +482,20 @@ struct WidgetsLayoutSheet: View {
                 Button(TextCatalog.string("common_cancel"), role: .cancel) { saving = nil }
                 Button(saveButton) { save() }
             }
+            .alert(TextCatalog.string("main_import_replace_title"),
+                   isPresented: Binding(get: { pendingImport != nil }, set: { if !$0 { pendingImport = nil } })) {
+                Button(TextCatalog.string("common_cancel"), role: .cancel) { pendingImport = nil }
+                Button(TextCatalog.string("main_import_import_layouts")) { importConfirmed() }
+            } message: {
+                Text(TextCatalog.string("main_import_replace_body", scooterName))
+            }
+            #if DEBUG
+            .onAppear {
+                if RenderSetup.current?.screen == "widgets-edit-layout-import", let text = try? editor.exportLayouts() {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { pendingImport = (text: text, profile: editor.config.profileId) }
+                }
+            }
+            #endif
             .alert(restoreTitle, isPresented: Binding(get: { restoring != nil }, set: { if !$0 { restoring = nil } })) {
                 Button(TextCatalog.string("common_cancel"), role: .cancel) { restoring = nil }
                 Button(TextCatalog.string("dashboard_restore")) { restore() }
@@ -531,6 +563,82 @@ struct WidgetsLayoutSheet: View {
         .padding(.vertical, 4)
     }
 
+    // MARK: layout files (MainActivity.exportDashboardLayouts / importDashboardLayouts)
+
+    /// Export and Import, side by side under the slots (DashboardScreen.layoutOptions' transfers row). Each carries its
+    /// own file panel: SwiftUI shows only one of two file panels attached to the same view.
+    private var transfers: some View {
+        // Side by side as Android's row; one above the other at accessibility text sizes, where two don't fit a row.
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(spacing: 10) { exportButton; importButton }
+            } else {
+                HStack(spacing: 10) { exportButton; importButton }
+            }
+        }
+        .padding(.vertical, 4)
+        .id(Self.filesRow)
+    }
+
+    static let filesRow = "layout-files"
+
+    private var exportButton: some View {
+        Button { export() } label: { transferLabel("dashboard_export", "square.and.arrow.down") }
+            .buttonStyle(.bordered).tint(VoltPalette.accentText)
+            .fileExporter(isPresented: Binding(get: { exportFile != nil }, set: { if !$0 { exportFile = nil } }), document: exportFile,
+                          contentType: .json, defaultFilename: LayoutFileDocument.name) { result in
+                if case .failure(let error) = result, (error as? CocoaError)?.code == .userCancelled { return }
+                notice = TextCatalog.string(result.isSuccess ? "main_import_saved" : "main_import_save_failed")
+            }
+    }
+
+    private var importButton: some View {
+        Button { importing = true } label: { transferLabel("dashboard_import", "arrow.counterclockwise") }
+            .buttonStyle(.bordered).tint(VoltPalette.accentText)
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.json, .plainText, .data]) { picked($0) }
+    }
+
+    private func transferLabel(_ key: String, _ symbol: String) -> some View {
+        Label { Text(TextCatalog.string(key)).lineLimit(1) } icon: { Image(systemName: symbol) }
+            .foregroundStyle(VoltPalette.accentText)
+            .frame(maxWidth: .infinity, minHeight: 36)
+    }
+
+    /// The scooter this dashboard belongs to, as Home's header names it (Profile.shownName).
+    private var scooterName: String {
+        if let saved = model.saved.first(where: { $0.id.uuidString == editor.config.profileId }) { return model.displayName(saved) }
+        return L.genericScooter
+    }
+
+    /// The dashboard profile now in front: the connection's scooter, as AppModel.widgetsEditor names it.
+    private var currentProfile: String? {
+        guard let c = model.connection else { return nil }
+        return c.isSimulated ? "simulation" : (c.scooterID?.uuidString ?? "unconfigured")
+    }
+
+    private func export() {
+        do { exportFile = LayoutFileDocument(text: try editor.exportLayouts()) } catch { notice = TextCatalog.string("main_import_export_failed") }
+    }
+
+    private func picked(_ result: Result<URL, Error>) {
+        guard case .success(let url) = result else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        // Anything unreadable, too large or refused by the checks: Android's one toast, nothing changed.
+        guard let text = LayoutFileDocument.read(url), (try? DashboardConfig.inspectLayouts(text)) != nil else {
+            notice = TextCatalog.string("main_import_not_layout")
+            return
+        }
+        pendingImport = (text: text, profile: editor.config.profileId)
+    }
+
+    private func importConfirmed() {
+        guard let pending = pendingImport else { return }
+        pendingImport = nil
+        guard currentProfile == pending.profile else { notice = TextCatalog.string("main_import_scooter_changed"); return }
+        notice = TextCatalog.string(editor.importLayouts(pending.text) ? "main_import_imported" : "main_import_not_imported")
+    }
+
     private func savedWhen(_ ms: Int64) -> String {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         let use24 = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("a") == false
@@ -568,4 +676,31 @@ struct WidgetsLayoutSheet: View {
         if editor.restoreSlot(index) { dismiss() } else { notice = TextCatalog.string("dashboard_restore_failed") }
         _ = name
     }
+}
+
+/// A dashboard layout file as Files saves and opens it: UTF-8 JSON, at most 1 MiB read (MainActivity.readLimited).
+struct LayoutFileDocument: FileDocument {
+    static let name = "volt-dashboards.json"
+    static var readableContentTypes: [UTType] { [.json] }
+    let text: String
+
+    init(text: String) { self.text = text }
+    init(configuration: ReadConfiguration) throws {
+        guard let data = configuration.file.regularFileContents, data.count <= 1_048_576 else { throw CocoaError(.fileReadCorruptFile) }
+        text = String(decoding: data, as: UTF8.self)
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: Data(text.utf8)) }
+
+    /// A picked file's text, read up to 1 MiB (more is no layout file); malformed bytes become U+FFFD as Java's
+    /// new String does, which the checks then refuse outside text.
+    static func read(_ url: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: 1_048_577), data.count <= 1_048_576 else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
+private extension Result {
+    var isSuccess: Bool { if case .success = self { return true }; return false }
 }

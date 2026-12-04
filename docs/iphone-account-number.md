@@ -19,18 +19,21 @@ A capture app works through a local VPN on your iPhone and a certificate of its 
 2. **Install and fully trust its certificate.** The capture app walks you through this: it installs a profile, which you then turn on under **Settings › General › About › Certificate Trust Settings**. Without full trust, it can't show the NAVEE app's responses.
 3. **Start capturing** in the capture app.
 4. **In the NAVEE app, sign out, then sign back in** with the account that owns your scooter.
-5. **Find your account's user ID.** In the capture app, open the NAVEE app's sign-in request and look at its response. Among its fields is the account's user ID, a whole number (it looks like `12345678`, a made-up number here). That number is your account number.
+5. **Find your account's user ID.** In the capture app, open the NAVEE app's sign-in request and look at its response. Among its fields is the account's user ID, a whole number, usually 8 digits (it looks like `12345678`, a made-up number here). That number is your account number.
+
+   **Not the NAVEE ID.** The NAVEE app's own Settings show a 13-digit **NAVEE ID** with a Copy button (it looks like `1234567890123`, made up). That is a different number, and it isn't your account number: a key made from it is one your scooter refuses. Volt says so if you type it. Use the user ID from the sign-in response.
 6. **Type it into Volt.** In Volt's setup, choose **Enter a 12-character owner key** on **How would you like to set up?**, then on **Enter owner key** tap **Use your NAVEE account number**, type the number, and tap **Save and continue**. Then pick your scooter on **Find your scooter**, as for a typed key.
 7. **Stop capturing, and remove the capture app's certificate and profile.** Turn off full trust under **Settings › General › About › Certificate Trust Settings**, then delete the profile under **Settings › General › VPN & Device Management**. You can delete the capture app too.
 
 ## What Volt does with the number
 
+- It takes the account's user ID from the sign-in response, usually 8 digits. The 13-digit **NAVEE ID** shown in the NAVEE app's Settings is not the account number. Volt refuses it (any number of 1099511627776, 2^40, or more), because no ordinary account ID is that large and its key would never match the scooter's.
 - It turns the number into the owner key, the way the NAVEE app does: the number as six bytes, highest first, with the first byte set to `88` when the number leaves it empty (every ordinary account number does). The made-up number `12345678` becomes the key `880000BC614E`.
 - It keeps only the key, in the iPhone's Keychain like any owner key. The number itself isn't saved, logged, or put in backups or diagnostics. Backups record only that the key came this way (`account_id`).
 - The key goes to the scooter only in the owner check, as any key does. A wrong number makes a key the scooter refuses: Volt says so, and nothing changes on the scooter. Check the number and try again.
 - If Volt already has this key for the scooter you pick, it says so ("Volt already has this key for …") and connects it, without saving a second copy. If it has a different key for that scooter, it says so and saves nothing.
 
-The number takes digits only. Spaces between groups of digits are fine; a sign, a decimal point or other characters are refused, and so is 0 or a number too large for six bytes.
+The number takes digits only. Spaces between groups of digits are fine; a sign, a decimal point or other characters are refused, and so is 0, a number the size of a NAVEE ID (2^40 or more), or a number too large for six bytes.
 
 ## Why the iPhone has this and Android doesn't
 

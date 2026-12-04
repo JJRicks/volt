@@ -44,6 +44,27 @@ final class SetupFlowTests: XCTestCase {
         }
     }
 
+    // iPhone only: a typed character that would spoil a key being typed is put back, with "Only 0–9 and A–F." for one
+    // that isn't hex; the next key typed is taken (the owner's hardware test: the field seemed stuck after the error).
+    func testATypedCharacterThatIsntHexIsPutBack() {
+        XCTAssertEqual(SetupFlow.edit(from: "86", to: "86G"), .refuse(hexOnly: true))
+        XCTAssertEqual(SetupFlow.edit(from: "", to: "O"), .refuse(hexOnly: true))
+        XCTAssertEqual(SetupFlow.edit(from: "8600 12", to: "8600 1Z2"), .refuse(hexOnly: true), "in the middle too")
+        XCTAssertEqual(SetupFlow.edit(from: "86", to: "860"), .take)
+        XCTAssertEqual(SetupFlow.edit(from: "86", to: "86 "), .take, "a separator")
+        XCTAssertEqual(SetupFlow.edit(from: "86", to: "86a"), .take, "lower-case hex")
+        XCTAssertEqual(SetupFlow.edit(from: key, to: key + "9"), .refuse(hexOnly: false), "a thirteenth digit, silently")
+        XCTAssertEqual(SetupFlow.edit(from: "86", to: "8"), .take, "a deletion")
+        // A paste (more than one character) goes in as on Android: a backup's text, or anything else.
+        let backup = "{\"identity\": \"" + key + "\", \"role\": 1}"
+        XCTAssertEqual(SetupFlow.edit(from: "", to: backup), .take)
+        XCTAssertEqual(SetupFlow.edit(from: "86", to: "86 not a key"), .take)
+        // Text the boxes don't show as typed: one deletion clears it, since the rider can't see what is left.
+        XCTAssertEqual(SetupFlow.edit(from: "86 not a key", to: "86 not a ke"), .clear)
+        XCTAssertEqual(SetupFlow.edit(from: backup, to: String(backup.dropLast())), .clear)
+        XCTAssertEqual(SetupFlow.edit(from: "86 not a key", to: "86 not a keyz"), .take, "typing on after a paste")
+    }
+
     // A QR code's text goes through the identity step exactly as typed or pasted text.
     func testQRTextUsesTheIdentityStep() {
         XCTAssertEqual(SetupFlow.qrText("8600 1234 5678"), "8600 1234 5678")
