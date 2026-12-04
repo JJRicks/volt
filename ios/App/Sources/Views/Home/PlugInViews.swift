@@ -54,6 +54,8 @@ enum PlugIn {
         /// The percentage's scale round its top-left, then its shift.
         var percentScale: CGFloat = 1
         var percentShift: CGSize = .zero
+        /// The number's shade (ChargePercentShadeView) follows its flight's baseline, unscaled (Android's Shade.draw).
+        var shadeShift: CGSize = .zero
         var arrival = ChargeArrival.rest
         var holdPulse = false
 
@@ -68,8 +70,16 @@ enum PlugIn {
         return font.lineHeight / 100
     }()
 
-    /// Where everything is at `parts` (ChargeTransition.Clean.apply), from the two moments' resting places.
-    static func frame(_ parts: ChargeTransition.CleanParts, hero: Hero?, parked: Parked, lineShare: CGFloat = PlugIn.lineShare) -> Frame {
+    /// The baseline below a line's top per point of size in Saira Bold.
+    static let ascenderShare: CGFloat = {
+        guard let font = UIFont(name: Saira.Weight.bold.rawValue, size: 100) else { return 1 }
+        return font.ascender / 100
+    }()
+
+    /// Where everything is at `parts` (ChargeTransition.Clean.apply), from the two moments' resting places. A side with
+    /// no reading (the dash) reports no number, so the numbers crossfade.
+    static func frame(_ parts: ChargeTransition.CleanParts, hero: Hero?, parked: Parked, lineShare: CGFloat = PlugIn.lineShare,
+                      ascenderShare: CGFloat = PlugIn.ascenderShare) -> Frame {
         var out = Frame()
         var look = Look()
         look.images = parts.images
@@ -105,6 +115,8 @@ enum PlugIn {
         let size = lerp(digits.height / max(0.01, lineShare), hero.percentSize, q)
         look.percentScale = size / hero.percentSize
         look.percentShift = CGSize(width: x - rest.x, height: y - rest.y)
+        // Its baseline's shift (the flight scales round the top-left, Android's round the baseline's left end).
+        look.shadeShift = CGSize(width: x - rest.x, height: y - rest.y + ascenderShare * (size - hero.percentSize))
         look.percent = 1
         out.look = look
         return out

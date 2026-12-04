@@ -6,6 +6,7 @@ import VoltKit
 
 extension L {
     static var mapsBasemap: String { TextCatalog.string("maps_basemap") }
+    static var mapsJustBack: String { TextCatalog.string("maps_just_back_switch") }
     static var mapsDarkMap: String { TextCatalog.string("maps_dark_map") }
     static var mapsOnlineMap: String { TextCatalog.string("maps_online_map") }
     static var mapsSettingsTitle: String { TextCatalog.string("maps_settings_title") }

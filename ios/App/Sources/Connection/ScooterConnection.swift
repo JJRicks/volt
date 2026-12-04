@@ -529,7 +529,20 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             switch NewOwnerKey.offerTo(records, profileId: mine.id.uuidString, savedMac: accepted, address: offerAddress()) {
             case .ELSEWHERE: return TextCatalog.string("ble_failed_new_key_elsewhere")
             case .UNSAVED: return TextCatalog.string("ble_failed_new_key_unsaved")
-            case .SEND, .TIE: continue
+            case .TIE: continue
+            case .SEND:
+                // A made or account key sent on a profile whose saved address or serial rules (a restored profile that
+                // kept its serial and was given the key, iPhone only): offer() sends without a tie, so the record would
+                // still say "never offered" (MADE) or, after a refusal, untied (OFFERED), and setup could take the key
+                // back or give it to another scooter (#789 r1, r2). Every send of an untied key with a record is
+                // recorded first, as the tie it would have been, and nothing goes out if that can't be saved.
+                let k = NewOwnerKey.key(mine.id.uuidString)
+                guard let record = records.get(k), NewOwnerKey.tie(record).isEmpty else { continue }
+                let value = offerAddress() ?? NewOwnerKey.OFFERED
+                guard value != record else { continue }
+                if !NewOwnerKey.save(records, key: k, before: record, value: value) {
+                    return TextCatalog.string("ble_failed_new_key_unsaved")
+                }
             }
         }
         return nil
@@ -1175,9 +1188,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             guard let self, self.deadlineToken == token, self.phase == .checkingOwner, !self.userClosed,
                   let s, s === self.session else { return }
             self.log.info("owner check got no answer in time")
-            // A silent link, as Android's watchdog records it (READ_TIMEOUT): the drop that follows isn't a second event.
+            // An owner check that went unanswered, as Android ends one after its rounds (AUTHENTICATION_FAILED, which the
+            // connection report counts as a failed attempt): the drop that follows isn't a second event.
             if !self.transport.isSimulated {
-                self.diagnostic(.READ_TIMEOUT)
+                self.diagnostic(.AUTHENTICATION_FAILED)
                 self.lossRecorded = true
             }
             self.session = nil

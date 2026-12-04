@@ -19,6 +19,8 @@ import java.util.Random;
  * - "style": MapStyle's dark, picked and flipped over every stored value in both themes, pick, shown, and beside swept
  *   over widths and label widths.
  * - "summary": JustBackBasemap.summary over both switches.
+ * - "justBack": JustBackBasemap's box (random rides, the 180th meridian, single places), world, tileZoom and touches (the
+ *   card's basemap switch corner) swept.
  *
  * Every value is plain arithmetic (no exp, log or pow), so the Swift side compares every bit.
  */
@@ -29,7 +31,7 @@ final class ParityExportRouteMap {
         ParityExport.Json out = new ParityExport.Json();
         out.open('{');
         out.key("format").str("volt-parity").key("version").num(ParityExport.VERSION).key("generator").str("tests/ParityExportRouteMap.java")
-                .key("covers").str("RouteSpeedScale, RoutePopupPlacement, SelectorWrap, MapStyle, JustBackBasemap.summary");
+                .key("covers").str("RouteSpeedScale, RoutePopupPlacement, SelectorWrap, MapStyle, JustBackBasemap (summary, box, world, tileZoom, touches)");
         speed(out);
         labels(out);
         power(out);
@@ -38,6 +40,7 @@ final class ParityExportRouteMap {
         wrap(out);
         style(out);
         summary(out);
+        justBack(out);
         out.close('}');
         return out.toString();
     }
@@ -267,5 +270,69 @@ final class ParityExportRouteMap {
         for (boolean rides : new boolean[]{false, true}) for (boolean card : new boolean[]{false, true})
             out.open('[').bool(rides).bool(card).str(JustBackBasemap.summary(rides, card, "Apple Maps", "Off", "Last ride")).close(']');
         out.close(']');
+    }
+
+    // ---------------------------------------------------------------- JustBackBasemap geometry
+
+    private static void justBack(ParityExport.Json out) {
+        Random random = new Random(4807);
+        out.key("justBack").open('{');
+        out.key("boxes").open('[');
+        for (int c = 0; c < 120; c++) {
+            int n = c % 10 == 0 ? 1 : 2 + random.nextInt(63);
+            double[] lat = new double[n], lon = new double[n];
+            double lat0 = random.nextDouble() * 170 - 85, lon0 = c % 7 == 0 ? 179.99 : random.nextDouble() * 360 - 180;
+            for (int i = 0; i < n; i++) {
+                lat[i] = Math.max(-90, Math.min(90, lat0 + random.nextGaussian() * 0.01));
+                double l = lon0 + random.nextGaussian() * 0.01;
+                lon[i] = l > 180 ? l - 360 : l < -180 ? l + 360 : l;
+            }
+            out.open('[').open('[');
+            for (double v : lat) out.dbl(v);
+            out.close(']').open('[');
+            for (double v : lon) out.dbl(v);
+            out.close(']').open('[');
+            for (double v : JustBackBasemap.box(lat, lon)) out.dbl(v);
+            out.close(']').close(']');
+        }
+        out.close(']');
+        out.key("world").open('[');
+        for (int c = 0; c < 200; c++) {
+            float w = c % 9 == 0 ? 0 : random.nextFloat(), h = c % 11 == 0 ? 0 : random.nextFloat();
+            float scale = c % 13 == 0 ? 0 : 20 + random.nextFloat() * 400;
+            double west = random.nextDouble(), north = random.nextDouble(), across = c % 5 == 0 ? 0 : random.nextDouble() * 1e-3, down = random.nextDouble() * 1e-3;
+            double[] box = {west, north, west + across, north + down};
+            float[] outline = {w, h};
+            double world = JustBackBasemap.world(outline, box, scale, 128);
+            out.open('[').num(Float.floatToRawIntBits(w)).num(Float.floatToRawIntBits(h)).num(Float.floatToRawIntBits(scale));
+            for (double v : box) out.dbl(v);
+            out.dbl(world).num(JustBackBasemap.tileZoom(world, 128, 19)).close(']');
+        }
+        out.close(']');
+        out.key("zoom").open('[');
+        for (int c = 0; c < 200; c++) {
+            double world = c % 17 == 0 ? 0 : 128 * Math.pow(2, random.nextDouble() * 26 - 1);
+            int max = 14 + random.nextInt(6);
+            out.open('[').dbl(world).num(max).num(JustBackBasemap.tileZoom(world, 128, max)).close(']');
+        }
+        out.close(']');
+        out.key("touches").open('[');
+        for (int c = 0; c < 400; c++) {
+            int n = 2 + random.nextInt(30);
+            float[] outline = new float[2 + 2 * n];
+            outline[0] = random.nextFloat(); outline[1] = random.nextFloat();
+            for (int i = 2; i < outline.length; i++) outline[i] = random.nextFloat();
+            float ox = random.nextFloat() * 40, oy = random.nextFloat() * 40, scale = 50 + random.nextFloat() * 250;
+            float left = 100 + random.nextFloat() * 200, top = 40 + random.nextFloat() * 160;
+            float[] rect = {left, top, left + 48, top + 48};
+            boolean hit = JustBackBasemap.touches(outline, ox, oy, scale, rect, 7);
+            out.open('[').open('[');
+            for (float v : outline) out.num(Float.floatToRawIntBits(v));
+            out.close(']').num(Float.floatToRawIntBits(ox)).num(Float.floatToRawIntBits(oy)).num(Float.floatToRawIntBits(scale));
+            for (float v : rect) out.num(Float.floatToRawIntBits(v));
+            out.bool(hit).close(']');
+        }
+        out.close(']');
+        out.close('}');
     }
 }

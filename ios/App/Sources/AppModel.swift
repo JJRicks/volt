@@ -59,6 +59,7 @@ final class AppModel: ObservableObject {
     private var connectionWatch: AnyCancellable?
     /// Scheduled charging and Charge done by (the Battery & charging page): one controller, a record per scooter.
     private(set) lazy var chargeSchedule = ChargeScheduleHub(model: self, defaults: settings)
+    private(set) lazy var estimateTips = EstimateTips(model: self) // Home's estimate tips (Charging/EstimateTips.swift)
     private(set) lazy var chargeAlerts = ChargeAlertHub(model: self, defaults: settings) // battery alerts (Views/Battery/ChargeAlertHub.swift)
     private(set) lazy var keepOn = KeepOnHub(model: self, defaults: settings) // keep on while charging (Views/Battery/KeepOnHub.swift)
     /// Charge recording, Charge history and what the saved charges teach (ChargeRecordingController; AppModel+Charging).
@@ -95,6 +96,12 @@ final class AppModel: ObservableObject {
         commandLog = CommandLog.open(diagnostics.appendingPathComponent(CommandLog.FILE_NAME))
         store = SavedScooterStore(storage: storage)
         keys = OwnerKeyStore(backend: secrets)
+        AppBackupStorage.finishPromotions(defaults: settings, promoted: { [keys] id in
+            // Promoted: a copy still waiting is the saved key's bytes, so it goes (its role with it, once it's gone).
+            let done = keys.promoted(id)
+            if done == true { keys.discardPending(for: id) }
+            return done
+        }, pendingGone: { [keys] in keys.pendingGone($0) })
         self.bluetooth = bluetooth
         self.makeScheduler = makeScheduler
         saved = store.scooters
@@ -143,10 +150,22 @@ final class AppModel: ObservableObject {
     /// The new key already waiting for this scooter's owner check that adding `keyText` would replace or drop, so Add
     /// shows it (masked, with reveal and Copy) and waits for the owner to confirm they've saved it. Nil: nothing at risk
     /// (no pending key, or the same key typed again, which just keeps it).
-    func pendingKeyAtRisk(_ sighting: ScanSighting, keyText: String) -> String? {
+    /// The key and its role count together (#777 r3): the same bytes given in the other role would change the waiting
+    /// key's role, so it is shown too. `role` nil: a bare key, which keeps the waiting key's role.
+    func pendingKeyAtRisk(_ sighting: ScanSighting, keyText: String, role: Int? = nil) -> String? {
         guard let existing = ScooterMatcher.match(sighting.candidate, among: store.scooters)?.scooter,
               let pending = keys.pendingKeyText(for: existing.id) else { return nil }
-        return pending == OwnerKeyText.normalize(keyText) ? nil : pending
+        guard pending == OwnerKeyText.normalize(keyText) else { return pending }
+        if let role, role != AppBackupStorage.pendingRole(defaults: settings, existing.id) { return pending }
+        return nil
+    }
+
+    /// A shared rider's key for a scooter saved with the owner's key: the words it is refused with (sharedOverOwner),
+    /// checked before anything else is shown (#777 r3: never behind the replace-waiting-key sheet).
+    func sharedOverOwner(_ sighting: ScanSighting, role: Int?) -> String? {
+        guard role == 1, let existing = ScooterMatcher.match(sighting.candidate, among: store.scooters)?.scooter,
+              keys.hasKey(for: existing.id), AppBackupStorage.profileRole(defaults: settings, existing.id) == 0 else { return nil }
+        return TextCatalog.string("ios_add_shared_over_owner", displayName(existing))
     }
 
     /// Add a scooter: saves the picked scooter (identifier, address, model ID) and its key, then connects to it.
@@ -175,14 +194,14 @@ final class AppModel: ObservableObject {
                             given: Int?) throws -> SavedScooter {
         if let existing = ScooterMatcher.match(sighting.candidate, among: store.scooters)?.scooter {
             let typedKey = OwnerKeyText.normalize(keyText)
-            let role = given ?? (typedKey != nil && keys.keyText(for: existing.id) == typedKey
-                ? AppBackupStorage.profileRole(defaults: settings, existing.id)
-                : typedKey != nil && keys.pendingKeyText(for: existing.id) == typedKey
-                    ? AppBackupStorage.pendingRole(defaults: settings, existing.id) : 0)
-            if role == 1, keys.hasKey(for: existing.id), AppBackupStorage.profileRole(defaults: settings, existing.id) == 0 {
-                throw AddError.sharedOverOwner(TextCatalog.string("ios_add_shared_over_owner", displayName(existing)))
-            }
-            if pendingKeyAtRisk(sighting, keyText: keyText) != nil,
+            // A bare key keeps the role it already has here: a waiting key's own first (the newer intent), then the
+            // saved key's, then, for a profile with no key yet (a restored one), the profile's; else the owner's.
+            let role = given ?? (typedKey != nil && keys.pendingKeyText(for: existing.id) == typedKey
+                ? AppBackupStorage.pendingRole(defaults: settings, existing.id)
+                : typedKey != nil && keys.keyText(for: existing.id) == typedKey || !keys.hasKey(for: existing.id)
+                    ? AppBackupStorage.profileRole(defaults: settings, existing.id) : 0)
+            if let why = sharedOverOwner(sighting, role: role) { throw AddError.sharedOverOwner(why) }
+            if pendingKeyAtRisk(sighting, keyText: keyText, role: given) != nil,
                !ForgetGate.mayForget(hasKey: true, ownerConfirmedSaved: pendingKeySaved) {
                 throw AddError.pendingKeyNotSaved
             }
@@ -191,10 +210,14 @@ final class AppModel: ObservableObject {
             if !keys.hasKey(for: existing.id) {
                 // No saved key (none yet, or a Forget interrupted with only a pending key left): the typed key becomes
                 // the saved one, with its role, and a pending key goes (shown and confirmed above when it differs).
-                try keys.save(keyText, for: existing.id)
+                let before = AppBackupStorage.profileRole(defaults: settings, existing.id)
+                AppBackupStorage.setProfileRole(defaults: settings, existing.id, role: role)
+                do { try keys.save(keyText, for: existing.id) } catch {
+                    AppBackupStorage.setProfileRole(defaults: settings, existing.id, role: before)
+                    throw error
+                }
                 keys.discardPending(for: existing.id)
                 AppBackupStorage.setPendingRole(defaults: settings, existing.id, role: nil)
-                AppBackupStorage.setProfileRole(defaults: settings, existing.id, role: role)
             } else if typed != nil, keys.pendingKeyText(for: existing.id) == typed {
                 // The same new key again: it keeps waiting for the owner check, now in the role it was given.
                 AppBackupStorage.setPendingRole(defaults: settings, existing.id, role: role)
@@ -205,8 +228,14 @@ final class AppModel: ObservableObject {
             } else {
                 // A new key, or the saved key in the other role (an owner's key typed for a shared rider's record):
                 // it waits for the owner check with its role; the saved key and role stay until it passes.
-                try keys.savePending(keyText, for: existing.id)
+                // The role first: a stop between the two leaves a role with no waiting key, which nothing reads.
+                let before = AppBackupStorage.pendingRoleEntry(defaults: settings, existing.id)
                 AppBackupStorage.setPendingRole(defaults: settings, existing.id, role: role)
+                do { try keys.savePending(keyText, for: existing.id) } catch {
+                    // The key that was waiting (if any) still is, in its own role.
+                    AppBackupStorage.setPendingRole(defaults: settings, existing.id, role: before)
+                    throw error
+                }
             }
             store.record(existing.id, peripheralID: sighting.id, address: sighting.address, advertisedPid: sighting.advertisedPid)
             if !trimmedName.isEmpty, var s = store.scooter(existing.id) {
@@ -345,22 +374,31 @@ final class AppModel: ObservableObject {
         }
         c.onOpened = { [weak c] serial, candidate, pid in
             SetupAcceptance.record(id, settings: settings)
-            // The owner check passed: a new key from Add becomes the saved one, and its role the profile's. The role is
-            // written first, while the waiting key still decides what is sent (roleFor), so a stop between the two never
-            // leaves the new key under the old role; a promotion that didn't happen puts the old role back. A promoted
-            // key is never one Volt made, so a made-key record the profile held goes with the key it replaced (#785).
+            // The owner check passed: a new key from Add becomes the saved one, and its role the profile's, journalled
+            // (setPromoting) so a stop between the two is finished at launch: the profile's role changes only after the
+            // key did, and never labels the old key. A promoted key is never one Volt made, so a made-key record the
+            // profile held goes with the key it replaced (#785).
             if keys.hasPending(for: id) {
+                let role = AppBackupStorage.pendingRole(defaults: settings, id)
+                // The waiting key's text, read before its promotion: an account number's key gets its route word once
+                // it is the saved key (AccountKeyOffers.pendingRoute, #773).
                 let promoting = keys.pendingKeyText(for: id)
-                let before = AppBackupStorage.profileRole(defaults: settings, id)
-                AppBackupStorage.setProfileRole(defaults: settings, id, role: AppBackupStorage.pendingRole(defaults: settings, id))
+                AppBackupStorage.setPromoting(defaults: settings, id, role: role)
                 keys.promotePending(for: id)
-                if keys.hasPending(for: id) { AppBackupStorage.setProfileRole(defaults: settings, id, role: before) }
-                else {
-                    AppBackupStorage.setPendingRole(defaults: settings, id, role: nil)
-                    MadeKeyPromptHost.retired(id, settings: settings)
-                    // An account number's key gets its route word now that it's the saved key (AccountKeyOffers.pendingRoute).
-                    if let promoting { AccountKeyOffers.promoted(defaults: settings, id, key: promoting) }
+                // Not known (a key couldn't be read): the journal stays, and the next launch finishes it (#789 r2).
+                if let done = keys.promoted(id) {
+                    if done {
+                        keys.discardPending(for: id) // the same bytes as the saved key now, when only the delete failed
+                        AppBackupStorage.finishPromotion(defaults: settings, id, role: role, pendingGone: keys.pendingGone(id))
+                        MadeKeyPromptHost.retired(id, settings: settings)
+                        if let promoting { AccountKeyOffers.promoted(defaults: settings, id, key: promoting) }
+                    }
+                    AppBackupStorage.setPromoting(defaults: settings, id, role: nil)
                 }
+            } else {
+                // The saved key passed (a Find it nearby connection too, which skips onOwnerAccepted): a made key
+                // waiting for its owner check may have its popup now (#785 r1).
+                MadeKeyPromptHost.accepted(id, settings: settings)
             }
             store.record(id, peripheralID: candidate?.peripheralID, address: candidate?.hardwareAddress, advertisedPid: pid, serial: serial)
             // Find it nearby: the saved serial answered at the new address, which replaces the old (Views/Setup).
@@ -401,8 +439,9 @@ final class AppModel: ObservableObject {
             // A new key is dropped only when the scooter refused it; any other stop (another scooter, unsupported
             // firmware...) keeps it for the next attempt and shows the real failure. The saved key was never touched.
             guard case .ownerRejected = failure, keys.hasPending(for: id) else { return nil }
-            AppBackupStorage.setPendingRole(defaults: settings, id, role: nil)
+            // The key goes first, then its role: a key that survives a failed removal keeps the role it is sent with.
             keys.discardPending(for: id)
+            if !keys.hasPending(for: id) { AppBackupStorage.setPendingRole(defaults: settings, id, role: nil) }
             return keys.hasKey(for: id) ? L.keptPreviousKey : nil
         }
         return c
