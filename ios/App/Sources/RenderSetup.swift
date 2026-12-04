@@ -8,6 +8,7 @@
 //   -voltRender charging-early | charging-mid | charging-top    the dashboard while charging: 22% to 100%, 55% to an
 //                                                               80% limit, 96.5% to 100% in the tapering finish
 //   -voltRender charging-mid-note                              charging-mid with the time tile's long-press note open
+//   -voltBarHold <percent>                                     with a charging scene: the track's mark held at that value
 //   -voltRender controls-lastknown@<page>                      Controls after a status that lacks Low Battery Mode's
 //                                                               field (from ~2 s; the next status read shows it)
 //   -voltRender controls-lastknown-speed@<page>                the same from Maximum speed's field on (its card grey)

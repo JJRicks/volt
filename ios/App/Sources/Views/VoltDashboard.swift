@@ -152,7 +152,7 @@ struct VoltDashboard: View {
                 .accessibilityHidden(true)
             ChargingHero(display: charging ?? .layoutStandIn(), preferred: state.chargeTimePreferred, switchTime: switchChargeTime,
                          area: area, photoKey: ModelRegistry.photo(model.homeDescriptor), photo: ParkedPhoto.image(for: model.homeDescriptor),
-                         screen: window, animates: charging != nil && scenePhase == .active,
+                         screen: window, animates: charging != nil && scenePhase == .active, interactive: charging != nil,
                          below: charging == nil ? nil : AnyView(KeepOnHomeLines(hub: model.keepOn, minutesLeft: connection?.minutesLeft, shown: true)))
                 .frame(height: area, alignment: .top)
                 .opacity(charging == nil ? 0 : 1)

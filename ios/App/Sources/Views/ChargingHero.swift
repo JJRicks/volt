@@ -25,6 +25,8 @@ struct ChargingHero: View {
     var screen: CGSize = .zero
     /// The view is on screen while charging: the picture's pulses and the glow's breathing run.
     var animates: Bool = false
+    /// Home's own charging view (not its measuring copy): the track's mark can be dragged (ChargeBarTrack).
+    var interactive = false
     /// Under the tiles: Keep the scooter on's line and suggestion (KeepOnHomeLines), as Android's rows hold them.
     var below: AnyView? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -168,7 +170,12 @@ struct ChargingHero: View {
                     .frame(width: width)
                     .offset(y: s.percentTop)
             }
-            if plan.track {
+            if plan.track && interactive {
+                // The draggable mark's track (ChargeBarViews): its band centred on the track's line.
+                ChargeBarTrack(level: display.level, limit: display.limit, dark: dark)
+                    .frame(width: width, height: ChargeBarTrack.band)
+                    .offset(y: s.trackFoot - Self.track / 2 - Self.tick - ChargeBarTrack.floor)
+            } else if plan.track {
                 CleanChargeTrack(level: display.level, limit: display.limit, dark: dark)
                     .frame(width: width, height: Self.track + 2 * Self.tick)
                     .offset(y: s.trackFoot - Self.track - 2 * Self.tick)
