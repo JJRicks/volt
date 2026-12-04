@@ -162,6 +162,9 @@ public final class Session {
     public static let silenceLimitMs: Int64 = 12_000
 
     public weak var delegate: SessionDelegate?
+    /// How long the battery reads wait after the last ones (ConnectionSettings.batteryReadIntervalMs: Telemetry refresh,
+    /// 2 s while recording), read at every poll tick as BleController.pollTick reads poll_interval_ms. Nil: every tick.
+    public var batteryReadIntervalMs: (() -> Int64)?
     public let telemetry = Telemetry()
     public private(set) var state: SessionState = .idle
     /// The scooter's serial, once read after the owner check.
@@ -719,9 +722,12 @@ public final class Session {
         let policy = currentPolicy()
         policy.tick(nowMs: now)
         send(.read(.vehicle))
-        if lastBatteryMs < 0 || now - lastBatteryMs >= Session.pollIntervalMs {
+        // BleController.pollTick judges the battery reads on now() (elapsedRealtime): time asleep counts, so after a
+        // sleep they go out at the first tick rather than an interval of awake time later.
+        let wallNow = scheduler.nowMs
+        if lastBatteryMs < 0 || wallNow - lastBatteryMs >= (batteryReadIntervalMs?() ?? Session.pollIntervalMs) {
             for command in policy.periodicBattery() { send(.read(command)) }
-            lastBatteryMs = now
+            lastBatteryMs = wallNow
         }
         lastPollMs = now
         schedulePoll()

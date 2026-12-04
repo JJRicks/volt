@@ -399,8 +399,48 @@ final class RideController: ObservableObject {
             } catch { recorder?.repairBeforeStop = true; failed = true; return nil }
         }
         if failed { stopFailed(); return }
-        if let outcome { stopped(outcome) }
+        if let outcome {
+            // Before the stop's work policy: the link stays for the charge recording (ScooterService's chargeEndHolds,
+            // CHARGE_END_KEEP_MS), then the policy runs again.
+            if outcome.reason == RideStore.stopCharging { holdAfterChargeEnd(now) }
+            stopped(outcome)
+        }
     }
+
+    /// ScooterService.CHARGE_END_KEEP_MS: how long a charge that ended the ride keeps the link, out of sight too.
+    static let chargeEndKeepMs: Int64 = 60_000
+    /// Until when (policy clock) a charge that ended the ride keeps the link (chargeEndKeepUntil); 0 none.
+    private(set) var chargeEndKeepUntil: Int64 = 0
+    /// AppModel: the charge-end hold ran out, so the work policy runs again (Android's postDelayed applyWorkPolicy).
+    var onChargeEndHoldEnded: (() -> Void)?
+
+    private func holdAfterChargeEnd(_ now: Int64) {
+        chargeEndKeepUntil = now + RideController.chargeEndKeepMs
+        clock.after(RideController.chargeEndKeepMs + 250) { [weak self] in self?.onChargeEndHoldEnded?() }
+        // iOS may end Volt inside the minute; a Bluetooth relaunch takes back what's left of it (restoreChargeEndHold).
+        settings.set(NSNumber(value: wallClock() + RideController.chargeEndKeepMs), forKey: RideController.chargeEndKeepKey)
+    }
+
+    /// The charge-end hold's end on the wall clock, for a relaunched process (this phone only, never backed up).
+    static let chargeEndKeepKey = "ios_charge_end_keep_until"
+
+    /// A Bluetooth relaunch (Restoration.decide): the rest of a charge-end hold the ended process had, so the link it
+    /// takes back stays to the end of that minute rather than ten seconds, as Android's process, never ended, keeps it.
+    func restoreChargeEndHold() {
+        let until = (settings.object(forKey: RideController.chargeEndKeepKey) as? NSNumber)?.int64Value ?? 0
+        let left = until - wallClock()
+        guard left > 0, left <= RideController.chargeEndKeepMs else {
+            settings.removeObject(forKey: RideController.chargeEndKeepKey)
+            return
+        }
+        let now = clock.nowMs
+        guard chargeEndKeepUntil < now + left else { return }
+        chargeEndKeepUntil = now + left
+        clock.after(left + 250) { [weak self] in self?.onChargeEndHoldEnded?() }
+    }
+
+    /// ScooterService.chargeEndHolds: the hold is running and no charge recording has started yet.
+    func chargeEndHolds(nowMs: Int64, chargeRecording: Bool) -> Bool { chargeEndKeepUntil > nowMs && !chargeRecording }
 
     /// Auto-record while Volt is on screen (its background switch waits for the background lane).
     private func observeAutoStart(_ f: Facts, now: Int64) {

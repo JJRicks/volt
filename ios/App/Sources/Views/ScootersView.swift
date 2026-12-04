@@ -1,7 +1,7 @@
 // My scooters (Settings › My scooters, HubPages.SETTINGS_SCOOTERS), as Android's (MoreScreen's scooter list): "Add a
 // scooter" first, then a card per saved scooter with its name, the "Current" pill (the active scooter) and connection
-// state, the model, and a Connect or Disconnect button; then Connection & recording's "Connect automatically" and
-// "Stay connected in background".
+// state, the model, and a Connect or Disconnect button; then Connection & recording's "Telemetry refresh", "Connect
+// automatically" and "Stay connected in background".
 // Tapping a card or its Connect makes that scooter the active one, connects, and goes back to Home, as Android does.
 
 import SwiftUI
@@ -72,10 +72,13 @@ struct ScootersView: View {
                             find: findAction(row.id))
             }
 
-            // Connection & recording (moved here from App preferences on Android): Connect automatically, then Stay
-            // connected in background with Android's sub-line. Telemetry refresh isn't ported yet (nav-STATE.md).
+            // Connection & recording (moved here from App preferences on Android): Telemetry refresh with its value,
+            // Connect automatically, then Stay connected in background with Android's sub-line.
             SettingsLabel(text: L.connectionSection)
             SettingsGroup {
+                SettingsActionRow(title: L.telemetryRefresh, value: ConnectionSettings.refreshValue(model.refreshMs),
+                                  identifier: "telemetry-refresh") { router.settingsSheet = .telemetryRefresh }
+                Divider().overlay(VoltPalette.outline).padding(.leading, 18)
                 SettingsToggleRow(title: L.autoConnect, isOn: Binding(get: { model.autoConnect }, set: { model.autoConnect = $0 }))
                 Divider().overlay(VoltPalette.outline).padding(.leading, 18)
                 SettingsToggleRow(title: L.backgroundConnection, subtitle: L.backgroundConnectionSub,
@@ -100,6 +103,108 @@ struct ScootersView: View {
             // The sheet covers the window's overlay: "Stop the recording first" shows on the sheet itself.
             .overlay(alignment: .bottom) { RideOverlay() }
             .environmentObject(model)
+        }
+    }
+}
+
+/// MoreScreen.telemetryRate: "Rides always 2 s", then 2, 5 or 10 seconds; a choice is saved at once (the dialog stays
+/// open), Done closes it.
+struct TelemetryRefreshSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let selection = Binding(get: { ConnectionSettings.refreshChoice(model.refreshMs) },
+                                set: { model.refreshMs = ConnectionSettings.refreshChoicesMs[$0] })
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(L.telemetryRefreshRides).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    TelemetryRefreshChoices(selection: selection)
+                }
+            }
+            .padding(.horizontal, VoltMetrics.pageSide)
+            .padding(.top, 8)
+            .background(VoltPalette.background.ignoresSafeArea())
+            .navigationTitle(L.telemetryRefresh)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// The three choices side by side in Volt's type (Android's SegmentedSelector), or, when they don't fit at the text size
+/// drawn (Volt's own Text size and the iPhone's together), one under another: never a word cut or squeezed.
+struct TelemetryRefreshChoices: View {
+    @Binding var selection: Int
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            RefreshSegments(selection: $selection)
+            RefreshChoiceList(selection: $selection)
+        }
+        .accessibilityIdentifier("telemetry-refresh-choice")
+    }
+}
+
+private struct RefreshSegments: View {
+    @Binding var selection: Int
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(L.telemetryRefreshChoices.enumerated()), id: \.offset) { index, words in
+                Button { selection = index } label: {
+                    Text(words)
+                        .font(VoltType.body.font)
+                        .foregroundStyle(VoltPalette.text)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 10).padding(.vertical, 8)
+                        .frame(maxWidth: .infinity)
+                        .background(Capsule().fill(index == selection ? VoltPalette.raised : Color.clear))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(index == selection ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(Capsule().fill(VoltPalette.surface))
+        .overlay(Capsule().strokeBorder(VoltPalette.outline, lineWidth: 1))
+    }
+}
+
+/// Telemetry refresh's choices one under another, the chosen one ticked.
+private struct RefreshChoiceList: View {
+    @Binding var selection: Int
+
+    var body: some View {
+        VoltCard(padding: 0) {
+            VStack(spacing: 0) {
+                ForEach(Array(L.telemetryRefreshChoices.enumerated()), id: \.offset) { index, words in
+                    if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1).padding(.leading, VoltMetrics.cardPadding) }
+                    Button { selection = index } label: {
+                        HStack {
+                            Text(words)
+                                .font(VoltType.rowTitle.font)
+                                .foregroundStyle(VoltPalette.text)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 8)
+                            if index == selection {
+                                Image(systemName: "checkmark").foregroundStyle(VoltPalette.accentText).accessibilityHidden(true)
+                            }
+                        }
+                        .padding(.horizontal, VoltMetrics.cardPadding)
+                        .padding(.vertical, VoltMetrics.rowPaddingVertical)
+                        .frame(minHeight: VoltMetrics.rowMinHeight)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(index == selection ? .isSelected : [])
+                }
+            }
         }
     }
 }
