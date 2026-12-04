@@ -17,6 +17,8 @@ struct DataChartCanvas: View {
     var live = false
     /// The chart's height: ChartView's 210 dp minimum, or the live card's 180 dp.
     var height: CGFloat = 210
+    /// What the chart shows, said first (a Home chart's reading and window: "Battery power · 15 minutes").
+    var name: String? = nil
     @State private var selected: Int?
 
     var body: some View {
@@ -36,7 +38,9 @@ struct DataChartCanvas: View {
         .onChange(of: series.points.count) { _, count in if let s = selected, s >= count { selected = count > 0 ? count - 1 : nil } }
     }
 
-    private var spoken: String {
+    private var spoken: String { [name, described].compactMap { $0 }.joined(separator: ", ") }
+
+    private var described: String {
         if loading { return L.statsChartLoading }
         if let s = selected, s < series.points.count {
             let p = series.points[s]
