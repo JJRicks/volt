@@ -96,6 +96,26 @@ final class PhoneJournalParityTests: XCTestCase {
                         XCTAssertEqual(v.segment, e[2] as! Int, "\(name) \(line.key)")
                     }
                 }
+                // forRide's own two lines: GPS accuracy and the distance (the GPS track's: this ride has no odometer).
+                let lines = RideChartData.forRide(scooter, phone: track, miles: c["miles"] as! Bool, fullDetail: c["full"] as! Bool)
+                func bits(_ x: Double?) -> String? { x.map { String($0.bitPattern, radix: 16) } }
+                func javaBits(_ any: Any?) -> String? { (any as? String).map { String(UInt64($0, radix: 16)!, radix: 16) } }
+                for (k, expect) in zip([8, 9], c["forRide"] as! [[String: Any]]) {
+                    let line = lines[k]
+                    XCTAssertEqual(line.key, expect["key"] as? String, name)
+                    XCTAssertEqual(line.label, expect["label"] as? String, name)
+                    XCTAssertEqual(line.unit, expect["unit"] as? String, name)
+                    XCTAssertEqual(line.index, expect["index"] as? Int, name)
+                    XCTAssertEqual(bits(line.min), javaBits(expect["min"]), "\(name) \(line.key) min")
+                    XCTAssertEqual(bits(line.max), javaBits(expect["max"]), "\(name) \(line.key) max")
+                    let values = expect["values"] as! [[Any]]
+                    XCTAssertEqual(line.values.count, values.count, "\(name) \(line.key)")
+                    for (v, e) in zip(line.values, values) {
+                        XCTAssertEqual(v.time, Int64(e[0] as! Int), "\(name) \(line.key)")
+                        XCTAssertEqual(bits(v.value), javaBits(e[1]), "\(name) \(line.key) at \(v.time)")
+                        XCTAssertEqual(v.segment, e[2] as! Int, "\(name) \(line.key)")
+                    }
+                }
                 cases += 1
             }
         }

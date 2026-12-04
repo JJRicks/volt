@@ -772,9 +772,12 @@ final class RideController: ObservableObject {
     /// When the last recording stopped (wall ms; -1 for none this run): RideStore.lastStopWallMs, which Home's
     /// recording moment holds its ride by until Just back finds it (HomeMoment.holdRecording).
     private(set) var lastStopWallMs: Int64 = -1
+    /// Whether the last ride stopped was kept: a discarded one (held for Undo) never counts as saved, however soon after
+    /// a saved one's stop it came (#776 r2).
+    private(set) var lastStopKept = false
     /// A kept ride stopped within the hand-off's few seconds (HomeMoment.handoffMs): Home's clock looks every second.
     var stopRecent: Bool {
-        guard lastStopWallMs >= 0 else { return false }
+        guard lastStopKept, lastStopWallMs >= 0 else { return false }
         let (since, overflow) = wallClock().subtractingReportingOverflow(lastStopWallMs)
         return !overflow && since >= 0 && since < HomeMoment.handoffMs
     }
@@ -811,6 +814,7 @@ final class RideController: ObservableObject {
         // RideStore.lastStopWallMs: only a kept ride's stop (a discarded one, held for Undo, leaves it as it was, so
         // nothing reads it as a saved ride), and at the ride's own end: an automatic end that ran while Volt was
         // suspended saved the ride at its deadline, which Home's hand-off measures from (#766 r2 F02).
+        if let outcome { lastStopKept = !outcome.discarded }
         if let outcome, !outcome.discarded {
             lastStopWallMs = libraryStop >= 0 ? libraryStop : wallClock()
             // The hand-off's window ends: Home picks its slower clock again (#766 r2 F03).
@@ -927,6 +931,8 @@ final class RideController: ObservableObject {
 
     /// A message for a moment from elsewhere in the app (a refused scooter change).
     func notify(_ text: String) { say(text) }
+    /// The same, for Android's long toast (3.5 s).
+    func notifyLong(_ text: String) { say(text, long: true) }
 
     private func say(_ text: String, long: Bool = false) {
         messageSerial += 1

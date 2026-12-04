@@ -78,8 +78,13 @@ struct DashboardState {
     let scooterOff: Bool
     /// The connection is stopped by the background pause (the iPhone's ten-second stop), not by a failure.
     let paused: Bool
+    /// Not connected or connecting, with a release held (DashboardScreen.updateStatus: "Release not confirmed").
+    let held: Bool
     let isSimulated: Bool
     let lastSeen: Date?
+    /// When the battery reading on show was read (DashboardScreen.overviewSpoken's charge.capturedWallMs): this session's
+    /// own reading's time, else the kept level's (ScooterConnection.shownBatteryWallMs); nil without one.
+    let batterySeen: Date?
     let r: DashboardReadings
     /// The lock bar and the Controls page (ControlPanel).
     let controls: ControlPanel.Snapshot
@@ -129,11 +134,15 @@ struct DashboardState {
         default: bluetooth = nil
         }
         lastSeen = c.lastSeen
+        batterySeen = c.shownBatteryWallMs.flatMap { wall in
+            DisplayTime.shows(wall) ? Date(timeIntervalSince1970: Double(wall) / 1000) : nil
+        }
         ownerCheck = L.ownerCheck(c.ownerCheckVariant)
         let rt: CapabilityResolver.Runtime? = c.phase == .ready ? c.session?.runtime : nil
         scooterOff = rt.map { $0.scooterOff && !$0.offWordsSuspended } ?? false
         if case .closed = c.phase, c.pausedInBackground { paused = true } else { paused = false }
         isSimulated = c.isSimulated
+        held = !live && !busy && !c.isSimulated && c.releaseHeld()
         r = c.readings.shown(units: units, temperature: temperature)
         controls = c.controls
         lockBar = c.homeLockBar.noting(c.homeLockNote)
@@ -177,10 +186,11 @@ struct DashboardState {
     }
 
     /// The battery card's one description (DashboardScreen.overviewSpoken): the level or "not reported", the spoken
-    /// slot when there is one, and "last seen" with its time while the level is last known.
+    /// slot when there is one, and "last seen" with the battery reading's own time while the level is last known (#767 r1:
+    /// not the connection's latest report, which a status report alone can make newer).
     var batterySpoken: String {
         let said = rangeSpoken
-        let seen: String? = r.batteryPercent != nil && !r.batteryLive ? lastSeen.map { DashboardState.lastSeenText($0) }.flatMap { $0.isEmpty ? nil : $0 } : nil
+        let seen: String? = r.batteryPercent != nil && !r.batteryLive ? batterySeen.map { DashboardState.lastSeenText($0) }.flatMap { $0.isEmpty ? nil : $0 } : nil
         return DashboardState.overviewSpoken(level: r.batteryPercent, said: said, seen: seen)
     }
 
@@ -305,7 +315,7 @@ struct DashboardContent: View {
 
     /// Allow Bluetooth: iOS asks only once, so the route is the Settings app's page for Volt.
     private func openSettings() {
-        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+        if let url = URL(string: UIApplication.openSettingsURLString) { SubPageAway.shared.opened(url) }
     }
 }
 

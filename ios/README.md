@@ -127,6 +127,7 @@ The build goes to `/tmp/build` inside the container, so it never touches the Mac
 | `App/LastKnownReadings.swift` | `TelemetryHistory`'s "latest" snapshot as Home uses it: the last readings per saved scooter, kept every five seconds while connected and when the link ends, shown dimmed after a restart |
 | `Rides/` (range and rides) | `PowerSign`, `LiveRangeEstimator`, `RangeReadout`, `LearnedRangeEstimate`, `RangeSource`, `RangeFollowPolicy`, `RangeFigure` (numbers), `RideText`, `RideStore`'s summary maths and keep rule, the journal file (`RideJournal`, byte for byte) and the store on disk (`RideLibrary`, with `RideHold`'s Undo and `RideSummaryStore`'s saved summaries), `RideRecorder` (ScooterService's ride paths), `AutoStartPolicy`, `RideAutoStopPolicy`, `RideChargeRule`, `RideAutoEnds`, `RideTotals`, `RideTotalsLadder`, `RideAverages`, `ChartScale`, `RideChartData` (the scooter's series) |
 | `Prefs/` | `BackupRegistry`: every preference key and per-scooter prefix Android classifies (`PrefsRegistry`, in its order, by namespace), with Android's type, backup category, default and valid values; `Prefs` reads and writes them over `PrefStorage` (UserDefaults: app_settings keys under their own names, other namespaces as `<namespace>.<key>`; memory in tests). Not backups themselves. |
+| `Home/HubNav.swift`, `Home/WhatsNewNotes.swift` | `HubNav`'s rule for closing sub-pages after a minute away (`closeSubPages`, `subPagesOpen`, `awayExpired`, `awayClockStarts`); `WhatsNewNotes` and `VersionName.numbers`/`compare` (the What's new sheet's notes) |
 
 ### Not ported yet
 
@@ -142,7 +143,11 @@ Settings come from `ModelRegistry`'s per-model rules, with no fallback to the UT
 **How writes are gated.** The app asks the session for a model, control and value (`Session.change(_:to:)`,
 `lock(_:)`). `ControlWriter` asks `MutationGate` (`CapabilityResolver` on this model's rule, fresh status, the motion
 check and the value's domain) and only then builds the frame, through `WireCommands`, whose `WriteOpcode` has no case
-for releasing the scooter (0x50), the PIN (0x63, 0x7A), proximity unlock (0x61), firmware, unbind or reset. The
+for releasing the scooter (0x50), the PIN (0x63, 0x7A), proximity unlock (0x61), firmware, unbind or reset. The Security
+page's writes have their own path (`SecurityWrites.swift`): `Session.readPin`, `setPin`, `enablePin`, `setProximity` and
+`releaseOwner`, each through its own `MutationGate` kind (PIN_READ, PIN_SET, PIN_ENABLE, PROXIMITY, RELEASE: Java's rules,
+`CapabilityResolver.decideRelease` included) and BleController's checks before sending, sealed to its own opcode; firmware,
+unbind and reset still have none. The
 result is a `MutationFrame` with no public initialiser, sent as `OutboundFrame.change`: the session sends one at a
 time, checks it again just before it goes, lets nothing but reads, the owner check and that one change through
 `MutationGate.mayTransmit`, and confirms it by reading the setting back. volt-probe's `ReadOnlyAllowList` is unchanged
@@ -198,6 +203,16 @@ and refuses every such frame.
   value (not finite, beyond a four-byte field (2^32), a percentage outside 0...100) is dropped on restore.
 - **The advertised model ID comes from the manufacturer data**, which iOS hands over already parsed. Android's fallback
   to raw scan-record bytes has no counterpart.
+- **Sub-pages close after a minute away** as Android's (`Areas/SubPageAway.swift`), with the iPhone's counterparts of
+  its exceptions: setup and Add a scooter, anything Volt presents over its window (Android's own dialogs), a ride's
+  details (a dialog on Android, a page here), and a page that just opened another app. A restart always opens Home:
+  the iPhone keeps no page stack across launches. The clock lives with the process, so Android's boot count isn't kept.
+- **What's new shows only the installed version's notes**, from `ios/RELEASE-NOTES.md` (bundled whole). Android's sheet
+  also offers Clean Home (the iPhone has Clean only) and the background-recording notice. That notice is for an update
+  from a Volt without the switch, which no iPhone install is; a restore's notice, now that Recording settings has the
+  switch, is a follow-up. Android's sheet also links to the release page, which the iPhone app doesn't have yet, so a cut list doesn't say
+  "The release page has them all". It shows once after an update to a version with notes, never on a first install.
+  No version has notes yet, so it doesn't show.
 
 ## The app (`App/`)
 
@@ -283,7 +298,7 @@ or `ParityExport.main`), so exporters added in parallel don't conflict.
 | `connection-v1.json` | `WorkReasons` over all 64 reason combinations with every answer, the ten-second background deadline, and the Background connection switch's key, default and English (`tests/ParityExportConnection.java`) |
 | `app-v1.json` | Model names and drive-mode name tables for serial and model ID combinations, typed owner keys, the simulator's serial region (`tests/ParityExportApp.java`) |
 | `rides-v1.json` | `tests/ParityExportRides.java`: PowerSign sequences; the live range over LiveRangeScenarios' rides and hand-made edges (compared within 1e-9 relative: it uses `exp`); the learned range over LearnedRangeEstimateTest's fixtures; 59 rides' summaries, evidence and shown text from their journal rows; 60 short rides through the keep rule; six rides' chart series (preview and full); the automatic ends; the riding totals across midnight, week, month and DST edges; the ladder and the averages |
-| `text-v1.json` | From `tests/ParityExportText.java`: Java's `T` in all eleven languages (Android's folders, the folder's plural rules, the English fallback) for every formatted key and every plural at ten quantities, with distinct arguments (21,000+ cases); a SHA-256 per language over every plain key's text; `ScooterReadingLabels` (full, short, compact) for every Telemetry reading and group in every language. See "Text". |
+| `text-v1.json` | From `tests/ParityExportText.java`: Java's `T` in all eleven languages (Android's folders, the folder's plural rules, the English fallback) for every formatted key and every plural at ten quantities, with distinct arguments (21,000+ cases); a SHA-256 per plain key over its text in every language (`plainKeys`, one line per key, so pull requests adding different strings don't collide); `ScooterReadingLabels` (full, short, compact) for every Telemetry reading and group in every language. See "Text". |
 | `rides-recorder-v1.json` | `tests/ParityExportRideRecorder.java`: Java's `Double.toString` and `Double.valueOf` (about 16,000 numbers; 1e16 to 1e24 left out, where JDK 17 and 19+ print differently), the UTC stamp, CSV quoting and reading; 13 scripts through a real `RideStore` (samples, gaps, every stop reason, the short-ride rule with `RideHold`'s Undo and purge, rename, notes, delete, crashes with torn tails), whose journals Swift must write byte for byte and read into the same summaries; damaged journals and recovery; `AutoStartPolicy` (40 sequences, 6,000 steps) |
 | `rides-summary-v1.json` | `tests/ParityExportRideSummary.java`: `RideSummaryStore`'s entry files (`no_backup/rides-index/<id>.sum`) for 5 synthetic rides (short, long, gaps, switch-off, unfinished), with the analysis version and format number; Swift reads Java's entries into the same summaries and previews without a replay, writes the same bytes before compression, and never serves the unfinished ride |
 | `charging-v1.json` | From `tests/ParityExportCharging.java`: the charging layers' functions over grids (with `StockPackParity`'s cases), learned curves (synthetic evidence, and the committed owner charges through the production store) with their queries, 43 charges (33,483 readings) run frame by frame through the observers and the estimate (the committed owner charges, `StockVoltageReplayTrace`'s, synthetic ones), charge alert and measuring-window runs, and `FinishingCurve.from` over 87 finish recordings (valid, each rule broken, seeded damage). Its numbers are Java's `Double.toString`, which round-trips exactly. |

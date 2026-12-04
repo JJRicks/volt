@@ -189,10 +189,8 @@ struct WidgetReadings {
         if key == HomeReadings.odometer { return L.odometer }
         if key == "driving_mode" { return TextCatalog.string("dashboard_drive_mode") }
         if key == "remaining_range_km" { return TextCatalog.string("dashboard_estimated_range") }
-        let readings = connection.readings
-        if let metric = readings.groups.lazy.flatMap(\.metrics).first(where: { $0.key == key }) {
-            return VoltDashboard.readingLabel(metric, signed: readings.currentSigned)
-        }
+        // DashboardScreen.readingCaption over cardLabel, as Home's overview (#795 r1): no direction text on Home.
+        if connection.readings.groups.lazy.flatMap(\.metrics).contains(where: { $0.key == key }) { return VoltDashboard.cardLabel(key) }
         return HomeStylePage.name(key)
     }
 

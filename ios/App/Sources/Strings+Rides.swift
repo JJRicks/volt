@@ -241,6 +241,8 @@ extension L {
         case "elevation": return TextCatalog.string("readings_chart_elevation")
         case "gps_accel": return TextCatalog.string("readings_chart_gps_acceleration")
         case "wh_per_distance": return TextCatalog.string("readings_chart_energy_distance")
+        case "gps_accuracy": return TextCatalog.string("readings_chart_gps_accuracy")
+        case "gps_distance": return TextCatalog.string("readings_chart_gps_distance")
         default: return TextCatalog.string("readings_chart_distance")
         }
     }
