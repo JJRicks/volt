@@ -1037,7 +1037,7 @@ public final class Session {
         mutationSequence += 1
         mutation = Pending(frame: frame, token: mutationSequence, desiredPin: desiredPin)
         queued(frame)
-        queue.insert(.change(frame), at: 0)
+        queue.insert(Queued(frame: .change(frame), discovery: false), at: 0)
         pump()
         return .sent(frame)
     }
