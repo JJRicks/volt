@@ -366,6 +366,43 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, s.id), 0)
     }
 
+    /// #777 r2 F02: a shared rider typing their own saved key again (a bare key, no role given) keeps it, role 1, with
+    /// nothing waiting; a bare new key is the owner's.
+    func testTheSavedKeyTypedAgainKeepsItsRole() throws {
+        let m = model(ManualScheduler())
+        let shared = try m.add(sighting, keyText: "ABCDEF012345", name: "", role: 1)
+        _ = try m.add(sighting, keyText: "abcd ef01 2345", name: "")
+        XCTAssertFalse(m.keys.hasPending(for: shared.id))
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, shared.id), 1)
+        _ = try m.add(sighting, keyText: "860012345678", name: "")
+        XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, shared.id), 0)
+        // The waiting key typed again keeps its own role; given with a role, it takes that one.
+        _ = try m.add(sighting, keyText: "860012345678", name: "")
+        XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, shared.id), 0)
+        _ = try m.add(sighting, keyText: "860012345678", name: "", role: 1)
+        XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, shared.id), 1)
+    }
+
+    /// #777 r2 F01/F04: a backup saved while the key was a shared rider's no longer counts once the profile is the
+    /// owner's (restoring it would give a shared rider's access): Forget needs a new backup.
+    func testARoleChangeNeedsANewBackup() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let s = try m.add(sighting, keyText: "860012345678", name: "", role: 1)
+        AppBackup.recordSaved(settings: settings, keys: m.keys, s.id)
+        XCTAssertTrue(m.backupHoldsKeys(s.id))
+        _ = try m.add(sighting, keyText: "860012345678", name: "", role: 0) // the same bytes, now as the owner's
+        XCTAssertEqual(m.keys.pendingKeyText(for: s.id), "860012345678")
+        _ = setupTransport(m, owner: "860012345678")
+        m.connect(s.id, addPick: sighting.id, fresh: true)
+        clock.advance(3_000)
+        XCTAssertEqual(m.connection?.phase, .ready)
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, s.id), 0)
+        XCTAssertFalse(m.backupHoldsKeys(s.id), "the backup held it as a shared rider's")
+        XCTAssertFalse(m.forget(s.id), "Forget needs a new backup")
+        XCTAssertEqual(m.keys.keyText(for: s.id), "860012345678")
+    }
+
     /// F03: My scooters' model line ends " · Shared rider" for a shared rider's scooter (MoreScreen's card).
     func testMyScootersMarksASharedRidersScooter() throws {
         let m = model(ManualScheduler())

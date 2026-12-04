@@ -57,6 +57,13 @@ final class SetupSession: ObservableObject {
 
     /// The key's role: a made key is the owner's; typed or pasted text says (a shared rider's backup is role 1).
     var role: Int { madeKey != nil ? 0 : SetupFlow.identity(identityText).role }
+    /// The role the rider gave with the key: a backup line's (owner or shared rider), else none (a bare key is the
+    /// owner's, and the saved key typed again keeps its role: AppModel.add).
+    var givenRole: Int? {
+        guard madeKey == nil else { return nil }
+        let identity = SetupFlow.identity(identityText)
+        return identity.status == .backupOwner || identity.status == .backupShared ? identity.role : nil
+    }
 
     func makeKey() { madeKey = NewOwnerKey.generate() }
 

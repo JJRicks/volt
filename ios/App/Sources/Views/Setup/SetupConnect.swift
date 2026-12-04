@@ -85,7 +85,7 @@ struct SetupConnectView: View {
             return nil
         }
         let scooter: SavedScooter
-        do { scooter = try model.add(s, keyText: key, name: session.name, id: id, role: session.role) } catch {
+        do { scooter = try model.add(s, keyText: key, name: session.name, id: id, role: session.givenRole) } catch {
             if session.made { _ = try? records.write(NewOwnerKey.key(id.uuidString), nil) }
             session.error = L.saveFailed
             return nil

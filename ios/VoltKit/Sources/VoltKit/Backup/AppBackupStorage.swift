@@ -339,10 +339,17 @@ public final class AppBackupStorage: BackupRestoreStorage {
     /// The role of the key that just became the scooter's saved key (iPhone only: Android never changes a profile's key,
     /// so its role never changes either). The role always belongs to the key: an owner's key on a shared rider's record
     /// makes it the owner's, and the reverse, so no profile ever holds one role's key under the other.
+    /// A role that changes also drops the scooter's KeyBackups record: a backup saved before holds the key in the other
+    /// role (restoring it would give a shared rider's access for an owner's key), so Forget and Replace everything
+    /// need a new backup (Android's KeyBackups.dropped compares the role too; its fingerprint, kept byte-equal to
+    /// Android's for the records backups carry, can't).
     public static func setProfileRole(defaults: UserDefaults, _ id: UUID, role: Int) {
         var extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
         var more = OrderedMap<BackupJsonValue>()
         if let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case let .object(kept) = parsed { more = kept }
+        if profileRole(defaults: defaults, id) != (role == 1 ? 1 : 0) {
+            _ = UserDefaultsPrefStorage(defaults).set(nil, "app_settings", KeyBackups.key(id.uuidString))
+        }
         if role != 1, more["role"] == nil { return } // no role field already reads as the owner's
         more.put("role", .long(role == 1 ? 1 : 0))
         extras[id.uuidString] = MaintenanceJson.write(.object(more))

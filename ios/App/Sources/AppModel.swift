@@ -133,13 +133,15 @@ final class AppModel: ObservableObject {
     /// owner check, so a mistyped key never replaces the one that works. A key already waiting is replaced or dropped
     /// only once the owner confirms they've saved it (pendingKeyAtRisk); otherwise this throws pendingKeyNotSaved.
     @discardableResult
+    /// `role`: the key's role when the rider gave one (a backup line's); nil for a bare key, which is the owner's,
+    /// except the saved key typed again, which keeps its saved role (and a waiting key typed again, its own).
     func add(_ sighting: ScanSighting, keyText: String, name: String, pendingKeySaved: Bool = false, id: UUID? = nil,
-             role: Int = 0) throws -> SavedScooter {
+             role: Int? = nil) throws -> SavedScooter {
         // MoreScreen.canChangeScooter first: nothing is saved and the active scooter stays while a ride records.
         if let why = scooterChangeUnavailable() { throw AddError.changeUnavailable(why) }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let added = try addScooter(sighting, keyText: keyText, trimmedName: trimmedName, pendingKeySaved: pendingKeySaved, id: id,
-                                   role: role == 1 ? 1 : 0)
+                                   given: role.map { $0 == 1 ? 1 : 0 })
         // Android's ScooterProfiles.create selects the new profile: it becomes the one Home shows.
         select(added.id)
         return added
@@ -149,8 +151,13 @@ final class AppModel: ObservableObject {
     /// saved scooter a new key waits with its own role (AppBackupStorage.pendingRole), the owner check sends that role,
     /// and the profile takes it only when the key passes. A shared rider's key never waits to replace an owner's key.
     private func addScooter(_ sighting: ScanSighting, keyText: String, trimmedName: String, pendingKeySaved: Bool, id: UUID?,
-                            role: Int) throws -> SavedScooter {
+                            given: Int?) throws -> SavedScooter {
         if let existing = ScooterMatcher.match(sighting.candidate, among: store.scooters)?.scooter {
+            let typedKey = OwnerKeyText.normalize(keyText)
+            let role = given ?? (typedKey != nil && keys.keyText(for: existing.id) == typedKey
+                ? AppBackupStorage.profileRole(defaults: settings, existing.id)
+                : typedKey != nil && keys.pendingKeyText(for: existing.id) == typedKey
+                    ? AppBackupStorage.pendingRole(defaults: settings, existing.id) : 0)
             if role == 1, keys.hasKey(for: existing.id), AppBackupStorage.profileRole(defaults: settings, existing.id) == 0 {
                 throw AddError.sharedOverOwner(TextCatalog.string("ios_add_shared_over_owner", displayName(existing)))
             }
@@ -192,7 +199,7 @@ final class AppModel: ObservableObject {
                                    advertisedPid: sighting.advertisedPid ?? "")
         try keys.save(keyText, for: scooter.id)
         // A shared rider's key is saved as role 1 (ScooterProfiles.create(name, identity, role)), before any connection.
-        AppBackupStorage.setNewProfileRole(defaults: settings, scooter.id, role: role)
+        AppBackupStorage.setNewProfileRole(defaults: settings, scooter.id, role: given ?? 0)
         store.put(scooter)
         return scooter
     }
@@ -301,12 +308,15 @@ final class AppModel: ObservableObject {
         }
         c.onOpened = { [weak c] serial, candidate, pid in
             SetupAcceptance.record(id, settings: settings)
-            // The owner check passed: a new key from Add becomes the saved one, and its role the profile's.
-            let pendingRole = keys.hasPending(for: id) ? AppBackupStorage.pendingRole(defaults: settings, id) : nil
-            keys.promotePending(for: id)
-            if let pendingRole, !keys.hasPending(for: id) {
-                AppBackupStorage.setProfileRole(defaults: settings, id, role: pendingRole)
-                AppBackupStorage.setPendingRole(defaults: settings, id, role: nil)
+            // The owner check passed: a new key from Add becomes the saved one, and its role the profile's. The role is
+            // written first, while the waiting key still decides what is sent (roleFor), so a stop between the two never
+            // leaves the new key under the old role; a promotion that didn't happen puts the old role back.
+            if keys.hasPending(for: id) {
+                let before = AppBackupStorage.profileRole(defaults: settings, id)
+                AppBackupStorage.setProfileRole(defaults: settings, id, role: AppBackupStorage.pendingRole(defaults: settings, id))
+                keys.promotePending(for: id)
+                if keys.hasPending(for: id) { AppBackupStorage.setProfileRole(defaults: settings, id, role: before) }
+                else { AppBackupStorage.setPendingRole(defaults: settings, id, role: nil) }
             }
             store.record(id, peripheralID: candidate?.peripheralID, address: candidate?.hardwareAddress, advertisedPid: pid, serial: serial)
             // Find it nearby: the saved serial answered at the new address, which replaces the old (Views/Setup).
@@ -336,8 +346,8 @@ final class AppModel: ObservableObject {
             // A new key is dropped only when the scooter refused it; any other stop (another scooter, unsupported
             // firmware...) keeps it for the next attempt and shows the real failure. The saved key was never touched.
             guard case .ownerRejected = failure, keys.hasPending(for: id) else { return nil }
-            keys.discardPending(for: id)
             AppBackupStorage.setPendingRole(defaults: settings, id, role: nil)
+            keys.discardPending(for: id)
             return keys.hasKey(for: id) ? L.keptPreviousKey : nil
         }
         return c
