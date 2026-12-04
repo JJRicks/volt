@@ -62,6 +62,7 @@ ios/VoltKit/Sources/VoltKit/Crypto.swift	3	error messages
 ios/VoltKit/Sources/VoltKit/Dashboard/AndroidJSON.swift	26	org.json's exception messages, kept for parity with Android's JSONException texts; never shown
 ios/VoltKit/Sources/VoltKit/Dashboard/DashboardConfig.swift	48	DashboardConfig's IllegalArgumentException messages and saved English data (default titles), as Android keeps them; titles are shown through DashboardConfig.displayTitle's catalog names
 ios/VoltKit/Sources/VoltKit/Dashboard/DashboardDefaults.swift	13	DefaultDashboard/AllWidgetsDashboard's saved titles and note, English data in Android's saved form (byte-equal parity); shown through displayTitle's catalog names
+ios/VoltKit/Sources/VoltKit/Dashboard/DashboardLayoutTransfer.swift	28	DashboardConfig's layout-file JSONException messages (parseTransfer, validateTransferWidgets), kept for parity with Android's texts; never shown (a refused file shows main_import_not_layout)
 ios/VoltKit/Sources/VoltKit/Data/StatsData.swift	6	Data's stored section ids (StatsScreen.SECTIONS) and the unit code "Time" (UnitCode), not shown
 ios/VoltKit/Sources/VoltKit/Diagnostics/ConnectionReport.swift	11	Java's own English: ConnectionReport.java's SAFE activity pattern, subject and email body (hard-coded English on Android too, the report goes to the developer)
 ios/VoltKit/Sources/VoltKit/Diagnostics/CrashRecord.swift	4	crash record file format keys (wall=, version=, exception=, other=), as CrashRecord.java, data

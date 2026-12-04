@@ -55,6 +55,3 @@ public enum BackupScreenText {
         return noAddress
     }
 }
-
-    public func layout(_ json: String) throws -> [String?]? { throw BackupError("backup_engine_not_dashboard_layout_file") }
-}
