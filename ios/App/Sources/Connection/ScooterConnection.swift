@@ -77,6 +77,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     @Published private(set) var phase: Phase = .idle {
         didSet {
             guard phase != oldValue else { return }
+            // An earlier Home tap's note goes with the link (a tap still waiting says why it went back instead).
+            if oldValue == .ready && !homeLockQueue.waiting { homeLockNote = nil }
             // Readings are live only while the session is open: leaving .ready dims them at once.
             if phase == .ready || oldValue == .ready { refresh() }
             if phase == .checkingOwner { armOwnerCheckDeadline() }
@@ -592,6 +594,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// Lock (true) or unlock (false): Session.lock, so the gate decides and the readback confirms.
     @discardableResult
     func lock(_ locked: Bool) -> ChangeRequest {
+        // Any newer lock change (Controls' bar, or Home's own queued tap going out) has its own result: an earlier Home
+        // tap's note goes.
+        homeLockNote = nil
         let request = panel.lock(locked)
         publishControls()
         catchUp()

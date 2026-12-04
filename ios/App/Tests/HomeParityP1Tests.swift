@@ -196,4 +196,61 @@ final class HomeParityP1Tests: XCTestCase {
         XCTAssertEqual(c.controls.lock.state, .unlocked)
         XCTAssertFalse(c.homeLockQueue.waiting)
     }
+
+    // MARK: #767 r1
+
+    /// F02: Home says why the connection stopped, for every stop reason (a refused key, another scooter, no key, each
+    /// session failure), above a held note; a held note alone has Dismiss; then Bluetooth's reason.
+    func testHomeSaysWhyTheConnectionStopped() {
+        let failures: [SessionFailure] = [.ownerRejected(1), .ownerCheckFailed(nil), .unrecognisedScooter, .notExpectedScooter,
+                                          .unsupportedFirmware, .writeFailed, .writeTimedOut]
+        let reasons = [L.notThisScooter, L.noKey] + failures.map { L.failure($0) }
+        for reason in reasons {
+            let note = DashboardState.homeNote(heldNote: nil, stoppedReason: reason, bluetoothReason: nil)
+            XCTAssertEqual(note?.text, reason)
+            XCTAssertEqual(note?.dismissable, false, "Connect on the Lock card is the way on")
+            XCTAssertEqual(DashboardState.homeNote(heldNote: "held", stoppedReason: reason, bluetoothReason: nil)?.text, reason)
+        }
+        XCTAssertEqual(DashboardState.homeNote(heldNote: L.keptPreviousKey, stoppedReason: nil, bluetoothReason: nil)?.dismissable, true)
+        for why in [L.homeBluetoothOff, L.homeBluetoothNeeded, L.homeNoBluetooth] {
+            XCTAssertEqual(DashboardState.homeNote(heldNote: nil, stoppedReason: nil, bluetoothReason: why)?.text, why)
+        }
+        XCTAssertNil(DashboardState.homeNote(heldNote: nil, stoppedReason: nil, bluetoothReason: nil))
+        // A live simulation: nothing to say.
+        let (c, _) = simulation(.start)
+        XCTAssertNil(DashboardState(c).homeNote)
+    }
+
+    /// F06: a range that stopped updating is said as last known.
+    func testAStaleRangeIsSaidAsLastKnown() {
+        XCTAssertEqual(DashboardState.rangeSpoken(charging: false, figure: "31 mi", live: true),
+                       TextCatalog.string("dashboard_range_left_spoken", UnitWords.about("31 mi")))
+        XCTAssertEqual(DashboardState.rangeSpoken(charging: false, figure: "31 mi", live: false),
+                       TextCatalog.string("dashboard_range_left_spoken", UnitWords.about("31 mi")) + ", " + L.lastKnown)
+        XCTAssertEqual(DashboardState.rangeSpoken(charging: true, figure: "31 mi", live: false), L.charging)
+        XCTAssertEqual(DashboardState.rangeSpoken(charging: false, figure: nil, live: false), "")
+    }
+
+    /// F07 + F10: with both units the odometer's text has both (the picker's line and the card's spoken value).
+    func testBothUnitsAreKeptInTheOdometersText() {
+        let (c, _) = simulation(.start)
+        let dual = ValueText(DashboardState(c, units: "dual", temperature: "c").r.odometer).joined
+        XCTAssertTrue(dual.contains(" / "), dual)
+        XCTAssertTrue(dual.contains("mi") && dual.contains("km"), dual)
+    }
+
+    /// F04: a Home tap's note gives way to a newer lock change (from Controls here).
+    func testAHomeTapsNoteGivesWayToANewerLock() {
+        let (c, clock) = simulation()
+        c.simulationScene?.scooter.acknowledgesChanges = false
+        guard case .sent = c.change("charge_limit", to: 90) else { return XCTFail("charge limit refused") }
+        c.homeLockTap(false)
+        clock.advance(LockTapQueue.holdMs + 200)
+        XCTAssertEqual(DashboardState(c).lockBar.note, TextCatalog.string("ble_lock_not_ready"))
+        c.simulationScene?.scooter.acknowledgesChanges = true
+        for _ in 0..<20 where c.phase != .ready || c.controls.lock.pending { clock.advance(500) }
+        _ = c.lock(false)
+        XCTAssertNil(c.homeLockNote, "the newer change has its own result")
+        XCTAssertNotEqual(DashboardState(c).lockBar.note, TextCatalog.string("ble_lock_not_ready"))
+    }
 }

@@ -161,6 +161,21 @@ struct DashboardState {
     /// The battery card's line under the percentage (OverviewCard): Charging while the scooter charges, else the range
     /// left, else none.
     var rangeLine: String? { r.charging == true ? L.charging : r.rangeLeftText }
+    /// What Home says under its header (the iPhone's note card; Android toasts a failed connection and keeps its reason
+    /// in the connection details): why the connection stopped (a refused key, another scooter, no key), else a held note
+    /// the owner dismisses, else why Bluetooth can't connect. Only the held note has Dismiss; the Lock card's Connect (or
+    /// Allow Bluetooth) is the way on from the others.
+    var homeNote: (text: String, dismissable: Bool)? {
+        DashboardState.homeNote(heldNote: heldNote, stoppedReason: stoppedReason, bluetoothReason: bluetoothReason)
+    }
+
+    static func homeNote(heldNote: String?, stoppedReason: String?, bluetoothReason: String?) -> (text: String, dismissable: Bool)? {
+        if let stoppedReason { return (stoppedReason, false) }
+        if let heldNote { return (heldNote, true) }
+        if let bluetoothReason { return (bluetoothReason, false) }
+        return nil
+    }
+
     /// The battery card's one description (DashboardScreen.overviewSpoken): the level or "not reported", the spoken
     /// slot when there is one, and "last seen" with its time while the level is last known.
     var batterySpoken: String {
@@ -185,9 +200,15 @@ struct DashboardState {
 
     /// The same slot as spoken (BatteryOverviewSpeech.line): Charging, "about 31 mi of range left", or empty.
     var rangeSpoken: String {
-        if r.charging == true { return L.charging }
-        guard let figure = r.range.text else { return "" }
-        return TextCatalog.string("dashboard_range_left_spoken", UnitWords.about(figure))
+        DashboardState.rangeSpoken(charging: r.charging == true, figure: r.range.text, live: r.range.live)
+    }
+
+    /// The range ages by its own rule: a stale one is said as last known, as its drawn line is fainter.
+    static func rangeSpoken(charging: Bool, figure: String?, live: Bool) -> String {
+        if charging { return L.charging }
+        guard let figure else { return "" }
+        let said = TextCatalog.string("dashboard_range_left_spoken", UnitWords.about(figure))
+        return live ? said : said + ", " + L.lastKnown
     }
     /// Android's connection line when the link isn't live: "Disconnected · last seen 2:49 AM" (or Reconnecting…).
     var statusLine: String {

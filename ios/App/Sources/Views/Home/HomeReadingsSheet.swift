@@ -229,8 +229,8 @@ struct HomeReadingPicker: View {
         if let c = model.homeConnection, key == HomeReadings.driveMode || key == HomeReadings.odometer {
             let r = DashboardState(c).r
             if key == HomeReadings.driveMode { return r.driveMode }
-            guard r.odometer.raw != nil, let number = r.odometer.number else { return nil }
-            return r.odometer.unit.isEmpty ? number : number + " " + r.odometer.unit
+            guard r.odometer.raw != nil else { return nil }
+            return ValueText(r.odometer).joined
         }
         guard let readings = model.homeConnection?.readings,
               let metric = readings.groups.lazy.flatMap(\.metrics).first(where: { $0.key == key }), metric.value != nil else { return nil }

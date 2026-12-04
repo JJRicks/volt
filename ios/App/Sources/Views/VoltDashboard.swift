@@ -54,9 +54,9 @@ struct VoltDashboard: View {
                                 openScooters: openScooters, openSettings: openSettings)
                 // Clean Home has no status card (CleanHomeScreen): connecting shows on the status line with its spinner,
                 // and Bluetooth off or a stopped connection's reason in the connection's details, which the line opens.
-                if let note = state.heldNote { noteTile(note) }
+                if let note = state.homeNote { noteTile(note.text, dismissable: note.dismissable) }
                 // The top area sits right under the header (CleanHeaderFit.BOTTOM_DP is its only gap).
-                topArea.padding(.top, state.heldNote == nil ? -VoltMetrics.cardGap : 0)
+                topArea.padding(.top, state.homeNote == nil ? -VoltMetrics.cardGap : 0)
                 LockBarView(bar: state.lockBar, connect: state.canConnect ? retry : nil, connectTitle: state.connectTitle, toggle: lock,
                             cancel: state.busy && !state.isSimulated ? cancel : nil, compact: true)
                     .id(VoltDashboard.lockBarID)
@@ -203,22 +203,24 @@ struct VoltDashboard: View {
         return VoltTypeSpec(spec.weight, rounded ? CGFloat(TopArea.round(size)) : CGFloat(size), spec.style)
     }
 
-    private func noteTile(_ note: String) -> some View {
+    private func noteTile(_ note: String, dismissable: Bool) -> some View {
         VoltTile {
             VStack(alignment: .leading, spacing: 10) {
                 Text(note)
                     .font(VoltType.cardHeading.font)
                     .foregroundStyle(VoltPalette.accentText)
                     .fixedSize(horizontal: false, vertical: true)
-                Button(action: dismissNote) {
-                    Text(L.dismiss)
-                        .font(VoltType.button.font)
-                        .padding(.horizontal, VoltMetrics.buttonPaddingHorizontal).padding(.vertical, VoltMetrics.buttonPaddingVertical)
-                        .background(Capsule().fill(VoltPalette.raised))
-                        .overlay(Capsule().strokeBorder(VoltPalette.outline, lineWidth: 1))
-                        .foregroundStyle(VoltPalette.text)
+                if dismissable {
+                    Button(action: dismissNote) {
+                        Text(L.dismiss)
+                            .font(VoltType.button.font)
+                            .padding(.horizontal, VoltMetrics.buttonPaddingHorizontal).padding(.vertical, VoltMetrics.buttonPaddingVertical)
+                            .background(Capsule().fill(VoltPalette.raised))
+                            .overlay(Capsule().strokeBorder(VoltPalette.outline, lineWidth: 1))
+                            .foregroundStyle(VoltPalette.text)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
         }
     }
@@ -470,7 +472,7 @@ private struct Pair: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label + ", " + value.number + (value.unit.isEmpty ? "" : " " + value.unit))
+        .accessibilityLabel(label + ", " + value.joined)
         .accessibilityValue(value.accessibilityValue ?? "")
     }
 
