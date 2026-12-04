@@ -1,0 +1,82 @@
+// Lane P7's sizes and rules against Android's: Settings' index rows (MoreScreen.indexRow, SettingsRows 48 dp / 8 dp)
+// and the rows of Settings' own pages (MoreScreen.row, 58 dp / 9 dp with a 34 dp icon tile), measured as laid out;
+// My scooters' link words (refreshProfiles); About's permission states (refreshPermissions); the bundled notices.
+
+import CoreBluetooth
+import CoreLocation
+import SwiftUI
+import UserNotifications
+import XCTest
+import VoltKit
+@testable import Volt
+
+@MainActor
+final class SettingsIndexLayoutTests: XCTestCase {
+    /// The height SwiftUI gives a row at a width, at the default text size.
+    private func height<V: View>(_ view: V, width: CGFloat) -> CGFloat {
+        let host = UIHostingController(rootView: NavigationStack { view }.environmentObject(Router()))
+        return host.sizeThatFits(in: CGSize(width: width, height: 1000)).height
+    }
+
+    func testRowSizesAreAndroids() {
+        XCTAssertEqual(VoltMetrics.indexRowMinHeight, 48)
+        XCTAssertEqual(VoltMetrics.indexRowPaddingVertical, 8)
+        XCTAssertEqual(VoltMetrics.indexRowMinHeight, CGFloat(SettingsRows.minHeightDp))
+        XCTAssertEqual(VoltMetrics.indexRowPaddingVertical, CGFloat(SettingsRows.padDp))
+        XCTAssertEqual(VoltMetrics.moreRowMinHeight, 58)
+        XCTAssertEqual(VoltMetrics.moreRowPaddingVertical, 9)
+        XCTAssertEqual(VoltMetrics.moreRowIcon, 34)
+        XCTAssertEqual(SettingsRowStyle.setting.minHeight, 56)
+    }
+
+    func testRowHeightsAsLaidOut() {
+        // Android at text scale 1: a one-line row is its minimum (the words and padding are shorter), at every width.
+        for width: CGFloat in [375, 393, 440] {
+            let index = height(SettingsLinkRow(title: "Home style", value: "Clean", style: .index, route: .settings), width: width)
+            XCTAssertEqual(index, 48, accuracy: 0.5, "index row at \(width)")
+            let toggle = height(SettingsToggleRow(title: "Haptic feedback", style: .index, isOn: .constant(true)), width: width)
+            XCTAssertEqual(toggle, 48, accuracy: 0.5, "index switch row at \(width)")
+            let more = height(SettingsActionRow(title: "Licenses & attribution", style: .more, icon: "copy") {}, width: width)
+            XCTAssertEqual(more, 58, accuracy: 0.5, "About row at \(width)")
+            let setting = height(SettingsLinkRow(title: "Units", route: .units), width: width)
+            XCTAssertEqual(setting, 56, accuracy: 0.5, "setting row at \(width)")
+        }
+    }
+
+    func testMyScootersLinkWords() {
+        XCTAssertEqual(SettingsView.link(nil), .disconnected)
+        XCTAssertEqual(SettingsView.link(.ready), .connected)
+        for phase: ScooterConnection.Phase in [.idle, .closed, .stopped("x")] { XCTAssertEqual(SettingsView.link(phase), .disconnected) }
+        for phase: ScooterConnection.Phase in [.searching, .connecting, .reconnecting, .checkingOwner, .opening, .waitingForBluetooth(.off)] {
+            XCTAssertEqual(SettingsView.link(phase), .connecting, "\(phase)")
+        }
+    }
+
+    func testLanguageRowWaitsForASecondLanguage() {
+        XCTAssertFalse(AppLanguages.offered(), "English only: Settings has no Language row")
+    }
+
+    func testPermissionStates() {
+        XCTAssertEqual(AboutPermissions.bluetooth(.allowedAlways), .init(words: "Allowed", good: true))
+        for auth: CBManagerAuthorization in [.notDetermined, .denied, .restricted] {
+            XCTAssertEqual(AboutPermissions.bluetooth(auth), .init(words: "Not allowed", good: false))
+        }
+        XCTAssertEqual(AboutPermissions.location(.authorizedWhenInUse, precise: true), .init(words: "Allowed", good: true))
+        XCTAssertEqual(AboutPermissions.location(.authorizedAlways, precise: false), .init(words: "Approximate", good: true))
+        XCTAssertEqual(AboutPermissions.location(.denied, precise: true), .init(words: "Not allowed", good: false))
+        XCTAssertEqual(AboutPermissions.location(.notDetermined, precise: false), .init(words: "Not allowed", good: false))
+        XCTAssertEqual(AboutPermissions.notifications(.authorized), .init(words: "Allowed", good: true))
+        XCTAssertEqual(AboutPermissions.notifications(.provisional), .init(words: "Allowed", good: true))
+        XCTAssertEqual(AboutPermissions.notifications(.denied), .init(words: "Off", good: false))
+    }
+
+    func testFullNoticesAreTheBundledLicences() {
+        let files = FullNoticesView.files()
+        XCTAssertEqual(files.map(\.name), ["Saira OFL"])
+        XCTAssertTrue(files[0].text.hasPrefix("Copyright"), files[0].text.prefix(40).description)
+    }
+
+    func testFirmwareRefusalIsAndroids() {
+        XCTAssertEqual(L.failure(.unsupportedFirmware), "Unsupported firmware")
+    }
+}

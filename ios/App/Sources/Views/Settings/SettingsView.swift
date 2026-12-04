@@ -1,7 +1,11 @@
-// Settings (HubPages.SETTINGS) as Android lays it out (MoreScreen's index): one card of app-wide choices (Appearance,
-// Units, Text size, Language, Haptic feedback), "Scooters & data" (My scooters), "About" (About & permissions, Developer
-// options), then the version footer. Android's rows have no icon tiles here, and each row's value sits beside its name.
-// Rows the iPhone doesn't have yet are left out (work/ios-port/settings-STATE.md lists them): Home style, Updates (the App Store and TestFlight update the app), the setup checklist and the issue report link.
+// Settings (HubPages.SETTINGS) as Android lays it out (MoreScreen's index): one card of app-wide choices (Home style,
+// Appearance, Units, Text size, Language, Haptic feedback), "Scooters & data" (My scooters with its line, Back up &
+// restore), "About" (About & permissions, Developer options), then the version footer. Every row is an index row
+// (MoreScreen.indexRow: 48 dp at least, 8 dp above and below, no icon tile), with its value beside its name. The
+// Language row shows only once a language other than English is finished (LanguageSheet.offered); English is the
+// iPhone's only one today, so there is no row. Rows the iPhone doesn't have yet are left out
+// (work/ios-port/settings-STATE.md): Updates (the App Store and TestFlight update the app), the setup checklist and the
+// issue report link.
 
 import SwiftUI
 import VoltKit
@@ -39,9 +43,9 @@ struct SettingsView: View {
             appGroup
             SettingsLabel(text: L.settingsSectionScooters)
             SettingsGroup {
-                SettingsLinkRow(title: L.scooters, subtitle: scootersSubtitle, route: .scooters)
+                SettingsLinkRow(title: L.scooters, subtitle: scootersSubtitle, style: .index, route: .scooters)
                 SettingsDivider()
-                SettingsActionRow(title: L.backupAndRestore, identifier: "data-backup") { AppSession.current?.askBackup() }
+                SettingsActionRow(title: L.backupAndRestore, style: .index, identifier: "data-backup") { AppSession.current?.askBackup() }
             }
             SettingsLabel(text: L.settingsSectionAbout)
             aboutGroup
@@ -53,22 +57,28 @@ struct SettingsView: View {
         #endif
     }
 
-    /// The card of app-wide choices (MoreScreen.preferences).
+    /// The card of app-wide choices (MoreScreen.preferences), in Android's order.
     private var appGroup: some View {
             SettingsGroup {
-                SettingsActionRow(title: L.appearance, value: Appearance.value(theme), identifier: "preference-appearance") { router.settingsSheet = .appearance }
-                SettingsDivider()
-                SettingsLinkRow(title: L.unitsRow, value: unitsValue, route: .units)
-                SettingsDivider()
                 // Android's Home style page (HubPages.SETTINGS_HOME): Clean's quick actions, overview readings and moments.
                 SettingsLinkRow(title: TextCatalog.string("home_style_title"), value: TextCatalog.string("home_style_clean"),
-                                route: Route(HubPages.settingsHome))
+                                style: .index, route: Route(HubPages.settingsHome))
                 SettingsDivider()
-                SettingsActionRow(title: L.textSize, value: TextSize.percent(Float(textScale)), identifier: "preference-text-size") { router.settingsSheet = .textSize }
+                SettingsActionRow(title: L.appearance, value: Appearance.value(theme), style: .index,
+                                  identifier: "preference-appearance") { router.settingsSheet = .appearance }
                 SettingsDivider()
-                SettingsActionRow(title: L.language, value: languageValue, identifier: "preference_language") { router.settingsSheet = .language }
+                SettingsLinkRow(title: L.unitsRow, value: unitsValue, style: .index, route: .units)
                 SettingsDivider()
-                SettingsToggleRow(title: L.hapticFeedback, isOn: $haptics)
+                SettingsActionRow(title: L.textSize, value: TextSize.percent(Float(textScale)), style: .index,
+                                  identifier: "preference-text-size") { router.settingsSheet = .textSize }
+                SettingsDivider()
+                // placeLanguageRow: right above Haptic feedback, and only once offered.
+                if AppLanguages.offered() {
+                    SettingsActionRow(title: L.language, value: languageValue, style: .index,
+                                      identifier: "preference_language") { router.settingsSheet = .language }
+                    SettingsDivider()
+                }
+                SettingsToggleRow(title: L.hapticFeedback, style: .index, isOn: $haptics)
                     .accessibilityIdentifier("setting-haptics")
             }
     }
@@ -77,9 +87,9 @@ struct SettingsView: View {
 
     private var aboutGroup: some View {
             SettingsGroup {
-                SettingsLinkRow(title: L.aboutSection, route: .about)
+                SettingsLinkRow(title: L.aboutSection, style: .index, route: .about)
                 SettingsDivider()
-                SettingsLinkRow(title: L.developerOptions, value: developerValue, valueColor: VoltPalette.lab, route: .developer)
+                SettingsLinkRow(title: L.developerOptions, value: developerValue, valueColor: VoltPalette.lab, style: .index, route: .developer)
             }
     }
 
@@ -111,10 +121,23 @@ struct SettingsView: View {
 
     private var simulating: Bool { model.connection?.isSimulated == true && model.connection?.phase != .closed }
 
-    /// Android's "UT5 MAX · connected": the active scooter and its state.
-    private var scootersSubtitle: String? {
-        guard let active = model.activeScooter, let row = model.rows().first(where: { $0.id == active.id }) else { return nil }
-        return row.title + " · " + row.status.lowercased()
+    /// My scooters' line (MoreScreen.refreshProfiles): "UT5 MAX · connected" (· connecting, · not connected), the
+    /// simulated model's name while simulating, or "Add a scooter to begin" with none saved.
+    private var scootersSubtitle: String {
+        guard let active = model.activeScooter else { return ScootersIndexLine.text(none: true, name: "", link: .disconnected) }
+        let c = model.connection
+        // Android's one connection: the active scooter's, or the simulation that stands in for it.
+        let mine = c.flatMap { $0.isSimulated || $0.scooterID == active.id ? $0 : nil }
+        let name = mine?.isSimulated == true ? SimulatorModels.find("", nil).name : model.displayName(active)
+        return ScootersIndexLine.text(none: false, name: name, link: SettingsView.link(mine?.phase))
+    }
+
+    /// BleController's state as My scooters' line names it: ready is connected, DISCONNECTED (no connection, idle,
+    /// closed or stopped) is not connected, anything between is connecting.
+    static func link(_ phase: ScooterConnection.Phase?) -> ScootersIndexLine.Link {
+        guard let phase else { return .disconnected }
+        if phase == .ready { return .connected }
+        return AppModel.disconnected(phase) ? .disconnected : .connecting
     }
 }
 
@@ -154,13 +177,22 @@ struct SettingsActionRow: View {
     /// Android's sub-line under the row's name, if any.
     var subtitle: String? = nil
     var value: String? = nil
+    /// The value's colour: muted, or Android's permission states (green and semibold when allowed).
+    var valueColor: Color = VoltPalette.muted
+    var valueBold = false
+    var style: SettingsRowStyle = .setting
+    /// The row's icon tile (MoreScreen.row's iconKey), if it has one.
+    var icon: String? = nil
     var identifier: String = ""
     let action: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    private var valueFont: Font { valueBold ? VoltType.rowValue.weight(.semibold).font : VoltType.rowValue.font }
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: VoltMetrics.rowIconGap) {
+                if let icon { MoreRowIcon(key: icon) }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(VoltType.body.font)
@@ -173,15 +205,15 @@ struct SettingsActionRow: View {
                     // The largest text: the value goes under the name (SettingsRows.valueBeside), never cut.
                     if let value, typeSize.isAccessibilitySize {
                         Text(value)
-                            .font(VoltType.rowValue.font)
-                            .foregroundStyle(VoltPalette.muted)
+                            .font(valueFont)
+                            .foregroundStyle(valueColor)
                     }
                 }
                 Spacer(minLength: 8)
                 if let value, !typeSize.isAccessibilitySize {
                     Text(value)
-                        .font(VoltType.rowValue.font)
-                        .foregroundStyle(VoltPalette.muted)
+                        .font(valueFont)
+                        .foregroundStyle(valueColor)
                         .multilineTextAlignment(.trailing)
                 }
                 Image(systemName: "chevron.right")
@@ -190,8 +222,8 @@ struct SettingsActionRow: View {
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
-            .padding(.vertical, VoltMetrics.rowPaddingVertical)
-            .frame(minHeight: VoltMetrics.rowMinHeight)
+            .padding(.vertical, style.paddingVertical)
+            .frame(minHeight: style.minHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -224,20 +256,23 @@ private struct SettingsSheetFrame<Content: View, Actions: ToolbarContent>: View 
 
 // MARK: Appearance
 
-/// Appearance's choice over Settings (MoreScreen.appearanceSheet): Dark, Follow system or Light; a pick applies at once.
+/// Appearance's choice over Settings (MoreScreen.appearanceSheet): its title, the three-way selector (Dark, Follow
+/// system, Light) without its caption, and Done; a pick applies at once. Android's dialog is a short sheet here, as
+/// Telemetry refresh's is. At the largest text sizes the selector becomes a list, so no choice is cut.
 struct AppearanceSheet: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(Appearance.pref.name) private var theme: String?
 
     var body: some View {
+        // An unknown stored value shows Dark selected (themeIndex) and is not rewritten until a pick.
+        let selection = Binding<String>(get: { Appearance.themes[Appearance.index(theme)] },
+                                        // A pick writes unless it is already the stored value, so Dark (shown for an
+                                        // unknown value) replaces it.
+                                        set: { picked in if picked != theme { theme = picked } })
         SettingsSheetFrame(title: L.appearance) {
-            ChoiceList(options: Array(zip(Appearance.names, Appearance.themes)),
-                       // An unknown stored value shows Dark selected (themeIndex) and is not rewritten until a pick.
-                       selected: Appearance.themes[Appearance.index(theme)],
-                       identifier: "appearance-option") { picked in
-                // A pick writes unless it is already the stored value, so Dark (shown for an unknown value) replaces it.
-                if picked != theme { theme = picked }
-            }
+            UnitsField(title: L.appearance, options: Array(zip(Appearance.names, Appearance.themes)).map { (label: $0.0, value: $0.1) },
+                       selection: selection, showsTitle: false)
+                .accessibilityIdentifier("appearance-selector")
         } actions: {
             ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } }
         }
@@ -245,10 +280,13 @@ struct AppearanceSheet: View {
     }
 }
 
-/// A card of choices, one per line, the chosen one marked (Android's selector, as a list so no choice is ever cut).
+/// A card of choices, one per line (LanguageSheet's options): 52 dp at least, the chosen one bold in the accent, no
+/// mark, and a beta language's orange Beta chip beside its name.
 struct ChoiceList: View {
     let options: [(String, String)]
     let selected: String
+    /// The choices that get the Beta chip.
+    var betas: Set<String> = []
     var identifier: String = ""
     let pick: (String) -> Void
 
@@ -256,8 +294,10 @@ struct ChoiceList: View {
         SettingsGroup {
             ForEach(Array(options.enumerated()), id: \.element.1) { index, option in
                 if index > 0 { Rectangle().fill(VoltPalette.raised).frame(height: 1) }
-                // The caller decides what a tap on the shown choice does (Appearance writes it over an unknown value).
-                Button { pick(option.1) } label: { ChoiceLine(title: option.0, chosen: option.1 == selected) }
+                // The caller decides what a tap on the shown choice does.
+                Button { pick(option.1) } label: {
+                    ChoiceLine(title: option.0, chosen: option.1 == selected, beta: betas.contains(option.1))
+                }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(option.1 == selected ? .isSelected : [])
                     .accessibilityIdentifier(identifier + "-" + option.1)
@@ -266,29 +306,46 @@ struct ChoiceList: View {
     }
 }
 
-/// One choice's line: its name, accented and checked when chosen.
+/// One choice's line (LanguageSheet.show): 15 sp, bold and accented when chosen; 4 dp more in than the card's sides,
+/// 8 dp above and below.
 private struct ChoiceLine: View {
     let title: String
     let chosen: Bool
+    var beta = false
 
-    private var font: Font { chosen ? VoltType.body.weight(.semibold).font : VoltType.body.font }
+    private var font: Font { chosen ? VoltType.body.weight(.bold).font : VoltType.body.font }
     private var colour: Color { chosen ? VoltPalette.accentText : VoltPalette.text }
 
     var body: some View {
-        HStack {
+        HStack(spacing: 8) {
             Text(title)
                 .font(font)
                 .foregroundStyle(colour)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            if chosen {
-                Image(systemName: "checkmark").foregroundStyle(VoltPalette.accentText).accessibilityHidden(true)
-            }
+            if beta { BetaChip() }
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+        .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal + 4)
         .padding(.vertical, 8)
         .frame(minHeight: 52)
         .contentShape(Rectangle())
+    }
+}
+
+extension VoltType {
+    /// LanguageSheet's Beta chip: 11.5 sp regular.
+    static let betaChip = VoltTypeSpec(.regular, 11.5, .caption)
+}
+
+/// LanguageSheet's Beta chip: orange words in a pill outlined (1 dp) in the orange at 120/255, 8 dp by 2 dp inside.
+private struct BetaChip: View {
+    var body: some View {
+        Text(L.languageBeta)
+            .font(VoltType.betaChip.font)
+            .foregroundStyle(RidingColors.orange)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .overlay(Capsule().strokeBorder(RidingColors.orange.opacity(120.0 / 255), lineWidth: 1))
     }
 }
 
@@ -328,9 +385,10 @@ struct TextSizeSheet: View {
                         .accessibilityLabel(L.textSize)
                         .accessibilityValue(TextSize.percent(scale))
                         .accessibilityIdentifier("text-size-slider")
+                    // MoreScreen.value: 15 sp bold in the accent.
                     Text(TextSize.percent(scale))
-                        .font(.body)
-                        .foregroundStyle(VoltPalette.text)
+                        .font(VoltType.body.weight(.bold).font)
+                        .foregroundStyle(VoltPalette.accentText)
                         .accessibilityHidden(true)
                         .accessibilityIdentifier("text-size-percent")
                 }
@@ -370,9 +428,13 @@ struct LanguageSheet: View {
         let statuses = AppLanguages.iosStatuses()
         let current = language.trimmingCharacters(in: .whitespaces)
         var options: [(String, String)] = [(L.languageSystem(Self.systemName), "")]
-        for i in AppLanguages.choices(statuses) { options.append((AppLanguages.endonyms[i], AppLanguages.tags[i])) }
+        var betas: Set<String> = []
+        for i in AppLanguages.choices(statuses) {
+            options.append((AppLanguages.endonyms[i], AppLanguages.tags[i]))
+            if statuses[i] == "beta" { betas.insert(AppLanguages.tags[i]) }
+        }
         return SettingsSheetFrame(title: L.language) {
-            ChoiceList(options: options, selected: current, identifier: "language_option") { tag in
+            ChoiceList(options: options, selected: current, betas: betas, identifier: "language_option") { tag in
                 dismiss()
                 // LanguageSheet: the current choice only closes the sheet.
                 if tag != current { AppSettingsState.prefs.set(PrefsRegistry.App.appLanguage, tag) }
