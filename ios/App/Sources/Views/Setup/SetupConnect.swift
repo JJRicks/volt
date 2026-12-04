@@ -278,13 +278,20 @@ struct SetupConnectView: View {
     static func tiedElsewhere(_ s: ScanSighting, model: AppModel, session: SetupSession) -> Bool {
         guard session.made, let key = session.key else { return false }
         let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
-        let address = s.address?.text ?? NewOwnerKey.peripheralAddress(s.id.uuidString)
         let holders = [unaccepted(session.createdID, model: model)?.id, session.madeKeylessID].compactMap { $0 }
         return holders.contains { id in
             guard model.keys.keyText(for: id) == key else { return false }
-            let tie = NewOwnerKey.tie(records.get(NewOwnerKey.key(id.uuidString)))
-            return !tie.isEmpty && !FindNearby.sameAddress(tie, address)
+            return tieElsewhere(records.get(NewOwnerKey.key(id.uuidString)), holder: id, s, model: model)
         }
+    }
+
+    /// Whether a key tied by `record` (the holder profile's) would go to a scooter other than the pick, by either form of
+    /// the scooter (KeyTie: address or this phone's identifier, #831 r2): a tied scooter rescanned with no address, or
+    /// tied by identifier and its address learned since, is still itself.
+    static func tieElsewhere(_ record: String?, holder: UUID, _ s: ScanSighting, model: AppModel) -> Bool {
+        let p = model.store.scooter(holder)
+        let seen = KeyTie.Seen(advertised: s.address?.text, peripheral: s.id, savedPeripheral: p?.peripheralID, savedAddress: p?.hardwareAddress)
+        return KeyTie.elsewhere(record: record, seen, tiedPeripheral: KeyTie.tiedPeripheral(defaults: model.settings, holder.uuidString))
     }
 
     /// The restored scooter this setup gave its made key to, when the pick is another scooter: a key never offered goes
@@ -339,8 +346,9 @@ struct SetupConnectView: View {
         // saveIdentity reuses it only for the same key in the same role.
         if model.keys.keyText(for: created.id) == OwnerKeyText.normalize(key),
            AppBackupStorage.profileRole(defaults: model.settings, created.id) == session.role {
+            // A rescan of the same peripheral that heard no address keeps the address the profile saved (#831 r2).
+            if s.address != nil || p.peripheralID != s.id { p.hardwareAddress = s.address?.text }
             p.peripheralID = s.id
-            p.hardwareAddress = s.address?.text
             if !session.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { p.name = session.name }
             model.store.put(p)
             return p
@@ -393,9 +401,8 @@ struct SetupConnectView: View {
         // Any route (#773 r3, 13): the official app's QR code carries the same account key.
         guard let created = unaccepted(session.createdID, model: model),
               model.keys.keyText(for: created.id) == OwnerKeyText.normalize(key) else { return false }
-        let tie = NewOwnerKey.tie(AccountKeyOffers.Records(model.settings).get(NewOwnerKey.key(created.id.uuidString)))
-        let address = s.address?.text ?? NewOwnerKey.peripheralAddress(s.id.uuidString)
-        return !tie.isEmpty && !FindNearby.sameAddress(tie, address)
+        return tieElsewhere(AccountKeyOffers.Records(model.settings).get(NewOwnerKey.key(created.id.uuidString)), holder: created.id,
+                            s, model: model)
     }
 
     private func retry() { Self.tryAgain(model: model, session: session) }

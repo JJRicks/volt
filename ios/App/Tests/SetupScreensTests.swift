@@ -1413,6 +1413,100 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertFalse(m.keys.hasPending(for: first.id))
     }
 
+    // MARK: - #831 r2: one identity check for key ties (KeyTie)
+
+    /// The same scooter with no address heard (a rescan, a relaunch reconnect), or with the address heard.
+    private var sightingNoAddress: ScanSighting {
+        ScanSighting(id: sighting.id, name: "NAVEE", rssi: -50, advertisedPid: "25382", address: nil)
+    }
+
+    private func lostReply(_ m: AppModel, owner: String, address: HardwareAddress?) {
+        m.makeTransport = { [sighting] _, scheduler in
+            let t = SetupTransport(scheduler: scheduler as! ManualScheduler, owner: owner, peripheral: sighting.id, address: address)
+            t.dropOwnerCheckReply = true
+            return t
+        }
+    }
+
+    /// F02: tied by identifier (no address advertised, "peripheral <id>"), then the profile learns the scooter's address:
+    /// the next connection, address heard, is the tied scooter and the owner check goes out.
+    func testATieByIdentifierStillMatchesOnceTheAddressIsKnown() {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let typo = "860012345679"
+        lostReply(m, owner: typo, address: nil)
+        let session = SetupSession()
+        session.identityText = typo
+        let first = SetupConnectView.add(sightingNoAddress, model: m, session: session)!
+        clock.advance(3_000)
+        let k = NewOwnerKey.key(first.id.uuidString)
+        XCTAssertEqual(AccountKeyOffers.Records(settings).get(k), NewOwnerKey.peripheralAddress(sighting.id.uuidString), "tied by identifier")
+        m.dropConnection()
+        m.store.record(first.id, peripheralID: sighting.id, address: sighting.address) // its address learned since
+        m.makeTransport = { [sighting] _, scheduler in
+            SetupTransport(scheduler: scheduler as! ManualScheduler, owner: typo, peripheral: sighting.id, address: sighting.address)
+        }
+        _ = m.connect(first.id, fresh: true)
+        clock.advance(3_000)
+        XCTAssertEqual(m.connection?.phase, .ready, "the same scooter, seen by its address now")
+        XCTAssertEqual(AccountKeyOffers.Records(settings).get(k), NewOwnerKey.peripheralAddress(sighting.id.uuidString),
+                       "the record keeps its one form")
+    }
+
+    /// F03: tied by address, then the rider picks the same scooter from a rescan that heard no address: it is the tied
+    /// scooter (the identifier kept beside the tie), never "another scooter", and the saved address stays.
+    func testATiedScooterRescannedWithNoAddressIsStillItself() {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let typo = "860012345679"
+        lostReply(m, owner: typo, address: sighting.address)
+        let session = SetupSession()
+        session.identityText = typo
+        let first = SetupConnectView.add(sighting, model: m, session: session)!
+        clock.advance(3_000)
+        XCTAssertEqual(AccountKeyOffers.Records(settings).get(NewOwnerKey.key(first.id.uuidString)), sighting.address!.text)
+        XCTAssertEqual(KeyTie.tiedPeripheral(defaults: settings, first.id.uuidString), sighting.id.uuidString, "kept beside the tie")
+        m.makeTransport = { [sighting] _, scheduler in
+            SetupTransport(scheduler: scheduler as! ManualScheduler, owner: typo, peripheral: sighting.id, address: nil)
+        }
+        session.scooterID = nil
+        XCTAssertEqual(SetupConnectView.add(sightingNoAddress, model: m, session: session)?.id, first.id, "not refused")
+        XCTAssertNil(session.error)
+        clock.advance(3_000)
+        XCTAssertEqual(m.connection?.phase, .ready)
+        XCTAssertEqual(m.store.scooter(first.id)?.hardwareAddress, sighting.address!.text, "the saved address stays")
+    }
+
+    /// An old tie (address only, nothing kept beside it, as an earlier build left it) still reads: the saved profile's
+    /// address for its own identifier is that scooter. A different peripheral with no address is still refused.
+    func testAnOldTieStillReadsAndAStrangerIsStillRefused() {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let (session, first, _) = madeKeyWithALostReply(m, clock)
+        KeyTie.setTiedPeripheral(defaults: settings, first.id.uuidString, nil)
+        session.scooterID = nil
+        XCTAssertFalse(SetupConnectView.tiedElsewhere(sightingNoAddress, model: m, session: session), "the same scooter")
+        let stranger = ScanSighting(id: UUID(), name: "NAVEE", rssi: -70, advertisedPid: "25382", address: nil)
+        XCTAssertTrue(SetupConnectView.tiedElsewhere(stranger, model: m, session: session), "another peripheral, no address")
+        XCTAssertNil(SetupConnectView.add(stranger, model: m, session: session))
+        XCTAssertEqual(session.error, TextCatalog.string("ble_failed_new_key_elsewhere"))
+    }
+
+    /// F01: a saved serial isn't proof the saved key worked (a restored profile's serial can be older than the key):
+    /// only setup's own acceptance lets the stop say "Volt kept the key that worked before".
+    func testASavedSerialAloneNeverSaysTheKeyWorked() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let p = restoredKeyless(m, at: sighting, serial: "N2538000US0000001")
+        try m.keys.save("ABCDEF012345", for: p.id)
+        _ = try m.add(sighting, keyText: "860012345678", name: "") // waits for the owner check
+        _ = setupTransport(m, owner: "111122223333") // refuses
+        m.connect(p.id, addPick: sighting.id, fresh: true)
+        clock.advance(3_000)
+        XCTAssertEqual(m.connection?.phase, .stopped(L.failure(.ownerRejected(1))))
+        XCTAssertEqual(m.keys.keyText(for: p.id), "ABCDEF012345")
+    }
+
     /// The same correction after the scooter refused the mistyped key: nothing holds it, so it goes as before and the
     /// corrected key gets a fresh scooter entry (one scooter in My scooters, not a dead copy per typo).
     func testARefusedTypedKeyIsStillReleasedWhenCorrected() {
