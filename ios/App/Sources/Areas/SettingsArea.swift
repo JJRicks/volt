@@ -58,6 +58,10 @@ final class SettingsArea: VoltArea {
         }
         r.scene(["units"]) { _, _, router in router.path = [.settings, .units] }
         r.scene(["scooters"], savedScooters: true) { _, _, router in router.path = [.settings, .scooters] }
+        r.scene(["telemetry-refresh"], savedScooters: true) { _, _, router in
+            router.path = [.settings, .scooters]
+            router.settingsSheet = .telemetryRefresh
+        }
         r.scene(["settings"], savedScooters: true) { _, _, router in router.path = [.settings] }
         r.scene(["settings-about"]) { _, _, router in router.path = [.settings, .about] }
         r.scene(["settings-sim"], savedScooters: true) { _, model, router in

@@ -23,6 +23,9 @@ final class Notices: ObservableObject {
     static let askOptions: UNAuthorizationOptions = [.alert, .sound]
 
     @Published private(set) var permission: NoticePermission = .notAsked
+    /// iOS's Sounds setting for Volt is off (an install that answered an alert-only prompt, or Settings): the battery
+    /// alarm would be silent, and its row says so.
+    @Published private(set) var soundsOff = false
     /// A tapped notice waiting for the root to open its page (NoticeTaps).
     @Published var opened: Opened?
     struct Opened: Equatable {
@@ -81,6 +84,7 @@ final class Notices: ObservableObject {
 
     /// The phone's answer now: at launch and every time Volt comes to the front (Settings may have changed it).
     func refresh(_ then: (() -> Void)? = nil) {
+        center.soundsOn { [weak self] on in if self?.soundsOff != !on { self?.soundsOff = !on } }
         center.permission { [weak self] p in
             guard let self else { return }
             let first = !self.known

@@ -182,6 +182,10 @@ enum L {
     static var backgroundConnection: String { TextCatalog.string("more_prefs_background") }
     static var backgroundConnectionSub: String { TextCatalog.string("more_prefs_background_sub") }
     static var pausedInBackground: String { TextCatalog.string("ble_status_paused") }
+    /// more_prefs_refresh, more_refresh_rides, more_refresh_2/5/10 (the row before Connect automatically, its dialog).
+    static var telemetryRefresh: String { ConnectionWords.refresh }
+    static var telemetryRefreshRides: String { ConnectionWords.refreshRides }
+    static var telemetryRefreshChoices: [String] { ConnectionWords.refreshChoices }
     /// compat_dismiss: closes a held note (a refused key's) on Home.
     static var dismiss: String { TextCatalog.string("compat_dismiss") }
     /// main_action_cancel_description, main_action_connect_description (Home's lock card).

@@ -68,6 +68,8 @@ enum NoticePermission: Equatable {
 
 protocol NoticeCenter: AnyObject {
     func permission(_ answer: @escaping (NoticePermission) -> Void)
+    /// Whether iOS's Sounds setting for Volt's notifications is on (the battery alarm's sound needs it).
+    func soundsOn(_ answer: @escaping (Bool) -> Void)
     /// Shows iOS's one prompt with these options (Notices.askOptions: alerts and sounds, no badge).
     func ask(_ options: UNAuthorizationOptions, _ answer: @escaping (Bool) -> Void)
     /// Posts now, or plans for `at`; a request with the same id replaces the one waiting.
@@ -80,6 +82,11 @@ protocol NoticeCenter: AnyObject {
     func current(_ answer: @escaping (_ delivered: [String], _ pending: [String]) -> Void)
     /// A tap on one of Volt's notices: its kind, scope, title and text.
     var tapped: ((NoticeKind, String, String, String) -> Void)? { get set }
+}
+
+extension NoticeCenter {
+    /// A center that can't tell (a test stand-in that doesn't say): sounds on.
+    func soundsOn(_ answer: @escaping (Bool) -> Void) { answer(true) }
 }
 
 /// iOS's notification center. The only code that imports UserNotifications' center.
@@ -114,6 +121,13 @@ final class SystemNoticeCenter: NSObject, NoticeCenter, UNUserNotificationCenter
             default: p = .allowed
             }
             DispatchQueue.main.async { answer(p) }
+        }
+    }
+
+    func soundsOn(_ answer: @escaping (Bool) -> Void) {
+        center.getNotificationSettings { settings in
+            let on = settings.soundSetting != .disabled
+            DispatchQueue.main.async { answer(on) }
         }
     }
 

@@ -23,6 +23,9 @@ final class FakeNoticeCenter: NoticeCenter {
     var holdPermission = false
     private var held: [(NoticePermission) -> Void] = []
 
+    /// iOS's Sounds setting for Volt.
+    var soundsOnNow = true
+    func soundsOn(_ reply: @escaping (Bool) -> Void) { reply(soundsOnNow) }
     func permission(_ reply: @escaping (NoticePermission) -> Void) {
         if holdPermission { held.append(reply) } else { reply(permissionNow) }
     }

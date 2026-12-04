@@ -20,6 +20,8 @@ private final class AlertSceneTransport: ConnectionTransport {
     let candidate: ScooterCandidate?
     var advertisedPid: String?
     var pluggedIn = true
+    /// The scooter stays out of reach: an open never becomes ready (the link's reconnect window runs out).
+    var unreachable = false
 
     /// The serial the scooter reports: its model's four digits after the N (a GT3 Max's 2418 by default).
     let serial: String
@@ -42,7 +44,7 @@ private final class AlertSceneTransport: ConnectionTransport {
         let g = generation
         events?.transportConnecting()
         scheduler.after(300) { [weak self] in
-            guard let self, self.running, self.generation == g else { return }
+            guard let self, self.running, self.generation == g, !self.unreachable else { return }
             self.events?.transportReady()
             self.tick(g)
         }
@@ -71,8 +73,17 @@ final class ChargeAlertTests: XCTestCase {
     private var scooter: SavedScooter!
     private var center: FakeNoticeCenter!
     private var transports: [AlertSceneTransport] = []
-    /// The scene's charge: from 76% (a few minutes below 80%); the long test charges from 31%.
-    private var charge = SimulationScene.Charge(startPercent: 76, limit: 100)
+    /// The scene's charge rises ChargeAlertTests.pace times faster than the real charger (about 1% in 4 s instead of
+    /// 200 s): every simulated second runs the whole reading pipeline, so the class steps as few of them as it can. Times
+    /// the alerts themselves count (the alarm's minute and repeats, the three minutes off the charger, the reconnect
+    /// window) are unchanged.
+    static let pace = 50.0
+    /// A charge from `percent`, at the class's pace, up to 100%.
+    private static func charging(from percent: Double) -> SimulationScene.Charge {
+        SimulationScene.Charge(startPercent: percent, limit: 100, pace: pace)
+    }
+    /// The scene's charge: from 76% (a few percent below 80%); the long test charges from 31%.
+    private var charge = ChargeAlertTests.charging(from: 76)
     private var pid = "24182" // GT3 Max: no charge limit of its own
     private var inSight = false
     /// Whether a transport made from now on starts on the charger.
@@ -86,7 +97,7 @@ final class ChargeAlertTests: XCTestCase {
         center = FakeNoticeCenter()
         center.permissionNow = .allowed
         AppModel.makeNoticeCenter = { [unowned self] in self.center }
-        AppModel.makeLiveActivityCenter = { FakeLiveActivityCenter() }
+        AppModel.makeLiveActivityCenter = { [unowned self] in self.liveCenter ?? FakeLiveActivityCenter() }
         scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: pid)
         makeModel()
         model.store.put(scooter)
@@ -119,6 +130,9 @@ final class ChargeAlertTests: XCTestCase {
         AppModel.makeLiveActivityCenter = { SystemLiveActivityCenter() }
     }
 
+    /// The Live Activity center of the model made next (nil: a fresh one each time).
+    private var liveCenter: FakeLiveActivityCenter?
+
     private var hub: ChargeAlertHub { model.chargeAlerts }
     private var transport: AlertSceneTransport { transports.last! }
     private var scope: String { scooter.id.uuidString }
@@ -129,10 +143,19 @@ final class ChargeAlertTests: XCTestCase {
     private func run(_ ms: Int64, step: Int64 = 1_000) {
         var left = ms
         while left > 0 {
+            drainMain()
             clock.advance(step); left -= step
-            RunLoop.main.run(until: Date().addingTimeInterval(0.0005))
+            drainMain()
             hub.update()
         }
+    }
+
+    /// Runs what is queued on the main queue now (the hub's and the connection's `DispatchQueue.main.async` work, and
+    /// whatever that queues in turn) without waiting on the wall clock: a run loop pass with no timeout returns at once
+    /// when nothing is ready.
+    private func drainMain() {
+        var passes = 0
+        while passes < 100, CFRunLoopRunInMode(.defaultMode, 0, true) == .handledSource { passes += 1 }
     }
 
     @discardableResult
@@ -146,11 +169,12 @@ final class ChargeAlertTests: XCTestCase {
 
     private var percent: Int { transport.scene.batteryPercent }
 
-    /// Runs until the scene's battery reaches the level (or the time runs out), ten simulated seconds at a time: the
-    /// scene charges about 1% in 200 s, so stopping at the alert's level leaves its alarm's minute running.
-    private func charge(to level: Int, limitS: Int = 20_000) {
+    /// Runs until the scene's battery reaches the level (or the time runs out), a simulated second at a time: the scene
+    /// charges about 1% in 4 s, so it stops on the level's first reading, and an alert there has its alarm's minute
+    /// still to run.
+    private func charge(to level: Int, limitS: Int = 3_000) {
         var s = 0
-        while percent < level && s < limitS { run(10_000); s += 10 }
+        while percent < level && s < limitS { run(1_000); s += 1 }
     }
 
     private func alertsOn(notify: Bool = true, alarm: Bool = false, chargeAt: Int = 80, low: Bool = false) {
@@ -212,6 +236,8 @@ final class ChargeAlertTests: XCTestCase {
     }
 
     func testHomeCountsDownToTheAlertLevel() throws {
+        // The real charger's pace: a few minutes from 76% to the level, as Home counts them down.
+        charge = SimulationScene.Charge(startPercent: 76, limit: 100)
         alertsOn(chargeAt: 80)
         let c = try connect()
         run(30_000)
@@ -302,7 +328,7 @@ final class ChargeAlertTests: XCTestCase {
     // MARK: the charge alert out of sight
 
     func testChargeAlertAt80From31OutOfSightOnce() throws {
-        charge = SimulationScene.Charge(startPercent: 31, limit: 100)
+        charge = ChargeAlertTests.charging(from: 31)
         alertsOn()
         try connect()
         XCTAssertTrue(hub.watching, "a charge alert is armed for this charge")
@@ -326,7 +352,7 @@ final class ChargeAlertTests: XCTestCase {
         try connect()
         charge(to: 78)
         // The scooter keeps charging while the link is down: the reading after the reconnect is past the level.
-        charge = SimulationScene.Charge(startPercent: 84, limit: 100)
+        charge = ChargeAlertTests.charging(from: 84)
         transport.charge = charge
         transport.drop()
         XCTAssertNil(center.delivered[alertId])
@@ -344,13 +370,13 @@ final class ChargeAlertTests: XCTestCase {
         try connect()
         charge(to: 78)
         transport.pluggedIn = false
-        run(10 * 60_000)
+        run(ChargeAlertPolicy.STOP_MS + 60_000)
         XCTAssertNil(center.delivered[alertId])
         XCTAssertFalse(hub.watching, "charging seen off for more than three minutes ends the charge")
     }
 
     func testAChargeFirstSeenAboveTheLevelNeverAlerts() throws {
-        charge = SimulationScene.Charge(startPercent: 85, limit: 100)
+        charge = ChargeAlertTests.charging(from: 85)
         alertsOn()
         try connect()
         run(60_000)
@@ -384,7 +410,7 @@ final class ChargeAlertTests: XCTestCase {
         let adds = center.adds
         // Volt ends (iOS ends it out of sight) and is opened again on the same charge.
         model.connection?.close()
-        charge = SimulationScene.Charge(startPercent: 83, limit: 100)
+        charge = ChargeAlertTests.charging(from: 83)
         makeModel(storage: storage, secrets: secrets)
         try connect()
         run(60_000)
@@ -397,7 +423,7 @@ final class ChargeAlertTests: XCTestCase {
     private func reconnect(at percent: Double, pluggedIn: Bool) throws {
         model.connection?.close()
         run(2_000)
-        charge = SimulationScene.Charge(startPercent: percent, limit: 100)
+        charge = ChargeAlertTests.charging(from: percent)
         plugged = pluggedIn
         if let t = transports.last { t.charge = charge; t.pluggedIn = pluggedIn }
         _ = model.connect(scooter.id)
@@ -470,7 +496,7 @@ final class ChargeAlertTests: XCTestCase {
         XCTAssertEqual(center.delivered[alertId]?.sound, false, "Stop keeps the Notify me notice, silent")
         // Another charge, then the swipe: gone, kept or not.
         model.connection?.close(); run(4 * 60_000)
-        charge = SimulationScene.Charge(startPercent: 76, limit: 100); transport.charge = charge
+        charge = ChargeAlertTests.charging(from: 76); transport.charge = charge
         try connect()
         charge(to: 80)
         XCTAssertTrue(hub.sounding)
@@ -593,5 +619,202 @@ final class ChargeAlertTests: XCTestCase {
         XCTAssertEqual(r.id, "volt.maintenance.x")
         XCTAssertEqual(NoticeRequest.id(.chargeAlert, "x"), "volt.charge_alert.x")
         XCTAssertEqual(NoticeRequest.id(.alertPaused, "x"), "volt.alert_paused.x")
+    }
+
+    // MARK: #734's follow-ups
+
+    /// Volt ended by iOS mid-charge and launched again (nothing ran in between): a model on the same settings, with the
+    /// choices and the charge in progress as the last run saved them, and the watch's start if one was saved.
+    private func relaunchMidCharge(session: Bool = true, watchSinceWall: Int64? = nil) {
+        model.connection?.close()
+        drainMain()
+        let wall = wallBase + clock.nowMs
+        settings.set("charge=1;at=80;low=0;below=20;notify=1;alarm=0", forKey: "charge_alerts_" + scope)
+        if session { settings.set("session=1;start=76;best=76;fired=0;seen=\(wall);low=0", forKey: "charge_alert_state_" + scope) }
+        else { settings.removeObject(forKey: "charge_alert_state_" + scope) }
+        if let watchSinceWall { settings.set(watchSinceWall, forKey: ChargeAlertHub.watchKey(scope)) }
+        makeModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend())
+        model.store.put(scooter)
+        try? model.keys.save(SimulationScene.ownerKey, for: scooter.id)
+        drainMain()
+    }
+
+    func testInactiveCountsAsInSight() {
+        // r1 F10: Control Center or a call banner over Volt leaves it in sight (Android's activity stays started), so an
+        // alert reached then is Volt's dialog, and the alarm stops with it.
+        XCTAssertTrue(ChargeAlertHub.inSight(.active))
+        XCTAssertTrue(ChargeAlertHub.inSight(.inactive))
+        XCTAssertFalse(ChargeAlertHub.inSight(.background))
+    }
+
+    func testAlarmOnlyWithNotificationsOffWaitsForTheNextVisit() throws {
+        // r1 F09: out of sight with notifications off, the alarm (a notification here) can't sound: the alert is kept for
+        // Volt's next visit as its dialog, not spent.
+        center.permissionNow = .denied
+        model.notices.refresh()
+        alertsOn(notify: false, alarm: true)
+        try connect()
+        charge(to: 81)
+        let waiting = try XCTUnwrap(hub.pending, "kept for the next visit")
+        XCTAssertEqual(waiting.title, ChargeAlertPolicy.alertTitle(.charge, 80))
+        XCTAssertFalse(hub.sounding, "no alarm that nothing can play")
+        XCTAssertTrue(center.all.isEmpty)
+        inSight = true
+        hub.visibleChanged(true)
+        XCTAssertEqual(hub.pending, waiting, "the dialog shows when Volt is opened")
+        hub.dialogClosed(waiting)
+        XCTAssertNil(hub.pending)
+        XCTAssertTrue(transport.allChanges.isEmpty)
+    }
+
+    func testThePausedNoticeIsPlannedForTheReconnectDeadline() throws {
+        // r1 F07: a suspended Volt can't post notice 77 when the reconnect window runs out, so it is planned with iOS for
+        // that moment, and taken back when the link returns. (At 95%: the charge goes on through the reconnects.)
+        alertsOn(chargeAt: 95)
+        try connect()
+        charge(to: 78)
+        XCTAssertTrue(hub.watching)
+        transport.drop()
+        run(100, step: 100) // the reconnect is ready 300 ms after the drop
+        XCTAssertNotEqual(model.connection?.phase, .ready)
+        let lostAt = wallBase + clock.nowMs
+        let planned = try XCTUnwrap(center.pending[pausedId], "planned while the link is retried")
+        XCTAssertEqual(planned.title, ChargeAlertPolicy.alertTitle(.paused, 0))
+        XCTAssertEqual(planned.body, ChargeAlertPolicy.alertText(.paused, model.displayName(scooter), 0))
+        let at = try XCTUnwrap(planned.at.flatMap { Calendar(identifier: .gregorian).date(from: $0) })
+        XCTAssertEqual(Double(Int64(at.timeIntervalSince1970 * 1000) - lostAt), Double(ChargeAlertPolicy.RECONNECT_MS), accuracy: 3_000)
+        run(30_000)
+        XCTAssertEqual(model.connection?.phase, .ready, "the link came back")
+        XCTAssertNil(center.pending[pausedId], "taken back with the link")
+        XCTAssertNil(center.delivered[pausedId])
+        // Out of reach this time: iOS shows the planned notice at the deadline, and Volt posts no second one.
+        transport.unreachable = true
+        transport.drop()
+        run(1_000)
+        XCTAssertNotNil(center.pending[pausedId])
+        run(ChargeAlertPolicy.RECONNECT_MS + 10_000)
+        XCTAssertFalse(hub.watching, "the watch paused")
+        XCTAssertNil(center.delivered[pausedId], "Volt left it to iOS")
+        XCTAssertNotNil(center.pending[pausedId], "still planned: iOS shows it at its time")
+        center.fire(upTo: wallBase + clock.nowMs, zone: TimeZone.current)
+        XCTAssertNotNil(center.delivered[pausedId])
+        XCTAssertEqual(model.notices.log.filter { $0 == "post " + pausedId }, [])
+        XCTAssertNil(center.delivered[alertId])
+    }
+
+    func testARelaunchKeepsTheWatchsTwelveHours() throws {
+        // r1 F08: the watch's start is saved beside Android's state, so a relaunch mid-watch keeps its 12-hour limit.
+        charge = SimulationScene.Charge(startPercent: 76, limit: 100) // the real charger: 80% is minutes away
+        alertsOn()
+        try connect()
+        run(2_000)
+        let started = Int64(settings.integer(forKey: ChargeAlertHub.watchKey(scope)))
+        XCTAssertGreaterThan(started, 0, "saved when the watch began")
+        XCTAssertLessThanOrEqual(started, wallBase + clock.nowMs)
+        // iOS ends Volt; it is launched again for the scooter with the watch begun nearly 12 hours ago.
+        let since = wallBase + clock.nowMs - ChargeAlertPolicy.HOLD_MS + 90_000
+        relaunchMidCharge(watchSinceWall: since)
+        try connect()
+        XCTAssertTrue(hub.watching, "the watch comes back with the link")
+        XCTAssertEqual(Int64(settings.integer(forKey: ChargeAlertHub.watchKey(scope))), since, "its saved start kept")
+        run(120_000)
+        XCTAssertFalse(hub.watching, "12 hours from the first start, not from the relaunch")
+        let ended = try XCTUnwrap(center.delivered[pausedId])
+        XCTAssertEqual(ended.title, ChargeAlertPolicy.alertTitle(.timeLimit, 0))
+        XCTAssertEqual(settings.object(forKey: ChargeAlertHub.watchKey(scope)) == nil, true, "the ended watch forgets it")
+        XCTAssertNil(center.delivered[alertId])
+        XCTAssertTrue(transport.allChanges.isEmpty)
+    }
+
+    @MainActor
+    func testStopWatchingOnAStaleCardAfterIOSEndedVoltSkipsTheSavedCharge() throws {
+        // r3 F04: the tap launches Volt cold, before the watch reattaches: the skip goes on the saved charge.
+        relaunchMidCharge()
+        let live = try XCTUnwrap(model.notices.live)
+        let key = try XCTUnwrap(live.holdKey())
+        XCTAssertNil(live.facts(), "nothing holds yet: no link")
+        XCTAssertNil(live.perform(action: OngoingNotice.Action.stopAlertWatch.rawValue, key: key), "recorded, not refused")
+        XCTAssertTrue(settings.string(forKey: "charge_alert_state_" + scope)?.contains("fired=100") ?? false)
+        XCTAssertTrue(live.log.contains("skipped " + key))
+        try connect()
+        charge(to: 82)
+        XCTAssertFalse(hub.watching)
+        XCTAssertNil(center.delivered[alertId], "no charge alert for the rest of this charge")
+        // With no charge saved there is nothing to skip: the app's own words, as before.
+        relaunchMidCharge(session: false)
+        let again = try XCTUnwrap(model.notices.live)
+        XCTAssertEqual(again.perform(action: OngoingNotice.Action.stopAlertWatch.rawValue, key: key), L.scheduleConnectYourScooter)
+    }
+
+    @MainActor
+    func testAWatchsStaleCardSaysLastSeenAndKeepsStopWatching() throws {
+        // r3 F05: a watched charge's stale form gives its reading as last seen, never as current.
+        alertsOn()
+        try connect()
+        let live = try XCTUnwrap(model.notices.live)
+        let heard: Int64 = 1_796_000_100_000
+        live.now = { heard }
+        var f = try XCTUnwrap(live.facts())
+        XCTAssertTrue(f.watching)
+        let text = try XCTUnwrap(OngoingNotice.content(f).text)
+        let asleep = live.state(f)
+        XCTAssertEqual(asleep.staleText, TextCatalog.string("main_status_last_seen", text, L.clock(heard)), "Volt asleep, link up")
+        f.linked = false
+        live.now = { heard + 60_000 }
+        let down = live.state(f)
+        XCTAssertEqual(down.staleText, TextCatalog.string("main_status_last_seen", OngoingNotice.content(f).text ?? "", L.clock(heard)),
+                       "the reconnect window: last seen when the link was up")
+        XCTAssertTrue(down.staleKeeps)
+        XCTAssertEqual(down.action, OngoingNotice.Action.stopAlertWatch.rawValue)
+    }
+
+    @MainActor
+    func testABackgroundRelaunchTakesUpTheWatchsActivity() throws {
+        // r2 F01: the earlier run's card is kept at launch while the watch may come back, and taken up when it does.
+        // The card the earlier run left: a watch's.
+        alertsOn()
+        try connect()
+        let first = try XCTUnwrap(model.notices.live)
+        let card = first.state(try XCTUnwrap(first.facts()))
+        let fake = FakeLiveActivityCenter()
+        liveCenter = fake
+        let key = "volt:" + scope
+        fake.leave(key, card)
+        relaunchMidCharge()
+        let live = try XCTUnwrap(model.notices.live)
+        live.launched()
+        XCTAssertEqual(fake.running(), [key], "kept: the watch may reattach")
+        XCTAssertEqual(live.awaitingWatch, key)
+        try connect()
+        run(2_000)
+        XCTAssertNil(live.awaitingWatch)
+        XCTAssertEqual(live.current?.key, key, "taken up with the watch")
+        XCTAssertEqual(live.current?.state.kind, OngoingNotice.Kind.watching.rawValue)
+        XCTAssertTrue(live.log.contains("resume " + key))
+        XCTAssertEqual(fake.starts, 0, "the same activity, not a new one")
+        // A launch with no charge alert due: the card ends at once.
+        model.connection?.close()
+        fake.leave(key, card)
+        relaunchMidCharge(session: false)
+        model.notices.live?.launched()
+        XCTAssertEqual(fake.running(), [])
+    }
+
+    func testTheAlarmRowSaysWhenSoundsAreOff() {
+        // r2 F03: an install that answered the old alert-only prompt (or Settings) has Volt's Sounds off: the alarm row
+        // says so, as it says notifications are off.
+        center.soundsOnNow = false
+        model.notices.refresh()
+        drainMain()
+        XCTAssertTrue(model.notices.soundsOff)
+        let alarm = ChargeAlertPolicy.Settings(true, 80, false, 20, true, true)
+        XCTAssertEqual(ChargeAlertRowsContent.blocked(alarm, allowed: true, soundsOff: model.notices.soundsOff), L.alertSoundsOff)
+        XCTAssertEqual(L.alertSoundsOff, "Sounds are off for Volt in Settings")
+        XCTAssertNil(ChargeAlertRowsContent.blocked(alarm.delivery(true, false), allowed: true, soundsOff: true), "no alarm chosen")
+        XCTAssertEqual(ChargeAlertRowsContent.blocked(alarm, allowed: false, soundsOff: true), L.alertNotificationsOff)
+        center.soundsOnNow = true
+        model.notices.refresh()
+        drainMain()
+        XCTAssertFalse(model.notices.soundsOff)
     }
 }
