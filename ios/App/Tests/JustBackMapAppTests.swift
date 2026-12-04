@@ -2,7 +2,7 @@
 // JustBackValidation for the card's map): its own iPhone switch behind the one consent, nothing of MapKit's before it;
 // the switch only with a route that has a map area; the route fitted clear of the switch; the map under the outline at
 // the area it's drawn over; Apple's logo and Legal link clear of the switch; Map settings' row and summary. Synthetic
-// routes only (Hagley Park, Christchurch).
+// routes only (Hagley Park, Christchurch; a loop over open sea on the 180th meridian).
 
 import SwiftUI
 import UIKit
@@ -106,6 +106,35 @@ final class JustBackMapAppTests: XCTestCase {
         }
     }
 
+    /// A ride across the 180th meridian (synthetic, over open sea) lies over its own part of the map, not a world away.
+    func testARideAcrossTheMeridianLiesUnderItsOutline() {
+        var csv = "", lats: [Double] = [], lons: [Double] = []
+        for t in 0..<400 {
+            let angle = 1.75 * Double.pi * Double(t) / 400
+            let la = -20.0 + 0.003 * sin(angle)
+            var lo = 180.0 + 0.006 * cos(angle)
+            if lo > 180 { lo -= 360 }
+            csv += "GPS,\(t),\(t),\(la),\(lo),4.0\n"
+            lats.append(la); lons.append(lo)
+        }
+        var area: [Double]?
+        let outline = RouteThumb.outline(csv, area: &area)
+        let size = CGSize(width: 361, height: 150)
+        let (host, layout, window) = self.host((outline, area!, lats, lons), size: size)
+        _ = window
+        let drawn = max(CGFloat(outline[0] * layout.scale), CGFloat(outline[1] * layout.scale))
+        let count = (outline.count - 2) / 2
+        var worst: CGFloat = 0
+        for i in [0, count / 4, count / 2, 3 * count / 4, count - 1] {
+            let index = Int(Int64(i) * Int64(lats.count - 1) / Int64(count - 1))
+            let onMap = host.mapPoint(latitude: lats[index], longitude: lons[index])
+            let onOutline = layout.point(outline, i)
+            worst = max(worst, hypot(onMap.x - onOutline.x, onMap.y - onOutline.y))
+        }
+        print("CARD-MAP across the meridian: worst \(worst) pt on a \(drawn) pt route, area \(area!)")
+        XCTAssertLessThan(worst, max(1, drawn * 0.01))
+    }
+
     func testAMapTooCloseForAnythingReadableIsNotShown() {
         let r = loop(40, east: 2, north: 1)
         let layout = JustBackRouteLayout(route: r.outline, area: r.area, size: CGSize(width: 361, height: 150), switchOnRight: true)
@@ -118,6 +147,7 @@ final class JustBackMapAppTests: XCTestCase {
             let size = CGSize(width: width, height: 150)
             let (host, layout, window) = self.host(r, size: size)
             _ = window
+            host.markDrawn()
             let found = host.attributionFound
             XCTAssertFalse(found.isEmpty, "found at \(width)")
             for rect in found {
@@ -126,6 +156,85 @@ final class JustBackMapAppTests: XCTestCase {
             }
             print("CARD-MAP attribution at \(width): \(found)")
         }
+    }
+
+    // MARK: - touches and VoiceOver
+
+    private func within(_ view: UIView?, _ ancestor: UIView) -> Bool {
+        var v = view
+        while let current = v { if current === ancestor { return true }; v = current.superview }
+        return false
+    }
+
+    /// Until MapKit has drawn the map (offline, say) the card shows none of it: no credit kept clear, no touches, nothing
+    /// for VoiceOver. Once drawn, only the logo and Legal link take touches and VoiceOver reaches the Legal link.
+    func testTheMapsCreditCountsOnlyOnceDrawn() throws {
+        let r = loop()
+        let size = CGSize(width: 361, height: 150)
+        let (host, layout, window) = self.host(r, size: size)
+        _ = window
+        let places = host.attributionPlaces
+        XCTAssertFalse(places.isEmpty)
+        XCTAssertEqual(host.attributionFound, [], "not drawn: nothing reported, so the card takes taps in that corner")
+        let link = try XCTUnwrap(host.basemap.creditViews().first { String(describing: type(of: $0)).lowercased().contains("attribution") })
+        let legal = host.convert(CGPoint(x: link.bounds.midX, y: link.bounds.midY), from: link)
+        XCTAssertNil(host.hitTest(legal, with: nil), "not drawn: the corner is the card's")
+        XCTAssertEqual(host.accessibilityElements?.count ?? 0, 0, "not drawn: nothing for VoiceOver")
+
+        host.markDrawn()
+        XCTAssertEqual(host.attributionFound, places)
+        XCTAssertTrue(within(host.hitTest(legal, with: nil), host.basemap.view), "drawn: the Legal link takes its tap")
+        let onRoute = layout.point(r.outline, 5)
+        XCTAssertNil(host.hitTest(onRoute, with: nil), "the drawn map under the route: the card's")
+        // MapKit's own Legal link view (MKAttributionLabel): MapKit's accessibility makes it VoiceOver's Legal link, as
+        // on the ride maps; the map itself (roads, place names) stays out of the card.
+        let elements = (host.accessibilityElements ?? []).compactMap { $0 as? UIView }
+        let names = elements.map { String(describing: type(of: $0)) }
+        XCTAssertTrue(names.contains { $0.lowercased().contains("attribution") }, "VoiceOver reaches the Legal link: \(names)")
+        XCTAssertFalse(elements.contains { $0 === host.basemap.view }, "not the map itself")
+    }
+
+    /// A tap on the card's drawn map reaches the card (which opens the ride), not MapKit: the window's hit test, as
+    /// UIKit delivers a touch, on the panel as Home shows it.
+    func testATapOnTheDrawnMapReachesTheCard() throws {
+        let r = loop()
+        let d = defaults()
+        let store = UserDefaultsPrefStorage(d)
+        _ = store.set(.boolean(true), "app_settings", AppleMaps.cardKey)
+        _ = store.set(.boolean(true), "app_settings", AppleMaps.explainedKey)
+        let size = CGSize(width: 361, height: 150)
+        // A window on the app's scene, so SwiftUI runs the map's fade-in as on Home.
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: CGSize(width: size.width, height: size.height + 200))
+        defer { window.isHidden = true }
+        let panel = JustBackRoute(route: r.outline, area: r.area, panel: .gray, dark: false, defaults: d)
+            .frame(width: size.width, height: size.height)
+            .contentShape(Rectangle())
+            .onTapGesture { }
+        window.rootViewController = UIHostingController(rootView: panel)
+        window.isHidden = false
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        func find(_ v: UIView) -> JustBackMapHost? {
+            if let h = v as? JustBackMapHost { return h }
+            for sub in v.subviews { if let h = find(sub) { return h } }
+            return nil
+        }
+        let host = try XCTUnwrap(find(window), "the card's map is in the panel")
+        host.markDrawn()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+        let layout = JustBackRouteLayout(route: r.outline, area: r.area, size: size, switchOnRight: true)
+        for i in [3, 20, 40] {
+            let point = host.convert(layout.point(r.outline, i), to: window)
+            let hit = window.hitTest(point, with: nil)
+            XCTAssertNotNil(hit)
+            XCTAssertFalse(within(hit, host), "fix \(i) at \(point): the card's touch, not MapKit's (\(String(describing: hit)))")
+        }
+        let link = try XCTUnwrap(host.basemap.creditViews().first { String(describing: type(of: $0)).lowercased().contains("attribution") })
+        let onLegal = link.convert(CGPoint(x: link.bounds.midX, y: link.bounds.midY), to: window)
+        let legalHit = window.hitTest(onLegal, with: nil)
+        XCTAssertTrue(within(legalHit, host.basemap.view), "the Legal link's own tap")
     }
 
     // MARK: - the switch's settings

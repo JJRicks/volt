@@ -171,18 +171,18 @@ final class ScooterCardsTests: XCTestCase {
         XCTAssertNotNil(try XCTUnwrap(model.cardState(first.id)).lastConnected, "Clear history leaves the profile's value")
     }
 
-    /// A Connect tap with Bluetooth off says so and drops the waiting connect, as Android's Connect posts its Bluetooth
-    /// notice and stays disconnected (#761 r2 F06): nothing connects by itself when Bluetooth comes back.
-    func testConnectWithBluetoothOffSaysSoAndDropsTheWait() throws {
+    /// A Connect tap with Bluetooth off says so and keeps the scooter wanted, as Android's connectLast does (it posts its
+    /// Bluetooth notice and keeps `wanted`, and Bluetooth coming back connects): the card keeps Connect (#761 r3).
+    func testConnectWithBluetoothOffSaysSoAndKeepsTheScooterWanted() throws {
         model.connectScooterInPlace(first.id)
         let c = try XCTUnwrap(model.connection)
         c.transportUnavailable(.off)
         XCTAssertEqual(c.phase, .waitingForBluetooth(.off))
-        XCTAssertEqual(model.cardState(first.id)?.action, TextCatalog.string("more_connect"))
+        XCTAssertEqual(model.cardState(first.id)?.action, TextCatalog.string("more_connect"), "not Cancel: Android's card is disconnected")
         model.connectScooterInPlace(first.id)
         XCTAssertEqual(model.rides.message?.text, L.bluetoothOff)
-        XCTAssertTrue(AppModel.disconnected(try XCTUnwrap(model.connection).phase), "the wait is dropped")
-        XCTAssertEqual(model.cardState(first.id)?.status, TextCatalog.string("more_scooters_offline"))
+        XCTAssertEqual(c.phase, .waitingForBluetooth(.off), "still waiting for Bluetooth: it connects when Bluetooth comes back")
+        XCTAssertIdentical(model.connection, c)
         XCTAssertEqual(model.cardState(first.id)?.action, TextCatalog.string("more_connect"))
     }
 

@@ -217,6 +217,27 @@ final class WidgetsEditor: ObservableObject {
         return restored
     }
 
+    /// The layout file for this scooter (MainActivity.exportDashboardLayouts over DashboardConfig.exportLayouts). A move
+    /// or resize under way is dropped first, as Android closes the screen to flush it; edits are saved as they're made.
+    func exportLayouts() throws -> String {
+        cancelGesture()
+        return try config.exportLayouts()
+    }
+
+    /// Replaces the dashboard and all three slots with a checked layout file (DashboardConfig.importLayouts): all or
+    /// nothing. This session's undo history ends, as Android's screen is rebuilt; editing stays as it was.
+    func importLayouts(_ text: String) -> Bool {
+        cancelGesture()
+        let imported = config.importLayouts(text)
+        if imported {
+            history.clear()
+            seenSteps = history.recordedSteps
+            DashboardRestoreUndo.clear(config)
+        }
+        changed()
+        return imported
+    }
+
     /// The card's cell as shown (Grid.currentCell).
     func cell(_ widget: DashboardConfig.Widget) -> DashboardLayout.Cell? {
         displayed.first { $0.id == widget.id } ?? config.widgetLayouts(widget)[grid.columns]

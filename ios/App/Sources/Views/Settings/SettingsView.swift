@@ -278,6 +278,7 @@ struct SettingsSheetFrame<Content: View, Actions: ToolbarContent>: View {
 /// Telemetry refresh's is. At the largest text sizes the selector becomes a list, so no choice is cut.
 struct AppearanceSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage(Appearance.pref.name) private var theme: String?
 
     var body: some View {
@@ -287,9 +288,19 @@ struct AppearanceSheet: View {
                                         // unknown value) replaces it.
                                         set: { picked in if picked != theme { theme = picked } })
         SettingsSheetFrame(title: L.appearance) {
-            UnitsField(title: L.appearance, options: Array(zip(Appearance.names, Appearance.themes)).map { (label: $0.0, value: $0.1) },
-                       selection: selection, showsTitle: false)
+            if typeSize.isAccessibilitySize {
+                UnitsField(title: L.appearance, options: Array(zip(Appearance.names, Appearance.themes)).map { (label: $0.0, value: $0.1) },
+                           selection: selection, showsTitle: false)
+                    .accessibilityIdentifier("appearance-selector")
+            } else {
+                // Android's SegmentedSelector: every tap writes, the shown choice included, so an unknown restored value
+                // (shown as Dark, applied as Light, as on Android) is replaced by tapping Dark (#754 review).
+                VoltSegmentedChoices(title: L.appearance, labels: Appearance.names, selected: Appearance.index(theme)) { i in
+                    if i != Appearance.index(theme) { VoltHaptics.tick() }
+                    theme = Appearance.themes[i]
+                }
                 .accessibilityIdentifier("appearance-selector")
+            }
         } actions: {
             ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } }
         }

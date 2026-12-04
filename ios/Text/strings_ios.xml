@@ -158,6 +158,10 @@
         volt:dnt="0–9">Only the digits 0–9.</string>
     <string name="ios_setup_account_zero" volt:screen="Account number" volt:purpose="error">0 isn\'t an account number.</string>
     <string name="ios_setup_account_too_long" volt:screen="Account number" volt:purpose="error">That number is too long for an account number.</string>
+    <!-- The typed number is 2^40 or more: the 13-digit "NAVEE ID" the NAVEE app's Settings show, not the account's user ID
+         (usually 8 digits) the key is made from. The guide link follows it. Keep "NAVEE ID" as the NAVEE app writes it. -->
+    <string name="ios_setup_account_navee_id" volt:screen="Account number" volt:purpose="error"
+        volt:safety="owner-key" volt:dnt="NAVEE ID|NAVEE|Volt">That looks like the NAVEE ID from the NAVEE app\'s settings. Volt needs your account\'s user ID, a shorter number. See the guide.</string>
     <!-- Find your scooter, after the account number route: the scooter picked is already saved. -->
     <string name="ios_setup_account_already" volt:screen="Find your scooter" volt:purpose="status"
         volt:safety="owner-key" volt:dnt="Volt">Volt already has this key for %1$s.</string>
@@ -193,6 +197,12 @@
     <string name="ios_charge_auto_record_sub">Starts when the connected scooter begins charging. Misses a charge that starts while Volt isn\'t connected.</string>
     <string name="ios_report_diagnostics_note">Adds a diagnostics file: app, phone and scooter details, Volt\'s settings and last crash, recording counts, recent connection and control events, and the selected scooter\'s charge schedule with times. Never your owner key, PIN, serial, location or names.</string>
     <string name="ios_recording_auto_background_note" volt:screen="Recording settings" volt:purpose="caption" volt:safety="ride" volt:dnt="Volt|GPS">A ride that starts while Volt is in the background or with the screen locked has no GPS route until you open Volt.</string>
+    <!-- The restore's notice in the one-time What's new sheet: home_whats_new_background for the iPhone, which gets the
+         route once Volt is opened (ios_recording_auto_background_note). -->
+    <string name="ios_whats_new_background" volt:screen="One-time What's new sheet after an update" volt:purpose="message" volt:safety="ride" volt:dnt="Volt|GPS">Volt now starts recording in the background only if you turn it on. A ride that starts while Volt is in the background or with the screen locked has no GPS route until you open Volt.</string>
+    <!-- Couldn't connect's privacy line (Android's main_report_failure_privacy, which names the Android version): what the
+         connection details email lists from an iPhone. -->
+    <string name="ios_report_failure_privacy" volt:screen="Report sheets" volt:purpose="explanation" volt:safety="privacy" volt:dnt="iOS|iPhone|MAC|PIN">It lists each connection step and error code, the scooter\'s model ID, and your iOS version and iPhone model. No serial, MAC, owner key, PIN or names.</string>
     <!-- VoiceOver: added to a chart line's spoken value when its scale is clipped (GPS accuracy; its axis mark reads
          "≥40"). %1$s: the scale's top with its unit, "40 ft". -->
     <string name="ios_chart_scale_clipped_spoken" volt:screen="Ride details" volt:purpose="accessibility">the scale stops at %1$s; higher readings are drawn at its top</string>

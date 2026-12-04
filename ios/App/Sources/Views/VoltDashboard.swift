@@ -34,6 +34,9 @@ struct VoltDashboard: View {
     var openRide: (() -> Void)? = nil
     /// Settings › Home style (the Layout sheet's first row).
     var openHomeStyle: () -> Void = {}
+    /// Home's Find it nearby card (DashboardScreen.newFindCard): its words and the button's action, while Home offers it
+    /// (AppModel.homeFindOffered); nil hides it.
+    var findNearby: (text: String, find: () -> Void)? = nil
     /// Widgets Home is being edited: the status line, the gear and RIDE step aside for Undo, Redo and Done.
     private var editing: Bool { widgets?.editing ?? false }
     @State private var showingDetails = false
@@ -81,6 +84,8 @@ struct VoltDashboard: View {
                     // Add widget and Layout under the header while editing (DashboardScreen's tools row).
                     if widgets.editing { WidgetsEditTools(editor: widgets, openHomeStyle: openHomeStyle) }
                     if let note = state.homeNote { noteTile(note.text, dismissable: note.dismissable) }
+                    // Not while editing (DashboardScreen.refresh: find = !editing && ...).
+                    if let findNearby, !editing { FindNearbyCard(text: findNearby.text, find: findNearby.find) }
                     // Widgets' charging view sits above the grid while charging (DashboardScreen's ChargingHero.refresh).
                     if let charging = state.charging {
                         ChargingHero(display: charging, preferred: state.chargeTimePreferred, switchTime: switchChargeTime)
@@ -93,8 +98,10 @@ struct VoltDashboard: View {
                     // Clean Home has no status card (CleanHomeScreen): connecting shows on the status line with its spinner,
                     // and Bluetooth off or a stopped connection's reason in the connection's details, which the line opens.
                     if let note = state.homeNote { noteTile(note.text, dismissable: note.dismissable) }
+                    // Find it nearby, under the header (CleanHomeScreen: the card above the top area).
+                    if let findNearby { FindNearbyCard(text: findNearby.text, find: findNearby.find) }
                     // The top area sits right under the header (CleanHeaderFit.BOTTOM_DP is its only gap).
-                    topArea.padding(.top, state.homeNote == nil ? -VoltMetrics.cardGap : 0)
+                    topArea.padding(.top, state.homeNote == nil && findNearby == nil ? -VoltMetrics.cardGap : 0)
                     LockBarView(bar: state.lockBar, connect: state.canConnect ? retry : nil, connectTitle: state.connectTitle, toggle: lock,
                                 cancel: state.busy && !state.isSimulated ? cancel : nil, compact: true)
                         .id(VoltDashboard.lockBarID)
@@ -866,4 +873,46 @@ struct HomeBatteryBar: View {
         .frame(height: VoltMetrics.batteryBar)
         .accessibilityHidden(true)
     }
+}
+
+/// Home's Find it nearby card (DashboardScreen.newFindCard): the orange Bluetooth icon beside "<name> isn't answering…",
+/// then the full-width Find it nearby button with its search icon, on the surface with an outline (18 corners, 16 by 14
+/// padding). It comes and goes with a fade (Motion.reveal) while what sits below glides.
+struct FindNearbyCard: View {
+    let text: String
+    let find: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 12) {
+                VoltLineIcon(key: "bluetooth", size: 18)
+                    .foregroundStyle(RidingColors.orange)
+                    .frame(width: 18, height: 18)
+                    .accessibilityHidden(true)
+                Text(text)
+                    .font(VoltType.rowValue.font)
+                    .foregroundStyle(VoltPalette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Button(action: find) {
+                HStack(spacing: 8) {
+                    VoltLineIcon(key: "search", size: 16).accessibilityHidden(true)
+                    Text(L.findNearbyButton)
+                }
+            }
+            .buttonStyle(VoltSecondaryButtonStyle())
+            .accessibilityIdentifier(FindNearbyCard.buttonID)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(VoltPalette.surface))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(FindNearbyCard.cardID)
+        .transition(.opacity)
+    }
+
+    /// DashboardScreen.FIND_CARD and FIND_BUTTON.
+    static let cardID = "home_find_nearby", buttonID = "home_find_nearby_button"
 }

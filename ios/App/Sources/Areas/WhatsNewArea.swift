@@ -189,7 +189,8 @@ struct WhatsNewSheet: View {
     }
 }
 
-/// The restore's notice (WhatsNewSheet.addBackgroundNotice): its 14 pt words, Start recording in the background (its
+/// The restore's notice (WhatsNewSheet.addBackgroundNotice): its 14 pt words (the iPhone's: a background ride gets its
+/// route once Volt is opened), Start recording in the background (its
 /// switch acts at once and answers the sheet, which stays open), and Recording settings, which closes it and opens the page.
 private struct WhatsNewBackgroundNotice: View {
     let openRecording: () -> Void
@@ -197,7 +198,7 @@ private struct WhatsNewBackgroundNotice: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(TextCatalog.string("home_whats_new_background"))
+            Text(TextCatalog.string("ios_whats_new_background"))
                 .font(WhatsNewItemRow.spec.font)
                 .foregroundStyle(VoltPalette.text)
                 .lineSpacing(2)

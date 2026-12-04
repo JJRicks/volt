@@ -12,6 +12,8 @@
 //   -voltRender widgets-edit-undo          editing after a move (Undo lit)
 //   -voltRender widgets-edit-add           editing, Add widget's list open
 //   -voltRender widgets-edit-layout        editing, the Layout sheet open (Home style, columns, saved layouts, defaults)
+//   -voltRender widgets-edit-layout-files  the Layout sheet scrolled to Export and Import
+//   -voltRender widgets-edit-layout-import the Layout sheet's import confirmation, for this dashboard's own export
 //   -voltRender widgets-edit-options@<type> editing, the options of that type's card open (one added if none)
 //   -voltRender widgets-dock-open          the dock's All sheet open: Search and Settings, then the subjects
 //   -voltRender widgets-long-name          a saved scooter with a ten-letter name, not connected: the header's room
