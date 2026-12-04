@@ -23,6 +23,10 @@ final class BatteryArea: VoltArea {
             try? FileManager.default.removeItem(at: chargesRoot)
             return AreaRegistry.ModelOptions(ridesRoot: chargesRoot)
         }) { s, model, router in ChargeRenders.prepare(s, model: model, router: router) }
+        // Range source (RangeSourceViews): rides kept in a temporary root, never the app's own folder.
+        r.scene(RangeSourceRenders.scenes, savedScooters: true, options: { _ in AreaRegistry.ModelOptions(ridesRoot: RangeSourceRenders.ridesRoot) }) {
+            s, model, router in RangeSourceRenders.prepare(s, model: model, router: router)
+        }
         #endif
     }
 }

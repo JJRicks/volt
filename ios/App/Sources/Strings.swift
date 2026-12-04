@@ -64,7 +64,7 @@ enum L {
         case .ownerCheckFailed: return TextCatalog.string("ios_failure_owner_check")
         case .unrecognisedScooter: return TextCatalog.string("ios_failure_unrecognised")
         case .notExpectedScooter: return TextCatalog.string("ios_failure_not_expected")
-        case .unsupportedFirmware: return TextCatalog.string("ios_failure_firmware")
+        case .unsupportedFirmware: return TextCatalog.string("ble_failed_unsupported_firmware")
         case .writeFailed: return TextCatalog.string("ios_failure_write")
         case .writeTimedOut: return TextCatalog.string("ios_failure_write_timeout")
         case .signalLost: return TextCatalog.string("ble_failed_signal_lost")

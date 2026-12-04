@@ -5,6 +5,7 @@
 // is the only control the gate can name. A model Volt hasn't identified gets readings and lock only, never another
 // model's controls; when settings are ported they come from ModelRegistry's per-model rules, with no fallback to the
 // UT5 MAX's list (ios/README.md).
+import Foundation
 
 public enum TransportKind: String, Sendable {
     case standard = "STANDARD", ldEbike = "LD_EBIKE", digitechEbike = "DIGITECH_EBIKE", exo = "EXO", unverified = "UNVERIFIED"
@@ -42,6 +43,12 @@ public enum ScooterAdvertisement {
     /// Whether a scan result is worth reporting as a scooter: a name containing "navee" (any case), the scooter's
     /// service in the advertisement, or manufacturer data carrying a model ID the official app lists and an address
     /// (so --mac still finds a scooter renamed without the word).
+    /// A packet the scan reports: a saved scooter's (by its peripheral or address: `known`) whatever it carries, as
+    /// BleController.scan lets a known MAC through, else one isScooter recognises.
+    public static func reported(name: String, advertisesService: Bool, manufacturerData: [UInt8]?, known: Bool) -> Bool {
+        known || isScooter(name: name, advertisesService: advertisesService, manufacturerData: manufacturerData)
+    }
+
     public static func isScooter(name: String, advertisesService: Bool, manufacturerData: [UInt8]?) -> Bool {
         if advertisesService || name.lowercased().contains("navee") { return true }
         guard let m = manufacturerData, AdvertisedIdentity.hardwareAddress(manufacturerData: m) != nil,
@@ -118,6 +125,27 @@ public enum ModelRegistry {
     /// even when an advertisement disagrees); an identity conflict (shared); a 2538 family; an advertised ID the
     /// official app lists (OEM group); otherwise shared.
     public static func resolve(_ d: DeviceIdentity) -> Resolution {
+        if let known = lastResolution.answer(d) { return known }
+        let made = resolveAfresh(d)
+        lastResolution.keep(d, made)
+        return made
+    }
+
+    /// resolve depends on the identity alone and the lists above never change, so the last answer is kept: every
+    /// control decision asks it again, many times per reading (Dec 3 2026: 9% of the app tests' main thread).
+    private static let lastResolution = LastResolution()
+    private final class LastResolution: @unchecked Sendable {
+        private var last: (identity: DeviceIdentity, resolution: Resolution)?
+        private let lock = NSLock()
+        func answer(_ d: DeviceIdentity) -> Resolution? {
+            lock.lock(); defer { lock.unlock() }
+            guard let last, last.identity == d else { return nil }
+            return last.resolution
+        }
+        func keep(_ d: DeviceIdentity, _ r: Resolution) { lock.lock(); defer { lock.unlock() }; last = (d, r) }
+    }
+
+    static func resolveAfresh(_ d: DeviceIdentity) -> Resolution {
         if d.transport == .exo { return Resolution(layer: .unsupportedProduct, matchedPrefix: "", conflict: false) }
         if d.transport != .standard { return Resolution(layer: .unsupportedTransport, matchedPrefix: "", conflict: false) }
         let pid = d.advertisedPid

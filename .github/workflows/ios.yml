@@ -55,6 +55,8 @@ on:
       - 'tools/l10n/ios_english_check.py'
       # The app bundles the Android app's Saira font files.
       - 'res/font/**'
+      # ... and Saira's licence, shown in About › Licenses › View full notices (SettingsIndexLayoutTests reads it).
+      - 'licenses/Saira-OFL.txt'
       # Android code the iPhone ports with no exporter of its own, listed when it was ported.
       - 'src/com/jjricks/volt/BackupSelectAll.java'
       # The readings history's parity data (ios/Parity/history-v1.json, history-android-db.bin) is this class's own output
@@ -253,6 +255,8 @@ on:
       - 'src/com/jjricks/volt/SettingsChange.java'
       - 'src/com/jjricks/volt/SettingsRows.java'
       - 'src/com/jjricks/volt/SimulatorModels.java'
+      - 'src/com/jjricks/volt/StatsFavouriteOrder.java'
+      - 'src/com/jjricks/volt/StatsLabels.java'
       - 'src/com/jjricks/volt/StatusFields.java'
       - 'src/com/jjricks/volt/SunTimes.java'
       - 'src/com/jjricks/volt/Telemetry.java'
@@ -377,7 +381,9 @@ jobs:
       group: ios-app-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
       cancel-in-progress: true
     runs-on: macos-15
-    timeout-minutes: 30
+    # 45, not 30 (Dec 3 2026): a passing run took 26 to 30 minutes on the hosted runner and four were cut off at 30 in
+    # one hour. Hosted macOS runners cost nothing on this public repository.
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: ios/App

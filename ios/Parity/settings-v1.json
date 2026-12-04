@@ -130,11 +130,11 @@
     {"tag":"es","endonym":"Espa\u00f1ol","status":"beta"}
   ],
   "pickers":[
-    {"name":"android","statuses":["stable","beta","beta","beta","beta","beta","beta","beta","beta","beta","beta"],"choices":[0,1,2,3,4,5,6,7,8,9,10],"inProgress":[]},
-    {"name":"en","statuses":["stable","draft","draft","draft","draft","draft","draft","draft","draft","draft","draft"],"choices":[0],"inProgress":[1,2,3,4,5,6,7,8,9,10]},
-    {"name":"en,de","statuses":["stable","beta","draft","draft","draft","draft","draft","draft","draft","draft","draft"],"choices":[0,1],"inProgress":[2,3,4,5,6,7,8,9,10]},
-    {"name":"en,es,pt-BR","statuses":["stable","draft","draft","draft","draft","draft","beta","draft","draft","draft","beta"],"choices":[0,6,10],"inProgress":[1,2,3,4,5,7,8,9]},
-    {"name":"en,de,fr,it,nl,pl,pt-BR,pt-PT,sv,tr,es","statuses":["stable","beta","beta","beta","beta","beta","beta","beta","beta","beta","beta"],"choices":[0,1,2,3,4,5,6,7,8,9,10],"inProgress":[]}
+    {"name":"android","statuses":["stable","beta","beta","beta","beta","beta","beta","beta","beta","beta","beta"],"choices":[0,1,2,3,4,5,6,7,8,9,10],"inProgress":[],"offered":true},
+    {"name":"en","statuses":["stable","draft","draft","draft","draft","draft","draft","draft","draft","draft","draft"],"choices":[0],"inProgress":[1,2,3,4,5,6,7,8,9,10],"offered":false},
+    {"name":"en,de","statuses":["stable","beta","draft","draft","draft","draft","draft","draft","draft","draft","draft"],"choices":[0,1],"inProgress":[2,3,4,5,6,7,8,9,10],"offered":true},
+    {"name":"en,es,pt-BR","statuses":["stable","draft","draft","draft","draft","draft","beta","draft","draft","draft","beta"],"choices":[0,6,10],"inProgress":[1,2,3,4,5,7,8,9],"offered":true},
+    {"name":"en,de,fr,it,nl,pl,pt-BR,pt-PT,sv,tr,es","statuses":["stable","beta","beta","beta","beta","beta","beta","beta","beta","beta","beta"],"choices":[0,1,2,3,4,5,6,7,8,9,10],"inProgress":[],"offered":true}
   ],
   "languageValues":[
     {"finished":"en","choice":"","system":"English","value":"System default (English)"},
