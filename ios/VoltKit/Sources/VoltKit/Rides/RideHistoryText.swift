@@ -290,8 +290,20 @@ public enum RideHistoryText {
         return (label, d, t, TextCatalog.string("rides_history_row", label + ", " + longDate + ", " + d + ", " + t))
     }
 
-    /// RidesScreen.updateHistoryCount (without the stored size).
-    public static func historyCount(_ saved: Int) -> String {
-        saved == 0 ? TextCatalog.string("rides_history_none") : TextCatalog.plural("rides_history_count", saved, saved)
+    /// RidesScreen.updateHistoryCount: the count, then " · " and the saved rides' size once it's known ("12 rides · 3.4 MB").
+    public static func historyCount(_ saved: Int, storedBytes: Int64 = 0) -> String {
+        let count = saved == 0 ? TextCatalog.string("rides_history_none") : TextCatalog.plural("rides_history_count", saved, saved)
+        let size = storageSize(storedBytes)
+        return size.isEmpty ? count : count + " · " + size
+    }
+
+    /// RidesScreen.storageSize: the saved rides' size ("640 KB", "3.4 MB"; at least 1 KB), or nothing when none are
+    /// saved. Decimal kilobytes and megabytes, digits as Locale.US writes them.
+    public static func storageSize(_ bytes: Int64) -> String {
+        if bytes <= 0 { return "" }
+        if bytes < 1_000_000 {
+            return TextCatalog.string("fmt_quantity", JavaFormat.fixed(Swift.max(1, Double(bytes) / 1000.0), 0), TextCatalog.string("rides_unit_kilobyte"))
+        }
+        return TextCatalog.string("fmt_quantity", JavaFormat.fixed(Double(bytes) / 1e6, 1), TextCatalog.string("rides_unit_megabyte"))
     }
 }

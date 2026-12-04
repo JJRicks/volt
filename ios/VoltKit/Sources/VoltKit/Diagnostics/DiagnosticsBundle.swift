@@ -505,16 +505,25 @@ public final class DiagnosticsBundle {
     /// A charge recording's start (its first line's wall time), from its first CHARGE_HEAD_BYTES only (of its text when
     /// compressed); -1 when unreadable.
     static func chargeStart(_ f: URL) -> Int64 {
-        guard let text = chargeText(f) else { return -1 }
-        let head = Array(text.prefix(CHARGE_HEAD_BYTES))
+        guard let head = ChargeGzip.head(f, count: CHARGE_HEAD_BYTES) else { return -1 }
         let first = String(decoding: head, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false).first ?? ""
         let parts = first.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
         return parts.count == 5 && JavaRegex.matches(parts[3], "[0-9]{1,15}") ? Int64(parts[3]) ?? -1 : -1
     }
-    /// A charge recording's text: a compressed one (gzip) inflated, a plain one as it is; nil when unreadable.
-    static func chargeText(_ f: URL) -> [UInt8]? {
-        guard let data = try? Data(contentsOf: f) else { return nil }
-        return ChargeGzip.open(data).map { Array($0) }
+    /// A charge recording's last CHARGE_TAIL_BYTES of text: a seek for a plain file, read through (and checked) for a
+    /// compressed one; nil when unreadable.
+    static func chargeTail(_ f: URL) -> [UInt8]? {
+        guard let handle = try? FileHandle(forReadingFrom: f) else { return nil }
+        defer { try? handle.close() }
+        guard let magic = try? handle.read(upToCount: 2) ?? Data() else { return nil }
+        if ChargeGzip.compressed(magic) {
+            guard let data = try? Data(contentsOf: f), let text = ChargeGzip.open(data) else { return nil }
+            return Array(text.suffix(CHARGE_TAIL_BYTES))
+        }
+        guard let length = try? handle.seekToEnd() else { return nil }
+        let tail = Swift.min(UInt64(CHARGE_TAIL_BYTES), length)
+        guard (try? handle.seek(toOffset: length - tail)) != nil, let end = try? handle.read(upToCount: Int(tail)) ?? Data() else { return nil }
+        return [UInt8](end)
     }
     /// The newest finished charge recording's length and end, from its first line and its last few kilobytes only.
     static func lastCharge(_ dir: URL?) -> DiagnosticsMap? {
@@ -526,9 +535,9 @@ public final class DiagnosticsBundle {
             let start = chargeStart(f)
             if newest == nil || start > newestStart { newest = f; newestStart = start }
         }
-        guard let newest, let text = chargeText(newest) else { return nil }
+        guard let newest, let end = chargeTail(newest) else { return nil }
         let length = (try? FileManager.default.attributesOfItem(atPath: newest.path)[.size] as? Int64) ?? 0
-        let tail = String(decoding: text.suffix(CHARGE_TAIL_BYTES), as: UTF8.self)
+        let tail = String(decoding: end, as: UTF8.self)
         var stop: String?
         var lastWall: Int64 = -1
         for line in tail.split(separator: "\n").reversed() {

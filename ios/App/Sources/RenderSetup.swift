@@ -42,8 +42,8 @@
 //   -theme, -text_scale, -time_format, -app_language          Settings' choices (renders pass -theme system)
 //   -voltRender forget-saved                                  Forget's sheet with a saved backup holding the key
 //   -voltRender backup-<step>                                 Back up & restore at one step (BackupRenders)
-//   -voltRender battery[-idle|-disconnected|-scheduled|-doneby|-doneby-sheet|-measuring|-result]   Battery & charging
-//                                                               (BatteryRenders)
+//   -voltRender battery[-idle|-disconnected|-scheduled|-doneby|-doneby-sheet|-measuring|-result|-invite|-invite-sheet]
+//                                                               Battery & charging (BatteryRenders)
 //   -voltRender home-edit | home-edit-picker | home-due | page@<HubPages id>   Edit Home, its picker, a check due, a page
 //   -dashboardLook volt | ios                                 the dashboard's look (also the DEBUG switch's setting)
 
@@ -72,6 +72,8 @@ struct RenderSetup {
         let settings = UserDefaults(suiteName: "volt-render")!
         settings.removePersistentDomain(forName: "volt-render")
         let options = scene?.options(screen) ?? AreaRegistry.ModelOptions()
+        // Every scene's rides and charges in a temporary root: a scene without its own never opens (or recovers into) the
+        // app's real rides and charge recordings (#730 r2 F01).
         let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
                              ridesRoot: options.ridesRoot ?? RenderSetup.defaultRoot())
         options.prepareModel?(model)

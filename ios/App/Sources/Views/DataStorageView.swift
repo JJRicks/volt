@@ -35,6 +35,11 @@ struct DataStorageView: View {
         }
         .onAppear(perform: refresh)
         .onReceive(tick) { _ in refresh() }
+        // Data's page: straight home from here starts Live Stats' clock, as Android's leaving() does for data.storage.
+        .dataAwayClock(model.settings) {
+            DataChoices.expireSection(model.settings, retainActive: true)
+            DataChoices.markActive(model.settings)
+        }
         .alert(L.historyClearTitle, isPresented: Binding(get: { confirmAll != nil }, set: { if !$0 { confirmAll = nil } }), presenting: confirmAll) { all in
             Button(L.cancel, role: .cancel) {}
             Button(L.historyClear, role: .destructive) { clear(all: all) }
