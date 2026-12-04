@@ -529,18 +529,33 @@ struct VoltDashboard: View {
             return Pair(label: name, value: ValueText(text: L.noReading, live: false), short: ScooterReadingLabels.compact(key, fallback: name), icon: icon)
         }
         let text = VoltDashboard.readingValue(metric, signed: readings.currentSigned)
-        let name = VoltDashboard.readingLabel(metric, signed: readings.currentSigned)
-        return Pair(label: name, value: ValueText(text: text, live: readings.liveKeys.contains(key)),
-                    short: ScooterReadingLabels.compact(key, fallback: name), icon: icon)
+        let names = VoltDashboard.cardNames(key)
+        return Pair(label: names.normal, value: ValueText(text: text, live: readings.liveKeys.contains(key)),
+                    short: names.compact, icon: icon, spoken: names.full)
     }
 
-    /// A reading's name and value as Data's readings show them (MoreReadingsView's ReadingsList.label and .value):
-    /// a direction-less current or power says so and shows its magnitude; units from the unit settings.
-    static func readingLabel(_ m: Metric, signed: Bool) -> String {
-        guard !signed, m.key == "current_a" || m.key == "power_w" else { return ScooterReadingLabels.label(m.key, fallback: m.label) }
-        return (m.key == "current_a" ? L.current : L.power) + " (" + L.directionUnknown + ")"
+    /// A reading's names on Home's cards (DashboardScreen.readingCaption): the full name it is spoken by (cardLabel), the
+    /// name shown where it fits (ScooterReadingLabels.label), then the compact one. Android's Home never adds a direction
+    /// to them, signed or not (#795 r1: Data keeps its own label with "direction unknown").
+    static func cardNames(_ key: String) -> (full: String, normal: String, compact: String) {
+        let full = cardLabel(key)
+        let normal = ScooterReadingLabels.label(key, fallback: full)
+        return (full, normal, ScooterReadingLabels.compact(key, fallback: normal))
     }
 
+    /// DashboardScreen.cardLabel: the full name, the short one for a signed reading (its English name's " (signed)"
+    /// marker left out) and for Drive mode.
+    static func cardLabel(_ key: String) -> String {
+        if key == "remaining_range_km" { return TextCatalog.string("dashboard_estimated_range") }
+        if key == HomeReadings.driveMode { return L.driveMode }
+        guard let m = Telemetry().metrics.first(where: { $0.key == key }) else { return key }
+        let signed = " (signed)"
+        return m.label.hasSuffix(signed) ? ScooterReadingLabels.label(key, fallback: m.label.replacingOccurrences(of: signed, with: ""))
+            : ScooterReadingLabels.full(key, fallback: m.label)
+    }
+
+    /// A reading's value as Data's readings show it (MoreReadingsView's ReadingsList.value): a direction-less current or
+    /// power shows its magnitude; units from the unit settings.
     static func readingValue(_ m: Metric, signed: Bool) -> String {
         var raw: String? = m.value
         if !signed, m.key == "current_a" || m.key == "power_w", let v = m.value, v.hasPrefix("-") { raw = String(v.dropFirst()) }
@@ -590,6 +605,8 @@ private struct Pair: View {
     /// shorter name and then the icon alone where it doesn't fit; VoiceOver reads the full name.
     var short: String? = nil
     var icon: String? = nil
+    /// The name VoiceOver reads (DashboardScreen.cardLabel), where it isn't the one shown.
+    var spoken: String? = nil
     /// The odometer carry-over's cue (OdometerSonar): just past the number's end, level with the top of its digits.
     var cue: OdometerAttention.Style = .NONE
     /// Clean's battery card grows its readings half as much as its percentage (TopArea.parkedSmallGrowth): the name
@@ -630,7 +647,7 @@ private struct Pair: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label + ", " + value.joined)
+        .accessibilityLabel((spoken ?? label) + ", " + value.joined)
         .accessibilityValue(value.accessibilityValue ?? "")
     }
 
