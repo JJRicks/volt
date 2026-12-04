@@ -427,12 +427,29 @@ public final class Session {
     public var powerJudged: Bool { ScooterPowerState.armed(ModelRegistry.ut5Max(descriptor), pushesSeen) }
 
     public var descriptor: DeviceDescriptor {
-        let fw = DeviceDescriptor.Firmware(meter: telemetry.metric("meter_version")?.value, controller: telemetry.metric("controller_version")?.value,
-                                           bms: telemetry.metric("battery_version")?.value, screen: telemetry.metric("screen_version")?.value,
-                                           uwb: telemetry.metric("uwb_version")?.value, observedMs: telemetry.metric("meter_version")?.updatedMs ?? -1)
-        return DeviceDescriptor.of(serial: serial, advertisedPid: identity.advertisedPid, advertisedWallMs: identity.advertisedPid.isEmpty ? 0 : 1,
-                                   firmware: fw, firmwareThisSession: fw.any, transport: identity.transport, role: role.rawValue)
+        let meter = telemetry.metric("meter_version")
+        let inputs = DescriptorInputs(serial: serial, advertisedPid: identity.advertisedPid, transport: identity.transport, role: role.rawValue,
+                                      meter: meter?.value, controller: telemetry.metric("controller_version")?.value,
+                                      bms: telemetry.metric("battery_version")?.value, screen: telemetry.metric("screen_version")?.value,
+                                      uwb: telemetry.metric("uwb_version")?.value, observedMs: meter?.updatedMs ?? -1)
+        if let cached = descriptorCache, cached.inputs == inputs { return cached.descriptor }
+        let fw = DeviceDescriptor.Firmware(meter: inputs.meter, controller: inputs.controller, bms: inputs.bms, screen: inputs.screen,
+                                           uwb: inputs.uwb, observedMs: inputs.observedMs)
+        let made = DeviceDescriptor.of(serial: serial, advertisedPid: identity.advertisedPid, advertisedWallMs: identity.advertisedPid.isEmpty ? 0 : 1,
+                                       firmware: fw, firmwareThisSession: fw.any, transport: identity.transport, role: role.rawValue)
+        descriptorCache = (inputs, made)
+        return made
     }
+
+    /// Everything `descriptor` is made from. It is asked for many times per reading (every control row, every decision),
+    /// and DeviceDescriptor.of checks the serial each time, so the last one is kept and made again only when one of
+    /// these differs (Dec 3 2026: 13% of the app tests' main thread).
+    private struct DescriptorInputs: Equatable {
+        let serial: String?, advertisedPid: String, transport: TransportKind, role: Int
+        let meter, controller, bms, screen, uwb: String?
+        let observedMs: Int64
+    }
+    private var descriptorCache: (inputs: DescriptorInputs, descriptor: DeviceDescriptor)?
 
     /// The latest status read as fields; empty before the first.
     public var status: StatusFields { StatusFields.of(statusFrame, observedMs: statusFrame == nil ? -1 : statusMs) }
@@ -697,9 +714,12 @@ public final class Session {
         let policy = currentPolicy()
         policy.tick(nowMs: now)
         send(.read(.vehicle))
-        if lastBatteryMs < 0 || now - lastBatteryMs >= (batteryReadIntervalMs?() ?? Session.pollIntervalMs) {
+        // BleController.pollTick judges the battery reads on now() (elapsedRealtime): time asleep counts, so after a
+        // sleep they go out at the first tick rather than an interval of awake time later.
+        let wallNow = scheduler.nowMs
+        if lastBatteryMs < 0 || wallNow - lastBatteryMs >= (batteryReadIntervalMs?() ?? Session.pollIntervalMs) {
             for command in policy.periodicBattery() { send(.read(command)) }
-            lastBatteryMs = now
+            lastBatteryMs = wallNow
         }
         lastPollMs = now
         schedulePoll()

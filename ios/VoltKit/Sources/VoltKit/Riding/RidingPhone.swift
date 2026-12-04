@@ -32,6 +32,9 @@ public final class RidingPhone {
     /// What riding mode wants while it is in front.
     private var wantedLevel: Double?
     private var wantAwake = false, wantHold = false
+    /// Outside riding mode: a ride records, Volt is in front and Keep screen awake is on (KeepScreenOn.wanted's first
+    /// half; the app works it out and hands it here, so the idle timer has this one owner).
+    public private(set) var recordingAwake = false
     /// Riding mode is open (owner of the changes), and the app is in front.
     public private(set) var open = false
     public private(set) var foreground = true
@@ -64,6 +67,14 @@ public final class RidingPhone {
         apply()
     }
 
+    /// Keep the screen awake for a recording outside riding mode (MainActivity's keep-awake look, every refresh).
+    public func setRecordingAwake(_ awake: Bool) {
+        recordingAwake = awake
+        guard let controls else { return }
+        let want = (open && foreground && wantAwake) || awake
+        if want != awakeApplied { awakeApplied = want; controls.setIdleTimerDisabled(want) }
+    }
+
     /// The app went to the background (true: came back).
     public func setForeground(_ inFront: Bool) {
         foreground = inFront
@@ -77,9 +88,9 @@ public final class RidingPhone {
         wantAwake = false
         wantHold = false
         apply()
-        // Cleared on every way out, whatever was applied before.
-        controls?.setIdleTimerDisabled(false)
-        awakeApplied = false
+        // Cleared on every way out, whatever was applied before, unless a recording outside riding mode keeps it.
+        controls?.setIdleTimerDisabled(recordingAwake)
+        awakeApplied = recordingAwake
     }
 
     private func apply() {
@@ -98,7 +109,7 @@ public final class RidingPhone {
             original = nil
             memory?.savedBrightness = nil
         }
-        let awake = active && wantAwake
+        let awake = active && wantAwake || recordingAwake
         if awake != awakeApplied { awakeApplied = awake; controls.setIdleTimerDisabled(awake) }
         let hold = open && wantHold
         if hold != holdApplied { holdApplied = hold; controls.holdOrientation(hold) }

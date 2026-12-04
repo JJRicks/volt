@@ -488,16 +488,39 @@ final class BackgroundConnectionTests: XCTestCase {
     #if DEBUG
     /// #738 r1 F04: Data & history's renders keep their history in a folder of their own; the app's real history file
     /// is untouched by their clear and their made-up rows.
+    /// #742 follow-up: the real file's bytes are not the measure. Other models write it on their own queues (this
+    /// class's models among them, with the app's default folder), and under load their queued writes land while this
+    /// test runs (#742 and #747 at load 100 to 300: the file grew 4 to 8 KB). So: every render model's history is a file
+    /// under the render folder (its clear and its rows go there), and the real file holds no row of any render scooter.
+    /// A writer of the real file runs throughout, on purpose, so the test proves it doesn't depend on a quiet file.
     func testDataRendersLeaveTheRealHistoryAlone() throws {
         let real = RideController.applicationSupport().appendingPathComponent("databases/" + TelemetryHistory.NAME)
-        let before = try? Data(contentsOf: real)
+        // Another model's history writing the real file while the renders run (the forced form of the race).
+        let other = TelemetryHistory(file: real)
+        let otherProfile = "volt-test-other-writer-\(UUID().uuidString)"
+        var stopWriting = false
+        func keepWriting(_ i: Int) {
+            guard !stopWriting else { return }
+            var readings = OrderedMap<HistoryReading>()
+            readings.put("battery_percent", HistoryReading(key: "battery_percent", label: "battery_percent", group: "Ride", value: "50",
+                                                           unit: HistoryCatalog.unitFor("battery_percent"), number: 50,
+                                                           capturedWallMs: 1_764_720_000_000 + Int64(i) * 5_000, live: true))
+            other.record(otherProfile, HistorySnapshot(readings: readings, features: OrderedMap(), capturedWallMs: 1_764_720_000_000 + Int64(i) * 5_000),
+                         session: 1, enabled: true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { keepWriting(i + 1) }
+        }
+        keepWriting(0)
+        var renderProfiles: [String] = []
         for name in ["data-storage", "data-storage-empty", "data-storage-off"] {
             let scene = try XCTUnwrap(AreaRegistry.shared.scene(named: name))
             let root = try XCTUnwrap(scene.options(name).ridesRoot, name)
             XCTAssertEqual(root, DataArea.renderRoot)
             XCTAssertTrue(root.path.hasPrefix(FileManager.default.temporaryDirectory.path))
             let m = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, ridesRoot: root)
+            XCTAssertTrue(m.history.file.standardizedFileURL.path.hasPrefix(root.standardizedFileURL.path), "\(name): its own file")
+            XCTAssertNotEqual(m.history.file.standardizedFileURL, real.standardizedFileURL, name)
             m.store.put(SavedScooter(name: "Render", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:09"))
+            renderProfiles += m.store.scooters.map(\.id.uuidString)
             scene.prepare(name, m, Router())
             let done = expectation(description: name)
             var stored: TelemetryHistory.Storage?
@@ -506,7 +529,24 @@ final class BackgroundConnectionTests: XCTestCase {
             if name != "data-storage-empty" { XCTAssertGreaterThan(stored?.detailedRows ?? 0, 0, "the render's own file has its rows") }
             m.history.close()
         }
-        XCTAssertEqual(try? Data(contentsOf: real), before, "the real history file as it was")
+        stopWriting = true
+        // The real file: none of the renders' rows, latest or timeline.
+        for profile in renderProfiles {
+            let looked = expectation(description: profile)
+            var keys: [String] = ["?"]
+            var latest: HistorySnapshot?
+            other.recordedKeys(profile) { found in
+                keys = found
+                other.load(profile) { latest = $0; looked.fulfill() }
+            }
+            wait(for: [looked], timeout: 60)
+            XCTAssertEqual(keys, [], "no render timeline rows in the real file")
+            XCTAssertEqual(latest?.readings.count ?? -1, 0, "no render snapshot in the real file")
+        }
+        let cleared = expectation(description: "other writer's rows go")
+        other.clear(otherProfile) { cleared.fulfill() }
+        wait(for: [cleared], timeout: 60)
+        other.close()
         try? FileManager.default.removeItem(at: DataArea.renderRoot)
     }
     #endif

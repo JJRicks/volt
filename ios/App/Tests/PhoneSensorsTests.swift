@@ -439,7 +439,9 @@ final class PhoneSensorsTests: XCTestCase {
         FileManager.default.createFile(atPath: root.appendingPathComponent("phone-rides").path, contents: Data())
         try openAndConnect()
         XCTAssertEqual(model.rides.start(), .started)
-        settle()
+        // The flags reach the main thread in a hand-back from the phone queue, after its failed journal start; wait for
+        // that hand-back rather than one fixed 10 ms slice (GitHub's runner read [idle] once, Dec 3 2026, #762's run).
+        settle { self.model.phone.flags != [.idle] }
         XCTAssertEqual(model.phone.statusNow(), "Phone sensor storage unavailable")
         XCTAssertEqual(model.phone.flags, [.storageError])
         XCTAssertNil(hardware.started, "no sensors without somewhere to write them")

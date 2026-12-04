@@ -32,6 +32,26 @@ final class ChargingViewTests: XCTestCase {
                                     alertsOffered: ChargeAlertPolicy.offered(d), slowdown: reference.slowdownState(clock.nowMs))
     }
 
+    /// expected(), kept up as the charge goes: the separate estimator takes only the frames it hasn't seen yet, each
+    /// observed and then estimated as the connection does, and is asked once for each check, as c.refresh() asks the
+    /// connection's. A whole charge checked every minute then costs each frame once, not once per minute (rebuilding
+    /// the estimator from the first frame every minute was most of this class's time on GitHub's runner).
+    private final class Following {
+        private var reference: ChargeEstimator?
+        private var fed = 0
+
+        func display(_ c: ScooterConnection, _ clock: ManualScheduler, _ frames: [ChargeEstimator.Frame]) -> ChargingDisplay? {
+            let reference = self.reference ?? ChargeEstimator(setup: c.chargeEstimator!.setup)
+            self.reference = reference
+            for f in frames[fed...] { reference.observe(f); _ = reference.estimate(f) }
+            fed = frames.count
+            let frame = ChargeFrames.frame(c.session!.telemetry, nowMs: clock.nowMs, linkUp: c.phase == .ready)
+            let d = c.session!.descriptor
+            return ChargingDisplay.make(reference.estimate(frame).computed, level: frame.soc, noChargeLimit: ModelRegistry.noChargeLimit(d),
+                                        alertsOffered: ChargeAlertPolicy.offered(d), slowdown: reference.slowdownState(clock.nowMs))
+        }
+    }
+
     func testEarlyChargeShowsTheTimeToFull() throws {
         let (c, clock, frames) = simulation(.init(startPercent: 22.3, limit: 100))
         run(clock, seconds: 90)
@@ -102,11 +122,15 @@ final class ChargingViewTests: XCTestCase {
         // takes longer, and the estimate allows for it.
         XCTAssertGreaterThan(first, 13, "the slow finish is in the time: \(shown.readings[0].value)")
         var checked = 0
+        let following = Following()
         while c.charging != nil && checked < 200 {
             run(clock, seconds: 60)
             c.refresh()
             if let now = c.charging {
-                XCTAssertEqual(now, expected(c, clock, frames()), "minute \(checked)")
+                XCTAssertEqual(now, following.display(c, clock, frames()), "minute \(checked)")
+                // And, every ten minutes, a fresh estimator fed every frame from the first (expected()): the two
+                // references agreed at every one of the 35 minutes when both ran each minute (Dec 3 2026).
+                if checked % 10 == 0 { XCTAssertEqual(now, expected(c, clock, frames()), "minute \(checked), rebuilt") }
                 shown = now
             }
             checked += 1
