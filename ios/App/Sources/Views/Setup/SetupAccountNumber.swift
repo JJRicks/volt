@@ -36,16 +36,11 @@ struct SetupAccountNumberView: View {
                 .font(VoltType.body.font)
                 .foregroundStyle(VoltPalette.text)
                 .padding(.horizontal, 4)
-            SetupTextLink(text: SetupText.accountGuide, symbol: "arrow.up.right.square") {
-                if let url = URL(string: AccountNumberKey.guideURL) { openURL(url) }
-            }
+            // One guide link: under the NAVEE ID's refusal while it shows (it says "See the guide"), else here.
+            let naveeID = !number.isEmpty && result.refusal == .naveeID
+            if !naveeID { guideLink }
             SetupAccountField(number: $number, focused: $focused, refused: Self.shownRefusal(number, result))
-            // The NAVEE ID from the NAVEE app's Settings: the guide shows which number it is instead.
-            if !number.isEmpty, result.refusal == .naveeID {
-                SetupTextLink(text: SetupText.accountGuide, symbol: "arrow.up.right.square") {
-                    if let url = URL(string: AccountNumberKey.guideURL) { openURL(url) }
-                }
-            }
+            if naveeID { guideLink }
             if let line = pick.flatMap({ $0.line(model) }) {
                 Text(line.text)
                     .font(VoltType.body.weight(.semibold).font)
@@ -71,6 +66,12 @@ struct SetupAccountNumberView: View {
             if let text = SetupRenders.accountText, number.isEmpty { number = text; return }
             #endif
             if RenderMode.isOff { focused = true }
+        }
+    }
+
+    private var guideLink: some View {
+        SetupTextLink(text: SetupText.accountGuide, symbol: "arrow.up.right.square") {
+            if let url = URL(string: AccountNumberKey.guideURL) { openURL(url) }
         }
     }
 
