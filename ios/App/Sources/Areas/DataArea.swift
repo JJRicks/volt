@@ -25,17 +25,24 @@ final class DataArea: VoltArea {
             : screen.contains("diagnostics") ? "Diagnostics" : "Overview"
         _ = p.set(PrefsRegistry.App.statsSection, section)
         if screen.hasSuffix("-fav") || screen.hasSuffix("-history") {
-            _ = p.set(PrefsRegistry.App.statsFavourites, ["voltage_v", "speed_kmh", "temperature_c"])
+            _ = p.set(PrefsRegistry.App.statsFavourites, ["voltage_v", "speed_kmh", "temperature_c", "driving_mode"])
             _ = p.set(PrefsRegistry.App.statsChartFavourites, ["battery_percent"])
         }
         for group in ["Battery", "Ride"] { if let pref = PrefsRegistry.App.statsChartGroup(group) { _ = p.set(pref, true) } }
-        if screen.contains("readings"), let pref = PrefsRegistry.App.statsGroup("Battery") { _ = p.set(pref, true) }
+        if screen.contains("readings") {
+            for group in ["Battery", "Ride"] { if let pref = PrefsRegistry.App.statsGroup(group) { _ = p.set(pref, true) } }
+        }
         if screen.contains("history") { _ = p.set(PrefsRegistry.App.statsChartWindow, 5) }
+        // Readings searched for the drive mode (its colour cue, Ui.styleDriveMode).
+        _ = p.set(PrefsRegistry.App.statsQuery, screen.hasSuffix("-mode") ? "mode" : "")
     }
 
     /// Made-up history (render and test data only): `days` of readings for one scooter, one snapshot every `step` ms,
-    /// in rides of an hour with gaps between, battery falling and climbing, speed and voltage moving with it.
+    /// in rides of an hour with gaps between, battery falling and climbing, speed and voltage moving with it. Recorded
+    /// with recordAll (the same rows as one record per snapshot, in one transaction: a render's thousands of
+    /// snapshots no longer write a journal each, Dec 4 2026).
     static func month(_ history: TelemetryHistory, _ profile: String, now: Int64, days: Int64 = 30, step: Int64) {
+        var made: [(snapshot: HistorySnapshot, session: Int64)] = []
         let start = now - days * 86_400_000
         var session: Int64 = 1
         var wall = start
@@ -54,11 +61,12 @@ final class DataArea: VoltArea {
                 put("voltage_v", 44 + battery * 0.08, JavaFormat.fixed(44 + battery * 0.08, 2) + " V")
                 put("speed_kmh", 18 + 10 * sin(phase * 40), JavaFormat.fixed(18 + 10 * sin(phase * 40), 1) + " km/h")
                 put("temperature_c", 21 + 4 * sin(phase * 7), JavaFormat.fixed(21 + 4 * sin(phase * 7), 0) + " °C")
-                history.record(profile, HistorySnapshot(readings: readings, features: OrderedMap(), capturedWallMs: wall), session: session, enabled: true)
+                made.append((HistorySnapshot(readings: readings, features: OrderedMap(), capturedWallMs: wall), session))
                 i += 1
             } else if hour % 6 == 2 { session = hour }
             wall += step
         }
+        history.recordAll(profile, made, enabled: true)
     }
     #endif
 
@@ -82,6 +90,7 @@ final class DataArea: VoltArea {
             model.history.clear(nil) {}
             if screen != "data-storage-empty", let id = model.store.scooters.first?.id.uuidString {
                 let now = Int64(Date().timeIntervalSince1970 * 1000)
+                var made: [(snapshot: HistorySnapshot, session: Int64)] = []
                 for i in 0..<2000 {
                     let wall = now - Int64(2000 - i) * 5000
                     var readings = OrderedMap<HistoryReading>()
@@ -90,8 +99,9 @@ final class DataArea: VoltArea {
                         readings.put(key, HistoryReading(key: key, label: key, group: "Ride", value: "\(value)", unit: HistoryCatalog.unitFor(key),
                                                          number: value, capturedWallMs: wall, live: true))
                     }
-                    model.history.record(id, HistorySnapshot(readings: readings, features: OrderedMap(), capturedWallMs: wall), session: 1, enabled: true)
+                    made.append((HistorySnapshot(readings: readings, features: OrderedMap(), capturedWallMs: wall), 1))
                 }
+                model.history.recordAll(id, made, enabled: true)
             }
             if screen == "data-storage-off" { Prefs(UserDefaultsPrefStorage(model.settings)).set(PrefsRegistry.App.historyEnabled, false) }
             router.path = [.moreReadings, .dataStorage]
@@ -99,7 +109,7 @@ final class DataArea: VoltArea {
         // Data's tabs from the simulation (Android's StatsScreen sections): each tab, Overview with starred readings and
         // charts, and Charts after a month of made-up history for a saved scooter (offline: its last readings come from
         // that history too), in a folder of its own.
-        r.scene(["data-overview", "data-overview-fav", "data-readings", "data-charts", "data-diagnostics"]) { screen, model, router in
+        r.scene(["data-overview", "data-overview-fav", "data-readings", "data-readings-mode", "data-charts", "data-diagnostics"]) { screen, model, router in
             DataArea.choose(screen, model.settings)
             model.startSimulation()
             router.path = [.moreReadings]

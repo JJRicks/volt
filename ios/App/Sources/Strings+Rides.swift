@@ -241,6 +241,8 @@ extension L {
         case "elevation": return TextCatalog.string("readings_chart_elevation")
         case "gps_accel": return TextCatalog.string("readings_chart_gps_acceleration")
         case "wh_per_distance": return TextCatalog.string("readings_chart_energy_distance")
+        case "gps_accuracy": return TextCatalog.string("readings_chart_gps_accuracy")
+        case "gps_distance": return TextCatalog.string("readings_chart_gps_distance")
         default: return TextCatalog.string("readings_chart_distance")
         }
     }
@@ -304,4 +306,13 @@ extension L {
     static func switchExperimental(_ title: String) -> String { TextCatalog.string("rides_switch_experimental", title) }
     /// The GPS route row's line while location is refused (the live status's words, rides_sensor_status_no_permission).
     static var locationNotGranted: String { TextCatalog.string("rides_sensor_status_no_permission") }
+    // The live card's Notes (RidesScreen.recordingNotes).
+    static var rideNotes: String { TextCatalog.string("rides_notes") }
+    static var rideNotesSpoken: String { TextCatalog.string("rides_notes_description") }
+    static var rideNotesHint: String { TextCatalog.string("rides_notes_hint") }
+    static var rideNotesSave: String { TextCatalog.string("rides_notes_save") }
+    static func rideNotesTitle(_ name: String) -> String { TextCatalog.string("rides_notes_title", name) }
+    static var rideNotesTitleUnnamed: String { TextCatalog.string("rides_notes_title_unnamed") }
+    static var rideNotesNotSaved: String { TextCatalog.string("rides_toast_notes_not_saved") }
+    static var rideNotesFailed: String { TextCatalog.string("rides_toast_notes_failed") }
 }

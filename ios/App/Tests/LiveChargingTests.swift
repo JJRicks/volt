@@ -124,6 +124,7 @@ final class LiveChargingTests: XCTestCase {
     private func makeModel() {
         model = AppModel(storage: storage, secrets: secrets, settings: settings,
                          makeScheduler: { [unowned self] in self.clock }, policyClock: clock)
+        historyOffIfListed(model)
         model.makeTransport = { [unowned self] id, _ in
             let saved = self.model.store.scooters.first { $0.id == id } ?? self.scooter!
             let t = LiveChargeTransport(scheduler: self.clock, charge: self.charge,
@@ -341,6 +342,18 @@ final class LiveChargingTests: XCTestCase {
         leave()
         XCTAssertTrue(hub.hold.active)
         XCTAssertNil(settings.string(forKey: PrefsRegistry.App.chargeLiveStopped.name))
+    }
+
+    /// A damaged stored Disconnect (a wall time at the far end of the range) is no Stop, and never traps as Volt opens.
+    @MainActor
+    func testADamagedStoredDisconnectIsIgnored() throws {
+        let id = try XCTUnwrap(model.activeScooter?.id.uuidString)
+        settings.set("{\"\(id)\":{\"best\":50,\"wall\":-9223372036854775808},\"other\":{\"best\":50,\"wall\":9223372036854775807}}",
+                     forKey: PrefsRegistry.App.chargeLiveStopped.name)
+        try connect()
+        leave()
+        XCTAssertTrue(hub.hold.active, "no Stop came back: the hold arms")
+        XCTAssertNil(settings.string(forKey: PrefsRegistry.App.chargeLiveStopped.name), "nothing that counts is kept")
     }
 
     // MARK: the setting, Live Activities off, the lock screen choices

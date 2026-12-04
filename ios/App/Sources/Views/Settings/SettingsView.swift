@@ -40,6 +40,10 @@ struct SettingsView: View {
 
     var body: some View {
         VoltPage(title: L.settings) {
+            // Bluetooth refused: the card that asks for it leads Settings (MoreScreen.lead); until a scooter is set up,
+            // the setup checklist (MoreScreen.onboarding) comes before the app's choices.
+            BluetoothAllowCard(hub: model.bluetooth)
+            SetupChecklistCard(hub: model.bluetooth)
             appGroup
             SettingsLabel(text: L.settingsSectionScooters)
             SettingsGroup {
@@ -61,7 +65,7 @@ struct SettingsView: View {
     private var appGroup: some View {
             SettingsGroup {
                 // Android's Home style page (HubPages.SETTINGS_HOME): Clean's quick actions, overview readings and moments.
-                SettingsLinkRow(title: TextCatalog.string("home_style_title"), value: TextCatalog.string("home_style_clean"),
+                SettingsLinkRow(title: TextCatalog.string("home_style_title"), value: TextCatalog.string(model.widgetsHome ? "home_style_widgets" : "home_style_clean"),
                                 style: .index, route: Route(HubPages.settingsHome))
                 SettingsDivider()
                 SettingsActionRow(title: L.appearance, value: Appearance.value(theme), style: .index,

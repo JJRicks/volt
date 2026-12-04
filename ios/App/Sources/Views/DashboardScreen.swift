@@ -55,7 +55,7 @@ struct DashboardScreen: View {
             Image(systemName: "scooter").voltSymbol(28, relativeTo: .title3).foregroundStyle(VoltPalette.muted).accessibilityHidden(true)
             Text(L.notConnected).font(VoltType.body.font)
             Button(L.connect) {
-                if let scooterID { model.connect(scooterID) } else { model.startSimulation() }
+                if let scooterID { model.connect(scooterID) } else { model.startSimulation(charge: .start) }
             }
             .buttonStyle(.borderedProminent)
         }
@@ -83,6 +83,8 @@ struct DashboardState {
     let r: DashboardReadings
     /// The lock bar and the Controls page (ControlPanel).
     let controls: ControlPanel.Snapshot
+    /// Home's Lock bar: a tap Home's queue holds shows its side (ScooterConnection.homeLockTap), and its refusal.
+    let lockBar: ControlPanel.LockBar
     /// Not connecting or connected: the lock bar offers Connect (or, with Bluetooth not allowed, Allow Bluetooth).
     let canConnect: Bool
     /// Why Bluetooth keeps the scooter from connecting (off, not allowed, unsupported), as Android's BLUETOOTH_OFF and
@@ -134,6 +136,7 @@ struct DashboardState {
         isSimulated = c.isSimulated
         r = c.readings.shown(units: units, temperature: temperature)
         controls = c.controls
+        lockBar = c.homeLockBar.noting(c.homeLockNote)
         switch c.phase {
         case .idle, .closed, .stopped: canConnect = true
         // Android: a Bluetooth-off failure leaves the link DISCONNECTED, and the lock card offers Connect (Allow Nearby
@@ -155,7 +158,58 @@ struct DashboardState {
     var lockSymbol: String { r.lock == .unlocked ? "lock.open.fill" : r.lock == .locked ? "lock.fill" : "lock.slash" }
     /// Android's rule: "Charging" only for a live charging_state of 1; no live state, no claim (a dash).
     var chargingText: String { r.charging == true ? L.charging : r.charging == false ? L.notCharging : L.noReading }
-    var rangeLine: String? { r.rangeLeftText }
+    /// The battery card's line under the percentage (OverviewCard): Charging while the scooter charges, else the range
+    /// left, else none.
+    var rangeLine: String? { r.charging == true ? L.charging : r.rangeLeftText }
+    /// What Home says under its header (the iPhone's note card; Android toasts a failed connection and keeps its reason
+    /// in the connection details): why the connection stopped (a refused key, another scooter, no key), else a held note
+    /// the owner dismisses, else why Bluetooth can't connect. Only the held note has Dismiss; the Lock card's Connect (or
+    /// Allow Bluetooth) is the way on from the others.
+    var homeNote: (text: String, dismissable: Bool)? {
+        DashboardState.homeNote(heldNote: heldNote, stoppedReason: stoppedReason, bluetoothReason: bluetoothReason)
+    }
+
+    static func homeNote(heldNote: String?, stoppedReason: String?, bluetoothReason: String?) -> (text: String, dismissable: Bool)? {
+        if let stoppedReason { return (stoppedReason, false) }
+        if let heldNote { return (heldNote, true) }
+        if let bluetoothReason { return (bluetoothReason, false) }
+        return nil
+    }
+
+    /// The battery card's one description (DashboardScreen.overviewSpoken): the level or "not reported", the spoken
+    /// slot when there is one, and "last seen" with its time while the level is last known.
+    var batterySpoken: String {
+        let said = rangeSpoken
+        let seen: String? = r.batteryPercent != nil && !r.batteryLive ? lastSeen.map { DashboardState.lastSeenText($0) }.flatMap { $0.isEmpty ? nil : $0 } : nil
+        return DashboardState.overviewSpoken(level: r.batteryPercent, said: said, seen: seen)
+    }
+
+    static func overviewSpoken(level: Int?, said: String, seen: String?) -> String {
+        guard let level else {
+            if said.isEmpty { return seen.map { TextCatalog.string("dashboard_overview_not_reported_seen", $0) } ?? TextCatalog.string("dashboard_overview_not_reported") }
+            return seen.map { TextCatalog.string("dashboard_overview_not_reported_line_seen", said, $0) } ?? TextCatalog.string("dashboard_overview_not_reported_line", said)
+        }
+        let amount = String(level)
+        if said.isEmpty {
+            return seen.map { TextCatalog.plural("dashboard_overview_percent_seen_count", level, amount, $0) }
+                ?? TextCatalog.plural("dashboard_overview_percent_count", level, amount)
+        }
+        return seen.map { TextCatalog.plural("dashboard_overview_percent_line_seen_count", level, amount, said, $0) }
+            ?? TextCatalog.plural("dashboard_overview_percent_line_count", level, amount, said)
+    }
+
+    /// The same slot as spoken (BatteryOverviewSpeech.line): Charging, "about 31 mi of range left", or empty.
+    var rangeSpoken: String {
+        DashboardState.rangeSpoken(charging: r.charging == true, figure: r.range.text, live: r.range.live)
+    }
+
+    /// The range ages by its own rule: a stale one is said as last known, as its drawn line is fainter.
+    static func rangeSpoken(charging: Bool, figure: String?, live: Bool) -> String {
+        if charging { return L.charging }
+        guard let figure else { return "" }
+        let said = TextCatalog.string("dashboard_range_left_spoken", UnitWords.about(figure))
+        return live ? said : said + ", " + L.lastKnown
+    }
     /// Android's connection line when the link isn't live: "Disconnected · last seen 2:49 AM" (or Reconnecting…).
     var statusLine: String {
         // A last-seen time out of range (a damaged record) is unknown: the status alone.
@@ -189,17 +243,58 @@ struct DashboardContent: View {
         let state = DashboardState(connection, units: units, temperature: temperature)
         Group {
         switch look {
-        case .volt: VoltDashboard(state: state, retry: state.bluetooth == .unauthorized ? openSettings : retry, exitSimulation: { model.exitSimulation(); router.path = [] },
-                                  lock: { connection.lock($0) }, switchChargeTime: { connection.switchChargeTime() },
-                                  cancel: { model.disconnect() }, dismissNote: { connection.dismissNote() },
-                                  openScooters: { router.path = [.settings, .scooters] },
-                                  openSettings: { router.path = [.settings] },
-                                  quickActions: AnyView(CleanHomeQuick(connection: connection, rides: model.rides, schedule: model.chargeSchedule)),
-                                  connection: connection, allowBluetooth: openSettings)
+        case .volt:
+            WidgetsRidesReader(rides: model.rides) { rides in
+                VoltDashboard(state: state, retry: state.bluetooth == .unauthorized ? openSettings : retry, exitSimulation: { model.exitSimulation(); router.path = [] },
+                              lock: { connection.homeLockTap($0) }, switchChargeTime: { connection.switchChargeTime() },
+                              cancel: { model.disconnect() }, dismissNote: { connection.dismissNote() },
+                              openScooters: { router.path = [.settings, .scooters] },
+                              openSettings: { router.path = [.settings] },
+                              quickActions: AnyView(CleanHomeQuick(connection: connection, rides: model.rides, schedule: model.chargeSchedule)),
+                              connection: connection, allowBluetooth: openSettings,
+                              widgets: model.widgetsHome ? model.dashboard(for: connection) : nil,
+                              widgetActions: widgetActions(state, rides),
+                              openRide: { RidingHost.shared.open(model) }) // DashboardScreen host::openRiding: riding mode
+            }
         case .ios: IOSDashboard(state: state, retry: retry, dismissNote: { connection.dismissNote() })
         }
         }
         // The connection's haptics are Android's connection cues (ConnectionCues, at the app's root).
+    }
+
+    /// What Widgets Home's cards do (DashboardScreen's Actions): the lock, Connect and Cancel as the lock bar does them,
+    /// a shortcut or setting tile as Clean's quick actions run it, and the recorder's disc as Record does.
+    private func widgetActions(_ state: DashboardState, _ rides: RideController) -> WidgetActions {
+        var a = WidgetActions()
+        a.lock = { connection.lock($0) }
+        a.connect = state.canConnect ? (state.bluetooth == .unauthorized ? openSettings : retry) : nil
+        a.connectTitle = state.connectTitle
+        a.cancel = state.busy && !state.isSimulated ? { model.disconnect() } : nil
+        let open: (String) -> Void = { page in
+            // The iPhone has no Search page yet: "Search settings" (the Controls shortcut) opens Settings instead.
+            if page == HubPages.search, !AreaRegistry.shared.hasPage(page) { router.path = [.settings]; return }
+            guard let shown = CleanHomeQuickLogic.target(page) else { return }
+            router.path = HubPages.path(shown).dropFirst().filter { AreaRegistry.shared.hasPage($0) }.map { Route($0) }
+        }
+        a.quick = { id in
+            // The scheduled-charging tile switches the schedule (MainActivity.toggleManualCharge), as the Battery page's row.
+            if id == "feature:timed_charging" {
+                WidgetActions.toggleManualCharge(model.chargeSchedule, say: rides.notify)
+                return
+            }
+            CleanHomeQuickLogic.perform(id, connection: connection, rides: rides, open: open,
+                                        ask: { ask in open(CleanHomeQuickLogic.pageOf(ask.key) ?? HubPages.controls) },
+                                        askNotifications: { model.notices.askFromTap() }, alerts: model.chargeAlerts)
+        }
+        a.record = {
+            if !rides.recording && !state.live && state.canConnect { retry(); return }
+            CleanHomeQuickLogic.perform(HomeQuickActions.record, connection: connection, rides: rides, open: open,
+                                        askNotifications: { model.notices.askFromTap() })
+        }
+        a.recording = rides.recording
+        a.recordingClock = rides.active.map { DashboardRecorderWords.clock($0.elapsedMs) }
+        a.descriptor = model.homeDescriptor
+        return a
     }
 
     private func retry() {
@@ -210,7 +305,7 @@ struct DashboardContent: View {
 
     /// Allow Bluetooth: iOS asks only once, so the route is the Settings app's page for Volt.
     private func openSettings() {
-        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+        if let url = URL(string: UIApplication.openSettingsURLString) { SubPageAway.shared.opened(url) }
     }
 }
 

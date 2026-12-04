@@ -233,7 +233,9 @@ final class ChargeAlertHub: ObservableObject {
         let state = PrefsRegistry.App.chargeAlertState(id).flatMap { prefs.get($0) }
         let made = ChargeAlertPolicy(ChargeAlertPolicy.Settings.decode(choices), ChargeAlertPolicy.State.decode(state))
         // The saved watch start, only for the charge it was saved with (its start level); anything else is dropped.
-        if let saved = ChargeAlertHub.savedWatch(defaults.string(forKey: ChargeAlertHub.watchKey(id))) {
+        // A start saved by an earlier build as a bare number belonged to the charge then in progress: it's read as that
+        // charge's (the saved state's start level), and saved again in today's form when the watch takes it up.
+        if let saved = ChargeAlertHub.savedWatch(defaults.object(forKey: ChargeAlertHub.watchKey(id)), legacyStart: made.sessionStart) {
             made.restoreWatch(sinceWall: saved.since, sessionStart: saved.start)
         }
         policy = made
@@ -252,6 +254,18 @@ final class ChargeAlertHub: ObservableObject {
         guard let parts = text?.split(separator: ";"), parts.count == 2, let since = Int64(parts[0]), let start = Int(parts[1]),
               since > 0 else { return nil }
         return (since, start)
+    }
+    /// The stored value as saved by this build ("<since>;<start>"), or by an earlier one (a bare wall-ms number, saved as
+    /// a number or as text), which is taken as the charge in progress's (`legacyStart`; none without one).
+    static func savedWatch(_ stored: Any?, legacyStart: Int?) -> (since: Int64, start: Int)? {
+        if let text = stored as? String, text.contains(";") { return savedWatch(text) }
+        guard let legacyStart else { return nil }
+        let since: Int64?
+        if let number = stored as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() { since = number.int64Value }
+        else if let text = stored as? String { since = Int64(text) }
+        else { since = nil }
+        guard let since, since > 0 else { return nil }
+        return (since, legacyStart)
     }
 
     /// iPhone only: the alert kept for Volt's next visit (out of sight with notifications off), until its dialog closes.
@@ -346,6 +360,9 @@ final class ChargeAlertHub: ObservableObject {
                 if nowMono() >= pausedPlanned { return }
                 notices?.withdrawPlanned(.alertPaused, here)
             }
+            // The time limit reached in the reconnect window: the planned paused notice goes first, and the time-limit
+            // notice posted in its place stays (planPaused leaves it: #753 r1 F03).
+            if event == .timeLimit && pausedPlanned > 0 { notices?.withdrawPlanned(.alertPaused, here) }
             if !visible {
                 notices?.post(NoticeRequest(kind: .alertPaused, scope: here, title: ChargeAlertPolicy.alertTitle(event, 0),
                                             body: ChargeAlertPolicy.alertText(event, name, 0)))
@@ -394,6 +411,9 @@ final class ChargeAlertHub: ObservableObject {
                                   body: ChargeAlertPolicy.alertText(.paused, name, 0))
             r.at = MaintenanceNotices.fields(wall, zone: zoneSource())
             notices?.plan(r)
+        } else if event == .timeLimit && !visible {
+            // The time-limit notice deliver() has just posted carries the paused notice's id, and deliver() took the
+            // planned one back first: the posted one stays (#753 r1 F03).
         } else if event != .paused {
             // The link came back (or the watch ended otherwise): the planned notice goes, and one iOS already showed
             // for a reconnect after the deadline goes too (#751 F08).

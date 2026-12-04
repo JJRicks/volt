@@ -207,7 +207,7 @@ final class RidingModel: ObservableObject {
     /// (pumpLockQueue's gate). `target` nil: the waiting tap's direction (an unlock without one, as Java's TRUE.equals).
     func lockGate(_ s: Session?, target: Bool? = nil) -> (gate: LockTapQueue.Gate, otherWrite: Bool, why: String?) {
         guard let s else { return (.wait, false, nil) }
-        var idle = s.runtime
+        var idle = s.runtime(for: "lock")
         idle.busy = false
         let locking = target ?? lockQueue.requestedTarget ?? false
         let d = CapabilityResolver.admit("lock", locking ? 1 : 0, s.descriptor, s.status, idle)
@@ -335,9 +335,12 @@ final class RidingModel: ObservableObject {
 
     // MARK: life
 
-    /// Riding mode is on screen: the phone's changes start and the refreshes run.
-    func start() {
+    /// Riding mode is on screen: the phone's changes start and the refreshes run. `inFront`: whether Volt is in front
+    /// now, given to the phone before it enters, so an open while Volt is away changes nothing until it's back (never a
+    /// brightness or keep-awake set and put back in the same turn).
+    func start(inFront: Bool = true) {
         guard !closed else { return }
+        phone.setForeground(inFront)
         phone.enter()
         brightness.start(clock.nowMs)
         refresh()

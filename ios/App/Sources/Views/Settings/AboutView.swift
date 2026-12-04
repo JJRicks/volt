@@ -93,7 +93,7 @@ struct AboutView: View {
 
     private func open(_ link: String) {
         guard let url = URL(string: link) else { return }
-        UIApplication.shared.open(url)
+        SubPageAway.shared.opened(url)
     }
 
     /// MainActivity.connect: the active scooter connects (the simulation restarts); with none saved My scooters opens,

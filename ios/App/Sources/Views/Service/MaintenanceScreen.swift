@@ -203,10 +203,7 @@ struct MaintenanceNote: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let dismiss {
-                Button(L.commonOk, action: dismiss)
-                    .font(VoltType.button.font)
-                    .buttonStyle(.bordered)
-                    .tint(VoltPalette.text)
+                MaintenancePill(title: L.commonOk, run: dismiss)
                     .accessibilityIdentifier("maintenance_note_ok")
             }
         }
@@ -216,17 +213,46 @@ struct MaintenanceNote: View {
     }
 }
 
-/// A small capital badge (DUE, SOON, SNOOZED).
+extension VoltType {
+    /// MaintenanceScreen.badge: 10.5 sp semibold, 0.06 em apart.
+    static let maintenanceBadge = VoltTypeSpec(.semibold, 10.5, .caption)
+    /// MaintenanceScreen.pill and action: 12.5 sp bold.
+    static let maintenancePill = VoltTypeSpec(.bold, 12.5, .subheadline)
+}
+
+/// A small capital badge (DUE, SOON, SNOOZED): MaintenanceScreen.badge, a full pill, 8 x 3 dp, the colour at 34/255.
 struct MaintenanceBadge: View {
     let text: String
     let color: Color
     var body: some View {
         Text(text)
-            .font(VoltType.tag.font)
+            .font(VoltType.maintenanceBadge.font)
+            .tracking(0.06 * VoltType.maintenanceBadge.size)
             .foregroundStyle(color)
-            .padding(.horizontal, VoltMetrics.tagPaddingHorizontal).padding(.vertical, VoltMetrics.tagPaddingVertical)
-            .background(RoundedRectangle(cornerRadius: VoltMetrics.tagRadius, style: .continuous).fill(color.opacity(0.14)))
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(Capsule().fill(color.opacity(34.0 / 255)))
             .fixedSize()
+    }
+}
+
+/// MaintenanceScreen.pill: a small ghost pill (OK, Add): 40 dp tall at least, 56 wide, 14 dp sides, 12.5 sp bold, an
+/// outline and no fill.
+struct MaintenancePill: View {
+    let title: String
+    let run: () -> Void
+    var body: some View {
+        Button(action: run) {
+            Text(title)
+                .font(VoltType.maintenancePill.font)
+                .foregroundStyle(VoltPalette.text)
+                .lineLimit(1)
+                .padding(.horizontal, 14)
+                .frame(minWidth: 56, minHeight: 40)
+                .overlay(Capsule().strokeBorder(VoltPalette.outline, lineWidth: 1))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
     }
 }
 
@@ -249,7 +275,7 @@ private struct DueCard: View {
                     .foregroundStyle(VoltPalette.text)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                MaintenanceBadge(text: L.maintenanceBadgeDue, color: VoltPalette.accentText)
+                MaintenanceBadge(text: L.maintenanceBadgeDue, color: VoltPalette.accent)
             }
             Text(MaintenanceView.left(reminder, status, units, now, date: MaintenanceDates.text))
                 .font(VoltType.cardCaption.font)
@@ -264,11 +290,12 @@ private struct DueCard: View {
             let layout: AnyLayout = typeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
             layout {
-                MaintenanceAction(title: L.maintenanceMarkDone, symbol: "checkmark", primary: true, shortTitle: L.maintenanceMarkDoneShort) {
+                MaintenanceAction(title: L.maintenanceMarkDone, symbol: "checkmark", primary: true, shortTitle: L.maintenanceMarkDoneShort,
+                                  pill: true) {
                     router.maintenanceSheet = .markDone(reminder.id)
                 }
                 .accessibilityIdentifier("maintenance_done")
-                MaintenanceAction(title: L.maintenanceSnooze, symbol: "clock", primary: false) {
+                MaintenanceAction(title: L.maintenanceSnooze, symbol: "clock", primary: false, pill: true) {
                     router.maintenanceSheet = .snooze(reminder.id)
                 }
                 .accessibilityIdentifier("maintenance_snooze")
@@ -291,6 +318,9 @@ struct MaintenanceAction: View {
     let primary: Bool
     /// Android's short label (Mark done's "Done"), used when the whole one doesn't fit on one line.
     var shortTitle: String? = nil
+    /// MaintenanceScreen.action's form (Mark done, Snooze, Edit on the cards and a reminder's page): a full pill 44 dp
+    /// tall at least, 12 dp sides, a 16 dp icon 6 dp before 12.5 sp bold words; the ghost one outlined with no fill.
+    var pill = false
     let run: () -> Void
 
     var body: some View {
@@ -301,24 +331,26 @@ struct MaintenanceAction: View {
                 label(shortTitle ?? title)
             }
             .accessibilityLabel(title)
-            .font(VoltType.button.font)
+            .font(pill ? VoltType.maintenancePill.font : VoltType.button.font)
             .foregroundStyle(primary ? Color.white : VoltPalette.text)
-            .frame(maxWidth: .infinity, minHeight: VoltMetrics.buttonMinHeight)
+            .frame(maxWidth: .infinity, minHeight: pill ? 44 : VoltMetrics.buttonMinHeight)
             .padding(.horizontal, 12)
-            .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous)
-                .fill(primary ? VoltPalette.accent : VoltPalette.surface))
-            .overlay(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous)
-                .strokeBorder(primary ? Color.clear : VoltPalette.outline, lineWidth: 1))
+            .background(shape.fill(primary ? VoltPalette.accent : pill ? Color.clear : VoltPalette.surface))
+            .overlay(shape.strokeBorder(primary ? Color.clear : VoltPalette.outline, lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: pill ? 999 : VoltMetrics.buttonRadius, style: pill ? .circular : .continuous)
     }
 }
 
 extension MaintenanceAction {
     fileprivate func label(_ text: String) -> some View {
         HStack(spacing: 6) {
-            if let symbol { Image(systemName: symbol).voltSymbol(14, weight: .semibold).accessibilityHidden(true) }
+            if let symbol { Image(systemName: symbol).voltSymbol(pill ? 16 : 14, weight: .semibold).accessibilityHidden(true) }
             Text(text).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -437,13 +469,10 @@ private struct ManualRow: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
         layout {
             words.frame(maxWidth: .infinity, alignment: .leading)
-            Button(added ? L.maintenanceManualAdded : L.maintenanceManualAdd) {
-                add(interval.task)
-            }
-            .font(VoltType.button.font)
-            .buttonStyle(.bordered)
-            .tint(VoltPalette.text)
+            // MaintenanceScreen.pill; once added, 55% and not tappable.
+            MaintenancePill(title: added ? L.maintenanceManualAdded : L.maintenanceManualAdd) { add(interval.task) }
             .disabled(added)
+            .opacity(added ? 0.55 : 1)
             .accessibilityIdentifier("maintenance_manual_" + interval.task)
         }
         .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)

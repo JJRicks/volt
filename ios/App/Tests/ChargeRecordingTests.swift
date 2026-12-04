@@ -111,6 +111,7 @@ final class ChargeRecordingTests: XCTestCase {
     private func makeModel() -> AppModel {
         let m = AppModel(storage: storage, secrets: secrets, settings: settings,
                          makeScheduler: { [unowned self] in self.clock }, policyClock: clock, ridesRoot: root)
+        historyOffIfListed(m)
         m.makeTransport = { [unowned self] id, _ in
             let saved = self.model?.store.scooters.first { $0.id == id } ?? self.scooter!
             let t = ChargingTransport(scheduler: self.clock, charge: self.charge, candidate: ScooterCandidate(peripheralID: saved.peripheralID!))
@@ -297,6 +298,52 @@ final class ChargeRecordingTests: XCTestCase {
         XCTAssertEqual(charges.statusText, L.chargeNotKept, "under 10 minutes and 5%: not kept")
         XCTAssertTrue(files(".csv").isEmpty)
         XCTAssertTrue(charges.holds.isEmpty, "ended by itself: no hold")
+    }
+
+    /// #730 r1 F01 + F03 (ScooterService.chargerBasis, setChargeCharger): an automatic recording's label that counts is
+    /// the charger the estimate uses; a family chosen during one the owner didn't label relabels it CHOSEN and is saved; once
+    /// it is the owner's label the choice is closed until it ends, and a manual recording's charger is never changed.
+    func testAChargerChosenDuringAnAutomaticRecordingLabelsIt() throws {
+        charge = SimulationScene.Charge(startPercent: 60, limit: 100)
+        charges.autoEnabled = true
+        let c = try connect()
+        settle(3_000)
+        let first = try XCTUnwrap(charges.active)
+        XCTAssertTrue(first.automatic)
+        XCTAssertNotEqual(first.labelSource, .chosen)
+        XCTAssertTrue(charges.chargerChoosable(profile: c.scooterID?.uuidString))
+        // The estimate follows the recording's label when it counts, else the setting (none: Automatic).
+        let counted = ChargeAutoRecordPolicy.countsAsCharger(first.labelSource)
+        XCTAssertEqual(c.chargeEstimator?.setup.recording, counted ? .init(charger: first.charger, source: first.labelSource) : nil)
+        let other: ChargeSessionStore.Charger = first.charger == .stock ? .highSpeed : .stock
+        c.setChosenCharger(other)
+        let relabelled = try XCTUnwrap(charges.active)
+        XCTAssertEqual(relabelled.charger, other)
+        XCTAssertEqual(relabelled.labelSource, .chosen)
+        XCTAssertEqual(c.chosenCharger, other, "saved as the setting, as any choice")
+        XCTAssertEqual(c.chargeEstimator?.setup.recording, .init(charger: other, source: .chosen))
+        XCTAssertEqual(c.chargeEstimator?.charger(clock.nowMs), other, "the charger in effect from then on")
+        // The owner's label now: the choice is closed while it records.
+        XCTAssertFalse(charges.chargerChoosable(profile: c.scooterID?.uuidString))
+        c.setChosenCharger(first.charger)
+        XCTAssertEqual(charges.active?.charger, other)
+        XCTAssertEqual(c.chosenCharger, other, "refused: the setting stays")
+        charges.stop()
+        XCTAssertNil(c.chargeRecordingLabel(), "no recording: the setting again")
+        XCTAssertTrue(charges.chargerChoosable(profile: c.scooterID?.uuidString))
+    }
+
+    func testAManualRecordingsChargerIsTheEstimatesAndKeepsItsLabel() throws {
+        charge = SimulationScene.Charge(startPercent: 60, limit: 100)
+        let c = try connect()
+        XCTAssertTrue(charges.start(charger: .highSpeed))
+        settle(2_000)
+        XCTAssertEqual(c.chargeRecordingLabel(), .init(charger: .highSpeed, source: nil))
+        XCTAssertEqual(c.chargeEstimator?.charger(clock.nowMs), .highSpeed)
+        c.setChosenCharger(.stock)
+        XCTAssertEqual(charges.active?.charger, .highSpeed, "a manual recording's confirmed charger stays")
+        XCTAssertNil(c.chosenCharger, "refused while it records")
+        charges.stop()
     }
 
     func testAutomaticRecordingIsOffByDefault() throws {
@@ -541,5 +588,18 @@ final class ChargeRecordingTests: XCTestCase {
         transport.speedRaw = 150
         settle(10_000)
         XCTAssertFalse(model.rides.recording, "no automatic ride while a charge records")
+    }
+
+    /// #730 r2 F04: an automatic ride start queued before a charge recording began re-reads it where the start is made.
+    func testAQueuedRideStartSeesAChargeRecordingThatBeganSince() throws {
+        charge = SimulationScene.Charge(startPercent: 60, limit: 100)
+        try connect()
+        openRides()
+        XCTAssertFalse(model.rides.queuedStartSeesChargeRecording)
+        XCTAssertTrue(charges.start(charger: .stock))
+        XCTAssertTrue(model.rides.queuedStartSeesChargeRecording, "told at once, not at the next look")
+        charges.stop()
+        settle(1_000)
+        XCTAssertFalse(model.rides.queuedStartSeesChargeRecording)
     }
 }

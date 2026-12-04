@@ -329,6 +329,31 @@ public enum HomeMoment {
            lastRideEndWall > 0, max(0, now - lastRideEndWall) < justBackMs { return .justBack }
         return .parked
     }
+
+    /// HomeMoment.HANDOFF_MS: how long the recording moment may stay after its ride stopped while Home reads the ride
+    /// just saved.
+    public static let handoffMs: Int64 = 5_000
+
+    /// HomeMoment.holdRecording: the recording moment stays a moment longer after its ride stopped, so Home goes straight
+    /// to Just back for the ride just saved, never the battery card (or an older ride's Just back) in between. True while
+    /// the moment shows the ride that ended (endedRide), the ride Home found is not yet that one, the next moment is not
+    /// charging, and under handoffMs has passed since the stop itself (sinceStopMs, -1 for none).
+    public static func holdRecording(shown: Moment, next: Moment, endedRide: String?, foundRide: String?, sinceStopMs: Int64) -> Bool {
+        guard shown == .recording, next != .charging, next != .recording, let endedRide else { return false }
+        return endedRide != foundRide && sinceStopMs >= 0 && sinceStopMs < handoffMs
+    }
+
+    /// HomeMoment.RIDES_RECHECK_MS: how often Home looks for a newer finished ride while nothing says one may have ended.
+    public static let ridesRecheckMs: Int64 = 30_000
+
+    /// HomeMoment.lookAgain: on the first look (lastLook < 0), when recording started or stopped since, or once
+    /// ridesRecheckMs passed (a clock gone back counts too). Monotonic ms.
+    public static func lookAgain(lastLook: Int64, now: Int64, recordingChanged: Bool) -> Bool {
+        lastLook < 0 || recordingChanged || now - lastLook >= ridesRecheckMs || now < lastLook
+    }
+
+    /// HomeMoment.minutesAgo: whole minutes since the ride ended (0 for a future end).
+    public static func minutesAgo(lastRideEndWall: Int64, now: Int64) -> Int64 { max(0, now - lastRideEndWall) / 60_000 }
 }
 
 /// The connection details the status line opens (MainActivity.showConnectionDetails): the state word and its tone, and

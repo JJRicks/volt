@@ -327,14 +327,21 @@ final class ScooterConnectionTests: XCTestCase {
         let saved = SavedScooter(peripheralID: peripheral, advertisedPid: "25382", serial: testSerial)
         let (c, transport, clock) = connection(saved: saved, candidate: ScooterCandidate(peripheralID: peripheral))
         transport.dropOwnerCheck = true
+        var events: [(ConnectionEventLog.Reason, ConnectionEventLog.Phase)] = []
+        // Every event but the connection attempts (one per open).
+        c.onDiagnostic = { reason, _, phase in if reason != .CONNECT_ATTEMPT { events.append((reason, phase)) } }
         c.start()
         clock.advance(1_000)
         XCTAssertEqual(c.phase, .checkingOwner)
         clock.advance(ScooterConnection.ownerCheckDeadlineMs - 1_000)
         XCTAssertEqual(c.phase, .checkingOwner, "not yet: the deadline runs from the write")
+        XCTAssertTrue(events.isEmpty)
         clock.advance(1_000)
         XCTAssertEqual(c.phase, .checkingOwner, "the retry is checking again")
         XCTAssertGreaterThanOrEqual(transport.opens, 2, "the attempt failed and reconnected")
+        // The report's log names the silence once, in the owner check, never as a Bluetooth drop.
+        XCTAssertEqual(events.map(\.0), [.READ_TIMEOUT])
+        XCTAssertEqual(events.first?.1, .AUTHENTICATING)
         // Once the scooter answers again, the session opens.
         transport.dropOwnerCheck = false
         clock.advance(ScooterConnection.ownerCheckDeadlineMs + 1_000)
@@ -395,13 +402,15 @@ final class ScooterConnectionTests: XCTestCase {
         let state = DashboardState(c, units: "km", temperature: "c")
         XCTAssertEqual(state.status, L.simulated)
         XCTAssertEqual(state.lockText, L.locked)
-        XCTAssertEqual(state.rangeLine, "about 31 km left")
+        // Charging: the card's slot says so (OverviewCard); the range figure is still read in the units.
+        XCTAssertEqual(state.rangeLine, L.charging)
+        XCTAssertEqual(state.r.rangeLeftText, "about 31 km left")
         // Android's defaults, miles and Celsius: the same readings, shown in miles.
         let miles = DashboardState(c, units: "mi", temperature: "c")
-        XCTAssertEqual(miles.rangeLine, "about 19 mi left")
+        XCTAssertEqual(miles.r.rangeLeftText, "about 19 mi left")
         XCTAssertEqual(miles.r.odometer.number, "439.37")
         XCTAssertEqual(miles.r.odometer.unit, "mi")
-        XCTAssertEqual(DashboardState(c, units: "dual", temperature: "f").rangeLine, "about 19 mi / 31 km left")
+        XCTAssertEqual(DashboardState(c, units: "dual", temperature: "f").r.rangeLeftText, "about 19 mi / 31 km left")
         // Both units: the tiles get the imperial reading with its small unit and the metric one as a second line.
         let both = DashboardState(c, units: "dual", temperature: "f")
         XCTAssertEqual(both.r.speed.unit, "mph")

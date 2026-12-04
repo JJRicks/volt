@@ -44,6 +44,8 @@ public enum StatsKeys {
     public static func chartGroup(_ name: String) -> String { "stats_chart_group_" + name }
     /// StatsScreen.SECTIONS: the stored ids (English), in tab order.
     public static let sections = ["Overview", "Readings", "Charts", "Diagnostics"]
+    /// The first section, where a fresh start or a long absence opens Data (MainActivity.expireStatsSection).
+    public static var overview: String { sections[0] }
     /// StatsScreen.validSection.
     public static func validSection(_ section: String?) -> String { sections.contains(section ?? "") ? section! : "Overview" }
 }
@@ -140,5 +142,65 @@ public enum StatsChartRules {
             points.append(HistoryPoint(wallMs: wall, value: simulationValue(key, base: base, fraction: fraction), gapBefore: false))
         }
         return points
+    }
+}
+
+/// StatsLabels.matchesShown and NaveeModels.displayFold: Readings' second search, by a row's text in the shown language
+/// (its name, full name and group), when the English match missed. In English the shown text is what the first search
+/// already looked at, so nothing is added (Fmt.legacy).
+public enum StatsSearch {
+    public static func matchesShown(_ query: String, _ shown: [String], language: String = TextCatalog.language) -> Bool {
+        language != "en" && folded(query, shown, language: language)
+    }
+
+    /// StatsLabels.folded: whether any of shown holds query, both folded; an empty query matches nothing.
+    public static func folded(_ query: String, _ shown: [String], language: String = TextCatalog.language) -> Bool {
+        let needle = displayFold(query.trimmingCharacters(in: .whitespaces), language: language)
+        if needle.isEmpty { return false }
+        return shown.contains { displayFold($0, language: language).contains(needle) }
+    }
+
+    /// NaveeModels.displayFold: lower case by the shown language's rules (Turkish İ is i), accents stripped, then
+    /// ScooterModels.fold, so "ninos" finds "Niños". Only accents go: a non-spacing mark on a Latin, Greek or Cyrillic
+    /// letter (NFD); every other mark stays (Devanagari vowel signs, Thai tones, Japanese dakuten), recomposed (NFC).
+    public static func displayFold(_ text: String, language: String = TextCatalog.language) -> String {
+        let split = text.lowercased(with: Locale(identifier: language)).decomposedStringWithCanonicalMapping
+        var out = String.UnicodeScalarView()
+        var accented = false
+        for c in split.unicodeScalars {
+            if c.properties.generalCategory == .nonspacingMark {
+                if accented { continue }
+            } else {
+                accented = latinGreekOrCyrillic(c)
+            }
+            out.append(c)
+        }
+        return ScooterModels.fold(String(out).precomposedStringWithCanonicalMapping)
+    }
+
+    /// Character.UnicodeScript LATIN, GREEK or CYRILLIC, by the scripts' letter blocks (a digit or punctuation is
+    /// COMMON: its mark stays).
+    static func latinGreekOrCyrillic(_ c: Unicode.Scalar) -> Bool {
+        let v = c.value
+        let latin: [ClosedRange<UInt32>] = [0x41...0x5A, 0x61...0x7A, 0xAA...0xAA, 0xBA...0xBA, 0xC0...0xD6, 0xD8...0xF6,
+                                            0xF8...0x24F, 0x250...0x2AF, 0x1D00...0x1D7F, 0x1E00...0x1EFF, 0x2C60...0x2C7F,
+                                            0xA720...0xA7FF, 0xAB30...0xAB6F, 0xFF21...0xFF3A, 0xFF41...0xFF5A]
+        let greek: [ClosedRange<UInt32>] = [0x370...0x373, 0x376...0x377, 0x37B...0x37D, 0x37F...0x3FF, 0x1F00...0x1FFF]
+        let cyrillic: [ClosedRange<UInt32>] = [0x400...0x52F, 0x1C80...0x1C8F, 0x2DE0...0x2DFF, 0xA640...0xA69F]
+        return (latin + greek + cyrillic).contains { $0.contains(v) }
+    }
+}
+
+/// MainActivity's Live Stats return (expireStatsSection, markStatsAway, markStatsActive): a brief absence keeps Data's
+/// section; ten seconds away, a restart of the phone or a fresh start of Volt opens it on Overview again.
+public enum StatsSectionReturn {
+    /// MainActivity.STATS_RETENTION_MS.
+    public static let retentionMs: Int64 = 10_000
+
+    /// expireStatsSection: with no away clock, only a fresh start (retainActive false) expires; with one, ten seconds
+    /// (or a clock that went back) or another boot does.
+    public static func expired(awayAtMs: Int64, awayBoot: Int, nowMs: Int64, boot: Int, retainActive: Bool) -> Bool {
+        if awayAtMs < 0 { return !retainActive }
+        return nowMs < awayAtMs || nowMs - awayAtMs >= retentionMs || awayBoot != boot
     }
 }

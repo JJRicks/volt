@@ -81,6 +81,8 @@ struct RecordingMomentBody: View {
     let spoken: String
     let openRide: () -> Void
     let openRiding: () -> Void
+    /// When the shown ride stopped (wall ms), while Home holds it for the hand-off to Just back; -1 while it records.
+    var stopWall: Int64 = -1
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -161,7 +163,7 @@ struct RecordingMomentBody: View {
     // MARK: The time
 
     private func clock(_ l: RecordingFit.Layout) -> some View {
-        let text = RideFormat.clock(RecordingFit.shownElapsedMs(ride, stopWallMs: look == .SAVED ? ride.endWallMs : -1, wallNowMs: nowWall))
+        let text = RideFormat.clock(RecordingFit.shownElapsedMs(ride, stopWallMs: look == .SAVED ? stopWall : -1, wallNowMs: nowWall))
         let top = l.clockSize
         let wide = RecordingMeasure.width(text, .bold, CGFloat(top), mono: true)
         let size = RecordingFit.clockFit(top, min(top, RecordingFit.CLOCK_FLOOR_SP), wide, Float(width))

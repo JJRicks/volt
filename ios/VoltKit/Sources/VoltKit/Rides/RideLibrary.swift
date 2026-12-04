@@ -12,7 +12,7 @@ public final class RideLibrary {
     public let directory: URL
     private let files = FileManager.default
     private let makeId: () -> String
-    private var active: RideStore.Accumulator?
+    private(set) var active: RideStore.Accumulator?
     /// What the recovered ride's journal showed at its tail, before the RECOVER row: whether the link was already down
     /// (a gap still open) and the last speed read. Nil when no ride was recovered at this open.
     public struct RecoveredTail: Sendable, Equatable {
