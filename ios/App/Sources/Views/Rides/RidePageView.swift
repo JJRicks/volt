@@ -218,7 +218,7 @@ struct LiveRideCard: View {
         let percent = L.percentText(String(Int((ride.electricalCoverage * 100).rounded())))
         let title = error == nil ? L.rideLiveTitle(name) : L.rideLiveTitleAttention(name)
         let clock = Text(RideFormat.clock(elapsed))
-            .font(VoltType.chargeTileValue.font).foregroundStyle(VoltPalette.text).monospacedDigit()
+            .font(VoltType.rideElapsed.font).foregroundStyle(VoltPalette.text).monospacedDigit()
             .accessibilityLabel(L.rideElapsedSpoken(RideFormat.duration(elapsed)))
         return VStack(alignment: .leading, spacing: 10) {
             if typeSize.isAccessibilitySize {

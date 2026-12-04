@@ -42,6 +42,12 @@ public enum ScooterAdvertisement {
     /// Whether a scan result is worth reporting as a scooter: a name containing "navee" (any case), the scooter's
     /// service in the advertisement, or manufacturer data carrying a model ID the official app lists and an address
     /// (so --mac still finds a scooter renamed without the word).
+    /// A packet the scan reports: a saved scooter's (by its peripheral or address: `known`) whatever it carries, as
+    /// BleController.scan lets a known MAC through, else one isScooter recognises.
+    public static func reported(name: String, advertisesService: Bool, manufacturerData: [UInt8]?, known: Bool) -> Bool {
+        known || isScooter(name: name, advertisesService: advertisesService, manufacturerData: manufacturerData)
+    }
+
     public static func isScooter(name: String, advertisesService: Bool, manufacturerData: [UInt8]?) -> Bool {
         if advertisesService || name.lowercased().contains("navee") { return true }
         guard let m = manufacturerData, AdvertisedIdentity.hardwareAddress(manufacturerData: m) != nil,
