@@ -41,7 +41,7 @@ final class SetupArea: VoltArea {
             try? model.keys.save(RenderSetup.demoKey, for: scooter.id)
             model.select(scooter.id)
             session.scooterID = scooter.id
-            SetupHomeStyle.pending = s == "onboarding-style-widgets" ? HomeStyleChoice.widgets : nil
+            session.homeStylePick = s == "onboarding-style-widgets" ? HomeStyleChoice.widgets : nil
             router.path = [.setup(.done)]
         }
         #endif
