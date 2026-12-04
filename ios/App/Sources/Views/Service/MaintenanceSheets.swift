@@ -195,15 +195,15 @@ private struct MaintenanceDetail: View {
     }
 
     @ViewBuilder private func buttons(_ r: MaintenancePolicy.Reminder, _ snoozable: Bool) -> some View {
-        MaintenanceAction(title: L.maintenanceMarkDone, symbol: "checkmark", primary: true, shortTitle: L.maintenanceMarkDoneShort) {
+        MaintenanceAction(title: L.maintenanceMarkDone, symbol: "checkmark", primary: true, shortTitle: L.maintenanceMarkDoneShort, pill: true) {
             router.maintenanceSheet = .markDone(r.id)
         }
             .accessibilityIdentifier("maintenance_done")
         if snoozable {
-            MaintenanceAction(title: L.maintenanceSnooze, symbol: "clock", primary: false) { router.maintenanceSheet = .snooze(r.id) }
+            MaintenanceAction(title: L.maintenanceSnooze, symbol: "clock", primary: false, pill: true) { router.maintenanceSheet = .snooze(r.id) }
                 .accessibilityIdentifier("maintenance_snooze")
         }
-        MaintenanceAction(title: L.maintenanceEdit, symbol: "pencil", primary: false) { router.maintenanceSheet = .edit(r.id) }
+        MaintenanceAction(title: L.maintenanceEdit, symbol: "pencil", primary: false, pill: true) { router.maintenanceSheet = .edit(r.id) }
             .accessibilityIdentifier("maintenance_edit")
     }
 
@@ -280,10 +280,7 @@ private struct MarkDoneSheet: View {
                         .font(VoltType.body.font)
                         .foregroundStyle(VoltPalette.text)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button(L.maintenanceChange) { withAnimation { earlier = true } }
-                        .font(VoltType.button.font)
-                        .buttonStyle(.bordered)
-                        .tint(VoltPalette.text)
+                    MaintenancePill(title: L.maintenanceChange) { withAnimation { earlier = true } }
                         .accessibilityIdentifier("maintenance_change")
                 } else {
                     MaintenanceFieldLabel(text: L.maintenanceDate)

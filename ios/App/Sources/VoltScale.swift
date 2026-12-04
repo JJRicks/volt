@@ -37,6 +37,8 @@ enum VoltType {
     static let rowTitle = VoltTypeSpec(.medium, 15, .body)
     /// A row's value beside its name ("Low", "2 s": Ui.java:670).
     static let rowValue = VoltTypeSpec(.regular, 14, .subheadline)
+    /// Battery & charging's charge limit value (ControlsScreen.emphasizeLimit: the row value, semibold).
+    static let limitValue = VoltTypeSpec(.semibold, 14, .subheadline)
     /// Ui.caption (Ui.java:215): muted detail lines, notes, status lines.
     static let caption = VoltTypeSpec(.regular, 12, .footnote)
     /// Ui.sectionLabel (Ui.java:290): small capitals, tracked (VoltType.sectionTracking).

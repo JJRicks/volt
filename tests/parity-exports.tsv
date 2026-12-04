@@ -15,6 +15,7 @@ compat	ParityExportCompat.build
 connection	ParityExportConnection.connection
 controls	ParityExportControls.controls
 controls-ui	ParityExportControlsUi.build
+dashboard	ParityExportDashboard.build
 data-tabs	ParityExportDataTabs.build
 diagnostics	ParityExportDiagnostics.build
 frames	ParityExport.frames
@@ -35,6 +36,7 @@ rides-summary	ParityExportRideSummary.build
 riding	ParityExportRiding.build
 riding-chips	ParityExportRidingChips.build
 riding-night	ParityExportRidingNight.build
+route-map	ParityExportRouteMap.build
 settings	ParityExportSettings.build
 setup	ParityExportSetup.build
 text	ParityExportText.build

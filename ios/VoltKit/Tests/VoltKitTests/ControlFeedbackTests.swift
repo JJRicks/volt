@@ -173,6 +173,28 @@ final class ControlFeedbackTests: XCTestCase {
         XCTAssertEqual(row.chip, "Not confirmed")
         XCTAssertEqual(row.note, ControlsText.reasonMoving, "the row says why")
         XCTAssertEqual(row.note, "Bring the scooter to a stop first")
+        XCTAssertEqual(row.dropped, "Bring the scooter to a stop first")
+    }
+
+    /// The same cancellation with the choice sheet open: its status line gives the gate's words, not a bare Not confirmed
+    /// (#755 review round 2).
+    func testTheChoiceSheetSaysWhyTheGateCancelledItsChange() {
+        let rig = open()
+        var sheet = ChoiceSheetState()
+        rig.scene.scooter.writeDelayMs = 1_000
+        let before = rig.scene.scooter.written.count
+        while rig.scene.scooter.written.count == before { rig.clock.advance(10) }
+        let row = rig.row("cruise_control")!
+        guard case .send(let value) = sheet.choose(1, row: row) else { return XCTFail("cruise already on") }
+        sheet.tried(value, rig.panel.change("cruise_control", to: value))
+        XCTAssertTrue(sheet.sent)
+        rig.scene.scooter.push(0x92, [0, 0, 1, 150, 0])
+        rig.clock.advance(1_500)
+        sheet.refresh(rig.row("cruise_control")!)
+        XCTAssertFalse(sheet.done)
+        XCTAssertEqual(sheet.status(rig.row("cruise_control")!, live: true)?.text, "Bring the scooter to a stop first")
+        XCTAssertEqual(sheet.status(rig.row("cruise_control")!, live: true)?.failure, true)
+        XCTAssertTrue(rig.scene.scooter.changes.isEmpty, "nothing sent")
     }
 
     /// The top speed card's status: no "Confirming…" for a tapped speed (its bars spin instead), its failure after.
