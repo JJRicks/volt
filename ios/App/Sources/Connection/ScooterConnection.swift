@@ -52,7 +52,14 @@ protocol TransportEvents: AnyObject {
     func transportReceived(_ bytes: [UInt8])
     func transportWriteFinished(_ success: Bool)
     func transportLost()
+    /// The link ended for this reason (the report diagnostics' connection event); a transport that can't tell calls
+    /// transportLost(), a drop.
+    func transportLost(_ reason: ConnectionEventLog.Reason)
     func transportUnavailable(_ why: BluetoothAvailability)
+}
+
+extension TransportEvents {
+    func transportLost(_ reason: ConnectionEventLog.Reason) { transportLost() }
 }
 
 enum BluetoothAvailability: Equatable { case unknown, ready, off, unauthorized, unsupported }
@@ -363,6 +370,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     func transportConnecting() {
         guard !userClosed, !isStopped else { return }
+        lossRecorded = false
         diagnostic(.CONNECT_ATTEMPT)
         phase = opened ? .reconnecting : .connecting
     }
@@ -474,7 +482,18 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         catchUp()
     }
 
+    func transportLost(_ reason: ConnectionEventLog.Reason) {
+        lossReason = reason
+        transportLost()
+    }
+    /// The reason the transport gave for the link ending now, else a drop.
+    private var lossReason: ConnectionEventLog.Reason?
+    /// The session's failure already recorded this ending, so the link's loss that follows isn't a second one.
+    private var lossRecorded = false
+
     func transportLost() {
+        let reason = lossReason ?? .NATIVE_DISCONNECT
+        lossReason = nil
         waitingForKey = false
         keepLastKnown(force: true)
         session?.linkLost()
@@ -483,8 +502,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         // A find's link ended before its serial was compared: never retried at that address.
         if findPick != nil && !opened { return stop(findUnchecked) }
         // Held after a ride ended with the scooter off, out of sight: no reconnect until the rider connects or Volt opens.
+        if lossRecorded { lossRecorded = false } else { diagnostic(reason) }
         guard mayReconnect() else { close(.offHold); return }
-        diagnostic(.NATIVE_DISCONNECT)
         phase = .reconnecting
         // A pending connect: CoreBluetooth keeps it until the scooter is back, in the background too.
         transport.open()
@@ -551,8 +570,12 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             publishReadings(s)
         case .failed(let failure):
             log.info("session ended: \(String(describing: failure), privacy: .public)")
-            let (reason, code) = ConnectionEventLog.reason(for: failure)
-            diagnostic(reason, code)
+            // One event per ending, as BleController.failed records it: the link this ends reports no second loss.
+            if failure != .linkLost {
+                let (reason, code) = ConnectionEventLog.reason(for: failure)
+                diagnostic(reason, code)
+                lossRecorded = true
+            }
             switch failure {
             case .notExpectedScooter where findPick != nil:
                 // Another scooter's serial: nothing saved, no retry (FindNearby: MISMATCH).
