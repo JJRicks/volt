@@ -170,16 +170,22 @@ struct RecordingMomentFacts {
 /// Over every page: the short-ride Undo bar (ShortRideUndoBar: "Ride not saved, too short" and Undo, 8 seconds), and
 /// a ride message for a moment.
 struct RideOverlay: View {
+    /// What this overlay shows: both (every page, at the foot), or riding mode's split: its messages at the foot and the
+    /// Undo bar at the top, under the status bar (ShortRideUndoBar.show's atTop: MainActivity passes riding != null).
+    enum Parts { case all, messages, undoAtTop }
+    var parts: Parts = .all
     @EnvironmentObject private var model: AppModel
-    var body: some View { OverlayContent(rides: model.rides) }
+    var body: some View { OverlayContent(rides: model.rides, parts: parts) }
 }
 
 private struct OverlayContent: View {
     @ObservedObject var rides: RideController
+    let parts: RideOverlay.Parts
 
     var body: some View {
+        let top = parts == .undoAtTop
         VStack(spacing: 8) {
-            if let message = rides.message {
+            if parts != .undoAtTop, let message = rides.message {
                 Text(message.text)
                     .font(VoltType.body.font).foregroundStyle(VoltPalette.text)
                     .padding(.horizontal, 16).padding(.vertical, 12)
@@ -190,28 +196,37 @@ private struct OverlayContent: View {
                     .onAppear { UIAccessibility.post(notification: .announcement, argument: message.text) }
             }
             // An offer made out of sight waits (ten minutes) for Volt to come back; its ~8 s start then.
-            if let offer = rides.undoOffer, offer.onScreen {
-                UndoBar(offer: offer, remainingMs: rides.undoBarRemainingMs(), undo: { rides.undo(offer.rideId) },
+            if parts != .messages, let offer = rides.undoOffer, offer.onScreen {
+                UndoBar(offer: offer, remainingMs: rides.undoBarRemainingMs(), top: top, undo: { rides.undo(offer.rideId) },
                         expired: { rides.undoExpired(offer.rideId) })
             }
         }
-        .frame(maxWidth: 560)
-        .padding(.horizontal, 12)
-        .padding(.bottom, 12)
+        // ShortRideUndoBar: at most 560 wide, 12 from the sides, and 12 from the foot (or from the status bar at the top).
+        .frame(maxWidth: CGFloat(ShortRideUndoLayout.maxWidth))
+        .padding(.horizontal, CGFloat(ShortRideUndoLayout.margin))
+        .padding(top ? .top : .bottom, CGFloat(ShortRideUndoLayout.margin))
         .animation(.easeOut(duration: 0.2), value: rides.undoOffer)
         .animation(.easeOut(duration: 0.2), value: rides.message)
     }
 }
 
+/// ShortRideUndoBar's sizes (dp): at most 560 wide, 12 from the window's edges, 16 of travel in and out.
+enum ShortRideUndoLayout {
+    static let maxWidth = 560, margin = 12, travel = 16
+}
+
+/// ShortRideUndoBar: the words (14) and Undo in a raised, outlined 16-corner bar at least 56 high, sliding up from the
+/// foot, or down from the top in riding mode.
 private struct UndoBar: View {
     let offer: RideController.UndoOffer
     let remainingMs: Int64
+    let top: Bool
     let undo: () -> Void
     let expired: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(L.rideNotSavedShort).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
+            Text(L.rideNotSavedShort).font(VoltTypeSpec(.regular, 14, .body).font).foregroundStyle(VoltPalette.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
             Button(L.undo, action: undo)
@@ -222,29 +237,14 @@ private struct UndoBar: View {
         }
         .padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 6)
         .frame(minHeight: 56)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(VoltPalette.surface).shadow(radius: 6, y: 2))
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(VoltPalette.raised).shadow(radius: 6, y: 2))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1))
-        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .transition(.offset(y: CGFloat(top ? -ShortRideUndoLayout.travel : ShortRideUndoLayout.travel)).combined(with: .opacity))
         .accessibilityIdentifier("short_ride_undo")
         .task(id: offer) {
             UIAccessibility.post(notification: .announcement, argument: L.rideNotSavedShort)
             try? await Task.sleep(nanoseconds: UInt64(max(0, remainingMs)) * 1_000_000)
             if !Task.isCancelled { expired() }
         }
-    }
-}
-
-/// Settings › My scooters' Connection & recording: Android's two ride switches after its connection switches
-/// (MoreScreen: ride_auto_stop on by default, auto_record_rides off). Its background switch waits for the background
-/// lane, and Keep screen awake for its own.
-struct RideSwitchRows: View {
-    @AppStorage(PrefsRegistry.App.rideAutoStop.name) private var autoStop = PrefsRegistry.App.rideAutoStop.defaultValue ?? true
-    @AppStorage(PrefsRegistry.App.autoRecordRides.name) private var autoRecord = PrefsRegistry.App.autoRecordRides.defaultValue ?? false
-
-    var body: some View {
-        Divider().overlay(VoltPalette.outline).padding(.leading, 18)
-        SettingsToggleRow(title: L.rideAutoStop, subtitle: L.rideAutoStopSub, isOn: $autoStop)
-        Divider().overlay(VoltPalette.outline).padding(.leading, 18)
-        SettingsToggleRow(title: L.rideAutoRecord, subtitle: L.rideAutoRecordSub, isOn: $autoRecord)
     }
 }

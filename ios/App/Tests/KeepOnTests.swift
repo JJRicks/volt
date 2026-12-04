@@ -376,6 +376,70 @@ final class KeepOnTests: XCTestCase {
                        "A locked scooter turns itself off when its lock duration runs out, here after 6 h, before this charge is done. Volt can set 24 h while it charges and put 6 h back after.")
     }
 
+    // MARK: #753's follow-ups
+
+    func testADamagedNoteTimeIsReadAsNoNote() throws {
+        // r1 F04: a seen time at Int64.min would stop the app at wall - seen; such a note is read as none.
+        settings.set(["phaseRAISED", "rider1", "set3", "wall1796000000000", "failures0", "seen-9223372036854775808"],
+                     forKey: "keep_on_restore" + scope)
+        XCTAssertNil(note, "out of range: no note")
+        XCTAssertNil(KeepOnCharging.Note.decode(["phaseDONE", "rider0", "set0", "wall-1"]))
+        XCTAssertNil(KeepOnCharging.Note.decode(["phaseDONE", "rider0", "set0", "wall1", "seen253402300800000"]))
+        XCTAssertNotNil(KeepOnCharging.Note.decode(["phaseDONE", "rider0", "set0", "wall0", "seen253402300799999", "off-3"]),
+                        "the range's ends, and a negative off read as none (Java's max(0, off))")
+        hub.setEnabled(true)
+        try connect()
+        run(5_000)
+        XCTAssertEqual(writes, [3], "charging and locked: the raise, as with no note")
+        XCTAssertEqual(note?.phase, .raised)
+    }
+
+    func testTheRaiseWaitsForTheNewestLockReport() throws {
+        // r1 F05: the scooter's lock push (0x90) after the last status read (0x70) is the lock as it is now.
+        let c = try connect()
+        let session = try XCTUnwrap(c.session)
+        // Right after a status read that says locked, the scooter is unlocked: its next push says so first.
+        let statusAt = session.status.observedMs
+        while session.status.observedMs == statusAt { run(100, step: 100) }
+        transport.scene.locked = false
+        let read = session.status.observedMs
+        while session.telemetry.metric("lock_status").map({ $0.updatedMs <= read }) ?? true { run(100, step: 100) }
+        XCTAssertEqual(session.status.observedMs, read, "no status read since")
+        XCTAssertEqual(session.decision("lock").current, 1, "the status still says locked")
+        hub.setEnabled(true)
+        XCTAssertEqual(writes, [], "the push says unlocked: no raise")
+        run(10_000)
+        XCTAssertEqual(writes, [], "unlocked: the scooter can't switch itself off")
+        transport.scene.locked = true
+        run(5_000)
+        XCTAssertEqual(writes, [3], "locked again: the raise")
+    }
+
+    func testAWriteCancelledInsideTheChangeCallIsSettled() throws {
+        // r1 F06: the session's pump can cancel the write before change returns; keep-on hears it and isn't left waiting.
+        try connect()
+        hub.changeSource = { c, target in
+            let request = c.change(KeepOnCharging.feature, to: target, origin: .automaticKeepOn)
+            if let s = c.session { c.onKeepOnFinished?(s, .cancelled(feature: KeepOnCharging.feature, reason: .statusStale)) }
+            return request
+        }
+        hub.setEnabled(true)
+        XCTAssertEqual(hub.log, ["raise 3"])
+        XCTAssertFalse(hub.keepOn.writing, "the cancel settled the raise: nothing left in flight")
+        hub.changeSource = nil
+    }
+
+    func testTheSuggestionCountsAsShownOnlyInsideTheViewport() {
+        // r1 F07: built below the fold (Home's eager page), or in the hidden measuring copy, it hasn't been seen.
+        let size = CGSize(width: 200, height: 30)
+        XCTAssertTrue(KeepOnHomeLines.onScreen(size, viewport: CGRect(x: 0, y: -100, width: 393, height: 700)), "inside")
+        XCTAssertFalse(KeepOnHomeLines.onScreen(size, viewport: CGRect(x: 0, y: -900, width: 393, height: 700)), "below the fold")
+        XCTAssertFalse(KeepOnHomeLines.onScreen(size, viewport: CGRect(x: 0, y: 20, width: 393, height: 700)), "a third showing")
+        XCTAssertTrue(KeepOnHomeLines.onScreen(size, viewport: CGRect(x: 0, y: 15, width: 393, height: 700)), "half showing")
+        XCTAssertTrue(KeepOnHomeLines.onScreen(size, viewport: nil), "outside a scroll view: as laid out")
+        XCTAssertFalse(KeepOnHomeLines.onScreen(.zero, viewport: nil), "not laid out")
+    }
+
     func testAShownSuggestionNotAnsweredNeverReturnsInALaterRun() throws {
         try connect()
         run(3_000)

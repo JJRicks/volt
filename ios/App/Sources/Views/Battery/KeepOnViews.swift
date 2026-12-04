@@ -54,9 +54,12 @@ struct KeepOnHomeLines: View {
     @ObservedObject var hub: KeepOnHub
     /// The charging view's time left (ScooterConnection.minutesLeft).
     let minutesLeft: Double?
-    /// The charging view is on screen (Home shows it), so the suggestion counts as shown.
+    /// The charging view is shown (Home's visible copy; false for its hidden measuring copy): the suggestion counts as
+    /// shown once it is also inside the page's scrolled viewport.
     let shown: Bool
     @State private var sheet = false
+    /// The suggestion is inside the scroll view's visible bounds (at least half of it).
+    @State private var inView = false
 
     var body: some View {
         let back = hub.backToHours
@@ -75,19 +78,31 @@ struct KeepOnHomeLines: View {
                 .accessibilityLabel(L.keepOnTip)
                 .accessibilityIdentifier("keep-on-tip")
                 .padding(.top, 6)
-                .onAppear { if shown { hub.tipOnScreen() } }
-                .onChange(of: shown) { _, now in if now { hub.tipOnScreen() } }
+                // Shown once it's really on screen, not when Home builds it below the fold (#753 r1 F07).
+                .onGeometryChange(for: Bool.self) { proxy in
+                    KeepOnHomeLines.onScreen(proxy.size, viewport: proxy.bounds(of: .scrollView))
+                } action: { inView = $0 }
+                .onChange(of: shown && inView, initial: true) { _, now in if now { hub.tipOnScreen() } }
                 .transition(.opacity)
             }
         }
         .animation(.easeInOut(duration: 0.25), value: back)
         .animation(.easeInOut(duration: 0.25), value: tip)
         #if DEBUG
-        .onAppear { if KeepOnRenders.showsTip { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { sheet = true } } }
+        .onAppear { if shown && KeepOnRenders.showsTip { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { sheet = true } } }
         #endif
         .sheet(isPresented: $sheet) {
             KeepOnTipSheet(hours: hub.lockHours, turnOn: { hub.tipAnswered(turnOn: true) }, notNow: { hub.tipAnswered(turnOn: false) })
         }
+    }
+
+    /// A view `size` big is on screen when at least half its height lies inside the scroll view's visible bounds
+    /// (`viewport`, in the view's own space; nil outside a scroll view, where it is on screen as laid out).
+    static func onScreen(_ size: CGSize, viewport: CGRect?) -> Bool {
+        guard size.width > 0, size.height > 0 else { return false }
+        guard let viewport else { return true }
+        let seen = CGRect(origin: .zero, size: size).intersection(viewport)
+        return !seen.isNull && seen.width > 0 && seen.height * 2 >= size.height
     }
 
     /// ChargeEstimateTip.withKeepOn: the suggestion comes first (the iPhone shows no other estimate tip yet).
