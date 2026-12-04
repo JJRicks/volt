@@ -390,17 +390,22 @@ public final class AppBackupStorage: BackupRestoreStorage {
 
     /// At launch: a promotion a stop interrupted. Promoted (no key waiting, or the saved key already is the waiting one:
     /// the write went through and only the delete failed), the profile takes the journalled role. Never promoted,
-    /// nothing changes.
-    public static func finishPromotions(defaults: UserDefaults, promoted: (UUID) -> Bool) {
+    /// nothing changes. Not known (a key couldn't be read), the journal stays for the next launch (#789 r2).
+    public static func finishPromotions(defaults: UserDefaults, promoted: (UUID) -> Bool?, pendingGone: (UUID) -> Bool) {
         let roles = (defaults.dictionary(forKey: PROMOTING) as? [String: Int]) ?? [:]
         for (key, role) in roles {
             guard let id = UUID(uuidString: key) else { setPromotingRaw(defaults, key); continue }
-            if promoted(id) {
-                setProfileRole(defaults: defaults, id, role: role)
-                setPendingRole(defaults: defaults, id, role: nil)
-            }
+            guard let done = promoted(id) else { continue }
+            if done { finishPromotion(defaults: defaults, id, role: role, pendingGone: pendingGone(id)) }
             setPromoting(defaults: defaults, id, role: nil)
         }
+    }
+
+    /// A promoted key's profile takes its role. The waiting key's role goes only with the waiting key: while a copy
+    /// still waits (its delete failed), it keeps its role, since a waiting key with none reads as the owner's (#789 r2).
+    public static func finishPromotion(defaults: UserDefaults, _ id: UUID, role: Int, pendingGone: Bool) {
+        setProfileRole(defaults: defaults, id, role: role)
+        if pendingGone { setPendingRole(defaults: defaults, id, role: nil) }
     }
 
     private static func setPromotingRaw(_ defaults: UserDefaults, _ key: String) {

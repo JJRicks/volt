@@ -175,12 +175,21 @@ public final class OwnerKeyStore {
         }
     }
 
-    /// A waiting key's promotion went through: no key waits, or the saved key already holds the waiting one's bytes
-    /// (the write went through and only the delete failed).
-    public func promoted(_ scooter: UUID) -> Bool {
-        guard hasPending(for: scooter) else { return true }
-        guard let pending = pendingKeyText(for: scooter) else { return false }
-        return keyText(for: scooter) == pending
+    /// Whether a waiting key's promotion went through: no key waits, or the saved key already holds the waiting one's
+    /// bytes (the write went through and only the delete failed). nil when either slot can't be read now: not known,
+    /// so a journalled promotion is kept for later (#789 r2).
+    public func promoted(_ scooter: UUID) -> Bool? {
+        let pending: Data?, saved: Data?
+        do { pending = try backend.read(account: OwnerKeyStore.pendingAccount(scooter)) } catch { return nil }
+        guard let pending else { return true }
+        do { saved = try backend.read(account: scooter.uuidString) } catch { return nil }
+        return saved == pending
+    }
+
+    /// No key waits, read without error: a waiting key's role may go only then (a pending key with no role reads as the
+    /// owner's).
+    public func pendingGone(_ scooter: UUID) -> Bool {
+        do { return try backend.read(account: OwnerKeyStore.pendingAccount(scooter)) == nil } catch { return false }
     }
 
     /// The pending key failed (or was abandoned): drop it; the saved key was never touched.

@@ -483,11 +483,14 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         case .SEND:
             // A made key sent on a profile whose saved address or serial rules (a restored profile that kept its serial
             // and was given a made key, iPhone only): offer() sends without a tie, so the record would still say
-            // "never offered" (MADE) and setup could take the key back (#789 r1). The send is recorded first, as the
-            // tie it would have been, and nothing goes out if that can't be saved.
+            // "never offered" (MADE) or, after a refusal, untied (OFFERED), and setup could take the key back or give
+            // it to another scooter (#789 r1, r2). Every send of an untied made key is recorded first, as the tie it
+            // would have been, and nothing goes out if that can't be saved.
             let k = NewOwnerKey.key(mine.id.uuidString)
-            guard records.get(k) == NewOwnerKey.MADE else { return nil }
-            return NewOwnerKey.save(records, key: k, before: NewOwnerKey.MADE, value: offerAddress() ?? NewOwnerKey.OFFERED)
+            guard let record = records.get(k), NewOwnerKey.tie(record).isEmpty else { return nil }
+            let value = offerAddress() ?? NewOwnerKey.OFFERED
+            guard value != record else { return nil }
+            return NewOwnerKey.save(records, key: k, before: record, value: value)
                 ? nil : TextCatalog.string("ble_failed_new_key_unsaved")
         }
     }

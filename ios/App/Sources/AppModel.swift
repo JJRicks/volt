@@ -90,7 +90,12 @@ final class AppModel: ObservableObject {
         commandLog = CommandLog.open(diagnostics.appendingPathComponent(CommandLog.FILE_NAME))
         store = SavedScooterStore(storage: storage)
         keys = OwnerKeyStore(backend: secrets)
-        AppBackupStorage.finishPromotions(defaults: settings, promoted: { [keys] in keys.promoted($0) })
+        AppBackupStorage.finishPromotions(defaults: settings, promoted: { [keys] id in
+            // Promoted: a copy still waiting is the saved key's bytes, so it goes (its role with it, once it's gone).
+            let done = keys.promoted(id)
+            if done == true { keys.discardPending(for: id) }
+            return done
+        }, pendingGone: { [keys] in keys.pendingGone($0) })
         self.bluetooth = bluetooth
         self.makeScheduler = makeScheduler
         saved = store.scooters
@@ -363,13 +368,15 @@ final class AppModel: ObservableObject {
                 let role = AppBackupStorage.pendingRole(defaults: settings, id)
                 AppBackupStorage.setPromoting(defaults: settings, id, role: role)
                 keys.promotePending(for: id)
-                if keys.promoted(id) {
-                    keys.discardPending(for: id) // the same bytes as the saved key now, when only the delete failed
-                    AppBackupStorage.setProfileRole(defaults: settings, id, role: role)
-                    AppBackupStorage.setPendingRole(defaults: settings, id, role: nil)
-                    MadeKeyPromptHost.retired(id, settings: settings)
+                // Not known (a key couldn't be read): the journal stays, and the next launch finishes it (#789 r2).
+                if let done = keys.promoted(id) {
+                    if done {
+                        keys.discardPending(for: id) // the same bytes as the saved key now, when only the delete failed
+                        AppBackupStorage.finishPromotion(defaults: settings, id, role: role, pendingGone: keys.pendingGone(id))
+                        MadeKeyPromptHost.retired(id, settings: settings)
+                    }
+                    AppBackupStorage.setPromoting(defaults: settings, id, role: nil)
                 }
-                AppBackupStorage.setPromoting(defaults: settings, id, role: nil)
             } else {
                 // The saved key passed (a Find it nearby connection too, which skips onOwnerAccepted): a made key
                 // waiting for its owner check may have its popup now (#785 r1).

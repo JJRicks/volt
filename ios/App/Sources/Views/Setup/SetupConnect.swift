@@ -104,7 +104,12 @@ struct SetupConnectView: View {
             session.error = TextCatalog.string("ble_failed_new_key_elsewhere")
             return nil
         }
-        releaseMadeKeyless(s, model: model, session: session)
+        // The made key couldn't be taken back (the Keychain refused the delete): the restored profile keeps it, in the
+        // owner's role, and the pick saves nothing (#789 r2).
+        guard releaseMadeKeyless(s, model: model, session: session) else {
+            session.error = SetupText.newSaveFailed
+            return nil
+        }
         if case .handled(let scooter) = toSaved(s, key: key, model: model, session: session, pendingKeySaved: pendingKeySaved) { return scooter }
         if let reused = reuseOrRelease(s, key: key, model: model, session: session) {
             session.scooterID = reused.id
@@ -247,22 +252,26 @@ struct SetupConnectView: View {
 
     /// The restored scooter this setup gave its made key to, when the pick is another scooter: a key never offered goes
     /// back (the profile is keyless again, as before), so no two scooters get one made key; an offered one stays (the
-    /// scooter may hold it; tiedElsewhere refuses while it is tied).
-    static func releaseMadeKeyless(_ s: ScanSighting, model: AppModel, session: SetupSession) {
+    /// scooter may hold it; tiedElsewhere refuses while it is tied). False only when the key couldn't be deleted: then
+    /// nothing changed (the key, its record and the owner's role all stay), and the pick goes no further.
+    @discardableResult
+    static func releaseMadeKeyless(_ s: ScanSighting, model: AppModel, session: SetupSession) -> Bool {
         guard session.made, let id = session.madeKeylessID, let p = model.store.scooter(id),
               ScooterMatcher.match(s.candidate, among: [p]) == nil, model.keys.keyText(for: id) == session.key,
-              !model.keys.hasPending(for: id) else { return }
+              !model.keys.hasPending(for: id) else { return true }
         let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
         let record = records.get(NewOwnerKey.key(id.uuidString))
         guard NewOwnerKey.removable(offered: NewOwnerKey.offered(record), accepted: SetupAcceptance.accepted(id, settings: model.settings))
-        else { return }
+        else { return true }
         if model.connection?.scooterID == id { model.dropConnection() }
-        try? model.keys.remove(for: id)
+        // The role goes back only once the key is gone: a made owner key is never left labelled shared (#789 r2).
+        do { try model.keys.remove(for: id) } catch { return false }
         _ = try? records.write(NewOwnerKey.key(id.uuidString), nil)
         MadeKeyPromptHost.accepted(id, settings: model.settings)
         // The profile is as it was before the made key: keyless, in the role it was restored with (#789 r1).
         AppBackupStorage.setProfileRole(defaults: model.settings, id, role: session.madeKeylessPriorRole)
         session.madeKeylessID = nil
+        return true
     }
 
     /// A scooter another saved profile claims: setup gives it no new scooter entry (keyUpdate, or refused for a made
