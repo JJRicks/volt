@@ -513,6 +513,42 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertEqual(SettingTile.drawn[entry.id], TextCatalog.string("dashboard_model_tile_range_learned"))
     }
 
+    /// The stale-age footer (Tile's footer): classic cards with a last-known reading show its short age, unless it's
+    /// the header's own "last seen"; the newer Home cards never do.
+    func testStaleAgeFooter() {
+        let now = Date(timeIntervalSince1970: 1_764_800_000)
+        let nowMs: Int64 = 1_764_800_000_000
+        func reading(_ key: String, ageMinutes: Int64, live: Bool) -> HistoryReading {
+            HistoryReading(key: key, label: key, group: "Battery", value: "1", unit: "", number: 1,
+                           capturedWallMs: nowMs - ageMinutes * 60_000, live: live)
+        }
+        let metric = DashboardConfig.Widget(id: "m", type: "metric")
+        metric.metric = "power_w"
+        // Live: no footer.
+        XCTAssertNil(WidgetAgeFooter.text(metric, reading: { reading($0, ageMinutes: 5, live: true) }, headerSeen: nil, now: now))
+        // Last known five minutes ago: "5 min", said as Last seen <time>.
+        let stale = WidgetAgeFooter.text(metric, reading: { reading($0, ageMinutes: 5, live: false) }, headerSeen: nil, now: now)
+        XCTAssertEqual(stale?.shown, TextCatalog.string("dashboard_age_minutes", "5"))
+        XCTAssertEqual(stale?.spoken, TextCatalog.string("dashboard_last_seen",
+                                                         DashboardState.lastSeenText(Date(timeIntervalSince1970: 1_764_800_000 - 300), now: now)))
+        // The header already says that time: no footer.
+        XCTAssertNil(WidgetAgeFooter.text(metric, reading: { reading($0, ageMinutes: 5, live: false) },
+                                          headerSeen: Date(timeIntervalSince1970: 1_764_800_000 - 300), now: now))
+        // The newer Home cards never carry it.
+        let overview = DashboardConfig.Widget(id: "o", type: "overview")
+        XCTAssertNil(WidgetAgeFooter.text(overview, reading: { reading($0, ageMinutes: 5, live: false) }, headerSeen: nil, now: now))
+        // The oldest of the card's last-known readings; a missing value doesn't count.
+        let battery = DashboardConfig.Widget(id: "b", type: "battery")
+        battery.keys = ["remaining_range_km", "power_w"]
+        let ages: [String: Int64] = ["battery_percent": 3, "remaining_range_km": 130, "power_w": 2]
+        XCTAssertEqual(WidgetAgeFooter.oldestStale(WidgetAgeFooter.keys(battery)) { key in ages[key].map { reading(key, ageMinutes: $0, live: false) } },
+                       nowMs - 130 * 60_000)
+        XCTAssertEqual(WidgetAgeFooter.shortAge(nowMs - 130 * 60_000, nowMs: nowMs), TextCatalog.string("dashboard_age_hours", "2"))
+        XCTAssertEqual(WidgetAgeFooter.shortAge(nowMs - 20_000, nowMs: nowMs), TextCatalog.string("dashboard_age_now"))
+        XCTAssertEqual(WidgetAgeFooter.shortAge(nowMs - 3 * 86_400_000, nowMs: nowMs), TextCatalog.string("dashboard_age_days", "3"))
+        XCTAssertEqual(WidgetAgeFooter.keys(DashboardConfig.Widget(id: "l", type: "live")), [], "charts carry none")
+    }
+
     /// A view on screen in a window for a moment, so it draws and follows what it observes.
     @MainActor static func host<V: View>(_ view: V, _ model: AppModel, run: () -> Void = {}) {
         let host = UIHostingController(rootView: view.environmentObject(model).environmentObject(Router()))

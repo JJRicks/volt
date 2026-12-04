@@ -42,6 +42,10 @@ struct WidgetCard: View {
                     .scrollBounceBehavior(.basedOnSize)
                     // Android keeps a card's scrollbar shown; the iPhone flashes it so more below is seen.
                     .scrollIndicatorsFlash(onAppear: true)
+                // The stale-age footer (Tile's footer) at the card's foot, under its scrolling body.
+                if let age = WidgetCard.age(widget, connection, state) {
+                    WidgetAgeFooterLine(shown: age.shown, spoken: age.spoken)
+                }
             }
             .padding(.horizontal, tight ? 8 : 14)
             .padding(.vertical, tight ? 8 : 12)
@@ -49,6 +53,12 @@ struct WidgetCard: View {
             .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(background))
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(stroke, lineWidth: 1))
         }
+    }
+
+    /// The footer for this card now (WidgetAgeFooter), against the header's "last seen" while the link isn't live.
+    static func age(_ widget: DashboardConfig.Widget, _ connection: ScooterConnection, _ state: DashboardState) -> (shown: String, spoken: String)? {
+        let readings = DataReadings(connection)
+        return WidgetAgeFooter.text(widget, reading: { readings[$0] }, headerSeen: state.live ? nil : state.lastSeen)
     }
 
     @State private var viewport: CGFloat = 0
