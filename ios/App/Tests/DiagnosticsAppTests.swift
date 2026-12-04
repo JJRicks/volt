@@ -5,6 +5,29 @@ import XCTest
 import VoltKit
 @testable import Volt
 
+/// ProtocolTest's identity (tests/ProtocolTest.java); no other key material appears in these tests.
+private let testKey = "860012345678"
+private let testSerial = "N2538000US0000001"
+
+/// A saved scooter's Bluetooth stand-in: a SimulatedScooter answers each open.
+private final class DiagnosticsTransport: ConnectionTransport {
+    weak var events: TransportEvents?
+    let scheduler: ManualScheduler
+    let candidate: ScooterCandidate?
+    var advertisedPid: String? = "25382"
+    private(set) var scooter: SimulatedScooter?
+    init(scheduler: ManualScheduler, candidate: ScooterCandidate?) { self.scheduler = scheduler; self.candidate = candidate }
+    var link: ScooterLink { scooter! }
+    var isSimulated: Bool { false }
+    func open() {
+        scooter = SimulatedScooter(owner: testKey, style: .aes, serial: testSerial, scheduler: scheduler)
+        events?.transportConnecting()
+        scheduler.after(100) { [weak self] in self?.events?.transportReady() }
+    }
+    func attach(_ session: Session) { scooter?.session = session }
+    func shutdown() { scooter?.close() }
+}
+
 final class DiagnosticsAppTests: XCTestCase {
     private var suite: String!
     private var settings: UserDefaults!
@@ -12,8 +35,8 @@ final class DiagnosticsAppTests: XCTestCase {
     private var clock: ManualScheduler!
     private var model: AppModel!
     private var scooter: SavedScooter!
-    private let key = "0102030405060708090a0b0c0d0e0f10"
-    private let serial = "N2546ZZ9US1234567"
+    private let key = testKey
+    private let serial = testSerial
     private let scooterName = "Synthetic Blue Rocket"
 
     override func setUpWithError() throws {
@@ -21,11 +44,11 @@ final class DiagnosticsAppTests: XCTestCase {
         settings = UserDefaults(suiteName: suite)!
         folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        clock = ManualScheduler()
+        clock = ManualScheduler(startMs: 0)
         model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
                          makeScheduler: { [unowned self] in self.clock }, policyClock: clock, ridesRoot: folder)
         model.makeTransport = { [unowned self] _, _ in
-            SimScooterTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
+            DiagnosticsTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
         }
         scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
         scooter.name = scooterName
