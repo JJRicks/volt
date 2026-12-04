@@ -200,6 +200,30 @@ final class RideListTests: XCTestCase {
         let speed = RideChartData.Series(key: "gps_speed", unit: "mph", color: 0, index: 2, values: [RideChartData.Value(time: 0, value: 95, segment: 0)],
                                          scale: ChartScale.Range(0, 40))
         XCTAssertFalse(top(speed).hasPrefix("≥"), "accuracy only")
-        XCTAssertEqual(RideChartAxes.column, 52, "RideChartView's column width")
+        let column = try! XCTUnwrap(RideChartAxes.columns([accuracy([12, 95])], typeSize: .large).first)
+        XCTAssertTrue((30...48).contains(column), "fitted between ChartAxisLayout's 30 and RideChartView's 48: \(column)")
+        // #801 r1 F02: the hidden "≥40" mark is spoken with the chart's value, only for a clipped accuracy line.
+        let clipped = RideChartPanel.spoken([accuracy([12, 95])], at: 0)
+        XCTAssertTrue(clipped.contains("±12 ft"), clipped)
+        XCTAssertTrue(clipped.hasSuffix("the scale stops at 40 ft; higher readings are drawn at its top"), clipped)
+        XCTAssertTrue(RideChartPanel.spoken([accuracy([12, 95])], at: .nan).contains("the scale stops at 40 ft"), "before any cursor too")
+        XCTAssertFalse(RideChartPanel.spoken([accuracy([12, 30])], at: 0).contains("the scale stops"), "nothing past the top")
+        XCTAssertNil(RideChartPanel.clippedSpoken(speed), "accuracy only")
+    }
+
+    /// #801 r1 F01: three lines on a phone's card show whole columns (the third a drag away), never a cut one.
+    func testTheAxisStripShowsWholeColumns() {
+        func line(_ key: String, _ unit: String, _ top: Double) -> RideChartData.Series {
+            RideChartData.Series(key: key, unit: unit, color: 0, index: 0, values: [RideChartData.Value(time: 0, value: top / 2, segment: 0)],
+                                 scale: ChartScale.Range(-top, top))
+        }
+        let selected = [line("power_w", "W", 1500), line("speed_kmh", "mph", 20), line("voltage_v", "V", 60)]
+        let columns = RideChartAxes.columns(selected, typeSize: .large)
+        XCTAssertTrue(columns.allSatisfy { (30...48).contains($0) }, "\(columns)")
+        let strip = RideChartAxes.strip(columns, chartWidth: 345)
+        let shown = ChartAxisLayout.shown(columns.map(Double.init), strip: Double(strip))
+        XCTAssertEqual(Double(strip), columns.prefix(shown).reduce(0) { $0 + Double($1) }, accuracy: 0.001, "whole columns only")
+        XCTAssertLessThan(shown, 3, "the third is a drag away on a 393 pt phone")
+        XCTAssertEqual(RideChartAxes.strip(columns, chartWidth: 2000), columns.reduce(0, +), "a wide chart shows them all")
     }
 }
