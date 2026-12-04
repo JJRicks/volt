@@ -13,7 +13,9 @@
 //   as last seen. Elapsed time is a timer text from the ride's start.
 // - Ending: at once when the hold ends; at launch an earlier run's activity is kept if its hold is still going (a
 //   recovered ride) and ended if not; one iOS ended or the rider dismissed is forgotten, so the next hold gets a new
-//   one. A simulation never starts one.
+//   one. A simulation never starts one. A watched charge's activity is kept at launch while its watch may come back
+//   (ChargeAlertHub.watchMayResume): a background relaunch reattaches the watch after launch, and iOS doesn't let a
+//   background app start an activity, so the kept one is taken up again then (or ended once the watch can't return).
 
 import Combine
 import Foundation
@@ -47,6 +49,8 @@ final class LiveActivities {
     static let actionSettleMs: Int64 = 5_000
     /// When the scooter's link was last up as a state was made: the stale form's "last seen" time.
     private var lastHeardMs: Int64 = 0
+    /// An earlier run's activity kept at launch for a watched charge that may reattach (taken up by refresh).
+    private(set) var awaitingWatch: String?
 
     init(center: LiveActivityCenter, model: AppModel) {
         self.center = center
@@ -64,10 +68,16 @@ final class LiveActivities {
 
     /// At launch: an earlier run's activity stays only if its hold is still going (after ride recovery: `recovered`).
     func launched() {
-        for key in center.running() where key != holdKey() || facts() == nil { end(key) }
-        if let key = center.running().first, key == holdKey(), let f = facts() {
-            current = (key, state(f))
-            send(force: true)
+        let keepForWatch = model?.chargeAlerts.watchMayResume ?? false
+        for key in center.running() where key != holdKey() || facts() == nil && !keepForWatch { end(key) }
+        if let key = center.running().first, key == holdKey() {
+            if let f = facts() {
+                current = (key, state(f))
+                send(force: true)
+            } else {
+                awaitingWatch = key
+                log.append("await " + key)
+            }
         }
     }
 
@@ -84,6 +94,7 @@ final class LiveActivities {
     func leaving() { startIfHolding() }
 
     func refresh() {
+        if current == nil, let key = awaitingWatch { takeUpWatch(key) }
         guard let cur = current else { return }
         guard let f = facts(), holdKey() == cur.key else { end(cur.key); return }
         let next = state(f)
@@ -99,6 +110,21 @@ final class LiveActivities {
         // link down nothing else is renewed, so a reading the scooter no longer confirms never stays drawn as current.
         if !f.linked && !changedState { return }
         send(force: changedState)
+    }
+
+    /// The activity kept at launch for a watch: taken up once the watch holds again (its card current at once), ended
+    /// when the watch can no longer come back or another scooter is chosen.
+    private func takeUpWatch(_ key: String) {
+        guard key == holdKey() else { awaitingWatch = nil; end(key); return }
+        if let f = facts() {
+            awaitingWatch = nil
+            log.append("resume " + key)
+            current = (key, state(f))
+            send(force: true)
+        } else if !(model?.chargeAlerts.watchMayResume ?? false) {
+            awaitingWatch = nil
+            end(key)
+        }
     }
 
     private func startIfHolding() {
@@ -136,6 +162,7 @@ final class LiveActivities {
         log.append("end " + key)
         center.end(key: key)
         if current?.key == key { current = nil }
+        if awaitingWatch == key { awaitingWatch = nil }
         actionInFlight = nil
     }
 
@@ -211,10 +238,11 @@ final class LiveActivities {
         let heard = L.clock(lastHeardMs)
         var staleTextShort: String?
         // A ride, or a watched charge (its Stop watching stays through the reconnect window), keeps the card as it was.
+        // Only a ride's own words stay as they are; a watch's reading ("62% now") is given as last seen, never as current.
         let keeps = f.recording || f.watching
         let staleText: String
         if !f.linked && !keeps { staleText = TextCatalog.string("ble_status_disconnected") }
-        else if keeps && c.kind != .rideActive, let text = c.text { staleText = text }
+        else if keeps && c.kind != .rideActive && c.kind != .watching, let text = c.text { staleText = text }
         else if let text = c.text {
             staleText = TextCatalog.string("main_status_last_seen", text, heard)
             staleTextShort = TextCatalog.string("main_status_last_seen_short", text, heard)
@@ -269,6 +297,14 @@ final class LiveActivities {
     func perform(action raw: String, key: String) -> String? {
         guard let model, let action = OngoingNotice.Action(rawValue: raw) else { return nil }
         let refuse: (String) -> String = { [weak self] words in self?.showRefusal(words, key: key); return words }
+        // Stop watching on a card whose watch hasn't reattached (iOS ended Volt; this launch is for the tap): the skip goes
+        // on the saved charge, as Stop recording ends a recovered ride, and the card ends with the watch.
+        if action == .stopAlertWatch, key == holdKey(), facts()?.watching != true {
+            guard model.chargeAlerts.skipSaved() else { return refuse(L.scheduleConnectYourScooter) }
+            log.append("skipped " + key)
+            end(key)
+            return nil
+        }
         guard key == holdKey(), let f = facts() else { return refuse(L.scheduleConnectYourScooter) }
         let offered = OngoingNotice.content(f)
         guard offered.action == action, offered.actionLabel != nil else { return refuse(L.scheduleConnectYourScooter) }

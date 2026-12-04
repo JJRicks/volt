@@ -82,6 +82,7 @@ final class AppModel: ObservableObject {
         store.onChange = { [weak self] in self?.saved = self?.store.scooters ?? [] }
         rides.facts = { [weak self] in self?.rideFacts() ?? RideController.Facts() }
         rides.onRecordingChanged = { [weak self] in self?.objectWillChange.send(); self?.applyWorkPolicy() }
+        rides.onChargeEndHoldEnded = { [weak self] in self?.applyWorkPolicy() }
         rides.backgroundTime = { [weak self] in self?.holdBackgroundTime }
         rides.onAutoEnded = { [weak self] in self?.rideEndedAutomatically($0) }
         _ = chargeSchedule // follows every connection from launch (observe only: it never writes at connect)
@@ -256,7 +257,7 @@ final class AppModel: ObservableObject {
         use(makeConnection(id, addPick: nil))
     }
 
-    private func makeConnection(_ id: UUID, addPick: UUID?, findAt: UUID? = nil) -> ScooterConnection {
+    func makeConnection(_ id: UUID, addPick: UUID?, findAt: UUID? = nil) -> ScooterConnection {
         let scooter = store.scooter(id)!
         dropConnection()
         let store = self.store, keys = self.keys, settings = self.settings
@@ -297,6 +298,14 @@ final class AppModel: ObservableObject {
         wireOffHold(c, id)
         wireRelease(c, id) // after wireOffHold: it keeps the off hold's rule
         wireOdometerCarry(c, id)
+        wireIdentify(c) // Connection/AppModel+Identify.swift
+        // Telemetry refresh, read at every poll tick (BleController.pollTick): BleController's recording flag is
+        // isRecording() || isChargeRecording() || holding() (ScooterService.bleVisibility's argument).
+        c.batteryReadIntervalMs = { [weak self] in
+            let r = self?.workReasons ?? .none
+            return ConnectionSettings.batteryReadIntervalMs(storedMs: ConnectionSettings.refreshMs(settings),
+                                                            recording: r.recording || r.chargeRecording || r.holding)
+        }
         c.onStopped = { failure in
             // A new key is dropped only when the scooter refused it; any other stop (another scooter, unsupported
             // firmware...) keeps it for the next attempt and shows the real failure. The saved key was never touched.
@@ -344,6 +353,9 @@ final class AppModel: ObservableObject {
         connection.close()
     }
 
+    /// Identify's disconnect is an intentional one too (BleController.identifyModel: intentionalDisconnectSequence++).
+    func countIntentionalDisconnect() { riderDisconnects += 1 }
+
     /// Back up & restore is open (Android stops its service for BackupActivity's whole life, prepareDataMaintenance):
     /// the connection ends now, and from here this model connects to nothing and writes nothing (no maintenance
     /// write-out, no ride store, no background check) until the page closes and a new model replaces it.
@@ -368,14 +380,14 @@ final class AppModel: ObservableObject {
     func dropConnection() {
         if stoppedForBackup { return }
         maintenance.flush()
-        connection?.close()
+        connection?.close(.replaced)
         connection = nil
         connectionWatch = nil
         refreshTimer?.invalidate()
         refreshTimer = nil
     }
 
-    private func use(_ c: ScooterConnection) {
+    func use(_ c: ScooterConnection) {
         connection = c
         // The scooter list shows the connection's state.
         connectionWatch = c.objectWillChange.sink { [weak self] _ in
@@ -439,6 +451,16 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Android's poll_interval_ms (My scooters › Connection & recording › Telemetry refresh): 2000, 5000 or 10000 ms.
+    /// Saved at once under Android's key; the session reads it at its next poll tick, as BleController does.
+    var refreshMs: Int {
+        get { ConnectionSettings.refreshMs(settings) }
+        set {
+            ConnectionSettings.setRefreshMs(settings, newValue)
+            objectWillChange.send()
+        }
+    }
+
     // MARK: keeping the connection out of sight (ScooterService's work policy)
 
     /// The work that keeps the connection out of sight (Android's ScooterService.reasons()). None of it runs on the
@@ -447,7 +469,8 @@ final class AppModel: ObservableObject {
         if let workReasonsSource { return workReasonsSource() }
         return WorkReasons(recording: rides.recording, // isRecording(): ride recording
                     chargeRecording: charges.recording, // isChargeRecording(): charge recording
-                    holding: chargeSchedule.holding, // holding(): Charge done by measuring, a schedule test (no keep-on yet)
+                    // holding(): Charge done by measuring, a schedule test, a charge that just ended the ride (no keep-on yet)
+                    holding: chargeSchedule.holding || rides.chargeEndHolds(nowMs: policyClock.nowMs, chargeRecording: charges.recording),
                     chargeAlertHold: chargeAlerts.hold,  // chargeAlertHold(): a watched charge alert or its alarm
                     chargeLiveHold: false,   // chargeLiveHold(): Live charging
                     phoneSaving: false)      // phoneSaving(): a phone ride being saved

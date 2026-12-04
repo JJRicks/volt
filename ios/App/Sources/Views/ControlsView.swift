@@ -35,6 +35,7 @@ struct ControlsView: View {
 
 private struct ControlsList: View {
     @ObservedObject var connection: ScooterConnection
+    @EnvironmentObject private var model: AppModel
     let page: String
     let exitSimulation: () -> Void
     @State private var asking: Ask?
@@ -48,6 +49,11 @@ private struct ControlsList: View {
         ScrollViewReader { proxy in
         VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
         if connection.isSimulated { SimulationBanner(exit: exitSimulation) }
+        // Connected to a model outside the UT5 MAX layer: one banner, with Identify while the model can't be told
+        // (MainActivity.ControlsScreen's readOnlyBanner and identifyAction).
+        if model.limitedModel(connection) {
+            LimitedModelBanner(identify: model.identifyOffered(connection) ? { model.identifyModel() } : nil)
+        }
         if !snapshot.live {
             Text(ControlsText.controlsNotConnected)
                 .font(VoltType.body.font)
@@ -101,6 +107,44 @@ private struct ControlsList: View {
     private func pick(_ key: String, _ value: Int) {
         if let caution = connection.caution(key, value) { asking = Ask(key: key, value: value, caution: caution); return }
         connection.change(key, to: value)
+    }
+}
+
+/// "Limited controls on this model" with the lock icon, and the Identify pill when offered (MainActivity's readOnlyBanner:
+/// the accent tint and outline, 16 dp corners, 52 dp tall at least, the pill beside the words or under them when narrow).
+struct LimitedModelBanner: View {
+    let identify: (() -> Void)?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                                                  : AnyLayout(HStackLayout(spacing: 10))
+        layout {
+            HStack(spacing: 10) {
+                Image(systemName: "lock").voltSymbol(16).foregroundStyle(VoltPalette.text).accessibilityHidden(true)
+                Text(IdentifyModel.bannerWords)
+                    .font(VoltType.caption.font)
+                    .foregroundStyle(VoltPalette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
+            if let identify {
+                Button(action: identify) {
+                    Text(IdentifyModel.pillWords)
+                        .font(VoltType.pill.font)
+                        .foregroundStyle(VoltPalette.accentText)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(Capsule().fill(VoltPalette.accent.opacity(0.14)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(IdentifyModel.pillDescription)
+                .accessibilityIdentifier("scooter-identify-model")
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 4)
+        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(VoltPalette.accent.opacity(0.10)))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(VoltPalette.accent.opacity(0.35), lineWidth: 1))
     }
 }
 

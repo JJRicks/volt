@@ -16,6 +16,8 @@ struct ScanSighting: Identifiable, Equatable {
     let rssi: Int
     let advertisedPid: String?
     let address: HardwareAddress?
+    /// The model ID's marker (AdvertisedIdentity: -1 a fallback ID), for Identify's capture rule.
+    var advertisedMarker: Int = -1
 
     var modelName: String { ModelNames.modelName(DeviceIdentity(serial: nil, advertisedPid: advertisedPid)) }
     var candidate: ScooterCandidate { ScooterCandidate(peripheralID: id, hardwareAddress: address, advertisedPid: advertisedPid) }
@@ -142,7 +144,8 @@ final class BluetoothHub: ObservableObject {
 
     private func sighted(_ s: ScooterSighting) {
         let sighting = ScanSighting(id: s.identifier, name: s.name, rssi: s.rssi, advertisedPid: s.advertised?.pid,
-                                    address: s.hardwareAddress.flatMap { HardwareAddress(bytes: $0) })
+                                    address: s.hardwareAddress.flatMap { HardwareAddress(bytes: $0) },
+                                    advertisedMarker: s.advertised?.marker ?? -1)
         peripherals[s.identifier] = s.peripheral
         seen[s.identifier] = sighting
         if scanWanted {
@@ -180,6 +183,8 @@ final class BluetoothTransport: ConnectionTransport {
     private var peripheral: CBPeripheral?
     private var wantOpen = false
     private(set) var isSearching = false
+    /// Identify's search: only an advertisement carrying a model ID is connected to (BleController.scan(mac)).
+    private var needsModelId = false
 
     /// Find it nearby: the confirmed peripheral to connect to instead of the saved scooter's own (ScooterConnection's
     /// findPick decides whether it gets the key).
@@ -210,7 +215,15 @@ final class BluetoothTransport: ConnectionTransport {
         return pid
     }
 
+    var advertisedMarker: Int {
+        guard let peripheral else { return -1 }
+        return hub.lastSighting(peripheral.identifier)?.advertisedMarker ?? -1
+    }
+
     func open() {
+        // Identify's search ends here when it runs out: the ordinary connect follows.
+        needsModelId = false
+        if isSearching { isSearching = false; hub.stopSearchUnlessScanning() }
         wantOpen = true
         hub.start()
         hub.attach(self)
@@ -232,6 +245,23 @@ final class BluetoothTransport: ConnectionTransport {
 
     func attach(_ session: Session) {}
 
+    /// BleController.identifyModel → scan(mac): the link (or pending connect) closes, then a search for this scooter
+    /// whose advertisement carries its model ID; ScooterConnection's timeout falls back to open().
+    func identify() {
+        hub.scooterLink?.close()
+        wantOpen = true
+        hub.start()
+        hub.attach(self)
+        guard hub.availability == .ready else {
+            if hub.availability != .unknown { events?.transportUnavailable(hub.availability) }
+            return
+        }
+        needsModelId = true
+        isSearching = true
+        events?.transportSearching()
+        hub.searchForActive()
+    }
+
     /// The find is over: the next open goes to the saved scooter (its identifier, or a scan for it), never the pick.
     func endFind(found: Bool) {
         guard target != nil else { return }
@@ -252,10 +282,12 @@ final class BluetoothTransport: ConnectionTransport {
     func bluetoothReady() { if wantOpen { open() } }
 
     func sighted(_ s: ScanSighting) {
-        guard isSearching, target == nil || s.id == target, let mine = saved(),
+        // Identify waits for a packet with the model ID (the timeout reconnects).
+        guard isSearching, !needsModelId || s.advertisedPid != nil, target == nil || s.id == target, let mine = saved(),
               target != nil || ScooterMatcher.mayOfferKey(of: mine, to: s.candidate, among: allSaved()),
               let p = hub.peripheral(s.id) else { return }
         isSearching = false
+        needsModelId = false
         hub.stopSearchUnlessScanning()
         peripheral = p
         events?.transportConnecting()
@@ -267,7 +299,8 @@ final class BluetoothTransport: ConnectionTransport {
     func ready() { events?.transportReady() }
 
     func lost() {
-        guard wantOpen else { return }
+        // While searching nothing is linked: a late disconnect of the link Identify closed is no drop.
+        guard wantOpen, !isSearching else { return }
         events?.transportLost()
     }
 }
