@@ -195,6 +195,7 @@ struct ChargeHistoryBarsView: View {
 
 struct ChargeHistoryPage: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var router: Router
     /// Opened by the charge invite's Record this charge (ChargeInvite.RECORD_ANCHOR): the page brings its Record this
     /// charge row on screen and asks its question when a recording can start now, else flashes the row and says why.
     var recordOnOpen = false
@@ -204,7 +205,9 @@ struct ChargeHistoryPage: View {
         // The reader wraps the page's scroll view, so the invite's Record this charge can bring its row on screen.
         ScrollViewReader { scroll in
             VoltPage(title: L.chargeHistoryPageTitle) {
-                ChargeHistoryContent(charges: model.charges, model: model, recordOnOpen: recordOnOpen, scroll: scroll)
+                // Asked once per opening, held by the router: a rebuilt page stack (Text size, Language) never asks again.
+                ChargeHistoryContent(charges: model.charges, model: model, scroll: scroll,
+                                     takeRecordAsk: { [router, recordOnOpen] in recordOnOpen && router.once(.batteryHistoryRecord) })
             }
         }
         .navigationTitle("")
@@ -223,9 +226,9 @@ struct ChargeHistoryPage: View {
 private struct ChargeHistoryContent: View {
     @ObservedObject var charges: ChargeRecordingController
     let model: AppModel
-    var recordOnOpen = false
     var scroll: ScrollViewProxy?
-    @State private var recordHandled = false
+    /// Whether the invite's Record this charge is still to run for this opening (it then counts as run).
+    var takeRecordAsk: () -> Bool = { false }
     @State private var flashing = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var asking = false
@@ -261,7 +264,7 @@ private struct ChargeHistoryContent: View {
             ChargeSendCard(charges: charges, model: model) { message = $0 }
             if let message { MessageCard(text: message) }
         }
-        .onAppear { if recordOnOpen && !recordHandled { recordHandled = true; DispatchQueue.main.async { openRecord() } } }
+        .onAppear { if takeRecordAsk() { DispatchQueue.main.async { openRecord() } } }
         .sheet(isPresented: $asking) { RecordChargeSheet(model: model, charges: charges) }
         .renderOpens(ChargeRenderFlags.list) { ChargeRecordingsView(charges: charges, profile: model.activeScooter?.id.uuidString ?? "") }
         .onAppear { if ChargeRenderFlags.recordSheet { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { asking = true } } }

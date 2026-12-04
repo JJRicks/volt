@@ -4,6 +4,7 @@
 // another kind) with its hold, the held question, Reconnect, and the owner-key backup rule. No radio, synthetic keys and
 // PINs only.
 
+import UIKit
 import XCTest
 import VoltBLE
 import VoltKit
@@ -531,7 +532,7 @@ extension SecurityScreensTests {
         var sheet = true
         held.presenting = { sheet }
         held.poll = 0.05
-        defer { held.presenting = { SubPageAway.shared.presenting() && RidingHost.shared.model == nil }; held.poll = 0.5 }
+        defer { held.presenting = HeldSecurityNotice.defaultPresenting; held.poll = 0.5 }
         let c = try pinRead()
         transport.scooter.refusesChanges = 3
         XCTAssertNil(c.setPin("4821"))
@@ -545,19 +546,82 @@ extension SecurityScreensTests {
         XCTAssertNil(held.held)
     }
 
-    /// #761 r2 F03: Release's "Releasing…" is its sheet's own progress, never held for later.
+    /// #761 r3: the Release sheet closes and sends in one tap, so "Releasing…" arrives while the sheet is still going.
+    /// It waits for the sheet, then shows. The real Release, through the connection's Security words.
     @MainActor
-    func testReleasingIsNeverHeld() {
+    func testReleasingShowsOnceTheClosingSheetIsGone() throws {
+        _ = try connect()
+        parked()
+        AppBackup.recordSaved(settings: settings, keys: model.keys, scooter.id)
+        transport.scooter.releaseStatus = nil
         let held = HeldSecurityNotice.shared
-        held.presenting = { true }
-        defer { held.presenting = { SubPageAway.shared.presenting() && RidingHost.shared.model == nil } }
-        var shown: [String] = []
-        held.show(SecurityText.releasing, hold: false) { shown.append($0) }
+        var sheet = true
+        held.presenting = { sheet }
+        held.poll = 0.05
+        defer { held.presenting = HeldSecurityNotice.defaultPresenting; held.poll = 0.5 }
+        model.release(scooter.id) { _ in }
+        clock.advance(50)
+        XCTAssertEqual(held.held, SecurityText.releasing, "waits behind the closing sheet")
+        XCTAssertNotEqual(model.rides.message?.text, SecurityText.releasing, "not drawn under it")
+        sheet = false
+        let end = Date().addingTimeInterval(3)
+        while model.rides.message?.text != SecurityText.releasing && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        XCTAssertEqual(model.rides.message?.text, SecurityText.releasing, "shown once the sheet has closed")
         XCTAssertNil(held.held)
-        XCTAssertEqual(shown, [])
-        held.presenting = { false }
-        held.show(SecurityText.releasing, hold: false) { shown.append($0) }
-        XCTAssertEqual(shown, [SecurityText.releasing], "shown at once with no sheet up")
+    }
+
+    /// #761 r3: an answer that comes while "Releasing…" still waits withdraws it, so it never shows after the answer.
+    /// A confirmed release speaks only through the sheet's alert: nothing is left waiting.
+    @MainActor
+    func testAConfirmedReleaseWithdrawsAWaitingReleasing() throws {
+        _ = try connect()
+        parked()
+        AppBackup.recordSaved(settings: settings, keys: model.keys, scooter.id)
+        try assertReleasingNeverShowsAfter(.RELEASED) { held in XCTAssertNil(held, "the answer withdrew it") }
+    }
+
+    /// #761 r3: a refused release's own words replace a waiting "Releasing…" (the newest waiting is the one shown).
+    @MainActor
+    func testARefusedReleasesWordsReplaceAWaitingReleasing() throws {
+        _ = try connect()
+        parked()
+        AppBackup.recordSaved(settings: settings, keys: model.keys, scooter.id)
+        transport.scooter.releaseStatus = 3
+        try assertReleasingNeverShowsAfter(.REJECTED) { held in
+            XCTAssertNotNil(held)
+            XCTAssertNotEqual(held, SecurityText.releasing, "the refusal, not the progress")
+        }
+    }
+
+    @MainActor
+    private func assertReleasingNeverShowsAfter(_ expected: OwnerRelease.Outcome, _ waiting: (String?) -> Void) throws {
+        let held = HeldSecurityNotice.shared
+        var sheet = true
+        held.presenting = { sheet }
+        held.poll = 0.05
+        defer { held.presenting = HeldSecurityNotice.defaultPresenting; held.poll = 0.5 }
+        var outcome: OwnerRelease.Outcome?
+        model.release(scooter.id) { outcome = $0 }
+        XCTAssertEqual(held.held, SecurityText.releasing)
+        clock.advance(500); flushMain()
+        XCTAssertEqual(outcome, expected)
+        waiting(held.held)
+        sheet = false
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertNotEqual(model.rides.message?.text, SecurityText.releasing, "never shown after the answer")
+    }
+
+    /// #761 r3: an outcome waits for a sheet presented over riding mode's cover (its editor), while riding mode alone,
+    /// with its own message line, doesn't hold it.
+    @MainActor
+    func testASheetOverRidingModeHoldsTheWords() {
+        XCTAssertFalse(HeldSecurityNotice.sheetUp(depth: 0, ridingCover: false))
+        XCTAssertTrue(HeldSecurityNotice.sheetUp(depth: 1, ridingCover: false), "a sheet over the app")
+        XCTAssertFalse(HeldSecurityNotice.sheetUp(depth: 1, ridingCover: true), "riding mode's cover alone")
+        XCTAssertTrue(HeldSecurityNotice.sheetUp(depth: 2, ridingCover: true), "a sheet over riding mode")
+        let root = UIViewController()
+        XCTAssertEqual(HeldSecurityNotice.presentedDepth(nil), 0)
+        XCTAssertEqual(HeldSecurityNotice.presentedDepth(root), 1)
     }
 
     /// #761 r2 F04: Release waits while an automatic ride start is under way (its library read), so the two never cross.
