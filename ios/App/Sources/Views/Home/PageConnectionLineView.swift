@@ -17,7 +17,7 @@ struct PageConnectionLineView: View {
             Line(page: page, connection: c)
         } else {
             Words(rungs: PageConnectionLine.rungs(connecting: false, lastSeen: nil),
-                  spoken: PageConnectionLine.spoken(connecting: false, lastSeenFull: nil), busy: false)
+                  spoken: PageConnectionLine.spoken(connecting: false, lastSeenFull: nil), busy: false, opens: false)
         }
     }
 
@@ -26,6 +26,8 @@ struct PageConnectionLineView: View {
         let rungs: [String]
         let spoken: String
         let busy: Bool
+        /// Whether a tap opens the connection's details: with no connection there are none, so the line isn't a button.
+        var opens = true
 
         var body: some View {
             HStack(spacing: 8) {
@@ -42,10 +44,13 @@ struct PageConnectionLineView: View {
             .contentShape(Rectangle())
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(spoken)
-            .accessibilityAddTraits(.isButton)
+            .accessibilityAddTraits(PageConnectionLineView.traits(opens: opens))
             .accessibilityIdentifier("hub-page-connection")
         }
     }
+
+    /// VoiceOver's traits: a button only where a tap opens something.
+    static func traits(opens: Bool) -> AccessibilityTraits { opens ? .isButton : [] }
 
     private struct Line: View {
         let page: String
@@ -59,8 +64,14 @@ struct PageConnectionLineView: View {
             VStack(alignment: .leading, spacing: 0) {
                 if shown {
                     Button { showingDetails = true } label: {
-                        Words(rungs: PageConnectionLine.rungs(connecting: state.busy, lastSeen: seen(state)),
-                              spoken: PageConnectionLine.spoken(connecting: state.busy, lastSeenFull: seenFull(state)), busy: state.busy)
+                        if state.held {
+                            // MainActivity.applyPageConnectionLine's held release: its three rungs, spoken in full.
+                            Words(rungs: [SecurityText.heldLine, SecurityText.heldShort, TextCatalog.string("ble_status_disconnected_short")],
+                                  spoken: SecurityText.heldLine, busy: false)
+                        } else {
+                            Words(rungs: PageConnectionLine.rungs(connecting: state.busy, lastSeen: seen(state)),
+                                  spoken: PageConnectionLine.spoken(connecting: state.busy, lastSeenFull: seenFull(state)), busy: state.busy)
+                        }
                     }
                     .buttonStyle(.plain)
                     .transition(.opacity)
@@ -87,7 +98,7 @@ struct PageConnectionLineView: View {
         }
 
         private func openSettings() {
-            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            if let url = URL(string: UIApplication.openSettingsURLString) { SubPageAway.shared.opened(url) }
         }
     }
 }

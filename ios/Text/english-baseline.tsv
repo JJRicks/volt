@@ -2,8 +2,10 @@
 # Swift file. Counts may only go down. Columns: file, count, why it is still there.
 file	count	why
 ios/App/Sources/Areas/AreaRegistry.swift	2	precondition messages for a programming error (two areas claiming one page), never shown
+ios/App/Sources/Areas/WhatsNewArea.swift	2	the code face's font names (Menlo-Regular, Menlo-Bold), never shown
 ios/App/Sources/Backup/AppBackupHost.swift	2	log message (os Logger interpolation) and an assertion message, not shown
 ios/App/Sources/Backup/BackupFlow.swift	1	iOS's Documents/Inbox folder name (a path), not shown
+ios/App/Sources/Charging/UsableEnergyHub.swift	4	usable ride energy unavailable reasons: English data in ScooterService.requestCapacityEstimate too; move with Android
 ios/App/Sources/Connection/ScooterConnection.swift	11	log messages (os Logger interpolation), not shown; Data › Diagnostics' connection event lines, English data as BleController.event writes them (untranslated on Android too)
 ios/App/Sources/Diagnostics/CrashReporter.swift	1	"Volt+0x": the crash record's own-frame format (CrashRecord.FRAME), data in the report file, not shown
 ios/App/Sources/Rides/RideAutoExportRunner.swift	1	Java's own Unavailable message (RideAutoExportFolder.find), not shown: the row and notice say it
@@ -55,8 +57,11 @@ ios/VoltKit/Sources/VoltKit/Controls/ModelRules.swift	125	model names and option
 ios/VoltKit/Sources/VoltKit/Controls/ScooterCommands.swift	59	option labels: English data, as ScooterCommands in Java
 ios/VoltKit/Sources/VoltKit/Controls/ScooterModels.swift	41	model names: data
 ios/VoltKit/Sources/VoltKit/Controls/SimulatorModels.swift	5	Simulation scene names (DEBUG-only screens use them); data, as SimulatorModels in Java
-ios/VoltKit/Sources/VoltKit/Controls/WireCommands.swift	4	precondition messages
+ios/VoltKit/Sources/VoltKit/Controls/WireCommands.swift	3	precondition messages
 ios/VoltKit/Sources/VoltKit/Crypto.swift	3	error messages
+ios/VoltKit/Sources/VoltKit/Dashboard/AndroidJSON.swift	26	org.json's exception messages, kept for parity with Android's JSONException texts; never shown
+ios/VoltKit/Sources/VoltKit/Dashboard/DashboardConfig.swift	48	DashboardConfig's IllegalArgumentException messages and saved English data (default titles), as Android keeps them; titles are shown through DashboardConfig.displayTitle's catalog names
+ios/VoltKit/Sources/VoltKit/Dashboard/DashboardDefaults.swift	13	DefaultDashboard/AllWidgetsDashboard's saved titles and note, English data in Android's saved form (byte-equal parity); shown through displayTitle's catalog names
 ios/VoltKit/Sources/VoltKit/Data/StatsData.swift	6	Data's stored section ids (StatsScreen.SECTIONS) and the unit code "Time" (UnitCode), not shown
 ios/VoltKit/Sources/VoltKit/Diagnostics/ConnectionReport.swift	11	Java's own English: ConnectionReport.java's SAFE activity pattern, subject and email body (hard-coded English on Android too, the report goes to the developer)
 ios/VoltKit/Sources/VoltKit/Diagnostics/CrashRecord.swift	4	crash record file format keys (wall=, version=, exception=, other=), as CrashRecord.java, data
@@ -73,6 +78,7 @@ ios/VoltKit/Sources/VoltKit/Replay/DigestPaths.swift	3	replay kit tool messages,
 ios/VoltKit/Sources/VoltKit/Replay/ReplayDigest+Backup.swift	15	replay kit digest values and manifest field names for tools/ios/replay-compare.sh, not shown in the app
 ios/VoltKit/Sources/VoltKit/Replay/ReplayDigest+Rides.swift	1	replay kit digest value for tools/ios/replay-compare.sh, not shown in the app
 ios/VoltKit/Sources/VoltKit/Replay/ReplayDigest.swift	3	replay kit JSON field names for tools/ios/replay-compare.sh, not shown in the app
+ios/VoltKit/Sources/VoltKit/Rides/BatteryCapacityEstimate.swift	35	usable ride energy labels and rejection reasons: English in Java too (BatteryCapacityEstimate; its label has no Msg on Android yet), compared by code; shown through shortReasonKey; move with Android
 ios/VoltKit/Sources/VoltKit/Rides/LearnedRangeEstimate.swift	15	range estimate reasons: English in Java too (LearnedRangeEstimate); move with Android
 ios/VoltKit/Sources/VoltKit/Rides/PhoneRideJournal.swift	4	Java's own English (PhoneRideStore's IOException messages), not shown
 ios/VoltKit/Sources/VoltKit/Rides/PhoneRideRecorderCore.swift	18	PhoneRideRecorder.status()'s English, as Java keeps it (screens show the flags in the catalog's rides_sensor_status_* words)

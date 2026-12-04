@@ -122,8 +122,6 @@
          Settings app. Shown in the same place and style as "Notifications are off". -->
     <string name="ios_alert_sounds_off">Sounds are off for Volt in Settings</string>
     <string name="ios_alert_background">While a charge alert waits, Volt stays connected in the background for up to 12 hours. The low battery alert needs Volt to be connected already.</string>
-    <string name="ios_schedule_measure_body">Volt didn\'t see this charge begin, so it would plan for a fresh charger, which usually finishes early. Watching the charger for about 10 minutes lets it plan closer to your time, still with the 20-minute buffer. Volt stays connected and shows the result on the Battery &amp; charging page when you open it again.</string>
-    <string name="ios_schedule_measure_body_foreground">Volt didn\'t see this charge begin, so it would plan for a fresh charger, which usually finishes early. Watching the charger for about 10 minutes lets it plan closer to your time, still with the 20-minute buffer. Volt stays connected, even in the background, and shows the result on the Battery &amp; charging page when you open it again.</string>
     <string name="ios_backup_owner_only_review">Scooter access only. This file contains no rides or other app data.</string>
     <string name="ios_backup_no_address">%1$s has no Bluetooth address in this file, so this iPhone can\'t find it yet. It can connect once Find it nearby comes to the iPhone.</string>
     <!-- Export ride data on the iPhone (RidesScreen's hint under the formats): one file goes to the share sheet, several
@@ -139,10 +137,31 @@
     <string name="ios_setup_qr_no_camera">This iPhone has no camera Volt can use. Enter the key instead.</string>
     <string name="ios_setup_qr_not_key">That QR code doesn\'t hold an owner key.</string>
     <string name="ios_setup_pick_saved">Already saved. Use it from My scooters.</string>
+    <!-- The Security page (Views/Security): Android's English that BleController and ProximityFollowUp write in code, and the
+         iPhone's pairing words (iOS lets no app start a Bluetooth pairing or read whether one exists). -->
+    <string name="ios_security_pin_read_simulation">Handlebar PIN access is unavailable in simulation. No scooter command was sent.</string>
+    <string name="ios_security_pin_change_simulation">Handlebar PIN changes are unavailable in simulation. No scooter command was sent.</string>
+    <string name="ios_security_pair_simulation">Bluetooth pairing is unavailable in simulation. No scooter command was sent.</string>
+    <string name="ios_security_proximity_simulation">Proximity unlock is unavailable in simulation. No scooter command was sent.</string>
+    <string name="ios_security_release_simulation">Releasing a scooter is unavailable in simulation. No scooter command was sent.</string>
+    <string name="ios_security_proximity_reconnecting">The connection dropped after the change was sent; some scooters restart Bluetooth here. Reconnecting to confirm…</string>
+    <string name="ios_security_proximity_unknown_pairing">Proximity unlock is on. iOS doesn\'t tell Volt whether this iPhone is paired with the scooter. Turn proximity unlock off here if you don\'t use it.</string>
+    <string name="ios_security_pair_title">Pairing on iPhone</string>
+    <string name="ios_security_pair_body">iOS pairs an iPhone with a Bluetooth device only through its own prompt, when the device asks for it. Volt can\'t start a pairing or see whether one exists, so it can\'t turn proximity unlock on from this iPhone. Turning it off works.</string>
+    <string name="ios_security_pair_value">Not available</string>
+    <string name="ios_security_proximity_unknown_chip">Pairing unknown</string>
+    <string name="ios_security_release_backup_needed">A release that works removes this scooter and its owner key from this iPhone. Save a backup with this key first, so the key is never lost if the scooter didn\'t release.</string>
+    <string name="ios_security_proximity_confirmed_on">Proximity unlock on, confirmed.</string>
+    <string name="ios_security_proximity_confirmed_off">Proximity unlock off, confirmed.</string>
+    <string name="ios_security_proximity_not_confirmed">Proximity unlock change not confirmed</string>
+    <!-- Spoken for the proximity row's PIN chip before the handlebar PIN has been read (or after a refused read): neither on nor off is known. -->
+    <string name="ios_security_chip_pin_unread">Handlebar PIN not read yet</string>
     <!-- A shared rider's key (role 1) for a scooter saved with the owner's key: it never waits to replace the owner's key
          (no owner-key lockout). %1$s: the scooter's name. -->
     <string name="ios_add_shared_over_owner">%1$s is saved with the owner\'s key. A shared rider\'s key can\'t replace it. Use the owner\'s key, or back up Volt and forget %1$s first.</string>
     <string name="ios_charge_live_off">Live Activities are off</string>
     <string name="ios_charge_live_perm">Live Activities are off for Volt in Settings, so the live charging card can\'t show.</string>
+    <string name="ios_charge_auto_record_sub">Starts when the connected scooter begins charging. Misses a charge that starts while Volt isn\'t connected.</string>
     <string name="ios_report_diagnostics_note">Adds a diagnostics file: app, phone and scooter details, Volt\'s settings and last crash, recording counts, recent connection and control events, and the selected scooter\'s charge schedule with times. Never your owner key, PIN, serial, location or names.</string>
+    <string name="ios_recording_auto_background_note" volt:screen="Recording settings" volt:purpose="caption" volt:safety="ride" volt:dnt="Volt|GPS">A ride that starts while Volt is in the background or with the screen locked has no GPS route until you open Volt.</string>
 </resources>

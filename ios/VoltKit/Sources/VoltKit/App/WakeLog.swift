@@ -28,7 +28,7 @@ public enum WakeTapKind {
     public static func of(_ frame: OutboundFrame) -> String {
         switch frame.kind {
         case .ownerCheck, .challengeReply: return "owner-check"
-        case .read: return "read"
+        case .read, .pinRead: return "read"
         case .change(let change): return change.request.feature == "lock" ? "lock" : "change"
         }
     }

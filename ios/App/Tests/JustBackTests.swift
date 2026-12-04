@@ -2,6 +2,7 @@
 // Home finds the ride just saved, then Just back for it; closed by its X until the next ride; gone after an hour or with
 // its switch off; the tiles' words. A simulated scooter on a ManualScheduler, the wall clock scripted. Synthetic only.
 
+import Combine
 import XCTest
 import VoltKit
 @testable import Volt
@@ -151,8 +152,40 @@ final class JustBackTests: XCTestCase {
         XCTAssertNotEqual(model.rides.undoOffer?.rideId, kept, "kept: no Undo for it")
         XCTAssertEqual(model.rides.lastStopWallMs, wall)
         XCTAssertTrue(model.rides.stopRecent)
-        clock.advance(HomeMoment.handoffMs)
+        // #766 r2 F03: the window's end publishes, so Home picks its slower clock again.
+        var published = 0
+        let watch = model.rides.objectWillChange.sink { _ in published += 1 }
+        clock.advance(HomeMoment.handoffMs - 100)
+        XCTAssertTrue(model.rides.stopRecent)
+        XCTAssertEqual(published, 0)
+        clock.advance(200)
         XCTAssertFalse(model.rides.stopRecent)
+        XCTAssertGreaterThanOrEqual(published, 1, "the window's end redraws Home")
+        watch.cancel()
+        settle()
+    }
+
+    /// #776 r2: the hold follows the ride that stopped. A ride too short to keep, stopped within five seconds of a saved
+    /// one's stop, is never held as "Ride saved".
+    func testAShortRideRightAfterASavedOneIsNotHeld() throws {
+        model.appVisible(true)
+        clock.advance(3_000)
+        settle { self.model.rides.storageReady && self.model.rides.history == .loaded }
+        let keeper = HomeMomentKeeper()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 90)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        XCTAssertTrue(model.rides.stopRecent)
+        settle()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 2)
+        XCTAssertEqual(next(keeper).0, .recording)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        XCTAssertNotNil(model.rides.undoOffer, "too short: discarded, offered for Undo")
+        XCTAssertFalse(model.rides.lastStopKept)
+        XCTAssertFalse(model.rides.stopRecent, "the saved ride's stop was under five seconds ago, but this one wasn't kept")
+        XCTAssertNotEqual(next(keeper).0, .recording, "no 'Ride saved' hold")
+        XCTAssertFalse(keeper.held)
         settle()
     }
 

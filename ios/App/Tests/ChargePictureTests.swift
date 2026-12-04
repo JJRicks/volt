@@ -1,6 +1,7 @@
 // Clean Home's charging stage (DashboardScreen.ChargingHero.onMeasure, Clean): which picture a model gets
 // (ChargePicture.create), that every bundled cut-out loads at its table's size, and where the stage's parts go for the
 // charging picture, the model's photo, and a model with neither, on the iPhone 14's top area.
+import SwiftUI
 import XCTest
 import VoltKit
 @testable import Volt
@@ -118,7 +119,7 @@ final class ChargePictureTests: XCTestCase {
                                 space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
             ctx.translateBy(x: 0, y: CGFloat(h))
             ctx.scaleBy(x: 1, y: -1)
-            drawing.drawLive(ctx)
+            drawing.drawLive(ctx, layerWidth: CGFloat(w))
         }
         return bytes
     }
@@ -152,6 +153,37 @@ final class ChargePictureTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.4)
         let b = frame(drawing)
         XCTAssertNotEqual(a, b, "running, the pulses move")
+    }
+
+    /// Plug in's arrival on the wire picture (ChargeWireView.arrival): resting, the bay lights to its share and a dash
+    /// runs in along the cable, each drawing over the still picture; the cable past the cut-out is hidden from its right
+    /// edge to where it has been drawn in from the screen's edge (all of it at plug 0, none at 1).
+    func testPlugInsArrivalDraws() throws {
+        #if DEBUG
+        ChargePictureTour.seconds = nil
+        #endif
+        let drawing = try wireDrawing()
+        drawing.running = false
+        XCTAssertTrue(frame(drawing).allSatisfy { $0 == 0 }, "at rest, nothing")
+        drawing.arrival = ChargeArrival(plug: 1, charge: nil, fill: 0.5)
+        let lit = frame(drawing)
+        XCTAssertTrue(lit.contains { $0 != 0 }, "the bay lit half way")
+        drawing.arrival = ChargeArrival(plug: 1, charge: nil, fill: 1)
+        XCTAssertGreaterThan(frame(drawing).filter { $0 != 0 }.count, lit.filter { $0 != 0 }.count, "the whole bay lights more")
+        drawing.arrival = ChargeArrival(plug: 1, charge: 0.5, fill: 0)
+        XCTAssertTrue(frame(drawing).contains { $0 != 0 }, "the dash on the cable")
+
+        let place = drawing.placement
+        let cutRight = CGFloat(place.left) + CGFloat(drawing.model.width) * CGFloat(place.scale)
+        drawing.arrival = ChargeArrival(plug: 1, charge: nil, fill: 0)
+        XCTAssertNil(drawing.plugBand(layerWidth: 420), "all of the cable shows")
+        drawing.arrival = ChargeArrival(plug: 0, charge: nil, fill: 0)
+        let none = try XCTUnwrap(drawing.plugBand(layerWidth: 420))
+        XCTAssertEqual(none.lowerBound, cutRight, accuracy: 1e-6)
+        XCTAssertGreaterThanOrEqual(none.upperBound, 420, "hidden to past the layer's edge")
+        drawing.arrival = ChargeArrival(plug: 0.5, charge: nil, fill: 0)
+        let half = try XCTUnwrap(drawing.plugBand(layerWidth: 420))
+        XCTAssertEqual(half.upperBound - cutRight, (none.upperBound - cutRight) / 2, accuracy: 1e-6, "half drawn in from the edge")
     }
 
     /// The pulses and the glow run only while charging shows, motion is allowed and the stage is on screen (#760 F04, F07).
@@ -194,10 +226,43 @@ final class ChargePictureTests: XCTestCase {
     }
     /// #760 r1 F02: the pair stays side by side unless a caption's longest word can't fit a paired tile at its least size
     /// (then the pair stacks rather than break the word).
-    func testPairedCaptionsNeverBreakAWord() {
+    func testPairedCaptionsNeverBreakAWord() throws {
         XCTAssertTrue(ChargingHero.wordsFit(["Power", "To 80%"], width: 140, size: 12 * 0.85))
         XCTAssertFalse(ChargingHero.wordsFit(["Ladeleistungsanzeige"], width: 60, size: 30 * 0.85), "one long word, large text")
         XCTAssertTrue(ChargingHero.wordsFit(["Time to full"], width: 60, size: 12), "words wrap between them, each fits")
+        // #786 P3: the caption never shrinks, so a word measured at full size decides, and the time tile's caption has
+        // the dots beside it. Widths from the word itself, so the font's metrics don't matter.
+        let font = try XCTUnwrap(UIFont(name: Saira.Weight.regular.rawValue, size: 16), "Saira is bundled")
+        let word = ("Oplaadtijd" as NSString).size(withAttributes: [.font: font]).width
+        XCTAssertFalse(ChargingHero.captionsFit(power: ["Oplaadtijd"], time: [], inner: word * 0.9, dots: false, size: 16),
+                       "a word that fits only at 0.85 stacks the pair")
+        XCTAssertTrue(ChargingHero.captionsFit(power: ["Oplaadtijd"], time: [], inner: word + 1, dots: false, size: 16))
+        // The time tile's caption: beside the row's gaps, and the dots with two readings (#790 r1 P3).
+        for dots in [false, true] {
+            let room = TimeCaptionLayout.room(dots: dots)
+            XCTAssertFalse(ChargingHero.captionsFit(power: [], time: ["Oplaadtijd"], inner: word + room - 1, dots: dots, size: 16),
+                           "the row's gaps\(dots ? " and dots" : "") leave too little")
+            XCTAssertTrue(ChargingHero.captionsFit(power: [], time: ["Oplaadtijd"], inner: word + room + 1, dots: dots, size: 16))
+        }
+    }
+
+    /// #790 r1 P3: the room captionsFit leaves for the time tile's gaps and dots is the laid-out one. The same row is laid
+    /// out at a fixed width with a caption that takes all it can, and the caption's slot is measured.
+    @MainActor func testTheTimeCaptionsRoomIsTheLaidOutOne() {
+        final class Box { var width: CGFloat = -1 }
+        for dots in [false, true] {
+            let box = Box()
+            let probe = Color.clear.frame(maxWidth: .infinity, minHeight: 10, maxHeight: 10)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { box.width = $0 }
+                .layoutPriority(1)
+            let row = TimeCaptionRow(caption: probe, dots: dots, current: 0).frame(width: 200)
+            let w = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 100))
+            w.rootViewController = UIHostingController(rootView: row)
+            w.makeKeyAndVisible()
+            for _ in 0..<50 where box.width < 0 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            XCTAssertEqual(200 - box.width, TimeCaptionLayout.room(dots: dots), accuracy: 0.5, dots ? "two readings" : "one reading")
+            w.isHidden = true
+        }
     }
 
     /// #760 r2: a large sheet or a full-screen presentation covers Home (the picture rests behind it); a medium sheet or a

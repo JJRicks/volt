@@ -3,7 +3,7 @@
 // builds a frame. Cached data never authorises: every decision needs this session's fresh status.
 // Parity: ios/Parity/controls-v1.json ("decisions", "admit", "runtime").
 //
-// Not ported: decideRelease (releasing the scooter has no iPhone path at all) and the Android notice helpers.
+// Not ported: the Android notice helpers (the iPhone's words are Session.securityNotice's).
 
 public enum CapabilityResolver {
     public enum Support: String, CaseIterable, Sendable { case knownEncoding = "KNOWN_ENCODING", unknownMapping = "UNKNOWN_MAPPING", incompatible = "INCOMPATIBLE" }
@@ -273,6 +273,32 @@ public enum CapabilityResolver {
         if reason == .none && off(feature, rt) { reason = offReason }
         if reason == .none { reason = preconditions(rule.preconditions, status, rt) }
         return Decision(feature, r.layer, rule, reason, status, choices ?? v.choices(status), offRefused(feature, reason, rt))
+    }
+
+    /// Release this scooter's own rule (no registry row): a supported layer, connected to a real scooter, nothing else
+    /// running or recording, a fresh status, not switched off, then parked (a motion report showing no motion) and the
+    /// owner. Java's CapabilityResolver.decideRelease, in its order.
+    public static func decideRelease(_ d: DeviceDescriptor?, _ s: StatusFields?, _ rt: Runtime?) -> Decision {
+        let status = s ?? .empty
+        let r = ModelRegistry.resolve(d)
+        let p: Set<Precondition> = [.freshStatus, .stationary, .motionReport, .owner]
+        let refused: Reason = r.layer == .unsupportedProduct ? .productUnsupported : r.layer == .unsupportedTransport ? .transportUnsupported : .none
+        let support: Support = refused == .none ? .knownEncoding : .incompatible
+        let evidence: Evidence = refused == .none ? .oemMapped : .none
+        let rule = ModelRegistry.Rule(support, refused, evidence, "", p, nil)
+        let key = OwnerRelease.KEY
+        let reason: Reason
+        if refused != .none { reason = refused }
+        else if rt == nil || !rt!.ready { reason = .notConnected }
+        else if rt!.simulation { reason = .needsRealScooter }
+        else if rt!.discovery { reason = .discoveryActive }
+        else if rt!.test { reason = .testActive }
+        else if rt!.busy { reason = .busy }
+        else if rt!.recording { reason = .recording }
+        else if !status.fresh(rt!.nowMs, statusMaxAgeMs) { reason = .statusStale }
+        else if off(key, rt) { reason = offReason }
+        else { reason = preconditions(p, status, rt!) }
+        return Decision(key, r.layer, rule, reason, status, nil, offRefused(key, reason, rt))
     }
 
     /// The same decision with another reason (MutationGate's request-level rules).

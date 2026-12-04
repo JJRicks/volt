@@ -131,15 +131,19 @@ public enum StatsChartRules {
         }
     }
 
-    /// ScooterService.simulationHistory: 120 generated points across [from, to], none stored.
-    public static func simulationHistory(_ key: String, base: Double?, from: Int64, to: Int64) -> [HistoryPoint] {
+    /// ScooterService.simulationHistory: 120 generated points across [from, to], none stored. `value` is the scene's
+    /// shape (SimulationScene.historyValue: key, base, fraction, seconds before the latest); Parked's by default.
+    public static func simulationHistory(_ key: String, base: Double?, from: Int64, to: Int64,
+                                         value: ((String, Double, Double, Double) -> Double)? = nil) -> [HistoryPoint] {
         guard let base, base.isFinite, to > from else { return [] }
         var points: [HistoryPoint] = []
         let span = Double(to) - Double(from)
         for i in 0..<120 {
             let fraction = Double(i) / 119
             let wall = from + Int64(span * fraction)
-            points.append(HistoryPoint(wallMs: wall, value: simulationValue(key, base: base, fraction: fraction), gapBefore: false))
+            let before = span * (1 - fraction) / 1000
+            let v = value?(key, base, fraction, before) ?? simulationValue(key, base: base, fraction: fraction)
+            points.append(HistoryPoint(wallMs: wall, value: v, gapBefore: false))
         }
         return points
     }

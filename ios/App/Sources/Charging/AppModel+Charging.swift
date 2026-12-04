@@ -92,11 +92,29 @@ extension AppModel {
             self?.syncLearned()
             return self?.chargeFacts() ?? ChargeRecordingController.Facts()
         }
-        controller.onRecordingChanged = { [weak self] in self?.objectWillChange.send(); self?.applyWorkPolicy() }
+        controller.onRecordingChanged = { [weak self] in
+            self?.objectWillChange.send(); self?.applyWorkPolicy()
+            if let self { self.rides.chargeRecordingChanged(self.charges.recording) }
+            // The charger in effect follows the recording's label at once (chargerBasis).
+            self?.connection?.refresh()
+        }
         controller.onSnapshot = { [weak self] _ in self?.syncLearned() }
         controller.onReferenceReset = { [weak self] in self?.connection?.chargeEstimator?.resetReference() }
-        rides.chargeGate = { [weak self] in self?.chargeRideGate() }
+        rides.chargeGate = { [weak self] in self?.releaseRideGate() ?? self?.chargeRideGate() }
         return controller
+    }
+
+    /// ScooterService.chargerBasis and setChargeCharger for this connection: a running recording's label that counts is
+    /// the charger the estimate uses, and a choice made during an automatic recording relabels it (or is refused).
+    func wireCharging(_ c: ScooterConnection) {
+        c.chargeRecordingLabel = { [weak self, weak c] in
+            guard let self, let c else { return nil }
+            return self.charges.estimateLabel(profile: c.scooterID?.uuidString)
+        }
+        c.chargerChoice = { [weak self, weak c] charger in
+            guard let self, let c else { return false }
+            return self.charges.chooseCharger(charger, profile: c.scooterID?.uuidString)
+        }
     }
 
     /// The connection's estimate learns from the latest snapshot once per snapshot (and again for a new connection).

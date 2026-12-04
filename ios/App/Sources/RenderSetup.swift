@@ -9,6 +9,10 @@
 //                                                               80% limit, 96.5% to 100% in the tapering finish
 //   -voltRender charging-mid-note                              charging-mid with the time tile's long-press note open
 //   -voltBarHold <percent>                                     with a charging scene: the track's mark held at that value
+//   -voltRender home-plug-in | home-plug-out | home-plug-in-photo   Plug in: the charger plugged in on the parked
+//                                                               simulation at 4 s (or pulled out while it charges);
+//                                                               -voltPlugAt 0.5 holds the change half way (with
+//                                                               -voltPlugLeaving YES, only a leaving: home-plug-out)
 //   -voltRender controls-lastknown@<page>                      Controls after a status that lacks Low Battery Mode's
 //                                                               field (from ~2 s; the next status read shows it)
 //   -voltRender controls-lastknown-speed@<page>                the same from Maximum speed's field on (its card grey)
@@ -23,7 +27,7 @@
 //                                                               stand-in transport): its connection ended by the
 //                                                               background stop (last readings, "Paused in background"),
 //                                                               and connected again with a refused attempt's held note
-//   -voltRender rides-empty | rides-three | rides-recording | rides-loading | home-recording | home-undo | home-just-back
+//   -voltRender rides-empty | rides-three | rides-recording | rides-loading | home-recording | home-undo | home-just-back | home-fade-close | home-fade-ride | home-fade-handoff
 //                                                               the Ride page with no rides, with four synthetic rides
 //                                                               (three shown), while recording, while a slow library loads
 //                                                               (placeholder rows, then the progress line); Home with the
@@ -43,8 +47,8 @@
 //   -theme, -text_scale, -time_format, -app_language          Settings' choices (renders pass -theme system)
 //   -voltRender forget-saved                                  Forget's sheet with a saved backup holding the key
 //   -voltRender backup-<step>                                 Back up & restore at one step (BackupRenders)
-//   -voltRender battery[-idle|-disconnected|-scheduled|-doneby|-doneby-sheet|-measuring|-result]   Battery & charging
-//                                                               (BatteryRenders)
+//   -voltRender battery[-idle|-disconnected|-scheduled|-doneby|-doneby-sheet|-measuring|-result|-invite|-invite-sheet]
+//                                                               Battery & charging (BatteryRenders)
 //   -voltRender home-edit | home-edit-picker | home-due | page@<HubPages id>   Edit Home, its picker, a check due, a page
 //   -dashboardLook volt | ios                                 the dashboard's look (also the DEBUG switch's setting)
 
@@ -73,6 +77,8 @@ struct RenderSetup {
         let settings = UserDefaults(suiteName: "volt-render")!
         settings.removePersistentDomain(forName: "volt-render")
         let options = scene?.options(screen) ?? AreaRegistry.ModelOptions()
+        // Every scene's rides and charges in a temporary root: a scene without its own never opens (or recovers into) the
+        // app's real rides and charge recordings (#730 r2 F01).
         let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
                              ridesRoot: options.ridesRoot ?? RenderSetup.defaultRoot())
         options.prepareModel?(model)

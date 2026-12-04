@@ -19,6 +19,41 @@ final class HomeMomentKeeper: ObservableObject {
     private var endedRide: String?
     /// Whether the last choice held the recording moment for the hand-off.
     private(set) var held = false
+    /// The moment changes' crossfades (CleanHomeScreen.show).
+    private(set) var fade = HomeCrossfade()
+    /// Parked to charging and back: Plug in (ChargeTransition.Clean), never a crossfade.
+    private(set) var plug = ChargeTransition.Run()
+    /// The scooter the top area last showed: a change that comes with another scooter is instant.
+    private var scooter: String?
+    /// The charging view's last display, for it to fade out with (Android's view keeps its last bind as it goes).
+    var lastCharging: ChargingDisplay?
+
+    /// The top area shows `moment` now (ms on a steady clock; `motion`: animations on; `scooter`: whose moments these
+    /// are; `level`: the battery's percent). Returns whether a crossfade or Plug in is under way.
+    @discardableResult
+    func show(_ moment: HomeMoment.Moment, nowMs: Int64, motion: Bool, scooter: String? = nil, level: Double? = nil) -> Bool {
+        let previous = fade.shown
+        fade.show(moment, nowMs: nowMs, motion: motion)
+        fade.finish(nowMs)
+        if let previous, previous != moment {
+            // Plug in plays on a real change between parked and charging of the same scooter, with animations on (never
+            // on Home's first show); any other change settles one under way first (ChargeTransition.Clean.change).
+            if HomeCrossfade.plugIn(previous, moment) && motion && scooter == self.scooter {
+                plug.change(toCharging: moment == .charging, nowMs: nowMs, level: level)
+            } else {
+                plug.settle()
+            }
+        }
+        // Animations turned off mid-change: it ends where it was going.
+        if !motion { plug.settle() }
+        self.scooter = scooter
+        return fade.running(nowMs) || plug.animating(nowMs)
+    }
+
+    /// When whatever runs now (a crossfade, Plug in with its bay light) is over; the top area draws once more then.
+    var busyUntilMs: Int64 {
+        max(fade.leaving == nil ? 0 : fade.startMs + MotionTiming.CROSSFADE_MS, plug.active ? plug.endMs : 0)
+    }
 
     /// The moment to show now, and the newest finished ride (Just back's).
     func next(chargingOn: Bool, charging: Bool, recordingOn: Bool, rideOn: Bool, rides: RideController, dismissed: String?,
@@ -29,7 +64,8 @@ final class HomeMomentKeeper: ObservableObject {
                                      recording: recording, lastRideId: ride?.id, lastRideEndWall: ride?.shownEndWallMs ?? 0,
                                      dismissedId: dismissed, now: now)
         if recording, let id = rides.active?.id { endedRide = id }
-        let stop = rides.lastStopWallMs
+        // Only a kept ride's stop holds the moment: the hold follows the ride that stopped (#776 r2).
+        let stop = rides.lastStopKept ? rides.lastStopWallMs : -1
         held = !recording && HomeMoment.holdRecording(shown: shown, next: next, endedRide: endedRide, foundRide: ride?.id,
                                                       sinceStopMs: stop < 0 ? -1 : now - stop)
         if held { next = .recording } else if !recording { endedRide = nil }

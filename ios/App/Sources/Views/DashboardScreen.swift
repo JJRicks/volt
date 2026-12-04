@@ -78,8 +78,13 @@ struct DashboardState {
     let scooterOff: Bool
     /// The connection is stopped by the background pause (the iPhone's ten-second stop), not by a failure.
     let paused: Bool
+    /// Not connected or connecting, with a release held (DashboardScreen.updateStatus: "Release not confirmed").
+    let held: Bool
     let isSimulated: Bool
     let lastSeen: Date?
+    /// When the battery reading on show was read (DashboardScreen.overviewSpoken's charge.capturedWallMs): this session's
+    /// own reading's time, else the kept level's (ScooterConnection.shownBatteryWallMs); nil without one.
+    let batterySeen: Date?
     let r: DashboardReadings
     /// The lock bar and the Controls page (ControlPanel).
     let controls: ControlPanel.Snapshot
@@ -129,11 +134,15 @@ struct DashboardState {
         default: bluetooth = nil
         }
         lastSeen = c.lastSeen
+        batterySeen = c.shownBatteryWallMs.flatMap { wall in
+            DisplayTime.shows(wall) ? Date(timeIntervalSince1970: Double(wall) / 1000) : nil
+        }
         ownerCheck = L.ownerCheck(c.ownerCheckVariant)
         let rt: CapabilityResolver.Runtime? = c.phase == .ready ? c.session?.runtime : nil
         scooterOff = rt.map { $0.scooterOff && !$0.offWordsSuspended } ?? false
         if case .closed = c.phase, c.pausedInBackground { paused = true } else { paused = false }
         isSimulated = c.isSimulated
+        held = !live && !busy && !c.isSimulated && c.releaseHeld()
         r = c.readings.shown(units: units, temperature: temperature)
         controls = c.controls
         lockBar = c.homeLockBar.noting(c.homeLockNote)
@@ -177,10 +186,11 @@ struct DashboardState {
     }
 
     /// The battery card's one description (DashboardScreen.overviewSpoken): the level or "not reported", the spoken
-    /// slot when there is one, and "last seen" with its time while the level is last known.
+    /// slot when there is one, and "last seen" with the battery reading's own time while the level is last known (#767 r1:
+    /// not the connection's latest report, which a status report alone can make newer).
     var batterySpoken: String {
         let said = rangeSpoken
-        let seen: String? = r.batteryPercent != nil && !r.batteryLive ? lastSeen.map { DashboardState.lastSeenText($0) }.flatMap { $0.isEmpty ? nil : $0 } : nil
+        let seen: String? = r.batteryPercent != nil && !r.batteryLive ? batterySeen.map { DashboardState.lastSeenText($0) }.flatMap { $0.isEmpty ? nil : $0 } : nil
         return DashboardState.overviewSpoken(level: r.batteryPercent, said: said, seen: seen)
     }
 
@@ -243,17 +253,58 @@ struct DashboardContent: View {
         let state = DashboardState(connection, units: units, temperature: temperature)
         Group {
         switch look {
-        case .volt: VoltDashboard(state: state, retry: state.bluetooth == .unauthorized ? openSettings : retry, exitSimulation: { model.exitSimulation(); router.path = [] },
-                                  lock: { connection.homeLockTap($0) }, switchChargeTime: { connection.switchChargeTime() },
-                                  cancel: { model.disconnect() }, dismissNote: { connection.dismissNote() },
-                                  openScooters: { router.path = [.settings, .scooters] },
-                                  openSettings: { router.path = [.settings] },
-                                  quickActions: AnyView(CleanHomeQuick(connection: connection, rides: model.rides, schedule: model.chargeSchedule)),
-                                  connection: connection, allowBluetooth: openSettings)
+        case .volt:
+            WidgetsRidesReader(rides: model.rides) { rides in
+                VoltDashboard(state: state, retry: state.bluetooth == .unauthorized ? openSettings : retry, exitSimulation: { model.exitSimulation(); router.path = [] },
+                              lock: { connection.homeLockTap($0) }, switchChargeTime: { connection.switchChargeTime() },
+                              cancel: { model.disconnect() }, dismissNote: { connection.dismissNote() },
+                              openScooters: { router.path = [.settings, .scooters] },
+                              openSettings: { router.path = [.settings] },
+                              quickActions: AnyView(CleanHomeQuick(connection: connection, rides: model.rides, schedule: model.chargeSchedule)),
+                              connection: connection, allowBluetooth: openSettings,
+                              widgets: model.widgetsHome ? model.dashboard(for: connection) : nil,
+                              widgetActions: widgetActions(state, rides),
+                              openRide: { RidingHost.shared.open(model) }) // DashboardScreen host::openRiding: riding mode
+            }
         case .ios: IOSDashboard(state: state, retry: retry, dismissNote: { connection.dismissNote() })
         }
         }
         // The connection's haptics are Android's connection cues (ConnectionCues, at the app's root).
+    }
+
+    /// What Widgets Home's cards do (DashboardScreen's Actions): the lock, Connect and Cancel as the lock bar does them,
+    /// a shortcut or setting tile as Clean's quick actions run it, and the recorder's disc as Record does.
+    private func widgetActions(_ state: DashboardState, _ rides: RideController) -> WidgetActions {
+        var a = WidgetActions()
+        a.lock = { connection.lock($0) }
+        a.connect = state.canConnect ? (state.bluetooth == .unauthorized ? openSettings : retry) : nil
+        a.connectTitle = state.connectTitle
+        a.cancel = state.busy && !state.isSimulated ? { model.disconnect() } : nil
+        let open: (String) -> Void = { page in
+            // The iPhone has no Search page yet: "Search settings" (the Controls shortcut) opens Settings instead.
+            if page == HubPages.search, !AreaRegistry.shared.hasPage(page) { router.path = [.settings]; return }
+            guard let shown = CleanHomeQuickLogic.target(page) else { return }
+            router.path = HubPages.path(shown).dropFirst().filter { AreaRegistry.shared.hasPage($0) }.map { Route($0) }
+        }
+        a.quick = { id in
+            // The scheduled-charging tile switches the schedule (MainActivity.toggleManualCharge), as the Battery page's row.
+            if id == "feature:timed_charging" {
+                WidgetActions.toggleManualCharge(model.chargeSchedule, say: rides.notify)
+                return
+            }
+            CleanHomeQuickLogic.perform(id, connection: connection, rides: rides, open: open,
+                                        ask: { ask in open(CleanHomeQuickLogic.pageOf(ask.key) ?? HubPages.controls) },
+                                        askNotifications: { model.notices.askFromTap() }, alerts: model.chargeAlerts)
+        }
+        a.record = {
+            if !rides.recording && !state.live && state.canConnect { retry(); return }
+            CleanHomeQuickLogic.perform(HomeQuickActions.record, connection: connection, rides: rides, open: open,
+                                        askNotifications: { model.notices.askFromTap() })
+        }
+        a.recording = rides.recording
+        a.recordingClock = rides.active.map { DashboardRecorderWords.clock($0.elapsedMs) }
+        a.descriptor = model.homeDescriptor
+        return a
     }
 
     private func retry() {
@@ -264,7 +315,7 @@ struct DashboardContent: View {
 
     /// Allow Bluetooth: iOS asks only once, so the route is the Settings app's page for Volt.
     private func openSettings() {
-        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+        if let url = URL(string: UIApplication.openSettingsURLString) { SubPageAway.shared.opened(url) }
     }
 }
 

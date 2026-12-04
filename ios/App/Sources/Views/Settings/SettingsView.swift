@@ -65,7 +65,7 @@ struct SettingsView: View {
     private var appGroup: some View {
             SettingsGroup {
                 // Android's Home style page (HubPages.SETTINGS_HOME): Clean's quick actions, overview readings and moments.
-                SettingsLinkRow(title: TextCatalog.string("home_style_title"), value: TextCatalog.string("home_style_clean"),
+                SettingsLinkRow(title: TextCatalog.string("home_style_title"), value: TextCatalog.string(model.widgetsHome ? "home_style_widgets" : "home_style_clean"),
                                 style: .index, route: Route(HubPages.settingsHome))
                 SettingsDivider()
                 SettingsActionRow(title: L.appearance, value: Appearance.value(theme), style: .index,
@@ -190,6 +190,8 @@ struct SettingsActionRow: View {
     /// The row's icon tile (MoreScreen.row's iconKey), if it has one.
     var icon: String? = nil
     var identifier: String = ""
+    /// MoreScreen.Row.enabled: off, the name is muted, the chevron faint and a tap does nothing.
+    var enabled = true
     let action: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -202,7 +204,7 @@ struct SettingsActionRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(VoltType.body.font)
-                        .foregroundStyle(VoltPalette.text)
+                        .foregroundStyle(enabled ? VoltPalette.text : VoltPalette.muted)
                     if let subtitle {
                         Text(subtitle)
                             .font(VoltType.caption.font)
@@ -225,6 +227,7 @@ struct SettingsActionRow: View {
                 Image(systemName: "chevron.right")
                     .voltSymbol(13, weight: .semibold)
                     .foregroundStyle(VoltPalette.muted)
+                    .opacity(enabled ? 1 : 0.4)
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
@@ -233,13 +236,14 @@ struct SettingsActionRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(!enabled)
         .accessibilityIdentifier(identifier)
     }
 }
 
 /// A sheet's frame: its title in the bar, the page colour, and Done (or Cancel and Apply) as bar buttons in the system's
 /// own font, so the way out stays reachable at every text size.
-private struct SettingsSheetFrame<Content: View, Actions: ToolbarContent>: View {
+struct SettingsSheetFrame<Content: View, Actions: ToolbarContent>: View {
     let title: String
     @ViewBuilder let content: Content
     @ToolbarContentBuilder let actions: Actions

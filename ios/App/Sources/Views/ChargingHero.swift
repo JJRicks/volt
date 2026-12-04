@@ -27,6 +27,11 @@ struct ChargingHero: View {
     var animates: Bool = false
     /// Home's own charging view (not its measuring copy): the track's mark can be dragged (ChargeBarTrack).
     var interactive = false
+    /// Plug in's moment (PlugIn.Look): each part's opacity and movement while the change between parked and charging
+    /// plays; at rest, everything in place.
+    var look = PlugIn.Look.rest
+    /// Told where the stage, its picture (or photo) and the percentage rest in the top area (PlugIn.space), for Plug in.
+    var placed: ((PlugIn.Hero?) -> Void)? = nil
     /// Under the tiles: Keep the scooter on's line and suggestion (KeepOnHomeLines), as Android's rows hold them. It is
     /// told whether it is the shown copy: the hidden measuring copy never counts the suggestion as shown.
     var below: ((_ shown: Bool) -> AnyView)? = nil
@@ -49,6 +54,8 @@ struct ChargingHero: View {
     @State private var onScreen = true
     /// A large sheet or a full-screen presentation covers Home (CoverProbe): the picture and glow rest behind it.
     @State private var covered = false
+    /// The stage's frame in the top area (PlugIn.space).
+    @State private var stageFrame: CGRect = .zero
 
     /// The track's thickness, the tick's reach, and the zone under the percentage: the track, its tick and the photo's gap.
     private static let track = CGFloat(ChargingFit.TRACK_DP), tick = CGFloat(ChargingFit.TICK_DP)
@@ -111,7 +118,8 @@ struct ChargingHero: View {
         return VStack(spacing: 0) {
             if plan.line {
                 (plan.shortLine ? AnyView(pillLine(ChargingText.charging).fixedSize()) : AnyView(pill))
-                    .offset(y: stage.drop)
+                    .offset(y: stage.drop + look.lineOffset)
+                    .opacity(look.line)
                     .zIndex(1)
                 Color.clear.frame(height: CGFloat(ChargingFit.LINE_GAP_DP))
             }
@@ -119,10 +127,28 @@ struct ChargingHero: View {
             if plan.readings {
                 Color.clear.frame(height: CGFloat(plan.readingsGap))
                 tiles.id("charging-tiles")
-                if showsBelow, let below { below(true) }
+                    .opacity(look.rows).offset(y: look.rowsOffset)
+                if showsBelow, let below { below(true).opacity(look.rows).offset(y: look.rowsOffset) }
             }
         }
         .frame(height: area, alignment: .top)
+        .onChange(of: placed == nil ? nil : places(plan, stage), initial: true) { _, places in placed?(places) }
+    }
+
+    /// Where the stage's picture (or photo) and the percentage rest, for Plug in; nil without a stage.
+    private func places(_ plan: ChargingFit.Plan, _ s: StageLayout) -> PlugIn.Hero? {
+        guard plan.stageHeight > 0, width > 0, stageFrame.width > 0 else { return nil }
+        var out = PlugIn.Hero(stage: stageFrame)
+        if let kind = picture, s.box > 0 {
+            out.image = ChargePictureLayer.bounds(kind, width: width, floor: s.floor, box: s.box)
+        } else if s.photoSide > 0, let photo = shownPhoto {
+            out.image = PlugIn.fitted(photo.size, in: CGRect(x: (width - s.photoSide) / 2, y: s.photoTop, width: s.photoSide, height: s.photoSide))
+        }
+        if plan.percent && percentWidth > 0 {
+            out.percent = CGPoint(x: (width - percentWidth) / 2, y: s.percentTop)
+            out.percentSize = s.percentSize
+        }
+        return out
     }
 
     /// The view at its natural height (the percentage at full size, the readings' gap closed): Home's least top area.
@@ -160,7 +186,8 @@ struct ChargingHero: View {
 
     private func stageView(_ plan: ChargingFit.Plan, _ s: StageLayout) -> some View {
         let dark = scheme == .dark
-        let running = Self.runs(animates: animates, reduceMotion: reduceMotion, onScreen: onScreen && !covered)
+        // Plug in holds the pulse while charging arrives (ChargeTransition's holdPulse).
+        let running = Self.runs(animates: animates, reduceMotion: reduceMotion, onScreen: onScreen && !covered) && !look.holdPulse
         let stageHeight = CGFloat(plan.stageHeight)
         let baseline = s.percentTop + PercentFont.ascender(s.percentSize)
         let left = (width - percentWidth) / 2
@@ -170,31 +197,42 @@ struct ChargingHero: View {
                 Image(uiImage: photo).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
                     .frame(width: s.photoSide, height: s.photoSide)
                     .offset(x: (width - s.photoSide) / 2, y: s.photoTop)
+                    .opacity(look.images)
+                    .plugInMove(scale: look.imageScale, shift: look.imageShift)
                     .accessibilityLabel(TextCatalog.string("dashboard_hero_photo"))
             }
             if plan.percent && s.shade != ChargePercentShade.NONE && percentWidth > 0 {
                 ChargePercentShadeView(kind: s.shade, left: left, right: left + percentWidth, baseline: baseline, size: s.percentSize,
                                        em: s.shadeSize, dark: dark)
                     .frame(width: width, height: stageHeight)
+                    // It sets the number off the picture, so it comes in with the picture (Plug in), never over the card.
+                    .opacity(look.images)
             }
             if plan.percent && s.photoSide > 0 && picture == nil && percentWidth > 0 {
                 PercentFade(centreX: width / 2, baseline: baseline, cap: PercentFont.cap(s.percentSize), width: percentWidth, dark: dark)
                     .frame(width: width, height: stageHeight)
+                    .opacity(look.images)
             }
             if plan.percent {
                 percentView(s.percentSize)
+                    .plugInMove(scale: look.percentScale, shift: look.percentShift)
+                    .opacity(look.percent)
                     .frame(width: width)
                     .offset(y: s.percentTop)
             }
             if plan.track && interactive {
-                // The draggable mark's track (ChargeBarViews): its band centred on the track's line.
+                // The draggable mark's track (ChargeBarViews): its band centred on the track's line; it comes in with the
+                // floor glow (ChargeTransition's glowIn).
                 ChargeBarTrack(level: display.level, limit: display.limit, dark: dark)
                     .frame(width: width, height: ChargeBarTrack.band)
                     .offset(y: s.trackFoot - Self.track / 2 - Self.tick - ChargeBarTrack.floor)
+                    .opacity(look.glow)
             } else if plan.track {
+                // Clean's track comes in with the floor glow (ChargeTransition's glowIn).
                 CleanChargeTrack(level: display.level, limit: display.limit, dark: dark)
                     .frame(width: width, height: Self.track + 2 * Self.tick)
                     .offset(y: s.trackFoot - Self.track - 2 * Self.tick)
+                    .opacity(look.glow)
             }
         }
         .frame(width: width, height: stageHeight, alignment: .topLeading)
@@ -203,7 +241,8 @@ struct ChargingHero: View {
                 if let glow = s.glow {
                     TimelineView(.animation(paused: !running)) { context in
                         ChargeFloorGlow(centre: glow.centre, rx: glow.rx, ry: glow.ry,
-                                        alpha: glow.alpha(running ? context.date.timeIntervalSinceReferenceDate : nil), dark: dark)
+                                        alpha: glow.alpha(running ? context.date.timeIntervalSinceReferenceDate : nil) * CGFloat(look.glow),
+                                        dark: dark)
                     }
                     .frame(width: width, height: stageHeight + 40)
                 }
@@ -211,9 +250,11 @@ struct ChargingHero: View {
                     let edge = screen.width > 0 ? screen.width - stageLeft : CGFloat.nan
                     let margin: CGFloat = 24
                     ChargePictureLayer(kind: kind, width: width, floor: s.floor, box: s.box, edge: edge, margin: margin,
-                                       watts: display.inputWatts, running: running, dark: dark)
+                                       watts: display.inputWatts, running: running, dark: dark, arrival: look.arrival)
                         .frame(width: max(width, edge.isNaN ? width : edge + 40), height: stageHeight + 2 * margin)
                         .offset(y: -margin)
+                        .opacity(look.images)
+                        .plugInMove(scale: look.imageScale, shift: look.imageShift)
                 }
             }
             .frame(width: width, height: stageHeight, alignment: .topLeading)
@@ -222,6 +263,7 @@ struct ChargingHero: View {
             stageLeft = frame.minX
             onScreen = Self.visible(frame, screen: screen)
         }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(PlugIn.space)) } action: { stageFrame = $0 }
     }
 
     /// The picture's pulses and the glow's breathing run while charging shows, motion is allowed (Reduce Motion rests
@@ -298,15 +340,20 @@ struct ChargingHero: View {
     }
 
     /// The pair stays side by side at any text size (ChargingFit.PAIR_DP) unless a caption's longest word couldn't fit
-    /// a paired tile even at its least size (ChargingFit.TILE_LABEL_MIN_SCALE): then the pair stacks rather than break
-    /// a word (#760 r1 F02; never mid-word breaks).
+    /// a paired tile: then the pair stacks rather than break a word (#760 r1 F02; never mid-word breaks). The caption
+    /// never shrinks, so its words are measured at full size, and the time tile's beside its dots (#786 P3).
     private var captionsFitPaired: Bool {
         let inner = (width - VoltMetrics.chargeTileGap) / 2 - 2 * VoltMetrics.chargeTilePaddingHorizontal
         let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
         let size = UIFontMetrics(forTextStyle: .subheadline).scaledValue(for: VoltType.chargeTileLabel.size * VoltTextScale.factor(for: .subheadline),
                                                                          compatibleWith: traits)
-        let words = [ChargingText.chargingPowerCompact] + display.readings.map { $0.labels[2] }
-        return Self.wordsFit(words, width: inner, size: size * CGFloat(ChargingFit.TILE_LABEL_MIN_SCALE))
+        return Self.captionsFit(power: [ChargingText.chargingPowerCompact], time: display.readings.map { $0.labels[2] },
+                                inner: inner, dots: display.two, size: size)
+    }
+
+    /// Whether the power tile's and the time tile's captions fit paired tiles `inner` points wide without a word breaking.
+    static func captionsFit(power: [String], time: [String], inner: CGFloat, dots: Bool, size: CGFloat) -> Bool {
+        wordsFit(power, width: inner, size: size) && wordsFit(time, width: inner - TimeCaptionLayout.room(dots: dots), size: size)
     }
 
     /// Whether every word of these captions fits `width` points in Saira at `size`.
@@ -342,11 +389,8 @@ struct ChargingHero: View {
     /// The time tile's face: its name, the dots, the time and its state pill.
     private func timeFace(_ reading: ChargeTimeReading) -> some View {
         HeroTile {
-            HStack(alignment: .top, spacing: 6) {
-                Caption(full: reading.labels[0], short: reading.labels[1], compact: reading.labels[2])
-                Spacer(minLength: 0)
-                if display.two { Dots(count: 2, current: shown).padding(.top, 8) }
-            }
+            TimeCaptionRow(caption: Caption(full: reading.labels[0], short: reading.labels[1], compact: reading.labels[2]),
+                           dots: display.two, current: shown)
             HStack(alignment: .center, spacing: 8) {
                 // A time takes its narrow rung only where the full one doesn't fit; a state steps down the same way.
                 ViewThatFits(in: .horizontal) {
@@ -460,14 +504,38 @@ private struct Caption: View {
     private func line(_ s: String) -> some View { Text(s).lineLimit(1).fixedSize() }
 }
 
+/// The time tile's caption row's sizes, which both the row and captionsFit use, so the caption's measured room is the
+/// laid-out one.
+enum TimeCaptionLayout {
+    static let gap: CGFloat = 6, dotSize: CGFloat = 7, dotGap: CGFloat = 5
+    /// The row's width the caption can't have: the stack's gap on both sides of its collapsed spacer, and the dots
+    /// (#790 r1 P3); with one reading, the one gap before the spacer.
+    static func room(dots: Bool) -> CGFloat { dots ? 2 * gap + 2 * dotSize + dotGap : gap }
+}
+
+/// The time tile's name and, with two readings, its dots at the far end.
+struct TimeCaptionRow<C: View>: View {
+    let caption: C
+    let dots: Bool
+    let current: Int
+    var body: some View {
+        HStack(alignment: .top, spacing: TimeCaptionLayout.gap) {
+            caption
+            Spacer(minLength: 0)
+            if dots { Dots(count: 2, current: current).padding(.top, 8) }
+        }
+    }
+}
+
 /// The time tile's two dots: which reading is shown.
 private struct Dots: View {
     let count: Int
     let current: Int
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: TimeCaptionLayout.dotGap) {
             ForEach(0..<count, id: \.self) { i in
-                Circle().fill(i == current ? VoltPalette.text : VoltPalette.muted.opacity(0.5)).frame(width: 7, height: 7)
+                Circle().fill(i == current ? VoltPalette.text : VoltPalette.muted.opacity(0.5))
+                    .frame(width: TimeCaptionLayout.dotSize, height: TimeCaptionLayout.dotSize)
             }
         }
         .accessibilityHidden(true)
