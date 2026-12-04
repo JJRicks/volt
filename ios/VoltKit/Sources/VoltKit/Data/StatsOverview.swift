@@ -106,11 +106,12 @@ public struct StatsOverview: Equatable, Sendable {
 /// dated by when it last arrived (wallMs).
 public enum StatsDisplayReadings {
     public static func make(metrics: [Metric], liveKeys: Set<String>, sessionNowMs: Int64, wallNow: Int64,
-                            lastSeenWallMs: Int64, keptWallMs: Int64? = nil) -> OrderedMap<HistoryReading> {
+                            lastSeenWallMs: Int64, keptWallMs: Int64? = nil, keptWallByKey: [String: Int64] = [:]) -> OrderedMap<HistoryReading> {
         var out = OrderedMap<HistoryReading>()
         for m in metrics {
             let live = liveKeys.contains(m.key) && m.value != nil
-            let wall = wallMs(m, sessionNowMs: sessionNowMs, wallNow: wallNow, keptWallMs: keptWallMs, lastSeenWallMs: lastSeenWallMs)
+            let wall = wallMs(m, sessionNowMs: sessionNowMs, wallNow: wallNow, keptWallMs: keptWallByKey[m.key] ?? keptWallMs,
+                              lastSeenWallMs: lastSeenWallMs)
             out.put(m.key, HistoryReading(key: m.key, label: m.label, group: m.group, value: m.value, unit: HistoryCatalog.unitFor(m.key),
                                           number: m.numericValue, capturedWallMs: wall, live: live))
         }

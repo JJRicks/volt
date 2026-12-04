@@ -240,6 +240,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private var keptTelemetry: Telemetry?
     /// When the kept readings were last reported (wall ms): their "Last seen" on Data (#743 r2 F08).
     private(set) var keptWallMs: Int64?
+    /// Each kept reading's own time where it has one (#779 r1 F04/F11): Android's saved readings keep theirs.
+    private(set) var keptWallByKey: [String: Int64] = [:]
     private var lastKnownWrittenMs: Int64?
     /// A session on this connection was judged by ScooterPowerState (BleController.powerJudged), kept after it ends.
     var powerJudged = false
@@ -667,7 +669,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// time for a kept one, else the last-seen time.
     func readingWallMs(_ m: Metric) -> Int64 {
         let seen = lastSeen.flatMap { DisplayTime.wallMs($0) } ?? 0
-        return StatsDisplayReadings.wallMs(m, sessionNowMs: lastSeenSessionMs, wallNow: seen, keptWallMs: keptWallMs, lastSeenWallMs: seen)
+        return StatsDisplayReadings.wallMs(m, sessionNowMs: lastSeenSessionMs, wallNow: seen, keptWallMs: keptWallByKey[m.key] ?? keptWallMs,
+                                           lastSeenWallMs: seen)
     }
 
     /// When each read last answered (its response_xx reading's session time), for the Refresh's wait.
@@ -954,8 +957,15 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         guard telemetry !== s.telemetry else { return }
         // What Home showed until now stays as last known under the new session's readings, key by key.
         if let shown = telemetry.map({ shownTelemetry($0) }) {
+            // Each reading keeps the time it last arrived (taken before the new session's clock replaces the old).
+            var times: [String: Int64] = [:]
+            for m in shown.metrics where m.value != nil {
+                let t = readingWallMs(m)
+                if DisplayTime.shows(t) { times[m.key] = t }
+            }
             keptTelemetry = shown.lastKnownCopy()
             keptWallMs = lastSeen.flatMap { DisplayTime.wallMs($0) }
+            keptWallByKey = times
         }
         telemetry = s.telemetry
         telemetryFromSession = true
@@ -1071,8 +1081,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         if telemetry != nil {
             guard telemetryFromSession else { return }
             let t = kept.telemetry()
+            let had = Set((keptTelemetry?.metrics ?? []).filter { $0.value != nil }.map(\.key))
             keptTelemetry = keptTelemetry.map { $0.displayMerging(t) } ?? t
             if keptWallMs == nil, DisplayTime.shows(kept.capturedWallMs) { keptWallMs = kept.capturedWallMs }
+            // The readings this adds keep their own times; ones already kept keep theirs.
+            for (key, time) in kept.times where !had.contains(key) { keptWallByKey[key] = time }
             refresh()
             return
         }
@@ -1080,6 +1093,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         telemetry = t
         keptTelemetry = t
         keptWallMs = DisplayTime.shows(kept.capturedWallMs) ? kept.capturedWallMs : nil
+        keptWallByKey = kept.times
         telemetryFromSession = false
         // A damaged capture time (out of range) is no last-seen time at all.
         lastSeen = DisplayTime.shows(kept.capturedWallMs) ? kept.capturedDate : nil
@@ -1101,6 +1115,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     func historyCleared() {
         keptTelemetry = nil
         keptWallMs = nil
+        keptWallByKey = [:]
         lastKnownWrittenMs = nil
         if phase != .ready {
             telemetry = nil
@@ -1132,7 +1147,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         guard let onLastKnown, !transport.isSimulated, telemetryFromSession, let telemetry, let lastSeen else { return }
         let now = scheduler.nowMs
         if !force, let written = lastKnownWrittenMs, now - written < LastKnownReadings.writeIntervalMs { return }
-        let snapshot = LastKnownReadings(telemetry: telemetry, capturedWallMs: Int64((lastSeen.timeIntervalSince1970 * 1000).rounded()))
+        let snapshot = LastKnownReadings(telemetry: telemetry, capturedWallMs: Int64((lastSeen.timeIntervalSince1970 * 1000).rounded()),
+                                         wallOf: { [unowned self] in self.readingWallMs($0) })
         // The ready callback runs before the first reports: an empty snapshot is never written (nor counted).
         guard snapshot.hasReadings else { return }
         lastKnownWrittenMs = now
