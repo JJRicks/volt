@@ -126,8 +126,8 @@ final class RouteBasemap: NSObject, MKMapViewDelegate {
         var found: [CGRect] = []
         func visit(_ v: UIView, _ depth: Int) {
             for sub in v.subviews where !sub.isHidden && sub.alpha > 0 {
-                let name = String(describing: type(of: sub))
-                if name.contains("Attribution") || name.contains("Logo") || name.contains("Legal") {
+                let name = String(describing: type(of: sub)).lowercased()
+                if ["attribution", "logo", "legal"].contains(where: { name.contains($0) }) {
                     found.append(sub.convert(sub.bounds, to: other).insetBy(dx: -4, dy: -4))
                 } else if depth < 4 {
                     visit(sub, depth + 1)

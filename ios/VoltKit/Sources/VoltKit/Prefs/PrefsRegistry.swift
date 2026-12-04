@@ -565,12 +565,12 @@ public enum PrefsRegistry {
     }
 
     /// The iPhone's own settings, which Android's BackupRegistry doesn't have (IOS-ANDROID-DIFFERENCES.md): stored,
-    /// backed up and restored like Android's under their rules; Android carries them unread.
+    /// backed up and restored like Android's under their rules; Android doesn't read them.
     public enum IPhone {
-        public static let mapAppleEnabled = Pref<Bool>("app_settings", AppleMaps.enabledKey, .preferences, fallback: .boolean(false), reads: [],
-            about: "Apple's map under the ride maps' routes (the iPhone's basemap switch).")
-        public static let mapAppleExplained = Pref<Bool>("app_settings", AppleMaps.explainedKey, .preferences, fallback: .boolean(false), reads: [],
-            about: "The rider agreed to Apple's maps (the iPhone's online map consent).")
+        /// Apple's map under the ride maps' routes (the iPhone's basemap switch).
+        public static let mapAppleEnabled = Pref<Bool>("app_settings", AppleMaps.enabledKey, .preferences, fallback: .boolean(false), reads: [])
+        /// The rider agreed to Apple's maps (the iPhone's online map consent).
+        public static let mapAppleExplained = Pref<Bool>("app_settings", AppleMaps.explainedKey, .preferences, fallback: .boolean(false), reads: [])
     }
 
     /// The iPhone's own rules, in a list of their own so `rules` stays Android's BackupRegistry rule for rule.
@@ -604,13 +604,10 @@ public enum PrefsRegistry {
 
     static func indexAfresh(_ namespace: String, _ key: String) -> Int? {
         var found: Int?
-        for (i, rule) in rules.enumerated() where rule.namespace == namespace && rule.matches(key) {
+        // Android's rules, then the iPhone's own (their index runs on past Android's).
+        for (i, rule) in (rules + iPhoneRules).enumerated() where rule.namespace == namespace && rule.matches(key) {
             precondition(found == nil, "Two backup rules match \(namespace)/\(key)")
             found = i
-        }
-        for (i, rule) in iPhoneRules.enumerated() where rule.namespace == namespace && rule.matches(key) {
-            precondition(found == nil, "Two backup rules match \(namespace)/\(key)")
-            found = rules.count + i
         }
         return found
     }
