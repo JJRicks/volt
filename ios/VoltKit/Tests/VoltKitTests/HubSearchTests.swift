@@ -183,6 +183,13 @@ final class HubSearchTests: XCTestCase {
         XCTAssertFalse(HubSearch.matches(max, "max brake"))
         XCTAssertTrue(HubSearch.matches(entry(.page, "cafe racer", "Cafe racer"), "café"), "a query's accents fold for the English words")
         XCTAssertEqual(HubSearch.unaccented("batería"), "bateria"); XCTAssertEqual(HubSearch.unaccented(nil), "")
+        // Marks go only from Latin, Greek and Cyrillic letters: Japanese keeps its dakuten, Hindi its vowel signs.
+        XCTAssertEqual(HubSearch.unaccented("がっこう Café"), "がっこう Cafe")
+        XCTAssertEqual(HubSearch.unaccented("सवारी"), "सवारी")
+        XCTAssertEqual(HubSearch.unaccented("Ελλάδα й"), "Ελλαδα и")
+        let ride = HubSearch.ride("r1", english: "がっこう", shown: "がっこう", value: { nil })
+        XCTAssertFalse(HubSearch.matches(ride, "かっこう"), "a ride named が isn't found by か")
+        XCTAssertTrue(HubSearch.matches(ride, "がっこう"))
         XCTAssertLessThanOrEqual(HubSearch.search(index, "pin").filter { $0.shown == "PIN & proximity unlock" }.count, 1)
         let units = HubSearch.search(index, "units")
         let named = units.filter { $0.shown == "Units" }

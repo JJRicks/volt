@@ -7,6 +7,8 @@
 //   -voltRender widgets-gt3                a saved GT3 Max not connected: its default dashboard, its Setting tiles, dashes
 //   -voltRender widgets-all@<type>         the shipped "All widgets" example (slot 3) restored, scrolled to that card
 //   -voltRender widgets-dock-all           the dock's All sheet opens and Battery is picked: Battery's page on Home's stack
+//   -voltRender widgets-dock-open          the dock's All sheet open: Search and Settings, then the subjects
+//   -voltRender widgets-long-name          a saved scooter with a ten-letter name, not connected: the header's room
 
 import SwiftUI
 import VoltKit
@@ -14,7 +16,7 @@ import VoltKit
 final class WidgetsArea: VoltArea {
     override class func register(_ r: AreaRegistry) {
         #if DEBUG
-        r.scene(["widgets-default", "widgets-charging", "widgets-stale", "widgets-dock-all"]) { screen, model, router in
+        r.scene(["widgets-default", "widgets-charging", "widgets-stale", "widgets-dock-all", "widgets-dock-open"]) { screen, model, router in
             model.settings.set(HomeStyleChoice.widgets, forKey: HomeStyleChoice.key)
             let charge = screen == "widgets-charging" ? SimulationScene.Charge(startPercent: 41.5, limit: 100)
                 : SimulationScene.Charge(startPercent: 78, limit: 100)
@@ -30,9 +32,11 @@ final class WidgetsArea: VoltArea {
             _ = model.dashboard(for: c).restoreSlot(2)
             router.path = []
         }
-        r.scene(["widgets-gt3"], options: { _ in
+        r.scene(["widgets-gt3", "widgets-long-name"], options: { screen in
             AreaRegistry.ModelOptions(prepareModel: { model in
-                let gt3 = SavedScooter(name: "GT3 Max", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:03", advertisedPid: "24431")
+                // A made-up ten-letter name (round 2 F01 on #769: the name's room beside RIDE and the gear).
+                let name = screen == "widgets-long-name" ? "Wanderlust" : "GT3 Max"
+                let gt3 = SavedScooter(name: name, peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:03", advertisedPid: "24431")
                 model.store.put(gt3)
                 model.settings.set(HomeStyleChoice.widgets, forKey: HomeStyleChoice.key)
             })

@@ -106,17 +106,23 @@ public enum HubSearch {
         return SearchFold.matchesShown(query ?? "", [entry.shown] + words)
     }
 
-    /// Text without its accents and other combining marks ("batería" is "bateria"); nil is "".
+    /// Text without its accents ("batería" is "bateria"); nil is "". Android strips every combining mark (\p{M}); here a
+    /// mark goes only from a Latin, Greek or Cyrillic letter, as displayFold strips them, so a ride named in Japanese keeps
+    /// its dakuten (が is not か) and Devanagari or Thai keep their vowel signs (#769 round 2 F05). The catalog's English
+    /// words are Latin, so they match as Android's do.
     public static func unaccented(_ text: String?) -> String {
         guard let text else { return "" }
         var out = String.UnicodeScalarView()
+        var accented = false
         for s in text.decomposedStringWithCanonicalMapping.unicodeScalars {
-            switch s.properties.generalCategory {
-            case .nonspacingMark, .spacingMark, .enclosingMark: continue
-            default: out.append(s)
+            if s.properties.generalCategory == .nonspacingMark {
+                if accented { continue }
+            } else {
+                accented = SearchFold.accentedScript(s)
             }
+            out.append(s)
         }
-        return String(out)
+        return String(out).precomposedStringWithCanonicalMapping
     }
 
     /// Where a matching entry ranks inside its group: 0 when its shown name starts with the query, 1 when a word of it

@@ -18,7 +18,8 @@ struct VoltDashboard: View {
     /// Home's header (CleanHomeScreen): the name switches scooter (My scooters), the gear opens Settings.
     var openScooters: (() -> Void)? = nil
     var openSettings: (() -> Void)? = nil
-    /// Home's search button, before Settings in both headers (CleanHomeScreen's): opens Search with its field focused.
+    /// Clean Home's search button (CleanHomeScreen's, before Settings): opens Search with its field focused. Widgets Home's
+    /// header has none: its dock's All sheet lists Search first (WidgetsDock).
     var openSearch: (() -> Void)? = nil
     /// Clean Home's four quick actions (CleanHomeQuick), built over the connection.
     var quickActions: AnyView? = nil
@@ -328,30 +329,27 @@ struct VoltDashboard: View {
                 // Widgets Home's header has the Ride button (DashboardScreen's header ride pill); at the largest text sizes
                 // it takes its own line under the name, so a long name never breaks inside a word.
                 if widgets != nil, let openRide, !typeSize.isAccessibilitySize { WidgetsRideButton(action: openRide) }
-                // Search sits before the gear, as in Clean Home's header (Android's Widgets Home reaches Search from its
-                // hub dock, which the iPhone doesn't have).
-                if let openSearch { widgetsHeaderButton("magnifyingglass", spoken: HubSearch.fieldDescription, action: openSearch) }
-                if let openSettings { widgetsHeaderButton("gearshape", spoken: L.settings, action: openSettings) }
+                // Android's Widgets header is the name, RIDE and the gear: Search is the first row of the dock's All sheet
+                // (HubDock.allSheet, WidgetsDock here), so the name keeps its room.
+                if let openSettings {
+                    Button(action: openSettings) {
+                        // A fixed-size icon in its 48 pt target, as Android's header buttons (they don't grow with text).
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 20, weight: .regular))
+                            .foregroundStyle(VoltPalette.text)
+                            .frame(width: 44, height: 44)
+                            .background(Circle().fill(VoltPalette.surface))
+                            .frame(width: 48, height: 48)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L.settings)
+                }
             }
             if widgets != nil, let openRide, typeSize.isAccessibilitySize { WidgetsRideButton(action: openRide).padding(.top, 6) }
         }
         .padding(.top, 4)
         .padding(.bottom, 4)
-    }
-
-    /// A fixed-size icon in its 48 pt target, as Android's header buttons (they don't grow with text).
-    private func widgetsHeaderButton(_ symbol: String, spoken: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 20, weight: .regular))
-                .foregroundStyle(VoltPalette.text)
-                .frame(width: 44, height: 44)
-                .background(Circle().fill(VoltPalette.surface))
-                .frame(width: 48, height: 48)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(spoken)
     }
 
     private var name: some View {

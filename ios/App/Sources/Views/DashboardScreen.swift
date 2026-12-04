@@ -250,7 +250,7 @@ struct DashboardContent: View {
                               cancel: { model.disconnect() }, dismissNote: { connection.dismissNote() },
                               openScooters: { router.path = [.settings, .scooters] },
                               openSettings: { router.path = [.settings] },
-                              openSearch: { SearchLanding.shared.query = ""; router.path = [.search] },
+                              openSearch: { SearchLanding.shared.startFresh(); router.path = [.search] },
                               quickActions: AnyView(CleanHomeQuick(connection: connection, rides: model.rides, schedule: model.chargeSchedule)),
                               connection: connection, allowBluetooth: openSettings,
                               widgets: model.widgetsHome ? model.dashboard(for: connection) : nil,
@@ -273,6 +273,7 @@ struct DashboardContent: View {
         a.cancel = state.busy && !state.isSimulated ? { model.disconnect() } : nil
         let open: (String) -> Void = { page in
             guard let shown = CleanHomeQuickLogic.target(page) else { return }
+            if shown == HubPages.search { SearchLanding.shared.startFresh() }
             router.path = HubPages.path(shown).dropFirst().filter { AreaRegistry.shared.hasPage($0) }.map { Route($0) }
         }
         a.quick = { id in
