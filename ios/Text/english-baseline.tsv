@@ -4,10 +4,14 @@ file	count	why
 ios/App/Sources/Areas/AreaRegistry.swift	2	precondition messages for a programming error (two areas claiming one page), never shown
 ios/App/Sources/Backup/AppBackupHost.swift	2	log message (os Logger interpolation) and an assertion message, not shown
 ios/App/Sources/Backup/BackupFlow.swift	1	iOS's Documents/Inbox folder name (a path), not shown
-ios/App/Sources/Connection/ScooterConnection.swift	2	log messages (os Logger interpolation), not shown
+ios/App/Sources/Connection/ScooterConnection.swift	11	log messages (os Logger interpolation), not shown; Data › Diagnostics' connection event lines, English data as BleController.event writes them (untranslated on Android too)
 ios/App/Sources/Diagnostics/CrashReporter.swift	1	"Volt+0x": the crash record's own-frame format (CrashRecord.FRAME), data in the report file, not shown
 ios/App/Sources/Rides/RideAutoExportRunner.swift	1	Java's own Unavailable message (RideAutoExportFolder.find), not shown: the row and notice say it
+ios/App/Sources/Strings+DataTabs.swift	3	Data's stored section ids (stats_section) matched to their catalog words, not shown
 ios/App/Sources/Theme.swift	4	font names
+ios/App/Sources/Views/Data/DataChartCanvas.swift	5	date patterns (Ui's CHART_* patterns), not shown
+ios/App/Sources/Views/Data/DataOverview.swift	1	Data's stored section id (stats_section), not shown
+ios/App/Sources/Views/Data/DataPage.swift	3	Data's stored section ids (stats_section), not shown
 ios/App/Sources/Views/Home/CleanHomeQuick.swift	3	Quick access ids ("section:Line lights"): Android's stored ids, never shown
 ios/App/Sources/Views/Service/CompatibilityViews.swift	1	"Volt compatibility report": the share sheet's subject, hard-coded English on Android too (CompatibilityPanel.share), the report goes to the developer
 ios/VoltKit/Sources/VoltKit/App/DashboardReadings.swift	1	Telemetry group id compared, not shown
@@ -53,6 +57,7 @@ ios/VoltKit/Sources/VoltKit/Controls/ScooterModels.swift	41	model names: data
 ios/VoltKit/Sources/VoltKit/Controls/SimulatorModels.swift	5	Simulation scene names (DEBUG-only screens use them); data, as SimulatorModels in Java
 ios/VoltKit/Sources/VoltKit/Controls/WireCommands.swift	4	precondition messages
 ios/VoltKit/Sources/VoltKit/Crypto.swift	3	error messages
+ios/VoltKit/Sources/VoltKit/Data/StatsData.swift	6	Data's stored section ids (StatsScreen.SECTIONS) and the unit code "Time" (UnitCode), not shown
 ios/VoltKit/Sources/VoltKit/Diagnostics/ConnectionReport.swift	11	Java's own English: ConnectionReport.java's SAFE activity pattern, subject and email body (hard-coded English on Android too, the report goes to the developer)
 ios/VoltKit/Sources/VoltKit/Diagnostics/CrashRecord.swift	4	crash record file format keys (wall=, version=, exception=, other=), as CrashRecord.java, data
 ios/VoltKit/Sources/VoltKit/Diagnostics/DiagnosticsBundle.swift	24	Telemetry.FIXED_TEXT: Android's fixed reading texts the diagnostics file may carry (DiagnosticsBundle vocabulary), data
