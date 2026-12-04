@@ -147,4 +147,103 @@ final class ChargeBarTests: XCTestCase {
         XCTAssertNil(ChargeBarFacts.message(.ok, nil))
         XCTAssertNil(ChargeBarFacts.message(.same, nil))
     }
+
+    // MARK: #796 r1
+
+    /// The touch the drag gesture reports, from a start point (the bar's points).
+    private func touch(from sx: Float, to x: Float, y: Float? = nil) {
+        bar.touch(startX: sx, startY: barY + 4, x: x, y: y ?? barY + 6, start: start, end: end, barY: barY, rtl: false)
+    }
+
+    /// P2 1: the limit's gate closes mid-drag (a Keep-on write makes the control busy): the drag ends, and when the gate
+    /// reopens the same finger moving on never starts it again, nor does its lift write (Android's cancelDrag).
+    func testADragCancelledByTheGateNeverRestartsUnderTheSameFinger() {
+        charging()
+        let sx = x(80) + 2
+        touch(from: sx, to: x(80) + 20)
+        touch(from: sx, to: x(90) + 2)
+        XCTAssertTrue(bar.held)
+        XCTAssertEqual(bar.drawn, 90)
+        var busy = facts()
+        busy.gate = .busy
+        bar.update(busy)
+        XCTAssertFalse(bar.held, "the drag ends")
+        XCTAssertEqual(bar.drawn, 80, "the mark goes back")
+        bar.update(facts())
+        XCTAssertEqual(bar.facts.gate, .ok, "the gate open again")
+        touch(from: sx, to: x(95))
+        XCTAssertFalse(bar.held, "the same touch never drags again")
+        XCTAssertEqual(bar.drawn, 80)
+        bar.lifted()
+        XCTAssertEqual(bar.confirms, 0, "its lift writes nothing")
+        XCTAssertFalse(bar.pending)
+        // A new touch drags as ever.
+        touch(from: x(80) + 1, to: x(80) + 20)
+        XCTAssertTrue(bar.held)
+        bar.cancel(fingerDown: false)
+    }
+
+    /// P2 2: a touch the system cancels (no lift) commits nothing and leaves nothing behind: the mark goes back, and the
+    /// next touch starts afresh from its own start, never carrying on from the old one.
+    func testATouchTheSystemCancelsNeverCommits() {
+        charging()
+        let sx = x(80) + 2
+        touch(from: sx, to: x(90) + 2)
+        XCTAssertEqual(bar.drawn, 90)
+        bar.touchCancelled()
+        XCTAssertFalse(bar.held)
+        XCTAssertEqual(bar.drawn, 80)
+        XCTAssertFalse(bar.pending)
+        // Volt leaving the foreground mid-drag: the same.
+        touch(from: sx, to: x(90) + 2)
+        bar.cancel(fingerDown: true)
+        XCTAssertEqual(bar.drawn, 80)
+        touch(from: sx, to: x(95))
+        XCTAssertFalse(bar.held, "the rest of that touch is ignored")
+        // Its end never came (the system took it): a new touch near the mark, moved a little, is a fresh grab that hasn't
+        // passed the slop, and its lift writes nothing.
+        touch(from: x(80) - 1, to: x(80) + 3)
+        XCTAssertFalse(bar.held)
+        XCTAssertEqual(bar.drawn, 80)
+        bar.lifted()
+        XCTAssertEqual(bar.confirms, 0)
+        XCTAssertFalse(bar.pending)
+        // A drag whose end never came, then a new touch elsewhere on the mark: the old one goes, nothing is written.
+        touch(from: sx, to: x(90) + 2)
+        XCTAssertTrue(bar.held)
+        touch(from: x(80) - 3, to: x(80) - 3)
+        XCTAssertFalse(bar.held)
+        XCTAssertEqual(bar.drawn, 80)
+        bar.lifted()
+        XCTAssertEqual(bar.confirms, 0)
+    }
+
+    /// P3: a limit write that times out while the charging view is away still says "Not confirmed" when the bar returns.
+    func testAWriteThatFailsWhileTheBarIsAwayStillSaysSo() {
+        charging()
+        model.connection?.simulationScene?.scooter.acknowledgesChanges = false
+        touch(from: x(80) + 2, to: x(90) + 2)
+        bar.lifted()
+        XCTAssertTrue(bar.pending)
+        bar.reset()
+        XCTAssertEqual(model.chargeBarWrite?.value, 90, "handed to the model")
+        XCTAssertTrue(said.isEmpty)
+        run(9_000)
+        XCTAssertNil(model.chargeBarWrite)
+        XCTAssertFalse(bar.pending)
+        XCTAssertEqual(bar.drawn, 80)
+        XCTAssertEqual(said.count, 1, "\(said)")
+        XCTAssertTrue(said.first == ControlsText.chipNotConfirmed || said.first == bar.facts.chip, "\(said)")
+    }
+
+    /// P3: the percent goes through the catalog, and VoiceOver says a limit the scooter stopped reporting is last known.
+    func testThePercentAndALastKnownLimitInTheControlsWords() {
+        charging()
+        XCTAssertEqual(bar.facts.valueText(85), ChargingText.percent("85"))
+        XCTAssertFalse(bar.spokenValue.contains(ControlsText.lastKnownValue("")), bar.spokenValue)
+        var stale = facts()
+        stale.lastKnown = true
+        bar.update(stale)
+        XCTAssertEqual(bar.spokenValue, ControlsText.lastKnownValue(ChargingText.percent("80")))
+    }
 }

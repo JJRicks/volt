@@ -35,6 +35,8 @@ struct ChargeBarFacts: Equatable {
     var chip: String?
     /// The waiting write has gone a second unconfirmed (PendingControl): the label shows its spinner.
     var waiting = false
+    /// The scooter stopped reporting the limit: the row (and the bar's spoken value) says "last known".
+    var lastKnown = false
     var name = ""
 
     static func read(_ c: ScooterConnection?, alerts: ChargeAlertPolicy.Settings, alertsOffered: Bool, estimateLimit: Double?,
@@ -70,6 +72,7 @@ struct ChargeBarFacts: Equatable {
             f.note = row?.note
             f.chip = row?.chip
             f.waiting = row?.waiting ?? false
+            f.lastKnown = row?.lastKnown == true
             f.name = row?.label ?? ""
         } else if f.kind == ChargeBarDrag.ALERT {
             f.allowed = ChargeBarDrag.steps(ChargeAlertPolicy.CHARGE_MIN, ChargeAlertPolicy.CHARGE_MAX, ChargeAlertPolicy.STEP)
@@ -95,9 +98,10 @@ struct ChargeBarFacts: Equatable {
         }
     }
 
-    /// "85%" for a limit; the alert sheet's own words for an alert level ("80%", or "Full" at 100).
+    /// "85%" for a limit (through the catalog's percent: Turkish writes "%85"); the alert sheet's own words for an alert
+    /// level ("80%", or "Full" at 100).
     func valueText(_ value: Int) -> String {
-        kind == ChargeBarDrag.ALERT ? ChargeAlertPolicy.levelText(value) : "\(value)%"
+        kind == ChargeBarDrag.ALERT ? ChargeAlertPolicy.levelText(value) : ChargingText.percent(String(value))
     }
 }
 
@@ -123,6 +127,8 @@ final class ChargeBarController: ObservableObject {
     /// In simulation an alert level dragged here is held by the mark only (the real alert settings are never written).
     private(set) var simulatedAlert: Int?
     private var said = false
+    /// The touch being followed: its start point (each touch has its own), nil between touches.
+    private var touchStart: SIMD2<Float>?
     weak var model: AppModel?
     /// Tests: the toast's words (Home's own message otherwise).
     var notify: ((String) -> Void)?
@@ -140,6 +146,17 @@ final class ChargeBarController: ObservableObject {
         return commit.shown ?? Int((drawn ?? 0).rounded())
     }
 
+    /// What VoiceOver says for the bar: the value ("last known" when the scooter stopped reporting the limit, as the
+    /// Controls row says it), then "confirming" while a write waits and the row's note.
+    var spokenValue: String {
+        let f = facts
+        let limit = f.kind == ChargeBarDrag.LIMIT
+        var value = f.valueText(current)
+        if limit && f.lastKnown && !pending && !gesture.dragging { value = ControlsText.lastKnownValue(value) }
+        let note = limit ? f.note.map(ControlsText.stateNote) : nil
+        return value + ChargeBarDrag.spokenState(pending: pending, confirming: ControlsText.confirmingPart, note: note)
+    }
+
     private func say(_ words: String?) {
         guard let words else { return }
         if let notify { notify(words) } else { model?.rides.notify(words) }
@@ -150,7 +167,14 @@ final class ChargeBarController: ObservableObject {
         if next.kind != facts.kind { reset() }
         if !(model?.connection?.isSimulated ?? false) { simulatedAlert = nil }
         facts = next
-        // A drag on a limit that can't move any more (the scooter disconnected, a test began) ends; the mark returns.
+        // A limit write the bar was waiting on when it went away (the charging view left while the link reconnected):
+        // watched again, so a change that didn't hold still says so (#796 r1).
+        if next.kind == ChargeBarDrag.LIMIT, !commit.pending, let left = model?.chargeBarWrite {
+            model?.chargeBarWrite = nil
+            if left.scooter == scooter { commit.ask(left.value); commit.accepted() }
+        }
+        // A drag on a limit that can't move any more (the scooter disconnected, a test began) ends; the mark returns, and
+        // the rest of that touch is ignored, so it can't start again under the same finger (#796 r1).
         if gesture.phase == ChargeBarDrag.Gesture.DRAGGING && next.kind == ChargeBarDrag.LIMIT && next.gate != .ok { cancel() }
         if next.kind == ChargeBarDrag.LIMIT && commit.phase == ChargeBarDrag.Commit.IN_FLIGHT { resolve() }
         commit.report(next.value)
@@ -167,16 +191,54 @@ final class ChargeBarController: ObservableObject {
         drawn = (commit.shown ?? facts.value).map(Double.init)
     }
 
-    /// Charging ended or the bar went away: any drag ends and a write in flight is no longer watched here.
+    /// Which scooter the bar's write is for (a write left in flight is watched again only for the same one).
+    private var scooter: String? {
+        guard let model else { return nil }
+        return model.connection?.isSimulated == true ? "simulation" : model.activeScooter?.id.uuidString
+    }
+
+    /// Charging ended or the bar went away: any drag ends; a limit write in flight is handed to the model, to be watched
+    /// again when the bar returns.
     func reset() {
         _ = gesture.cancel(fingerDown: false)
+        touchStart = nil
         held = false
+        if commit.phase == ChargeBarDrag.Commit.IN_FLIGHT, let value = commit.target, let scooter {
+            model?.chargeBarWrite = (value, scooter)
+        }
         commit.refused()
         asking = nil
         drawn = nil
     }
 
     // MARK: touch (in the bar's points: the track runs from start to end at y = barY)
+
+    /// The drag gesture's report: a touch that began at `startX, startY` is now at `x, y`. A new touch (another start)
+    /// begins afresh whatever the last one left (a touch the system cancelled reports no end); a touch's grab is decided
+    /// once, at its start.
+    func touch(startX: Float, startY: Float, x: Float, y: Float, start: Float, end: Float, barY: Float, rtl: Bool) {
+        let begun = SIMD2(startX, startY)
+        if touchStart != begun {
+            if gesture.active { cancel(fingerDown: false) }
+            touchStart = begun
+            guard down(startX, startY, start: start, end: end, barY: barY, rtl: rtl) else { return }
+        }
+        move(x, y, start: start, end: end, rtl: rtl)
+    }
+
+    /// The drag gesture ended with the finger's lift.
+    func lifted() {
+        touchStart = nil
+        up()
+    }
+
+    /// The drag gesture went away without a lift (the system cancelled it: Notification Center, a call, an app switch):
+    /// nothing commits, and the next touch starts fresh (Android's ACTION_CANCEL).
+    func touchCancelled() {
+        guard touchStart != nil || gesture.active else { return }
+        touchStart = nil
+        cancel(fingerDown: false)
+    }
 
     /// A finger down: taken only in the band around the track and near the mark (no tap-to-jump).
     @discardableResult
@@ -215,9 +277,10 @@ final class ChargeBarController: ObservableObject {
         if let value { commitValue(value) } else if dragged { settle() }
     }
 
-    /// A cancel (the touch taken elsewhere, the view leaving): nothing commits, the mark goes back.
-    func cancel() {
-        let was = gesture.cancel(fingerDown: false)
+    /// A cancel: nothing commits, the mark goes back. With the finger still down (the limit stopped being writable,
+    /// Volt left the foreground) the rest of that touch is ignored, as Android's cancelDrag does; its lift ends it.
+    func cancel(fingerDown: Bool = true) {
+        let was = gesture.cancel(fingerDown: fingerDown)
         held = false
         if was { settle() }
     }
@@ -316,6 +379,9 @@ struct ChargeBarTrack: View {
     @StateObject private var bar = ChargeBarController()
     @Environment(\.layoutDirection) private var direction
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    /// True while a drag gesture lives: its reset without onEnded is a cancel by the system.
+    @GestureState private var touching = false
     @State private var width: CGFloat = 0
     @State private var labelSize: CGSize = .zero
 
@@ -361,6 +427,10 @@ struct ChargeBarTrack: View {
                 #endif
             }
             .onChange(of: facts, initial: true) { _, now in bar.update(now) }
+            // A gesture gone without its end (onEnded runs first on a lift, so this finds the touch already over).
+            .onChange(of: touching) { _, now in if !now { DispatchQueue.main.async { bar.touchCancelled() } } }
+            // Volt leaving the foreground ends a drag (Android's focus loss).
+            .onChange(of: scenePhase) { _, phase in if phase != .active { bar.cancel(fingerDown: true) } }
             .onDisappear { bar.reset() }
     }
 
@@ -375,14 +445,12 @@ struct ChargeBarTrack: View {
 
     private var drag: some Gesture {
         DragGesture(minimumDistance: CGFloat(ChargeBarController.slop), coordinateSpace: .local)
+            .updating($touching) { _, state, _ in state = true }
             .onChanged { g in
-                if bar.gesture.phase == ChargeBarDrag.Gesture.IDLE {
-                    guard bar.down(Float(g.startLocation.x), Float(g.startLocation.y), start: Float(start), end: Float(end),
-                                   barY: Float(Self.floor), rtl: rtl) else { return }
-                }
-                bar.move(Float(g.location.x), Float(g.location.y), start: Float(start), end: Float(end), rtl: rtl)
+                bar.touch(startX: Float(g.startLocation.x), startY: Float(g.startLocation.y), x: Float(g.location.x),
+                          y: Float(g.location.y), start: Float(start), end: Float(end), barY: Float(Self.floor), rtl: rtl)
             }
-            .onEnded { _ in bar.up() }
+            .onEnded { _ in bar.lifted() }
     }
 
     /// The value being chosen, in a small pill above the mark: while held, and while a write waits (with its spinner).
@@ -412,11 +480,7 @@ struct ChargeBarTrack: View {
     }
 
     /// The row's spoken value: the value, then "confirming" while a write waits and the row's note.
-    private var spokenValue: String {
-        let f = bar.facts
-        let note = f.kind == ChargeBarDrag.LIMIT ? f.note.map(ControlsText.stateNote) : nil
-        return f.valueText(bar.current) + ChargeBarDrag.spokenState(pending: bar.pending, confirming: ControlsText.confirmingPart, note: note)
-    }
+    private var spokenValue: String { bar.spokenValue }
 }
 
 extension VoltType {
