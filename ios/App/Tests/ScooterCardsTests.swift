@@ -18,13 +18,16 @@ private final class CardTransport: ConnectionTransport {
     var advertisedPid: String? = "25382"
     private(set) var scooter: SimulatedScooter?
     private(set) var opens = 0
+    let serial: String
 
-    init(scheduler: ManualScheduler, candidate: ScooterCandidate?) { self.scheduler = scheduler; self.candidate = candidate }
+    init(scheduler: ManualScheduler, candidate: ScooterCandidate?, serial: String) {
+        self.scheduler = scheduler; self.candidate = candidate; self.serial = serial
+    }
     var link: ScooterLink { scooter! }
     var isSimulated: Bool { false }
     func open() {
         opens += 1
-        scooter = SimulatedScooter(owner: testKey, style: .aes, serial: "N2538000US0000001", scheduler: scheduler)
+        scooter = SimulatedScooter(owner: testKey, style: .aes, serial: serial, scheduler: scheduler)
         events?.transportConnecting()
         scheduler.after(100) { [weak self] in self?.events?.transportReady() }
     }
@@ -55,13 +58,16 @@ final class ScooterCardsTests: XCTestCase {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("volt-cards-\(UUID().uuidString)", isDirectory: true)
         model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
                          makeScheduler: { [unowned self] in self.clock }, policyClock: clock, ridesRoot: root)
-        model.makeTransport = { [unowned self] _, scheduler in
+        model.makeTransport = { [unowned self] id, scheduler in
             self.made += 1
-            return CardTransport(scheduler: scheduler as! ManualScheduler, candidate: ScooterCandidate(peripheralID: UUID()))
+            let saved = self.model.store.scooter(id)
+            return CardTransport(scheduler: scheduler as! ManualScheduler, candidate: ScooterCandidate(peripheralID: saved?.peripheralID ?? UUID()),
+                                 serial: saved?.serial ?? "N2538000US0000001")
         }
         first = SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382",
                              serial: "N2538000US0000001")
-        second = SavedScooter(name: "Spare", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "")
+        second = SavedScooter(name: "Spare", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "",
+                              serial: "N2538000US0000002")
         model.store.put(first)
         model.store.put(second)
         try? model.keys.save(testKey, for: first.id)
@@ -141,8 +147,9 @@ final class ScooterCardsTests: XCTestCase {
         XCTAssertEqual(span(hour), "1 hour ago")
         XCTAssertEqual(span(23 * hour), "23 hours ago")
         XCTAssertEqual(span(day), "yesterday")
-        // Calendar days: 18:00 today back 30 h is 12:00 the day before yesterday.
-        XCTAssertEqual(span(42 * hour), "2 days ago")
+        // Calendar days, not 24-hour spans: 18:00 back 42 h is midnight yesterday; back 48 h is two days ago.
+        XCTAssertEqual(span(42 * hour), "yesterday")
+        XCTAssertEqual(span(48 * hour), "2 days ago")
         XCTAssertEqual(span(6 * day), "6 days ago")
         XCTAssertEqual(span(8 * day), "Nov 25, 2026")
         XCTAssertEqual(span(-5 * minute), "0 minutes ago", "a time ahead of now reads as now")
