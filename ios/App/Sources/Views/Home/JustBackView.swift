@@ -233,16 +233,18 @@ struct JustBackTiles: View {
         let duration: RideFormatted? = ride.shownElapsedMs > 0 ? RideFormatted.whole(L.justBackRideTimeValue(ride.shownElapsedMs)) : nil
         let average = RideAverages.speedKmh(ride)
         let change = JustBackFit.signedChange(ride.batteryDropPercent)
-        cells = [
+        let made: [Cell] = [
             Cell(name: L.justBackRideTime, full: duration, shorter: nil, spoken: ride.shownElapsedMs > 0 ? L.justBackRideTimeSpoken(ride.shownElapsedMs) : nil),
             Cell(name: L.justBackAvgSpeed, full: average.map { RideText.speed($0, units: units) },
                  shorter: average.flatMap { units == "dual" ? RideText.speed($0, units: "mi") : nil }, spoken: average.map { RideText.speed($0, units: units).text }),
             Cell(name: L.justBackBattery, full: change.map { RideFormatted.whole(L.percentText($0)) }, shorter: nil,
                  spoken: change.map { L.percentText($0) })]
+        cells = made
+        let rowWidth = width
         let nameFull = CGFloat(JustBackFit.NAME_SP) * scale
         let third = (width - 2 * JustBackTiles.gap) / 3
         let room = third - 2 * JustBackTiles.sidePad
-        let names = cells.map(\.name)
+        let names = made.map(\.name)
         let fullWidths = names.map { RecordingMeasure.width($0, .regular, nameFull) }
         let share = CGFloat(JustBackFit.nameScale(fullWidths, room: Float(room - 1), fullSp: Float(nameFull), floorSp: Float(12 * scale)))
         nameScale = share
@@ -250,35 +252,35 @@ struct JustBackTiles: View {
         let measure = { (t: String) in Double(RecordingMeasure.width(t, .regular, nameSize)) }
         let valueTop = CGFloat(JustBackFit.VALUE_SP) * scale
         let valueFloor = min(valueTop, 12 * scale)
-        func rowSize(_ count: Int) -> CGFloat {
+        let rowSize = { (count: Int) -> CGFloat in
             var fits: [Float] = []
-            for (i, cell) in cells.enumerated() {
-                let w = JustBackTiles.cellWidth(i, count, width) - 2 * JustBackTiles.sidePad
+            for (i, cell) in made.enumerated() {
+                let w = JustBackTiles.cellWidth(i, count, rowWidth) - 2 * JustBackTiles.sidePad
                 fits.append(JustBackTiles.fitSize(cell, top: valueTop, floor: valueFloor, room: w))
             }
             return CGFloat(JustBackFit.rowValueSize(Float(valueTop), fits))
         }
-        func heightAt(_ count: Int, tight: Bool) -> CGFloat {
+        let heightAt = { (count: Int, tight: Bool) -> CGFloat in
             let pad = tight ? JustBackTiles.tightPadding : JustBackTiles.padding, vgap = tight ? 0 : JustBackTiles.valueGap
             var rows: [CGFloat] = [], row: CGFloat = 0
-            for (i, cell) in cells.enumerated() {
-                let w = JustBackTiles.cellWidth(i, count, width) - 2 * JustBackTiles.sidePad
+            for (i, cell) in made.enumerated() {
+                let w = JustBackTiles.cellWidth(i, count, rowWidth) - 2 * JustBackTiles.sidePad
                 let lines = JustBackTiles.lines(cell.name, measure, Double(w))
                 row = max(row, 2 * pad + CGFloat(lines) * nameSize * CGFloat(RecordingFit.LINE_EM) + vgap + (valueTop * 1.25).rounded())
-                let ends = count == 3 ? i == cells.count - 1 : i % 2 == 1 || i == cells.count - 1
+                let ends = count == 3 ? i == made.count - 1 : i % 2 == 1 || i == made.count - 1
                 if ends { rows.append(row); row = 0 }
             }
             return rows.reduce(0, +) + CGFloat(max(0, rows.count - 1)) * JustBackTiles.gap
         }
         var chosen = TileFit.Layout.three
         if TileFit.columns(names, width: measure, thirdRoom: Double(room), nameLines: 2) != 3 {
-            chosen = TileFit.layout(names, width: measure, thirdRoom: Double(room), nameLines: 2, twoRowHeight: Double(heightAt(2, tight: false)),
-                                    tightHeight: Double(heightAt(2, tight: true)), room: Double(maxHeight))
+            chosen = TileFit.layout(names, width: measure, thirdRoom: Double(room), nameLines: 2, twoRowHeight: Double(heightAt(2, false)),
+                                    tightHeight: Double(heightAt(2, true)), room: Double(maxHeight))
         }
         layout = chosen
         let count = chosen == .two || chosen == .twoTight ? 2 : 3
         valueSize = rowSize(count)
-        height = heightAt(count, tight: chosen == .twoTight)
+        height = heightAt(count, chosen == .twoTight)
     }
 
     static func cellWidth(_ i: Int, _ count: Int, _ width: CGFloat) -> CGFloat {
