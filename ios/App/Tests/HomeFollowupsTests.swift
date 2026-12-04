@@ -87,7 +87,7 @@ final class HomeFollowupsTests: XCTestCase {
     func testEachRenderSceneMatchesOnce() {
         #if DEBUG
         let names = ["rides-all", "ride-detail", "ride-graph", "ride-compare", "rides-empty", "rides-three", "rides-recording", "rides-loading",
-                     "home-recording", "home-undo", "dashboard", "stale", "charging-mid", "home-edit", "home-due", "home-charging-76",
+                     "home-recording", "home-undo", "home-just-back", "dashboard", "stale", "charging-mid", "home-edit", "home-due", "home-charging-76",
                      "settings", "service", "maintenance", "battery", "lock-locked", "controls", "page@controls.assists"]
         for name in names {
             XCTAssertEqual(AreaRegistry.shared.scenes.filter { $0.matches(name) }.count, 1, name)
@@ -107,7 +107,8 @@ final class HomeFollowupsTests: XCTestCase {
         let ut5 = DeviceDescriptor.of(serial: nil, advertisedPid: "25382", advertisedWallMs: 1)
         XCTAssertEqual(ScooterPhotoFiles.file(for: ut5), "ut5max")
         XCTAssertNotNil(Bundle.main.path(forResource: "ut5max", ofType: "webp"), "the photo is in the app")
-        XCTAssertNil(Bundle.main.path(forResource: "ut5max_charge", ofType: "webp"), "the charging pictures stay out")
+        // The charging pictures' cut-outs ship too (Home's charging stage, ChargePictureTests).
+        XCTAssertNotNil(Bundle.main.path(forResource: "ut5max_charge", ofType: "webp"), "the charging picture is in the app")
         XCTAssertNotNil(ParkedPhoto.image(for: ut5))
     }
 

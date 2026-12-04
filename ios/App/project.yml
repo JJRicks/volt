@@ -36,12 +36,10 @@ targets:
       # Saira's licence, the one bundled notice that applies to the iPhone app (About › Licenses › View full notices).
       - path: ../../licenses/Saira-OFL.txt
         buildPhase: resources
-      # The scooter photos Android bundles (ScooterPhotos), shown in Home's battery card; the charging pictures stay out.
+      # The scooter photos Android bundles (ScooterPhotos), shown in Home's battery card, and the charging pictures'
+      # cut-outs (ChargePicture: *_charge.webp for the animated wire, *_folded.webp for the folded stills).
       - path: ../../res/drawable-nodpi
         buildPhase: resources
-        excludes:
-          - "*_charge.webp"
-          - "*_folded.webp"
     dependencies:
       - package: VoltPackage
         product: VoltKit
