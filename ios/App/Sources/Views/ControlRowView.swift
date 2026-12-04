@@ -114,7 +114,9 @@ struct ControlRowView: View {
         }
     }
 
-    /// The name, and the sub-line where Android has one (the row's detail and note joined).
+    /// The name, and the sub-line where Android has one (the row's detail and note joined). VoiceOver reads the name on
+    /// the control (its label), so only an Experimental row, which has none, reads it here; the sub-line is read as its
+    /// own text, as TalkBack reads the row's sub TextView.
     private var words: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(row.label)
@@ -122,6 +124,7 @@ struct ControlRowView: View {
                 // Android greys the name of a row it can't change now (usable is false).
                 .foregroundStyle(nameMuted ? VoltPalette.muted : VoltPalette.text)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityHidden(row.kind != .experimental)
             if row.kind == .experimental {
                 Text(ControlsText.experimentalBadge.uppercased())
                     .font(VoltType.tag.font)
@@ -137,7 +140,7 @@ struct ControlRowView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .accessibilityHidden(true)
+        .accessibilityElement(children: row.kind == .experimental ? .combine : .contain)
     }
 
     private var nameMuted: Bool { row.kind != .experimental && !row.enabled }
@@ -175,11 +178,12 @@ struct ControlRowView: View {
                     .accessibilityLabel(row.label).accessibilityValue(spokenState)
             } else {
                 // The asked side while the change waits; the readback decides after. A switch with no reported value is
-                // drawn off and can't be flipped.
+                // drawn off and can't be flipped; a parked-only one while riding is disabled (toggle.setEnabled(usable)),
+                // and the row's line still says to stop.
                 Toggle(row.label, isOn: Binding(get: { shownOn }, set: { flip($0) }))
                     .labelsHidden()
                     .tint(VoltPalette.accent)
-                    .disabled(!row.tappable || row.current == nil && !row.pending)
+                    .disabled(!row.tappable || row.parkedBlocked || row.current == nil && !row.pending)
                     .accessibilityValue(spokenState)
             }
         case .choice, .slider, .topSpeed:
@@ -207,7 +211,8 @@ struct ControlRowView: View {
     /// TalkBack's row: its value, then a short state (confirming, the failure, stop to change, the note).
     private var spokenState: String {
         let value: String
-        if row.kind == .toggle { value = row.current == nil ? ControlsText.notReported : row.current == row.onValue ? L.on : L.off }
+        // A switch speaks the side it shows: the asked one while its change waits.
+        if row.kind == .toggle { value = row.current == nil && !row.pending ? ControlsText.notReported : shownOn ? L.on : L.off }
         else { value = row.currentText ?? ControlsText.notReported }
         let shown = row.lastKnown ? ControlsText.lastKnownValue(value) : value
         let state: String

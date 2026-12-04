@@ -51,6 +51,11 @@ struct LastSeenBannerHost: View {
     /// MainActivity.connect: a simulation reconnects itself; no scooter opens My scooters; a scooter without its owner
     /// key opens Settings; else the active scooter's connection (a Bluetooth wait tries again).
     static func connect(_ model: AppModel, _ router: Router) {
+        // Bluetooth not allowed: a retry fails at once, so Connect opens Volt's Settings, as Home's Allow Bluetooth does.
+        if case .waitingForBluetooth(.unauthorized)? = model.connection?.phase {
+            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            return
+        }
         if let c = model.connection, let id = c.scooterID, AppModel.disconnected(c.phase) || isWaiting(c.phase) {
             if isWaiting(c.phase) { c.retryWaiting() } else { model.connect(id) }
             return

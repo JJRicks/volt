@@ -150,6 +150,31 @@ final class ControlFeedbackTests: XCTestCase {
         XCTAssertNil(rig.row("cruise_control")?.note, "the pill, not the sub-line")
     }
 
+    /// A change queued behind a read, then refused by the gate when its turn came (the scooter started moving): the tap
+    /// was sent, so the row says why (Android's notice) beside its Not confirmed pill (RESULT_CANCELLED), and nothing went
+    /// out. Review F08 at ea1068d3.
+    func testAQueuedChangeTheGateCancelsSaysWhy() {
+        let rig = open()
+        rig.scene.scooter.writeDelayMs = 1_000
+        let before = rig.scene.scooter.written.count
+        while rig.scene.scooter.written.count == before { rig.clock.advance(10) }
+        guard case .sent = rig.panel.change("cruise_control", to: 1) else { return XCTFail("cruise refused") }
+        XCTAssertTrue(rig.scene.scooter.changes.isEmpty, "queued behind the read")
+        // The scooter reports itself moving before the read's reply frees the link.
+        rig.scene.scooter.push(0x92, [0, 0, 1, 150, 0])
+        rig.clock.advance(1_500)
+        guard case .cancelled(feature: "cruise_control", reason: let reason?)? = rig.forward.outcomes.last else {
+            return XCTFail("not cancelled by the gate: \(rig.forward.outcomes)")
+        }
+        XCTAssertEqual(reason, .moving)
+        XCTAssertTrue(rig.scene.scooter.changes.isEmpty, "nothing sent")
+        let row = rig.row("cruise_control")!
+        XCTAssertFalse(row.pending)
+        XCTAssertEqual(row.chip, "Not confirmed")
+        XCTAssertEqual(row.note, ControlsText.reasonMoving, "the row says why")
+        XCTAssertEqual(row.note, "Bring the scooter to a stop first")
+    }
+
     /// The top speed card's status: no "Confirming…" for a tapped speed (its bars spin instead), its failure after.
     func testTopSpeedSaysNothingWhileItsBarsSpin() {
         let rig = open()

@@ -19,6 +19,9 @@ public final class ControlPanel {
         case cancelled
         /// The gate (or the value's builder) refused it: its words.
         case refused(String)
+        /// Queued, then cancelled before sending because the gate refused it while it waited (BleController's
+        /// admitQueuedMutation: RESULT_CANCELLED, and the refusal's notice): its words.
+        case dropped(String)
     }
 
     public struct LockBar: Equatable, Sendable {
@@ -235,7 +238,7 @@ public final class ControlPanel {
         case .notConfirmed(let f, _): feature = f; result = .notConfirmed
         case .cancelled(let f, let reason):
             feature = f
-            result = reason.map { .refused(CapabilityResolver.text($0)) } ?? .cancelled
+            result = reason.map { .dropped(CapabilityResolver.text($0)) } ?? .cancelled
         }
         results[feature] = (result, from.runtime.nowMs)
         if case .confirmed = result {
@@ -299,7 +302,7 @@ public final class ControlPanel {
         case .notConfirmed?, .acceptedUnreadable?: return ControlsText.lockNotConfirmed
         case .cancelled?: return ControlsText.lockConnectionLost
         case .rejected(let code)?: return ControlsText.resultRejected(code)
-        case .refused(let words)?: return words
+        case .refused(let words)?, .dropped(let words)?: return words
         }
     }
 
@@ -414,8 +417,11 @@ public final class ControlPanel {
         let chip = pending == nil ? chipWords(f.key) : nil
         // The top speed card's status line: the failure, else "Unconfirmed here" (TopSpeedCard.refresh); a row's sub-line
         // is controlNote's (the resolver's refusal unless parked, else "Unconfirmed here").
-        let note: String? = kind == .topSpeed ? chip ?? (unconfirmed ? ControlsText.rowUnconfirmed : nil)
-            : live && !decision.parkedOnly && decision.rowRefusal != nil ? decision.reasonText : unconfirmed ? ControlsText.rowUnconfirmed : nil
+        // A change the gate cancelled while it waited said nothing when tapped (the tap was sent): the row says why
+        // (Android's notice) beside its Not confirmed pill.
+        let dropped = pending == nil ? droppedWords(f.key) : nil
+        let note: String? = kind == .topSpeed ? dropped ?? chip ?? (unconfirmed ? ControlsText.rowUnconfirmed : nil)
+            : dropped ?? (live && !decision.parkedOnly && decision.rowRefusal != nil ? decision.reasonText : unconfirmed ? ControlsText.rowUnconfirmed : nil)
         var row = Row(key: f.key, label: f.label, about: f.description, kind: kind, unit: decision.variant?.unit ?? f.unit, options: options,
                       current: current, currentText: current.map { decision.label($0) }, enabled: enabled, pendingValue: pending,
                       note: note)
@@ -452,9 +458,15 @@ public final class ControlPanel {
     private func chipWords(_ key: String) -> String? {
         switch shownResult(key) {
         case .rejected?: return ControlsText.chipRejected
-        case .notConfirmed?, .acceptedUnreadable?, .cancelled?: return ControlsText.chipNotConfirmed
+        case .notConfirmed?, .acceptedUnreadable?, .cancelled?, .dropped?: return ControlsText.chipNotConfirmed
         case .confirmed?, .refused?, nil: return nil
         }
+    }
+
+    /// The words of a change cancelled while it waited (Result.dropped), while its result shows.
+    private func droppedWords(_ key: String) -> String? {
+        if case .dropped(let words)? = shownResult(key) { return words }
+        return nil
     }
 
     private func experimentalRow(_ f: ScooterCommands.Feature, _ s: Session) -> Row {
