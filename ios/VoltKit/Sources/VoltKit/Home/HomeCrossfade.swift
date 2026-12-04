@@ -3,9 +3,10 @@
 // Motion's even fade curve FADE (PathInterpolator .4, 0, .6, 1): the moment arriving fades in from 0, the one leaving
 // fades out from where it is, and any third one (a crossfade cut short) goes at once. Home's first show, and every change
 // with animations off (Reduce Motion on the iPhone, Android's animator scale of 0), are instant. Parked to charging and
-// back is "Plug in" (ChargeTransition), not a crossfade; until it is built it stays instant.
+// back is "Plug in" (ChargeTransition), not a crossfade.
 //
-// Pure: the view gives it the times (ms on any steady clock) and reads the opacities.
+// Pure: the view gives it the times (ms on a steady clock, never the wall clock: a clock set back must not replay a
+// finished crossfade, #776 r2) and reads the opacities.
 
 import Foundation
 
@@ -86,6 +87,11 @@ public struct HomeCrossfade: Equatable, Sendable {
         } else {
             leaving = nil
         }
+    }
+
+    /// A crossfade that has ended lets its leaving moment go (#776 r2): nothing can bring it back.
+    public mutating func finish(_ nowMs: Int64) {
+        if leaving != nil && progress(nowMs) >= 1 { leaving = nil }
     }
 
     /// The crossfade's progress at nowMs, 0 to 1 (1 at rest).

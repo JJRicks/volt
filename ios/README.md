@@ -144,7 +144,11 @@ Settings come from `ModelRegistry`'s per-model rules, with no fallback to the UT
 **How writes are gated.** The app asks the session for a model, control and value (`Session.change(_:to:)`,
 `lock(_:)`). `ControlWriter` asks `MutationGate` (`CapabilityResolver` on this model's rule, fresh status, the motion
 check and the value's domain) and only then builds the frame, through `WireCommands`, whose `WriteOpcode` has no case
-for releasing the scooter (0x50), the PIN (0x63, 0x7A), proximity unlock (0x61), firmware, unbind or reset. The
+for releasing the scooter (0x50), the PIN (0x63, 0x7A), proximity unlock (0x61), firmware, unbind or reset. The Security
+page's writes have their own path (`SecurityWrites.swift`): `Session.readPin`, `setPin`, `enablePin`, `setProximity` and
+`releaseOwner`, each through its own `MutationGate` kind (PIN_READ, PIN_SET, PIN_ENABLE, PROXIMITY, RELEASE: Java's rules,
+`CapabilityResolver.decideRelease` included) and BleController's checks before sending, sealed to its own opcode; firmware,
+unbind and reset still have none. The
 result is a `MutationFrame` with no public initialiser, sent as `OutboundFrame.change`: the session sends one at a
 time, checks it again just before it goes, lets nothing but reads, the owner check and that one change through
 `MutationGate.mayTransmit`, and confirms it by reading the setting back. volt-probe's `ReadOnlyAllowList` is unchanged
@@ -200,7 +204,7 @@ and refuses every such frame.
   value (not finite, beyond a four-byte field (2^32), a percentage outside 0...100) is dropped on restore.
 - **Search lists only what the iPhone draws.** Its index is Android's (HubSearch and HubSearchTables), gated by the
   iPhone's own pages: controls from its ControlPanel snapshot, pages it registers, and rows it draws. A result for a
-  row the iPhone doesn't have yet (the update checks, Map settings, ride auto-save, the headlight and clock rows, the
+  row the iPhone doesn't have yet (the update checks, Map settings' rows (a sheet on the iPhone), ride auto-save, the headlight and clock rows, the
   handlebar PIN, proximity unlock and their link while Security hides them,
   Scooter name until My scooters can rename) is left out (`SearchDestination.notOnPhone`, which SearchTests checks is
   still missing, and every result for a row must land on a row its page draws); Language is listed once Settings

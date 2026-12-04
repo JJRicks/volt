@@ -518,7 +518,7 @@ final class DashboardReadingsTests: XCTestCase {
         for frame in scene.scooter.written {
             switch frame.kind {
             case .ownerCheck, .challengeReply, .read: break
-            case .change: XCTFail("the app shell never sends a change: \(frame)")
+            case .change, .pinRead: XCTFail("the app shell never sends a change: \(frame)")
             }
         }
     }

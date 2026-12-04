@@ -22,6 +22,8 @@ struct ControlsView: View {
         VoltPage(title: page == HubPages.controls ? L.controlsTitle : HubPages.title(page) ?? L.controlsTitle, page: page) {
             if let c = model.connection {
                 ControlsList(connection: c, page: page, exitSimulation: { model.exitSimulation(); router.path = [] })
+                // Scooter › Security's own part under its rows (Views/Security): the PIN and proximity unlock.
+                if page == HubPages.security { SecuritySection(connection: c) }
             } else {
                 LastSeenBannerHost(page: page)
                 if page == HubPages.security { SecurityLockBar(connection: nil).searchAnchor("lock") }

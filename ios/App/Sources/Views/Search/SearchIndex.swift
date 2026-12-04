@@ -124,7 +124,7 @@ enum SearchDestination {
         HubSearchTables.settingCheckUpdates,
         HubSearchTables.settingAutoSave,           // ride auto-save isn't on the iPhone yet
         HubSearchTables.settingAutoSaveFolder,
-        HubSearchTables.settingMapStyle,           // Map settings aren't on the iPhone yet
+        HubSearchTables.settingMapStyle,           // Map settings is a sheet over Recording settings (#800): no row to land on
         HubSearchTables.settingJustBackMap,
         HubSearchTables.settingMapStorage,
         "pin", "proximity_key",                    // Security hides the handlebar PIN and proximity unlock for now
