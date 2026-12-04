@@ -24,6 +24,9 @@ final class WidgetsHomeTests: XCTestCase {
 
     func testHomeStyleIsStoredUnderAndroidsKeys() {
         XCTAssertFalse(model.widgetsHome, "a new iPhone installation: Clean")
+        XCTAssertEqual(settings.string(forKey: "home_style"), "clean", "the launch seed stores Clean (#745 review: pre-Hub restores)")
+        XCTAssertEqual(settings.string(forKey: "home_style_origin"), "install")
+        XCTAssertFalse(settings.bool(forKey: "home_style_chosen"), "unchosen, as a new Android phone whose setup skipped the style")
         model.setWidgetsHome(true)
         XCTAssertTrue(model.widgetsHome)
         XCTAssertEqual(settings.string(forKey: "home_style"), "widgets")
@@ -146,5 +149,98 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertEqual(GaugeWidget.fraction(nil, minimum: 0, maximum: 50), 0)
         XCTAssertEqual(GaugeWidget.fraction(80, minimum: 0, maximum: 50), 1)
         XCTAssertEqual(GaugeWidget.fraction(-5, minimum: 0, maximum: 50), 0)
+    }
+
+    // MARK: editing (Widgets PR 2)
+
+    private func savedEditor() throws -> (WidgetsEditor, SavedScooter) {
+        let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+        model.store.put(scooter)
+        model.showIdle(scooter.id)
+        let editor = model.widgetsEditor(for: try XCTUnwrap(model.connection))
+        editor.grid = DashboardEdits.GridContext(columns: 2, widthDp: 361, textScale: 1)
+        editor.displayed = editor.config.layout(2, nil)
+        return (editor, scooter)
+    }
+
+    /// The pencil and Done: editing is kept under Android's dashboard_editing; each session's history starts empty.
+    func testEditingIsKeptAndEachSessionStartsAFreshHistory() throws {
+        let (editor, scooter) = try savedEditor()
+        XCTAssertFalse(editor.editing)
+        editor.toggleEditing()
+        XCTAssertTrue(editor.editing)
+        XCTAssertTrue(settings.bool(forKey: "dashboard_editing"))
+        let tiles = try XCTUnwrap(editor.config.widgets.first { $0.type == "tiles" })
+        editor.move(tiles, column: 0, row: 0)
+        XCTAssertTrue(editor.canUndo)
+        editor.toggleEditing()
+        XCTAssertFalse(settings.bool(forKey: "dashboard_editing"))
+        XCTAssertFalse(editor.canUndo, "Done ends the history")
+        model.forgetDashboards()
+        settings.set(true, forKey: "dashboard_editing")
+        model.showIdle(scooter.id)
+        XCTAssertTrue(model.widgetsEditor(for: try XCTUnwrap(model.connection)).editing, "a relaunch keeps editing on")
+    }
+
+    /// A move is saved in Android's text, undone and redone (DashboardEditHistory), and nothing moves outside editing.
+    func testMoveUndoRedoAreSaved() throws {
+        let (editor, scooter) = try savedEditor()
+        let key = "dashboard_v1_" + scooter.id.uuidString
+        let before = try XCTUnwrap(settings.string(forKey: key))
+        let tiles = try XCTUnwrap(editor.config.widgets.first { $0.type == "tiles" })
+        editor.move(tiles, column: 0, row: 0)
+        XCTAssertEqual(settings.string(forKey: key), before, "not editing: nothing moves")
+        editor.toggleEditing()
+        editor.move(tiles, column: 0, row: 0)
+        let moved = try XCTUnwrap(settings.string(forKey: key))
+        XCTAssertNotEqual(moved, before)
+        XCTAssertEqual(editor.config.layout(2, nil).first { $0.id == tiles.id }?.y, 0)
+        editor.step(forward: false)
+        XCTAssertEqual(settings.string(forKey: key), before, "Undo saves the layout before the move")
+        XCTAssertTrue(editor.canRedo)
+        editor.step(forward: true)
+        XCTAssertEqual(settings.string(forKey: key), moved)
+    }
+
+    /// Add widget puts the new card at the end, Remove and Duplicate are single steps, and the palette's limit holds.
+    func testAddRemoveDuplicate() throws {
+        let (editor, _) = try savedEditor()
+        editor.toggleEditing()
+        let count = editor.config.widgets.count
+        let gauge = try XCTUnwrap(editor.add("gauge"))
+        XCTAssertEqual(editor.config.widgets.count, count + 1)
+        XCTAssertEqual(editor.config.widgets.last?.id, gauge.id)
+        editor.duplicate(gauge)
+        XCTAssertEqual(editor.config.widgets.count, count + 2)
+        editor.remove(gauge)
+        XCTAssertEqual(editor.config.widgets.count, count + 1)
+        XCTAssertFalse(editor.config.widgets.contains { $0.id == gauge.id })
+        editor.step(forward: false)
+        XCTAssertTrue(editor.config.widgets.contains { $0.id == gauge.id }, "Undo brings the removed card back")
+        while !editor.full { XCTAssertNotNil(editor.add("note")) }
+        XCTAssertNil(editor.add("note"), "at the limit nothing is added")
+    }
+
+    /// #745 review: Setting tiles follow a model identified after Home first read the dashboard (never mid-edit).
+    func testSettingTilesFollowALaterModel() throws {
+        let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "")
+        model.store.put(scooter)
+        model.showIdle(scooter.id)
+        let c = try XCTUnwrap(model.connection)
+        let editor = model.widgetsEditor(for: c)
+        let before = editor.config.widgets.first { $0.type == "shortcuts" }?.quickActions
+        var known = scooter
+        known.advertisedPid = "24431"
+        model.store.put(known)
+        let after = model.widgetsEditor(for: c).config.widgets.first { $0.type == "shortcuts" }?.quickActions
+        XCTAssertNotEqual(before, after, "the GT3 Max's own Setting tiles")
+        XCTAssertEqual(after, ModelTiles.settingTiles(model.homeDescriptor))
+    }
+
+    /// #745 review F04: Odometer and Range carry their metric number, so their gauges place it on the metric bounds.
+    func testOdometerAndRangeCarryTheirMetricNumber() {
+        let v = WidgetReadings.Value(ReadingValue(number: "12.4", unit: "mi", raw: 20, live: true))
+        XCTAssertEqual(v.metric, 20)
+        XCTAssertNil(WidgetReadings.Value(ReadingValue(number: nil, unit: "", raw: nil, live: false)).metric)
     }
 }

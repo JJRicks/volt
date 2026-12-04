@@ -191,21 +191,30 @@ struct DashboardContent: View {
         switch look {
         case .volt:
             WidgetsRidesReader(rides: model.rides) { rides in
-                VoltDashboard(state: state, retry: state.bluetooth == .unauthorized ? openSettings : retry, exitSimulation: { model.exitSimulation(); router.path = [] },
-                              lock: { connection.lock($0) }, switchChargeTime: { connection.switchChargeTime() },
-                              cancel: { model.disconnect() }, dismissNote: { connection.dismissNote() },
-                              openScooters: { router.path = [.settings, .scooters] },
-                              openSettings: { router.path = [.settings] },
-                              quickActions: AnyView(CleanHomeQuick(connection: connection, rides: model.rides, schedule: model.chargeSchedule)),
-                              connection: connection, allowBluetooth: openSettings,
-                              widgets: model.widgetsHome ? model.dashboard(for: connection) : nil,
-                              widgetActions: widgetActions(state, rides),
-                              openRide: { RidingHost.shared.open(model) }) // DashboardScreen host::openRiding: riding mode
+                if let editor = model.widgetsHome ? model.widgetsEditor(for: connection) : nil {
+                    WidgetsEditorReader(editor: editor) { voltDashboard(state, rides, editor) }
+                } else {
+                    voltDashboard(state, rides, nil)
+                }
             }
         case .ios: IOSDashboard(state: state, retry: retry, dismissNote: { connection.dismissNote() })
         }
         }
         // The connection's haptics are Android's connection cues (ConnectionCues, at the app's root).
+    }
+
+    private func voltDashboard(_ state: DashboardState, _ rides: RideController, _ editor: WidgetsEditor?) -> some View {
+        VoltDashboard(state: state, retry: state.bluetooth == .unauthorized ? openSettings : retry, exitSimulation: { model.exitSimulation(); router.path = [] },
+                      lock: { connection.lock($0) }, switchChargeTime: { connection.switchChargeTime() },
+                      cancel: { model.disconnect() }, dismissNote: { connection.dismissNote() },
+                      openScooters: { router.path = [.settings, .scooters] },
+                      openSettings: { router.path = [.settings] },
+                      quickActions: AnyView(CleanHomeQuick(connection: connection, rides: model.rides, schedule: model.chargeSchedule)),
+                      connection: connection, allowBluetooth: openSettings,
+                      widgets: editor,
+                      widgetActions: widgetActions(state, rides),
+                      openRide: { RidingHost.shared.open(model) }, // DashboardScreen host::openRiding: riding mode
+                      openHomeStyle: { router.path = [.settings, Route(HubPages.settingsHome)] })
     }
 
     /// What Widgets Home's cards do (DashboardScreen's Actions): the lock, Connect and Cancel as the lock bar does them,
@@ -253,6 +262,13 @@ struct DashboardContent: View {
     private func openSettings() {
         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
     }
+}
+
+/// Redraws Home as Widgets Home's editor changes (editing, undo and redo, the grid).
+struct WidgetsEditorReader<Content: View>: View {
+    @ObservedObject var editor: WidgetsEditor
+    @ViewBuilder let content: () -> Content
+    var body: some View { content() }
 }
 
 /// A reading's number and unit, or a dash.

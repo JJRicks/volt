@@ -18,7 +18,14 @@ final class WidgetsEditor: ObservableObject {
     /// The move or resize under way.
     @Published private(set) var gesture: DashboardEdits.Gesture?
 
-    init(config: DashboardConfig) { self.config = config }
+    /// Where editing is kept across launches (Android's dashboard_editing, this device only); nil keeps it in memory.
+    private let remember: ((Bool) -> Void)?
+
+    init(config: DashboardConfig, editing: Bool = false, remember: ((Bool) -> Void)? = nil) {
+        self.config = config
+        self.editing = editing
+        self.remember = remember
+    }
 
     private func changed() { revision += 1 }
 
@@ -27,6 +34,7 @@ final class WidgetsEditor: ObservableObject {
         cancelGesture()
         history.clear()
         editing.toggle()
+        remember?(editing)
         changed()
     }
 

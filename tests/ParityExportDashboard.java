@@ -675,9 +675,9 @@ final class ParityExportDashboard {
         "[{\"id\":\"c1\",\"type\":\"capacity\",\"title\":\"Capacity experiment\",\"color\":9,\"window\":10,\"min\":5,\"max\":5,\"advertisedWh\":20000},"
                 + "{\"id\":\"c2\",\"type\":\"capacity\",\"title\":\"Mine\",\"color\":-3,\"window\":99999999999999,\"min\":-1.5,\"max\":12.25,\"advertisedWh\":512.5},"
                 + "{\"id\":\"g1\",\"type\":\"gauge\",\"min\":\"2\",\"max\":\"8.5\",\"color\":\"2\",\"window\":\"60000\",\"showDisconnect\":\"false\",\"absoluteAxis\":\"TRUE\"}]",
-        // Unknown types, duplicate ids, a long id, a missing id, quick actions to normalize, too many keys, bad layouts.
+        // Unknown types, duplicate ids, a long id, blank ids, a missing id, quick actions to normalize, too many keys, bad layouts.
         "[{\"id\":\"u1\",\"type\":\"radar\"},{\"id\":\"q1\",\"type\":\"quick\",\"quickActions\":[\"bogus\",\"rides\",\"rides\",7,\"lights\",\"stats\",\"controls\",\"more:App\",\"more:Data\",\"more:Lab\",\"section:Ride\",\"charge_done_by\"]},"
-                + "{\"id\":\"q1\",\"type\":\"note\"},{\"id\":\"" + repeat("x", 81) + "\",\"type\":\"note\"},"
+                + "{\"id\":\"q1\",\"type\":\"note\"},{\"id\":\"" + repeat("x", 81) + "\",\"type\":\"note\"},{\"id\":\" \",\"type\":\"note\"},{\"id\":\"\",\"type\":\"trip\"},"
                 + "{\"id\":\"s1\",\"type\":\"shortcuts\",\"quickActions\":[]},{\"id\":\"s2\",\"type\":\"shortcuts\",\"quickActions\":[\"feature:headlight\",\"feature:cruise_control\",\"lights\",\"rides\",\"stats\"]},"
                 + "{\"id\":\"k1\",\"type\":\"readings\",\"keys\":[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"h\",\"i\",\"j\",\"k\",\"l\",\"m\",\"n\"],"
                 + "\"layouts\":{\"1\":[0,0,1],\"2\":[1,2,1,3],\"7\":[0,0,1,1],\"x\":[0,0,1,1],\"3\":[-4,999,9,40]},\"expandedLayouts\":{}}]",

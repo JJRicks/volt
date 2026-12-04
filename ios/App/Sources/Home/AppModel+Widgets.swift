@@ -41,6 +41,8 @@ extension AppModel {
 
     private final class WidgetsState {
         var editors: [String: WidgetsEditor] = [:]
+        /// The Setting tiles each dashboard last followed (DashboardScreen.modelIdentity).
+        var modelTiles: [String: [String]] = [:]
         let simulationStore = MemoryDashboardStore()
     }
 
@@ -71,16 +73,28 @@ extension AppModel {
     func dashboard(for c: ScooterConnection) -> DashboardConfig { widgetsEditor(for: c).config }
 
     /// The dashboard with its editing session (WidgetsEditor), one per scooter.
-        func widgetsEditor(for c: ScooterConnection) -> WidgetsEditor {
+    func widgetsEditor(for c: ScooterConnection) -> WidgetsEditor {
         let profile = c.isSimulated ? "simulation" : (c.scooterID?.uuidString ?? "unconfigured")
-        if let editor = widgetsState.editors[profile] { return editor }
-        let store: DashboardStore = c.isSimulated ? widgetsState.simulationStore : UserDefaultsDashboardStore(settings)
         let tiles = ModelTiles.settingTiles(homeDescriptor)
+        if let editor = widgetsState.editors[profile] {
+            // This scooter's model became known (or changed): its untouched default tiles follow, but never mid-edit
+            // (DashboardScreen.refresh's reconcileModelTiles).
+            if !editor.editing, widgetsState.modelTiles[profile] != tiles {
+                widgetsState.modelTiles[profile] = tiles
+                editor.config.setModelTiles(tiles)
+                if editor.config.adaptSettingTiles(tiles, ModelTiles.previousSettingTiles(homeDescriptor)) { editor.config.save() }
+            }
+            return editor
+        }
+        let store: DashboardStore = c.isSimulated ? widgetsState.simulationStore : UserDefaultsDashboardStore(settings)
         let config = DashboardConfig(store: store, profileId: profile, expanded: false, modelTiles: tiles)
         // A model learned since the defaults were made: Setting tiles still on the release pair become the model's own.
         if config.adaptSettingTiles(tiles, ModelTiles.previousSettingTiles(homeDescriptor)) { config.save() }
-        let editor = WidgetsEditor(config: config)
+        // Editing stays on across launches as Android's dashboard_editing (app_settings, this device only) keeps it.
+        let key = PrefsRegistry.App.dashboardEditing.name
+        let editor = WidgetsEditor(config: config, editing: settings.bool(forKey: key)) { [settings] in settings.set($0, forKey: key) }
         widgetsState.editors[profile] = editor
+        widgetsState.modelTiles[profile] = tiles
         return editor
     }
 

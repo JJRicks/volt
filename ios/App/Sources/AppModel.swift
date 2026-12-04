@@ -66,6 +66,9 @@ final class AppModel: ObservableObject {
          makeScheduler: @escaping () -> SessionScheduler = { DispatchSessionScheduler() },
          policyClock: SessionScheduler? = nil, ridesRoot: URL? = nil, phoneHardware: PhoneSensorHardware? = nil) {
         self.settings = settings
+        // Home style's seed (HomeStyleChoice.seed): a new installation stores Clean, unchosen, origin install.
+        for (key, value) in HomeStyleChoice.seed(storedStyle: settings.string(forKey: HomeStyleChoice.key),
+                                                 storedOrigin: settings.string(forKey: HomeStyleChoice.originKey)) { settings.set(value, forKey: key) }
         maintenance = MaintenanceBook(storage: UserDefaultsMaintenanceStorage(settings))
         self.policyClock = policyClock ?? DispatchSessionScheduler()
         rides = RideController(root: ridesRoot ?? RideController.applicationSupport(), settings: settings, clock: self.policyClock)

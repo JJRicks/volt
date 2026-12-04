@@ -91,7 +91,8 @@ struct WidgetCard: View {
                         .lineLimit(1).minimumScaleFactor(0.8).accessibilityHidden(true)
                 }
                 LockBarView(bar: bar, connect: actions.connect, connectTitle: actions.connectTitle, toggle: actions.lock,
-                            cancel: widget.showDisconnect ? actions.cancel : nil, wordInside: false)
+                            // Cancel shows while connecting whatever the Disconnect option (updateConnectionAction: !ready || show).
+                            cancel: actions.cancel, wordInside: false)
             }
         case "overview": OverviewWidget(readings: readings, keys: WidgetReadings.limited(widget.keys, 0), descriptor: actions.descriptor)
         case "tiles": ReadingTilesWidget(readings: readings, keys: WidgetReadings.limited(widget.keys, 1))
@@ -199,8 +200,14 @@ struct WidgetReadings {
     /// readingCaption's rungs: the full name, ScooterReadingLabels' normal and compact names, each once.
     func rungs(_ key: String) -> [String] {
         let full = label(key)
-        let normal = ScooterReadingLabels.label(key, fallback: full)
-        let compact = ScooterReadingLabels.compact(key, fallback: normal)
+        var normal = ScooterReadingLabels.label(key, fallback: full)
+        var compact = ScooterReadingLabels.compact(key, fallback: normal)
+        // A current without direction keeps saying so on narrow cards too (#745 review: the shorter names dropped it).
+        if !connection.readings.currentSigned, key == "current_a" || key == "power_w" {
+            let note = " (" + L.directionUnknown + ")"
+            if !normal.hasSuffix(note) { normal += note }
+            if !compact.hasSuffix(note) { compact += note }
+        }
         var out: [String] = []
         for r in [full, normal, compact] where !out.contains(r) { out.append(r) }
         return out
@@ -236,6 +243,8 @@ extension WidgetReadings.Value {
         text = t.joined
         live = t.live
         has = t.hasValue
+        // Odometer and Range: the stored metric number (km), as Gauge.onDraw places it on the metric bounds (#745 F04).
+        metric = t.hasValue ? v.raw : nil
     }
 }
 
@@ -249,11 +258,17 @@ struct WidgetValueText: View {
 
     var body: some View {
         let color: Color = accent && value.live ? VoltPalette.accentText : value.live || !value.has ? VoltPalette.text : VoltPalette.stale
-        HStack(alignment: .firstTextBaseline, spacing: 3) {
-            Text(value.shown.number).font(VoltTypeSpec(.bold, size, .title2).font)
-            if !value.shown.unit.isEmpty { Text(value.shown.unit).font(VoltTypeSpec(.semibold, max(10, size * 0.55), .footnote).font) }
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(value.shown.number).font(VoltTypeSpec(.bold, size, .title2).font)
+                if !value.shown.unit.isEmpty { Text(value.shown.unit).font(VoltTypeSpec(.semibold, max(10, size * 0.55), .footnote).font) }
+            }
+            .foregroundStyle(color)
+            // Both units: the metric reading on its own line under it (ReadingUnits.gaugeParts), as the Home tiles draw it.
+            if !value.shown.secondary.isEmpty {
+                Text(value.shown.secondary).font(VoltTypeSpec(.semibold, max(10, size * 0.55), .footnote).font).foregroundStyle(VoltPalette.muted)
+            }
         }
-        .foregroundStyle(color)
         .lineLimit(1)
         .minimumScaleFactor(minimum / size)
         .accessibilityElement(children: .ignore)

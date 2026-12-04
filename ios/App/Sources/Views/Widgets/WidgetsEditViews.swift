@@ -4,6 +4,7 @@
 // Add widget list; and the Layout sheet (Home style, columns, the three saved layouts, Restore default widgets).
 
 import SwiftUI
+import UIKit
 import VoltKit
 
 // MARK: header
@@ -78,6 +79,13 @@ struct WidgetsEditTools: View {
         .padding(.top, 2).padding(.bottom, 12)
         .sheet(isPresented: $adding) { WidgetsPaletteSheet(editor: editor) }
         .sheet(isPresented: $arranging) { WidgetsLayoutSheet(editor: editor, openHomeStyle: openHomeStyle) }
+        #if DEBUG
+        .onAppear {
+            let screen = RenderSetup.current?.screen
+            if screen == "widgets-edit-add" { DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { adding = true } }
+            if screen == "widgets-edit-layout" { DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { arranging = true } }
+        }
+        #endif
     }
 
     private func tool(_ symbol: String, _ title: String, _ action: @escaping () -> Void) -> some View {
@@ -101,26 +109,25 @@ struct WidgetsEditTools: View {
 // MARK: a card's controls
 
 /// The editor bar (Tile's EditorBar): the grip, Duplicate and Remove as solid squares at the card's top.
-struct WidgetEditBar: View {
+struct WidgetEditBar<Grip: View>: View {
     @ObservedObject var editor: WidgetsEditor
     let widget: DashboardConfig.Widget
     let width: CGFloat
-    let position: () -> Void
+    @ViewBuilder let grip: Grip
 
     var body: some View {
         let name = DashboardConfig.displayTitle(widget)
         let canCopy = DashboardEdits.canDuplicate(editor.config, widget)
         let roomy = width >= 144
         HStack(spacing: 4) {
-            WidgetEditSquare(symbol: "line.3.horizontal", ink: VoltPalette.surface, label: TextCatalog.string("dashboard_move_widget_named", name),
-                             action: position)
+            grip
             if roomy {
                 Spacer(minLength: 0)
                 WidgetEditSquare(symbol: "plus.square.on.square", ink: VoltPalette.surface, label: TextCatalog.string("dashboard_duplicate_named", name)) {
                     editor.duplicate(widget)
                 }
                 .disabled(!canCopy).opacity(canCopy ? 1 : 0.42)
-                WidgetEditSquare(symbol: "trash", ink: VoltPalette.accentDeep, label: TextCatalog.string("dashboard_remove_named", name)) {
+                WidgetEditSquare(symbol: "trash", ink: WidgetEditSquareLook.removeInk, label: TextCatalog.string("dashboard_remove_named", name)) {
                     editor.remove(widget)
                 }
             } else {
@@ -140,6 +147,9 @@ struct WidgetEditBar: View {
 }
 
 struct WidgetEditSquareLook: View {
+    /// Remove's glyph: Android's accentDeep (#A8161C light, #B81B22 dark).
+    static let removeInk = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0xB8 / 255, green: 0x1B / 255, blue: 0x22 / 255, alpha: 1)
+        : UIColor(red: 0xA8 / 255, green: 0x16 / 255, blue: 0x1C / 255, alpha: 1) })
     let symbol: String
     let ink: Color
     var body: some View {
@@ -162,19 +172,13 @@ struct WidgetEditSquare: View {
     }
 }
 
-/// The corner handle (Tile's cornerHandle): drag to resize; a tap opens the Size picker.
+/// The corner handle (Tile's cornerHandle): drag to resize; a tap opens the Size picker (the grid adds both).
 struct WidgetCornerHandle: View {
-    let name: String
-    let action: () -> Void
     var body: some View {
-        Button(action: action) {
-            Image(systemName: "arrow.down.right").font(.system(size: 13, weight: .bold)).foregroundStyle(VoltPalette.surface)
-                .frame(width: 26, height: 26)
-                .background(Circle().fill(VoltPalette.text))
-                .frame(width: 44, height: 44).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(TextCatalog.string("dashboard_resize_widget_named", name))
+        Image(systemName: "arrow.down.right").font(.system(size: 13, weight: .bold)).foregroundStyle(VoltPalette.surface)
+            .frame(width: 26, height: 26)
+            .background(Circle().fill(VoltPalette.text))
+            .frame(width: 44, height: 44).contentShape(Rectangle())
     }
 }
 
@@ -344,8 +348,8 @@ struct WidgetsLayoutSheet: View {
                     Button { dismiss(); editor.endEditing(); openHomeStyle() } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(TextCatalog.string("hub_settings_home_style")).foregroundStyle(VoltPalette.text)
-                                Text(TextCatalog.string("hub_home_style_widgets")).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                                Text(TextCatalog.string("home_style_title")).foregroundStyle(VoltPalette.text)
+                                Text(TextCatalog.string("home_style_widgets")).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
                             }
                             Spacer()
                             Image(systemName: "chevron.right").foregroundStyle(VoltPalette.muted)

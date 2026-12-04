@@ -358,7 +358,8 @@ public final class DashboardConfig {
         for i in 0..<min(32, a.count) {
             let o = try a.javaObject(i)
             let type = try o.getString("type"), id = try o.getString("id")
-            if !types.contains(type) || id.utf16.count > 80 || seen.contains(id) { continue }
+            // A blank id would fail the layout and empty the whole grid: that one widget is left out (#745 review).
+            if !types.contains(type) || id.utf16.count > 80 || JavaText.trim(id).isEmpty || seen.contains(id) { continue }
             seen.insert(id)
             let w = Widget(id: id, type: type)
             w.title = o.optString("title", w.title)
