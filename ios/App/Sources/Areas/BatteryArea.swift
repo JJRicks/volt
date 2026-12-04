@@ -9,6 +9,9 @@ extension Route {
     static let battery = Route(HubPages.battery)
     /// Charge history & recordings (HubPages.BATTERY_HISTORY), a sub-page of Battery & charging.
     static let batteryHistory = Route(HubPages.batteryHistory)
+    /// The same page, opened by the charge invite's Record this charge: it asks to record this charge as it opens
+    /// (MoreScreen.openHeld). Still the Charge history page to the router and the away rule.
+    static let batteryHistoryRecord = Route(HubPages.batteryHistory, item: "record")
     /// The recordings list and one recording's details: Android's ChargeHistoryDialog (a dialog over Charge history,
     /// so leaving over them keeps the page, as SubPageAway's own dialogs do).
     static let chargeRecordingsPage = "battery.history.recordings", chargeRecordingPage = "battery.history.recordings.detail"
@@ -47,7 +50,7 @@ final class BatteryArea: VoltArea {
         // Estimates & charger, and Charge history & recordings (MoreScreen's charging section).
         r.page(HubPages.batteryModes) { _ in ControlsView(page: HubPages.batteryModes) }
         r.page(HubPages.batteryEstimates) { _ in BatteryEstimatesView() }
-        r.page(HubPages.batteryHistory) { _ in ChargeHistoryPage() }
+        r.page(HubPages.batteryHistory) { route in ChargeHistoryPage(recordOnOpen: route == .batteryHistoryRecord) }
         r.page(Route.chargeRecordingsPage) { route in ChargeRecordingsRoute(profile: route.item ?? "") }
         r.page(Route.chargeRecordingPage) { route in ChargeRecordingRoute(id: route.item ?? "") }
         r.subject(HubPages.battery, opens: .battery, summary: { $0.batterySummary() })
