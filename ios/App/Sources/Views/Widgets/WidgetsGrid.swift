@@ -56,39 +56,75 @@ struct WidgetsGrid: View {
 
     var body: some View {
         let _ = editor.revision
-        let scale = WidgetsGrid.textScale(typeSize)
-        let shown = cells(scale: scale)
-        let columns = editor.gesture?.columns ?? editor.grid.columns
+        let g: GridLayout = gridLayout()
+        return pickers(placed(stack(g), g))
+    }
+
+    /// What one drawing of the grid needs: the cells, the cards by id, the cell size and the rows they take.
+    struct GridLayout {
+        let shown: [DashboardLayout.Cell]
+        let byId: [String: DashboardConfig.Widget]
+        let measure: Measure
+        let rows: Int
+    }
+
+    private func gridLayout() -> GridLayout {
+        let scale: CGFloat = WidgetsGrid.textScale(typeSize)
+        let shown: [DashboardLayout.Cell] = cells(scale: scale)
+        let columns: Int = editor.gesture?.columns ?? editor.grid.columns
         let columnWidth: CGFloat = max(1, (width + WidgetsGrid.gap) / CGFloat(columns))
         let rowHeight: CGFloat = 64 * max(1, scale)
-        let rows: Int = shown.map { $0.y + $0.h }.max() ?? 0
-        let byId: [String: DashboardConfig.Widget] = Dictionary(editor.config.widgets.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let measure = Measure(columnWidth: columnWidth, rowHeight: rowHeight)
+        let bottoms: [Int] = shown.map { (c: DashboardLayout.Cell) -> Int in c.y + c.h }
+        var byId: [String: DashboardConfig.Widget] = [:]
+        for widget in editor.config.widgets where byId[widget.id] == nil { byId[widget.id] = widget }
+        return GridLayout(shown: shown, byId: byId, measure: Measure(columnWidth: columnWidth, rowHeight: rowHeight), rows: bottoms.max() ?? 0)
+    }
+
+    /// The cards over the moving card's preview outline.
+    private func stack(_ g: GridLayout) -> some View {
         ZStack(alignment: .topLeading) {
             Color.clear
-            if let target = editor.gesture?.requested {
-                previewOutline(WidgetsGrid.frame(target, columnWidth: columnWidth, rowHeight: rowHeight))
+            preview(g.measure)
+            ForEach(g.shown, id: \.id) { (cell: DashboardLayout.Cell) in cellCard(cell, g) }
+        }
+    }
+
+    @ViewBuilder
+    private func preview(_ measure: Measure) -> some View {
+        if let target = editor.gesture?.requested {
+            previewOutline(WidgetsGrid.frame(target, columnWidth: measure.columnWidth, rowHeight: measure.rowHeight))
+        }
+    }
+
+    @ViewBuilder
+    private func cellCard(_ cell: DashboardLayout.Cell, _ g: GridLayout) -> some View {
+        if let widget = g.byId[cell.id] { card(widget, cell: cell, measure: g.measure) }
+    }
+
+    /// The grid's size, coordinate space, measured width, motion and haptics.
+    private func placed<V: View>(_ grid: V, _ g: GridLayout) -> some View {
+        let height: CGFloat = max(100, (CGFloat(g.rows) * g.measure.rowHeight).rounded())
+        let motion: Animation? = reduceMotion ? nil : .easeOut(duration: 0.15)
+        return grid
+            .frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
+            .coordinateSpace(name: WidgetsGrid.space)
+            .onGeometryChange(for: CGFloat.self) { (p: GeometryProxy) -> CGFloat in p.size.width } action: { (w: CGFloat) in width = w }
+            .animation(motion, value: editor.revision)
+            // Haptics as Android's: a lift as a card is taken, a tick at each new cell (Haptics.lift, Haptics.tick).
+            .voltSensoryFeedback(.impact(weight: .medium), trigger: editor.gesture?.id) { (_: String?, new: String?) -> Bool in new != nil }
+            .voltSensoryFeedback(.selection, trigger: editor.gesture?.requested) { (old: DashboardLayout.Cell?, new: DashboardLayout.Cell?) -> Bool in
+                old != nil && new != nil
             }
-            ForEach(shown, id: \.id) { cell in
-                if let widget = byId[cell.id] {
-                    card(widget, cell: cell, measure: measure)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: max(100, (CGFloat(rows) * rowHeight).rounded()), alignment: .topLeading)
-        .coordinateSpace(name: WidgetsGrid.space)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: editor.revision)
-        // Haptics as Android's: a lift as a card is taken, a tick at each new cell (Haptics.lift, Haptics.tick).
-        .voltSensoryFeedback(.impact(weight: .medium), trigger: editor.gesture?.id) { _, new in new != nil }
-        .voltSensoryFeedback(.selection, trigger: editor.gesture?.requested) { old, new in old != nil && new != nil }
-        .accessibilityIdentifier("widgets-grid")
-        .sheet(item: Binding(get: { sizing.map(WidgetRef.init) }, set: { sizing = $0?.widget })) { ref in
-            WidgetSizeSheet(editor: editor, widget: ref.widget)
-        }
-        .sheet(item: Binding(get: { placing.map(WidgetRef.init) }, set: { placing = $0?.widget })) { ref in
-            WidgetPositionSheet(editor: editor, widget: ref.widget)
-        }
+            .accessibilityIdentifier("widgets-grid")
+    }
+
+    /// The Size and Position pickers the cards open.
+    private func pickers<V: View>(_ grid: V) -> some View {
+        let sizingRef = Binding<WidgetRef?>(get: { sizing.map(WidgetRef.init) }, set: { sizing = $0?.widget })
+        let placingRef = Binding<WidgetRef?>(get: { placing.map(WidgetRef.init) }, set: { placing = $0?.widget })
+        return grid
+            .sheet(item: sizingRef) { (ref: WidgetRef) in WidgetSizeSheet(editor: editor, widget: ref.widget) }
+            .sheet(item: placingRef) { (ref: WidgetRef) in WidgetPositionSheet(editor: editor, widget: ref.widget) }
     }
 
     struct Measure { let columnWidth: CGFloat, rowHeight: CGFloat }
