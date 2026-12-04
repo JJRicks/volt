@@ -691,19 +691,26 @@ struct ChargePanel: View {
                     .accessibilityIdentifier("charge-history-expand")
                 }
             }
-            SeriesChips(data: data, chosen: chosen) { key, on in
-                var next = chosen
-                if on { next.insert(key) } else { next.remove(key) }
-                chosenRaw = data.map(\.key).filter(next.contains).joined(separator: ",")
+            // Full screen (Panel's full): the series and the note scroll in 112 dp, the chart takes the height left, the
+            // readings 104 dp.
+            Group {
+                if full {
+                    ScrollView { controls(data, chosen) }.frame(height: 112)
+                } else {
+                    controls(data, chosen)
+                }
             }
-            Text(comparisonNote).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
-            ChargeChart(series: shown, cursor: $cursor, from: span.from, to: span.to)
-                .frame(height: full ? 420 : 280)
+            ChargeChart(series: shown, cursor: $cursor, from: span.from, to: span.to,
+                        pan: { fraction in viewport = ChargePanel.panned(viewport, duration: duration, fraction: fraction) },
+                        pinch: { amount, focus in viewport = ChargePanel.zoomed(viewport, duration: duration, amount: amount, focus: focus) })
+                .frame(height: full ? nil : 280)
+                .frame(maxHeight: full ? .infinity : nil)
                 .accessibilityLabel(L.chargeChart)
                 .accessibilityValue(spokenSummary)
                 .accessibilityAction(named: TextCatalog.string("stats_charge_zoom_in")) { zoom(2, span) }
                 .accessibilityAction(named: TextCatalog.string("stats_charge_zoom_out")) { zoom(0.5, span) }
             ReadingsAtCursor(series: shown, history: history, time: cursor ?? shown.first?.chart.values.last?.time ?? 0)
+                .frame(height: full ? 104 : nil, alignment: .top)
             // The zoom row: 48 dp buttons sharing the width, 3 dp either side of each (Panel: −, Fit, +).
             HStack(spacing: 6) {
                 Button("−") { zoom(0.5, span) }.buttonStyle(VoltSecondaryButtonStyle())
@@ -727,6 +734,35 @@ struct ChargePanel: View {
         .fullScreenCover(isPresented: $expanded) {
             ExpandedChargePanel(session: session, opening: (viewport, cursor)) { v, c in viewport = v; cursor = c }
         }
+    }
+
+    @ViewBuilder private func controls(_ data: [ChargeChartData.Series], _ chosen: Set<String>) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SeriesChips(data: data, chosen: chosen) { key, on in
+                var next = chosen
+                if on { next.insert(key) } else { next.remove(key) }
+                chosenRaw = data.map(\.key).filter(next.contains).joined(separator: ",")
+            }
+            Text(comparisonNote).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// The full-screen panel's height: the room there is, never under Panel's 520 dp minimum.
+    static func fullHeight(available: CGFloat) -> CGFloat { max(520, available) }
+
+    /// RideChartView.pan: a drag along the time axis, or two fingers, moves the span by `fraction` of the plot's width
+    /// (positive: the finger moved right, earlier time comes in); clamped to the charge.
+    static func panned(_ v: RideChartViewport?, duration: Double, fraction: Double) -> RideChartViewport {
+        var next = v ?? RideChartViewport(duration: duration)
+        next.pan(fraction)
+        return next
+    }
+
+    /// RideChartView's pinch (onScale): zooms by `amount` about `focus`, a fraction of the plot's width.
+    static func zoomed(_ v: RideChartViewport?, duration: Double, amount: Double, focus: Double) -> RideChartViewport {
+        var next = v ?? RideChartViewport(duration: duration)
+        next.zoom(amount, focus: min(1, max(0, focus)))
+        return next
     }
 
     /// RideChartView.zoomBy: about the cursor where there is one in view, else the middle.
@@ -833,8 +869,13 @@ private struct ExpandedChargePanel: View {
                 .accessibilityIdentifier("charge-history-fullscreen-close")
             }
             .padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 4)
-            ScrollView {
-                ChargePanel(session: session, full: true, handBack: handBack, opening: opening)
+            // Panel's full: at least 520 dp tall (setMinimumHeight), else the height there is, the chart taking what the
+            // fixed parts leave; shorter screens (a phone on its side) scroll.
+            GeometryReader { geo in
+                ScrollView {
+                    ChargePanel(session: session, full: true, handBack: handBack, opening: opening)
+                        .frame(height: ChargePanel.fullHeight(available: geo.size.height))
+                }
             }
         }
         .background(VoltPalette.background.ignoresSafeArea())
@@ -848,6 +889,10 @@ private struct ChargeChart: View {
     /// The visible span, ms from the charge's start.
     var from: Double = 0
     var to: Double = .infinity
+    /// A drag along the time axis or with two fingers: a fraction of the plot's width.
+    var pan: (Double) -> Void = { _ in }
+    /// A pinch: the zoom amount and its focus as a fraction of the plot's width.
+    var pinch: (Double, Double) -> Void = { _, _ in }
 
     struct Point: Identifiable { let id: String; let key: String; let segment: Int; let t: Double; let y: Double }
 
@@ -886,12 +931,12 @@ private struct ChargeChart: View {
             }
             .chartOverlay { proxy in
                 GeometryReader { geo in
-                    Rectangle().fill(.clear).contentShape(Rectangle())
-                        .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
-                            guard let frame = proxy.plotFrame else { return }
-                            let x = drag.location.x - geo[frame].origin.x
-                            if let minutes: Double = proxy.value(atX: x) { cursor = ChargeChartMs.whole(minutes * 60000) }
-                        })
+                    let plot = proxy.plotFrame.map { geo[$0] } ?? CGRect(origin: .zero, size: geo.size)
+                    // RideChartView.onTouchEvent: a touch on the plot inspects; a drag that starts under it, on the time
+                    // axis, pans; two fingers pan and pinch to zoom; a mostly vertical drag scrolls the page.
+                    ChartTouchSurface(plot: plot, inspect: { x in
+                        if let minutes: Double = proxy.value(atX: x - plot.minX) { cursor = ChargeChartMs.whole(minutes * 60000) }
+                    }, pan: pan, pinch: pinch)
                 }
             }
         }

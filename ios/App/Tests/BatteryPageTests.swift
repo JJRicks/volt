@@ -3,6 +3,7 @@
 // emphasised value. No real time: the clock is a ManualScheduler.
 
 import XCTest
+import SwiftUI
 import VoltKit
 @testable import Volt
 
@@ -55,6 +56,52 @@ final class BatteryPageTests: XCTestCase {
         let hub = model.chargeSchedule
         XCTAssertNil(ScheduleTestAsk.tap(hub, nil))
         XCTAssertEqual(hub.message, L.scheduleConnectTheScooter)
+    }
+
+    /// The CHARGING card's pieces in the battery spec's order; the card draws a rule only between the ones shown, never
+    /// before the first (#794 review P3).
+    func testChargingCardPiecesFollowTheSpec() {
+        typealias Card = ChargingCard<EmptyView>
+        XCTAssertEqual(Card.pieces(limit: ["charge_limit"], rest: [], schedule: true, alerts: true, keepOn: true),
+                       [.row("charge_limit"), .schedule, .alerts, .keepOn, .live])
+        // Disconnected with no schedule rows and no alerts: Live charging alone, the first piece (no rule above it).
+        XCTAssertEqual(Card.pieces(limit: [], rest: [], schedule: false, alerts: false, keepOn: false), [.live])
+        XCTAssertEqual(Card.pieces(limit: ["charge_limit"], rest: ["x"], schedule: false, alerts: false, keepOn: true),
+                       [.row("charge_limit"), .row("x"), .keepOn, .live])
+    }
+
+    /// RideChartView.pan: a drag of a quarter of the plot moves a zoomed span by a quarter of itself, never past the
+    /// charge's ends; a pinch zooms about its focus.
+    func testTheZoomedChargeChartPans() {
+        let whole = ChargePanel.panned(nil, duration: 60_000, fraction: 0.25)
+        XCTAssertEqual(whole.from, 0, "the whole charge can't move")
+        XCTAssertEqual(whole.to, 60_000)
+        let zoomed = ChargePanel.zoomed(nil, duration: 60_000, amount: 2, focus: 0.5)
+        XCTAssertEqual(zoomed.from, 15_000, accuracy: 1)
+        XCTAssertEqual(zoomed.to, 45_000, accuracy: 1)
+        let left = ChargePanel.panned(zoomed, duration: 60_000, fraction: 0.25)
+        XCTAssertEqual(left.from, 7_500, accuracy: 1, "finger right: earlier time comes in")
+        XCTAssertEqual(left.to, 37_500, accuracy: 1)
+        let end = ChargePanel.panned(zoomed, duration: 60_000, fraction: -5)
+        XCTAssertEqual(end.to, 60_000, accuracy: 1, "clamped at the charge's end")
+        XCTAssertEqual(end.to - end.from, 30_000, accuracy: 1)
+        XCTAssertEqual(ChargePanel.zoomed(nil, duration: 60_000, amount: 2, focus: 7).to, 60_000, accuracy: 1, "a focus past the plot is its edge")
+    }
+
+    /// RideChartView.onTouchEvent's split: a drag starting under the plot (the time axis) pans, on it inspects.
+    func testTimeAxisDragsPan() {
+        let plot = CGRect(x: 40, y: 0, width: 200, height: 180)
+        XCTAssertTrue(ChartTouchSurface.Coordinator.pansTime(startY: 190, plot: plot))
+        XCTAssertFalse(ChartTouchSurface.Coordinator.pansTime(startY: 100, plot: plot))
+        XCTAssertEqual(ChartTouchSurface.Coordinator.fraction(50, plotWidth: 200), 0.25)
+        XCTAssertEqual(ChartTouchSurface.Coordinator.focus(140, plot: plot), 0.5)
+        XCTAssertEqual(ChartTouchSurface.Coordinator.focus(0, plot: plot), 0)
+    }
+
+    /// Panel's full: at least 520 dp, else the room there is (a phone on its side scrolls).
+    func testTheExpandedChartUsesTheRoomThereIs() {
+        XCTAssertEqual(ChargePanel.fullHeight(available: 780), 780)
+        XCTAssertEqual(ChargePanel.fullHeight(available: 330), 520)
     }
 
     /// ControlsScreen.emphasizeLimit: the charge limit's value is the row value's size, semibold.
