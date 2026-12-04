@@ -76,7 +76,7 @@ final class BluetoothHub: ObservableObject {
         l.onReady = { [weak self] in self?.active?.ready() }
         l.onReceive = { [weak self] bytes in self?.active?.events?.transportReceived(bytes) }
         l.onWriteFinished = { [weak self] ok in self?.active?.events?.transportWriteFinished(ok) }
-        l.onLost = { [weak self] _ in self?.active?.lost() }
+        l.onLost = { [weak self] error in self?.active?.lost(error) }
     }
 
     var scooterLink: BluetoothScooterLink? { link }
@@ -315,11 +315,28 @@ final class BluetoothTransport: ConnectionTransport {
 
     func connected() {}
 
-    func ready() { events?.transportReady() }
+    func ready() { linkReady = true; events?.transportReady() }
 
-    func lost() {
+    /// Whether this link reached ready since it was last opened (a failure before that is the connect failing).
+    private var linkReady = false
+
+    func lost(_ error: BluetoothScooterLink.LinkError? = nil) {
+        let wasReady = linkReady
+        linkReady = false
         // While searching nothing is linked: a late disconnect of the link Identify closed is no drop.
         guard wantOpen, !isSearching else { return }
-        events?.transportLost()
+        events?.transportLost(BluetoothTransport.lossReason(error, wasReady: wasReady))
+    }
+
+    /// BleController's reason for a link that ended (ConnectionReport counts all of these as failures): the connect
+    /// failing before the link was ready, the scooter's service or notifications missing, a refused write, else a drop.
+    static func lossReason(_ error: BluetoothScooterLink.LinkError?, wasReady: Bool) -> ConnectionEventLog.Reason {
+        switch error {
+        case .connectFailed?: return wasReady ? .NATIVE_DISCONNECT : .CONNECT_FAILED
+        case .serviceMissing?: return .SERVICE_DISCOVERY_FAILED
+        case .notificationsFailed?: return .NOTIFICATION_FAILED
+        case .writeRefused?: return .WRITE_FAILED
+        default: return .NATIVE_DISCONNECT
+        }
     }
 }

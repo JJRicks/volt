@@ -24,6 +24,12 @@ final class AppModel: ObservableObject {
     /// The readings history (Android's TelemetryHistory): Application Support/databases/telemetry-history.db, the file a
     /// backup carries (AppBackupStorage.database). Display data only.
     let history: TelemetryHistory
+    /// The report diagnostics' always-on logs (Android's files/connection-events.bin and command-events.bin, never in
+    /// a backup): Application Support/diagnostics/. AppModel+Diagnostics feeds them.
+    let connectionLog: ConnectionEventLog
+    let commandLog: CommandLog
+    /// This app session's attempts on the scooter connected last (ConnectionReport.Journal), for lane P8's offer.
+    let connectJournal = ConnectionReport.Journal()
     /// What feeds it from the connection (ScooterService.observeTelemetry and persistHistory); "history_enabled" (Data &
     /// history's switch, default on) decides the timelines, never the latest snapshot.
     private(set) lazy var historyObserver: HistoryObserver = { [settings, history] in
@@ -75,6 +81,10 @@ final class AppModel: ObservableObject {
                              hardware: phoneHardware ?? DevicePhoneSensors(clock: self.policyClock))
         rides.phone = phone
         history = TelemetryHistory(file: (ridesRoot ?? RideController.applicationSupport()).appendingPathComponent("databases/" + TelemetryHistory.NAME))
+        let diagnostics = AppModel.diagnosticsFolder(ridesRoot)
+        AppModel.prepareDiagnosticsFolder(diagnostics)
+        connectionLog = ConnectionEventLog.open(diagnostics.appendingPathComponent(ConnectionEventLog.FILE_NAME))
+        commandLog = CommandLog.open(diagnostics.appendingPathComponent(CommandLog.FILE_NAME))
         store = SavedScooterStore(storage: storage)
         keys = OwnerKeyStore(backend: secrets)
         self.bluetooth = bluetooth
@@ -296,6 +306,7 @@ final class AppModel: ObservableObject {
         wireOdometerCarry(c, id)
         wireLearnedRange(c, id)
         wireIdentify(c) // Connection/AppModel+Identify.swift
+        wireDiagnostics(c, id) // Diagnostics/AppModel+Diagnostics.swift
         // Telemetry refresh, read at every poll tick (BleController.pollTick): BleController's recording flag is
         // isRecording() || isChargeRecording() || holding() (ScooterService.bleVisibility's argument).
         c.batteryReadIntervalMs = { [weak self] in
@@ -336,6 +347,7 @@ final class AppModel: ObservableObject {
         // The simulated ride counts on the active scooter's simulation scope, in memory only (Android's maintenanceScope).
         let scope = MaintenanceBook.scope(active: activeScooter?.id, simulating: true)
         c.onOdometer = { [weak maintenance] km, bits in maintenance?.observe(scope, km: km, bits: bits) }
+        wireDiagnostics(c, nil)
         use(c)
         c.start()
         // The queued auto start reads the link as last published: publish the simulation now.
