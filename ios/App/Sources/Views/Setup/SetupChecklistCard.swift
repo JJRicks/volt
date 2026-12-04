@@ -17,8 +17,11 @@ enum SetupChecklist {
         return model.keys.hasKey(for: active.id)
     }
 
-    /// Step 2 is done once Bluetooth is allowed (BleController.permissions).
-    static var bluetoothAllowed: Bool { CBManager.authorization == .allowedAlways }
+    /// Step 2 is done once Bluetooth is allowed (BleController.permissions): iOS says so, and the hub hasn't been
+    /// refused it.
+    static func bluetoothAllowed(_ availability: BluetoothAvailability) -> Bool {
+        availability != .unauthorized && CBManager.authorization == .allowedAlways
+    }
 
     /// Allow Bluetooth: asked once by iOS's own prompt (the central's first start), then only the Settings app can
     /// change it.
@@ -31,6 +34,7 @@ enum SetupChecklist {
 struct SetupChecklistCard: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var router: Router
+    @EnvironmentObject private var hub: BluetoothHub
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -46,7 +50,7 @@ struct SetupChecklistCard: View {
                     SetupSession.open(router: router, rerun: true, then: .ownerFile, path: .ownerFile)
                 }
                 Divider().overlay(VoltPalette.outline)
-                SettingsChecklistRow(icon: "bluetooth", title: L.allowBluetooth, step: 2, done: SetupChecklist.bluetoothAllowed) {
+                SettingsChecklistRow(icon: "bluetooth", title: L.allowBluetooth, step: 2, done: SetupChecklist.bluetoothAllowed(hub.availability)) {
                     SetupChecklist.allowBluetooth(model, openURL: openURL)
                 }
                 Divider().overlay(VoltPalette.outline)

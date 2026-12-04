@@ -62,6 +62,7 @@ enum SetupRenders {
             let s = SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01",
                                  advertisedPid: "25382", serial: "N2538000US0000001")
             model.store.put(s)
+            try? model.keys.save(made ? madeKey : demo, for: s.id)
             if made { session.renderMade(madeKey) }
             session.scooterID = s.id
             // The popup is the setup-key render's: here it was shown already.

@@ -304,10 +304,12 @@ struct SetupConnectProgress: View {
 struct SetupChecklistRow: View {
     let title: String
     let state: SetupFlow.RowState
-    @ScaledMetric(relativeTo: .body) private var side: CGFloat = 24
+    @ScaledMetric(relativeTo: .body) private var side: CGFloat = CGFloat(SetupLayout.checklistDot)
 
     var body: some View {
-        HStack(spacing: 14) {
+        // connectScooter's row: the 22 dp dot, 14 dp to the 15 sp label, 10 dp above and below, 56 dp at least (the
+        // card's 16 dp sides are its own).
+        HStack(spacing: CGFloat(SetupLayout.checklistLabelLead)) {
             ZStack {
                 switch state {
                 case .done: Image(systemName: "checkmark.circle.fill").resizable().foregroundStyle(VoltPalette.ok)
@@ -317,11 +319,12 @@ struct SetupChecklistRow: View {
             }
             .frame(width: side, height: side)
             Text(title)
-                .font(VoltType.body.weight(state == .notYet ? .regular : .semibold).font)
+                .font(VoltTypeSpec(state == .inProgress ? .semibold : .regular, CGFloat(SetupLayout.checklistLabel), .body).font)
                 .foregroundStyle(state == .notYet ? VoltPalette.muted : VoltPalette.text)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, VoltMetrics.cardPadding).padding(.vertical, 12)
+        .padding(.vertical, CGFloat(SetupLayout.checklistRowPadding))
+        .frame(minHeight: CGFloat(SetupLayout.checklistRowMin))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Self.spoken(title, state))
     }
