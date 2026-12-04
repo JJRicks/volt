@@ -905,7 +905,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// ScooterService.dashboardReadings: with Learned chosen, the learned remaining range at this battery reading in
     /// place of the scooter's own, dated (live or last known) as the battery reading is; never while simulating.
     private func learned(_ r: DashboardReadings, _ t: Telemetry) -> DashboardReadings {
-        guard let learnedRangeKm, !isSimulated, let percent = t.number("battery_percent"), percent.isFinite,
+        // The battery reading Home shows (the session's over the kept ones), so a learned figure shows from the
+        // reconnect's first moment, as the kept battery level does (#750 r1 F01).
+        guard let learnedRangeKm, !isSimulated, let percent = Self.shownBattery(t, kept: keptTelemetry), percent.isFinite,
               let km = learnedRangeKm(percent) else { return r }
         var out = r
         out.range = ReadingValue(number: JavaFormat.fixed(km, 0), unit: UnitWords.km, raw: km, live: r.batteryLive)
@@ -985,6 +987,12 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             readings = .empty
         }
         refresh()
+    }
+
+    /// The battery level Home shows: the session's, else the kept one (the learned range reads it; #750 r1 F01).
+    static func shownBattery(_ t: Telemetry, kept: Telemetry?) -> Double? {
+        guard let kept, kept !== t else { return t.number("battery_percent") }
+        return t.displayMerging(kept).number("battery_percent")
     }
 
     /// What Home shows: the session's readings over the kept ones (displayMerging), never the other way round.

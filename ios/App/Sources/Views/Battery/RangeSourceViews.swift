@@ -43,10 +43,8 @@ struct RangeSourceSheetView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
-    @State private var pending = false
+    @State private var reads = RangeSourceReads()
     @State private var result: LearnedRangeEstimate.Result?
-    @State private var requestedRevision = -1
-    @State private var requestId = 0
     @State private var explaining: Explanation?
     @State private var tapped = 0
     /// The scooter the sheet opened for: another one becoming active closes it.
@@ -54,6 +52,8 @@ struct RangeSourceSheetView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     enum Explanation: String, Identifiable { case intro, more; var id: String { rawValue } }
+
+    private var pending: Bool { reads.pending }
 
     var body: some View {
         let learned = model.usesLearnedRange
@@ -104,8 +104,9 @@ struct RangeSourceSheetView: View {
             profile = model.activeScooter?.id.uuidString
             request()
         }
-        // Rides recorded, removed or restored while it's open: read the estimate again (refresh's revision check).
-        .onChange(of: model.learnedRangeRevision) { _, _ in if !pending { request() } }
+        // Rides recorded, removed or restored while it's open: read the estimate again (refresh's revision check). While
+        // a read runs, request() waits; the answer then sees the revision moved and reads again.
+        .onChange(of: model.learnedRangeRevision) { _, _ in request() }
         .onChange(of: model.activeScooter?.id.uuidString) { _, now in if now != profile { dismiss() } }
         .sheet(item: $explaining) { RangeExplanationSheet(kind: $0) }
     }
@@ -143,12 +144,13 @@ struct RangeSourceSheetView: View {
         guard model.activeScooter?.id.uuidString == profile else { dismiss(); return }
         tapped += 1
         let simulating = model.connection?.isSimulated == true
-        if learned && !simulating && requestedRevision != model.learnedRangeRevision { request() }
+        if learned && !simulating && reads.answered != model.learnedRangeRevision { request() }
         switch RangeSourceSheet.choose(learned: learned, simulating: simulating, pending: pending, status: result?.status,
                                        followsRidingMode: model.followsRidingMode, introSeen: model.rangeIntroSeen) {
         case .exitSimulation: model.rides.notify(L.rangeExitSimulation)
         case .checking: model.rides.notify(L.rangeChecking)
-        case .retry: request()
+        // Retry reads the rides again rather than answering from the kept result (#750 r1 F05).
+        case .retry: request(fresh: true)
         case .moreRides: explaining = .more
         case .apply(let on, let follow, let intro):
             model.useLearnedRange(on)
@@ -161,20 +163,44 @@ struct RangeSourceSheetView: View {
         }
     }
 
-    /// RangeSourceSheet.request: one read at a time; a late answer for an older request or another scooter is dropped.
-    private func request() {
-        guard !pending, model.activeScooter?.id.uuidString == profile else { return }
-        pending = true
+    /// RangeSourceSheet.request: one read at a time; a late answer for an older request or another scooter is dropped,
+    /// and an answer that read rides since changed is replaced by another read.
+    private func request(fresh: Bool = false) {
+        guard model.activeScooter?.id.uuidString == profile,
+              let id = reads.begin(revision: model.learnedRangeRevision) else { return }
         result = nil
-        requestedRevision = model.learnedRangeRevision
-        requestId += 1
-        let id = requestId
-        model.requestLearnedRange { next in
-            guard id == requestId, model.activeScooter?.id.uuidString == profile else { return }
+        model.requestLearnedRange(fresh: fresh) { next in
+            guard model.activeScooter?.id.uuidString == profile, reads.finish(id) else { return }
+            if reads.answered != model.learnedRangeRevision { request(); return }
             result = next
-            pending = false
-            requestedRevision = model.learnedRangeRevision
         }
+    }
+}
+
+/// The sheet's reads of the estimate: one at a time, a late answer for an older read dropped, and `answered` the ride
+/// history revision the shown answer read (taken when the read started, so rides changing while it ran show as a moved
+/// revision rather than being hidden behind the old answer).
+struct RangeSourceReads {
+    private(set) var pending = false
+    private(set) var answered = -1
+    private var asked = -1
+    private var id = 0
+
+    /// A new read of `revision`, or nil while one runs.
+    mutating func begin(revision: Int) -> Int? {
+        guard !pending else { return nil }
+        pending = true
+        asked = revision
+        id += 1
+        return id
+    }
+
+    /// The answer to read `id` came: false (drop it) for an older read.
+    mutating func finish(_ id: Int) -> Bool {
+        guard pending, id == self.id else { return false }
+        pending = false
+        answered = asked
+        return true
     }
 }
 

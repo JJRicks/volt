@@ -144,8 +144,8 @@ struct VoltDashboard: View {
             if moment == .recording { HomeRecordingMoment(area: area, textScale: textScale, held: moments.held) }
             if moment == .justBack, let ride = chosen.ride { JustBackMoment(ride: ride, area: area, textScale: textScale) }
             // The charging view's own height, measured on a hidden copy: the area takes at least that.
-            ChargingHero(display: charging ?? .layoutStandIn(), preferred: state.chargeTimePreferred, switchTime: {},
-                         below: charging == nil ? nil : AnyView(KeepOnHomeLines(hub: model.keepOn, minutesLeft: connection?.minutesLeft, shown: false)))
+            // Without the keep-on lines: they show only where the area has room for them (ChargingHero.fitted).
+            ChargingHero(display: charging ?? .layoutStandIn(), preferred: state.chargeTimePreferred, switchTime: {})
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chargingHeight = $0 }
                 .hidden()
@@ -153,13 +153,20 @@ struct VoltDashboard: View {
             ChargingHero(display: charging ?? .layoutStandIn(), preferred: state.chargeTimePreferred, switchTime: switchChargeTime,
                          area: area, photoKey: ModelRegistry.photo(model.homeDescriptor), photo: ParkedPhoto.image(for: model.homeDescriptor),
                          screen: window, animates: charging != nil && scenePhase == .active,
-                         below: charging == nil ? nil : AnyView(KeepOnHomeLines(hub: model.keepOn, minutesLeft: connection?.minutesLeft, shown: true)))
+                         below: keepOnLines(charging))
                 .frame(height: area, alignment: .top)
                 .opacity(charging == nil ? 0 : 1)
                 .allowsHitTesting(charging != nil)
                 .accessibilityHidden(charging == nil)
         }
         .frame(minHeight: area, alignment: .top)
+    }
+
+    /// Keep the scooter on's line and suggestion under the charging view's tiles, while charging shows.
+    private func keepOnLines(_ charging: ChargingDisplay?) -> ((Bool) -> AnyView)? {
+        guard charging != nil else { return nil }
+        let hub = model.keepOn, minutesLeft = connection?.minutesLeft
+        return { shown in AnyView(KeepOnHomeLines(hub: hub, minutesLeft: minutesLeft, shown: shown)) }
     }
 
     /// Volt's own text size times the system's (Android's ui.textScale times fontScale), as the body style scales.
