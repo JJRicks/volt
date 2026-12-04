@@ -305,7 +305,8 @@ struct JustBackTiles: View {
             Cell(name: L.justBackRideTime, full: duration, shorter: nil, spoken: ride.shownElapsedMs > 0 ? L.justBackRideTimeSpoken(ride.shownElapsedMs) : nil),
             Cell(name: L.justBackAvgSpeed, full: average.map { RideText.speed($0, units: units) },
                  shorter: average.flatMap { units == "dual" ? RideText.speed($0, units: "mi") : nil }, spoken: average.map { RideText.speed($0, units: units).text }),
-            Cell(name: L.justBackBattery, full: change.map { RideFormatted.whole(L.percentText($0)) }, shorter: nil,
+            // JustBackView: Fmt.percent(Fmt.number(change)), the percent sign at the units' ratio.
+            Cell(name: L.justBackBattery, full: change.map { RideFormatted.percent($0) }, shorter: nil,
                  spoken: change.map { L.percentText($0) })]
         cells = made
         let rowWidth = width

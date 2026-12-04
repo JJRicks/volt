@@ -112,7 +112,11 @@ struct DashboardState {
     let chargeTimePreferred: Int
 
     /// - Parameters: units, temperature: Android's "units" and "temperature_unit" settings (display only).
-    init(_ c: ScooterConnection, units: String = UnitPreferences.units(), temperature: String = UnitPreferences.temperature()) {
+    /// - Parameter profileLastConnectedMs: the saved scooter's lastConnected (AppBackupStorage.profileLastConnected), which
+    ///   Clear history leaves and a restore brings: Home's last seen is the newer of it and the readings' own time
+    ///   (DashboardScreen.updateStatus: profile.lastConnected, then the newest captured reading). 0: none.
+    init(_ c: ScooterConnection, units: String = UnitPreferences.units(), temperature: String = UnitPreferences.temperature(),
+         profileLastConnectedMs: Int64 = 0) {
         title = c.title
         live = c.phase == .ready
         switch c.phase {
@@ -133,7 +137,7 @@ struct DashboardState {
         case .waitingForBluetooth(let why) where why == .off || why == .unauthorized || why == .unsupported: bluetooth = why
         default: bluetooth = nil
         }
-        lastSeen = c.lastSeen
+        lastSeen = DashboardState.newerSeen(c.lastSeen, profileLastConnectedMs)
         batterySeen = c.shownBatteryWallMs.flatMap { wall in
             DisplayTime.shows(wall) ? Date(timeIntervalSince1970: Double(wall) / 1000) : nil
         }
@@ -220,6 +224,15 @@ struct DashboardState {
         let said = TextCatalog.string("dashboard_range_left_spoken", UnitWords.about(figure))
         return live ? said : said + ", " + L.lastKnown
     }
+    /// The newer of the readings' last-seen time and the profile's lastConnected; a lastConnected no phone could have
+    /// written (DisplayTime.shows) counts as none.
+    static func newerSeen(_ seen: Date?, _ profileMs: Int64) -> Date? {
+        guard profileMs > 0, DisplayTime.shows(profileMs) else { return seen }
+        let profile = Date(timeIntervalSince1970: Double(profileMs) / 1000)
+        guard let seen else { return profile }
+        return max(seen, profile)
+    }
+
     /// Android's connection line when the link isn't live: "Disconnected · last seen 2:49 AM" (or Reconnecting…).
     var statusLine: String {
         // A last-seen time out of range (a damaged record) is unknown: the status alone.
@@ -252,7 +265,8 @@ struct DashboardContent: View {
     @State private var choosingRange = false
 
     var body: some View {
-        let state = DashboardState(connection, units: units, temperature: temperature)
+        let state = DashboardState(connection, units: units, temperature: temperature,
+                                   profileLastConnectedMs: model.profileLastConnectedMs(connection))
         Group {
         switch look {
         case .volt:
