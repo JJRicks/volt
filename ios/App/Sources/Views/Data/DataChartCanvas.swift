@@ -51,6 +51,22 @@ struct DataChartCanvas: View {
                                   series.axisNumber(series.range.min), series.axisNumber(series.range.max))
     }
 
+    /// The words as wide as fits, ending in "…" when cut (TextUtils.TruncateAt.END).
+    static func ellipsized(_ words: String, width: CGFloat, _ context: GraphicsContext) -> GraphicsContext.ResolvedText {
+        func resolved(_ s: String) -> GraphicsContext.ResolvedText {
+            context.resolve(Text(s).font(.system(size: 13)).foregroundStyle(VoltPalette.muted))
+        }
+        let whole = resolved(words)
+        if whole.measure(in: CGSize(width: .infinity, height: .infinity)).width <= width { return whole }
+        var cut = words
+        while !cut.isEmpty {
+            cut.removeLast()
+            let shown = resolved(cut.trimmingCharacters(in: .whitespaces) + "…")
+            if shown.measure(in: CGSize(width: .infinity, height: .infinity)).width <= width { return shown }
+        }
+        return resolved("…")
+    }
+
     struct PlotFrame {
         let left: CGFloat, right: CGFloat, top: CGFloat, bottom: CGFloat
         init(size: CGSize) { left = 44; right = size.width - 14; top = 40; bottom = size.height - 35 }
@@ -85,7 +101,8 @@ struct DataChartCanvas: View {
         }
         if series.points.isEmpty {
             if !empty.isEmpty {
-                context.draw(Text(empty).font(.system(size: 13)).foregroundStyle(VoltPalette.muted),
+                // Ellipsized to the plot's width (ChartView: TextUtils.ellipsize), so a narrow Home card never cuts it.
+                context.draw(DataChartCanvas.ellipsized(empty, width: f.right - f.left, context),
                              at: CGPoint(x: (f.left + f.right) / 2, y: (f.top + f.bottom) / 2))
             }
             return
