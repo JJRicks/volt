@@ -443,6 +443,9 @@ public enum RideStore {
         public let stopReason: String?
         public let automaticStop, noMotionStop, chargingStop, stopSwitchedOff, stopEndsAtMotion: Bool
         public let shownEndWallMs, shownElapsedMs, shownGapCount: Int64
+        /// When the scooter last gave a reading (wall ms), 0 before any: heartbeats and gaps don't move it. iPhone-only
+        /// (the Live Activity's "last seen" after a relaunch).
+        public let lastReadingWallMs: Int64
         public let stopLastReadingMonotonicMs: Int64
         public let stopDisconnectCode: Int
         public let stopPhoneBluetoothOff: Bool
@@ -475,6 +478,7 @@ public enum RideStore {
             shownEndWallMs = still ? a.motionWall : trim ? a.readingWall : a.lastWall
             shownElapsedMs = still ? a.motionElapsed : trim ? a.readingElapsed : a.elapsed
             shownGapCount = still ? a.motionGaps : trim ? a.readingGaps : a.gaps
+            lastReadingWallMs = a.readingWall
             let signedHeld = a.currentSign.signedRide
             confirmedDirectionCoverageMs = a.confirmedMs + (signedHeld ? a.heldMs : 0)
             unconfirmedDirectionCoverageMs = a.unconfirmedMs + (signedHeld ? 0 : a.heldMs)
