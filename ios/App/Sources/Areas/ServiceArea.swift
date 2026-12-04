@@ -7,6 +7,7 @@ import VoltKit
 extension Route {
     static let service = Route(HubPages.service)
     static let maintenance = Route(HubPages.serviceMaintenance)
+    static let reports = Route(HubPages.serviceReports)
 }
 
 extension Router {
@@ -15,6 +16,11 @@ extension Router {
         get { sheets["maintenance"]?.base as? MaintenanceSheet }
         set { sheets["maintenance"] = newValue.map(AnyHashable.init) }
     }
+    /// The report email sheet (Report an issue), presented from the root.
+    var reportDraft: ReportDraft? {
+        get { sheets["report"]?.base as? ReportDraft }
+        set { sheets["report"] = newValue.map(AnyHashable.init) }
+    }
 }
 
 final class ServiceArea: VoltArea {
@@ -22,8 +28,15 @@ final class ServiceArea: VoltArea {
         r.page(Route.service.page) { _ in ServiceView() }
         r.page(Route.maintenance.page) { _ in MaintenanceScreenView() }
         r.root { content in MaintenanceRootSheet(content: content) }
+        r.page(Route.reports.page) { _ in IssueReportsView() }
+        r.root { content in ReportRootSheet(content: content) }
         r.subject(HubPages.service, opens: .service, summary: { $0.serviceSummary() }, dot: { $0.serviceDue() })
         #if DEBUG
+        r.scene(where: { $0.hasPrefix("report") }, savedScooters: true) { s, model, router in
+            // Issue reports, the email sheet ("report-sheet") and its preview ("report-preview").
+            router.path = [.service, .reports]
+            if s != "report-page" { router.reportDraft = ReportDraft.issue(model) }
+        }
         r.scene(where: { $0.hasPrefix("service") || $0.hasPrefix("maintenance") }, savedScooters: true) { s, model, router in
             // Service and Maintenance with made-up reminders (MaintenanceRenderSeed); "-off" with reminders off.
             MaintenanceRenderSeed.seed(model, on: !s.hasSuffix("-off"), reminders: s != "maintenance-manual")
@@ -41,4 +54,10 @@ private struct MaintenanceRootSheet: View {
     let content: AnyView
     @EnvironmentObject private var router: Router
     var body: some View { content.sheet(item: $router.maintenanceSheet) { MaintenanceSheetView(which: $0) } }
+}
+
+private struct ReportRootSheet: View {
+    let content: AnyView
+    @EnvironmentObject private var router: Router
+    var body: some View { content.sheet(item: $router.reportDraft) { ReportSheet(draft: $0) } }
 }

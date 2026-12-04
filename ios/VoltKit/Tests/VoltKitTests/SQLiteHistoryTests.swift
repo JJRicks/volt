@@ -35,6 +35,44 @@ final class SQLiteHistoryTests: XCTestCase {
     func query(_ url: URL, _ sql: String) throws -> [[String?]] { try SQLiteHistoryDatabase.Connection(url, readOnly: true).rows(sql) }
     let now: Int64 = 1_800_000_000_000
 
+    /// Another connection holding the file's lock when a write comes (BEGIN EXCLUSIVE, as TelemetryHistory's own writes
+    /// take it): the write waits for the lock, as Android's connection waits (BUSY_TIMEOUT_MS), instead of being dropped.
+    /// Before the busy timeout every such write failed with SQLITE_BUSY and nothing was kept (BackgroundConnectionTests'
+    /// testConnectedReadingsGoIntoTheHistory under load: keys [], no snapshot).
+    func testAWriteWaitsForAnotherConnectionsLockInsteadOfBeingDropped() throws {
+        let url = scratch.appendingPathComponent("busy.db")
+        let first = TelemetryHistory(file: url, now: { self.now })
+        let opened = expectation(description: "created")
+        first.storage { _ in opened.fulfill() } // creates the file and its tables
+        wait(for: [opened], timeout: 30)
+        var holder: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &holder), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(holder, "BEGIN EXCLUSIVE", nil, nil, nil), SQLITE_OK)
+        let history = TelemetryHistory(file: url, now: { self.now })
+        var readings = OrderedMap<HistoryReading>()
+        readings.put("battery_percent", HistoryReading(key: "battery_percent", label: "Battery", group: "Battery", value: "67 %",
+                                                       unit: HistoryCatalog.unitFor("battery_percent"), number: 67, capturedWallMs: now, live: true))
+        history.record("p1", HistorySnapshot(readings: readings, features: OrderedMap(), capturedWallMs: now), session: 1, enabled: true)
+        // The lock goes 300 ms later, well inside the busy timeout (the write is already waiting on the worker).
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) {
+            sqlite3_exec(holder, "COMMIT", nil, nil, nil)
+            sqlite3_close(holder)
+        }
+        let looked = expectation(description: "read back")
+        var keys: [String] = []
+        var latest = HistorySnapshot.empty
+        history.recordedKeys("p1") { found in
+            keys = found
+            history.load("p1") { latest = $0; looked.fulfill() }
+        }
+        wait(for: [looked], timeout: 30)
+        XCTAssertEqual(keys, ["battery_percent"], "the timeline row was written once the lock went")
+        XCTAssertEqual(latest.readings["battery_percent"]?.number, 67, "and the latest snapshot")
+        XCTAssertNotEqual(history.status, TelemetryHistory.UNAVAILABLE_LIVE)
+        history.close()
+        first.close()
+    }
+
     func testValidatesAsAndroidDoes() throws {
         let history = SQLiteHistoryDatabase(now: { self.now })
         XCTAssertNoThrow(try history.validate(try database("good.db", rows: [])))

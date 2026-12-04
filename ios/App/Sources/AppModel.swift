@@ -24,6 +24,12 @@ final class AppModel: ObservableObject {
     /// The readings history (Android's TelemetryHistory): Application Support/databases/telemetry-history.db, the file a
     /// backup carries (AppBackupStorage.database). Display data only.
     let history: TelemetryHistory
+    /// The report diagnostics' always-on logs (Android's files/connection-events.bin and command-events.bin, never in
+    /// a backup): Application Support/diagnostics/. AppModel+Diagnostics feeds them.
+    let connectionLog: ConnectionEventLog
+    let commandLog: CommandLog
+    /// This app session's attempts on the scooter connected last (ConnectionReport.Journal), for lane P8's offer.
+    let connectJournal = ConnectionReport.Journal()
     /// What feeds it from the connection (ScooterService.observeTelemetry and persistHistory); "history_enabled" (Data &
     /// history's switch, default on) decides the timelines, never the latest snapshot.
     private(set) lazy var historyObserver: HistoryObserver = { [settings, history] in
@@ -69,6 +75,9 @@ final class AppModel: ObservableObject {
          makeScheduler: @escaping () -> SessionScheduler = { DispatchSessionScheduler() },
          policyClock: SessionScheduler? = nil, ridesRoot: URL? = nil, phoneHardware: PhoneSensorHardware? = nil) {
         self.settings = settings
+        // A fresh start of Volt opens Data on Overview unless it left Data under ten seconds ago (MainActivity.onCreate's
+        // expireStatsSection(saved != null): the iPhone never restores a page stack).
+        DataChoices.expireSection(settings, retainActive: false)
         maintenance = MaintenanceBook(storage: UserDefaultsMaintenanceStorage(settings))
         self.policyClock = policyClock ?? DispatchSessionScheduler()
         rides = RideController(root: ridesRoot ?? RideController.applicationSupport(), settings: settings, clock: self.policyClock)
@@ -76,6 +85,10 @@ final class AppModel: ObservableObject {
                              hardware: phoneHardware ?? DevicePhoneSensors(clock: self.policyClock))
         rides.phone = phone
         history = TelemetryHistory(file: (ridesRoot ?? RideController.applicationSupport()).appendingPathComponent("databases/" + TelemetryHistory.NAME))
+        let diagnostics = AppModel.diagnosticsFolder(ridesRoot)
+        AppModel.prepareDiagnosticsFolder(diagnostics)
+        connectionLog = ConnectionEventLog.open(diagnostics.appendingPathComponent(ConnectionEventLog.FILE_NAME))
+        commandLog = CommandLog.open(diagnostics.appendingPathComponent(CommandLog.FILE_NAME))
         store = SavedScooterStore(storage: storage)
         keys = OwnerKeyStore(backend: secrets)
         self.bluetooth = bluetooth
@@ -292,7 +305,7 @@ final class AppModel: ObservableObject {
         }
         // Home's last-known readings (Android's TelemetryHistory "latest"): kept per scooter, shown after a restart.
         let lastKnown = LastKnownStore(defaults: settings)
-        if let kept = lastKnown.load(id) { c.restore(kept) }
+        if let kept = lastKnown.load(id) { c.restore(kept) } else { seedFromHistory(c, id) }
         c.onLastKnown = { lastKnown.save($0, for: id) }
         // The readings history (Android's TelemetryHistory, fed as ScooterService.observeTelemetry feeds it).
         let observer = historyObserver
@@ -305,6 +318,7 @@ final class AppModel: ObservableObject {
         wireOdometerCarry(c, id)
         wireLearnedRange(c, id)
         wireIdentify(c) // Connection/AppModel+Identify.swift
+        wireDiagnostics(c, id) // Diagnostics/AppModel+Diagnostics.swift
         // Telemetry refresh, read at every poll tick (BleController.pollTick): BleController's recording flag is
         // isRecording() || isChargeRecording() || holding() (ScooterService.bleVisibility's argument).
         c.batteryReadIntervalMs = { [weak self] in
@@ -322,6 +336,16 @@ final class AppModel: ObservableObject {
         return c
     }
 
+    /// #738 r1 F02: no readings kept on this phone (a restored backup, cleared settings): Home's last readings come from
+    /// the history's latest snapshot, as Android's display cache loads it (ScooterService.ensureDisplayCache). It arrives
+    /// from the history's worker; a session that has reported by then keeps its own (restore() takes none over it).
+    private func seedFromHistory(_ c: ScooterConnection, _ id: UUID) {
+        history.load(id.uuidString) { [weak c] snapshot in
+            guard let c, let kept = LastKnownReadings(history: snapshot) else { return }
+            c.restore(kept)
+        }
+    }
+
     @discardableResult
     func startSimulation(charge: SimulationScene.Charge = SimulationScene.Charge()) -> ScooterConnection {
         if let connection, connection.isSimulated, connection.phase != .closed { return connection }
@@ -335,6 +359,7 @@ final class AppModel: ObservableObject {
         // The simulated ride counts on the active scooter's simulation scope, in memory only (Android's maintenanceScope).
         let scope = MaintenanceBook.scope(active: activeScooter?.id, simulating: true)
         c.onOdometer = { [weak maintenance] km, bits in maintenance?.observe(scope, km: km, bits: bits) }
+        wireDiagnostics(c, nil)
         use(c)
         c.start()
         // The queued auto start reads the link as last published: publish the simulation now.
