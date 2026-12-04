@@ -77,6 +77,7 @@ final class RouteMapStack: UIView {
 }
 
 /// One MKMapView, still and plain: no scrolling, zooming, compass, scale, points of interest or the rider's location.
+/// Its accessibility stays MapKit's, so VoiceOver reaches the Legal link too.
 final class RouteBasemap: NSObject, MKMapViewDelegate {
     #if DEBUG
     /// How many have been made (tests: none before the rider agrees).
@@ -99,7 +100,6 @@ final class RouteBasemap: NSObject, MKMapViewDelegate {
         view.showsUserLocation = false
         view.pointOfInterestFilter = .excludingAll
         view.selectableMapFeatures = []
-        view.accessibilityElementsHidden = true
         view.delegate = self
     }
 
