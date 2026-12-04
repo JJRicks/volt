@@ -84,8 +84,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     @Published private(set) var phase: Phase = .idle {
         didSet {
             guard phase != oldValue else { return }
-            // An earlier Home tap's note goes with the link (a tap still waiting says why it went back instead).
-            if oldValue == .ready && !homeLockQueue.waiting { homeLockNote = nil }
+            // An earlier Home tap's note goes with the link (a tap still waiting says why it went back instead), and a
+            // note left by the drop ("Connection lost") goes when the link is back: Android toasts it once (#767 r2).
+            if (oldValue == .ready || phase == .ready) && !homeLockQueue.waiting { homeLockNote = nil }
             // Readings are live only while the session is open: leaving .ready dims them at once.
             if phase == .ready || oldValue == .ready { refresh() }
             if phase == .checkingOwner { armOwnerCheckDeadline() }
@@ -818,6 +819,16 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// Renders and tests: the simulated scooter behind this connection, if it is one.
     var simulationScene: SimulationScene? { (transport as? SimulatedTransport)?.scene }
     #endif
+
+    /// Developer options › Scene: the simulation's scene, or nil when this connection isn't the simulation.
+    var simulatedScene: SimulationScene.Scene? { (transport as? SimulatedTransport)?.scene.scene }
+
+    /// Switches the simulation to `scene` at once (BleController.setSimulationScene); nothing else is changed or saved.
+    func setSimulatedScene(_ scene: SimulationScene.Scene) {
+        guard let simulated = transport as? SimulatedTransport else { return }
+        simulated.sceneChoice = scene
+        objectWillChange.send()
+    }
 
     // MARK: helpers
 

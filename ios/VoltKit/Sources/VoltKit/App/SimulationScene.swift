@@ -38,7 +38,9 @@ public final class SimulationScene {
     /// The battery level in percent, exactly: it rises with the charge current each second.
     public private(set) var battery: Double
     public let charge: Charge
-    private let odometerTenths = 7071
+    /// The ride report's trip, its minutes, its top speed and the odometer: fixed while parked or charging, counting
+    /// on while the Riding scene rides (ScooterSimulation.advance).
+    private var tripKm = 7.6, tripMinutes = 23.0, tripMaxKmh = 24.4, odometerKm = 707.1
     /// The lock as the simulated scooter holds it (its status reply), so a confirmed lock or unlock stays.
     public var locked: Bool {
         get { (scooter.replies[.vehicle].map { $0.count > 3 ? $0[3] : 1 } ?? 1) != 0 }
@@ -90,8 +92,85 @@ public final class SimulationScene {
         guard let status = scooter.replies[.vehicle], status.count > 32 else { return charge.limit }
         return Int(status[32])
     }
-    /// The charger is plugged in (Android's Charging scene); false is its Parked scene, not charging.
-    public var pluggedIn = true
+    /// The charger is plugged in (Android's Charging scene); false is its Parked or Riding scene, not charging.
+    public var pluggedIn = true {
+        didSet { if pluggedIn { rideLoop = false } }
+    }
+
+    // MARK: scenes (ScooterSimulation.Scene, Developer options › Scene)
+
+    /// Android's three scenes: Parked (unplugged, standing), Riding (the ride loop below, while unlocked) and Charging
+    /// (plugged in).
+    public enum Scene: String, CaseIterable, Sendable { case parked, riding, charging }
+
+    /// The scene now. A switch takes effect at once (the reports go out straight away), and a ride starts from a
+    /// standstill (ScooterSimulation.setScene).
+    public var scene: Scene {
+        get { pluggedIn ? .charging : rideLoop ? .riding : .parked }
+        set {
+            guard newValue != scene else { return }
+            pluggedIn = newValue == .charging
+            rideLoop = newValue == .riding
+            rideClock = 0
+            speedRaw = 0
+            report()
+        }
+    }
+    private var rideLoop = false
+    /// Seconds into the ride loop.
+    public private(set) var rideClock = 0.0
+    /// ScooterSimulation's loop: pull away for 8 s, cruise to 38 s, slow down to 48 s, stand to 60 s.
+    static let loopSeconds = 60.0, accelerateSeconds = 8.0, cruiseEndSeconds = 38.0, brakeEndSeconds = 48.0
+    /// The pack's nominal voltage, for the energy a ride takes.
+    static let nominalVolts = 46.8
+
+    /// A setting the simulated scooter holds (its status reply), or nil.
+    private func held(_ key: String) -> Int? {
+        guard let f = ScooterCommands.feature(key), let status = scooter.replies[.vehicle], f.payloadOffset + 1 < status.count
+        else { return nil }
+        return (Int(status[f.payloadOffset + 1]) & f.readbackMask) >> f.readbackShift
+    }
+    /// The cruise speed (km/h): Sport's 27 (the scene's drive mode), under the top speed the scooter holds
+    /// (ScooterSimulation.cruise).
+    var cruiseKmh: Double {
+        guard let top = held("maximum_speed"), top > 2 else { return 27 }
+        return min(27, Double(top) - 1.5)
+    }
+    /// Speed (km/h) at a time into the loop: pull away, cruise with a little wander, slow down, stand (rideSpeed).
+    func rideSpeed(_ seconds: Double) -> Double {
+        let c = seconds.truncatingRemainder(dividingBy: Self.loopSeconds), cruise = cruiseKmh
+        if c < Self.accelerateSeconds { return cruise * (1 - cos(Double.pi * c / Self.accelerateSeconds)) / 2 }
+        if c < Self.cruiseEndSeconds { return max(0, cruise + 1.2 * sin(c * 0.9)) }
+        if c < Self.brakeEndSeconds {
+            return cruise * (1 + cos(Double.pi * (c - Self.cruiseEndSeconds) / (Self.brakeEndSeconds - Self.cruiseEndSeconds))) / 2
+        }
+        return 0
+    }
+    /// Power (W) at a time into the loop: more pulling away, less cruising, regen while slowing (with energy recovery
+    /// on), a little standing (ridePower).
+    func ridePower(_ seconds: Double) -> Double {
+        let c = seconds.truncatingRemainder(dividingBy: Self.loopSeconds), v = rideSpeed(seconds)
+        if c < Self.accelerateSeconds { return 180 + 30 * v }
+        if c < Self.cruiseEndSeconds { return 90 + 11 * v }
+        if c < Self.brakeEndSeconds {
+            guard let recovery = held("energy_recovery"), recovery > 0 else { return 12 }
+            return -(40 + 9 * v) * max(0.4, min(1, Double(recovery) / 90))
+        }
+        return 18
+    }
+    /// Riding now: the Riding scene, unlocked (a locked scooter stands, as Android's).
+    var riding: Bool { rideLoop && !locked }
+    /// The pack at rest (V).
+    var restVolts: Double { 45.6 + battery * 0.078 }
+    /// The ride's current (A): the loop's power over the pack's voltage; negative while regen charges it.
+    var rideAmps: Double { riding ? ridePower(rideClock) / restVolts : 0 }
+    /// The current field of the reports: magnitude in mA, sign bit 31 set for current into the pack (charging, regen).
+    var currentField: UInt32 {
+        if charging { return 0x8000_0000 | UInt32(chargingMilliamps) }
+        let amps = rideAmps
+        let milliamps = UInt32(Int((abs(amps) * 1000).rounded()))
+        return amps < 0 ? 0x8000_0000 | milliamps : milliamps
+    }
     /// Charging until the battery reaches the limit, while plugged in.
     public var charging: Bool { pluggedIn && battery < Double(limit) }
     /// The standard charger's shape, after Volt's UT5 MAX reference (Ut5MaxStockChargeReference): about 110 W to 99%,
@@ -103,17 +182,39 @@ public final class SimulationScene {
     var chargeVolts: Double { battery < 99 ? 46.0 + battery * 0.078 : 53.8 + 0.59 * finishShare }
     /// The charge current (A).
     var chargeAmps: Double { (battery < 99 ? 110.0 : 110.0 - 73.0 * finishShare) / chargeVolts }
-    var millivolts: Int { charging ? Int(chargeVolts * 1000) : Int((45.6 + battery * 0.078) * 1000) }
+    var millivolts: Int { charging ? Int(chargeVolts * 1000) : Int((restVolts - 0.08 * rideAmps) * 1000) }
     var chargingMilliamps: Int { charging ? Int(chargeAmps * 1000) - (tick % 7) * 10 : 0 }
 
     /// One second of simulated time: push the reports and nudge the numbers.
     public func step() {
         tick += 1
+        if riding {
+            // A quarter second at a time, as ScooterSimulation.advance: distance, time, top speed and the energy taken.
+            var left = 1.0
+            while left > 1e-9 {
+                let dt = min(0.25, left)
+                left -= dt
+                let before = rideSpeed(rideClock)
+                rideClock += dt
+                let speed = rideSpeed(rideClock), km = (before + speed) / 2 * dt / 3600
+                tripKm += km; odometerKm += km; tripMinutes += dt / 60
+                tripMaxKmh = max(tripMaxKmh, speed)
+                battery = max(3, min(100, battery - ridePower(rideClock) * dt / 3600 / (Self.ratedAh * Self.nominalVolts) * 100))
+            }
+            speedRaw = Int((rideSpeed(rideClock) * 10).rounded())
+        } else if rideLoop {
+            speedRaw = 0
+        }
         if charging {
             let real: Double = battery < 99 ? chargeAmps / (Self.ratedAh * 3600) * 100 : 1 / Self.FINISH_SECONDS
             let step: Double = real * charge.pace
             battery = min(Double(limit), battery < 99 ? min(99, battery + step) : battery + step)
         }
+        report()
+    }
+
+    /// The scene's reports, pushed now.
+    private func report() {
         refreshReplies()
         scooter.push(0x90, homeReport())
         scooter.push(0x92, rideReport())
@@ -129,7 +230,7 @@ public final class SimulationScene {
         d[7] = UInt8(rangeKm)
         d[8] = locked ? 2 : 1
         put32(&d, 9, UInt32(millivolts))
-        put32(&d, 13, (charging ? 0x8000_0000 : 0) | UInt32(chargingMilliamps))
+        put32(&d, 13, currentField)
         return d
     }
 
@@ -141,11 +242,12 @@ public final class SimulationScene {
         d[2] = speedRaw > 0 ? 1 : 0 // driving status
         d[3] = UInt8(speedRaw & 255); d[4] = UInt8((speedRaw >> 8) & 255)
         d[5] = UInt8(rangeKm)
-        d[6] = 0x4c; d[7] = 0x00 // trip 7.6 km
-        d[8] = 23 // trip minutes
-        d[9] = 0xf4; d[10] = 0x00 // max 24.4 km/h
+        put16(&d, 6, Self.tenths(tripKm))                       // trip (7.6 km at the start)
+        d[8] = UInt8(max(0, min(255, Int(tripMinutes))))        // trip minutes
+        put16(&d, 9, Self.tenths(tripMaxKmh))                   // max (24.4 km/h at the start)
         d[11] = 0xa7; d[12] = 0x00 // average 16.7 km/h
-        d[13] = UInt8(odometerTenths & 255); d[14] = UInt8(odometerTenths >> 8)
+        let odometerTenths = Self.tenths(odometerKm)            // 707.1 km at the start
+        put16(&d, 13, odometerTenths)
         put32(&d, 15, UInt32(odometerTenths))
         return d
     }
@@ -160,14 +262,24 @@ public final class SimulationScene {
         var battery = [UInt8](repeating: 0, count: 37)
         battery[2] = UInt8(batteryPercent)
         put32(&battery, 3, UInt32(millivolts))
-        put32(&battery, 7, (charging ? 0x8000_0000 : 0) | UInt32(chargingMilliamps))
+        put32(&battery, 7, currentField)
         battery[11] = 97 // health
         battery[12] = 19 // temperature
         battery[13] = charging ? 1 : 0 // charging state
         battery[14] = 0x2a; battery[15] = 0x00 // 42 charges (little-endian at data 13)
         battery[24] = 0x05; battery[25] = 0x14 // rated 13.00 Ah (big-endian hundredths)
         replies[.battery] = battery
+        // The current's separate sign state (0x79's second byte): 1 while charging, else 0, as Android's simulation
+        // (ScooterSimulation.signState), so a ride's draw reads positive and its regen negative (sign bit 31).
+        replies[.batteryExtra] = [0, 0, charging ? 1 : 0]
         scooter.replies = replies
+    }
+
+    /// Whole tenths, never a tenth short from binary rounding (707.1 × 10 is 7070.999…).
+    static func tenths(_ value: Double) -> Int { Int((value * 10 + 1e-6).rounded(.down)) }
+
+    private func put16(_ d: inout [UInt8], _ at: Int, _ value: Int) {
+        d[at] = UInt8(value & 255); d[at + 1] = UInt8((value >> 8) & 255)
     }
 
     private func put32(_ d: inout [UInt8], _ at: Int, _ value: UInt32) {
