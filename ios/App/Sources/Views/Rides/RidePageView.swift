@@ -2,8 +2,7 @@
 // ride records, the Record ride tile (RideRecordTile), Connect to record while the scooter isn't ready, the totals
 // (RideTotalsView), and the three most recent rides, with Android's placeholder rows while they load.
 //
-// Left out until the iPhone has it: the live card's chart (Power, Speed, Voltage, Battery). Ride backups opens Back up
-// & restore with Rides chosen (BackupFlow).
+// Ride backups opens Back up & restore with Rides chosen (BackupFlow).
 
 import SwiftUI
 import VoltKit
@@ -83,7 +82,7 @@ private struct RidePageBody: View {
     var body: some View {
         VoltPage(title: L.ridePage, page: HubPages.ride) {
             if let active = rides.active {
-                LiveRideCard(ride: active, latest: rides.latestPoint, error: L.ridePaused(rides.pause, full: true) ?? rides.recordingError, units: units,
+                LiveRideCard(ride: active, latest: rides.latestPoint, trend: rides.liveTrend, error: L.ridePaused(rides.pause, full: true) ?? rides.recordingError, units: units,
                              disconnected: !linkUp, phone: model.phone, end: { rides.stop() },
                              reconnect: { if let id = model.activeScooter?.id { model.connect(id) } },
                              openNotes: { ride in notesFor = NotesTarget(ride: ride) })
@@ -211,11 +210,12 @@ enum RideColors {
 
 /// The live recording card (RidesScreen's activeCard): the recording dot and "Recording · name" in the danger colour, the
 /// time, distance, power now, energy and the battery's change (with its battery glyph), the phone-sensor icons, the gap
-/// and recovered chips and the coverage, the error line, Reconnect, and Notes beside End.
+/// and recovered chips and the coverage, the error line, the live chart, Reconnect, and Notes beside End.
 struct LiveRideCard: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let ride: RideStore.Summary
     let latest: RideStore.Point?
+    var trend: [RideStore.Point] = []
     let error: String?
     let units: String
     let disconnected: Bool
@@ -277,6 +277,8 @@ struct LiveRideCard: View {
                 Text(error).font(VoltType.caption.font).foregroundStyle(RidingColors.danger)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            // The chosen reading's chart (the chips, then 180 dp of chart).
+            RideLiveChartView(trend: trend, units: units)
             if disconnected {
                 Button(action: reconnect) { RideIconLabel(title: L.rideReconnect, glyph: "bluetooth") }
                     .buttonStyle(VoltSecondaryButtonStyle())

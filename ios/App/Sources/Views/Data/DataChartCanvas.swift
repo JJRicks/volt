@@ -1,6 +1,8 @@
 // A Data chart's drawing (Ui.ChartView in history mode): four grid lines with the relative axis's marks on the left
 // (44 points), the unit above, the line broken at every gap with a soft fill under each run, a lone point as a dot, up
 // to six time labels that fit (ChartScale.labelStarts), and a touched point's value and time in a tag at the top.
+// Live mode (the Ride page's recording chart, ChartView without setHistoryMode): the line also breaks where two points
+// are more than 3.5 s apart, two time labels at most, and every time to the second.
 import SwiftUI
 import UIKit
 import VoltKit
@@ -11,6 +13,10 @@ struct DataChartCanvas: View {
     /// The empty chart's words ("" while the first history answer is awaited: a spinner then).
     let empty: String
     let loading: Bool
+    /// ChartView's live mode (the 3.5 s gap rule, times to the second, two time labels at most).
+    var live = false
+    /// The chart's height: ChartView's 210 dp minimum, or the live card's 180 dp.
+    var height: CGFloat = 210
     @State private var selected: Int?
 
     var body: some View {
@@ -23,7 +29,8 @@ struct DataChartCanvas: View {
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { value in select(at: value.location.x, frame) })
         }
-        .frame(minHeight: 210)
+        .frame(minHeight: live ? nil : height)
+        .frame(height: live ? height : nil)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
         .onChange(of: series.points.count) { _, count in if let s = selected, s >= count { selected = count > 0 ? count - 1 : nil } }
@@ -88,13 +95,22 @@ struct DataChartCanvas: View {
         }
     }
 
+    /// ChartView's gapThresholdMs: 3.5 s live, none in history mode (only explicit gaps break the line).
+    static func gapMs(live: Bool) -> Int64 { live ? 3500 : Int64.max }
+    /// Whether the line starts afresh at point `i` (ChartView.onDraw): the first point, a marked gap, or more than the
+    /// gap threshold since the point before.
+    static func breaks(_ points: [StatsChartPoint], _ i: Int, live: Bool) -> Bool {
+        i == 0 || points[i].gapBefore || points[i].wallMs - points[i - 1].wallMs > gapMs(live: live)
+    }
+    private func breaks(_ i: Int) -> Bool { DataChartCanvas.breaks(series.points, i, live: live) }
+
     private func drawLine(_ context: inout GraphicsContext, _ f: PlotFrame) {
         let zero = max(f.top, min(f.bottom, y(0, f)))
         var line = Path(), fill = Path()
         var previous: StatsChartPoint?
-        for p in series.points {
+        for (i, p) in series.points.enumerated() {
             let point = CGPoint(x: x(p.wallMs, f), y: y(p.value, f))
-            if previous == nil || p.gapBefore {
+            if previous == nil || breaks(i) {
                 if let prev = previous { fill.addLine(to: CGPoint(x: x(prev.wallMs, f), y: zero)); fill.closeSubpath() }
                 line.move(to: point); fill.move(to: CGPoint(x: point.x, y: zero)); fill.addLine(to: point)
             } else { line.addLine(to: point); fill.addLine(to: point) }
@@ -110,8 +126,8 @@ struct DataChartCanvas: View {
             return
         }
         for i in points.indices {
-            let gapBefore = i == 0 || points[i].gapBefore
-            let gapAfter = i == points.count - 1 || points[i + 1].gapBefore
+            let gapBefore = breaks(i)
+            let gapAfter = i == points.count - 1 || breaks(i + 1)
             if gapBefore && gapAfter { dot(&context, CGPoint(x: x(points[i].wallMs, f), y: y(points[i].value, f)), 2.5, color) }
         }
     }
@@ -140,15 +156,15 @@ struct DataChartCanvas: View {
         let width = Double(f.right - f.left)
         var labels: [String] = []
         var starts: [Double] = []
-        for count in stride(from: 6, through: 2, by: -1) {
-            let style = series.timeStyle(labels: count)
+        for count in stride(from: live ? 2 : 6, through: 2, by: -1) {
+            let style = live ? .seconds : series.timeStyle(labels: count)
             let texts = series.labelTimes(count).map { DataChartCanvas.time($0, style) }
             if Set(texts).count != texts.count { continue }
             let widths = texts.map { Double(measure($0, 10, .regular)) }
             if let fit = StatsChartSeries.labelStarts(width: width, widths: widths, gap: 12) { labels = texts; starts = fit; break }
         }
         if labels.isEmpty {
-            let last = DataChartCanvas.time(series.last, series.timeStyle(labels: 2))
+            let last = DataChartCanvas.time(series.last, live ? .seconds : series.timeStyle(labels: 2))
             labels = [last]
             starts = [max(0, width - Double(measure(last, 10, .regular)))]
         }
@@ -175,7 +191,10 @@ struct DataChartCanvas: View {
         return format(wall, pattern)
     }
 
-    private func detailTime(_ wall: Int64) -> String { DataChartCanvas.format(wall, AppSettingsState.use24Hour ? "MMM d, yyyy HH:mm:ss" : "MMM d, yyyy h:mm:ss a") }
+    private func detailTime(_ wall: Int64) -> String {
+        if live { return DataChartCanvas.time(wall, .seconds) }
+        return DataChartCanvas.format(wall, AppSettingsState.use24Hour ? "MMM d, yyyy HH:mm:ss" : "MMM d, yyyy h:mm:ss a")
+    }
 
     static func format(_ wall: Int64, _ pattern: String) -> String {
         let f = DateFormatter()

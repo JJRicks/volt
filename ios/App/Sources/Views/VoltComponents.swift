@@ -131,9 +131,10 @@ struct VoltPill: View {
     }
 }
 
-/// Android's red "Simulation · Exit" bar while the simulation runs (at the top of the page here, under the
-/// navigation bar, so the bar's glass doesn't turn red).
-struct SimulationBanner: View {
+/// Android's "Simulation · Exit" band (MainActivity's simulationNotice): full width, fixed above every page (not in its
+/// scroll), at least 48 pt tall, its 12 pt bold words centred in white on the accent; a tap leaves the simulation and the
+/// page stays where it is.
+struct SimulationBand: View {
     let exit: () -> Void
 
     var body: some View {
@@ -142,13 +143,14 @@ struct SimulationBanner: View {
                 .font(VoltType.banner.font)
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, minHeight: VoltMetrics.buttonMinHeight)
-                .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.accent))
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                // Under the status bar, not behind it: Android's band starts below the system bar.
+                .background(VoltPalette.accent, ignoresSafeAreaEdges: [])
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        // A banner, not reading text: it stops growing at the first accessibility size.
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .accessibilityLabel(L.simulationBannerAccessibility)
+        .accessibilityIdentifier("simulation-banner")
     }
 }

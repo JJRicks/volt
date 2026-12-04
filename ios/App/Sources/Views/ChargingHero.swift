@@ -25,8 +25,9 @@ struct ChargingHero: View {
     var screen: CGSize = .zero
     /// The view is on screen while charging: the picture's pulses and the glow's breathing run.
     var animates: Bool = false
-    /// Under the tiles: Keep the scooter on's line and suggestion (KeepOnHomeLines), as Android's rows hold them.
-    var below: AnyView? = nil
+    /// Under the tiles: Keep the scooter on's line and suggestion (KeepOnHomeLines), as Android's rows hold them. It is
+    /// told whether it is the shown copy: the hidden measuring copy never counts the suggestion as shown.
+    var below: ((_ shown: Bool) -> AnyView)? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -37,11 +38,15 @@ struct ChargingHero: View {
     @State private var lineHeight: CGFloat = 0
     @State private var shortHeight: CGFloat = 0
     @State private var readingsHeight: CGFloat = 0
+    /// The keep-on lines' height under the readings (0 with none).
+    @State private var belowHeight: CGFloat = 0
     /// The percentage's drawn width, and the stage's left edge on screen (where the cable's run to the edge starts).
     @State private var percentWidth: CGFloat = 0
     @State private var stageLeft: CGFloat = 0
     /// The stage is on screen (Android's updatePulse: intersectsViewport); scrolled away, the picture and glow rest.
     @State private var onScreen = true
+    /// A large sheet or a full-screen presentation covers Home (CoverProbe): the picture and glow rest behind it.
+    @State private var covered = false
 
     /// The track's thickness, the tick's reach, and the zone under the percentage: the track, its tick and the photo's gap.
     private static let track = CGFloat(ChargingFit.TRACK_DP), tick = CGFloat(ChargingFit.TICK_DP)
@@ -53,6 +58,7 @@ struct ChargingHero: View {
         }
         .frame(maxWidth: .infinity)
         .background(alignment: .top) { measures }
+        .background { CoverProbe(watching: animates) { covered = $0 }.frame(width: 0, height: 0).accessibilityHidden(true) }
         .id("charging")
     }
 
@@ -77,17 +83,29 @@ struct ChargingHero: View {
         return photo
     }
 
-    /// The readings' rows (the tiles and, under them, `below`) are measured together, as Android's rows are.
-    private var plan: ChargingFit.Plan {
+    private func plan(rows: CGFloat) -> ChargingFit.Plan {
         ChargingFit.plan(Int(area.rounded(.down)), Int(lineHeight.rounded(.up)), Int(shortHeight.rounded(.up)),
-                         PercentFont.height(percentFull), Int(readingsHeight.rounded(.up)), 1, keepLine: display.pill.slowed)
+                         PercentFont.height(percentFull), Int(rows.rounded(.up)), 1, keepLine: display.pill.slowed)
+    }
+
+    /// The plan, and whether the keep-on lines show under the readings: only where they cost the area nothing but some
+    /// of the stage's height (ChargingHero.onMeasure's keep-on line, ChargingFit.extraFits); else they take no room.
+    private var fitted: (plan: ChargingFit.Plan, below: Bool) {
+        let without = plan(rows: readingsHeight)
+        guard below != nil, belowHeight > 0 else { return (without, false) }
+        return Self.fit(with: plan(rows: readingsHeight + belowHeight), without: without)
+    }
+
+    static func fit(with: ChargingFit.Plan, without: ChargingFit.Plan) -> (plan: ChargingFit.Plan, below: Bool) {
+        ChargingFit.extraFits(with, without) ? (with, true) : (without, false)
     }
 
     /// The pill, the stage and the readings as the plan shares the top area (ChargingHero.onMeasure).
     private var planned: some View {
-        let plan = plan
+        let (plan, showsBelow) = fitted
         let stage = StageLayout.make(plan, area: area, width: width, percentFull: percentFull, growth: growth, picture: picture,
-                                     photo: shownPhoto != nil, lineHeight: lineHeight, shortHeight: shortHeight, readingsHeight: readingsHeight)
+                                     photo: shownPhoto != nil, lineHeight: lineHeight, shortHeight: shortHeight,
+                                     readingsHeight: readingsHeight + (showsBelow ? belowHeight : 0))
         return VStack(spacing: 0) {
             if plan.line {
                 (plan.shortLine ? AnyView(pillLine(ChargingText.charging).fixedSize()) : AnyView(pill))
@@ -99,7 +117,7 @@ struct ChargingHero: View {
             if plan.readings {
                 Color.clear.frame(height: CGFloat(plan.readingsGap))
                 tiles.id("charging-tiles")
-                if let below { below }
+                if showsBelow, let below { below(true) }
             }
         }
         .frame(height: area, alignment: .top)
@@ -112,7 +130,6 @@ struct ChargingHero: View {
             Color.clear.frame(height: CGFloat(ChargingFit.LINE_GAP_DP + PercentFont.height(percentFull)) + Self.under
                               + CGFloat(ChargingFit.READINGS_GAP_MIN_DP))
             tiles
-            if let below { below }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -124,12 +141,11 @@ struct ChargingHero: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lineHeight = $0 }
             pillLine(ChargingText.charging).fixedSize()
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shortHeight = $0 }
-            VStack(spacing: 0) {
-                tiles
-                if let below { below }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { readingsHeight = $0 }
+            tiles(live: false).fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { readingsHeight = $0 }
+            Group { if let below { below(false) } }
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { belowHeight = $0 }
         }
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -142,7 +158,7 @@ struct ChargingHero: View {
 
     private func stageView(_ plan: ChargingFit.Plan, _ s: StageLayout) -> some View {
         let dark = scheme == .dark
-        let running = Self.runs(animates: animates, reduceMotion: reduceMotion, onScreen: onScreen)
+        let running = Self.runs(animates: animates, reduceMotion: reduceMotion, onScreen: onScreen && !covered)
         let stageHeight = CGFloat(plan.stageHeight)
         let baseline = s.percentTop + PercentFont.ascender(s.percentSize)
         let left = (width - percentWidth) / 2
@@ -260,14 +276,37 @@ struct ChargingHero: View {
 
     /// Clean's pair (InfoTiles with ChargingFit.PAIR_DP): side by side from a 240 pt row at any text size, so a stacked
     /// pair never takes the percentage's room; one height for both (a short "Estimating" never leaves its tile shorter).
-    @ViewBuilder private var tiles: some View {
-        if width > 0 && width < CGFloat(ChargingFit.PAIR_DP) {
-            VStack(spacing: VoltMetrics.chargeTileGap) { powerTile; timeTile }
+    private var tiles: some View { tiles(live: true) }
+
+    /// `live`: the shown pair, with the time tile's tap, long press, note and VoiceOver; the hidden measuring copy has
+    /// only their faces, so nothing is ever presented from it (#760 r1 F01).
+    @ViewBuilder private func tiles(live: Bool) -> some View {
+        if width > 0 && (width < CGFloat(ChargingFit.PAIR_DP) || !captionsFitPaired) {
+            VStack(spacing: VoltMetrics.chargeTileGap) { powerTile; timeTile(live: live) }
                 .fixedSize(horizontal: false, vertical: true)
         } else {
-            HStack(alignment: .top, spacing: VoltMetrics.chargeTileGap) { powerTile; timeTile }
+            HStack(alignment: .top, spacing: VoltMetrics.chargeTileGap) { powerTile; timeTile(live: live) }
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    /// The pair stays side by side at any text size (ChargingFit.PAIR_DP) unless a caption's longest word couldn't fit
+    /// a paired tile even at its least size (ChargingFit.TILE_LABEL_MIN_SCALE): then the pair stacks rather than break
+    /// a word (#760 r1 F02; never mid-word breaks).
+    private var captionsFitPaired: Bool {
+        let inner = (width - VoltMetrics.chargeTileGap) / 2 - 2 * VoltMetrics.chargeTilePaddingHorizontal
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
+        let size = UIFontMetrics(forTextStyle: .subheadline).scaledValue(for: VoltType.chargeTileLabel.size * VoltTextScale.factor(for: .subheadline),
+                                                                         compatibleWith: traits)
+        let words = [ChargingText.chargingPowerCompact] + display.readings.map { $0.labels[2] }
+        return Self.wordsFit(words, width: inner, size: size * CGFloat(ChargingFit.TILE_LABEL_MIN_SCALE))
+    }
+
+    /// Whether every word of these captions fits `width` points in Saira at `size`.
+    static func wordsFit(_ captions: [String], width: CGFloat, size: CGFloat) -> Bool {
+        guard let font = UIFont(name: Saira.Weight.regular.rawValue, size: max(1, size)) else { return true }
+        let words = captions.flatMap { $0.split(whereSeparator: { $0 == " " || $0 == "\u{00A0}" }) }
+        return words.allSatisfy { (String($0) as NSString).size(withAttributes: [.font: font]).width <= width }
     }
 
     private var powerTile: some View {
@@ -288,9 +327,14 @@ struct ChargingHero: View {
 
     private var shown: Int { display.shownIndex(preferred: preferred) }
 
-    private var timeTile: some View {
+    @ViewBuilder private func timeTile(live: Bool) -> some View {
         let reading = display.readings[min(shown, display.readings.count - 1)]
-        return HeroTile {
+        if live { liveTime(reading) } else { timeFace(reading).accessibilityHidden(true) }
+    }
+
+    /// The time tile's face: its name, the dots, the time and its state pill.
+    private func timeFace(_ reading: ChargeTimeReading) -> some View {
+        HeroTile {
             HStack(alignment: .top, spacing: 6) {
                 Caption(full: reading.labels[0], short: reading.labels[1], compact: reading.labels[2])
                 Spacer(minLength: 0)
@@ -313,7 +357,11 @@ struct ChargingHero: View {
             }
             .frame(minHeight: valueMinHeight)
         }
-        .contentShape(Rectangle())
+    }
+
+    private func liveTime(_ reading: ChargeTimeReading) -> some View {
+        timeFace(reading)
+            .contentShape(Rectangle())
         .onTapGesture { if display.two { withAnimation(.easeInOut(duration: 0.2)) { switchTime() } } }
         // Android's tooltip: a long press shows the time in full words, its state pill and the estimate's status.
         .onLongPressGesture { showingTimeNote = true }

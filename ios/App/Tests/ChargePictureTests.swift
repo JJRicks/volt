@@ -192,4 +192,48 @@ final class ChargePictureTests: XCTestCase {
         }
         XCTAssertNil(dropped, "a dropped view goes, link and all")
     }
+    /// #760 r1 F02: the pair stays side by side unless a caption's longest word can't fit a paired tile at its least size
+    /// (then the pair stacks rather than break the word).
+    func testPairedCaptionsNeverBreakAWord() {
+        XCTAssertTrue(ChargingHero.wordsFit(["Power", "To 80%"], width: 140, size: 12 * 0.85))
+        XCTAssertFalse(ChargingHero.wordsFit(["Ladeleistungsanzeige"], width: 60, size: 30 * 0.85), "one long word, large text")
+        XCTAssertTrue(ChargingHero.wordsFit(["Time to full"], width: 60, size: 12), "words wrap between them, each fits")
+    }
+
+    /// #760 r2: a large sheet or a full-screen presentation covers Home (the picture rests behind it); a medium sheet or a
+    /// popover doesn't.
+    func testWhatCoversHome() {
+        let full = UIViewController()
+        full.modalPresentationStyle = .fullScreen
+        XCTAssertTrue(CoverProbeView.covers(full))
+        let large = UIViewController()
+        large.modalPresentationStyle = .pageSheet
+        large.sheetPresentationController?.detents = [.large()]
+        XCTAssertTrue(CoverProbeView.covers(large))
+        let medium = UIViewController()
+        medium.modalPresentationStyle = .pageSheet
+        medium.sheetPresentationController?.detents = [.medium(), .large()]
+        XCTAssertFalse(CoverProbeView.covers(medium), "a medium sheet leaves Home's top in sight")
+        let popover = UIViewController()
+        popover.modalPresentationStyle = .popover
+        XCTAssertFalse(CoverProbeView.covers(popover))
+        XCTAssertFalse(CoverProbeView.covered(UIViewController()), "nothing presented")
+    }
+
+    /// #753's keep-on lines under the readings: as Android's keep-on line, they show only where they cost the area
+    /// nothing but some of the stage's height (ChargingFit.extraFits); else they take no room.
+    func testKeepOnLinesShowOnlyWhereTheyCostJustStageHeight() {
+        func without(_ area: Int) -> ChargingFit.Plan { ChargingFit.plan(area, 30, 30, 96, 70, 1, keepLine: false) }
+        func fit(_ area: Int) -> (plan: ChargingFit.Plan, below: Bool) {
+            ChargingHero.fit(with: ChargingFit.plan(area, 30, 30, 96, 110, 1, keepLine: false), without: without(area))
+        }
+        XCTAssertTrue(fit(600).below, "room to spare: the lines show")
+        XCTAssertEqual(fit(600).plan.stageHeight, without(600).stageHeight - 40, "and the stage gives up their height")
+        let tight = (60...600).first { !fit($0).below }
+        XCTAssertNotNil(tight, "somewhere they'd cost more than stage height")
+        if let tight {
+            XCTAssertEqual(fit(tight).plan.stageHeight, without(tight).stageHeight, "there they take no room")
+            XCTAssertEqual(fit(tight).plan.percent, without(tight).percent)
+        }
+    }
 }

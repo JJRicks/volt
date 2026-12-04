@@ -47,7 +47,6 @@ private struct BatteryContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
-            if connection?.isSimulated == true { SimulationBanner(exit: exitSimulation) }
             if let connection {
                 if connection.phase != .ready {
                     Text(ControlsText.controlsNotConnected)

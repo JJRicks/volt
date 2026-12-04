@@ -206,7 +206,6 @@ private struct DataPageBody: View {
     var body: some View {
         VoltPage(title: "", page: HubPages.data) {
             if let connection { DataTitle(connection: connection) } else { DataTitleText(live: false) }
-            if connection?.isSimulated == true { SimulationBanner(exit: exitSimulation) }
             DataSectionTabs(selection: $choices.section)
                 .padding(.top, 2).padding(.bottom, 2)
             section

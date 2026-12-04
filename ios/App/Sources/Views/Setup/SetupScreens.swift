@@ -60,6 +60,9 @@ final class SetupSession: ObservableObject {
     @Published var ownerFileFailed = false
     /// A saved scooter picked for a key update (SetupConnectView.keyUpdate): Try again offers the new key again.
     var keyUpdatePick: ScanSighting?
+    /// The restored scooter (no key) this setup's made key went to (SetupConnectView.madeForKeyless): Back then Continue
+    /// gives the same key (earlierMadeKey), and picking it again connects it again.
+    var madeKeylessID: UUID?
 
     var made: Bool { madeKey != nil }
 
@@ -77,7 +80,7 @@ final class SetupSession: ObservableObject {
     func reset() {
         path = .qr; identityText = ""; name = ""; unownedTicked = false; parkedTicked = false
         madeKey = nil; scooterID = nil; createdID = nil; error = nil; rerun = false; returnPath = []
-        ownerFile = nil; ownerFileFailed = false; keyUpdatePick = nil
+        ownerFile = nil; ownerFileFailed = false; keyUpdatePick = nil; madeKeylessID = nil
     }
 
     /// Opens the guide on its path page: from Welcome (first run, its stack replaced), or again over the page it was
@@ -471,7 +474,8 @@ struct SetupNewKeyView: View {
 extension SetupNewKeyView {
     /// The key this setup made for its scooter that no owner check accepted yet: made again, it is the same key.
     static func earlierMadeKey(model: AppModel, session: SetupSession) -> String? {
-        guard let p = SetupConnectView.unaccepted(session.createdID, model: model) else { return nil }
+        guard let p = SetupConnectView.unaccepted(session.createdID, model: model)
+                ?? session.madeKeylessID.flatMap({ model.store.scooter($0) }) else { return nil }
         let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
         guard records.get(NewOwnerKey.key(p.id.uuidString)) != nil else { return nil }
         return model.keys.keyText(for: p.id)
