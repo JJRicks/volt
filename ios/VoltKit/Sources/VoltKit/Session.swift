@@ -141,6 +141,8 @@ public protocol SessionDelegate: AnyObject {
     func sessionChangeFinished(_ session: Session, _ outcome: ChangeOutcome)
     /// A change's frame is going out now (after the gate's last look): Android's `sent` hook for the charge start.
     func sessionChangeSent(_ session: Session, _ frame: MutationFrame)
+    /// The compatibility check started, sent a read, heard a reply or ended.
+    func sessionDiscoveryChanged(_ session: Session)
 }
 
 public extension SessionDelegate {
@@ -148,6 +150,7 @@ public extension SessionDelegate {
     func sessionEvent(_ session: Session, _ text: String) {}
     func sessionChangeFinished(_ session: Session, _ outcome: ChangeOutcome) {}
     func sessionChangeSent(_ session: Session, _ frame: MutationFrame) {}
+    func sessionDiscoveryChanged(_ session: Session) {}
 }
 
 public final class Session {
@@ -184,7 +187,10 @@ public final class Session {
     private var generation = 0
     private var authenticated = false, challengePending = false
     private var ownerCheckRounds = 0
-    private var queue: [OutboundFrame] = []
+    /// What waits to go out. A compatibility check's own reads are marked: they go out only while that check still
+    /// wants them (BleController's discoveryQueue), and an ordinary read never merges into one.
+    private struct Queued: Equatable { let frame: OutboundFrame; let discovery: Bool }
+    private var queue: [Queued] = []
     private var writing = false
     private var writeOperation = 0
     private var statusSeen = false
@@ -293,6 +299,7 @@ public final class Session {
         guard !state.isTerminal else { return }
         generation += 1
         queue.removeAll()
+        endDiscoveryWithLink()
         let pending = mutation
         mutation = nil
         power.reset()
@@ -354,6 +361,10 @@ public final class Session {
         }
         guard authenticated else { return }
         policy?.responded(cmd: f.cmd, status: f.error, dataLength: f.data.count - 1, nowMs: scheduler.awakeMs)
+        if discovering, let check = discovery {
+            check.onFrame(f.cmd, f.error, f.data.count - 1, scheduler.awakeMs)
+            delegate?.sessionDiscoveryChanged(self)
+        }
         if f.cmd == 0x74 && f.error == 0 && f.data.count >= 2 {
             // As Java: US-ASCII, NULs removed, then String.trim() (every character up to U+0020 off both ends).
             var bytes = Array(f.data[1..<min(18, f.data.count)].filter { $0 != 0 })
@@ -501,13 +512,24 @@ public final class Session {
         rt.warningActive = warning != 0 && now - warningMs < Session.motionFreshMs
         rt.owner = role == .owner
         rt.nowMs = now
+        rt.discovery = discovering
+        return rt
+    }
+    /// The runtime one control is decided on (BleController.runtime(feature)): a running compatibility check refuses
+    /// every change but the lock, which stops the check instead.
+    public func runtime(for feature: String) -> CapabilityResolver.Runtime {
+        var rt = runtime
+        if feature == "lock" { rt.discovery = false }
         return rt
     }
 
     /// This control's decision now (a row's state).
-    public func decision(_ feature: String) -> CapabilityResolver.Decision { CapabilityResolver.decide(feature, descriptor, status, runtime) }
+    public func decision(_ feature: String) -> CapabilityResolver.Decision { CapabilityResolver.decide(feature, descriptor, status, runtime(for: feature)) }
     /// Every control this model has, in the catalogue's order.
-    public func decisions() -> [CapabilityResolver.Decision] { CapabilityResolver.all(descriptor, status, runtime) }
+    public func decisions() -> [CapabilityResolver.Decision] {
+        let all = CapabilityResolver.all(descriptor, status, runtime)
+        return discovering ? all.map { $0.feature == "lock" ? decision("lock") : $0 } : all
+    }
     /// The change in flight, if any.
     public var pendingChange: MutationFrame? { mutation?.frame }
 
@@ -518,13 +540,15 @@ public final class Session {
     /// Changes one control to one value, if this model's rules admit it now.
     @discardableResult
     public func change(_ feature: String, to value: Int) -> ChangeRequest {
-        let d = descriptor, s = status, rt = runtime
+        let d = descriptor, s = status, rt = runtime(for: feature)
         let current = ScooterCommands.known(feature) ? CapabilityResolver.decide(feature, d, s, rt) : nil
         switch ControlWriter.admit(feature, value, descriptor: d, status: s, runtime: rt) {
         case .refused(let reason, let words): return .refused(reason, words)
         case .invalid(let words): return .invalid(words)
         case .admitted(let frame):
             if let current, lastReported(feature, current) == value { return .alreadySet }
+            // The owner's lock change stops a running compatibility check first (BleController.change).
+            if feature == "lock" && discovering { stopDiscovery() }
             return begin(frame)
         }
     }
@@ -566,7 +590,7 @@ public final class Session {
         mutation = Pending(frame: frame, token: mutationSequence)
         event("Change \(frame.request.feature) queued")
         // Writes go ahead of queued reads, as BleController's addFirst.
-        queue.insert(.change(frame), at: 0)
+        queue.insert(Queued(frame: .change(frame), discovery: false), at: 0)
         pump()
         return .sent(frame)
     }
@@ -588,9 +612,9 @@ public final class Session {
 
     /// Just before the change's frame goes out: the gate again (with this change not counted as busy) and the same bytes.
     private func readmit(_ pending: Pending) -> CapabilityResolver.Reason? {
-        var rt = runtime
-        rt.busy = false
         let r = pending.frame.request, d = descriptor, s = status
+        var rt = runtime(for: r.feature)
+        rt.busy = false
         let outcome: ControlWriter.Outcome
         switch r.kind {
         case .set: outcome = ControlWriter.admit(r.feature, r.value, origin: r.origin, descriptor: d, status: s, runtime: rt)
@@ -722,7 +746,7 @@ public final class Session {
         wakeTap?.pollStarted(byReply: byReply)
         if wakeTap?.withholdPoll() == true {
             wakeQuietEndMs = now
-            queue.removeAll { wakePollFrames.contains($0) }
+            queue.removeAll { !$0.discovery && wakePollFrames.contains($0.frame) }
             wakePollFrames.removeAll()
             schedulePoll(); return
         }
@@ -742,7 +766,8 @@ public final class Session {
         // BleController.pollTick judges the battery reads on now() (elapsedRealtime): time asleep counts, so after a
         // sleep they go out at the first tick rather than an interval of awake time later.
         let wallNow = scheduler.nowMs
-        if lastBatteryMs < 0 || wallNow - lastBatteryMs >= (batteryReadIntervalMs?() ?? Session.pollIntervalMs) {
+        // A running check sends its own reads, so only the core status read joins it (BleController.refresh).
+        if !discovering, lastBatteryMs < 0 || wallNow - lastBatteryMs >= (batteryReadIntervalMs?() ?? Session.pollIntervalMs) {
             for command in policy.periodicBattery() { send(.read(command)) }
             lastBatteryMs = wallNow
         }
@@ -752,19 +777,24 @@ public final class Session {
 
     // MARK: writes, one at a time
 
-    private func send(_ frame: OutboundFrame) {
+    private func send(_ frame: OutboundFrame, discovery: Bool = false) {
         guard !state.isTerminal else { return }
-        if case .read = frame.kind, queue.contains(frame) { return }
+        let entry = Queued(frame: frame, discovery: discovery)
+        if case .read = frame.kind, queue.contains(entry) { return }
         #if DEBUG
-        if wakeInPoll { wakePollFrames.append(frame) }
+        if wakeInPoll && !discovery { wakePollFrames.append(frame) }
         #endif
-        queue.append(frame)
+        queue.append(entry)
         pump()
     }
 
     private func pump() {
         guard !state.isTerminal, !writing, !queue.isEmpty else { return }
-        let frame = queue.removeFirst()
+        let entry = queue.removeFirst(), frame = entry.frame
+        // A check's read goes out only while that check still wants it: expired, answered late or stopped, it's dropped.
+        if entry.discovery, case .read(let command) = frame.kind {
+            guard discovering, let check = discovery, check.transmitted(Int(command.rawValue), scheduler.awakeMs) else { pump(); return }
+        }
         if case .change(let change) = frame.kind {
             // A change that became unsafe while queued is cancelled, never sent.
             guard let pending = mutation, pending.frame == change, !pending.sent else { event("Unadmitted queued write dropped"); pump(); return }
@@ -804,6 +834,90 @@ public final class Session {
         link.write(frame)
     }
 
+    // MARK: the compatibility check (read-only)
+
+    /// The running or last check this session, or nil.
+    public private(set) var discovery: DiscoveryCoordinator?
+    public private(set) var discovering = false
+    /// The finished check's snapshot, taken while this session's evidence is still intact.
+    public private(set) var discoveryDescriptor: DeviceDescriptor?
+    public private(set) var discoveryStatus: StatusFields?
+    public private(set) var discoveryDecisions: [CapabilityResolver.Decision]?
+    private var discoveryAuth: String?
+    private var discoveryToken = 0
+
+    public enum DiscoveryStart: Equatable, Sendable { case started, notReady, changePending, alreadyRunning }
+
+    /// Starts the read-only compatibility check from the owner's explicit tap (BleController.startDiscovery). It sends
+    /// only the known reads in DiscoveryCoordinator.ORDER; while it runs every change except the owner's lock change is
+    /// refused and the battery reads pause. The owner check is unchanged. (A ride or charge recording refuses it in the
+    /// app, which knows about recordings.)
+    @discardableResult
+    public func startDiscovery() -> DiscoveryStart {
+        if discovering { return .alreadyRunning }
+        guard state == .ready else { return .notReady }
+        guard mutation == nil else { return .changePending }
+        discoveryDescriptor = nil; discoveryStatus = nil; discoveryDecisions = nil; discoveryAuth = nil
+        discovery = DiscoveryCoordinator(startMs: scheduler.awakeMs, fullStatus: ModelRegistry.ut5Max(descriptor))
+        discovering = true
+        discoveryToken += 1
+        event("Compatibility check started")
+        delegate?.sessionDiscoveryChanged(self)
+        let session = generation, token = discoveryToken
+        scheduler.after(0) { [weak self] in self?.discoveryTick(session, token) }
+        return .started
+    }
+    /// The owner's Stop (or a lock change): pending reads become "Interrupted".
+    public func stopDiscovery() {
+        guard discovering, let check = discovery else { return }
+        check.interrupt(scheduler.awakeMs)
+        finishDiscovery()
+    }
+    private func discoveryTick(_ session: Int, _ token: Int) {
+        guard discovering, generation == session, discoveryToken == token, let check = discovery else { return }
+        let t = scheduler.awakeMs
+        if let cmd = check.nextRead(t), let command = ReadCommand(rawValue: UInt8(cmd)) {
+            send(.read(command), discovery: true)
+            delegate?.sessionDiscoveryChanged(self)
+        }
+        if check.finished(t) { finishDiscovery(); return }
+        scheduler.after(100) { [weak self] in self?.discoveryTick(session, token) }
+    }
+    /// The link ended (closed or failed) during a check: every unresolved read is interrupted.
+    private func endDiscoveryWithLink() {
+        guard discovering, let check = discovery else { return }
+        check.onDisconnect(scheduler.awakeMs)
+        finishDiscovery()
+        event("Compatibility check interrupted")
+    }
+    private func finishDiscovery() {
+        guard let check = discovery else { return }
+        discovering = false
+        queue.removeAll { $0.discovery }
+        discoveryDescriptor = descriptor
+        discoveryStatus = status
+        discoveryAuth = ownerCheckVariant.isEmpty ? nil : ownerCheckVariant
+        discoveryDecisions = CapabilityResolver.all(discoveryDescriptor, discoveryStatus, runtime)
+        // Normal polling stops asking for what the check found silent on every attempt.
+        for r in check.reads where r.outcome == .NO_RESPONSE && r.attempts >= DiscoveryCoordinator.maxAttempts(r.cls) {
+            if let command = ReadCommand(rawValue: UInt8(r.cmd)) { policy?.unanswered(command) }
+        }
+        event("Compatibility check ended")
+        delegate?.sessionDiscoveryChanged(self)
+    }
+    /// The finished check's sanitized report (a fresh report ID each call), or nil while running or when there is none.
+    /// simulated: this session talks to Volt's simulated scooter (the report says so, and is never real evidence).
+    public func compatibilityReport(appVersion: String, simulated: Bool, random: (Int) -> Int) -> CompatibilityReport? {
+        guard !discovering, let check = discovery, let d = discoveryDescriptor else { return nil }
+        let builder = CompatibilityReport.Builder(appVersion: appVersion, random: random)
+            .device(d, ModelRegistry.resolve(d), auth: simulated ? nil : discoveryAuth, simulated: simulated)
+            .reads(check.reads, passive: check.passive, startMs: check.startMs)
+            .fields(discoveryStatus)
+            .decisions(discoveryDecisions ?? [])
+            .noTests()
+        return builder.build()
+    }
+
     // MARK: state
 
     private func fail(_ failure: SessionFailure, closeLink: Bool = true) {
@@ -814,6 +928,7 @@ public final class Session {
         generation += 1
         queue.removeAll()
         writing = false
+        endDiscoveryWithLink()
         let pending = mutation
         mutation = nil
         power.reset()

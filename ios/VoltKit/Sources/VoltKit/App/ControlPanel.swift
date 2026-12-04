@@ -247,7 +247,12 @@ public final class ControlPanel {
         let status: StatusFields
         let runtime: CapabilityResolver.Runtime
         init(_ s: Session) { descriptor = s.descriptor; status = s.status; runtime = s.runtime }
-        func decision(_ feature: String) -> CapabilityResolver.Decision { CapabilityResolver.decide(feature, descriptor, status, runtime) }
+        func decision(_ feature: String) -> CapabilityResolver.Decision {
+            // A running compatibility check refuses every change but the lock (Session.runtime(for:)).
+            var rt = runtime
+            if feature == "lock" { rt.discovery = false }
+            return CapabilityResolver.decide(feature, descriptor, status, rt)
+        }
     }
 
     /// The note to show for a result now, by Android's resultChip rule: nothing for a success; a failure or refusal
