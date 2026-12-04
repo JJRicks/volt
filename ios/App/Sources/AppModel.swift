@@ -24,6 +24,12 @@ final class AppModel: ObservableObject {
     /// The readings history (Android's TelemetryHistory): Application Support/databases/telemetry-history.db, the file a
     /// backup carries (AppBackupStorage.database). Display data only.
     let history: TelemetryHistory
+    /// The report diagnostics' always-on logs (Android's files/connection-events.bin and command-events.bin, never in
+    /// a backup): Application Support/diagnostics/. AppModel+Diagnostics feeds them.
+    let connectionLog: ConnectionEventLog
+    let commandLog: CommandLog
+    /// This app session's attempts on the scooter connected last (ConnectionReport.Journal), for lane P8's offer.
+    let connectJournal = ConnectionReport.Journal()
     /// What feeds it from the connection (ScooterService.observeTelemetry and persistHistory); "history_enabled" (Data &
     /// history's switch, default on) decides the timelines, never the latest snapshot.
     private(set) lazy var historyObserver: HistoryObserver = { [settings, history] in
@@ -68,6 +74,9 @@ final class AppModel: ObservableObject {
          makeScheduler: @escaping () -> SessionScheduler = { DispatchSessionScheduler() },
          policyClock: SessionScheduler? = nil, ridesRoot: URL? = nil, phoneHardware: PhoneSensorHardware? = nil) {
         self.settings = settings
+        // A fresh start of Volt opens Data on Overview unless it left Data under ten seconds ago (MainActivity.onCreate's
+        // expireStatsSection(saved != null): the iPhone never restores a page stack).
+        DataChoices.expireSection(settings, retainActive: false)
         maintenance = MaintenanceBook(storage: UserDefaultsMaintenanceStorage(settings))
         self.policyClock = policyClock ?? DispatchSessionScheduler()
         rides = RideController(root: ridesRoot ?? RideController.applicationSupport(), settings: settings, clock: self.policyClock)
@@ -75,6 +84,10 @@ final class AppModel: ObservableObject {
                              hardware: phoneHardware ?? DevicePhoneSensors(clock: self.policyClock))
         rides.phone = phone
         history = TelemetryHistory(file: (ridesRoot ?? RideController.applicationSupport()).appendingPathComponent("databases/" + TelemetryHistory.NAME))
+        let diagnostics = AppModel.diagnosticsFolder(ridesRoot)
+        AppModel.prepareDiagnosticsFolder(diagnostics)
+        connectionLog = ConnectionEventLog.open(diagnostics.appendingPathComponent(ConnectionEventLog.FILE_NAME))
+        commandLog = CommandLog.open(diagnostics.appendingPathComponent(CommandLog.FILE_NAME))
         store = SavedScooterStore(storage: storage)
         keys = OwnerKeyStore(backend: secrets)
         AppBackupStorage.finishPromotions(defaults: settings, hasPending: { [keys] in keys.hasPending(for: $0) })
@@ -319,7 +332,14 @@ final class AppModel: ObservableObject {
             return role == 1 ? .sharedUser : .owner
         }
         // Setup's recovery never removes or strips a scooter whose key passed an owner check (SetupAcceptance).
-        c.onOwnerAccepted = { SetupAcceptance.record(id, settings: settings) }
+        c.onOwnerAccepted = {
+            SetupAcceptance.record(id, settings: settings)
+            // A made key given to a restored profile may have its popup now (MadeKeyPromptHost.newKey).
+            if !keys.hasPending(for: id) { MadeKeyPromptHost.accepted(id, settings: settings) }
+        }
+        // The key offered is a pending one (a key update), never the profile's made key: a refusal or a tie is about
+        // the made key only (#756 r3).
+        c.offeringPending = { keys.hasPending(for: id) }
         c.onFindRefused = { serial, candidate in
             FindNearbyModel.otherSaved(id, serial: serial, candidate: candidate, store: store)
                 .map { TextCatalog.string("ble_failed_other_saved", AppModel.displayName($0)) }
@@ -328,7 +348,8 @@ final class AppModel: ObservableObject {
             SetupAcceptance.record(id, settings: settings)
             // The owner check passed: a new key from Add becomes the saved one, and its role the profile's, journalled
             // (setPromoting) so a stop between the two is finished at launch: the profile's role changes only after the
-            // key did, and never labels the old key.
+            // key did, and never labels the old key. A promoted key is never one Volt made, so a made-key record the
+            // profile held goes with the key it replaced (#785).
             if keys.hasPending(for: id) {
                 let role = AppBackupStorage.pendingRole(defaults: settings, id)
                 AppBackupStorage.setPromoting(defaults: settings, id, role: role)
@@ -336,6 +357,7 @@ final class AppModel: ObservableObject {
                 if !keys.hasPending(for: id) {
                     AppBackupStorage.setProfileRole(defaults: settings, id, role: role)
                     AppBackupStorage.setPendingRole(defaults: settings, id, role: nil)
+                    MadeKeyPromptHost.retired(id, settings: settings)
                 }
                 AppBackupStorage.setPromoting(defaults: settings, id, role: nil)
             }
@@ -357,6 +379,7 @@ final class AppModel: ObservableObject {
         wireOdometerCarry(c, id)
         wireLearnedRange(c, id)
         wireIdentify(c) // Connection/AppModel+Identify.swift
+        wireDiagnostics(c, id) // Diagnostics/AppModel+Diagnostics.swift
         // Telemetry refresh, read at every poll tick (BleController.pollTick): BleController's recording flag is
         // isRecording() || isChargeRecording() || holding() (ScooterService.bleVisibility's argument).
         c.batteryReadIntervalMs = { [weak self] in
@@ -399,6 +422,7 @@ final class AppModel: ObservableObject {
         // The simulated ride counts on the active scooter's simulation scope, in memory only (Android's maintenanceScope).
         let scope = MaintenanceBook.scope(active: activeScooter?.id, simulating: true)
         c.onOdometer = { [weak maintenance] km, bits in maintenance?.observe(scope, km: km, bits: bits) }
+        wireDiagnostics(c, nil)
         use(c)
         c.start()
         // The queued auto start reads the link as last published: publish the simulation now.

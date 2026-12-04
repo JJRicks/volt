@@ -51,8 +51,8 @@ private struct AllRidesContent: View {
                 case .loaded:
                     VoltCard {
                         VStack(alignment: .leading, spacing: 10) {
-                            Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
-                                .voltSymbol(30).foregroundStyle(VoltPalette.muted).accessibilityHidden(true)
+                            // RidesScreen's empty history: Ui's route icon, 30 dp, muted.
+                            RideGlyph(key: "route", size: 30).foregroundStyle(VoltPalette.muted)
                             Text(L.noRidesYet).font(VoltType.scooterName.font).foregroundStyle(VoltPalette.text)
                         }
                     }
@@ -99,7 +99,8 @@ private struct AllRidesContent: View {
         } label: {
             HStack(spacing: VoltMetrics.rowIconGap) {
                 // The words get the row's width at the accessibility sizes, so no word breaks.
-                if !typeSize.isAccessibilitySize { VoltIconSquare(symbol: "rectangle.split.2x1") }
+                // navRow("compare"): RidesScreen's glyph square, 34 dp, its 18 dp glyph in the accent.
+                if !typeSize.isAccessibilitySize { RideGlyphSquare(key: "compare") }
                 Text(L.compareTwo).font(VoltType.body.font)
                     .foregroundStyle(loaded && possible ? VoltPalette.text : VoltPalette.muted)
                 Spacer(minLength: 8)

@@ -66,8 +66,15 @@ public final class KeepOnCharging {
             guard let phase, let rider, let set, let wall else { return nil }
             // A note with values the lock duration doesn't have would restore something no rider chose.
             if phase != .done && (!lockValue(rider) || set != raisedValue || rider == set) { return nil }
-            return Note(phase, rider, set, wall, max(0, failures ?? 0), seen ?? wall, max(0, off ?? 0))
+            // iPhone only (#753 r1 F04): a time no clock gives (before 1970, past the year 9999) is a damaged note, read
+            // as none; Java's longs wrap where Swift's arithmetic would stop the app (wall - seen at Int64.min).
+            let at = seen ?? wall, since = max(0, off ?? 0)
+            if !wallInRange(wall) || !wallInRange(at) || !wallInRange(since) { return nil }
+            return Note(phase, rider, set, wall, max(0, failures ?? 0), at, since)
         }
+        /// Wall times a note may hold: 0 to the end of the year 9999 (ms).
+        static let maxWallMs: Int64 = 253_402_300_799_999
+        static func wallInRange(_ ms: Int64) -> Bool { ms >= 0 && ms <= maxWallMs }
         private static func javaInt(_ s: Substring) -> Int? { javaLong(s).flatMap { $0 >= Int64(Int32.min) && $0 <= Int64(Int32.max) ? Int($0) : nil } }
         /// Long.parseLong: an optional sign, then ASCII digits only.
         private static func javaLong(_ s: Substring) -> Int64? {
