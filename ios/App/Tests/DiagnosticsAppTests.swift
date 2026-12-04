@@ -14,7 +14,7 @@ final class DiagnosticsAppTests: XCTestCase {
     private var scooter: SavedScooter!
     private let key = "0102030405060708090a0b0c0d0e0f10"
     private let serial = "N2546ZZ9US1234567"
-    private let name = "Synthetic Blue Rocket"
+    private let scooterName = "Synthetic Blue Rocket"
 
     override func setUpWithError() throws {
         suite = "volt-diagnostics-tests-\(UUID().uuidString)"
@@ -28,7 +28,7 @@ final class DiagnosticsAppTests: XCTestCase {
             SimScooterTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
         }
         scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
-        scooter.name = name
+        scooter.name = scooterName
         scooter.serial = serial
         model.store.put(scooter)
         try model.keys.save(key, for: scooter.id)
@@ -58,7 +58,7 @@ final class DiagnosticsAppTests: XCTestCase {
         XCTAssertTrue(file.contains("\"connection_log\""))
         XCTAssertTrue(file.contains("\"AUTHENTICATED_READY\""))
         XCTAssertTrue(file.contains("\"theme\": \"(set)\""))
-        for secret in [key, key.uppercased(), serial, "02:00:00:00:00:01", "020000000001", scooter.id.uuidString, name] {
+        for secret in [key, key.uppercased(), serial, "02:00:00:00:00:01", "020000000001", scooter.id.uuidString, scooterName] {
             XCTAssertFalse(file.uppercased().contains(secret.uppercased()), secret)
         }
     }
@@ -85,7 +85,7 @@ final class DiagnosticsAppTests: XCTestCase {
         let issue = ReportDraft.issue(model)
         XCTAssertTrue(issue.subject.hasPrefix("Volt issue report · Volt "))
         XCTAssertTrue(issue.body.contains(" · iOS "))
-        XCTAssertFalse(issue.body.contains(name))
+        XCTAssertFalse(issue.body.contains(scooterName))
         XCTAssertNotNil(issue.file)
     }
 }
