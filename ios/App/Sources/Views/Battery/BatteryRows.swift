@@ -278,6 +278,8 @@ struct ChargerRow: View {
             }
         }
         .buttonStyle(.plain)
+        // Locked or not the owner's to change: VoiceOver says the row is dimmed, as TalkBack does Android's (#780 r2).
+        .disabled(!editable)
         .accessibilityLabel(L.labelValue(L.chargerRow, sub.map { value + ", " + $0 } ?? value))
         .sheet(isPresented: $choosing) { ChargerSheet(connection: connection) }
         // A recording the owner labels starting while the choice is open: it can't save, so it closes.

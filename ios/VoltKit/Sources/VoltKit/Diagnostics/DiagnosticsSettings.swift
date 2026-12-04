@@ -22,9 +22,9 @@ public enum DiagnosticsSettings {
         "riding_night_vision", "riding_night_schedule", "riding_brightness", "riding_rotation",
         // Reports and updates
         "report_diagnostics", "update_auto_check"]
-    /// The iPhone's own settings (AppleMaps' online map switch and consent), listed after Android's only when set, so a
-    /// file from a phone that never changed them is Android's byte for byte (an absent key is the default: off).
-    public static let IPHONE_KEYS = [AppleMaps.enabledKey, AppleMaps.explainedKey]
+    /// The iPhone's own settings (AppleMaps' online map keys), listed after Android's only when set, so a file from a
+    /// phone that never changed them is Android's byte for byte (an absent key is the default: off).
+    public static let IPHONE_KEYS = [AppleMaps.enabledKey, AppleMaps.cardKey, AppleMaps.explainedKey]
     /// Per-scooter keys (prefix + profile id), shown for the selected scooter under the prefix's name.
     public static let SCOOTER_PREFIXES = ["charge_alerts_", "charge_charger_", "range_source_", "range_follow_mode_", "home_reading_1_v1_", "home_reading_2_v1_"]
     public static let SET = "(set)"

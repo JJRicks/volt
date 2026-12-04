@@ -409,6 +409,13 @@ public final class ControlPanel {
         return nil
     }
 
+    /// Which controls the model's pages show as Experimental rows, judged from the model alone (no live row needed), so
+    /// a picker offline knows a control opens Experimental controls (#813 r2 F01).
+    public static func experimentalKeys(_ d: DeviceDescriptor) -> Set<String> {
+        let lab = ModelRegistry.experimental(d), topSpeed = ControlsPages.topSpeedCard(d)
+        return Set(lab.filter { placement($0, d, topSpeed: topSpeed, lab: lab)?.placement == .experimental })
+    }
+
     /// Rows Android shows that the iPhone leaves out until their flow is ported (none now).
     public static let notOnPhone: [String] = []
     /// Rows the Battery & charging page draws from ChargeScheduleController instead (a start time first, a past start

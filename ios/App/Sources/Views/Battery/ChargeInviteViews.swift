@@ -12,7 +12,12 @@ import SwiftUI
 import VoltKit
 
 /// What the invite's sheet asked for when it closed: Charge history & recordings, at its Record this charge row or not.
-enum ChargeInviteOpen: Hashable { case history, record }
+enum ChargeInviteOpen: Hashable {
+    case history, record
+
+    /// The page it opens, through the router as every page does (Route.batteryHistory, or the Record this charge one).
+    var route: Route { self == .record ? .batteryHistoryRecord : .batteryHistory }
+}
 
 struct ChargeInviteBanner: View {
     @EnvironmentObject private var model: AppModel
