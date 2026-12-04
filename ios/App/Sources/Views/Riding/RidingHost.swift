@@ -2,6 +2,7 @@
 // for the process, over every page as a full-screen cover, kept across a scene rebuild with its session (Android keeps
 // it across recreation). The phone's changes go through RidingPhone.shared, their one owner.
 
+import Combine
 import SwiftUI
 import UIKit
 import VoltKit
@@ -86,18 +87,22 @@ final class RidingHost: ObservableObject {
     private var keptControls: AnyObject?
 
     /// Home's Riding mode tile, the DEBUG launch argument and auto ride mode: opens riding mode (does nothing while open).
+    /// `active`: whether Volt is in front now (the scene's phase), which riding mode takes at once, so its brightness and
+    /// keep-awake apply (or wait) whatever an earlier riding mode left.
     @discardableResult
-    func open(_ app: AppModel) -> RidingModel? {
+    func open(_ app: AppModel, active: Bool = true) -> RidingModel? {
         if let model { return model }
         attachPhone()
         RidingOrientation.allowed = .allButUpsideDown
-        let m = RidingModel(app: app, clock: app.rides.clock, settings: app.settings, phone: phone, resume: resume)
+        watch(app)
+        let m = RidingModel(app: app, clock: app.rides.clock, settings: app.settings, phone: phone, resume: resume, linkLog: linkLog)
         resume = nil
         m.onLeave = { [weak self] in self?.drop() }
         // An alert that fires while riding mode is open goes to its banner (ChargeAlertHub.showInRiding).
         app.chargeAlerts.ridingOpen = { [weak self] in self?.model != nil }
         model = m
         m.start()
+        m.setForeground(active)
         return m
     }
 
@@ -123,7 +128,7 @@ final class RidingHost: ObservableObject {
         let policy = app.rides.autoStartPolicy
         guard policy.shouldOpenRidingMode(enabled: app.settings.bool(forKey: AutoStartPolicy.autoRideModeKey), moving: moving, screenClear: clear) else { return false }
         policy.rideModeOpened()
-        open(app)
+        open(app, active: active)
         return true
     }
 
@@ -149,10 +154,51 @@ final class RidingHost: ObservableObject {
 
     /// Keep screen awake (Ride › Recording settings, on by default) while a ride records and Volt is in front, outside
     /// riding mode too (MainActivity's KeepScreenOn.wanted look); riding mode keeps the screen on whatever it says.
-    func keepAwakeForRecording(_ app: AppModel, active: Bool) {
+    func keepAwakeForRecording(_ app: AppModel, active: Bool, recording: Bool? = nil) {
         attachPhone()
+        lastActive = active
         let setting = app.settings.object(forKey: KeepScreenOn.SETTING_KEY) as? Bool ?? true
-        phone.setRecordingAwake(KeepScreenOn.wanted(resumed: active, keepAwakeSetting: setting, recording: app.rides.recording, ridingShown: false))
+        phone.setRecordingAwake(KeepScreenOn.wanted(resumed: active, keepAwakeSetting: setting, recording: recording ?? app.rides.recording,
+                                                    ridingShown: false))
+    }
+    /// Whether Volt was in front at the last look (the scene's phase).
+    private var lastActive = false
+
+    /// The connection's ups and downs for the whole process, as ScooterService.rideLink() keeps them: a rebuilt scene's
+    /// riding mode is judged on the same log its leave was taken from (RidingSession.Resume.restoresHome).
+    let linkLog = RidingLink.Log(process: Int64(ProcessInfo.processInfo.processIdentifier))
+    private var watching: [AnyCancellable] = []
+    private weak var watchedApp: AppModel?
+
+    /// Once per app: the link log follows every change of the connection (riding mode open or not, across a scene
+    /// rebuild), and Keep screen awake is judged again the moment its switch changes or a recording starts, ends or is
+    /// recovered after a relaunch, not at the app's next change (the switch is also read on every refresh on Android).
+    func watch(_ app: AppModel) {
+        guard watchedApp !== app else { return }
+        watchedApp = app
+        watching = []
+        app.objectWillChange.sink { [weak self, weak app] _ in
+            DispatchQueue.main.async { if let self, let app { self.observeLink(app) } }
+        }.store(in: &watching)
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: app.settings)
+            .map { [weak app] _ in app?.settings.object(forKey: KeepScreenOn.SETTING_KEY) as? Bool ?? true }
+            .prepend(app.settings.object(forKey: KeepScreenOn.SETTING_KEY) as? Bool ?? true)
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak app] _ in if let self, let app { self.keepAwakeForRecording(app, active: self.lastActive) } }
+            .store(in: &watching)
+        app.rides.$active.map { $0 != nil }.removeDuplicates()
+            .sink { [weak self, weak app] recording in
+                if let self, let app { self.keepAwakeForRecording(app, active: self.lastActive, recording: recording) }
+            }
+            .store(in: &watching)
+        observeLink(app)
+    }
+
+    private func observeLink(_ app: AppModel) {
+        let c = app.connection
+        linkLog.observe(connected: c.map { AppModel.linkUp($0.phase) } ?? false, ownPause: c?.pausedInBackground == true)
     }
 
     /// Leaving without the rider (the link lost on return, an automatic end): Android's dropRiding.
@@ -177,12 +223,22 @@ final class RidingHost: ObservableObject {
         RidingOrientation.allowed = .portrait
     }
 
-    /// A scene appeared: riding mode comes back where a rebuild tore it down, with its kept session; nothing is kept
-    /// after that.
+    /// A scene appeared: riding mode comes back where a rebuild tore it down, with its kept session, unless the ride
+    /// ended by itself or the link was lost while away, which shows Home instead (MainActivity's ridingRestore:
+    /// RidingSession.Resume.restoresHome); nothing is kept after that. Riding mode then takes the scene's state (in front
+    /// or not), so its brightness and keep-awake apply at once.
     @discardableResult
-    func sceneAttached(_ app: AppModel) -> RidingModel? {
-        guard model == nil, resume != nil else { return nil }
-        return open(app)
+    func sceneAttached(_ app: AppModel, active: Bool) -> RidingModel? {
+        watch(app)
+        guard model == nil, let kept = resume else { return nil }
+        observeLink(app)
+        if RidingSession.Resume.restoresHome(kept, autoEndsNow: app.rides.autoEnds, now: linkLog.now(), recording: app.rides.recording,
+                                             elapsedMs: app.rides.clock.nowMs) {
+            resume = nil
+            app.chargeAlerts.ridingModeClosed()
+            return nil
+        }
+        return open(app, active: active)
     }
 }
 
@@ -214,7 +270,8 @@ struct RidingModeHost: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in RidingHost.keyboardUp = false }
             .onAppear {
                 host.attachPhone()
-                host.sceneAttached(app)
+                host.sceneAttached(app, active: scenePhase == .active)
+                host.keepAwakeForRecording(app, active: scenePhase == .active)
                 #if DEBUG
                 RidingLaunch.openIfAsked(app, host)
                 #endif
@@ -250,7 +307,8 @@ struct RidingModeTile: View {
     @EnvironmentObject private var app: AppModel
     @EnvironmentObject private var host: RidingHost
     var body: some View {
-        Button { host.open(app) } label: {
+        // A tap: Volt is in front.
+        Button { host.open(app, active: true) } label: {
             VStack(alignment: .leading, spacing: 10) {
                 Image(systemName: "speedometer").font(.system(size: 26, weight: .semibold))
                 Text(TextCatalog.string("riding_display_section")).font(Saira.font(.semibold, 15, relativeTo: .body))

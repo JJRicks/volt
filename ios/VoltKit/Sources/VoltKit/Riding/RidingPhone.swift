@@ -84,6 +84,8 @@ public final class RidingPhone {
     /// Riding mode left, by any path: everything is put back.
     public func leave() {
         open = false
+        // The next riding mode starts from the scene's state it's given (RidingHost.open), never from this one's.
+        foreground = true
         wantedLevel = nil
         wantAwake = false
         wantHold = false
