@@ -245,6 +245,7 @@ struct VoltDashboard: View {
                 .accessibilityHidden(true)
             ChargingHero(display: charging ?? .layoutStandIn(), preferred: state.chargeTimePreferred, switchTime: switchChargeTime,
                          area: area, photoKey: ModelRegistry.photo(model.homeDescriptor), photo: photo,
+                         photoLabel: ParkedPhoto.label(for: model.homeDescriptor),
                          screen: window, animates: charging != nil && scenePhase == .active,
                          look: plug?.look ?? .rest, placed: { heroPlaces = $0 },
                          below: keepOnLines(charging))
@@ -287,6 +288,7 @@ struct VoltDashboard: View {
             let whole = moving ? parts?.whole ?? 1 : 1
             ChargingHero(display: shown, preferred: state.chargeTimePreferred, switchTime: switchChargeTime,
                          photoKey: ModelRegistry.photo(model.homeDescriptor), photo: ParkedPhoto.image(for: model.homeDescriptor),
+                         photoLabel: ParkedPhoto.label(for: model.homeDescriptor),
                          screen: window, animates: state.charging != nil && scenePhase == .active,
                          look: WidgetsTakeoverKeeper.look(parts), below: keepOnLines(shown), widgets: true)
                 .fixedSize(horizontal: false, vertical: true)
@@ -294,10 +296,20 @@ struct VoltDashboard: View {
                 .opacity(whole)
                 .offset(y: -16 * (1 - whole))
                 .frame(height: moving ? takeoverHeight * (parts?.height ?? 1) : nil, alignment: .top)
-                .clipped()
+                // Clipped only while it opens or closes, or while editing: at rest the wire picture's cable runs off the
+                // screen's edge past the page margin (ChargePictureFit.atRest / unclipped; #828 r1).
+                .modifier(ClipWhile(on: moving || editing))
                 // Opening or closing it takes no touches; closing, VoiceOver skips it (ChargeTransition.quiet).
                 .allowsHitTesting(!moving)
                 .accessibilityHidden(moving && !takeover.run.arriving)
+        }
+    }
+
+    /// Clips its content only while `on` (the takeover moving, editing); otherwise the content may draw past its frame.
+    private struct ClipWhile: ViewModifier {
+        let on: Bool
+        func body(content: Content) -> some View {
+            if on { content.clipped() } else { content }
         }
     }
 

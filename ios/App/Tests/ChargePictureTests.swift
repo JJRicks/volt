@@ -326,15 +326,15 @@ final class ChargePictureTests: XCTestCase {
         XCTAssertEqual(small.percentSize, CGFloat(fit.text))
     }
 
-    /// No picture: the photo 196 pt tall with 20 under it and the glow on the bar's line (0.42 of the width, 34 tall); no
-    /// photo either: the bar's own least height.
+    /// No picture: the stage 236 pt (Android's least height), the photo 196 pt tall with 20 under it and the glow on the
+    /// bar's line (0.42 of the width, 34 tall); no photo either: the bar's own least height.
     func testWidgetsPhotoStage() throws {
         let s = WidgetsStage.photo(width: 361, photo: true)
         XCTAssertEqual(s.photoHeight, 196)
-        XCTAssertEqual(s.height, 216)
+        XCTAssertEqual(s.height, 236)
         let glow = try XCTUnwrap(s.glow)
         XCTAssertEqual(glow.centre.x, 180.5, accuracy: 0.01)
-        XCTAssertEqual(glow.centre.y, 216 - 18)
+        XCTAssertEqual(glow.centre.y, 236 - 18)
         XCTAssertEqual(glow.rx, 361 * 0.42, accuracy: 0.01)
         XCTAssertEqual(glow.ry, 34)
         let none = WidgetsStage.photo(width: 361, photo: false)
