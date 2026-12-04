@@ -172,6 +172,41 @@ final class RideHistoryTests: XCTestCase {
         XCTAssertEqual(rides.active?.label, "Live one")
     }
 
+    /// #768 F04: every ride-details tile glyph (the journey and energy tiles, and Phone & route's GPS distance and
+    /// Ascent / descent) is one Android draws, never the circle stand-in.
+    func testEveryRideDetailsTileGlyphIsDrawn() throws {
+        try seed(1)
+        open()
+        let ride = try XCTUnwrap(rides.rides.first)
+        var keys: [String] = []
+        for units in ["mi", "km", "dual"] {
+            let d = RideHistoryText.details(ride, units: units, temperature: "c")
+            keys += (d.journey + d.energyTiles).map(\.glyph)
+        }
+        keys += PhoneRouteText.glyphs
+        XCTAssertTrue(keys.contains("hill"))
+        for key in Set(keys) { XCTAssertTrue(RideGlyph.draws(key), "\(key) falls back to a circle") }
+    }
+
+    /// The live card's Notes (recordingNotes): Save writes the recording's notes and the card's summary shows them; a
+    /// ride that is no longer the recording gets "Ride ended · notes not saved" and nothing is written.
+    func testNotesSaveOnlyWhileTheSameRideRecords() throws {
+        let ids = try seed(2, active: true)
+        open()
+        XCTAssertEqual(rides.active?.id, ids[1])
+        var result: RideController.NotesSave?
+        rides.saveNotes("Sport mode, hills", for: ids[1]) { result = $0 }
+        spin { result != nil }
+        XCTAssertEqual(result, .saved)
+        XCTAssertEqual(rides.active?.notes, "Sport mode, hills")
+        result = nil
+        let before = try Data(contentsOf: journal(ids[0]))
+        rides.saveNotes("Not this one", for: ids[0]) { result = $0 }
+        spin { result != nil }
+        XCTAssertEqual(result, .ended)
+        XCTAssertEqual(try Data(contentsOf: journal(ids[0])), before, "a finished ride's journal is untouched")
+    }
+
     // MARK: #719 review gates (F04, F06, F09, F11)
 
     /// F04: the rename field keeps what the journal keeps, 200 UTF-16 units, whole characters only.

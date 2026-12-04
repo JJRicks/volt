@@ -97,10 +97,12 @@ enum VoltType {
     static let chargePercentSign = VoltTypeSpec(.bold, 24, .title)
     /// A charging tile's name (DashboardCaption, DashboardCaption.java:30).
     static let chargeTileLabel = VoltTypeSpec(.regular, 12, .subheadline)
-    /// A charging tile's value (FittedValue 12…26, DashboardScreen.java:2197).
-    static let chargeTileValue = VoltTypeSpec(.bold, 26, .title)
+    /// The live ride card's elapsed clock (RidesScreen.java:199).
+    static let rideElapsed = VoltTypeSpec(.bold, 30, .title)
+    /// A charging tile's value: Clean's cap (ChargingFit.VALUE_SP, DashboardScreen.java:3125-3128).
+    static let chargeTileValue = VoltTypeSpec(.bold, 21, .title)
     /// A charging tile's value while it waits ("Measuring…"): the same step down as before (22 of 30).
-    static let chargeTileValueMuted = VoltTypeSpec(.bold, 19, .title)
+    static let chargeTileValueMuted = VoltTypeSpec(.bold, 15.4, .title)
 
     // Controls (MainActivity.TopSpeedCard).
     /// "Maximum speed · Sport" (MainActivity.java:4845).
@@ -193,6 +195,8 @@ enum VoltMetrics {
     static let chargeTileRadius: CGFloat = 14 // DashboardScreen.java:2208
     static let chargeTilePaddingHorizontal: CGFloat = 12 // :2207
     static let chargeTilePaddingVertical: CGFloat = 10
+    /// The space between Clean's two charging tiles (InfoTiles: 8 dp).
+    static let chargeTileGap: CGFloat = 8
 
     /// The Controls speed card (MainActivity.TopSpeedCard, MainActivity.java:4842-4856).
     static let speedCardPaddingHorizontal: CGFloat = 16
