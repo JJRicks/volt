@@ -308,9 +308,6 @@ final class SetupScreensTests: XCTestCase {
             window.rootViewController = host
             window.makeKeyAndVisible()
             defer { window.isHidden = true }
-            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-            if pushed { stack.path = [1] }
-            RunLoop.main.run(until: Date().addingTimeInterval(1.0))
             // SwiftUI's stack keeps its UINavigationController among the hosting controller's children or behind its
             // views: look in both.
             func nav(_ vc: UIViewController) -> UINavigationController? {
@@ -327,14 +324,34 @@ final class SetupScreensTests: XCTestCase {
             func tree(_ vc: UIViewController, _ depth: Int = 0) -> String {
                 String(repeating: " ", count: depth) + "\(type(of: vc))\n" + vc.children.map { tree($0, depth + 1) }.joined()
             }
-            let n = try XCTUnwrap(nav(host) ?? nav(in: window), "scene \(scene != nil); \(tree(host))")
+            // Wait (laying out) until the stack is there, then push and wait for the push: a slow runner takes longer.
+            func settle(_ done: () -> Bool) {
+                let end = Date().addingTimeInterval(10)
+                repeat {
+                    host.view.setNeedsLayout(); host.view.layoutIfNeeded()
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+                } while !done() && Date() < end
+            }
+            settle { nav(host) ?? nav(in: window) != nil }
+            if pushed {
+                stack.path = [1]
+                settle { (nav(host) ?? nav(in: window))?.viewControllers.count == 2 }
+                RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+            }
+            guard let n = nav(host) ?? nav(in: window) else {
+                // The hosting scene isn't in the foreground (seen on CI's iOS 18 runner): SwiftUI lays nothing out there.
+                let state = scene?.activationState
+                if state != .foregroundActive { throw XCTSkip("the test host's scene is not active (\(String(describing: state?.rawValue))): \(tree(host))") }
+                XCTFail("no navigation controller: \(tree(host))"); return false
+            }
             XCTAssertEqual(n.viewControllers.count, pushed ? 2 : 1)
             if pushed { XCTAssertTrue(n.isNavigationBarHidden, "the bar is hidden on a setup page") }
             let pop = try XCTUnwrap(n.interactivePopGestureRecognizer)
             return pop.isEnabled && (pop.delegate?.gestureRecognizerShouldBegin?(pop) ?? true)
         }
-        XCTAssertTrue(try swipeOffered(pushed: true), "swipe back on a setup page")
-        XCTAssertFalse(try swipeOffered(pushed: false), "nothing to swipe back to at the root")
+        let onSetupPage = try swipeOffered(pushed: true), atRoot = try swipeOffered(pushed: false)
+        XCTAssertTrue(onSetupPage, "swipe back on a setup page")
+        XCTAssertFalse(atRoot, "nothing to swipe back to at the root")
     }
 
     /// #756 r1 F02: a saved scooter's key is corrected through the guide, on Add a scooter's pending path. The saved key
