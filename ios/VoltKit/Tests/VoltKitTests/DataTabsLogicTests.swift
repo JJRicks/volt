@@ -200,10 +200,14 @@ final class DataTabsLogicTests: XCTestCase {
         log.add("Change finished: confirmed(feature: \"pin\", value: 1234)", wallMs: 0, zone: utc)
         log.add("Change pin queued", wallMs: 0, zone: utc)
         XCTAssertFalse(log.lines.contains { $0.contains("1234") || $0.lowercased().contains("pin") })
+        // #743 review: the owner-key check is an ordinary event (its words carry no key).
+        log.add("Checking the owner key", wallMs: 0, zone: utc)
+        XCTAssertEqual(log.lines.last, "00:00:00  Checking the owner key")
         let shown = StatsDiagnostics.shown(log.lines)
         XCTAssertEqual(shown.count, 12)
-        XCTAssertEqual(shown.first?.time, "00:03:19")
-        XCTAssertEqual(shown.first?.text, "event 199")
+        XCTAssertEqual(shown.first?.time, "00:00:00")
+        XCTAssertEqual(shown.first?.text, "Checking the owner key")
+        XCTAssertEqual(shown[1].text, "event 199")
         XCTAssertEqual(StatsDiagnostics.shown(["no time"]).first?.time, "")
     }
 

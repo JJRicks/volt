@@ -9,6 +9,9 @@ import VoltKit
 
 struct DiagnosticsSection: View {
     @ObservedObject var connection: ScooterConnection
+    @ObservedObject var choices: DataChoices
+    /// A device row's details (StatsScreen.valueRow opens showMetricDetails).
+    @State private var details: String?
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
     @AppStorage(UnitPreferences.temperatureKey) private var temperature = UnitPreferences.temperatureDefault
     @State private var requestedMs: Int64?
@@ -26,6 +29,7 @@ struct DiagnosticsSection: View {
             payloads
         }
         .onReceive(tick) { _ in now = connection.sessionNowMs }
+        .dataReadingDetails($details, connection: connection, choices: choices)
     }
 
     private var refreshing: Bool {
@@ -126,20 +130,27 @@ struct DiagnosticsSection: View {
 
     private func deviceRow(_ m: Metric) -> some View {
         let fresh = connection.readings.liveKeys.contains(m.key) && m.value != nil
-        let name = ReadingsSection.label(m, signed: connection.readings.currentSigned)
-        let value = ReadingsSection.value(m, signed: connection.readings.currentSigned, units: units, temperature: temperature)
+        let signed = connection.readings.currentSigned, product = connection.driveModeProduct
+        let name = ReadingsSection.label(m, signed: signed, driveModeProduct: product)
+        let spokenName = ReadingsSection.label(m, signed: signed, full: true, driveModeProduct: product)
+        let value = ReadingsSection.value(m, signed: signed, units: units, temperature: temperature, driveModeProduct: product)
         let wall = connection.lastSeen.flatMap { DisplayTime.wallMs($0) } ?? 0
         let age = m.value == nil ? L.statsAgeNotSupplied : fresh ? L.statsAgeLive : StatsOverview.savedTime(wall) { DataTime.recent($0) }
-        return DataReadingPair(value: value, font: VoltTypeSpec(.bold, 14.5, .body).font, color: fresh ? VoltPalette.text : VoltPalette.muted) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name).font(VoltTypeSpec(.regular, 14.5, .body).font).foregroundStyle(fresh ? VoltPalette.text : VoltPalette.muted)
-                if m.value != nil && !fresh { Text(age).font(VoltType.caption.font).foregroundStyle(VoltPalette.staleSmall) }
+        return Button { details = m.key } label: {
+            DataReadingPair(value: value, font: VoltTypeSpec(.bold, 14.5, .body).font, color: fresh ? VoltPalette.text : VoltPalette.muted) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).font(VoltTypeSpec(.regular, 14.5, .body).font).foregroundStyle(fresh ? VoltPalette.text : VoltPalette.muted)
+                    if m.value != nil && !fresh { Text(age).font(VoltType.caption.font).foregroundStyle(VoltPalette.staleSmall) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 8).frame(minHeight: 56)
+            .contentShape(Rectangle())
         }
-        .padding(.vertical, 8).frame(minHeight: 56)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(L.statsRowDescription(name, value, age))
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L.statsRowDescription(spokenName, value, age))
+        .accessibilityAddTraits(.isButton)
     }
 
     private var events: some View {

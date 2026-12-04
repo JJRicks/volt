@@ -11,6 +11,8 @@ struct OverviewSection: View {
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
     @AppStorage(UnitPreferences.temperatureKey) private var temperature = UnitPreferences.temperatureDefault
     @State private var reordering = false
+    /// A favourite reading's details (StatsScreen.valueRow opens showMetricDetails).
+    @State private var details: String?
 
     var body: some View {
         let readings = DataReadings(connection)
@@ -59,8 +61,10 @@ struct OverviewSection: View {
             }
         }
         .sheet(isPresented: $reordering) {
-            FavouriteOrderSheet(choices: choices, readings: readings, signed: connection.readings.currentSigned)
+            FavouriteOrderSheet(choices: choices, readings: readings, signed: connection.readings.currentSigned,
+                                driveModeProduct: connection.driveModeProduct)
         }
+        .dataReadingDetails($details, connection: connection, choices: choices)
     }
 
     @ViewBuilder private func favourite(_ id: String, readings: DataReadings) -> some View {
@@ -68,8 +72,14 @@ struct OverviewSection: View {
         if id.hasPrefix("chart:") {
             DataChartCard(key: key, connection: connection, choices: choices, favourite: true)
         } else if let r = readings[key] {
-            FavouriteRow(reading: r, name: OverviewSection.name(r, signed: connection.readings.currentSigned),
-                         value: OverviewSection.display(r, signed: connection.readings.currentSigned, units: units, temperature: temperature))
+            let signed = connection.readings.currentSigned, product = connection.driveModeProduct
+            Button { details = key } label: {
+                FavouriteRow(reading: r, name: OverviewSection.name(r, signed: signed, driveModeProduct: product),
+                             spokenName: OverviewSection.name(r, signed: signed, full: true, driveModeProduct: product),
+                             value: OverviewSection.display(r, signed: signed, units: units, temperature: temperature, driveModeProduct: product))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -80,8 +90,10 @@ struct OverviewSection: View {
                              savedTime: { wall in StatsOverview.savedTime(wall) { DataTime.recent($0) } })
     }
 
-    /// StatsScreen.display (with the iPhone's magnitude for a current that carries no direction, as Readings shows it).
-    static func display(_ r: HistoryReading, signed: Bool, units: String, temperature: String) -> String {
+    /// StatsScreen.display (with the iPhone's magnitude for a current that carries no direction, as Readings shows it); a
+    /// known drive mode reads as its name ("ECO").
+    static func display(_ r: HistoryReading, signed: Bool, units: String, temperature: String, driveModeProduct: Int = 0) -> String {
+        if r.value != nil, let mode = DataDriveMode.name(r.key, number: r.number, product: driveModeProduct) { return mode }
         var value = r.value
         if !signed, r.key == "current_a" || r.key == "power_w", let v = value, v.hasPrefix("-") { value = String(v.dropFirst()) }
         let shown = HistoryReading(key: r.key, label: r.label, group: r.group, value: value, unit: r.unit, number: r.number,
@@ -89,12 +101,15 @@ struct OverviewSection: View {
         return StatsOverview.display(shown, units: units, temperature: temperature)
     }
 
-    static func name(_ r: HistoryReading, signed: Bool) -> String {
+    /// StatsScreen.readingLabel: a known drive mode is plainly "Drive mode"; `full` keeps the "(raw; unit unknown)"
+    /// warning (VoiceOver's name).
+    static func name(_ r: HistoryReading, signed: Bool, full: Bool = false, driveModeProduct: Int = 0) -> String {
         if !signed, r.key == "current_a" || r.key == "power_w" {
             return (r.key == "current_a" ? L.current : L.power) + " (" + L.directionUnknown + ")"
         }
         if r.key == "remaining_range_km" { return L.statsScooterRange }
-        return ScooterReadingLabels.label(r.key, fallback: r.label)
+        if DataDriveMode.known(r.key, product: driveModeProduct) { return L.statsDriveMode }
+        return full ? ScooterReadingLabels.full(r.key, fallback: r.label) : ScooterReadingLabels.label(r.key, fallback: r.label)
     }
 }
 
@@ -189,6 +204,7 @@ struct BatteryRingView: View {
 private struct FavouriteRow: View {
     let reading: HistoryReading
     let name: String
+    let spokenName: String
     let value: String
 
     var body: some View {
@@ -210,7 +226,7 @@ private struct FavouriteRow: View {
         .padding(.vertical, 8)
         .frame(minHeight: 56)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L.statsRowDescription(name, value, age))
+        .accessibilityLabel(L.statsRowDescription(spokenName, value, age))
     }
 
     /// StatsScreen.readingIcon, in SF Symbols.
@@ -236,6 +252,7 @@ private struct FavouriteOrderSheet: View {
     @ObservedObject var choices: DataChoices
     let readings: DataReadings
     let signed: Bool
+    let driveModeProduct: Int
     @Environment(\.dismiss) private var dismiss
     @State private var order: [String] = []
 
@@ -265,6 +282,6 @@ private struct FavouriteOrderSheet: View {
     private func key(_ id: String) -> String { String(id.split(separator: ":", maxSplits: 1)[1]) }
     private func label(_ id: String) -> String {
         guard let r = readings[key(id)] else { return key(id) }
-        return OverviewSection.name(r, signed: signed)
+        return OverviewSection.name(r, signed: signed, driveModeProduct: driveModeProduct)
     }
 }

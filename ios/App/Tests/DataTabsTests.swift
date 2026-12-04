@@ -74,6 +74,35 @@ final class DataTabsTests: XCTestCase {
         XCTAssertEqual(c.readings.batteryPercent, 41)
     }
 
+    /// #743 review: a known drive mode reads as its name on Data (StatsScreen.display and readingLabel): a UT5 MAX in
+    /// code 2 is "Drive mode: ECO" in Readings, favourites and the details, never "2 (raw)"; a model whose names Volt
+    /// doesn't know keeps the raw code under the reading's own name.
+    func testAUt5MaxDriveModeReadsItsName() throws {
+        let storage = InMemoryScooterListStorage()
+        let model = makeModel(storage)
+        let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+        model.store.put(scooter)
+        LastKnownStore(defaults: settings).save(LastKnownReadings(capturedWallMs: 1_764_800_000_000, entries: [
+            .init(key: "driving_mode", value: "2 (raw)", number: 2, sourceCmd: 0x70)]), for: scooter.id)
+        model.showIdle(scooter.id)
+        let c = try XCTUnwrap(model.connection)
+        XCTAssertEqual(c.driveModeProduct, 2538, "a UT5 MAX")
+        let m = try XCTUnwrap(c.readings.groups.flatMap(\.metrics).first { $0.key == "driving_mode" })
+        XCTAssertEqual(m.value, "2 (raw)", "Telemetry keeps the code")
+        XCTAssertEqual(ReadingsSection.value(m, signed: true, units: "mi", temperature: "c", driveModeProduct: c.driveModeProduct), "ECO")
+        XCTAssertEqual(ReadingsSection.label(m, signed: true, driveModeProduct: c.driveModeProduct), "Drive mode")
+        XCTAssertEqual(ReadingsSection.label(m, signed: true, full: true, driveModeProduct: c.driveModeProduct), "Drive mode")
+        let r = try XCTUnwrap(DataReadings(c)["driving_mode"])
+        XCTAssertEqual(OverviewSection.display(r, signed: true, units: "mi", temperature: "c", driveModeProduct: c.driveModeProduct), "ECO")
+        XCTAssertEqual(OverviewSection.name(r, signed: true, driveModeProduct: c.driveModeProduct), "Drive mode")
+        // A code the UT5 MAX's names don't cover keeps its code; an unknown model keeps the reading's own name and value.
+        XCTAssertEqual(DataDriveMode.name("driving_mode", number: 7, product: 2538), "7 (raw)")
+        XCTAssertNotEqual(ReadingsSection.value(m, signed: true, units: "mi", temperature: "c", driveModeProduct: 0), "ECO")
+        XCTAssertEqual(ReadingsSection.label(m, signed: true, driveModeProduct: 0), ScooterReadingLabels.label("driving_mode", fallback: m.label))
+        XCTAssertEqual(ReadingsSection.label(m, signed: true, full: true, driveModeProduct: 0), ScooterReadingLabels.full("driving_mode", fallback: m.label))
+        XCTAssertNil(DataDriveMode.name("speed_kmh", number: 2, product: 2538))
+    }
+
     /// The tabs' choices are kept under Android's names and forms (StatsScreen, StatsCharts).
     func testChoicesAreKeptUnderAndroidsKeys() {
         let catalog = HistoryCatalog.metrics.map(\.key)

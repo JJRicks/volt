@@ -160,7 +160,7 @@ private struct DataPageBody: View {
         case "Charts":
             DataChartsSection(connection: connection, choices: choices)
         case "Diagnostics":
-            if let connection { DiagnosticsSection(connection: connection) } else { NoReadings() }
+            if let connection { DiagnosticsSection(connection: connection, choices: choices) } else { NoReadings() }
         default:
             if let connection { OverviewSection(connection: connection, choices: choices) } else { NoReadings() }
         }

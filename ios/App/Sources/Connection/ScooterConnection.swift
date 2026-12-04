@@ -149,7 +149,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private var opened = false
     /// The last session's readings, kept after it ends so they stay on screen (dimmed) while reconnecting.
     private var telemetry: Telemetry?
-    private var driveModeProduct = 0
+    private(set) var driveModeProduct = 0
     private var powerSign = PowerSign()
     private var deadlineToken = 0
     /// Every lock and control change goes through here, to Session.lock and Session.change (the gate and readback).

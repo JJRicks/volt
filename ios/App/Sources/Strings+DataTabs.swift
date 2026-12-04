@@ -18,6 +18,8 @@ extension L {
     }
     static var statsLiveConnected: String { s("ui_live_stats_connected") }
     static var statsLiveDisconnected: String { s("ui_live_stats_disconnected") }
+    /// StatsScreen.readingLabel: a known UT5 MAX drive mode.
+    static var statsDriveMode: String { s("stats_drive_mode") }
     static var statsOverviewWaiting: String { s("stats_overview_waiting") }
     static var statsFavouritesTitle: String { s("stats_favourites_title") }
     static var statsFavouritesReorder: String { s("stats_favourites_reorder") }

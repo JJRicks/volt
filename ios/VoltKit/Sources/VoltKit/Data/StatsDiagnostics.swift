@@ -71,7 +71,8 @@ public enum StatsDiagnostics {
 }
 
 /// BleController's event list: each line "HH:mm:ss  text" in the phone's clock, the last 180 kept, memory only. A line
-/// that would name a PIN is never kept (Android never logs one).
+/// that would name a PIN is never kept (Android never logs one). Lines about the owner key ("Checking the owner key")
+/// are kept: an event's words never carry the key itself.
 public struct DiagnosticsEventLog: Equatable, Sendable {
     public static let kept = 180
     public private(set) var lines: [String] = []
@@ -79,7 +80,7 @@ public struct DiagnosticsEventLog: Equatable, Sendable {
 
     public mutating func add(_ text: String, wallMs: Int64, zone: TimeZone = .current) {
         let lower = text.lowercased()
-        if lower.contains("\"pin\"") || lower.contains(" pin ") || lower.hasSuffix(" pin") || lower.contains("owner key") { return }
+        if lower.contains("\"pin\"") || lower.contains(" pin ") || lower.hasSuffix(" pin") { return }
         lines.append(DiagnosticsEventLog.clock(wallMs, zone) + "  " + text)
         if lines.count > DiagnosticsEventLog.kept { lines.removeFirst(lines.count - DiagnosticsEventLog.kept) }
     }
