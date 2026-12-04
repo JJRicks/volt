@@ -171,10 +171,20 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
     /// The latest computed charging estimate (its planning minutes and pack model), for the charge schedule's context.
     private(set) var planningEstimate: ChargingEstimate.Result?
+    /// The estimate every screen shows (held at plug-in), for Live charging's card (ScooterService.chargingEstimate).
+    private(set) var shownEstimate: ChargingEstimate.Result?
     /// Hears every finished change of this connection's sessions (the charge schedule's driver).
     var onChangeFinished: ((Session, ChangeOutcome) -> Void)?
     /// Hears each change's frame as it goes out (the charge schedule's `sent`).
     var onChangeSent: ((Session, MutationFrame) -> Void)?
+    /// Keep the scooter on while charging hears every finished change too (its own writes' outcomes; KeepOnHub).
+    var onKeepOnFinished: ((Session, ChangeOutcome) -> Void)?
+    /// Told the feature of every change the owner makes that the gate admits, sent or already set (BleController's
+    /// onUserChange): Keep the scooter on lets the rider's own lock duration win.
+    var onRiderChange: ((String) -> Void)?
+    /// The charging view's time left (to the limit when there is one, else to 100%), in minutes: Home's keep-on
+    /// suggestion compares the lock duration with it (DashboardScreen's minutesLeft).
+    private(set) var minutesLeft: Double?
     /// The session clock (readings' updatedMs and the estimator use it).
     var nowMs: Int64 { scheduler.nowMs }
     /// The model facts the charging view needs, from the open session's descriptor.
@@ -197,6 +207,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     var onOdometerReading: ((_ km: Double, _ bits: Int, _ extended: Bool, _ frame: Int64) -> Void)?
     /// The odometer Home shows for a raw reading (live or kept, its bits, extended, when it was seen).
     var odometerShown: ((_ raw: Double, _ live: Bool, _ bits: Int, _ extended: Bool, _ capturedWallMs: Int64) -> Double)?
+    /// The range Home's glanceable readings show for a battery reading (ScooterService.dashboardReadings with
+    /// RangeSource): Volt's learned figure in km where the scooter's choice is Learned and one is known, else nil
+    /// (the scooter's own reading stays). Real scooters only.
+    var learnedRangeKm: ((_ batteryPercent: Double) -> Double?)?
     /// The telemetry is a session's (not restored from an earlier one): only that is kept again.
     private var telemetryFromSession = false
     /// The readings kept from before this session (restored, or an earlier session's), all last known: Home shows
@@ -391,7 +405,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             return stop(L.noKey)
         }
         waitingForKey = false
-        let s = Session(owner: owner, expectedSerial: saved()?.serial, advertisedPid: transport.advertisedPid ?? saved()?.advertisedPid,
+        let s = Session(owner: owner, expectedSerial: saved()?.serial, advertisedPid: liveModelId(),
                         link: transport.link, scheduler: scheduler)
         s.delegate = self
         s.batteryReadIntervalMs = batteryReadIntervalMs
@@ -404,6 +418,16 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         #endif
         s.linkReady()
         catchUp()
+    }
+
+    /// The model ID this session goes by (BleController.transportDescriptor): the advertisement's while
+    /// FindNearby.captureModelId keeps it (not a fallback ID that disagrees with the serial), else the saved one. The
+    /// session's serial isn't read yet, so the saved serial judges it, as Android's profile serial does then.
+    private func liveModelId() -> String? {
+        let mine = saved()
+        let live = FindNearby.liveModelId(transport.advertisedPid, marker: transport.advertisedMarker, serial: mine?.serial,
+                                          savedPid: mine?.advertisedPid)
+        return live.isEmpty ? (transport.isSimulated || mine == nil ? transport.advertisedPid : nil) : live
     }
 
     /// Find it nearby's key boundary: exactly the confirmed peripheral, at an address no other saved scooter has, for a
@@ -569,6 +593,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     func sessionChangeFinished(_ s: Session, _ outcome: ChangeOutcome) {
         // The charge schedule's writes (ChargeScheduleHub) hear every outcome first; they match their own session.
         onChangeFinished?(s, outcome)
+        onKeepOnFinished?(s, outcome)
         // The panel's session, even when this connection already let it go (a change ends with its session).
         guard s === panel.session else { return }
         panel.finished(outcome, session: s)
@@ -586,10 +611,12 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         return request
     }
 
-    /// One control to one value the Controls page offers: Session.change, through the gate.
+    /// One control to one value the Controls page offers: Session.change, through the gate. `origin`: the owner's
+    /// (USER), or Keep the scooter on while charging's (AUTOMATIC_KEEP_ON, the lock duration only: BleController.setKeepOn).
     @discardableResult
-    func change(_ feature: String, to value: Int) -> ChangeRequest {
-        let request = panel.change(feature, to: value)
+    func change(_ feature: String, to value: Int, origin: MutationGate.Origin = .user) -> ChangeRequest {
+        let request = panel.change(feature, to: value, origin: origin)
+        if origin == .user { switch request { case .sent, .alreadySet: onRiderChange?(feature); default: break } }
         publishControls()
         catchUp()
         return request
@@ -666,6 +693,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private func updateCharging(observe: Bool) {
         guard let telemetry, let estimator = chargeEstimator else {
             planningEstimate = nil
+            minutesLeft = nil
+            shownEstimate = nil
             if charging != nil { charging = nil }
             return
         }
@@ -679,6 +708,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let estimate = estimator.estimate(frame)
         planningEstimate = estimate.computed
         let shown = isSimulated ? estimate.computed : estimate.shown
+        let hasLimit = shown?.targetPercent.map { $0 < 100 } ?? false
+        minutesLeft = hasLimit ? shown?.remainingMinutesToLimit : shown?.remainingMinutesToFull
+        shownEstimate = shown
         // The countdown to a charge alert's level (ScooterService.chargeAlertEstimate): only this estimate's target.
         let alert = chargeAlertLevel?(frame.soc).map { level -> ChargingEstimate.Result? in
             let e = estimator.estimate(frame, target: Double(level), useTarget: true)
@@ -743,12 +775,26 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// Home's odometer (and riding mode's) with anything carried over from before a reset (OdometerCarry's shownKm);
     /// every other reading, and the raw odometer rides, range and maintenance use, stay as the scooter sent them.
     private func carried(_ r: DashboardReadings, _ t: Telemetry) -> DashboardReadings {
+        learned(odometerCarried(r, t), t)
+    }
+
+    private func odometerCarried(_ r: DashboardReadings, _ t: Telemetry) -> DashboardReadings {
         guard let odometerShown, !isSimulated, let raw = r.odometer.raw else { return r }
         let wall = lastSeen.flatMap { DisplayTime.wallMs($0) } ?? 0
         let km = odometerShown(raw, r.odometer.live, t.odometerBits, t.odometerExtended, wall)
         guard km.isFinite, km != raw else { return r }
         var out = r
         out.odometer = ReadingValue(number: JavaFormat.fixed(km, 1), unit: r.odometer.unit, raw: km, live: r.odometer.live)
+        return out
+    }
+
+    /// ScooterService.dashboardReadings: with Learned chosen, the learned remaining range at this battery reading in
+    /// place of the scooter's own, dated (live or last known) as the battery reading is; never while simulating.
+    private func learned(_ r: DashboardReadings, _ t: Telemetry) -> DashboardReadings {
+        guard let learnedRangeKm, !isSimulated, let percent = t.number("battery_percent"), percent.isFinite,
+              let km = learnedRangeKm(percent) else { return r }
+        var out = r
+        out.range = ReadingValue(number: JavaFormat.fixed(km, 0), unit: UnitWords.km, raw: km, live: r.batteryLive)
         return out
     }
 

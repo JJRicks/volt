@@ -6,6 +6,7 @@
 // a new screen with Android's numbers by adding them here, not by guessing new ones.
 
 import SwiftUI
+import VoltKit
 
 /// One of Android's `ui.text(…, sp, …)` sizes: Saira at that size, growing with Dynamic Type like `style`.
 struct VoltTypeSpec: Equatable {
@@ -160,6 +161,14 @@ enum VoltMetrics {
     /// A settings row (Ui.settingRow, Ui.java:666-667): 56 dp at least, 10 dp above and below.
     static let rowMinHeight: CGFloat = 56
     static let rowPaddingVertical: CGFloat = 10
+    /// A row of Settings' index (MoreScreen.indexRow, SettingsRows.MIN_HEIGHT_DP and PAD_DP): 48 dp at least, 8 dp above
+    /// and below, shorter than the other settings rows.
+    static let indexRowMinHeight = CGFloat(SettingsRows.minHeightDp)
+    static let indexRowPaddingVertical = CGFloat(SettingsRows.padDp)
+    /// The rows outside Settings' index (MoreScreen.row): 58 dp at least, 9 dp above and below, a 34 dp icon tile.
+    static let moreRowMinHeight: CGFloat = 58
+    static let moreRowPaddingVertical: CGFloat = 9
+    static let moreRowIcon: CGFloat = 34
     /// Between a row's icon and its name (Ui.decorate, Ui.java:363).
     static let rowIconGap: CGFloat = 12
     /// Ui.groupCard (Ui.java:307-310): a card of rows, 12 dp at the sides, 2 dp above and below.

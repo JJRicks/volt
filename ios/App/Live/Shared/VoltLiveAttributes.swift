@@ -55,5 +55,16 @@ struct VoltLiveAttributes: ActivityAttributes {
         var spokenBefore: String?
         var spokenAfter: String?
         var staleSpokenAfter: String?
+        /// Live charging's bar (ChargeLiveUpdate, Android 16's ProgressStyle): the level on a 0-100 track, nil for no bar;
+        /// the fill's role (ChargeLiveUpdate.Role: CHARGING red, HELD orange, STALE grey); the charge limit (the track
+        /// past it greyed, its point green) and a battery alert's level (an orange point), nil for none.
+        var barLevel: Int?
+        var barRole: String?
+        var barLimit: Int?
+        var barAlert: Int?
+        /// The dial (ChargeLiveDial): a fresh level while charging or waiting, and its number as shown ("72%"); nil
+        /// when the level isn't known right now (no dial then: the title says what is known).
+        var dialPercent: Int?
+        var dialText: String?
     }
 }

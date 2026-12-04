@@ -11,6 +11,7 @@
 // shutdown is its cancelPeripheralConnection. Suspension is the scripted clock moving with nothing run
 // (ManualScheduler.suspend): timers due meanwhile run late, at the next wake.
 
+import SwiftUI
 import XCTest
 import VoltKit
 @testable import Volt
@@ -596,6 +597,10 @@ final class IdentifyModelAppTests: XCTestCase {
         XCTAssertEqual(c.phase, .ready)
         XCTAssertEqual(model.rides.message?.text, "Model ID not captured", "FindNearby.captureModelId")
         XCTAssertEqual(model.store.scooter(scooter.id)?.advertisedPid, "", "a stray ID is never saved (remember())")
+        // #742 F03: nor does it drive the session (BleController.transportDescriptor's FindNearby.liveModelId), so the
+        // model stays unknown and Identify stays offered.
+        XCTAssertEqual(c.session?.descriptor.advertisedPid, "")
+        XCTAssertTrue(model.identifyOffered(c))
     }
 
     func testRefusalsInAndroidsOrder() throws {
@@ -638,5 +643,58 @@ final class IdentifyModelAppTests: XCTestCase {
         XCTAssertEqual(c.scooterID, ut5.id)
         XCTAssertFalse(model.limitedModel(c))
         XCTAssertFalse(model.identifyOffered(c))
+    }
+}
+
+/// #742's round-1 follow-ups on Identify's scan and the refresh dialog.
+final class WakeFollowupTests: XCTestCase {
+    /// F01: BleController.scan lets every packet from a saved scooter's MAC through (`known`), whatever it carries; the
+    /// iPhone matches a saved scooter by its peripheral or the address in its packet.
+    func testASavedScootersPacketsReachTheScanWhateverTheyCarry() {
+        XCTAssertFalse(ScooterAdvertisement.reported(name: "Commuter", advertisesService: false, manufacturerData: nil, known: false),
+                       "an unknown device without the name, service or a listed ID stays out")
+        XCTAssertTrue(ScooterAdvertisement.reported(name: "Commuter", advertisesService: false, manufacturerData: nil, known: true))
+        XCTAssertTrue(ScooterAdvertisement.reported(name: "NAVEE", advertisesService: false, manufacturerData: nil, known: false))
+        let peripheral = UUID()
+        let saved = [SavedScooter(peripheralID: peripheral, hardwareAddress: "02:00:00:00:00:01", advertisedPid: "", serial: nil)]
+        XCTAssertTrue(AppModel.savedMatch(peripheral, nil, among: saved), "by its peripheral")
+        XCTAssertTrue(AppModel.savedMatch(UUID(), HardwareAddress(text: "02:00:00:00:00:01"), among: saved), "by the address its packet carries")
+        XCTAssertFalse(AppModel.savedMatch(UUID(), HardwareAddress(text: "02:00:00:00:00:09"), among: saved))
+        XCTAssertFalse(AppModel.savedMatch(UUID(), nil, among: saved))
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(),
+                             settings: UserDefaults(suiteName: "volt-wake-followups-\(UUID().uuidString)")!)
+        model.store.put(saved[0])
+        XCTAssertEqual(model.bluetooth.isSaved?(peripheral, nil), true, "the hub asks the saved list")
+    }
+
+    #if DEBUG
+    /// F02: Identify's search asks for every packet (Android's scan sees them all), and only until the search ends.
+    func testIdentifysSearchReportsEveryPacketUntilItEnds() {
+        let hub = BluetoothHub()
+        hub.showDemoSightings() // Bluetooth ready, as in renders (no radio in the Simulator)
+        let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "", serial: nil)
+        let transport = BluetoothTransport(hub: hub, saved: { scooter }, allSaved: { [scooter] })
+        XCTAssertFalse(hub.everyPacket)
+        transport.identify()
+        XCTAssertTrue(hub.everyPacket, "every packet while Identify searches")
+        transport.open() // the 8 s ran out: the ordinary connect follows
+        XCTAssertFalse(hub.everyPacket, "back to one report per peripheral")
+        transport.shutdown()
+    }
+    #endif
+
+    /// F06: the refresh choices are drawn in Volt's type, and stack when Volt's own text size alone won't fit them side
+    /// by side (the iPhone's text size unchanged).
+    func testTheRefreshChoicesFollowVoltsTextSize() {
+        let saved = VoltTextScale.factor
+        defer { VoltTextScale.factor = saved }
+        func height(_ factor: CGFloat) -> CGFloat {
+            VoltTextScale.factor = factor
+            let host = UIHostingController(rootView: TelemetryRefreshChoices(selection: .constant(0)))
+            return host.sizeThatFits(in: CGSize(width: 343, height: 2_000)).height
+        }
+        let normal = height(1), large = height(2)
+        XCTAssertLessThan(normal, 70, "side by side at 100%")
+        XCTAssertGreaterThan(large, normal * 2.5, "stacked at Volt's 200% with the iPhone at its default size")
     }
 }

@@ -208,7 +208,12 @@ public final class Session {
     /// Whether the scooter is switched off but answering.
     public let power = ScooterPowerState()
     /// The one admitted change: queued, sent, acknowledged, then confirmed by readback or timed out.
-    private struct Pending { let frame: MutationFrame; var sent = false, ack = false; var lastRead: Int?; let token: Int }
+    private struct Pending {
+        let frame: MutationFrame; var sent = false, ack = false; var lastRead: Int?; let token: Int
+        /// Until the frame goes out, the condition the caller accepted it under (holdUnsent); nil for every other change.
+        var sendCondition: LatchedCondition?
+        var conditionClosed: (() -> Void)?
+    }
     private var mutation: Pending?
     private var mutationSequence = 0
     /// How long a sent change has to be acknowledged and read back (BleController: 6.5 s).
@@ -391,6 +396,9 @@ public final class Session {
             }
             return
         }
+        // A held change looks before the new report reaches the readings: a sample that went stale since the last
+        // report closed its gate too, and this report would refresh it (the send-time look follows as before).
+        if f.cmd == 0x91 || f.cmd == 0x92 { lookAtHeldChange() }
         feed(f)
         observe(f)
         delegate?.sessionReadingsChanged(self)
@@ -427,12 +435,29 @@ public final class Session {
     public var powerJudged: Bool { ScooterPowerState.armed(ModelRegistry.ut5Max(descriptor), pushesSeen) }
 
     public var descriptor: DeviceDescriptor {
-        let fw = DeviceDescriptor.Firmware(meter: telemetry.metric("meter_version")?.value, controller: telemetry.metric("controller_version")?.value,
-                                           bms: telemetry.metric("battery_version")?.value, screen: telemetry.metric("screen_version")?.value,
-                                           uwb: telemetry.metric("uwb_version")?.value, observedMs: telemetry.metric("meter_version")?.updatedMs ?? -1)
-        return DeviceDescriptor.of(serial: serial, advertisedPid: identity.advertisedPid, advertisedWallMs: identity.advertisedPid.isEmpty ? 0 : 1,
-                                   firmware: fw, firmwareThisSession: fw.any, transport: identity.transport, role: role.rawValue)
+        let meter = telemetry.metric("meter_version")
+        let inputs = DescriptorInputs(serial: serial, advertisedPid: identity.advertisedPid, transport: identity.transport, role: role.rawValue,
+                                      meter: meter?.value, controller: telemetry.metric("controller_version")?.value,
+                                      bms: telemetry.metric("battery_version")?.value, screen: telemetry.metric("screen_version")?.value,
+                                      uwb: telemetry.metric("uwb_version")?.value, observedMs: meter?.updatedMs ?? -1)
+        if let cached = descriptorCache, cached.inputs == inputs { return cached.descriptor }
+        let fw = DeviceDescriptor.Firmware(meter: inputs.meter, controller: inputs.controller, bms: inputs.bms, screen: inputs.screen,
+                                           uwb: inputs.uwb, observedMs: inputs.observedMs)
+        let made = DeviceDescriptor.of(serial: serial, advertisedPid: identity.advertisedPid, advertisedWallMs: identity.advertisedPid.isEmpty ? 0 : 1,
+                                       firmware: fw, firmwareThisSession: fw.any, transport: identity.transport, role: role.rawValue)
+        descriptorCache = (inputs, made)
+        return made
     }
+
+    /// Everything `descriptor` is made from. It is asked for many times per reading (every control row, every decision),
+    /// and DeviceDescriptor.of checks the serial each time, so the last one is kept and made again only when one of
+    /// these differs (Dec 3 2026: 13% of the app tests' main thread).
+    private struct DescriptorInputs: Equatable {
+        let serial: String?, advertisedPid: String, transport: TransportKind, role: Int
+        let meter, controller, bms, screen, uwb: String?
+        let observedMs: Int64
+    }
+    private var descriptorCache: (inputs: DescriptorInputs, descriptor: DeviceDescriptor)?
 
     /// The latest status read as fields; empty before the first.
     public var status: StatusFields { StatusFields.of(statusFrame, observedMs: statusFrame == nil ? -1 : statusMs) }
@@ -490,12 +515,13 @@ public final class Session {
     @discardableResult
     public func lock(_ locked: Bool) -> ChangeRequest { change("lock", to: locked ? 1 : 0) }
 
-    /// Changes one control to one value, if this model's rules admit it now.
+    /// Changes one control to one value, if this model's rules admit it now. `origin`: the owner's tap (USER), or Keep
+    /// the scooter on while charging (AUTOMATIC_KEEP_ON: MutationGate admits only the lock duration for it).
     @discardableResult
-    public func change(_ feature: String, to value: Int) -> ChangeRequest {
+    public func change(_ feature: String, to value: Int, origin: MutationGate.Origin = .user) -> ChangeRequest {
         let d = descriptor, s = status, rt = runtime
         let current = ScooterCommands.known(feature) ? CapabilityResolver.decide(feature, d, s, rt) : nil
-        switch ControlWriter.admit(feature, value, descriptor: d, status: s, runtime: rt) {
+        switch ControlWriter.admit(feature, value, origin: origin, descriptor: d, status: s, runtime: rt) {
         case .refused(let reason, let words): return .refused(reason, words)
         case .invalid(let words): return .invalid(words)
         case .admitted(let frame):
@@ -546,6 +572,21 @@ public final class Session {
         return .sent(frame)
     }
 
+    /// A change not yet handed to the link (a read still in flight ahead of it) goes out only while `condition` holds;
+    /// from the first look that finds it closed it is cancelled and `closed` runs (BleController.holdUnsent: riding
+    /// mode's stopped-only lock tap stays held to the complete stop until its frame leaves the phone).
+    public func holdUnsent(_ feature: String, condition: @escaping () -> Bool, closed: @escaping () -> Void) {
+        guard var pending = mutation, !pending.sent, pending.frame.request.feature == feature else { return }
+        pending.sendCondition = LatchedCondition(condition)
+        pending.conditionClosed = closed
+        mutation = pending
+    }
+
+    /// Whether a held change's condition has closed (each motion report looks, so a brief roll is never missed).
+    private func lookAtHeldChange() {
+        if let pending = mutation, !pending.sent, let condition = pending.sendCondition { _ = condition.holds() }
+    }
+
     /// Just before the change's frame goes out: the gate again (with this change not counted as busy) and the same bytes.
     private func readmit(_ pending: Pending) -> CapabilityResolver.Reason? {
         var rt = runtime
@@ -574,6 +615,8 @@ public final class Session {
             speedRaw = Int(f.data[3]) * (f.cmd == 0x91 ? 10 : 1) + (f.cmd == 0x92 ? Int(f.data[4]) << 8 : 0)
             motionMs = now
         }
+        // Motion while a held change is still unsent closes it for good: stopping again before it goes out never reopens it.
+        if f.cmd == 0x91 || f.cmd == 0x92 { lookAtHeldChange() }
         if f.error == 0 && ScooterPowerState.pushes.contains(f.cmd) { lastPushNowMs = now }
         if f.error == 0 && power.frame(f.cmd, scheduler.awakeMs) && !pushesSeen {
             pushesSeen = true
@@ -697,9 +740,12 @@ public final class Session {
         let policy = currentPolicy()
         policy.tick(nowMs: now)
         send(.read(.vehicle))
-        if lastBatteryMs < 0 || now - lastBatteryMs >= (batteryReadIntervalMs?() ?? Session.pollIntervalMs) {
+        // BleController.pollTick judges the battery reads on now() (elapsedRealtime): time asleep counts, so after a
+        // sleep they go out at the first tick rather than an interval of awake time later.
+        let wallNow = scheduler.nowMs
+        if lastBatteryMs < 0 || wallNow - lastBatteryMs >= (batteryReadIntervalMs?() ?? Session.pollIntervalMs) {
             for command in policy.periodicBattery() { send(.read(command)) }
-            lastBatteryMs = now
+            lastBatteryMs = wallNow
         }
         lastPollMs = now
         schedulePoll()
@@ -723,8 +769,10 @@ public final class Session {
         if case .change(let change) = frame.kind {
             // A change that became unsafe while queued is cancelled, never sent.
             guard let pending = mutation, pending.frame == change, !pending.sent else { event("Unadmitted queued write dropped"); pump(); return }
-            if let reason = readmit(pending) {
+            let stillHeld = pending.sendCondition?.holds() ?? true
+            if let reason = readmit(pending) ?? (stillHeld ? nil : .moving) {
                 finishChange(.cancelled(feature: change.request.feature, reason: reason))
+                if !stillHeld { pending.conditionClosed?() }
                 pump(); return
             }
         }

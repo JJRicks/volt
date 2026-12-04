@@ -26,6 +26,8 @@ enum NoticeKind: String, CaseIterable {
     case chargeAlert = "charge_alert"
     /// 77, ALERT_PAUSED: a watched charge alert that lost its scooter or its time limit.
     case alertPaused = "alert_paused"
+    /// 79, CHARGE_LIVE_DONE: Live charging's charge finished at its target out of sight.
+    case chargeLive = "charge_live"
 }
 
 /// One notice as iOS will hold it.

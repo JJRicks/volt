@@ -93,6 +93,26 @@ final class TelemetryRefreshTests: XCTestCase {
         XCTAssertEqual(after, ticks.filter { $0.0 > 22 }.count, "2 s from the next tick on: every tick reads the battery")
     }
 
+    /// #742 F07: BleController judges the interval on elapsedRealtime, which counts time asleep: after the phone sleeps
+    /// past the interval, the first tick on waking reads the battery.
+    func testTimeAsleepCountsTowardTheBatteryInterval() {
+        let clock = ManualScheduler()
+        let scooter = SimulatedScooter(owner: testOwner, style: .aes, scheduler: clock)
+        let session = Session(owner: OwnerIdentity(hex: testOwner)!, expectedSerial: nil, advertisedPid: "2538", link: scooter, scheduler: clock)
+        session.batteryReadIntervalMs = { 10_000 }
+        scooter.session = session
+        session.linkReady()
+        clock.advance(4_500) // open, and the first poll tick (it reads the battery)
+        XCTAssertEqual(session.state, .ready)
+        func batteryReads() -> Int { scooter.written.filter { if case .read(.battery) = $0.kind { return true } else { return false } }.count }
+        clock.advance(2_000) // a tick 2 s on: not yet due
+        let before = batteryReads()
+        clock.sleep(20_000) // the phone sleeps: the awake clock stands still
+        clock.advance(1_000) // the overdue tick on waking
+        XCTAssertEqual(batteryReads(), before + 1, "20 s asleep count toward the 10 s interval")
+        XCTAssertEqual(session.state, .ready, "the silence watchdog still counts awake time only")
+    }
+
     func testNoIntervalSetKeepsEveryTick() {
         let clock = ManualScheduler()
         let scooter = SimulatedScooter(owner: testOwner, style: .aes, scheduler: clock)

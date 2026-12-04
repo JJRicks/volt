@@ -439,7 +439,9 @@ final class PhoneSensorsTests: XCTestCase {
         FileManager.default.createFile(atPath: root.appendingPathComponent("phone-rides").path, contents: Data())
         try openAndConnect()
         XCTAssertEqual(model.rides.start(), .started)
-        settle()
+        // The flags reach the main thread in a hand-back from the phone queue, after its failed journal start; wait for
+        // that hand-back rather than one fixed 10 ms slice (GitHub's runner read [idle] once, Dec 3 2026, #762's run).
+        settle { self.model.phone.flags != [.idle] }
         XCTAssertEqual(model.phone.statusNow(), "Phone sensor storage unavailable")
         XCTAssertEqual(model.phone.flags, [.storageError])
         XCTAssertNil(hardware.started, "no sensors without somewhere to write them")
@@ -447,6 +449,21 @@ final class PhoneSensorsTests: XCTestCase {
     }
 
     // MARK: asking, settings
+
+    /// #754 F03: About's Location row asks while iOS never has, even with the GPS route off (automatic recording never
+    /// asks, and iOS lists no Location switch until it has); once asked, the row opens iOS's Settings instead.
+    func testAboutsLocationRowAsksWhileIOSNeverHas() {
+        hardware.locationUndecided = true
+        hardware.locationPermitted = false
+        settings.set(false, forKey: PrefsRegistry.App.phoneGps.name)
+        var answered = 0
+        XCTAssertTrue(model.phone.askLocationFromAbout { answered += 1 })
+        XCTAssertEqual(hardware.asks, 1)
+        XCTAssertEqual(answered, 1)
+        XCTAssertFalse(model.phone.askLocationFromAbout { answered += 1 }, "asked once: Settings from now on")
+        XCTAssertEqual(hardware.asks, 1)
+        XCTAssertEqual(answered, 1)
+    }
 
     func testTheRidersTapAsksForLocationOnceAndOnlyWithGpsRouteOn() {
         hardware.locationUndecided = true
