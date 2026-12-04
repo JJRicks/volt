@@ -51,6 +51,7 @@ struct RangeSourceSheetView: View {
     @State private var tapped = 0
     /// The scooter the sheet opened for: another one becoming active closes it.
     @State private var profile: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     enum Explanation: String, Identifiable { case intro, more; var id: String { rawValue } }
 
@@ -95,7 +96,8 @@ struct RangeSourceSheetView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
+        // Accessibility sizes open the whole sheet: at half height the options' second row is cut.
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
         .voltSensoryFeedback(.selection, trigger: tapped)
         .accessibilityIdentifier("range-source-sheet")
         .onAppear {
@@ -180,6 +182,7 @@ struct RangeSourceSheetView: View {
 private struct RangeExplanationSheet: View {
     let kind: RangeSourceSheetView.Explanation
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         NavigationStack {
@@ -218,7 +221,7 @@ private struct RangeExplanationSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } } }
         }
-        .presentationDetents([.medium])
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium])
         .accessibilityIdentifier(kind == .intro ? "range-learned-intro" : "range-more-rides")
     }
 }
@@ -274,7 +277,9 @@ struct RenderScrollIntoSight: UIViewRepresentable {
             while let p = parent, !(p is UIScrollView) { parent = p.superview }
             guard let scroll = parent as? UIScrollView else { return }
             let frame = view.convert(view.bounds, to: scroll)
-            scroll.scrollRectToVisible(frame.insetBy(dx: 0, dy: -120), animated: false)
+            // The row in the middle of the page (scrollRectToVisible took the long page to its foot).
+            let top = max(0, min(frame.midY - scroll.bounds.height / 2, scroll.contentSize.height - scroll.bounds.height))
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: top), animated: false)
         }
     }
 }
