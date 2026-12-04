@@ -104,6 +104,9 @@ final class AppModel: ObservableObject {
         rides.facts = { [weak self] in self?.rideFacts() ?? RideController.Facts() }
         rides.onRecordingChanged = { [weak self] in self?.objectWillChange.send(); self?.applyWorkPolicy() }
         rides.onChargeEndHoldEnded = { [weak self] in self?.applyWorkPolicy() }
+        // A ride the library's open recovers is a recording that began without a start (no onRecordingChanged): a check
+        // running by then stops, as for any recording (a retried open can land mid-check, #788 r2 P3).
+        rides.onRecovered = { [weak self] _, _ in self?.stopCheckForRecording() }
         rides.backgroundTime = { [weak self] in self?.holdBackgroundTime }
         rides.onAutoEnded = { [weak self] in self?.rideEndedAutomatically($0) }
         _ = chargeSchedule // follows every connection from launch (observe only: it never writes at connect)

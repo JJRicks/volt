@@ -48,7 +48,9 @@ extension AppModel {
         // activity is kept or ended.
         let live = LiveActivities(center: AppModel.makeLiveActivityCenter(), model: self)
         notices.live = live
+        let recovered = rides.onRecovered // the model's own (a recovered ride stops a running check)
         rides.onRecovered = { [weak rideNotices, weak live] resumed, held in
+            recovered?(resumed, held)
             rideNotices?.recovered(resumed, held: held); live?.launched()
         }
         notices.liveWatches = [objectWillChange.sink { [weak live] _ in live?.changed() },
