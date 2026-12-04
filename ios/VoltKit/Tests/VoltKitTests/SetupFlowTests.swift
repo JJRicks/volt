@@ -7,7 +7,8 @@ final class SetupFlowTests: XCTestCase {
     let key = "860012345678"
 
     func testPathsInTheIPhonesOrder() {
-        XCTAssertEqual(SetupFlow.paths(), [.qr, .newKey, .restore, .identity])
+        XCTAssertEqual(SetupFlow.paths(), [.qr, .newKey, .restore, .ownerFile, .identity])
+        XCTAssertEqual(SetupFlow.Path.ownerFile.rawValue, "backup", "Android's BACKUP path value")
         XCTAssertEqual(SetupFlow.Path.newKey.rawValue, "new_key", "Android's onboarding path value")
         XCTAssertEqual(SetupFlow.Path.identity.rawValue, "identity")
     }

@@ -135,7 +135,6 @@
     <string name="ios_setup_qr_denied">Camera access is off for Volt. Turn it on in Settings, or enter the key instead.</string>
     <string name="ios_setup_qr_no_camera">This iPhone has no camera Volt can use. Enter the key instead.</string>
     <string name="ios_setup_qr_not_key">That QR code doesn\'t hold an owner key.</string>
-    <string name="ios_setup_shared_unsupported">Shared-rider keys can\'t be used on iPhone yet. Use the owner\'s key.</string>
     <string name="ios_setup_pick_saved">Already saved. Use it from My scooters.</string>
     <!-- A shared rider's key (role 1) for a scooter saved with the owner's key: it never waits to replace the owner's key
          (no owner-key lockout). %1$s: the scooter's name. -->

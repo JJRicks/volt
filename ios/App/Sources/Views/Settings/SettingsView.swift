@@ -36,6 +36,10 @@ struct SettingsView: View {
 
     var body: some View {
         VoltPage(title: L.settings) {
+            // Bluetooth refused: the card that asks for it leads Settings (MoreScreen.lead); until a scooter is set up,
+            // the setup checklist (MoreScreen.onboarding) comes before the app's choices.
+            BluetoothAllowCard(hub: model.bluetooth)
+            SetupChecklistCard(hub: model.bluetooth)
             appGroup
             SettingsLabel(text: L.settingsSectionScooters)
             SettingsGroup {

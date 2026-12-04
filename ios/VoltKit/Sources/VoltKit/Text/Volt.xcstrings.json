@@ -1689,7 +1689,6 @@
 "ios_setup_qr_detail":{"comment":"First-run setup (Views/Setup): the iPhone's QR code route, which takes Android's computer routes' place.","extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"A key shown as a QR code · camera"}}}},
 "ios_setup_qr_no_camera":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"This iPhone has no camera Volt can use. Enter the key instead."}}}},
 "ios_setup_qr_not_key":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"That QR code doesn't hold an owner key."}}}},
-"ios_setup_shared_unsupported":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Shared-rider keys can't be used on iPhone yet. Use the owner's key."}}}},
 "ios_signal_dbm":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"%1$lld dBm"}}}},
 "ios_signal_dbm_accessibility":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Signal %1$lld dBm"}}}},
 "ios_simulation_scooter_name":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Simulated UT5 MAX"}}}},

@@ -11,12 +11,14 @@ public enum SetupFlow {
         case newKey = "new_key"
         /// Restore Volt backup (Android's RESTORE): the backup screens' Restore.
         case restore
+        /// Import an owner setup file (Android's BACKUP): a navee-owner-setup.json or private backup picked in Files.
+        case ownerFile = "backup"
         case identity
     }
 
     /// Android's order with its Android-only routes left out: the QR code in the copy routes' place, Make a new owner
-    /// key, Restore Volt backup, then the typed key. An owner setup file (Android's BACKUP) has no iPhone route yet.
-    public static func paths() -> [Path] { [.qr, .newKey, .restore, .identity] }
+    /// key, Restore Volt backup, Import an owner setup file, then the typed key.
+    public static func paths() -> [Path] { [.qr, .newKey, .restore, .ownerFile, .identity] }
 
     /// What the identity step's status line says.
     public enum Status: Equatable, Sendable {
