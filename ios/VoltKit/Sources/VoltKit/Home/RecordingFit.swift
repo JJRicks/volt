@@ -2,7 +2,8 @@
 // 390x844 dp phone whose top area is 358 by 342 dp), how the top area's fixed height is shared between the head row, the
 // time, the speed ribbon, the readings and the Open riding mode button, the ribbon's trace from the recording's own
 // points, the readings row's columns, and the narrow-label ladders. Points on the iPhone stand for Android's dp; the
-// text scale is Volt's own size times the system's, as TopArea takes it.
+// text scale is Volt's own size times the system's, as TopArea takes it. Times subtract as Java's longs do (wrapping), so
+// a damaged journal's time never traps.
 
 import Foundation
 
@@ -212,7 +213,7 @@ public enum RecordingFit {
     /// now, in about `columns` buckets; a gap or a point with no speed breaks the line, never bridged.
     public static func trace(_ points: [RideStore.Point]?, startWallMs: Int64, nowWallMs: Int64, columns: Int) -> Trace {
         guard let points, !points.isEmpty, columns > 0 else { return Trace(x: [], y: [], breaks: [], scaleKmh: MIN_SCALE_KMH) }
-        let span = max(1, max(nowWallMs, points[points.count - 1].wallMs) - startWallMs)
+        let span = max(1, max(nowWallMs, points[points.count - 1].wallMs) &- startWallMs)
         var sumX = [Double](repeating: 0, count: columns), sumY = [Double](repeating: 0, count: columns)
         var count = [Int](repeating: 0, count: columns)
         var gapIn = [Bool](repeating: false, count: columns)
@@ -220,8 +221,9 @@ public enum RecordingFit {
         var lastSegment: Int? = nil
         var missing = true
         for p in points {
-            let at: Double = Double(max(0, p.wallMs - startWallMs)) / Double(span)
-            let bucket = min(columns - 1, max(0, Int((at * Double(columns)).rounded(.down))))
+            let at: Double = Double(max(0, p.wallMs &- startWallMs)) / Double(span)
+            // Clamped before the conversion, as Java's (long) cast saturates: a damaged time never traps.
+            let bucket = Int(min(Double(columns - 1), max(0, (at * Double(columns)).rounded(.down))))
             if let last = lastSegment, p.segment != last { gapIn[bucket] = true }
             lastSegment = p.segment
             guard let kmh = p.speedKmh, kmh.isFinite, kmh >= 0 else { missing = true; continue }
@@ -309,7 +311,7 @@ public enum RecordingFit {
     /// RecordingFit.speedNowShown: a live reading taken no more than riding mode's SPEED_GONE_MS ago, the link good and
     /// the scooter on, and the ride being saved.
     public static func speedNowShown(live: Bool, capturedWallMs: Int64, wallNowMs: Int64, linkGood: Bool, paused: Bool) -> Bool {
-        let age = wallNowMs - capturedWallMs
+        let age = wallNowMs &- capturedWallMs
         return live && linkGood && !paused && capturedWallMs > 0 && age <= RidingValues.SPEED_GONE_MS && age >= -RidingValues.SPEED_GONE_MS
     }
 

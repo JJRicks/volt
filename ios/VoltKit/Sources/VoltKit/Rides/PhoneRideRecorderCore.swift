@@ -273,6 +273,12 @@ public final class PhoneRideRecorderCore {
         return text
     }
 
+    /// The live card's motion icon reads PhoneRideRecorder.liveMotion: neither empty (motion off) nor "Waiting for motion
+    /// sensors" (stopped, or no sample in the last two seconds) means samples are arriving.
+    public func motionArriving(nowMono: Int64) -> Bool {
+        motionEnabled && active && lastMotionMs >= 0 && nowMono - lastMotionMs <= 2000
+    }
+
     public func statusFlags(nowMono: Int64) -> Set<StatusFlag> {
         if storageError != nil { return [.storageError] }
         if closing { return [.saving] }
