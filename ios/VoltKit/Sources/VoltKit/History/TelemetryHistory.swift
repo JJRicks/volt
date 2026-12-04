@@ -21,6 +21,11 @@ public final class TelemetryHistory {
     static let DB_BYTES: Int64 = 24 * 1024 * 1024
     static let DAY: Int64 = 86_400_000
     public static let NAME = "telemetry-history.db"
+    /// Android's SQLiteConnection (android_database_SQLiteConnection.cpp, BUSY_TIMEOUT_MS = 2500): a statement that
+    /// meets another connection's lock on the file waits up to this long for it instead of failing at once. Without it a
+    /// second TelemetryHistory on the same file (the app's model replaced by Back up & restore's, or tests' models)
+    /// made a write fail with SQLITE_BUSY, and record() dropped it.
+    static let BUSY_TIMEOUT_MS: Int32 = 2500
 
     // Storage states: English ids (Storage.status); HistoryStorage.statusText shows them.
     public static let STORED = "Stored on this phone"
@@ -488,6 +493,7 @@ final class HistorySQL {
             sqlite3_close(handle)
             throw Failure.open
         }
+        sqlite3_busy_timeout(handle, TelemetryHistory.BUSY_TIMEOUT_MS)
         let db = HistorySQL(handle)
         guard try db.query("PRAGMA journal_mode=DELETE").first?[0].text?.lowercased() == "delete" else { throw Failure.configuration }
         try db.exec("PRAGMA auto_vacuum=INCREMENTAL")
