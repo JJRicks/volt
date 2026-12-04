@@ -336,7 +336,7 @@ final class BluetoothTransport: ConnectionTransport {
     /// CoreBluetooth's error code for the ending, -1 without one (the connection log's status_code).
     static func lossCode(_ error: BluetoothScooterLink.LinkError?) -> Int {
         switch error {
-        case .connectFailed(let code)?, .disconnected(let code)?, .notificationsFailed(let code)?: return code
+        case .connectFailed(let code)?, .disconnected(let code)?, .serviceMissing(let code)?, .notificationsFailed(let code)?: return code
         default: return -1
         }
     }

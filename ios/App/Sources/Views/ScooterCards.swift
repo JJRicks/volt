@@ -58,6 +58,12 @@ struct ScooterCardState: Equatable {
         }
     }
 
+    /// The words for a connect waiting for Bluetooth that is off, refused or missing (cantGoOn's Bluetooth half), or nil.
+    static func bluetoothWait(_ phase: ScooterConnection.Phase) -> String? {
+        guard case .waitingForBluetooth = phase else { return nil }
+        return cantGoOn(phase)
+    }
+
     /// Why a connection can't go on, in the earlier card's words (ScooterRow.status): Bluetooth off, refused or missing,
     /// or a stop's reason; nil while it's merely offline or on its way.
     static func cantGoOn(_ phase: ScooterConnection.Phase) -> String? {
@@ -138,18 +144,19 @@ extension AppModel {
 
     /// MoreScreen.connectScooter: only the current card's button, in place. Connected or connecting, it disconnects
     /// (Cancel); otherwise it connects, a stopped connection starting again. With Bluetooth off, refused or missing it
-    /// says so and the waiting connect is dropped, as Android's Connect posts its Bluetooth notice and stays disconnected
-    /// (#761 r2 F06: nothing then connects by itself when Bluetooth comes back). A recording (or the ride library
-    /// starting) refuses it with its words.
+    /// says so and the scooter stays wanted, so it connects when Bluetooth comes back: Android's connectLast keeps
+    /// `wanted` and posts its Bluetooth notice, and STATE_ON connects again (#761 r3; #761 r2's F06 dropped the wait,
+    /// the opposite). A recording (or the ride library starting) refuses it with its words.
     func connectScooterInPlace(_ id: UUID) {
         if refuseScooterChange() { return }
         guard store.scooter(id) != nil, activeScooter?.id == id else { objectWillChange.send(); return }
         if let c = connection, !c.isSimulated, c.scooterID == id {
             if c.phase == .ready || ScooterCardState.connecting(c.phase) { disconnect(); return }
-            if case .waitingForBluetooth = c.phase, let why = ScooterCardState.cantGoOn(c.phase) { disconnect(); rides.notify(why); return }
+            if let why = ScooterCardState.bluetoothWait(c.phase) { rides.notify(why); return }
         }
         if connection?.isSimulated == true { disconnect() }
-        _ = connect(id)
+        // A connect that meets Bluetooth off waits for it, with Android's notice.
+        if let c = connect(id), let why = ScooterCardState.bluetoothWait(c.phase) { rides.notify(why) }
     }
 
     /// MoreScreen.useScooter: another scooter becomes the current one without connecting (selection works offline);

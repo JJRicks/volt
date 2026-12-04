@@ -5,7 +5,8 @@
 // Android's (volt-charge-recordings.json, gzip-compressed over 25 MB: ChargeSend.prepare); the subject is fixed English
 // for the developer's inbox and names the model taken at the tap (a simulated scooter's is left out: the recordings are
 // the saved scooter's); the body is Volt's version and that model only. The invite to record charges counts as answered
-// (ChargeInvite.SENT) only once the email was sent, or the share sheet completed.
+// (ChargeInvite.SENT) only once the email was sent, or the share sheet completed. The prepared email goes through the
+// mailbox (ChargeEmailPost), presented from the app's root, so a page rebuilt or left meanwhile never loses it.
 
 import MessageUI
 import SwiftUI
@@ -101,13 +102,8 @@ struct ChargeEmailShare: UIViewControllerRepresentable {
 struct ChargeSendCard: View {
     @ObservedObject var charges: ChargeRecordingController
     let model: AppModel
-    /// Where its refusals and failures are said (the page's message card).
+    /// Where its refusals are said (the page's message card).
     let say: (String) -> Void
-    @State private var mail: ChargeEmail?
-    @State private var share: ChargeEmail?
-    /// Whether the page is still on screen when the export is ready (a reference: the completion outlives this view).
-    @State private var page = PageLife()
-    final class PageLife { var gone = false }
 
     var body: some View {
         let profile = model.activeScooter?.id.uuidString
@@ -128,33 +124,85 @@ struct ChargeSendCard: View {
                 .padding(.horizontal, 4)
                 .accessibilityIdentifier("charge-send-note")
         }
-        .onAppear { page.gone = false }
-        .onDisappear { page.gone = true }
-        .sheet(item: $mail, onDismiss: { ChargeRecordingController.removeExport(mail?.file) }) { email in
-            ChargeMailDraft(email: email) { sent in finished(email, sent); mail = nil }.ignoresSafeArea()
-        }
-        .sheet(item: $share, onDismiss: { ChargeRecordingController.removeExport(share?.file) }) { email in
-            ChargeEmailShare(email: email) { completed in finished(email, completed); share = nil }
-        }
     }
 
-    /// MoreScreen.sendChargeRecordings: refused while a charge is recorded (said) or an export is written (quiet).
+    /// MoreScreen.sendChargeRecordings: refused while a charge is recorded (said) or an export is written (quiet). The
+    /// prepared file, or the failure, goes to the mailbox: whichever screen shows Volt then presents it (ChargeEmailHost).
     private func send(_ profile: String?) {
         guard let profile else { say(L.chooseScooterFirst); return }
         if charges.recording { say(L.chargeSendBusy); return }
         let line = ChargeEmail.modelLine(model.connection?.session?.descriptor ?? model.homeDescriptor,
                                          simulated: model.connection?.isSimulated == true)
-        let version = AppModel.appVersion
-        let page = self.page
+        let post = model.chargeEmails
         // Prepared (renamed, compressed over 25 MB) while the export still counts as running (#817 r1).
         let started = charges.export(profile: profile, prepare: ChargeEmail.prepare) { ready in
-            // The page went while it was prepared: nothing opens, and the file goes (#817 r1).
-            if page.gone { ChargeRecordingController.removeExport(ready); return }
-            guard let ready else { say(charges.statusText); return }
-            let email = ChargeEmail(file: ready, version: version, model: line)
-            if MFMailComposeViewController.canSendMail() { mail = email } else { share = email }
+            post.deliver(ready.map { ChargeSend.Export($0, line) } ?? ChargeSend.Export.failed(charges.statusText))
         }
         if !started && charges.recording { say(L.chargeSendBusy) }
+    }
+}
+
+/// Email to Volt's hand-over (ChargeSend.MAILBOX): a prepared email waits here for whichever screen shows Volt, so a page
+/// rebuilt or left while a large export was prepared (a text-size change, Back) never loses it; held two minutes at most.
+final class ChargeEmailPost: ObservableObject {
+    let mailbox = ChargeSend.Mailbox()
+    /// The email the app's root presents now (Mail, or the share sheet where Mail isn't set up).
+    @Published var mail: ChargeEmail?
+    @Published var share: ChargeEmail?
+    /// A failed export, said where Volt shows (the rides' message, Android's toast).
+    var say: (String) -> Void = { _ in }
+    private var receiver: ChargeSend.Receiver?
+    let now: () -> Int64
+
+    init(now: @escaping () -> Int64 = { SessionClock.continuousMs() }) { self.now = now }
+
+    func deliver(_ export: ChargeSend.Export) { mailbox.deliver(export, now()) }
+
+    /// The root's own receiver: it presents what arrives now, and what waited for it if that is recent.
+    func register() {
+        let r = ChargeSend.Receiver { [weak self] export in DispatchQueue.main.async { self?.present(export) } }
+        receiver = r
+        mailbox.register(r, now())
+    }
+
+    /// The root is going: a rebuild keeps what arrives meanwhile (held for the next one).
+    func unregister() {
+        guard let r = receiver else { return }
+        receiver = nil
+        mailbox.unregister(r, true)
+    }
+
+    private func present(_ export: ChargeSend.Export) {
+        if let failure = export.failure { let text = failure(); say(text.isEmpty ? L.chargeExportFailed : text); return }
+        guard let file = export.file else { return }
+        // One email at a time: one already open keeps its place, and this one's file goes.
+        if mail != nil || share != nil { ChargeRecordingController.removeExport(file); return }
+        let email = ChargeEmail(file: file, version: AppModel.appVersion, model: export.model)
+        if MFMailComposeViewController.canSendMail() { mail = email } else { share = email }
+    }
+}
+
+/// The app root's presenter for Email to Volt's prepared email (Android's activity, which emails what the mailbox hands it).
+struct ChargeEmailHost: ViewModifier {
+    @EnvironmentObject private var model: AppModel
+
+    func body(content: Content) -> some View { content.modifier(ChargeEmailSheets(post: model.chargeEmails, model: model)) }
+}
+
+private struct ChargeEmailSheets: ViewModifier {
+    @ObservedObject var post: ChargeEmailPost
+    let model: AppModel
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { post.say = { [weak model] in model?.rides.notify($0) }; post.register() }
+            .onDisappear { post.unregister() }
+            .sheet(item: $post.mail, onDismiss: { ChargeRecordingController.removeExport(post.mail?.file) }) { email in
+                ChargeMailDraft(email: email) { sent in finished(email, sent); post.mail = nil }.ignoresSafeArea()
+            }
+            .sheet(item: $post.share, onDismiss: { ChargeRecordingController.removeExport(post.share?.file) }) { email in
+                ChargeEmailShare(email: email) { completed in finished(email, completed); post.share = nil }
+            }
     }
 
     /// The email went (Mail says sent, or the share sheet completed): the invite counts as answered.
