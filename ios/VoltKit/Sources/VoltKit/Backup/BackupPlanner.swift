@@ -408,7 +408,9 @@ extension BackupArchive {
             app.put(HomeRestore.RESTORED_NOTICE_KEY, .boolean(true))
         }
         if (replace || preferences) && preHub && !HomeRestore.MOMENTS.contains(where: { backedUp.contains($0) }) { keepMine(HomeRestore.MOMENTS) }
-        if (replace || preferences) && (app["map_basemap_enabled"] == .boolean(true) || app["just_back_basemap"] == .boolean(true)) {
+        // The iPhone's own online maps too (AppleMaps: a switch on with Apple's consent), so a restore that turns them on says so.
+        let apple = (app[AppleMaps.enabledKey] == .boolean(true) || app[AppleMaps.cardKey] == .boolean(true)) && app[AppleMaps.explainedKey] == .boolean(true)
+        if (replace || preferences) && (app["map_basemap_enabled"] == .boolean(true) || app["just_back_basemap"] == .boolean(true) || apple) {
             lines.append(en("backup_engine_plan_online_map"))
         }
         result.put("app_settings", app)

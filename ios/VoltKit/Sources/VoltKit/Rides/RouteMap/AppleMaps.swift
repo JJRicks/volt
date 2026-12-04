@@ -1,20 +1,22 @@
 // The iPhone's online map (IOS-ANDROID-DIFFERENCES.md, Maps): Apple's maps (MapKit) where Android uses OpenStreetMap or
-// USGS tiles, with the same opt-in. The iPhone keeps its own two settings and never writes Android's map keys:
+// USGS tiles, with the same opt-in. The iPhone keeps its own three settings and never writes Android's map keys:
 //
 // - ios_map_apple_enabled: the ride maps' basemap (Android's map_basemap_enabled).
+// - ios_map_apple_card: Map on Home's last ride, the Just back card's basemap (Android's just_back_basemap).
 // - ios_map_apple_explained: the rider agreed to Apple's maps (Android's map_basemap_explained, which agreed to OSM or
 //   USGS, never Apple).
 //
-// So an Android backup restored here (its map keys carried untouched) shows the online map off until the rider agrees
-// to Apple, and an iPhone backup restored on Android brings Android only what Android had. The Just back card's own
-// switch (just_back_basemap) and the style (map_style) mean the same on both phones and are shared. Nothing loads
-// Apple's maps unless the rider's switch is on and the consent recorded.
+// So an Android backup restored here (its map keys carried untouched) shows the online maps off until the rider agrees
+// to Apple, and an iPhone backup restored on Android brings Android only what Android had: Android draws its card's
+// tiles whenever just_back_basemap is on, so an iPhone switch under that key could start them on a phone that never
+// agreed (main, Dec 4). Only the style (map_style) is shared: it makes no network call. Nothing loads Apple's maps
+// unless the rider's switch is on and the consent recorded.
 
 public enum AppleMaps {
     public static let enabledKey = "ios_map_apple_enabled"
     public static let explainedKey = "ios_map_apple_explained"
-    /// Android's switch for the Just back card's basemap, shared (JustBackBasemap.KEY).
-    public static let cardKey = "just_back_basemap"
+    /// Map on Home's last ride: the Just back card's basemap (Android's JustBackBasemap.KEY, never written here).
+    public static let cardKey = "ios_map_apple_card"
 
     /// Whether the ride maps draw Apple's map: their switch on and the consent recorded.
     public static func rideMapsOn(enabled: Bool, explained: Bool) -> Bool { enabled && explained }
@@ -51,8 +53,8 @@ public enum AppleMaps {
 }
 
 /// The online map's settings as the app reads and writes them (Android's MapPreferences, for the parts the iPhone has):
-/// the iPhone's own switch and consent, the shared Just back switch and style. Writes only those four keys; Android's
-/// map keys (map_basemap_*, map_tile_*) are never touched, so they travel through backups as they came.
+/// the iPhone's own two switches and consent, and the shared style. Writes only those four keys; Android's map keys
+/// (map_basemap_*, map_tile_*, just_back_basemap) are never touched, so they travel through backups as they came.
 public final class AppleMapSettings {
     public let prefs: Prefs
 
@@ -60,7 +62,7 @@ public final class AppleMapSettings {
 
     public var enabled: Bool { prefs.get(PrefsRegistry.IPhone.mapAppleEnabled) ?? false }
     public var explained: Bool { prefs.get(PrefsRegistry.IPhone.mapAppleExplained) ?? false }
-    public var card: Bool { prefs.get(PrefsRegistry.App.justBackBasemap) ?? false }
+    public var card: Bool { prefs.get(PrefsRegistry.IPhone.mapAppleCard) ?? false }
     /// map_style as stored (nil while never picked).
     public var style: String? { prefs.stored(PrefsRegistry.App.mapStyle) }
 
@@ -86,6 +88,22 @@ public final class AppleMapSettings {
     public func approveRideMaps() {
         prefs.set(PrefsRegistry.IPhone.mapAppleExplained, true)
         prefs.set(PrefsRegistry.IPhone.mapAppleEnabled, true)
+    }
+
+    /// Map on Home's last ride (MapPreferences.setJustBack): off at once; on at once with the consent recorded, else .ask
+    /// with nothing written.
+    @discardableResult
+    public func setCard(_ on: Bool) -> AppleMaps.TurnOn? {
+        guard on else { prefs.set(PrefsRegistry.IPhone.mapAppleCard, false); return nil }
+        let step = AppleMaps.turnOn(explained: explained)
+        if step == .on { prefs.set(PrefsRegistry.IPhone.mapAppleCard, true) }
+        return step
+    }
+
+    /// The consent step approved for the card's switch: it and the consent on.
+    public func approveCard() {
+        prefs.set(PrefsRegistry.IPhone.mapAppleExplained, true)
+        prefs.set(PrefsRegistry.IPhone.mapAppleCard, true)
     }
 
     /// The Dark map switch: always a pick.
