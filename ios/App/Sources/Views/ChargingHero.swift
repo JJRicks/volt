@@ -11,6 +11,8 @@ struct ChargingHero: View {
     let display: ChargingDisplay
     let preferred: Int
     let switchTime: () -> Void
+    /// Under the tiles: Keep the scooter on's line and suggestion (KeepOnHomeLines), as Android's rows hold them.
+    var below: AnyView?
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
     /// The time tile's long-press note is showing (Android's tooltip on ChargeTimeTile: what TalkBack says for the time).
@@ -24,6 +26,7 @@ struct ChargingHero: View {
                 .padding(.horizontal, 24)
                 .padding(.bottom, 4)
             tiles.id("charging-tiles")
+            if let below { below }
         }
         .id("charging")
         .frame(maxWidth: .infinity)

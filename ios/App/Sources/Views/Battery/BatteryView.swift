@@ -67,6 +67,7 @@ private struct BatteryContent: View {
                     .foregroundStyle(VoltPalette.muted)
                 groupCard { scheduleRows }
                 ChargeAlertRows() // battery alerts (ChargeAlertViews.swift): in CHARGING, as Android's Battery group has them
+                KeepOnRow() // keep on while charging (KeepOnViews.swift): glued below the alerts, as Android's
                 BatteryHistory(model: model)
             }
         }
@@ -254,6 +255,7 @@ private struct PanelSections<Schedule: View>: View {
             ForEach(rest) { row in Rectangle().fill(VoltPalette.outline).frame(height: 1); ControlRowView(row: row, pick: pick) }
         }
         ChargeAlertRows() // battery alerts (ChargeAlertViews.swift): in CHARGING, as Android's Battery group has them
+        KeepOnRow() // keep on while charging (KeepOnViews.swift): glued below the alerts, as Android's
         // The Layout Plan's HISTORY card stands alone between the CHARGING rows and the rest.
         BatteryHistory(model: model)
         if !modes.isEmpty {

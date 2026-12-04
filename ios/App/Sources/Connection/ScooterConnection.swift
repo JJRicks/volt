@@ -168,6 +168,14 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     var onChangeFinished: ((Session, ChangeOutcome) -> Void)?
     /// Hears each change's frame as it goes out (the charge schedule's `sent`).
     var onChangeSent: ((Session, MutationFrame) -> Void)?
+    /// Keep the scooter on while charging hears every finished change too (its own writes' outcomes; KeepOnHub).
+    var onKeepOnFinished: ((Session, ChangeOutcome) -> Void)?
+    /// Told the feature of every change the owner makes that the gate admits, sent or already set (BleController's
+    /// onUserChange): Keep the scooter on lets the rider's own lock duration win.
+    var onRiderChange: ((String) -> Void)?
+    /// The charging view's time left (to the limit when there is one, else to 100%), in minutes: Home's keep-on
+    /// suggestion compares the lock duration with it (DashboardScreen's minutesLeft).
+    private(set) var minutesLeft: Double?
     /// The session clock (readings' updatedMs and the estimator use it).
     var nowMs: Int64 { scheduler.nowMs }
     /// The model facts the charging view needs, from the open session's descriptor.
@@ -496,6 +504,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     func sessionChangeFinished(_ s: Session, _ outcome: ChangeOutcome) {
         // The charge schedule's writes (ChargeScheduleHub) hear every outcome first; they match their own session.
         onChangeFinished?(s, outcome)
+        onKeepOnFinished?(s, outcome)
         // The panel's session, even when this connection already let it go (a change ends with its session).
         guard s === panel.session else { return }
         panel.finished(outcome, session: s)
@@ -513,10 +522,12 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         return request
     }
 
-    /// One control to one value the Controls page offers: Session.change, through the gate.
+    /// One control to one value the Controls page offers: Session.change, through the gate. `origin`: the owner's
+    /// (USER), or Keep the scooter on while charging's (AUTOMATIC_KEEP_ON, the lock duration only: BleController.setKeepOn).
     @discardableResult
-    func change(_ feature: String, to value: Int) -> ChangeRequest {
-        let request = panel.change(feature, to: value)
+    func change(_ feature: String, to value: Int, origin: MutationGate.Origin = .user) -> ChangeRequest {
+        let request = panel.change(feature, to: value, origin: origin)
+        if origin == .user { switch request { case .sent, .alreadySet: onRiderChange?(feature); default: break } }
         publishControls()
         catchUp()
         return request
@@ -593,6 +604,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private func updateCharging(observe: Bool) {
         guard let telemetry, let estimator = chargeEstimator else {
             planningEstimate = nil
+            minutesLeft = nil
             if charging != nil { charging = nil }
             return
         }
@@ -606,6 +618,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let estimate = estimator.estimate(frame)
         planningEstimate = estimate.computed
         let shown = isSimulated ? estimate.computed : estimate.shown
+        let hasLimit = shown?.targetPercent.map { $0 < 100 } ?? false
+        minutesLeft = hasLimit ? shown?.remainingMinutesToLimit : shown?.remainingMinutesToFull
         // The countdown to a charge alert's level (ScooterService.chargeAlertEstimate): only this estimate's target.
         let alert = chargeAlertLevel?(frame.soc).map { level -> ChargingEstimate.Result? in
             let e = estimator.estimate(frame, target: Double(level), useTarget: true)

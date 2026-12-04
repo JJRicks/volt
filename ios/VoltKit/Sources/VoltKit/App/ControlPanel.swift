@@ -175,9 +175,10 @@ public final class ControlPanel {
     @discardableResult
     public func lock(_ locked: Bool) -> ChangeRequest { record("lock", session?.lock(locked)) }
 
-    /// Changes one control through Session.change. A value the row doesn't offer never reaches the session.
+    /// Changes one control through Session.change. A value the row doesn't offer never reaches the session. `origin`:
+    /// the owner's tap, or Keep the scooter on while charging (the lock duration only, as BleController.setKeepOn).
     @discardableResult
-    public func change(_ feature: String, to value: Int) -> ChangeRequest {
+    public func change(_ feature: String, to value: Int, origin: MutationGate.Origin = .user) -> ChangeRequest {
         // Only a row the page shows as changeable: never the lock (its own bar), the PIN, proximity unlock, an
         // Experimental entry or Scheduled charging (ChargeScheduleController's, on the Battery & charging page).
         guard let session else { return record(feature, .refused(.notConnected, ControlsText.reasonNotConnected)) }
@@ -191,7 +192,7 @@ public final class ControlPanel {
         if decision.variant?.readable == true, decision.current == nil {
             return record(feature, .refused(.fieldAbsent, ControlsText.reasonFieldAbsent))
         }
-        return record(feature, session.change(feature, to: value))
+        return record(feature, session.change(feature, to: value, origin: origin))
     }
 
     /// The confirmation to ask before sending this value (ModelRegistry.caution: official-mapped models only), or nil.

@@ -119,7 +119,8 @@ struct VoltDashboard: View {
                 .opacity(moment == .parked ? 1 : 0)
                 .accessibilityHidden(moment != .parked)
             if moment == .recording { HomeRecordingMoment() }
-            ChargingHero(display: charging ?? .layoutStandIn(), preferred: state.chargeTimePreferred, switchTime: switchChargeTime)
+            ChargingHero(display: charging ?? .layoutStandIn(), preferred: state.chargeTimePreferred, switchTime: switchChargeTime,
+                         below: charging == nil ? nil : AnyView(KeepOnHomeLines(hub: model.keepOn, minutesLeft: connection?.minutesLeft, shown: true)))
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { areaHeight = $0 }
                 .opacity(charging == nil ? 0 : 1)
                 .allowsHitTesting(charging != nil)
