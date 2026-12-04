@@ -554,19 +554,26 @@ struct WidgetsLayoutSheet: View {
         return VStack(alignment: .leading, spacing: 8) {
             Text(title).font(VoltTypeSpec(.bold, 15, .headline).font).accessibilityAddTraits(.isHeader)
             Text(detail).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
-            HStack(spacing: 8) {
-                Button(TextCatalog.string("dashboard_save")) {
-                    typed = saved.map { DashboardConfig.displaySlotName($0, index) } ?? base
-                    saving = index
-                }
-                .buttonStyle(.bordered).tint(VoltPalette.accentText)
-                .accessibilityLabel(TextCatalog.string("dashboard_save_to_slot_description", String(index + 1)))
-                Button(TextCatalog.string("dashboard_restore")) { restoring = index }
-                    .buttonStyle(.borderedProminent).tint(VoltPalette.accent)
-                    .disabled(saved == nil)
+            // Save and Restore side by side while both names fit whole, else one above the other (the narrow-label
+            // ladder: never a name cut to "Sa…", as at the largest text on a 375 pt phone).
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { slotButtons(index, saved: saved, base: base) }
+                VStack(alignment: .leading, spacing: 8) { slotButtons(index, saved: saved, base: base) }
             }
         }
         .padding(.vertical, 4)
+    }
+
+    @ViewBuilder private func slotButtons(_ index: Int, saved: DashboardConfig.SavedSlot?, base: String) -> some View {
+        Button {
+            typed = saved.map { DashboardConfig.displaySlotName($0, index) } ?? base
+            saving = index
+        } label: { Text(TextCatalog.string("dashboard_save")).fixedSize() }
+        .buttonStyle(.bordered).tint(VoltPalette.accentText)
+        .accessibilityLabel(TextCatalog.string("dashboard_save_to_slot_description", String(index + 1)))
+        Button { restoring = index } label: { Text(TextCatalog.string("dashboard_restore")).fixedSize() }
+            .buttonStyle(.borderedProminent).tint(VoltPalette.accent)
+            .disabled(saved == nil)
     }
 
     // MARK: layout files (MainActivity.exportDashboardLayouts / importDashboardLayouts)
