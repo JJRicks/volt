@@ -120,12 +120,14 @@ struct RootView: View {
         // Volt in front or not (Android's onResume/onPause: ScooterService.applyVisibility). Opening the app connects to
         // the active scooter when auto_connect is on (connectLast while visible and disconnected); leaving it with no
         // work and Background connection off ends the connection after ten seconds. Renders never connect on their own.
-        .onChange(of: scenePhase, initial: true) { _, phase in
+        .onChange(of: scenePhase, initial: true) { old, phase in
             cues.attach(model)
             cues.setFocused(phase == .active)
             #if DEBUG
             if RenderSetup.current != nil { return }
             #endif
+            // A minute away closes open sub-pages back to their subject (Areas/SubPageAway.swift).
+            SubPageAway.shared.phaseChanged(from: old, to: phase, router: router)
             if model.holdBackgroundTime == nil { model.holdBackgroundTime = VoltApp.holdBackgroundTime }
             model.appVisible(phase == .active)
             if phase == .active && !model.stoppedForBackup { model.chargeSchedule.cameToFront() }
