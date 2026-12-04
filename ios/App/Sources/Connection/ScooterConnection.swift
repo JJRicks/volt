@@ -241,6 +241,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private var keptTelemetry: Telemetry?
     /// When the kept readings were last reported (wall ms): their "Last seen" on Data (#743 r2 F08).
     private(set) var keptWallMs: Int64?
+    /// When the kept battery level was read (wall ms): the earlier session's own battery time, carried over the
+    /// reconnect, so Home speaks the shown level's time rather than the newest report's (#795 r1).
+    private(set) var keptBatteryWallMs: Int64?
     private var lastKnownWrittenMs: Int64?
     /// A session on this connection was judged by ScooterPowerState (BleController.powerJudged), kept after it ends.
     var powerJudged = false
@@ -671,6 +674,24 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         return StatsDisplayReadings.wallMs(m, sessionNowMs: lastSeenSessionMs, wallNow: seen, keptWallMs: keptWallMs, lastSeenWallMs: seen)
     }
 
+    /// When the battery level Home shows was read (wall ms), for its spoken "last seen" (DashboardScreen.overviewSpoken's
+    /// charge.capturedWallMs): this session's own reading once it reported one, else the kept level's own time.
+    var shownBatteryWallMs: Int64? {
+        let own = telemetry?.metric("battery_percent").flatMap { m in m.numericValue != nil && m.updatedMs > 0 ? readingWallMs(m) : nil }
+        let keptShown = keptTelemetry?.number("battery_percent") != nil
+        let restored = telemetry?.number("battery_percent") != nil
+        return ScooterConnection.batteryWallMs(own: own, keptShown: keptShown, keptBattery: keptBatteryWallMs, kept: keptWallMs,
+                                               restored: restored)
+    }
+
+    /// The choice behind shownBatteryWallMs: the session's own reading, else a kept level's time (its own, or the kept
+    /// readings' when it isn't known), else (readings restored at launch, no session) the kept readings' time.
+    static func batteryWallMs(own: Int64?, keptShown: Bool, keptBattery: Int64?, kept: Int64?, restored: Bool) -> Int64? {
+        if let own { return own }
+        if keptShown { return keptBattery ?? kept }
+        return restored ? kept : nil
+    }
+
     /// When each read last answered (its response_xx reading's session time), for the Refresh's wait.
     var diagnosticAnswers: [String: Int64] {
         var out: [String: Int64] = [:]
@@ -820,6 +841,13 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     var simulationScene: SimulationScene? { (transport as? SimulatedTransport)?.scene }
     #endif
 
+    /// A simulated chart point following the scene (BleController.simulationHistoryValue): Parked's shape when this
+    /// isn't the simulation.
+    func simulationHistoryValue(_ key: String, _ base: Double, _ fraction: Double, _ secondsBefore: Double) -> Double {
+        guard let simulated = transport as? SimulatedTransport else { return StatsChartRules.simulationValue(key, base: base, fraction: fraction) }
+        return simulated.scene.historyValue(key, base: base, fraction: fraction, secondsBefore: secondsBefore)
+    }
+
     /// Developer options › Scene: the simulation's scene, or nil when this connection isn't the simulation.
     var simulatedScene: SimulationScene.Scene? { (transport as? SimulatedTransport)?.scene.scene }
 
@@ -922,6 +950,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         guard telemetry !== s.telemetry else { return }
         // What Home showed until now stays as last known under the new session's readings, key by key.
         if let shown = telemetry.map({ shownTelemetry($0) }) {
+            keptBatteryWallMs = shownBatteryWallMs
             keptTelemetry = shown.lastKnownCopy()
             keptWallMs = lastSeen.flatMap { DisplayTime.wallMs($0) }
         }
@@ -1041,6 +1070,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             let t = kept.telemetry()
             keptTelemetry = keptTelemetry.map { $0.displayMerging(t) } ?? t
             if keptWallMs == nil, DisplayTime.shows(kept.capturedWallMs) { keptWallMs = kept.capturedWallMs }
+            if keptBatteryWallMs == nil, DisplayTime.shows(kept.capturedWallMs) { keptBatteryWallMs = kept.capturedWallMs }
             refresh()
             return
         }
@@ -1048,6 +1078,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         telemetry = t
         keptTelemetry = t
         keptWallMs = DisplayTime.shows(kept.capturedWallMs) ? kept.capturedWallMs : nil
+        keptBatteryWallMs = keptWallMs
         telemetryFromSession = false
         // A damaged capture time (out of range) is no last-seen time at all.
         lastSeen = DisplayTime.shows(kept.capturedWallMs) ? kept.capturedDate : nil
@@ -1069,6 +1100,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     func historyCleared() {
         keptTelemetry = nil
         keptWallMs = nil
+        keptBatteryWallMs = nil
         lastKnownWrittenMs = nil
         if phase != .ready {
             telemetry = nil

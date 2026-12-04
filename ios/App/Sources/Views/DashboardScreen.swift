@@ -80,8 +80,8 @@ struct DashboardState {
     let paused: Bool
     let isSimulated: Bool
     let lastSeen: Date?
-    /// When the battery reading on show was read (DashboardScreen.overviewSpoken's charge.capturedWallMs): its own time
-    /// in this session, the kept readings' time for a kept one (ScooterConnection.readingWallMs); nil without one.
+    /// When the battery reading on show was read (DashboardScreen.overviewSpoken's charge.capturedWallMs): this session's
+    /// own reading's time, else the kept level's (ScooterConnection.shownBatteryWallMs); nil without one.
     let batterySeen: Date?
     let r: DashboardReadings
     /// The lock bar and the Controls page (ControlPanel).
@@ -132,9 +132,8 @@ struct DashboardState {
         default: bluetooth = nil
         }
         lastSeen = c.lastSeen
-        batterySeen = c.diagnosticMetrics.first { $0.key == "battery_percent" }.flatMap { m in
-            let wall = c.readingWallMs(m)
-            return DisplayTime.shows(wall) ? Date(timeIntervalSince1970: Double(wall) / 1000) : nil
+        batterySeen = c.shownBatteryWallMs.flatMap { wall in
+            DisplayTime.shows(wall) ? Date(timeIntervalSince1970: Double(wall) / 1000) : nil
         }
         ownerCheck = L.ownerCheck(c.ownerCheckVariant)
         let rt: CapabilityResolver.Runtime? = c.phase == .ready ? c.session?.runtime : nil

@@ -14,8 +14,8 @@ final class SimulatedTransport: ConnectionTransport {
     private var running = false
     private var generation = 0
     private let charge: SimulationScene.Charge
-    /// Developer options › Scene: applied at once and kept for a scene a reopen builds afresh (Android's one simulation
-    /// keeps its scene until the rider changes it or the simulation ends). Nil: the scene the charge starts it in.
+    /// Developer options › Scene: applied at once. A reopen that builds a fresh simulated scooter (its lock, battery and
+    /// counters start over) starts in the charge's own scene again, never riding unlocked (#795 r1). Nil: that scene.
     var sceneChoice: SimulationScene.Scene? {
         didSet { if let sceneChoice { scene.scene = sceneChoice } }
     }
@@ -36,7 +36,7 @@ final class SimulatedTransport: ConnectionTransport {
         running = true
         if scene.scooter.closed {
             scene = SimulationScene(scheduler: scheduler, charge: charge)
-            if let sceneChoice { scene.scene = sceneChoice }
+            sceneChoice = nil
         }
         let g = generation
         events?.transportConnecting()

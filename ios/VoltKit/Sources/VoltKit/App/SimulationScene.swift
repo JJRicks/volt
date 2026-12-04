@@ -41,6 +41,9 @@ public final class SimulationScene {
     /// The ride report's trip, its minutes, its top speed and the odometer: fixed while parked or charging, counting
     /// on while the Riding scene rides (ScooterSimulation.advance).
     private var tripKm = 7.6, tripMinutes = 23.0, tripMaxKmh = 24.4, odometerKm = 707.1
+    /// The trip's moving minutes (speed above 0.05 km/h), which its average speed is worked out from
+    /// (ScooterSimulation.movingMinutes): at the start, those that give the first report's 16.7 km/h.
+    private var movingMinutes = 7.6 / 16.7 * 60
     /// The lock as the simulated scooter holds it (its status reply), so a confirmed lock or unlock stays.
     public var locked: Bool {
         get { (scooter.replies[.vehicle].map { $0.count > 3 ? $0[3] : 1 } ?? 1) != 0 }
@@ -114,6 +117,9 @@ public final class SimulationScene {
             rideClock = 0
             speedRaw = 0
             report()
+            // The current's sign state goes with the switch, as Android's simulation writes it in the same tick, so
+            // Riding's draw never reads as Charging's (or regen) until the next battery read (#795 r1).
+            if let extra = scooter.replies[.batteryExtra] { scooter.push(Int(ReadCommand.batteryExtra.rawValue), extra) }
         }
     }
     private var rideLoop = false
@@ -198,6 +204,7 @@ public final class SimulationScene {
                 rideClock += dt
                 let speed = rideSpeed(rideClock), km = (before + speed) / 2 * dt / 3600
                 tripKm += km; odometerKm += km; tripMinutes += dt / 60
+                if speed > 0.05 { movingMinutes += dt / 60 }
                 tripMaxKmh = max(tripMaxKmh, speed)
                 battery = max(3, min(100, battery - ridePower(rideClock) * dt / 3600 / (Self.ratedAh * Self.nominalVolts) * 100))
             }
@@ -245,7 +252,7 @@ public final class SimulationScene {
         put16(&d, 6, Self.tenths(tripKm))                       // trip (7.6 km at the start)
         d[8] = UInt8(max(0, min(255, Int(tripMinutes))))        // trip minutes
         put16(&d, 9, Self.tenths(tripMaxKmh))                   // max (24.4 km/h at the start)
-        d[11] = 0xa7; d[12] = 0x00 // average 16.7 km/h
+        put16(&d, 11, Self.tenths(averageKmh))                  // average (16.7 km/h at the start)
         let odometerTenths = Self.tenths(odometerKm)            // 707.1 km at the start
         put16(&d, 13, odometerTenths)
         put32(&d, 15, UInt32(odometerTenths))
@@ -253,6 +260,40 @@ public final class SimulationScene {
     }
 
     var rangeKm: Int { Int(battery * 10) * 42 / 1000 }
+
+    /// The trip's average speed: its distance over its moving minutes, never above its top speed (ScooterSimulation).
+    var averageKmh: Double { movingMinutes > 0 ? min(tripMaxKmh, tripKm / (movingMinutes / 60)) : 0 }
+
+    /// A chart point for the scene's story so far (ScooterSimulation.historyValue): the reading `secondsBefore` the
+    /// latest one (`base`), `fraction` of the way along the chart (0 the oldest point). Riding replays the loop and
+    /// counts back distance and battery; Charging counts the battery and voltage back down; Parked keeps the first
+    /// simulator's gentle shapes (StatsChartRules.simulationValue). Generated, never stored. Uses sin and cos.
+    public func historyValue(_ key: String, base: Double, fraction: Double, secondsBefore: Double) -> Double {
+        let hours = secondsBefore / 3600
+        if riding {
+            let at = rideClock - secondsBefore
+            let loop = (at.truncatingRemainder(dividingBy: Self.loopSeconds) + Self.loopSeconds).truncatingRemainder(dividingBy: Self.loopSeconds)
+            switch key {
+            case "speed_kmh": return rideSpeed(loop)
+            case "power_w": return ridePower(loop)
+            case "current_a": return ridePower(loop) / restVolts
+            // Battery and distance count back at the loop's average draw (about a third of its peak) and speed.
+            case "battery_percent": return min(100, base + 140 * hours / (Self.ratedAh * Self.nominalVolts) * 100)
+            case "odometer_km", "trip_km": return max(0, base - 0.6 * cruiseKmh * hours)
+            default: break
+            }
+        } else if scene == .charging {
+            // The stock charger's family current at the least (Android's 2.3 A), as the charge model gives it.
+            let amps = max(chargeAmps, 2.3)
+            switch key {
+            case "battery_percent": return max(5, base - amps * hours / Self.ratedAh * 100)
+            case "voltage_v": return max(45.6 + 5 * 0.078, base - 0.078 * amps * hours / Self.ratedAh * 100)
+            case "current_a", "power_w": return base
+            default: break
+            }
+        }
+        return StatsChartRules.simulationValue(key, base: base, fraction: fraction)
+    }
 
     private func refreshReplies() {
         var replies = SimulatedScooter.standardReplies(serial: scooterSerial)

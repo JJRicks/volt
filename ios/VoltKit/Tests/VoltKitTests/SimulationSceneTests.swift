@@ -87,4 +87,52 @@ final class SimulationSceneTests: XCTestCase {
         XCTAssertEqual(session.telemetry.number("trip_km") ?? 0, 7.6, accuracy: 0.001)
         XCTAssertEqual(SimulationScene.tenths(707.1), 7071)
     }
+
+    /// #795 r1: the simulated trip's average is its distance over its moving minutes (ScooterSimulation), never a fixed
+    /// 16.7, and never above its top speed.
+    func testTheTripAverageFollowsTheRide() {
+        let (scene, session, clock) = connected()
+        XCTAssertEqual(session.telemetry.number("average_speed_kmh") ?? 0, 16.7, accuracy: 0.05, "the first report's")
+        scene.scene = .riding
+        seconds(60, scene, clock)
+        let average = session.telemetry.number("average_speed_kmh") ?? 0
+        XCTAssertGreaterThan(average, 16.75, "one loop's cruise raises it a tenth")
+        seconds(240, scene, clock)
+        let later = session.telemetry.number("average_speed_kmh") ?? 0
+        XCTAssertGreaterThan(later, average + 0.15, "and more loops, more")
+        XCTAssertLessThanOrEqual(later, session.telemetry.number("maximum_speed_kmh") ?? 0)
+    }
+
+    /// #795 r1: the sign state goes with the scene switch, so Riding's draw reads positive at once after Charging.
+    func testTheSignStateGoesWithTheSwitch() {
+        let (scene, session, clock) = connected()
+        scene.scene = .charging
+        seconds(2, scene, clock)
+        XCTAssertEqual(session.telemetry.number("current_sign_state"), 1)
+        scene.scene = .riding
+        seconds(2, scene, clock)
+        XCTAssertEqual(session.telemetry.number("current_sign_state"), 0)
+        XCTAssertGreaterThan(session.telemetry.number("current_a") ?? 0, 0, "drawing, not charging")
+    }
+
+    /// #795 r1: chart previews follow the scene (ScooterSimulation.historyValue).
+    func testChartPreviewsFollowTheScene() {
+        let (scene, _, clock) = connected()
+        XCTAssertEqual(scene.historyValue("battery_percent", base: 78, fraction: 0.5, secondsBefore: 600),
+                       StatsChartRules.simulationValue("battery_percent", base: 78, fraction: 0.5), "Parked: the first shapes")
+        scene.scene = .charging
+        XCTAssertLessThan(scene.historyValue("battery_percent", base: 78, fraction: 0, secondsBefore: 3_600), 78, "charging: lower before")
+        XCTAssertEqual(scene.historyValue("battery_percent", base: 78, fraction: 1, secondsBefore: 0), 78)
+        scene.scene = .riding
+        seconds(20, scene, clock)
+        XCTAssertEqual(scene.historyValue("speed_kmh", base: 0, fraction: 1, secondsBefore: 0), scene.rideSpeed(scene.rideClock), accuracy: 1e-9)
+        XCTAssertEqual(scene.historyValue("speed_kmh", base: 0, fraction: 0.5, secondsBefore: 15), scene.rideSpeed(5), accuracy: 1e-9,
+                       "15 s before 20 s into the loop: 5 s in")
+        XCTAssertGreaterThan(scene.historyValue("battery_percent", base: 70, fraction: 0, secondsBefore: 3_600), 70, "riding: higher before")
+        let points = StatsChartRules.simulationHistory("speed_kmh", base: 27, from: 0, to: 60_000) {
+            scene.historyValue($0, base: $1, fraction: $2, secondsBefore: $3)
+        }
+        XCTAssertEqual(points.count, 120)
+        XCTAssertGreaterThan(Set(points.map { Int($0.value) }).count, 3, "the loop's shape, not a flat line")
+    }
 }
