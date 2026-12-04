@@ -44,6 +44,7 @@ ios/VoltKit/Sources/VoltKit/Charging/ChargeTypes.swift	3	errors and number spell
 ios/VoltKit/Sources/VoltKit/Charging/ChargingEstimate.swift	89	status sentences: fixed English diagnostic wording code compares, as in Java
 ios/VoltKit/Sources/VoltKit/Charging/ChargingText.swift	5	alert watch line: Java builds it in English (ChargeAlertPolicy.watchText); move with Android
 ios/VoltKit/Sources/VoltKit/Controls/CapabilityResolver.swift	2	option data and diagnostics, as in Java
+ios/VoltKit/Sources/VoltKit/Controls/ControlRowWords.swift	6	the catalogue's English colour option ids matched for MainActivity.swatchColor (Red, Ice blue, Blue, Green, Purple, Rainbow), never shown
 ios/VoltKit/Sources/VoltKit/Controls/ControlWriter.swift	2	log and error messages
 ios/VoltKit/Sources/VoltKit/Controls/DeviceDescriptor.swift	9	debug description
 ios/VoltKit/Sources/VoltKit/Controls/FeatureVariant.swift	8	precondition messages and option data, as in Java
