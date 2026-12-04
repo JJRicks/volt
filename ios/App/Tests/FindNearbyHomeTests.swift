@@ -8,8 +8,26 @@ import VoltKit
 @testable import Volt
 
 /// A Bluetooth transport stand-in whose scooter answers (a SimulationScene) or doesn't, as the test says.
+/// A link whose scooter takes every write and answers none (an owner check that never comes back); closing it reports
+/// the drop as CoreBluetooth would.
+final class SilentLink: ScooterLink {
+    weak var session: Session?
+    private let scheduler: SessionScheduler
+    private let onClose: () -> Void
+    init(scheduler: SessionScheduler, onClose: @escaping () -> Void) { self.scheduler = scheduler; self.onClose = onClose }
+    func write(_ frame: OutboundFrame) { scheduler.after(5) { [weak self] in self?.session?.linkWriteFinished(success: true) } }
+    func close() { scheduler.after(20) { [onClose] in onClose() } }
+}
+
 final class ReachTransport: ConnectionTransport {
-    enum Mode { case answer, pending, connectFails, dropsBeforeUp, upThenDrops }
+    /// answer: the scooter answers. pending: CoreBluetooth's connect stays pending. connectFails: didFailToConnect.
+    /// dropsBeforeUp: lost before didConnect. linkedThenDrops: didConnect, then lost before notifications were on.
+    /// upThenDrops: ready, then lost. silentOwnerCheck: ready, but the owner check is never answered.
+    enum Mode { case answer, pending, connectFails, dropsBeforeUp, linkedThenDrops, upThenDrops, silentOwnerCheck }
+    /// CoreBluetooth's code for the failed connects (synthetic: CBError.connectionFailed).
+    static let failCode = 10
+    private(set) var silent: SilentLink?
+    var mtu: Int?
     weak var events: TransportEvents?
     private let scheduler: SessionScheduler
     private(set) var scene: SimulationScene
@@ -24,7 +42,7 @@ final class ReachTransport: ConnectionTransport {
         scene = SimulationScene(scheduler: scheduler, charge: SimulationScene.Charge())
     }
 
-    var link: ScooterLink { scene.scooter }
+    var link: ScooterLink { mode == .silentOwnerCheck ? silent! : scene.scooter }
     var isSimulated: Bool { false }
 
     func open() {
@@ -32,13 +50,28 @@ final class ReachTransport: ConnectionTransport {
         generation += 1
         let g = generation
         if scene.scooter.closed { scene = SimulationScene(scheduler: scheduler, charge: SimulationScene.Charge()) }
+        silent = SilentLink(scheduler: scheduler) { [weak self] in
+            guard let self, self.generation == g else { return }
+            self.events?.transportLost(.NATIVE_DISCONNECT, code: -1)
+        }
         events?.transportConnecting()
         scheduler.after(300) { [weak self] in
             guard let self, self.generation == g else { return }
             switch self.mode {
             case .pending: break // CoreBluetooth's connect: pending, never timing out
-            case .connectFails: self.events?.transportLost(.CONNECT_FAILED)
+            case .connectFails: self.events?.transportLost(.CONNECT_FAILED, code: ReachTransport.failCode)
             case .dropsBeforeUp: self.events?.transportLost(.NATIVE_DISCONNECT)
+            case .linkedThenDrops:
+                self.mtu = 185
+                self.events?.transportLinked()
+                self.scheduler.after(200) { [weak self] in
+                    guard let self, self.generation == g else { return }
+                    self.events?.transportLost(.NATIVE_DISCONNECT, code: 7)
+                }
+            case .silentOwnerCheck:
+                self.mtu = 185
+                self.events?.transportLinked()
+                self.events?.transportReady()
             case .upThenDrops:
                 self.events?.transportReady()
                 self.scheduler.after(200) { [weak self] in
@@ -53,7 +86,17 @@ final class ReachTransport: ConnectionTransport {
         }
     }
 
-    func attach(_ session: Session) { scene.scooter.session = mode == .answer ? session : nil }
+    func attach(_ session: Session) {
+        scene.scooter.session = mode == .answer ? session : nil
+        silent?.session = mode == .silentOwnerCheck ? session : nil
+    }
+
+    /// The scooter goes away from a working link (switched off): the link drops with no error.
+    func drop() {
+        generation += 1
+        scene.scooter.session = nil
+        events?.transportLost(.NATIVE_DISCONNECT, code: -1)
+    }
     func shutdown() { generation += 1; scene.scooter.close() }
 
     private func tick(_ g: Int) {
@@ -236,6 +279,64 @@ final class FindNearbyHomeTests: XCTestCase {
         settle(40_000)
         XCTAssertEqual(model.findTimeouts.count(id), 0)
         XCTAssertFalse(model.homeFindOffered())
+    }
+
+    /// #809 r1 F02: didConnect is the link coming up (Android's STATE_CONNECTED): a drop after it, before notifications
+    /// were on, is no failed attempt, and the 18 s window ends there.
+    func testADropAfterDidConnectIsNoFailedAttempt() {
+        mode = .linkedThenDrops
+        model.homeShown(true)
+        model.connect(scooter.id)
+        settle(40_000)
+        XCTAssertGreaterThan(transport.opens, 2, "it linked and dropped a few times")
+        XCTAssertEqual(model.findTimeouts.count(id), 0)
+        XCTAssertFalse(model.connectJournal.records(id).contains { $0.reason == .CONNECT_TIMEOUT })
+        XCTAssertEqual(model.connectJournal.records(id).first { $0.reason == .NATIVE_DISCONNECT }?.statusCode, 7, "CoreBluetooth's code")
+    }
+
+    /// #809 r1 F04: a working connection that drops (the scooter switched off) is no failed attempt; only the reconnect
+    /// windows that follow count, so the card needs two of them.
+    func testLosingAWorkingConnectionIsNoFailedAttempt() {
+        mode = .answer
+        model.homeShown(true)
+        model.connect(scooter.id)
+        settle(3_000)
+        XCTAssertEqual(model.connection?.phase, .ready)
+        transport.mode = .pending
+        transport.drop()
+        settle(500)
+        XCTAssertEqual(model.findTimeouts.count(id), 0, "the drop itself isn't a failed attempt")
+        settle(18_000)
+        XCTAssertEqual(model.findTimeouts.count(id), 1, "the first reconnect window")
+        XCTAssertFalse(model.homeFindOffered(), "one isn't enough")
+    }
+
+    /// #809 r1 F05: the 18 s window ends when the link comes up, so an unanswered owner check is recorded once, as
+    /// Android ends it (AUTHENTICATION_FAILED), never also as a connect timeout; and it isn't a Find it nearby timeout.
+    func testAnUnansweredOwnerCheckIsNoConnectTimeout() {
+        mode = .silentOwnerCheck
+        model.homeShown(true)
+        model.connect(scooter.id)
+        settle(40_000)
+        let reasons = model.connectJournal.records(id).map(\.reason)
+        XCTAssertGreaterThanOrEqual(reasons.filter { $0 == .AUTHENTICATION_FAILED }.count, 2, "\(reasons)")
+        XCTAssertFalse(reasons.contains(.CONNECT_TIMEOUT), "\(reasons)")
+        XCTAssertEqual(model.findTimeouts.count(id), 0, "the scooter answered at its address")
+    }
+
+    /// #809 r1 F01: the card's recording rule is BleController's flag: a charge recording hides it too.
+    func testAChargeRecordingHidesTheCard() {
+        mode = .connectFails
+        model.homeShown(true)
+        model.connect(scooter.id)
+        settle(1_000)
+        XCTAssertTrue(model.homeFindOffered())
+        model.workReasonsSource = { WorkReasons(chargeRecording: true) }
+        XCTAssertFalse(model.homeFindOffered(), "a charge recording")
+        model.workReasonsSource = { WorkReasons(holding: true) }
+        XCTAssertFalse(model.homeFindOffered(), "a measuring hold")
+        model.workReasonsSource = nil
+        XCTAssertTrue(model.homeFindOffered())
     }
 
     /// Home's stay: Home shown (nothing pushed over it, no riding mode) with Volt in front and a scooter to show.

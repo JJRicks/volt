@@ -139,6 +139,9 @@ public protocol SessionDelegate: AnyObject {
     func sessionReadingsChanged(_ session: Session)
     /// One line for a log. Never carries the owner key or a frame's bytes.
     func sessionEvent(_ session: Session, _ text: String)
+    /// A frame went out or came in (BleController's "Send 0x.. (n bytes)" and "Receive 0x.. · status s · n bytes"
+    /// lines), never for the owner check's or the PIN's commands (ScooterCommands.sensitiveCommand); never its bytes.
+    func sessionActivity(_ session: Session, _ text: String)
     /// A change ended (confirmed, rejected, not confirmed or cancelled).
     func sessionChangeFinished(_ session: Session, _ outcome: ChangeOutcome)
     /// A change's frame is going out now (after the gate's last look): Android's `sent` hook for the charge start.
@@ -150,6 +153,7 @@ public protocol SessionDelegate: AnyObject {
 public extension SessionDelegate {
     func sessionReadingsChanged(_ session: Session) {}
     func sessionEvent(_ session: Session, _ text: String) {}
+    func sessionActivity(_ session: Session, _ text: String) {}
     func sessionChangeFinished(_ session: Session, _ outcome: ChangeOutcome) {}
     func sessionChangeSent(_ session: Session, _ frame: MutationFrame) {}
     func sessionDiscoveryChanged(_ session: Session) {}
@@ -275,6 +279,9 @@ public final class Session {
             #if DEBUG
             wakeTap?.received(cmd: frame.cmd, count: frame.data.count)
             #endif
+            if !frame.data.isEmpty, !ScooterCommands.sensitiveCommand(frame.cmd) {
+                delegate?.sessionActivity(self, String(format: "Receive 0x%02lX · status %ld · %ld bytes", frame.cmd, frame.error, frame.data.count - 1))
+            }
             handle(frame)
         }
     }
@@ -842,6 +849,9 @@ public final class Session {
         if let i = wakePollFrames.firstIndex(of: frame) { wakePollFrames.remove(at: i); wakeTap?.sent("poll") }
         else { wakeTap?.sent(WakeTapKind.of(frame)) }
         #endif
+        if frame.bytes.count > 3, !ScooterCommands.sensitiveCommand(Int(frame.bytes[3])) {
+            delegate?.sessionActivity(self, String(format: "Send 0x%02lX (%ld bytes)", Int(frame.bytes[3]), frame.bytes.count))
+        }
         link.write(frame)
     }
 

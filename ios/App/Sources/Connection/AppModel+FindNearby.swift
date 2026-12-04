@@ -40,14 +40,15 @@ extension AppModel {
     /// Whether Home offers Find it nearby now (BleController.findNearbyOffered): a saved scooter with an address and a
     /// serial that Volt is trying to reach, two failed attempts at its saved address in this stay on Home, and nothing
     /// else going on (not connected, a link at the saved address not answering yet, no simulation, no recording, no
-    /// change in flight). A link that came up counts as connected, so a card drawn before the scooter answered is stale.
+    /// change in flight; recording is BleController's flag: a ride, a charge recording or a measuring hold). A link
+    /// that came up counts as connected, so a card drawn before the scooter answered is stale.
     func homeFindOffered() -> Bool {
         guard let s = activeScooter, let c = connection, c.scooterID == s.id else { return false }
         let wanted = ScooterConnection.trying(c.phase)
         let answering = c.phase == .checkingOwner || c.phase == .opening
         return FindNearby.offerHome(savedMac: s.hardwareAddress, savedSerial: s.serial, wanted: wanted,
                                     stuck: findTimeouts.stuckOnHome(s.id.uuidString), connected: c.phase == .ready || answering,
-                                    simulating: c.isSimulated, recording: rides.recording, pending: c.session?.pendingChange != nil)
+                                    simulating: c.isSimulated, recording: checkBlockedByRecording, pending: c.session?.pendingChange != nil)
     }
 }
 

@@ -85,10 +85,11 @@ final class ConnectReportTests: XCTestCase {
         XCTAssertNil(model.connectReportScooter(nowMs: now))
     }
 
-    /// A scooter that connected before (its serial was read) is never offered, however often it fails now; nor is one
+    /// A scooter Volt reached before (Profile.lastConnected) is never offered, however often it fails now; nor is one
     /// that connected in this session (the journal stops at AUTHENTICATED_READY).
     func testNotAfterASuccess() {
         let known = scooter(serial: SimulationScene.serial)
+        AppBackupStorage.setLastConnected(defaults: settings, known.id, wallMs: now - 86_400_000)
         fail(known, for: 2_000)
         XCTAssertNil(model.connectReportScooter(nowMs: now), "it connected before")
 
@@ -100,8 +101,58 @@ final class ConnectReportTests: XCTestCase {
         let fresh = scooter()
         mode = .answer
         model.connect(fresh.id)
-        settle(1_000)
-        XCTAssertNil(model.connectReportScooter(nowMs: now), "connected, or just connecting: no offer")
+        settle(3_000)
+        XCTAssertEqual(model.connection?.phase, .ready)
+        XCTAssertGreaterThan(AppBackupStorage.lastConnected(defaults: settings, fresh.id), 0, "reaching it records lastConnected")
+        XCTAssertNil(model.connectReportScooter(nowMs: now), "connected: no offer")
+    }
+
+    /// #809 r1 F07: "never connected" is Profile.lastConnected == 0, as Android's: a serial restored from an owner file
+    /// for a scooter this phone never reached doesn't hide the report.
+    func testARestoredSerialDoesNotHideTheReport() {
+        let restored = scooter(serial: SimulationScene.serial)
+        fail(restored, for: 700)
+        XCTAssertEqual(model.connectReportScooter(nowMs: now)?.id, restored.id)
+    }
+
+    /// #809 r1 F06 (P2): a scooter that links but never answers the owner check, the case the report is for: each
+    /// silent owner check ends as Android ends it (AUTHENTICATION_FAILED), so two make the report due. Its email carries
+    /// the link's MTU and those failures.
+    func testTwoUnansweredOwnerChecksOfferTheReport() throws {
+        let s = scooter()
+        mode = .silentOwnerCheck
+        model.connect(s.id)
+        settle(Int64(ScooterConnection.ownerCheckDeadlineMs) * 2 + 2_000)
+        let reasons = model.connectJournal.records(s.id.uuidString).map(\.reason)
+        XCTAssertGreaterThanOrEqual(reasons.filter { $0 == .AUTHENTICATION_FAILED }.count, 2, "\(reasons)")
+        model.disconnect()
+        settle(200)
+        XCTAssertEqual(model.connectReportScooter(nowMs: now)?.id, s.id)
+        let body = model.connectReportDraft(s.id, choice: .unsure).body
+        XCTAssertTrue(body.contains("AUTHENTICATION_FAILED"), body)
+        XCTAssertTrue(body.contains("\"mtu\": 185") || body.contains("\"mtu\":185"), body)
+        XCTAssertTrue(body.contains("Bluetooth MTU 185"), "the link's MTU line (BleController's)")
+    }
+
+    /// #809 r1 F10: the session's sends and receives reach the report as Android's lines (through the SAFE filter),
+    /// never the owner check's commands.
+    func testTheSessionsSendsAndReceivesReachTheReport() throws {
+        let s = scooter()
+        mode = .answer
+        model.connect(s.id)
+        settle(4_000)
+        XCTAssertEqual(model.connection?.phase, .ready)
+        let activity = model.connectJournal.activity(s.id.uuidString)
+        let sends = activity.filter { $0.dropFirst(10).hasPrefix("Send 0x") }
+        let receives = activity.filter { $0.dropFirst(10).hasPrefix("Receive 0x") }
+        XCTAssertFalse(sends.isEmpty, "\(activity)")
+        XCTAssertFalse(receives.isEmpty, "\(activity)")
+        XCTAssertTrue(sends.allSatisfy(ConnectionReport.safe), "\(sends)")
+        XCTAssertTrue(receives.allSatisfy(ConnectionReport.safe), "\(receives)")
+        XCTAssertTrue(activity.contains { $0.hasSuffix("Send 0x70 (7 bytes)") }, "the status read")
+        for owner in ["0x30", "0x31"] { XCTAssertFalse(activity.contains { $0.contains(owner) }, "the owner check never: \(owner)") }
+        let body = model.connectReportDraft(s.id, choice: .unsure).body
+        XCTAssertTrue(body.contains("Send 0x70 (7 bytes)"), body)
     }
 
     /// Never and sent persist per scooter; Not now waits three days; another scooter is asked on its own.
@@ -152,6 +203,9 @@ final class ConnectReportTests: XCTestCase {
         XCTAssertTrue(draft.body.hasPrefix("Scooter model, from the owner: " + choice.name), draft.body)
         XCTAssertTrue(draft.body.contains("\"reason\": \"CONNECT_FAILED\"") || draft.body.contains("\"reason\":\"CONNECT_FAILED\""), draft.body)
         XCTAssertTrue(draft.body.contains("Bluetooth MTU 185"))
+        // #809 r1 F08: CoreBluetooth's code goes with the failure (status_code); no link came up, so the MTU is 23.
+        XCTAssertTrue(draft.body.contains("\"status_code\": \(ReachTransport.failCode)") || draft.body.contains("\"status_code\":\(ReachTransport.failCode)"), draft.body)
+        XCTAssertTrue(draft.body.contains("\"mtu\": 23") || draft.body.contains("\"mtu\":23"), draft.body)
         for secret in [SimulationScene.ownerKey, scooterName, address, address.replacingOccurrences(of: ":", with: ""), s.id.uuidString,
                        s.id.uuidString.lowercased(), s.peripheralID!.uuidString, SimulationScene.serial] {
             XCTAssertFalse(draft.body.contains(secret), "\(secret) in the email")

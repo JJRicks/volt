@@ -339,8 +339,10 @@ final class ScooterConnectionTests: XCTestCase {
         clock.advance(1_000)
         XCTAssertEqual(c.phase, .checkingOwner, "the retry is checking again")
         XCTAssertGreaterThanOrEqual(transport.opens, 2, "the attempt failed and reconnected")
-        // The report's log names the silence once, in the owner check, never as a Bluetooth drop.
-        XCTAssertEqual(events.map(\.0), [.READ_TIMEOUT])
+        // The report's log names the silence once, in the owner check, as Android ends it (AUTHENTICATION_FAILED, which
+        // ConnectionReport counts), never as a Bluetooth drop.
+        XCTAssertEqual(events.map(\.0), [.AUTHENTICATION_FAILED])
+        XCTAssertTrue(ConnectionReport.failure(.AUTHENTICATION_FAILED))
         XCTAssertEqual(events.first?.1, .AUTHENTICATING)
         // Once the scooter answers again, the session opens.
         transport.dropOwnerCheck = false

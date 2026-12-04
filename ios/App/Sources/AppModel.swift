@@ -351,6 +351,10 @@ final class AppModel: ObservableObject {
                 }
             }
             store.record(id, peripheralID: candidate?.peripheralID, address: candidate?.hardwareAddress, advertisedPid: pid, serial: serial)
+            // Reached (BleController.remember: profile.lastConnected), which the Couldn't connect report reads.
+            if c?.isSimulated != true {
+                AppBackupStorage.setLastConnected(defaults: settings, id, wallMs: Int64(Date().timeIntervalSince1970 * 1000))
+            }
             // Find it nearby: the saved serial answered at the new address, which replaces the old (Views/Setup).
             if c?.findPick != nil { FindNearbyModel.saveFound(id, serial: serial, candidate: candidate, store: store) }
         }

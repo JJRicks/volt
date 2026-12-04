@@ -34,8 +34,17 @@ public struct ScooterSighting {
 public final class BluetoothScooterLink: NSObject, ScooterLink {
     public enum LinkError: Error, Equatable {
         case bluetoothOff, bluetoothUnauthorized, bluetoothUnsupported
-        case connectFailed(String), serviceMissing, notificationsFailed(String), writeRefused
+        /// The connect failed (didFailToConnect), the link dropped (didDisconnect with an error), notifications
+        /// failed: each with CoreBluetooth's error code (CBError or CBATTError), -1 without one.
+        case connectFailed(Int), disconnected(Int), serviceMissing, notificationsFailed(Int), writeRefused
+
+        /// The error's code, for the connection log's status_code (Android's GATT status).
+        public static func code(_ error: Error?) -> Int { error.map { ($0 as NSError).code } ?? -1 }
     }
+
+    /// The link's ATT MTU as CoreBluetooth negotiated it (the longest write without response plus its 3-byte header),
+    /// from the last link that came up; nil before any did.
+    public private(set) var mtu: Int?
 
     /// Called on the link's queue.
     public var onBluetoothReady: (() -> Void)?
@@ -214,20 +223,21 @@ extension BluetoothScooterLink: CBCentralManagerDelegate {
 
     public func centralManager(_ c: CBCentralManager, didConnect p: CBPeripheral) {
         guard p == peripheral else { return }
+        mtu = p.maximumWriteValueLength(for: .withoutResponse) + 3
         onConnected?()
         p.discoverServices([ScooterGATT.service])
     }
 
     public func centralManager(_ c: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
         guard p == peripheral else { return }
-        onLost?(.connectFailed(error?.localizedDescription ?? "unknown"))
+        onLost?(.connectFailed(LinkError.code(error)))
     }
 
     public func centralManager(_ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
         guard p == peripheral else { return }
         command = nil
         statusCharacteristic = nil
-        onLost?(error.map { .connectFailed($0.localizedDescription) })
+        onLost?(error.map { .disconnected(LinkError.code($0)) })
     }
 }
 
@@ -250,8 +260,8 @@ extension BluetoothScooterLink: CBPeripheralDelegate {
 
     public func peripheral(_ p: CBPeripheral, didUpdateNotificationStateFor ch: CBCharacteristic, error: Error?) {
         guard p == peripheral, ch.uuid == ScooterGATT.status else { return }
-        if let error { onLost?(.notificationsFailed(error.localizedDescription)); close(); return }
-        if ch.isNotifying { onReady?() }
+        if let error { onLost?(.notificationsFailed(LinkError.code(error))); close(); return }
+        if ch.isNotifying { mtu = p.maximumWriteValueLength(for: .withoutResponse) + 3; onReady?() }
     }
 
     public func peripheral(_ p: CBPeripheral, didUpdateValueFor ch: CBCharacteristic, error: Error?) {

@@ -18,13 +18,13 @@ extension AppModel {
 
     /// The scooter to offer the report for now, or nil (maybeOfferConnectionReport, once the screen allows it): a real
     /// scooter's connection that ended (Android's DISCONNECTED: not trying, not connected), the active scooter, saved
-    /// with a key, never connected (no serial read yet: the iPhone reads it at the first connection), not offered this
+    /// with a key, never connected (Profile.lastConnected == 0: kept with the profile, and in backups), not offered this
     /// session, with two failed attempts in this session's journal and a stored answer that lets Volt ask.
     @MainActor func connectReportScooter(nowMs: Int64) -> SavedScooter? {
         guard let c = connection, !c.isSimulated, AppModel.disconnected(c.phase), let s = activeScooter, c.scooterID == s.id,
               keys.hasKey(for: s.id), !AppModel.connectOffered.contains(s.id.uuidString) else { return nil }
         let profile = s.id.uuidString
-        guard ConnectionReport.due(neverConnected: (s.serial ?? "").isEmpty, connectJournal.records(profile),
+        guard ConnectionReport.due(neverConnected: AppBackupStorage.lastConnected(defaults: settings, s.id) == 0, connectJournal.records(profile),
                                    stored: settings.string(forKey: ConnectionReport.PREFIX + profile), nowMs: nowMs) else { return nil }
         return s
     }
@@ -35,14 +35,15 @@ extension AppModel {
     }
 
     /// The email (showConnectionPicker's send): this session's attempts and safe activity lines for the scooter, the
-    /// owner's model answer first, nothing attached. iOS has no advertised transport hint and negotiates no MTU before
-    /// a first connection, so those read "unknown" and 23 as on an Android phone that never connected.
+    /// owner's model answer first, nothing attached. iOS has no advertised transport hint, so it reads "unknown"; the MTU
+    /// is the last link's (CoreBluetooth's longest write without response plus 3), else 23 as on an Android phone whose
+    /// link never came up.
     func connectReportDraft(_ id: UUID, choice: ScooterModels.Choice?) -> ReportDraft {
         let profile = id.uuidString
         let c = connection?.scooterID == id ? connection : nil
         let modelId = c?.reportModelId ?? saved.first { $0.id == id }?.advertisedPid ?? ""
         let json = ConnectionReport.json(appVersion: AppModel.appVersion, iosVersion: AppModel.iosVersion, phone: AppModel.phoneModel,
-                                         modelId: modelId, transport: "unknown", mtu: 23,
+                                         modelId: modelId, transport: "unknown", mtu: c?.reportMtu ?? 23,
                                          records: connectJournal.records(profile), activity: connectJournal.activity(profile))
         return ReportDraft(subject: ConnectionReport.subject(modelId), body: ConnectionReport.body(json, model: choice, modelId: modelId),
                            file: nil) { [weak self] in
