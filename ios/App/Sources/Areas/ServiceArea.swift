@@ -50,10 +50,15 @@ final class ServiceArea: VoltArea {
                 _ = model.startCompatibilityCheck()
             }
             // "Which scooter is this?" from the finished check's Email to Volt.
+            // It opens once the check has finished (looked for every half second), never on a check still running.
             if s == "compat-picker" {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 16) {
-                    router.compatFlow = CompatFlow(model: "39991", scooter: c.scooterID, invite: false, finished: c.compatibilityReport())
+                func openWhenFinished() {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        guard !c.checking, let report = c.compatibilityReport() else { return openWhenFinished() }
+                        router.compatFlow = CompatFlow(model: "39991", scooter: c.scooterID, invite: false, finished: report)
+                    }
                 }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) { openWhenFinished() }
             }
         }
         r.scene(where: { $0.hasPrefix("report") }, savedScooters: true) { s, model, router in
