@@ -20,6 +20,9 @@ struct WidgetOptionsSheet: View {
     @State private var page: WidgetOptionsPage?
     /// Bumped by every change, so the rows show the widget's new values (it is a class).
     @State private var tick = 0
+    /// A new card's readings put Home style's two back to the stock pair: done at its Save, never if it's closed
+    /// (#813 r1 F09).
+    @State private var forgetHomeAtSave = false
 
     var body: some View {
         NavigationStack {
@@ -62,7 +65,9 @@ struct WidgetOptionsSheet: View {
     // MARK: rows
 
     @ViewBuilder private var settings: some View {
-        let rows = WidgetOptionsSheet.rows(widget.type)
+        // The simulation's scooter isn't a saved one: no Scooter name to change there (#813 r1 F02).
+        let simulating = model.connection?.isSimulated == true
+        let rows = WidgetOptionsSheet.rows(widget.type).filter { !(simulating && $0 == "name") }
         if !rows.isEmpty {
             SettingsGroup {
                 ForEach(Array(rows.enumerated()), id: \.element) { index, row in
@@ -196,7 +201,9 @@ struct WidgetOptionsSheet: View {
     private var saveButton: some View {
         Button {
             applyTitle()
-            if adding { editor.add(widget) } else { editor.optionsChanged() }
+            if adding {
+                if editor.add(widget), forgetHomeAtSave { model.forgetHomeReadings() }
+            } else { editor.optionsChanged() }
             dismiss()
         } label: {
             Text(TextCatalog.string("dashboard_save_checked"))
@@ -230,7 +237,9 @@ struct WidgetOptionsSheet: View {
         case .metric:
             WidgetMetricPicker(current: widget.metric) { key in widget.metric = key; changed(); done() }
         case .readings:
-            WidgetReadingsPicker(widget: widget) { changed(); done() }
+            WidgetReadingsPicker(widget: widget, forgetHome: { if adding { forgetHomeAtSave = true } else { model.forgetHomeReadings() } }) {
+                changed(); done()
+            }
         case .note:
             let shown = DashboardConfig.displayNote(widget)
             WidgetTextPage(title: TextCatalog.string("dashboard_note"), initial: shown, limit: WidgetOptions.noteLimit,
@@ -593,6 +602,8 @@ struct WidgetSearchField: View {
 /// limit; Save keeps the order picked. Reading tiles need one; the Home cards show up to four, the lists twelve.
 struct WidgetReadingsPicker: View {
     let widget: DashboardConfig.Widget
+    /// forgetHomeReadings, or for a card not yet on Home, at its options' Save.
+    let forgetHome: () -> Void
     let done: () -> Void
     @EnvironmentObject private var model: AppModel
     @State private var chosen: [String] = []
@@ -689,12 +700,12 @@ struct WidgetReadingsPicker: View {
         if chosen.count < least { notice = TextCatalog.string("dashboard_choose_one_reading"); return }
         let home = model.homeReadingKeys()
         let picked = chosen
-        if !follows && HomeReadings.resetsHome(widget.type == "overview", picked, home) { model.forgetHomeReadings() }
+        if !follows && HomeReadings.resetsHome(widget.type == "overview", picked, home) { forgetHome() }
         if !follows {
             widget.keys = picked
         } else if HomeReadings.followsHome(picked) && picked != home {
             // The stock pair picked here would only follow Home style again: Home style's two go back to the stock pair.
-            model.forgetHomeReadings()
+            forgetHome()
         } else if picked != home {
             widget.keys = picked
         }

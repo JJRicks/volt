@@ -14,6 +14,13 @@ struct WidgetCard: View {
     let actions: WidgetActions
     let size: CGSize
 
+    /// DashboardScreen.color: the widget's colour (accent, blue, orange, danger), as its gauge arc, heading icon and
+    /// chart line draw it (#813 r1 F07).
+    static func ink(_ widget: DashboardConfig.Widget) -> Color {
+        let i = Int(widget.color)
+        return WidgetOptionsSheet.swatches[i >= 0 && i < WidgetOptionsSheet.swatches.count ? i : 0].color
+    }
+
     static func untitled(_ type: String) -> Bool {
         ["lock", "battery", "scooter", "ride", "capacity", "lockbar", "overview", "tiles", "shortcuts"].contains(type)
     }
@@ -68,7 +75,9 @@ struct WidgetCard: View {
                 .foregroundStyle(VoltPalette.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if widget.type == "metric" {
-                WidgetGlyph(key: WidgetReadings.glyph(widget.metric), size: 19).foregroundStyle(VoltPalette.accentText)
+                // headingIcon: the widget's colour while the reading is live, dim otherwise.
+                let live = WidgetReadings(connection: connection, state: state).value(widget.metric).live
+                WidgetGlyph(key: WidgetReadings.glyph(widget.metric), size: 19).foregroundStyle(live ? WidgetCard.ink(widget) : VoltPalette.muted)
             }
         }
         .accessibilityAddTraits(.isHeader)
@@ -83,7 +92,7 @@ struct WidgetCard: View {
             HStack(spacing: 10) {
                 LockBarView(bar: state.lockBar, connect: actions.connect, connectTitle: actions.connectTitle, toggle: actions.lock,
                             cancel: actions.cancel, compact: true)
-                if state.lockBar.live, widget.showDisconnect, let disconnect = actions.disconnect {
+                if state.live, widget.showDisconnect, let disconnect = actions.disconnect {
                     Button(action: disconnect) {
                         ViewThatFits(in: .horizontal) {
                             Text(L.disconnect).font(VoltType.button.font).lineLimit(1).fixedSize().padding(.horizontal, 16)
@@ -116,7 +125,7 @@ struct WidgetCard: View {
                             cancel: actions.cancel, wordInside: false)
                 // Connected, the widget's Disconnect option (on by default) puts Disconnect under the slider, in the busy
                 // style (makeDashboardLock's connectionAction: shown while ready only when showDisconnect).
-                if bar.live, widget.showDisconnect, let disconnect = actions.disconnect {
+                if state.live, widget.showDisconnect, let disconnect = actions.disconnect {
                     Button(action: disconnect) {
                         Text(L.disconnect).font(VoltType.button.font).lineLimit(1).minimumScaleFactor(12 / 14)
                             .frame(maxWidth: .infinity, minHeight: VoltMetrics.minTap)

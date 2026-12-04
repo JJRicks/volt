@@ -359,6 +359,13 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertEqual(model.homeReadingKeys(), HomeReadings.defaults)
         XCTAssertTrue(model.renameActiveScooter("Red one"))
         XCTAssertEqual(model.store.scooter(scooter.id)?.name, "Red one")
+        // #813 r1 F01: Home's header (the connection's title) follows at once.
+        XCTAssertEqual(model.connection?.title, "Red one")
+        XCTAssertEqual(DashboardState(try XCTUnwrap(model.connection)).title, "Red one")
+        // F02: never in the simulation.
+        _ = model.startSimulation(charge: SimulationScene.Charge(startPercent: 78, limit: 100))
+        XCTAssertFalse(model.renameActiveScooter("Sim"))
+        XCTAssertEqual(model.store.scooter(scooter.id)?.name, "Red one")
     }
 
     /// DashboardScreen.cardLabel: the cards add no "(direction unknown)" (#795 r1 F05); a signed reading takes its short name.
@@ -373,6 +380,22 @@ final class WidgetsHomeTests: XCTestCase {
         }
         XCTAssertEqual(WidgetReadings.cardLabel("remaining_range_km"), TextCatalog.string("dashboard_estimated_range"))
         XCTAssertEqual(WidgetReadings.cardLabel("driving_mode"), L.driveMode)
+    }
+
+    /// #813 r1 F11: a Lock tile reads the lock bar, never a control row; F07: each colour draws differently.
+    func testLockTileAndColours() {
+        let c = model.startSimulation(charge: SimulationScene.Charge(startPercent: 78, limit: 100))
+        clock.advance(3_000)
+        let bar = c.controls.lock
+        XCTAssertEqual(SettingTileWords.lock(bar), bar.state == .locked ? L.locked : bar.state == .unlocked ? L.unlocked : L.noReading)
+        XCTAssertNotEqual(bar.state, .unknown, "the simulation reports its lock")
+        XCTAssertNotEqual(SettingTileWords.lock(bar), L.noReading)
+        let w = DashboardConfig.Widget(id: "g", type: "gauge")
+        let red = WidgetCard.ink(w)
+        w.color = 1
+        XCTAssertNotEqual(WidgetCard.ink(w), red)
+        w.color = 9
+        XCTAssertEqual(WidgetCard.ink(w), red, "an unknown colour draws as the first")
     }
 }
 

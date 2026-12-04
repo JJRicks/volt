@@ -103,6 +103,12 @@ struct QuickActionPicker: View {
             if let key = entry.featureKey, let d, !HomeQuickActions.offered(d, key) { continue }
             // A shortcut to a page the iPhone doesn't have yet (Search, Experimental controls, Data storage) isn't offered.
             if let page = HubRoutes.pageFor(entry.id), !AreaRegistry.shared.hasPage(page) { continue }
+            // A control that opens a page the iPhone doesn't have yet (an Experimental control's Service › Experimental
+            // controls) isn't offered either: it would open Service instead (#813 r1 F04).
+            if let feature = entry.feature {
+                let row = model.homeConnection.flatMap { CleanHomeQuickLogic.row($0, feature.key) }
+                if let page = HubRoutes.forFeature(feature, lab: row?.kind == .experimental), !AreaRegistry.shared.hasPage(page) { continue }
+            }
             if let i = out.firstIndex(where: { $0.0 == entry.group }) { out[i].1.append(entry) } else { out.append((entry.group, [entry])) }
         }
         return out

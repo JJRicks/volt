@@ -126,6 +126,14 @@ struct SettingTilesWidget: View {
     }
 }
 
+/// A Lock Setting tile's words: Updating while a change waits, else Locked or Unlocked, a dash when unknown.
+enum SettingTileWords {
+    static func lock(_ bar: ControlPanel.LockBar) -> String {
+        bar.pending ? TextCatalog.string("dashboard_model_tile_updating")
+            : bar.state == .locked ? L.locked : bar.state == .unlocked ? L.unlocked : L.noReading
+    }
+}
+
 private struct SettingTile: View {
     let entry: QuickAccessActions.Entry
     let lead: Bool
@@ -158,6 +166,7 @@ private struct SettingTile: View {
             let live = HomeChargeQuick.available(kind, plan: plan, live: ready, measuring: measuring) == true
             return Look(value: words, live: live, toggle: kind == .manual, on: plan?.manualEnabled == true, available: live)
         }
+        if let own = ownLook() { return own }
         let row: ControlPanel.Row? = CleanHomeQuickLogic.row(connection, entry.featureKey)
         let live = connection.controls.live && row != nil && row?.lastKnown == false
         // No current value (a short status frame left it out): no state at all, never Off (QuickAccessGrid: value null).
@@ -166,6 +175,29 @@ private struct SettingTile: View {
         let toggle = row?.kind == .toggle
         let on = toggle && row?.current != nil && row?.current == row?.onValue
         return Look(value: value, live: live, toggle: toggle, on: on, available: live && row?.pending == false)
+    }
+
+    /// The tiles that aren't control rows (QuickAccessGrid): Lock from the lock bar (Locked or Unlocked, a dash when
+    /// unknown, never guessed; #813 r1 F11), Range estimate as Volt's own Range source, and Battery alerts as Volt's own
+    /// saved alerts, which never wait for a connection (#813 r1 F10).
+    private func ownLook() -> Look? {
+        if entry.featureKey == "lock" {
+            let bar = connection.controls.lock
+            let words = SettingTileWords.lock(bar)
+            return Look(value: words, live: bar.live, toggle: false, on: false, available: bar.live && !bar.pending)
+        }
+        if entry.featureKey == "range_algorithm" {
+            let live = connection.controls.live
+            let learned = live && model.activeScooter != nil && model.usesLearnedRange
+            let words = TextCatalog.string(learned ? "dashboard_model_tile_range_learned" : "dashboard_model_tile_range_scooter")
+            return Look(value: words, live: live, toggle: false, on: false, available: live)
+        }
+        if entry.id == QuickAccessActions.chargeAlertsId {
+            let offered = model.chargeAlerts.offered
+            let words = CleanHomeQuickLogic.alertsState(offered: offered, model.chargeAlerts.settings).1 ?? L.noReading
+            return Look(value: words, live: offered, toggle: false, on: false, available: offered)
+        }
+        return nil
     }
 
     var body: some View {
@@ -412,7 +444,7 @@ struct GaugeWidget: View {
             ZStack {
                 Circle().trim(from: 0, to: 0.75).stroke(VoltPalette.track, style: StrokeStyle(lineWidth: 10, lineCap: .round))
                     .rotationEffect(.degrees(135))
-                Circle().trim(from: 0, to: 0.75 * fraction).stroke(value.live ? VoltPalette.accent : VoltPalette.stale, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                Circle().trim(from: 0, to: 0.75 * fraction).stroke(value.live ? WidgetCard.ink(widget) : VoltPalette.stale, style: StrokeStyle(lineWidth: 10, lineCap: .round))
                     .rotationEffect(.degrees(135))
                 WidgetValueText(value: value, size: 26, minimum: 12)
             }

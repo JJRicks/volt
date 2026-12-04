@@ -64,7 +64,8 @@ final class WidgetOptionsTests: XCTestCase {
         XCTAssertEqual(WidgetOptions.capacity(" 650.5 "), 650.5)
         XCTAssertNil(WidgetOptions.capacity("10001"))
         XCTAssertNil(WidgetOptions.capacity("-1"))
-        XCTAssertNil(WidgetOptions.capacity("650,5"))
+        XCTAssertEqual(WidgetOptions.capacity("716,04"), 716.04, "a comma decimal (#813 r1 F08)")
+        XCTAssertNil(WidgetOptions.capacity("1,000.5"), "a thousands comma with a point isn't a decimal comma")
         XCTAssertEqual(WidgetOptions.capacityText(0), "")
         XCTAssertEqual(WidgetOptions.capacityText(716), "716")
         XCTAssertEqual(WidgetOptions.capacityText(716.04), "716.04")
@@ -123,4 +124,22 @@ final class WidgetOptionsTests: XCTestCase {
         XCTAssertFalse(DashboardRestoreUndo.resume(DashboardConfig(store: store, profileId: "p1"), editing: true, history: try DashboardEditHistory()))
         XCTAssertFalse(DashboardRestoreUndo.pending(config))
     }
+
+    /// #813 r1 F13: an option change after Restore defaults moves the pending Undo along, so a relaunch keeps it.
+    func testRestoreUndoFollowsAnOptionChange() throws {
+        let store = MemoryDashboardStore()
+        let config = DashboardConfig(store: store, profileId: "p2")
+        config.widgets.removeLast()
+        config.save()
+        let custom = config.widgetsJson()
+        let history = try DashboardEditHistory()
+        XCTAssertTrue(DashboardEdits.restoreDefaults(config, history: history))
+        DashboardRestoreUndo.remember(config, previousWidgets: custom, columns: -1)
+        let before = config.storedWidgetsJson()
+        config.widgets.first?.color = 2
+        config.save()
+        DashboardRestoreUndo.moveAlong(config, before: before)
+        XCTAssertTrue(DashboardRestoreUndo.resume(DashboardConfig(store: store, profileId: "p2"), editing: true, history: try DashboardEditHistory()))
+    }
 }
+

@@ -84,7 +84,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
 
     let scooterID: UUID?
-    let title: String
+    /// The scooter's name as Home shows it; a rename (the Scooter card's Scooter name) changes it in place, as Android
+    /// rebuilds Home after renameScooter.
+    @Published private(set) var title: String
+    func renamed(_ name: String) { title = name }
     @Published private(set) var phase: Phase = .idle {
         didSet {
             guard phase != oldValue else { return }

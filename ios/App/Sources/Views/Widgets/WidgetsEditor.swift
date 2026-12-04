@@ -146,7 +146,9 @@ final class WidgetsEditor: ObservableObject {
 
     /// A change in a card's options (changedWidget): saved, and Home redrawn. Options never join Undo, as on Android.
     func optionsChanged() {
+        let before = config.storedWidgetsJson()
         config.save()
+        DashboardRestoreUndo.moveAlong(config, before: before)
         changed()
     }
 
