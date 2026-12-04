@@ -9,7 +9,7 @@ import UIKit
 import VoltKit
 
 /// One report email: the words and the file it may carry, fixed when the sheet opens.
-struct ReportDraft: Identifiable, Equatable {
+struct ReportDraft: Identifiable, Hashable {
     let id = UUID()
     let subject: String
     let body: String
@@ -29,9 +29,10 @@ struct ReportDraft: Identifiable, Equatable {
     var shareText: String { L.reportTo(ReportDraft.to) + "\n" + subject + "\n\n" + body }
 
     static func ==(a: ReportDraft, b: ReportDraft) -> Bool { a.id == b.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
 
     /// Report an issue (IssueReport): Volt's and iOS's versions, the iPhone model and the selected scooter's model line.
-    @MainActor static func issue(_ model: AppModel) -> ReportDraft {
+    static func issue(_ model: AppModel) -> ReportDraft {
         let version = AppModel.appVersion
         let c = model.connection
         let simulated = c?.isSimulated == true && c?.phase != .closed

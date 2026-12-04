@@ -88,7 +88,7 @@ final class DiagnosticsParityTests: XCTestCase {
         let file = try XCTUnwrap(bundle(j).json(identities: Self.ids, names: [Self.NAME, "Scooter"]))
         if file != expected {
             let a = file.split(separator: "\n", omittingEmptySubsequences: false), b = expected.split(separator: "\n", omittingEmptySubsequences: false)
-            let i = zip(a, b).firstIndex { $0 != $1 } ?? min(a.count, b.count)
+            let i = Array(zip(a, b)).firstIndex { $0.0 != $0.1 } ?? min(a.count, b.count)
             XCTFail("first difference at line \(i + 1): iPhone \(i < a.count ? String(a[i]) : "-") / Android \(i < b.count ? String(b[i]) : "-")")
         }
         // Nothing private made it in: no serial, address, key, profile id, name or place.

@@ -6,6 +6,7 @@
 import Darwin
 import Foundation
 import MachO
+import VoltKit
 
 enum CrashReporter {
     private static var installed = false

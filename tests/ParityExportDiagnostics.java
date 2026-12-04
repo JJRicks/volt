@@ -47,7 +47,7 @@ final class ParityExportDiagnostics {
     static final String[][] READINGS = {
             {"battery_percent", "78 %", "78"}, {"speed_kmh", "22.4 km/h", "22.4"}, {"temperature_c", "31 °C", "31"},
             {"scooter_serial", SERIAL, null}, {"warning_code", "None (0)", null}, {"driving_mode", "2 (raw)", "2"},
-            {"firmware_meter", "2.0.3.1", null}, {"ride_read_raw", "0a0b0c0d0e0f101112131415", null}, {"odometer_km", "1234.5 km", "1234.5"}};
+            {"meter_version", "2.0.3.1", null}, {"ride_read_raw", "0a0b0c0d0e0f101112131415", null}, {"odometer_km", "1234.5 km", "1234.5"}};
 
     static Telemetry telemetry() {
         Telemetry t = new Telemetry();
