@@ -59,20 +59,34 @@ struct IssueReportsView: View {
 
     var body: some View {
         VoltPage(title: L.serviceReports, page: HubPages.serviceReports) {
-            Button { router.reportDraft = ReportDraft.issue(model) } label: {
-                Text(L.reportIssue)
-                    .font(VoltType.button.font)
-                    .foregroundStyle(VoltPalette.accentText)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 48)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .frame(maxWidth: .infinity)
-            .accessibilityIdentifier("more-report-issue")
-            .searchAnchor(HubSearchTables.settingReportIssue)
+            IssueReportLink()
+                .searchAnchor(HubSearchTables.settingReportIssue)
         }
+    }
+}
+
+/// MoreScreen.reportLink: "Report an issue", centred, 13.5 sp medium in the accent, at least 48 dp tall with 16 dp at
+/// each side. Android draws the same link under Settings' version footer and on Service › Issue reports.
+struct IssueReportLink: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var router: Router
+
+    static let type = VoltTypeSpec(.medium, 13.5, .footnote)
+    static let minHeight: CGFloat = 48, sidePadding: CGFloat = 16
+
+    var body: some View {
+        Button { router.reportDraft = ReportDraft.issue(model) } label: {
+            Text(L.reportIssue)
+                .font(Self.type.font)
+                .foregroundStyle(VoltPalette.accentText)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, Self.sidePadding)
+                .frame(minHeight: Self.minHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+        .accessibilityIdentifier("more-report-issue")
     }
 }
 
