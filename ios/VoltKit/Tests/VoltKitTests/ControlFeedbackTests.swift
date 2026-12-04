@@ -145,7 +145,7 @@ final class ControlFeedbackTests: XCTestCase {
         guard case .sent = rig.panel.change("cruise_control", to: 1) else { return XCTFail("cruise refused") }
         XCTAssertNil(rig.row("cruise_control")?.chip, "no pill while it waits")
         rig.run(8)
-        XCTAssertEqual(rig.forward.outcomes.last, .notConfirmed(feature: "cruise_control", lastRead: 0))
+        XCTAssertEqual(rig.forward.outcomes.last, .notConfirmed(feature: "cruise_control", lastRead: 0, logged: .READBACK_OTHER))
         XCTAssertEqual(rig.row("cruise_control")?.chip, "Not confirmed")
         XCTAssertNil(rig.row("cruise_control")?.note, "the pill, not the sub-line")
     }

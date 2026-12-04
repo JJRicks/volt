@@ -737,7 +737,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         onChangeFinished?(s, outcome)
         onKeepOnFinished?(s, outcome)
         if case .release(let result, let sentMs) = outcome { return releaseEnded(s, result, sentMs: sentMs) }
-        if case .notConfirmed("proximity_key", _) = outcome { proximityDropped(s) }
+        if case .notConfirmed("proximity_key", _, _) = outcome { proximityDropped(s) }
         if case .confirmed("proximity_key", _) = outcome { proximitySent = nil }
         securityChangeEnded(outcome)
         // The panel's session, even when this connection already let it go (a change ends with its session).
@@ -766,7 +766,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     @discardableResult
     func change(_ feature: String, to value: Int, origin: MutationGate.Origin = .user) -> ChangeRequest {
         let request = panel.change(feature, to: value, origin: origin)
-        logRefusal(request, feature, value)
+        logRefusal(request, feature, value, origin: origin)
         if origin == .user { switch request { case .sent, .alreadySet: onRiderChange?(feature); default: break } }
         publishControls()
         if case .sent = request {
@@ -1040,6 +1040,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             guard let self, self.deadlineToken == token, self.phase == .checkingOwner, !self.userClosed,
                   let s, s === self.session else { return }
             self.log.info("owner check got no answer in time")
+            // A silent link, as Android's watchdog records it (READ_TIMEOUT): the drop that follows isn't a second event.
+            if !self.transport.isSimulated {
+                self.diagnostic(.READ_TIMEOUT)
+                self.lossRecorded = true
+            }
             self.session = nil
             self.phase = .reconnecting
             s.close() // closes the link; the transport reports the drop (transportLost) and reopens
@@ -1168,9 +1173,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
 
     /// A change the gate refused before sending: its command event (BleController logs Volt's refusals too).
-    private func logRefusal(_ request: ChangeRequest, _ feature: String, _ value: Int) {
+    /// `origin`: whose change it was (the owner's, or Keep the scooter on's AUTOMATIC_KEEP_ON), as the log keeps it.
+    private func logRefusal(_ request: ChangeRequest, _ feature: String, _ value: Int, origin: MutationGate.Origin = .user) {
         guard case .refused(let reason, _) = request else { return }
-        onCommand?(session, nil, CommandLog.refused(feature, value: value, reason: reason, wallMs: Int64(Date().timeIntervalSince1970 * 1000)))
+        onCommand?(session, nil, CommandLog.refused(feature, value: value, reason: reason, wallMs: Int64(Date().timeIntervalSince1970 * 1000),
+                                                    origin: origin))
     }
 
     /// The security paths (ScooterConnection+Security, +Release) run due timers too.
