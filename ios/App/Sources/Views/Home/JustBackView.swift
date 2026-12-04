@@ -189,6 +189,9 @@ struct JustBackBody: View {
             Spacer(minLength: 0)
         }
         .frame(width: width, height: area, alignment: .top)
+        // The route panel can leave the card (too little room, a larger text size): its map's credit goes with it, so
+        // that corner takes the card's taps again (#822 r1).
+        .onChange(of: split[1] > 0) { _, shown in if !shown { mapCredit = [] } }
         .contentShape(Rectangle())
         .coordinateSpace(name: JustBackBody.space)
         .gesture(SpatialTapGesture(coordinateSpace: .named(JustBackBody.space)).onEnded { tap in
