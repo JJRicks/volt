@@ -67,6 +67,9 @@ struct WidgetsEditTools: View {
     let openHomeStyle: () -> Void
     @State private var adding = false
     @State private var arranging = false
+    /// The palette's pick, whose options open once the palette has closed (DashboardScreen: dismiss, then options).
+    @State private var picked: DashboardConfig.Widget?
+    @State private var newOptions: DashboardConfig.Widget?
 
     var body: some View {
         HStack(spacing: 8) {
@@ -75,9 +78,15 @@ struct WidgetsEditTools: View {
                 .accessibilityLabel(editor.full ? TextCatalog.string("dashboard_add_widget_limit", TextCatalog.string("dashboard_widget_limit"))
                                     : TextCatalog.string("dashboard_add_widget"))
             tool("square.grid.2x2", TextCatalog.string("dashboard_layout")) { arranging = true }
+                .accessibilityLabel(TextCatalog.string("dashboard_layout"))
         }
         .padding(.top, 2).padding(.bottom, 12)
-        .sheet(isPresented: $adding) { WidgetsPaletteSheet(editor: editor) }
+        .sheet(isPresented: $adding, onDismiss: { newOptions = picked; picked = nil }) {
+            WidgetsPaletteSheet(editor: editor) { picked = $0 }
+        }
+        .sheet(item: Binding(get: { newOptions.map(WidgetRef.init) }, set: { newOptions = $0?.widget })) { ref in
+            WidgetOptionsSheet(editor: editor, widget: ref.widget, adding: true)
+        }
         .sheet(isPresented: $arranging) { WidgetsLayoutSheet(editor: editor, openHomeStyle: openHomeStyle) }
         #if DEBUG
         .onAppear {
@@ -108,16 +117,19 @@ struct WidgetsEditTools: View {
 
 // MARK: a card's controls
 
-/// The editor bar (Tile's EditorBar): the grip, Duplicate and Remove as solid squares at the card's top, placed by
-/// EditorBar.onMeasure's rules. A short card (under 96 pt) keeps a 48 pt lane clear for the resize corner; four
-/// columns of controls fit from 144 pt, two from 96, one below; a narrow or short card folds Duplicate and Remove into
-/// one menu (the compact rail), and only the grip shows where even that has no room (single action). Wide cards
-/// that leave the title 96 pt group their controls at the end (DashboardLayout.editorAtEnd); lock cards never do.
+/// The editor bar (Tile's EditorBar): the grip, the options gear, Duplicate and Remove as solid squares at the card's
+/// top, placed by EditorBar.onMeasure's rules. A short card (under 96 pt) keeps a 48 pt lane clear for the resize
+/// corner; four columns of controls fit from 144 pt, two from 96, one below; a narrow or short card turns the gear into
+/// the named actions menu (Edit, Duplicate, Remove: the compact rail), and only the grip shows where even that has no
+/// room (single action, whose grip opens the menu with Move). Wide cards that leave the title 96 pt group their
+/// controls at the end (DashboardLayout.editorAtEnd); lock cards never do.
 struct WidgetEditBar<Grip: View>: View {
     @ObservedObject var editor: WidgetsEditor
     let widget: DashboardConfig.Widget
     let width: CGFloat
     var height: CGFloat = 200
+    /// The gear and the menu's Edit: the card's options.
+    var options: () -> Void = {}
     @ViewBuilder let grip: Grip
 
     struct Rule: Equatable {
@@ -125,7 +137,7 @@ struct WidgetEditBar<Grip: View>: View {
         let single: Bool, compact: Bool, atEnd: Bool
     }
 
-    /// EditorBar.onMeasure (the options button aside: the iPhone has no widget options yet).
+    /// EditorBar.onMeasure.
     static func rule(width: CGFloat, height: CGFloat, type: String) -> Rule {
         let inset: CGFloat = height < 96 ? 48 : 0
         let available = max(1, width - inset)
@@ -143,37 +155,47 @@ struct WidgetEditBar<Grip: View>: View {
         let name = DashboardConfig.displayTitle(widget)
         let canCopy = DashboardEdits.canDuplicate(editor.config, widget)
         let r = WidgetEditBar.rule(width: width, height: height, type: widget.type)
+        let gear = WidgetEditSquare(symbol: "gearshape", ink: VoltPalette.surface,
+                                    label: TextCatalog.string("dashboard_options_for", name), action: options)
         let copy = WidgetEditSquare(symbol: "plus.square.on.square", ink: VoltPalette.surface,
                                     label: TextCatalog.string("dashboard_duplicate_named", name)) { editor.duplicate(widget) }
             .disabled(!canCopy).opacity(canCopy ? 1 : 0.42)
         let remove = WidgetEditSquare(symbol: "trash", ink: WidgetEditSquareLook.removeInk,
                                       label: TextCatalog.string("dashboard_remove_named", name)) { editor.remove(widget) }
+        // The compact rail's gear: Edit, Duplicate and Remove by name (showActions).
+        let menu = Menu {
+            Button(action: options) { Label(TextCatalog.string("dashboard_edit_widget"), systemImage: "gearshape") }
+            Button { editor.duplicate(widget) } label: { Label(TextCatalog.string("dashboard_duplicate_widget"), systemImage: "plus.square.on.square") }
+                .disabled(!canCopy)
+            Button(role: .destructive) { editor.remove(widget) } label: { Label(TextCatalog.string("dashboard_remove_widget"), systemImage: "trash") }
+        } label: {
+            WidgetEditSquareLook(symbol: "gearshape", ink: VoltPalette.surface)
+        }
+        .accessibilityLabel(TextCatalog.string("dashboard_options_for", name))
         Group {
             if r.single {
                 HStack(spacing: 0) { grip; Spacer(minLength: 0) }
             } else if r.compact {
-                HStack(spacing: 0) {
-                    grip
-                    Spacer(minLength: 0)
-                    // Duplicate and Remove in one menu, as Android's compact rail's named actions.
-                    Menu {
-                        Button { editor.duplicate(widget) } label: { Label(TextCatalog.string("dashboard_duplicate_widget"), systemImage: "plus.square.on.square") }
-                            .disabled(!canCopy)
-                        Button(role: .destructive) { editor.remove(widget) } label: { Label(TextCatalog.string("dashboard_remove_widget"), systemImage: "trash") }
-                    } label: {
-                        WidgetEditSquareLook(symbol: "ellipsis", ink: VoltPalette.surface)
-                    }
-                    .accessibilityLabel(TextCatalog.string("dashboard_options_for", name))
+                // EditorBar.onLayout: the grip and the gear in the first two places.
+                if r.columns == 1 {
+                    VStack(alignment: .leading, spacing: 0) { grip; menu }.frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    HStack(spacing: 0) { grip; menu; Spacer(minLength: 0) }
+                }
+            } else if r.columns == 1 {
+                VStack(alignment: .leading, spacing: 0) {
+                    grip; gear; copy
+                    HStack(spacing: 0) { Spacer(minLength: 0); remove }
                 }
             } else if r.columns < 4 {
                 VStack(spacing: 0) {
-                    HStack(spacing: 0) { grip; Spacer(minLength: 0) }
+                    HStack(spacing: 0) { grip; gear; Spacer(minLength: 0) }
                     HStack(spacing: 0) { copy; Spacer(minLength: 0); remove }
                 }
             } else if r.atEnd {
-                HStack(spacing: 0) { Spacer(minLength: 0); grip; copy; remove }
+                HStack(spacing: 0) { Spacer(minLength: 0); grip; gear; copy; remove }
             } else {
-                HStack(spacing: 0) { grip; copy; Spacer(minLength: 0); remove }
+                HStack(spacing: 0) { grip; gear; copy; Spacer(minLength: 0); remove }
             }
         }
         .environment(\.widgetEditTarget, r.target)
@@ -311,8 +333,11 @@ private func pickerRow(_ title: String, _ value: Int) -> some View {
 // MARK: Add widget
 
 /// The palette (DashboardScreen.palette): every type by name; the other lock type shows "On Home" while one is there.
+/// A pick opens the new card's options; it joins Home at their Save.
 struct WidgetsPaletteSheet: View {
     @ObservedObject var editor: WidgetsEditor
+    /// The new card, for its options (it joins Home at their Save).
+    let pick: (DashboardConfig.Widget) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -321,7 +346,7 @@ struct WidgetsPaletteSheet: View {
                 ForEach(DashboardConfig.types, id: \.self) { type in
                     let present = DashboardEdits.lockType(type) && editor.hasLock
                     Button {
-                        editor.add(type)
+                        if let widget = editor.draft(type) { pick(widget) }
                         dismiss()
                     } label: {
                         row(type, present: present)
@@ -348,9 +373,20 @@ struct WidgetsPaletteSheet: View {
             WidgetGlyph(key: WidgetsPaletteSheet.icon(type), size: 20).foregroundStyle(present ? VoltPalette.muted : VoltPalette.accentText)
                 .frame(width: 38, height: 38)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(VoltPalette.raised))
-            Text(DashboardConfig.typeName(type)).font(VoltTypeSpec(.medium, 15, .body).font)
-                .foregroundStyle(present ? VoltPalette.muted : VoltPalette.text)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 8) {
+                Text(DashboardConfig.typeName(type)).font(VoltTypeSpec(.medium, 15, .body).font)
+                    .foregroundStyle(present ? VoltPalette.muted : VoltPalette.text)
+                // Usable ride energy's Experimental chip (palette: tagChip, muted, 11 pt); its row's label says it too.
+                if type == "capacity" {
+                    Text(TextCatalog.string("dashboard_experimental")).font(VoltTypeSpec(.medium, 11, .caption2).font)
+                        .lineLimit(1).fixedSize()
+                        .foregroundStyle(VoltPalette.muted)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Capsule().fill(VoltPalette.muted.opacity(0.17)))
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             if present {
                 Text(TextCatalog.string("dashboard_on_home")).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
             } else {

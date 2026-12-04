@@ -239,6 +239,25 @@ final class ControlPanelTests: XCTestCase {
         }
     }
 
+    /// #813 r2 F01: experimentalKeys is the page layout's own Experimental placement, model by model, so an offline
+    /// picker knows what a connected panel would show as an Experimental row.
+    func testExperimentalKeysMatchThePagesPlacement() throws {
+        let models = try Parity.load("controls-ui-v1.json")["models"] as! [[String: Any]]
+        var any = false
+        for m in models {
+            let pid = m["advertisedPid"] as! String
+            let d = DeviceDescriptor.of(serial: m["serial"] as? String, advertisedPid: pid, advertisedWallMs: pid.isEmpty ? 0 : 1)
+            let keys = ControlPanel.experimentalKeys(d)
+            let lab = ModelRegistry.experimental(d), topSpeed = ControlsPages.topSpeedCard(d)
+            for f in ScooterCommands.catalog() {
+                let placed = ControlPanel.placement(f.key, d, topSpeed: topSpeed, lab: lab)?.placement == .experimental
+                XCTAssertEqual(keys.contains(f.key), placed, "\(pid) \(f.key)")
+            }
+            any = any || !keys.isEmpty
+        }
+        XCTAssertTrue(any, "some model has Experimental rows")
+    }
+
     func testAToggleWithNoReportedValueIsUnknownAndNeverWritten() {
         // A status too short to hold Low Battery Mode's field (offset 32).
         let rig = open(scene: { scene in

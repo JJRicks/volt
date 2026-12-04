@@ -85,6 +85,9 @@ public struct DiagnosticsEventLog: Equatable, Sendable {
         if lines.count > DiagnosticsEventLog.kept { lines.removeFirst(lines.count - DiagnosticsEventLog.kept) }
     }
 
+    /// One line as the log keeps it ("HH:mm:ss  text"), for logs kept elsewhere (the Couldn't connect report's journal).
+    public static func line(_ text: String, wallMs: Int64, zone: TimeZone = .current) -> String { clock(wallMs, zone) + "  " + text }
+
     /// SimpleDateFormat("HH:mm:ss", Locale.ROOT).
     static func clock(_ wallMs: Int64, _ zone: TimeZone) -> String {
         var calendar = Calendar(identifier: .gregorian)

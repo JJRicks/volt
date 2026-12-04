@@ -23,6 +23,13 @@ struct WidgetsGrid: View {
     @State private var pressed: String?
     @State private var lifted = false
     @State private var hold: DispatchWorkItem?
+    /// A touch on a grip or corner (reset by SwiftUI when the gesture ends or is cancelled): a cancel puts the card down.
+    @GestureState private var touching = false
+    /// The single-action grip's menu (EditorBar.showActions) and a card's options (DashboardScreen.options).
+    @State private var actionsFor: DashboardConfig.Widget?
+    /// Grid.scrollFrame: the page scrolls while a lifted card is held near its top or bottom edge.
+    @State private var edge = WidgetEdgeScroll()
+    @State private var optionsFor: DashboardConfig.Widget?
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -116,15 +123,51 @@ struct WidgetsGrid: View {
                 old != nil && new != nil
             }
             .accessibilityIdentifier("widgets-grid")
+            .background(WidgetEdgeScroll.Finder(edge: edge))
     }
 
-    /// The Size and Position pickers the cards open.
+    /// The pickers and menus the cards open, and the lifted card put back when a touch ends unseen.
     private func pickers<V: View>(_ grid: V) -> some View {
         let sizingRef = Binding<WidgetRef?>(get: { sizing.map(WidgetRef.init) }, set: { sizing = $0?.widget })
         let placingRef = Binding<WidgetRef?>(get: { placing.map(WidgetRef.init) }, set: { placing = $0?.widget })
+        let optionsRef = Binding<WidgetRef?>(get: { optionsFor.map(WidgetRef.init) }, set: { optionsFor = $0?.widget })
         return grid
             .sheet(item: sizingRef) { (ref: WidgetRef) in WidgetSizeSheet(editor: editor, widget: ref.widget) }
             .sheet(item: placingRef) { (ref: WidgetRef) in WidgetPositionSheet(editor: editor, widget: ref.widget) }
+            .sheet(item: optionsRef) { (ref: WidgetRef) in WidgetOptionsSheet(editor: editor, widget: ref.widget, adding: false) }
+            // EditorBar.showActions: where the bar holds only the grip, its tap offers Move, Edit, Duplicate and Remove.
+            .confirmationDialog(actionsTitle, isPresented: actionsShown, titleVisibility: .visible) { actionButtons }
+            // A drag that ends without its end (a call, Control Center, the view rebuilt) puts the lifted card back.
+            .onChange(of: touching) { (_: Bool, now: Bool) in
+                guard !now else { return }
+                DispatchQueue.main.async { if pressed != nil { cancelTouch() } }
+            }
+            #if DEBUG
+            .onAppear { openRenderOptions() }
+            #endif
+    }
+
+    #if DEBUG
+    /// Renders (-voltRender widgets-edit-options@<type>): that type's options open.
+    private func openRenderOptions() {
+        guard let screen = RenderSetup.current?.screen, screen.hasPrefix("widgets-edit-options@") else { return }
+        let type = String(screen.dropFirst("widgets-edit-options@".count))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { optionsFor = editor.config.widgets.first { $0.type == type } }
+    }
+    #endif
+
+    private var actionsTitle: String { actionsFor.map { DashboardConfig.displayTitle($0) } ?? "" }
+    private var actionsShown: Binding<Bool> { Binding(get: { actionsFor != nil }, set: { if !$0 { actionsFor = nil } }) }
+
+    @ViewBuilder private var actionButtons: some View {
+        if let widget = actionsFor {
+            Button(TextCatalog.string("dashboard_move_widget")) { placing = widget }
+            Button(TextCatalog.string("dashboard_edit_widget")) { optionsFor = widget }
+            if DashboardEdits.canDuplicate(editor.config, widget) {
+                Button(TextCatalog.string("dashboard_duplicate_widget")) { editor.duplicate(widget) }
+            }
+            Button(TextCatalog.string("dashboard_remove_widget"), role: .destructive) { editor.remove(widget) }
+        }
     }
 
     struct Measure { let columnWidth: CGFloat, rowHeight: CGFloat }
@@ -137,6 +180,8 @@ struct WidgetsGrid: View {
         WidgetCard(widget: widget, state: state, connection: connection, actions: actions, size: frame.size)
             .opacity(editor.editing ? 0.4 : 1)
             .allowsHitTesting(!editor.editing)
+            // Editing disables the card's own controls, for VoiceOver too (Tile: content disabled while editing).
+            .disabled(editor.editing)
             .frame(width: frame.width, height: frame.height)
             .background { if editor.editing { editChrome(widget, lifted: editor.gesture?.id == widget.id) } }
             .overlay { if editor.editing { editControls(widget, frame: frame, measure: measure) } }
@@ -177,7 +222,7 @@ struct WidgetsGrid: View {
     private func editControls(_ widget: DashboardConfig.Widget, frame: CGRect, measure: Measure) -> some View {
         let name = DashboardConfig.displayTitle(widget)
         return ZStack(alignment: .topLeading) {
-            WidgetEditBar(editor: editor, widget: widget, width: frame.width, height: frame.height) {
+            WidgetEditBar(editor: editor, widget: widget, width: frame.width, height: frame.height, options: { optionsFor = widget }) {
                 WidgetEditSquareLook(symbol: "line.3.horizontal", ink: VoltPalette.surface)
                     .highPriorityGesture(moveGesture(widget, frame: frame, measure: measure))
                     .accessibilityElement()
@@ -200,7 +245,13 @@ struct WidgetsGrid: View {
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: Text(TextCatalog.string("dashboard_move_widget_named", name))) { placing = widget }
         .accessibilityAction(named: Text(TextCatalog.string("dashboard_resize_widget_named", name))) { sizing = widget }
-        .accessibilityAction(named: Text(TextCatalog.string("dashboard_duplicate_named", name))) { editor.duplicate(widget) }
+        .accessibilityAction(named: Text(TextCatalog.string("dashboard_edit_widget"))) { optionsFor = widget }
+        .accessibilityActions {
+            // Duplicate only where it can (not a lock card, not at the limit), as Android disables the button.
+            if DashboardEdits.canDuplicate(editor.config, widget) {
+                Button(TextCatalog.string("dashboard_duplicate_named", name)) { editor.duplicate(widget) }
+            }
+        }
         .accessibilityAction(named: Text(TextCatalog.string("dashboard_remove_named", name))) { editor.remove(widget) }
     }
 
@@ -212,6 +263,7 @@ struct WidgetsGrid: View {
     /// its top-left snapping to the nearest cell; a plain tap opens the Position picker.
     private func moveGesture(_ widget: DashboardConfig.Widget, frame: CGRect, measure: Measure) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named(WidgetsGrid.space))
+            .updating($touching) { _, touching, _ in touching = true }
             .onChanged { value in
                 if pressed != widget.id {
                     press(widget)
@@ -220,19 +272,31 @@ struct WidgetsGrid: View {
                     hold = work
                     DispatchQueue.main.asyncAfter(deadline: .now() + WidgetsGrid.holdSeconds, execute: work)
                 }
-                finger = value.location
                 if !lifted, hypot(value.translation.width, value.translation.height) > WidgetsGrid.slop { lift(widget, resize: false) }
+                follow(value.location, measure: measure)
                 guard lifted else { return }
-                let column = Int(((value.location.x - anchor.width) / measure.columnWidth).rounded())
-                let row = Int(((value.location.y - anchor.height) / measure.rowHeight).rounded())
-                editor.drag(column: column, row: row)
+                edge.start { follow($0, measure: measure) }
             }
-            .onEnded { _ in release(widget) { placing = widget } }
+            .onEnded { _ in
+                let single = WidgetEditBar<EmptyView>.rule(width: frame.width, height: frame.height, type: widget.type).single
+                release(widget) { if single { actionsFor = widget } else { placing = widget } }
+            }
+    }
+
+    /// The finger at a point (grid coordinates): the lifted card follows, its top-left at the nearest cell.
+    private func follow(_ point: CGPoint, measure: Measure) {
+        finger = point
+        edge.finger = point
+        guard lifted else { return }
+        let column = Int(((point.x - anchor.width) / measure.columnWidth).rounded())
+        let row = Int(((point.y - anchor.height) / measure.rowHeight).rounded())
+        editor.drag(column: column, row: row)
     }
 
     /// The corner: past the slop the card's size follows in whole cells, never under its minimum; a tap opens Size.
     private func resizeGesture(_ widget: DashboardConfig.Widget, measure: Measure) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named(WidgetsGrid.space))
+            .updating($touching) { _, touching, _ in touching = true }
             .onChanged { value in
                 if pressed != widget.id { press(widget) }
                 if !lifted, hypot(value.translation.width, value.translation.height) > WidgetsGrid.slop { lift(widget, resize: true) }
@@ -242,6 +306,17 @@ struct WidgetsGrid: View {
                 editor.stretch(dw: dw, dh: dh, minimumWidth: editor.minimumWidth(widget)) { editor.minimumHeight(widget, columnsWide: $0) }
             }
             .onEnded { _ in release(widget) { sizing = widget } }
+    }
+
+    /// The touch went without an end: a lifted card goes back where it was (finishGesture(false)); nothing is saved.
+    private func cancelTouch() {
+        edge.stop()
+        hold?.cancel()
+        hold = nil
+        if lifted { editor.cancelGesture() }
+        pressed = nil
+        lifted = false
+        finger = nil
     }
 
     private func press(_ widget: DashboardConfig.Widget) {
@@ -261,6 +336,7 @@ struct WidgetsGrid: View {
 
     /// The finger leaves: a lifted card lands (and is saved and recorded if it moved); otherwise it was a tap.
     private func release(_ widget: DashboardConfig.Widget, tap: () -> Void) {
+        edge.stop()
         hold?.cancel()
         hold = nil
         if lifted { editor.finishGesture(commit: true) } else if pressed == widget.id { tap() }
@@ -298,6 +374,8 @@ struct WidgetActions {
     var connect: (() -> Void)? = nil
     var connectTitle: String = L.connect
     var cancel: (() -> Void)? = nil
+    /// Disconnect while connected (the lock widget's option): the simulation's exit, else the rider's Disconnect.
+    var disconnect: (() -> Void)? = nil
     var quick: (String) -> Void = { _ in }
     var record: () -> Void = {}
     var open: (Route) -> Void = { _ in }
@@ -306,4 +384,73 @@ struct WidgetActions {
     var recordingClock: String? = nil
     /// The scooter Home shows (its photo).
     var descriptor: DeviceDescriptor? = nil
+    /// Settings › Home style's two readings, which an overview card with the stock pair shows (overviewKeys).
+    var homeReadings: [String] = HomeReadings.defaults
+}
+
+/// Grid.scrollFrame: while a lifted card is held within 64 pt of the page's visible top or bottom, the page scrolls 9 pt
+/// a frame that way and the card follows the finger into the new rows. SwiftUI on iOS 17 can't scroll by an amount, so
+/// the page's UIScrollView is found from a marker behind the grid.
+final class WidgetEdgeScroll {
+    weak var scroll: UIScrollView?
+    weak var marker: UIView?
+    /// The finger in grid coordinates, and where the card goes as the page moves under it.
+    var finger: CGPoint?
+    private var follow: ((CGPoint) -> Void)?
+    private var timer: Timer?
+
+    static let band: CGFloat = 64, step: CGFloat = 9
+
+    func start(_ follow: @escaping (CGPoint) -> Void) {
+        self.follow = follow
+        guard timer == nil else { return }
+        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        follow = nil
+        finger = nil
+    }
+
+    private func tick() {
+        guard let scroll, let marker, var finger, let follow else { return }
+        let inset = scroll.adjustedContentInset
+        let shown = marker.convert(CGPoint(x: 0, y: finger.y), to: scroll).y - scroll.contentOffset.y
+        let speed = WidgetEdgeScroll.speed(shown, top: inset.top, bottom: scroll.bounds.height - inset.bottom)
+        guard speed != 0 else { return }
+        let lowest = -inset.top, highest = max(lowest, scroll.contentSize.height + inset.bottom - scroll.bounds.height)
+        let next = min(highest, max(lowest, scroll.contentOffset.y + speed))
+        let moved = next - scroll.contentOffset.y
+        guard moved != 0 else { return }
+        scroll.contentOffset.y = next
+        finger.y += moved
+        follow(finger)
+    }
+
+    /// The scroll for a finger `y` pt down the page's frame, whose visible part runs from `top` to `bottom`.
+    static func speed(_ y: CGFloat, top: CGFloat, bottom: CGFloat) -> CGFloat {
+        y < top + band ? -step : y > bottom - band ? step : 0
+    }
+
+    /// The marker: a plain view behind the grid that finds the scroll view around it once it's in a window.
+    struct Finder: UIViewRepresentable {
+        let edge: WidgetEdgeScroll
+        func makeUIView(context: Context) -> Marker { let v = Marker(); v.edge = edge; v.isUserInteractionEnabled = false; return v }
+        func updateUIView(_ view: Marker, context: Context) { view.edge = edge; view.find() }
+
+        final class Marker: UIView {
+            weak var edge: WidgetEdgeScroll?
+            override func didMoveToWindow() { super.didMoveToWindow(); find() }
+            func find() {
+                var view = superview
+                while let v = view, !(v is UIScrollView) { view = v.superview }
+                edge?.scroll = view as? UIScrollView
+                edge?.marker = self
+            }
+        }
+    }
 }

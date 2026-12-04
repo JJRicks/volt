@@ -92,11 +92,19 @@ extension AppModel {
         if config.adaptSettingTiles(tiles, ModelTiles.previousSettingTiles(homeDescriptor)) { config.save() }
         // Editing stays on across launches as Android's dashboard_editing (app_settings, this device only) keeps it.
         let key = PrefsRegistry.App.dashboardEditing.name
-        let editor = WidgetsEditor(config: config, editing: settings.bool(forKey: key)) { [settings] in settings.set($0, forKey: key) }
+        let state = widgetsState
+        let editor = WidgetsEditor(config: config, editing: settings.bool(forKey: key)) { [settings, weak state] on in
+            settings.set(on, forKey: key)
+            // One flag for every scooter: the other dashboards' editors follow (#765 review F01).
+            for other in Array(state?.editors.values ?? [String: WidgetsEditor]().values) where other.editing != on { other.follow(editing: on) }
+        }
         widgetsState.editors[profile] = editor
         widgetsState.modelTiles[profile] = tiles
         return editor
     }
+
+    /// Widgets Home is being edited (DashboardScreen.busy): automatic riding mode waits until Done.
+    var widgetsHomeEditing: Bool { widgetsHome && settings.bool(forKey: PrefsRegistry.App.dashboardEditing.name) }
 
     /// A restore or Forget changed the stored dashboards: read them again on next use.
     func forgetDashboards() { widgetsState.editors.removeAll() }

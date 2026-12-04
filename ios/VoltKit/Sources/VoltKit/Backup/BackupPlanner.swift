@@ -214,7 +214,7 @@ enum MaintenanceJson {
 /// HomeStyle's, HomeMoment's and AutoStartPolicy's keys and the rules a restore applies to them.
 enum HomeRestore {
     static let KEY = "home_style", CHOSEN_KEY = "home_style_chosen", ORIGIN_KEY = "home_style_origin"
-    static let RESTORED_NOTICE_KEY = "home_whats_new_restored_notice", WIDGETS = "widgets"
+    static let RESTORED_NOTICE_KEY = PhoneWhatsNew.restoredNoticeKey, WIDGETS = "widgets"
     static let ORIGIN_INSTALL = "install", ORIGIN_UPDATE = "update", BACKGROUND_SWITCH_VERSION_CODE: Int32 = 59
     static let MOMENTS = ["home_moment_charging", "home_moment_ride", "home_moment_recording"]
     static let AUTO_RECORD_KEY = "auto_record_rides", AUTO_RECORD_BACKGROUND_KEY = "auto_record_background"

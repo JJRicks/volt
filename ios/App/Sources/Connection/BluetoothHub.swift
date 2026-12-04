@@ -314,7 +314,11 @@ final class BluetoothTransport: ConnectionTransport {
         hub.scooterLink?.connect(p)
     }
 
-    func connected() {}
+    /// didConnect: the link is up at the address tried (Android's STATE_CONNECTED), before services and notifications.
+    func connected() { events?.transportLinked() }
+
+    /// The last link's negotiated ATT MTU, nil before any link came up.
+    var mtu: Int? { hub.scooterLink?.mtu }
 
     func ready() { linkReady = true; events?.transportReady() }
 
@@ -326,7 +330,15 @@ final class BluetoothTransport: ConnectionTransport {
         linkReady = false
         // While searching nothing is linked: a late disconnect of the link Identify closed is no drop.
         guard wantOpen, !isSearching else { return }
-        events?.transportLost(BluetoothTransport.lossReason(error, wasReady: wasReady))
+        events?.transportLost(BluetoothTransport.lossReason(error, wasReady: wasReady), code: BluetoothTransport.lossCode(error))
+    }
+
+    /// CoreBluetooth's error code for the ending, -1 without one (the connection log's status_code).
+    static func lossCode(_ error: BluetoothScooterLink.LinkError?) -> Int {
+        switch error {
+        case .connectFailed(let code)?, .disconnected(let code)?, .notificationsFailed(let code)?: return code
+        default: return -1
+        }
     }
 
     /// BleController's reason for a link that ended (ConnectionReport counts all of these as failures): the connect
@@ -334,6 +346,8 @@ final class BluetoothTransport: ConnectionTransport {
     static func lossReason(_ error: BluetoothScooterLink.LinkError?, wasReady: Bool) -> ConnectionEventLog.Reason {
         switch error {
         case .connectFailed?: return wasReady ? .NATIVE_DISCONNECT : .CONNECT_FAILED
+        // A link that dropped after didConnect, even before notifications were on (Android's NATIVE_DISCONNECT).
+        case .disconnected?: return .NATIVE_DISCONNECT
         case .serviceMissing?: return .SERVICE_DISCOVERY_FAILED
         case .notificationsFailed?: return .NOTIFICATION_FAILED
         case .writeRefused?: return .WRITE_FAILED
