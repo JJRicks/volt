@@ -224,30 +224,26 @@ struct WidgetReadings {
         Value(shown: ShownValue(number: s ?? L.noReading, unit: ""), text: s ?? L.noReading, live: live, has: s != nil)
     }
 
-    func label(_ key: String) -> String {
-        if key == HomeReadings.odometer { return L.odometer }
-        if key == "driving_mode" { return TextCatalog.string("dashboard_drive_mode") }
+    func label(_ key: String) -> String { WidgetReadings.cardLabel(key) }
+
+    /// DashboardScreen.cardLabel: a reading's name on the cards (the top rung, and what VoiceOver reads) from Telemetry's
+    /// catalogue: the full name, the short one for a signed reading and Drive mode. Android's widgets add no "(direction
+    /// unknown)" to it (#795 r1 F05), so neither do these.
+    static func cardLabel(_ key: String) -> String {
         if key == "remaining_range_km" { return TextCatalog.string("dashboard_estimated_range") }
-        let readings = connection.readings
-        if let metric = readings.groups.lazy.flatMap(\.metrics).first(where: { $0.key == key }) {
-            return VoltDashboard.readingLabel(metric, signed: readings.currentSigned)
-        }
-        return HomeStylePage.name(key)
+        if key == "driving_mode" { return TextCatalog.string("dashboard_drive_mode") }
+        guard let m = Telemetry().metrics.first(where: { $0.key == key }) else { return key }
+        let signed = " (signed)"
+        return m.label.hasSuffix(signed) ? ScooterReadingLabels.label(key, fallback: String(m.label.dropLast(signed.count)))
+            : ScooterReadingLabels.full(key, fallback: m.label)
     }
 
     /// readingCaption's rungs: the full name, ScooterReadingLabels' normal and compact names, each once.
     func rungs(_ key: String) -> [String] {
         let full = label(key)
-        var normal = ScooterReadingLabels.label(key, fallback: full)
-        var compact = ScooterReadingLabels.compact(key, fallback: normal)
-        // A current without direction keeps saying so on narrow cards too (#745 review: the shorter names dropped it).
-        if !connection.readings.currentSigned, key == "current_a" || key == "power_w" {
-            let note = " (" + L.directionUnknown + ")"
-            if !normal.hasSuffix(note) { normal += note }
-            if !compact.hasSuffix(note) { compact += note }
-        }
+        let normal = ScooterReadingLabels.label(key, fallback: full)
         var out: [String] = []
-        for r in [full, normal, compact] where !out.contains(r) { out.append(r) }
+        for r in [full, normal, ScooterReadingLabels.compact(key, fallback: normal)] where !out.contains(r) { out.append(r) }
         return out
     }
 

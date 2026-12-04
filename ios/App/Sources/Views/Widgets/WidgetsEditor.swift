@@ -64,6 +64,16 @@ final class WidgetsEditor: ObservableObject {
         changed()
     }
 
+    /// The window crossed WideLayout's line (the iPhone turned, or the text size changed): the dashboard shows and edits
+    /// the other bank, as Android's screen built again would; a gesture under way is cancelled and the history ends.
+    func useBank(expanded wide: Bool) {
+        guard wide != config.expanded else { return }
+        cancelGesture()
+        history.clear()
+        config.useBank(expanded: wide)
+        changed()
+    }
+
     // MARK: move and resize
 
     func begin(_ widget: DashboardConfig.Widget, resize: Bool) {

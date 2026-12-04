@@ -360,4 +360,13 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertTrue(model.renameActiveScooter("Red one"))
         XCTAssertEqual(model.store.scooter(scooter.id)?.name, "Red one")
     }
+
+    /// DashboardScreen.cardLabel: the cards add no "(direction unknown)" (#795 r1 F05); a signed reading takes its short name.
+    func testCardLabelsAsAndroids() {
+        XCTAssertFalse(WidgetReadings.cardLabel("power_w").contains("("))
+        XCTAssertFalse(WidgetReadings.cardLabel("current_a").contains("("))
+        XCTAssertEqual(WidgetReadings.cardLabel("remaining_range_km"), TextCatalog.string("dashboard_estimated_range"))
+        XCTAssertEqual(WidgetReadings.cardLabel("driving_mode"), TextCatalog.string("dashboard_drive_mode"))
+    }
 }
+

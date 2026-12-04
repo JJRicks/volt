@@ -267,11 +267,8 @@ struct WidgetOptionsSheet: View {
                                    temperature: UnitPreferences.temperature(model.settings))
     }
 
-    /// A reading's full name from Telemetry's catalogue (DashboardScreen.label for an options row).
-    static func metricName(_ key: String) -> String {
-        let label = Telemetry().metrics.first { $0.key == key }?.label ?? key
-        return ScooterReadingLabels.full(key, fallback: label)
-    }
+    /// The Parameter row's value (options: label(widget.metric), DashboardScreen.cardLabel).
+    static func metricName(_ key: String) -> String { WidgetReadings.cardLabel(key) }
 }
 
 enum WidgetOptionsPage: Hashable, Identifiable {
