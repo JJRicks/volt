@@ -366,6 +366,11 @@ public final class AppBackupStorage: BackupRestoreStorage {
         ((defaults.dictionary(forKey: PENDING_ROLES) as? [String: Int]) ?? [:])[id.uuidString] == 1 ? 1 : 0
     }
 
+    /// The waiting key's role as kept: nil when none is (pendingRole reads that as the owner's).
+    public static func pendingRoleEntry(defaults: UserDefaults, _ id: UUID) -> Int? {
+        ((defaults.dictionary(forKey: PENDING_ROLES) as? [String: Int]) ?? [:])[id.uuidString]
+    }
+
     public static func setPendingRole(defaults: UserDefaults, _ id: UUID, role: Int?) {
         var roles = (defaults.dictionary(forKey: PENDING_ROLES) as? [String: Int]) ?? [:]
         roles[id.uuidString] = role
@@ -383,13 +388,14 @@ public final class AppBackupStorage: BackupRestoreStorage {
         if roles.isEmpty { defaults.removeObject(forKey: PROMOTING) } else { defaults.set(roles, forKey: PROMOTING) }
     }
 
-    /// At launch: a promotion a stop interrupted. Its key is no longer waiting: it was promoted, so the profile takes
-    /// the journalled role. Still waiting: it never was, and nothing changes.
-    public static func finishPromotions(defaults: UserDefaults, hasPending: (UUID) -> Bool) {
+    /// At launch: a promotion a stop interrupted. Promoted (no key waiting, or the saved key already is the waiting one:
+    /// the write went through and only the delete failed), the profile takes the journalled role. Never promoted,
+    /// nothing changes.
+    public static func finishPromotions(defaults: UserDefaults, promoted: (UUID) -> Bool) {
         let roles = (defaults.dictionary(forKey: PROMOTING) as? [String: Int]) ?? [:]
         for (key, role) in roles {
             guard let id = UUID(uuidString: key) else { setPromotingRaw(defaults, key); continue }
-            if !hasPending(id) {
+            if promoted(id) {
                 setProfileRole(defaults: defaults, id, role: role)
                 setPendingRole(defaults: defaults, id, role: nil)
             }

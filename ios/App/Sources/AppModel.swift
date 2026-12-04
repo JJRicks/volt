@@ -90,7 +90,7 @@ final class AppModel: ObservableObject {
         commandLog = CommandLog.open(diagnostics.appendingPathComponent(CommandLog.FILE_NAME))
         store = SavedScooterStore(storage: storage)
         keys = OwnerKeyStore(backend: secrets)
-        AppBackupStorage.finishPromotions(defaults: settings, hasPending: { [keys] in keys.hasPending(for: $0) })
+        AppBackupStorage.finishPromotions(defaults: settings, promoted: { [keys] in keys.promoted($0) })
         self.bluetooth = bluetooth
         self.makeScheduler = makeScheduler
         saved = store.scooters
@@ -199,8 +199,12 @@ final class AppModel: ObservableObject {
             if !keys.hasKey(for: existing.id) {
                 // No saved key (none yet, or a Forget interrupted with only a pending key left): the typed key becomes
                 // the saved one, with its role, and a pending key goes (shown and confirmed above when it differs).
+                let before = AppBackupStorage.profileRole(defaults: settings, existing.id)
                 AppBackupStorage.setProfileRole(defaults: settings, existing.id, role: role)
-                try keys.save(keyText, for: existing.id)
+                do { try keys.save(keyText, for: existing.id) } catch {
+                    AppBackupStorage.setProfileRole(defaults: settings, existing.id, role: before)
+                    throw error
+                }
                 keys.discardPending(for: existing.id)
                 AppBackupStorage.setPendingRole(defaults: settings, existing.id, role: nil)
             } else if typed != nil, keys.pendingKeyText(for: existing.id) == typed {
@@ -214,8 +218,13 @@ final class AppModel: ObservableObject {
                 // A new key, or the saved key in the other role (an owner's key typed for a shared rider's record):
                 // it waits for the owner check with its role; the saved key and role stay until it passes.
                 // The role first: a stop between the two leaves a role with no waiting key, which nothing reads.
+                let before = AppBackupStorage.pendingRoleEntry(defaults: settings, existing.id)
                 AppBackupStorage.setPendingRole(defaults: settings, existing.id, role: role)
-                try keys.savePending(keyText, for: existing.id)
+                do { try keys.savePending(keyText, for: existing.id) } catch {
+                    // The key that was waiting (if any) still is, in its own role.
+                    AppBackupStorage.setPendingRole(defaults: settings, existing.id, role: before)
+                    throw error
+                }
             }
             store.record(existing.id, peripheralID: sighting.id, address: sighting.address, advertisedPid: sighting.advertisedPid)
             if !trimmedName.isEmpty, var s = store.scooter(existing.id) {
@@ -354,7 +363,8 @@ final class AppModel: ObservableObject {
                 let role = AppBackupStorage.pendingRole(defaults: settings, id)
                 AppBackupStorage.setPromoting(defaults: settings, id, role: role)
                 keys.promotePending(for: id)
-                if !keys.hasPending(for: id) {
+                if keys.promoted(id) {
+                    keys.discardPending(for: id) // the same bytes as the saved key now, when only the delete failed
                     AppBackupStorage.setProfileRole(defaults: settings, id, role: role)
                     AppBackupStorage.setPendingRole(defaults: settings, id, role: nil)
                     MadeKeyPromptHost.retired(id, settings: settings)

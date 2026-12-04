@@ -169,8 +169,18 @@ public final class OwnerKeyStore {
             try backend.write(data, account: scooter.uuidString)
             try backend.delete(account: OwnerKeyStore.pendingAccount(scooter))
         } catch {
-            // Leave both: the saved key is untouched and the pending one is tried again next time.
+            // Leave the pending key: if the write failed, the saved key is untouched and the pending one is tried again
+            // next time; if only the delete failed, the saved key already is the pending one (both hold the same bytes),
+            // which a journalled promotion counts as done (AppBackupStorage.finishPromotions).
         }
+    }
+
+    /// A waiting key's promotion went through: no key waits, or the saved key already holds the waiting one's bytes
+    /// (the write went through and only the delete failed).
+    public func promoted(_ scooter: UUID) -> Bool {
+        guard hasPending(for: scooter) else { return true }
+        guard let pending = pendingKeyText(for: scooter) else { return false }
+        return keyText(for: scooter) == pending
     }
 
     /// The pending key failed (or was abandoned): drop it; the saved key was never touched.

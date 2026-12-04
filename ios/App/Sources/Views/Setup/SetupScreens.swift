@@ -63,6 +63,10 @@ final class SetupSession: ObservableObject {
     /// The restored scooter (no key) this setup's made key went to (SetupConnectView.madeForKeyless): Back then Continue
     /// gives the same key (earlierMadeKey), and picking it again connects it again.
     var madeKeylessID: UUID?
+    /// That profile's role before the made key (its own, kept from the restore): back when the made key goes back.
+    var madeKeylessPriorRole = 0
+    /// The role a key update's attempt went with: Try again repeats it.
+    var keyUpdateRole: Int?
 
     var made: Bool { madeKey != nil }
 
@@ -90,7 +94,7 @@ final class SetupSession: ObservableObject {
     func reset() {
         path = .qr; identityText = ""; name = ""; unownedTicked = false; parkedTicked = false
         madeKey = nil; scooterID = nil; createdID = nil; error = nil; rerun = false; returnPath = []
-        ownerFile = nil; ownerFileFailed = false; keyUpdatePick = nil; madeKeylessID = nil
+        ownerFile = nil; ownerFileFailed = false; keyUpdatePick = nil; madeKeylessID = nil; madeKeylessPriorRole = 0; keyUpdateRole = nil
     }
 
     /// Opens the guide on its path page: from Welcome (first run, its stack replaced), or again over the page it was

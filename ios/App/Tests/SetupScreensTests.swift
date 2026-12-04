@@ -810,7 +810,7 @@ final class SetupScreensTests: XCTestCase {
         AppBackupStorage.setPendingRole(defaults: settings, waiting.id, role: 0)
         AppBackupStorage.setPromoting(defaults: settings, promoted.id, role: 0) // its key passed, then Volt stopped
         AppBackupStorage.setPromoting(defaults: settings, waiting.id, role: 0)  // stopped before the promotion
-        AppBackupStorage.finishPromotions(defaults: settings, hasPending: { m.keys.hasPending(for: $0) })
+        AppBackupStorage.finishPromotions(defaults: settings, promoted: { m.keys.promoted($0) })
         XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, promoted.id), 0)
         XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, waiting.id), 1, "never promoted: unchanged")
         XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, waiting.id), 0)
@@ -1048,6 +1048,124 @@ final class SetupScreensTests: XCTestCase {
         MadeKeyPromptHost.accepted(id, settings: settings)
         wait(for: [told], timeout: 1)
         XCTAssertFalse((settings.stringArray(forKey: MadeKeyPromptHost.awaitingKey) ?? []).contains(id.uuidString))
+    }
+
+    // MARK: - #789 r1
+
+    /// A key store whose writes or deletes to accounts ending in a suffix fail (the Keychain refusing).
+    private final class FlakySecrets: SecretBackend {
+        let inner = InMemorySecretBackend()
+        var failWrites: String?
+        var failDeletes: String?
+        func read(account: String) throws -> Data? { try inner.read(account: account) }
+        func write(_ data: Data, account: String) throws {
+            if let f = failWrites, account.hasSuffix(f) { throw SecretStoreError.invalidKey }
+            try inner.write(data, account: account)
+        }
+        func delete(account: String) throws {
+            if let f = failDeletes, account.hasSuffix(f) { throw SecretStoreError.invalidKey }
+            try inner.delete(account: account)
+        }
+    }
+
+    /// P2: a made key given to a restored profile that kept its serial is sent without a tie (the serial rules), so the
+    /// send itself is recorded; with the reply lost, another pick neither takes the key back nor gets it.
+    func testASentMadeKeyOnARestoredProfileWithASerialIsKept() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let restored = restoredKeyless(m, at: sighting, serial: "N2538000US0000001")
+        let session = SetupSession()
+        session.unownedTicked = true
+        session.makeKey()
+        let made = session.key!
+        m.makeTransport = { [sighting] _, scheduler in
+            let t = SetupTransport(scheduler: scheduler as! ManualScheduler, owner: made, peripheral: sighting.id, address: sighting.address)
+            t.dropOwnerCheckReply = true
+            return t
+        }
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, restored.id)
+        clock.advance(3_000)
+        XCTAssertFalse(SetupAcceptance.accepted(restored.id, settings: settings), "the reply was lost")
+        XCTAssertTrue(NewOwnerKey.offered(records.get(NewOwnerKey.key(restored.id.uuidString))), "the send is recorded")
+        session.scooterID = nil
+        XCTAssertNil(SetupConnectView.add(sightingB, model: m, session: session))
+        XCTAssertEqual(session.error, TextCatalog.string("ble_failed_new_key_elsewhere"))
+        XCTAssertEqual(m.keys.keyText(for: restored.id), made, "kept: the scooter may hold it")
+        XCTAssertEqual(m.saved.count, 1)
+    }
+
+    /// P3 2: a key save that fails puts the old role back: the waiting key stays in its own role.
+    func testAFailedSaveKeepsTheWaitingKeysRole() throws {
+        let secrets = FlakySecrets()
+        let m = AppModel(storage: InMemoryScooterListStorage(), secrets: secrets, settings: settings,
+                         makeScheduler: { ManualScheduler() }, policyClock: ManualScheduler())
+        let s = try m.add(sighting, keyText: "860012345678", name: "", role: 1)
+        _ = try m.add(sighting, keyText: "ABCDEF012345", name: "", role: 1)
+        XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, s.id), 1)
+        secrets.failWrites = ".pending"
+        XCTAssertThrowsError(try m.add(sighting, keyText: "111122223333", name: "", pendingKeySaved: true, role: 0))
+        XCTAssertEqual(m.keys.pendingKeyText(for: s.id), "ABCDEF012345")
+        XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, s.id), 1, "the waiting key keeps its role")
+    }
+
+    /// P3 3: a made key taken back from a restored profile leaves it in the role it was restored with.
+    func testATakenBackMadeKeyRestoresTheProfilesRole() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let restored = restoredKeyless(m, at: sighting)
+        settings.set([restored.id.uuidString: "{\"role\":1}"], forKey: "volt.backup.profileExtras.v1")
+        let session = SetupSession()
+        session.unownedTicked = true
+        session.makeKey()
+        _ = setupTransport(m, owner: session.key!)
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, restored.id)
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, restored.id), 0, "a made key is the owner's")
+        session.scooterID = nil
+        _ = try XCTUnwrap(SetupConnectView.add(sightingB, model: m, session: session))
+        XCTAssertNil(m.keys.keyText(for: restored.id))
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, restored.id), 1, "back to its restored role")
+    }
+
+    /// P3 4: Try again repeats the role the first attempt used, the waiting key's own for bare bytes.
+    func testTryAgainRepeatsTheRoleTheAttemptUsed() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let s = try m.add(sighting, keyText: "ABCDEF012345", name: "", role: 1)
+        try m.keys.savePending("860012345678", for: s.id)
+        AppBackupStorage.setPendingRole(defaults: settings, s.id, role: 1)
+        let session = SetupSession()
+        session.identityText = "8600 1234 5678" // bare: keeps the waiting key's role 1
+        _ = setupTransport(m, owner: "111122223333") // refuses
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, s.id)
+        XCTAssertEqual(session.keyUpdateRole, 1)
+        clock.advance(3_000)
+        XCTAssertFalse(m.keys.hasPending(for: s.id))
+        SetupConnectView.tryAgain(model: m, session: session)
+        XCTAssertEqual(m.keys.pendingKeyText(for: s.id), "860012345678")
+        XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, s.id), 1, "the same role as the first attempt")
+    }
+
+    /// P3 5: a promotion whose delete failed (the saved key already is the waiting one) counts as done: the role is
+    /// finished, now and at launch.
+    func testAPromotionWhoseDeleteFailedIsFinished() throws {
+        let secrets = FlakySecrets()
+        let clock = ManualScheduler()
+        let m = AppModel(storage: InMemoryScooterListStorage(), secrets: secrets, settings: settings,
+                         makeScheduler: { clock }, policyClock: clock)
+        let s = try m.add(sighting, keyText: "ABCDEF012345", name: "", role: 1)
+        _ = try m.add(sighting, keyText: "860012345678", name: "", role: 0)
+        secrets.failDeletes = ".pending"
+        _ = setupTransport(m, owner: "860012345678")
+        m.connect(s.id, addPick: sighting.id, fresh: true)
+        clock.advance(3_000)
+        XCTAssertEqual(m.keys.keyText(for: s.id), "860012345678")
+        XCTAssertTrue(m.keys.promoted(s.id))
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, s.id), 0)
+        // The same at launch, from the journal.
+        AppBackupStorage.setProfileRole(defaults: settings, s.id, role: 1)
+        AppBackupStorage.setPromoting(defaults: settings, s.id, role: 0)
+        AppBackupStorage.finishPromotions(defaults: settings, promoted: { m.keys.promoted($0) })
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, s.id), 0)
     }
 
     /// Advance until the owner check passed (the session is opening: serial and status not read yet), then drop the link.
