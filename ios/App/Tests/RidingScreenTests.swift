@@ -109,8 +109,15 @@ final class RidingScreenTests: XCTestCase {
         XCTAssertTrue(m.snapshot.stoppedShown, "the stopped controls show", file: file, line: line)
     }
 
+    /// The rides' work and the learned-range replay done, and their answers delivered on the main thread: riding
+    /// mode asks for Range at this pace's starting point on rides.rangeQueue when it opens, and a slow runner could read
+    /// the chip before that answer landed (#776's CI). As RangeSourceAppTests waits for it.
     private func settle() {
-        for _ in 0..<5 { app.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        for _ in 0..<5 {
+            app.rides.drain()
+            app.rides.rangeQueue.sync {}
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
     }
 
     private func connect() {
