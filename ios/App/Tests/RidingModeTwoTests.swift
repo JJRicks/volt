@@ -440,7 +440,9 @@ final class RidingModeTwoTests: XCTestCase {
         m.lockTap(!wasLocked); settle()
         XCTAssertEqual(lockFrames().count, 1, "sent at once while still")
         var steps = 0
-        while c.controls.lock.pending && steps < 40 { clock.advance(50); settle(); steps += 1 }
+        // The queue lets go one main-queue hop after the readback clears pending: the loop waits on both, so a slow runner
+        // that hadn't run that hop yet (#812's app job, Dec 4) takes another 50 ms step, still inside the bound below.
+        while (c.controls.lock.pending || m.lockQueue.waiting) && steps < 40 { clock.advance(50); settle(); steps += 1 }
         XCTAssertFalse(c.controls.lock.pending, "confirmed")
         XCTAssertFalse(m.lockQueue.waiting, "the queue let go with the readback")
         XCTAssertLessThan(steps * 50, 1_000, "within the readback, not at the next refresh")
