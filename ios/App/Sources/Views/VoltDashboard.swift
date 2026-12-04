@@ -26,9 +26,13 @@ struct VoltDashboard: View {
     var allowBluetooth: () -> Void = {}
     /// Widgets Home (Settings › Home style): the scooter's dashboard in place of Clean's top area, lock bar, quick actions
     /// and subjects, with the header's Ride button and the subjects' dock (Views/Widgets). Nil is Clean Home.
-    var widgets: DashboardConfig? = nil
+    var widgets: WidgetsEditor? = nil
     var widgetActions = WidgetActions()
     var openRide: (() -> Void)? = nil
+    /// Settings › Home style (the Layout sheet's first row).
+    var openHomeStyle: () -> Void = {}
+    /// Widgets Home is being edited: the status line, the gear and RIDE step aside for Undo, Redo and Done.
+    private var editing: Bool { widgets?.editing ?? false }
     @State private var showingDetails = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject private var model: AppModel
@@ -71,12 +75,14 @@ struct VoltDashboard: View {
                 if let widgets, let connection {
                     // Widgets Home keeps its own header (status line, name, RIDE, Settings: DashboardScreen's toolbar).
                     widgetsHeader
+                    // Add widget and Layout under the header while editing (DashboardScreen's tools row).
+                    if widgets.editing { WidgetsEditTools(editor: widgets, openHomeStyle: openHomeStyle) }
                     if let note = state.homeNote { noteTile(note.text, dismissable: note.dismissable) }
                     // Widgets' charging view sits above the grid while charging (DashboardScreen's ChargingHero.refresh).
                     if let charging = state.charging {
                         ChargingHero(display: charging, preferred: state.chargeTimePreferred, switchTime: switchChargeTime)
                     }
-                    WidgetsGrid(config: widgets, state: state, connection: connection, actions: widgetActions)
+                    WidgetsGrid(editor: widgets, state: state, connection: connection, actions: widgetActions)
                         .padding(.top, 12 - VoltMetrics.cardGap)
                 } else {
                     CleanHomeHeader(state: state, connection: connection, connect: retry, allowBluetooth: allowBluetooth,
@@ -334,11 +340,14 @@ struct VoltDashboard: View {
     /// name (My scooters), the RIDE pill and Settings.
     private var widgetsHeader: some View {
         VStack(alignment: .leading, spacing: 2) {
-            // A tap opens the connection's details (Android's status line is a button).
+            // A tap opens the connection's details (Android's status line is a button); hidden while editing, as Android's.
             Button { showingDetails = connection != nil } label: {
                 HomeStatusText(state: state).frame(maxWidth: .infinity, minHeight: 32, alignment: .leading).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .opacity(editing ? 0 : 1)
+            .disabled(editing)
+            .accessibilityHidden(editing)
             .sheet(isPresented: $showingDetails) {
                 if let connection { ConnectionDetailsSheet(connection: connection, connect: retry, allowBluetooth: allowBluetooth) }
             }
@@ -352,9 +361,10 @@ struct VoltDashboard: View {
                 }
                 // Widgets Home's header has the Ride button (DashboardScreen's header ride pill); at the largest text sizes
                 // it takes its own line under the name, so a long name never breaks inside a word.
-                if widgets != nil, let openRide, !typeSize.isAccessibilitySize { WidgetsRideButton(action: openRide) }
+                // Widgets Home's pencil, or Undo, Redo and Done while editing (DashboardScreen's header actions).
+                if let widgets { WidgetsHeaderActions(editor: widgets, openRide: openRide, rideInline: !typeSize.isAccessibilitySize) }
                 // Android's search button sits before the gear; the iPhone has no Search page yet (nav-STATE.md).
-                if let openSettings {
+                if let openSettings, !editing {
                     Button(action: openSettings) {
                         // A fixed-size icon in its 48 pt target, as Android's header buttons (they don't grow with text).
                         Image(systemName: "gearshape")
@@ -369,7 +379,7 @@ struct VoltDashboard: View {
                     .accessibilityLabel(L.settings)
                 }
             }
-            if widgets != nil, let openRide, typeSize.isAccessibilitySize { WidgetsRideButton(action: openRide).padding(.top, 6) }
+            if widgets != nil, !editing, let openRide, typeSize.isAccessibilitySize { WidgetsRideButton(action: openRide).padding(.top, 6) }
         }
         .padding(.top, 4)
         .padding(.bottom, 4)

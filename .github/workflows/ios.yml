@@ -130,6 +130,7 @@ on:
       - 'src/com/jjricks/volt/ControlsPages.java'
       - 'src/com/jjricks/volt/CrashRecord.java'
       - 'src/com/jjricks/volt/DashboardConfig.java'
+      - 'src/com/jjricks/volt/DashboardEditHistory.java'
       - 'src/com/jjricks/volt/DashboardExampleIds.java'
       - 'src/com/jjricks/volt/DashboardLayout.java'
       - 'src/com/jjricks/volt/DefaultDashboard.java'

@@ -172,10 +172,14 @@ final class DashboardParityTests: XCTestCase {
             let newId: () -> String = { defer { plain += 1 }; return String(format: "00000000-0000-4000-8000-%012d", plain) }
             let newExampleId: () -> String = { defer { example += 1 }; return String(format: "566f6c74-0000-8000-8000-%012d", example) }
             var config: DashboardConfig!
+            let editor = DashboardEditReplay()
+            var previous = c["initial"] as! String
             for row in c["ops"] as! [[Any]] {
                 let line = row[0] as! String
                 let expected = row[row.count - 2] as? String
-                let after = row[row.count - 1] as! String
+                var after = row[row.count - 1] as! String
+                if after == "=" { after = previous }
+                previous = after
                 let a = line.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
                 var result: String? = nil
                 switch a[0] {
@@ -211,7 +215,9 @@ final class DashboardParityTests: XCTestCase {
                     var stored: String? = nil
                     if case .string(let s)? = store.values[a[1]] { stored = s }
                     result = DashboardConfig.parseWidgets(stored).map { String($0.count) } ?? "null"
-                default: XCTFail(line)
+                default:
+                    guard let edited = try editor.run(a, config) else { XCTFail(line); break }
+                    result = edited
                 }
                 XCTAssertEqual(result, expected, name + ": " + line)
                 XCTAssertEqual(snapshot(store), after, name + ": stored values after " + line)

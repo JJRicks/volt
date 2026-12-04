@@ -1,0 +1,535 @@
+// Widgets Home's editor (DashboardScreen in edit mode): the header's pencil, then Undo / Redo and the red Done pill; the
+// tools row (Add widget, Layout); each card's editor bar (the grip to move, Duplicate, Remove) and corner handle (to
+// resize); the Size and Position pickers (a tap on the grip or corner, and VoiceOver's way to move and resize); the
+// Add widget list; and the Layout sheet (Home style, columns, the three saved layouts, Restore default widgets).
+
+import SwiftUI
+import UIKit
+import VoltKit
+
+// MARK: header
+
+/// The header's edit controls: the round pencil while viewing; Undo, Redo and Done while editing (RIDE steps aside).
+struct WidgetsHeaderActions: View {
+    @ObservedObject var editor: WidgetsEditor
+    let openRide: (() -> Void)?
+    let rideInline: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if editor.editing {
+                HStack(spacing: 0) {
+                    historyButton("arrow.uturn.backward", TextCatalog.string("dashboard_undo_edit"), enabled: editor.canUndo) { editor.step(forward: false) }
+                    Rectangle().fill(VoltPalette.outline).frame(width: 1, height: 20)
+                    historyButton("arrow.uturn.forward", TextCatalog.string("dashboard_redo_edit"), enabled: editor.canRedo) { editor.step(forward: true) }
+                }
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.surface))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1))
+                Button { editor.toggleEditing() } label: {
+                    Text(TextCatalog.string("common_done")).font(VoltTypeSpec(.bold, 15, .headline).font).lineLimit(1).fixedSize()
+                        .foregroundStyle(.white).padding(.horizontal, 18).frame(minHeight: 44)
+                        .background(Capsule().fill(VoltPalette.accent))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(TextCatalog.string("dashboard_finish_editing"))
+                .accessibilityIdentifier("widgets-done")
+            } else {
+                if rideInline, let openRide { WidgetsRideButton(action: openRide) }
+                Button { editor.toggleEditing() } label: {
+                    Image(systemName: "pencil").font(.system(size: 19, weight: .regular)).foregroundStyle(VoltPalette.text)
+                        .frame(width: 44, height: 44).background(Circle().fill(VoltPalette.surface))
+                        .frame(width: 48, height: 48).contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(TextCatalog.string("dashboard_edit_dashboard"))
+                .accessibilityIdentifier("widgets-edit")
+            }
+        }
+    }
+
+    private func historyButton(_ symbol: String, _ label: String, enabled: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(VoltPalette.text)
+                .frame(width: 48, height: 48).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.3)
+        .accessibilityLabel(label)
+    }
+}
+
+// MARK: tools row
+
+/// Add widget and Layout, under the header while editing.
+struct WidgetsEditTools: View {
+    @ObservedObject var editor: WidgetsEditor
+    let openHomeStyle: () -> Void
+    @State private var adding = false
+    @State private var arranging = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            tool("plus", TextCatalog.string("dashboard_add_widget")) { adding = true }
+                .opacity(editor.full ? 0.42 : 1)
+                .accessibilityLabel(editor.full ? TextCatalog.string("dashboard_add_widget_limit", TextCatalog.string("dashboard_widget_limit"))
+                                    : TextCatalog.string("dashboard_add_widget"))
+            tool("square.grid.2x2", TextCatalog.string("dashboard_layout")) { arranging = true }
+        }
+        .padding(.top, 2).padding(.bottom, 12)
+        .sheet(isPresented: $adding) { WidgetsPaletteSheet(editor: editor) }
+        .sheet(isPresented: $arranging) { WidgetsLayoutSheet(editor: editor, openHomeStyle: openHomeStyle) }
+        #if DEBUG
+        .onAppear {
+            let screen = RenderSetup.current?.screen
+            if screen == "widgets-edit-add" { DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { adding = true } }
+            if screen == "widgets-edit-layout" { DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { arranging = true } }
+        }
+        #endif
+    }
+
+    private func tool(_ symbol: String, _ title: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).foregroundStyle(VoltPalette.accentText)
+                ViewThatFits(in: .horizontal) {
+                    Text(title).lineLimit(1).fixedSize()
+                    Color.clear.frame(width: 0, height: 0)
+                }
+                .font(VoltTypeSpec(.medium, 15, .body).font).foregroundStyle(VoltPalette.text)
+            }
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.surface))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: a card's controls
+
+/// The editor bar (Tile's EditorBar): the grip, Duplicate and Remove as solid squares at the card's top, placed by
+/// EditorBar.onMeasure's rules. A short card (under 96 pt) keeps a 48 pt lane clear for the resize corner; four
+/// columns of controls fit from 144 pt, two from 96, one below; a narrow or short card folds Duplicate and Remove into
+/// one menu (the compact rail), and only the grip shows where even that has no room (single action). Wide cards
+/// that leave the title 96 pt group their controls at the end (DashboardLayout.editorAtEnd); lock cards never do.
+struct WidgetEditBar<Grip: View>: View {
+    @ObservedObject var editor: WidgetsEditor
+    let widget: DashboardConfig.Widget
+    let width: CGFloat
+    var height: CGFloat = 200
+    @ViewBuilder let grip: Grip
+
+    struct Rule: Equatable {
+        let inset: CGFloat, target: CGFloat, columns: Int
+        let single: Bool, compact: Bool, atEnd: Bool
+    }
+
+    /// EditorBar.onMeasure (the options button aside: the iPhone has no widget options yet).
+    static func rule(width: CGFloat, height: CGFloat, type: String) -> Rule {
+        let inset: CGFloat = height < 96 ? 48 : 0
+        let available = max(1, width - inset)
+        let single = inset > 0 && available < 96
+        let columns = available < 144 ? (available >= 96 ? 2 : 1) : 4
+        let target = min(columns < 4 ? 48 : 52, (available / CGFloat(columns)).rounded(.down))
+        let compact = single || (inset > 0 && columns < 4) || (type == "quick" && available < 96)
+            || (inset == 0 && target * CGFloat(4 / columns) > height - 48)
+        let atEnd = !compact && !DashboardEdits.lockType(type)
+            && DashboardLayout.editorAtEnd(Int(available), Int(target), columns, 96)
+        return Rule(inset: inset, target: target, columns: columns, single: single, compact: compact, atEnd: atEnd)
+    }
+
+    var body: some View {
+        let name = DashboardConfig.displayTitle(widget)
+        let canCopy = DashboardEdits.canDuplicate(editor.config, widget)
+        let r = WidgetEditBar.rule(width: width, height: height, type: widget.type)
+        let copy = WidgetEditSquare(symbol: "plus.square.on.square", ink: VoltPalette.surface,
+                                    label: TextCatalog.string("dashboard_duplicate_named", name)) { editor.duplicate(widget) }
+            .disabled(!canCopy).opacity(canCopy ? 1 : 0.42)
+        let remove = WidgetEditSquare(symbol: "trash", ink: WidgetEditSquareLook.removeInk,
+                                      label: TextCatalog.string("dashboard_remove_named", name)) { editor.remove(widget) }
+        Group {
+            if r.single {
+                HStack(spacing: 0) { grip; Spacer(minLength: 0) }
+            } else if r.compact {
+                HStack(spacing: 0) {
+                    grip
+                    Spacer(minLength: 0)
+                    // Duplicate and Remove in one menu, as Android's compact rail's named actions.
+                    Menu {
+                        Button { editor.duplicate(widget) } label: { Label(TextCatalog.string("dashboard_duplicate_widget"), systemImage: "plus.square.on.square") }
+                            .disabled(!canCopy)
+                        Button(role: .destructive) { editor.remove(widget) } label: { Label(TextCatalog.string("dashboard_remove_widget"), systemImage: "trash") }
+                    } label: {
+                        WidgetEditSquareLook(symbol: "ellipsis", ink: VoltPalette.surface)
+                    }
+                    .accessibilityLabel(TextCatalog.string("dashboard_options_for", name))
+                }
+            } else if r.columns < 4 {
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) { grip; Spacer(minLength: 0) }
+                    HStack(spacing: 0) { copy; Spacer(minLength: 0); remove }
+                }
+            } else if r.atEnd {
+                HStack(spacing: 0) { Spacer(minLength: 0); grip; copy; remove }
+            } else {
+                HStack(spacing: 0) { grip; copy; Spacer(minLength: 0); remove }
+            }
+        }
+        .environment(\.widgetEditTarget, r.target)
+        .padding(.trailing, r.inset)
+    }
+}
+
+private struct WidgetEditTargetKey: EnvironmentKey { static let defaultValue: CGFloat = 52 }
+extension EnvironmentValues {
+    /// The editor bar's square size (EditorBar's target: 52 pt in a four-column bar, 48 otherwise, less when narrow).
+    var widgetEditTarget: CGFloat {
+        get { self[WidgetEditTargetKey.self] }
+        set { self[WidgetEditTargetKey.self] = newValue }
+    }
+}
+
+struct WidgetEditSquareLook: View {
+    @Environment(\.widgetEditTarget) private var target
+    /// Remove's glyph: Android's accentDeep (#A8161C light, #B81B22 dark).
+    static let removeInk = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0xB8 / 255, green: 0x1B / 255, blue: 0x22 / 255, alpha: 1)
+        : UIColor(red: 0xA8 / 255, green: 0x16 / 255, blue: 0x1C / 255, alpha: 1) })
+    let symbol: String
+    let ink: Color
+    var body: some View {
+        Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).foregroundStyle(ink)
+            .frame(width: 30, height: 30)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(VoltPalette.text))
+            .frame(width: target, height: target).contentShape(Rectangle())
+    }
+}
+
+struct WidgetEditSquare: View {
+    let symbol: String
+    let ink: Color
+    let label: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) { WidgetEditSquareLook(symbol: symbol, ink: ink) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+    }
+}
+
+/// The corner handle (Tile's cornerHandle): drag to resize; a tap opens the Size picker (the grid adds both).
+struct WidgetCornerHandle: View {
+    var body: some View {
+        Image(systemName: "arrow.down.right").font(.system(size: 13, weight: .bold)).foregroundStyle(VoltPalette.surface)
+            .frame(width: 26, height: 26)
+            .background(Circle().fill(VoltPalette.text))
+            .frame(width: 48, height: 48).contentShape(Rectangle())
+    }
+}
+
+// MARK: Size and Position pickers
+
+/// The Size picker (DashboardScreen.size): columns from the card's minimum to the grid's, rows from what that width
+/// needs to 16.
+struct WidgetSizeSheet: View {
+    @ObservedObject var editor: WidgetsEditor
+    let widget: DashboardConfig.Widget
+    @Environment(\.dismiss) private var dismiss
+    @State private var w = 1
+    @State private var h = 1
+
+    var body: some View {
+        let minimumW = min(editor.minimumWidth(widget), editor.grid.columns)
+        let minimumH = editor.minimumHeight(widget, columnsWide: w)
+        NavigationStack {
+            Form {
+                Stepper(value: $w, in: max(1, minimumW)...max(1, editor.grid.columns)) {
+                    pickerRow(TextCatalog.string("dashboard_columns"), w)
+                }
+                Stepper(value: $h, in: minimumH...max(minimumH, 16)) {
+                    pickerRow(TextCatalog.string("dashboard_rows"), h)
+                }
+            }
+            .navigationTitle(TextCatalog.string("dashboard_widget_size"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(TextCatalog.string("common_cancel")) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(TextCatalog.string("dashboard_apply")) { editor.resize(widget, w: w, h: max(h, minimumH)); dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+        .onAppear {
+            let cell = editor.cell(widget)
+            w = max(1, min(editor.grid.columns, cell?.w ?? 1))
+            h = max(editor.minimumHeight(widget, columnsWide: w), min(16, cell?.h ?? 1))
+        }
+    }
+}
+
+/// The Position picker (DashboardScreen.position): column 1 to the grid's, row 1 to 301.
+struct WidgetPositionSheet: View {
+    @ObservedObject var editor: WidgetsEditor
+    let widget: DashboardConfig.Widget
+    @Environment(\.dismiss) private var dismiss
+    @State private var column = 1
+    @State private var row = 1
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Stepper(value: $column, in: 1...max(1, editor.grid.columns)) { pickerRow(TextCatalog.string("dashboard_column"), column) }
+                Stepper(value: $row, in: 1...301) { pickerRow(TextCatalog.string("dashboard_row"), row) }
+            }
+            .navigationTitle(TextCatalog.string("dashboard_move_widget"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(TextCatalog.string("common_cancel")) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(TextCatalog.string("dashboard_move")) { editor.move(widget, column: column, row: row); dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+        .onAppear {
+            let cell = editor.cell(widget)
+            column = max(1, min(editor.grid.columns, (cell?.x ?? 0) + 1))
+            row = max(1, min(301, (cell?.y ?? 0) + 1))
+        }
+    }
+}
+
+private func pickerRow(_ title: String, _ value: Int) -> some View {
+    HStack {
+        Text(title)
+        Spacer()
+        Text(JavaFormat.fixed(Double(value), 0)).monospacedDigit().foregroundStyle(VoltPalette.muted)
+    }
+}
+
+// MARK: Add widget
+
+/// The palette (DashboardScreen.palette): every type by name; the other lock type shows "On Home" while one is there.
+struct WidgetsPaletteSheet: View {
+    @ObservedObject var editor: WidgetsEditor
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(DashboardConfig.types, id: \.self) { type in
+                    let present = DashboardEdits.lockType(type) && editor.hasLock
+                    Button {
+                        editor.add(type)
+                        dismiss()
+                    } label: {
+                        row(type, present: present)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(present || editor.full)
+                    .accessibilityLabel(type == "capacity" ? TextCatalog.string("dashboard_add_type_experimental", DashboardConfig.typeName(type))
+                                        : TextCatalog.string("dashboard_add_type", DashboardConfig.typeName(type)))
+                    .accessibilityIdentifier("add-widget:" + type)
+                }
+            }
+            .navigationTitle(TextCatalog.string("dashboard_add_widget"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(TextCatalog.string("common_close")) { dismiss() }.accessibilityLabel(TextCatalog.string("dashboard_close_add_widget"))
+                }
+            }
+        }
+    }
+
+    private func row(_ type: String, present: Bool) -> some View {
+        HStack(spacing: 12) {
+            WidgetGlyph(key: WidgetsPaletteSheet.icon(type), size: 20).foregroundStyle(present ? VoltPalette.muted : VoltPalette.accentText)
+                .frame(width: 38, height: 38)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(VoltPalette.raised))
+            Text(DashboardConfig.typeName(type)).font(VoltTypeSpec(.medium, 15, .body).font)
+                .foregroundStyle(present ? VoltPalette.muted : VoltPalette.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if present {
+                Text(TextCatalog.string("dashboard_on_home")).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+            } else {
+                Image(systemName: "plus").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                    .frame(width: 34, height: 34).background(Circle().fill(VoltPalette.accent))
+            }
+        }
+        .frame(minHeight: 64)
+        .contentShape(Rectangle())
+    }
+
+    /// DashboardScreen.widgetIcon.
+    static func icon(_ type: String) -> String {
+        let icons: [String: String] = ["lock": "lock", "scooter": "scooter", "battery": "battery", "metric": "text", "gauge": "speed",
+                                       "live": "trend", "history": "stats", "readings": "list", "trip": "rides", "health": "heart",
+                                       "capacity": "lab", "charging": "bolt", "quick": "grid", "ride": "record", "note": "note",
+                                       "lockbar": "lock", "overview": "battery", "tiles": "grid", "shortcuts": "bolt"]
+        return icons[type] ?? "stats"
+    }
+}
+
+// MARK: Layout
+
+/// The Layout sheet (DashboardScreen.layoutOptions): Home style, the column choice, the three saved layouts, and
+/// Restore default widgets.
+struct WidgetsLayoutSheet: View {
+    @ObservedObject var editor: WidgetsEditor
+    let openHomeStyle: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var saving: Int?
+    @State private var restoring: Int?
+    @State private var typed = ""
+    @State private var notice: String?
+
+    var body: some View {
+        let _ = editor.revision
+        NavigationStack {
+            List {
+                Section {
+                    Button { dismiss(); editor.endEditing(); openHomeStyle() } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(TextCatalog.string("home_style_title")).foregroundStyle(VoltPalette.text)
+                                Text(TextCatalog.string("home_style_widgets")).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(VoltPalette.muted)
+                        }
+                    }
+                }
+                Section(TextCatalog.string("dashboard_columns")) { columnChoices }
+                Section(TextCatalog.string("dashboard_saved_layouts")) {
+                    ForEach(0..<DashboardConfig.slotCount, id: \.self) { slotRow($0) }
+                }
+                Section(TextCatalog.string("dashboard_default_layout")) {
+                    Button {
+                        let recorded = editor.restoreDefaults()
+                        notice = recorded ? nil : TextCatalog.string("dashboard_defaults_restored")
+                        if recorded { dismiss() }
+                    } label: {
+                        Label(TextCatalog.string("dashboard_restore_defaults"), systemImage: "arrow.counterclockwise")
+                    }
+                }
+                if let notice { Text(notice).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted) }
+            }
+            .navigationTitle(TextCatalog.string("dashboard_layout_title"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(TextCatalog.string("common_close")) { dismiss() }.accessibilityLabel(TextCatalog.string("dashboard_close_layout"))
+                }
+            }
+            .alert(saveTitle, isPresented: Binding(get: { saving != nil }, set: { if !$0 { saving = nil } })) {
+                TextField(TextCatalog.string("dashboard_layout_name"), text: $typed)
+                Button(TextCatalog.string("common_cancel"), role: .cancel) { saving = nil }
+                Button(saveButton) { save() }
+            }
+            .alert(restoreTitle, isPresented: Binding(get: { restoring != nil }, set: { if !$0 { restoring = nil } })) {
+                Button(TextCatalog.string("common_cancel"), role: .cancel) { restoring = nil }
+                Button(TextCatalog.string("dashboard_restore")) { restore() }
+            } message: {
+                Text(TextCatalog.string("dashboard_restore_message"))
+            }
+        }
+    }
+
+    private var columnChoices: some View {
+        let usable = DashboardLayout.maximumColumns(editor.grid.widthDp)
+        let selected = max(0, editor.config.columnPreference())
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(0...DashboardConfig.maxColumns, id: \.self) { choice in
+                    let available = choice == 0 || choice <= usable
+                    Button {
+                        if available { editor.chooseColumns(choice) } else { notice = TextCatalog.string("dashboard_needs_wider_screen") }
+                    } label: {
+                        Text(choice == 0 ? TextCatalog.string("dashboard_adaptive") : String(choice))
+                            .font(VoltTypeSpec(.bold, 13, .subheadline).font).lineLimit(1).fixedSize()
+                            .foregroundStyle(choice == selected ? Color.white : VoltPalette.text)
+                            .padding(.horizontal, 12).frame(minWidth: choice == 0 ? 90 : 48, minHeight: 48)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(choice == selected ? VoltPalette.accent : VoltPalette.raised))
+                    }
+                    .buttonStyle(.plain)
+                    .opacity(available ? 1 : 0.4)
+                    .accessibilityLabel(columnsLabel(choice, available))
+                    .accessibilityAddTraits(choice == selected ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    private func columnsLabel(_ choice: Int, _ available: Bool) -> String {
+        if choice == 0 { return TextCatalog.string("dashboard_adaptive_columns") }
+        let count = TextCatalog.plural("dashboard_column_count", choice, choice)
+        return available ? count : TextCatalog.string("dashboard_column_count_needs_wider", count)
+    }
+
+    private func slotRow(_ index: Int) -> some View {
+        let saved = editor.config.slot(index)
+        let occupied = editor.config.slotExists(index)
+        let base = DashboardConfig.defaultSlotName(index)
+        let title = saved.map { DashboardConfig.voltSlotName($0, index) == DashboardConfig.defaultSlotName(index) ? base
+            : TextCatalog.string("dashboard_slot_title", base, DashboardConfig.displaySlotName($0, index)) } ?? base
+        let detail = saved.map { TextCatalog.plural("dashboard_slot_summary", $0.widgetCount, $0.widgetCount, savedWhen($0.savedAtMs)) }
+            ?? TextCatalog.string(occupied ? "dashboard_slot_unreadable" : "dashboard_slot_empty")
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(VoltTypeSpec(.bold, 15, .headline).font).accessibilityAddTraits(.isHeader)
+            Text(detail).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+            HStack(spacing: 8) {
+                Button(TextCatalog.string("dashboard_save")) {
+                    typed = saved.map { DashboardConfig.displaySlotName($0, index) } ?? base
+                    saving = index
+                }
+                .buttonStyle(.bordered).tint(VoltPalette.accentText)
+                .accessibilityLabel(TextCatalog.string("dashboard_save_to_slot_description", String(index + 1)))
+                Button(TextCatalog.string("dashboard_restore")) { restoring = index }
+                    .buttonStyle(.borderedProminent).tint(VoltPalette.accent)
+                    .disabled(saved == nil)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func savedWhen(_ ms: Int64) -> String {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let use24 = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("a") == false
+        return DisplayTime.recent(wallMs: ms, nowMs: now, use24Hour: use24, locale: .current)
+    }
+
+    private var saveTitle: String {
+        guard let index = saving else { return "" }
+        return TextCatalog.string(editor.config.slotExists(index) ? "dashboard_replace_slot_title" : "dashboard_save_slot_title", String(index + 1))
+    }
+
+    private var saveButton: String {
+        guard let index = saving else { return "" }
+        return TextCatalog.string(editor.config.slotExists(index) ? "dashboard_replace" : "dashboard_save")
+    }
+
+    private var restoreTitle: String {
+        guard let index = restoring, let saved = editor.config.slot(index) else { return "" }
+        return TextCatalog.string("dashboard_restore_title", DashboardConfig.displaySlotName(saved, index))
+    }
+
+    private func save() {
+        guard let index = saving else { return }
+        let saved = editor.config.slot(index)
+        let shown = saved.map { DashboardConfig.displaySlotName($0, index) } ?? DashboardConfig.defaultSlotName(index)
+        notice = editor.saveSlot(index, typed: typed, shown: shown)
+            ? TextCatalog.string("dashboard_saved_to_slot", String(index + 1)) : TextCatalog.string("dashboard_save_layout_failed")
+        saving = nil
+    }
+
+    private func restore() {
+        guard let index = restoring, let saved = editor.config.slot(index) else { return }
+        let name = DashboardConfig.displaySlotName(saved, index)
+        restoring = nil
+        if editor.restoreSlot(index) { dismiss() } else { notice = TextCatalog.string("dashboard_restore_failed") }
+        _ = name
+    }
+}
