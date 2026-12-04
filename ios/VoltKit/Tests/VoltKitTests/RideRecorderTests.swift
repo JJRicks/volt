@@ -417,15 +417,24 @@ final class RideRecorderTests: XCTestCase {
         try out.close()
         let size = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber).int64Value
         XCTAssertGreaterThan(size, 20_000_000)
+        // A whole-text repair holds the decoded text and every row for the whole repair: its footprint rises at least the
+        // journal's size above where the repair started. Streaming stays far below it: a quarter of the journal plus 4 MB
+        // of allocator slack. Two measures, so the answer doesn't depend on which tests ran before in the process
+        // (Dec 3 2026: the process's lifetime peak alone passed in the full suite and failed alone, 25.4 MB against 25.0;
+        // without the earlier peak in the bound it failed in the full suite, whose earlier tests peak near 400 MB):
+        // - the footprint sampled every millisecond during the repair, which sees the repair whatever came before;
+        // - the process's lifetime peak, which also catches a spike between samples, once it's above the earlier peak.
+        let budget = size / 4 + (4 << 20)
         let before = Self.footprint(), peakBefore = Self.peakFootprint()
+        let sampler = FootprintSampler(sample: Self.footprint)
+        sampler.start()
+        defer { _ = sampler.stop() }   // joined on a throw too, so it never outlives the test
         try RideJournal.repair(file: url)
+        let sampled = sampler.stop()   // joined before the assertions
         let peak = Self.peakFootprint()
-        // A whole-text repair holds the decoded text and every row: its peak rises at least the journal's size above where
-        // the repair started (~45 MB over here). Streaming stays far below it: a quarter of the journal plus 4 MB of
-        // allocator slack (~29 MB). The bound is measured from the footprint right before the repair only, so the test
-        // gives the same answer alone in a fresh process and after other tests (Dec 3 2026: with the process's earlier
-        // peak in the bound, it passed in the full suite and failed alone, 25.4 MB against 25.0).
-        XCTAssertLessThanOrEqual(peak, before + size / 4 + (4 << 20),
+        XCTAssertLessThanOrEqual(sampled, before + budget,
+                                 "sampled \(sampled), before \(before), journal \(size)")
+        XCTAssertLessThanOrEqual(peak, Swift.max(peakBefore, before + budget),
                                  "peak \(peak), before \(before), earlier peak \(peakBefore), journal \(size)")
         let repaired = try Data(contentsOf: url)
         XCTAssertEqual(repaired.suffix(200).last, 0x0A)
@@ -444,6 +453,34 @@ final class RideRecorderTests: XCTestCase {
     }
     private static func footprint() -> Int64 { Int64(vmInfo().phys_footprint) }
     private static func peakFootprint() -> Int64 { Int64(vmInfo().ledger_phys_footprint_peak) }
+    /// The largest footprint seen while it runs, sampled every millisecond on a thread of its own. stop() ends the thread
+    /// and waits for it; a second stop() returns the same answer at once.
+    private final class FootprintSampler: @unchecked Sendable {
+        private let sample: () -> Int64
+        private let lock = NSLock()
+        private var running = true, largest: Int64 = 0, result: Int64?
+        private let done = DispatchSemaphore(value: 0)
+        init(sample: @escaping () -> Int64) { self.sample = sample }
+        private func locked<T>(_ body: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return body() }   // macOS 13: no withLock
+        func start() {
+            Thread.detachNewThread { [self] in
+                while locked({ running }) {
+                    let now = sample()
+                    locked { largest = Swift.max(largest, now) }
+                    usleep(1000)
+                }
+                done.signal()
+            }
+        }
+        func stop() -> Int64 {
+            if let result = locked({ result }) { return result }
+            locked { running = false }
+            done.wait()
+            let answer = locked { Swift.max(largest, sample()) }
+            locked { result = answer }
+            return answer
+        }
+    }
     #endif
 
     /// The #690 review's follow-up: a recovery or a later gap clears the switch-off mark, so a Bluetooth loss after a
