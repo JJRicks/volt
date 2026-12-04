@@ -9,5 +9,7 @@ extension L {
     /// MoreScreen.recording: the switch that lets Record rides automatically also start while Volt is in the background
     /// (HubText.recordInBackground), and the note under it (recordInBackgroundNote).
     static var recordInBackground: String { TextCatalog.string("hub_recording_auto_background") }
-    static var recordInBackgroundNote: String { TextCatalog.string("hub_recording_auto_background_note") }
+    /// iPhone wording (#775 r1 F01): such a ride's route starts once Volt comes on screen (PhoneSensors.cameOnScreen, for
+    /// a ride iOS relaunched in the background), where Android's never gets one.
+    static var recordInBackgroundNote: String { TextCatalog.string("ios_recording_auto_background_note") }
 }
