@@ -207,7 +207,7 @@ final class RidingModel: ObservableObject {
     /// (pumpLockQueue's gate). `target` nil: the waiting tap's direction (an unlock without one, as Java's TRUE.equals).
     func lockGate(_ s: Session?, target: Bool? = nil) -> (gate: LockTapQueue.Gate, otherWrite: Bool, why: String?) {
         guard let s else { return (.wait, false, nil) }
-        var idle = s.runtime
+        var idle = s.runtime(for: "lock")
         idle.busy = false
         let locking = target ?? lockQueue.requestedTarget ?? false
         let d = CapabilityResolver.admit("lock", locking ? 1 : 0, s.descriptor, s.status, idle)
