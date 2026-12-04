@@ -60,8 +60,7 @@ struct RidingView: View {
             VoltPalette.background.ignoresSafeArea()
             VStack(spacing: 0) {
                 if s.simulating { RidingSimulationBanner() }
-                RidingTopBar(model: model, leave: leave, openEditor: { if model.openPicker() { editorOpen = true } })
-                    .accessibilityHidden(alertInline)
+                RidingTopBar(model: model, leave: leave, openEditor: { if model.openPicker() { editorOpen = true } }, alertOver: alertInline)
                     .overlay(alignment: .leading) {
                         // Over the top bar between back and the end: the status pill, tune and moon under it.
                         if alertInline, let look = s.alert {
@@ -128,18 +127,31 @@ struct RidingTopBar: View {
     @ObservedObject var model: RidingModel
     let leave: () -> Void
     let openEditor: () -> Void
+    /// An inline alert banner lies over the bar between Back and its end.
+    var alertOver = false
     private var s: RidingSnapshot { model.snapshot }
 
+    enum Part: CaseIterable { case back, status, warning, tune, moon }
+
+    /// What VoiceOver skips: under an inline banner, only what it covers (the pill, the warning chip, tune and moon);
+    /// Back stays reachable beside it.
+    static func hidden(alertOver: Bool) -> Set<Part> { alertOver ? [.status, .warning, .tune, .moon] : [] }
+
     var body: some View {
+        let hidden = RidingTopBar.hidden(alertOver: alertOver)
         HStack(spacing: 10) {
             RidingDisc(glyph: .back, spoken: TextCatalog.string("riding_back"), action: leave)
+                .accessibilityHidden(hidden.contains(.back))
             RidingStatusPill(snapshot: s).padding(.leading, 2)
-            if let code = s.warning { RidingWarningChip(code: code) }
+                .accessibilityHidden(hidden.contains(.status))
+            if let code = s.warning { RidingWarningChip(code: code).accessibilityHidden(hidden.contains(.warning)) }
             if s.stoppedShown {
                 RidingDisc(glyph: .tune, spoken: TextCatalog.string("riding_layout_choose"), action: openEditor)
+                    .accessibilityHidden(hidden.contains(.tune))
                     .transition(.scale.combined(with: .opacity))
             }
             RidingDisc(glyph: .moon(filled: s.night), spoken: s.nightSpoken, action: { model.toggleNight() })
+                .accessibilityHidden(hidden.contains(.moon))
         }
         .animation(RidingModel.reduceMotion() ? nil : .easeInOut(duration: 0.25), value: s.stoppedShown)
     }
