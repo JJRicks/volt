@@ -126,6 +126,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// first scooter offered it, on disk before the owner check, and goes to no other until that one refuses it. Nil:
     /// no made-key rule (tests that don't need it).
     var madeKeys: NewOwnerKey.Records?
+    /// Whether the key this connection offers is a pending one (a key update), not the profile's saved key: the made-key
+    /// tie and its refusal (NewOwnerKey) are about the saved made key only.
+    var offeringPending: () -> Bool = { false }
 
     /// How long an owner check may wait for the scooter's answer once its frame is written (the write itself has
     /// Session.writeTimeoutMs). Then the attempt fails and reconnects, as a lost link does.
@@ -233,6 +236,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// The readings kept from before this session (restored, or an earlier session's), all last known: Home shows
     /// them, key by key, wherever the session hasn't reported yet (Telemetry.displayMerging).
     private var keptTelemetry: Telemetry?
+    /// When the kept readings were last reported (wall ms): their "Last seen" on Data (#743 r2 F08).
+    private(set) var keptWallMs: Int64?
     private var lastKnownWrittenMs: Int64?
     /// A session on this connection was judged by ScooterPowerState (BleController.powerJudged), kept after it ends.
     var powerJudged = false
@@ -467,7 +472,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// for a key that must not go to this scooter, else nil. The scan's address saved by Add is no accepted address
     /// (NewOwnerKey.acceptedAddress), so the first offer still ties the key.
     private func madeKeyRefusal() -> String? {
-        guard let records = madeKeys, let mine = saved() else { return nil }
+        guard let records = madeKeys, let mine = saved(), !offeringPending() else { return nil }
         let accepted = NewOwnerKey.acceptedAddress(saved: mine.hardwareAddress, serial: mine.serial)
         switch NewOwnerKey.offerTo(records, profileId: mine.id.uuidString, savedMac: accepted, address: offerAddress()) {
         case .ELSEWHERE: return TextCatalog.string("ble_failed_new_key_elsewhere")
@@ -610,7 +615,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                 if transport.isSimulated { session = nil; transport.open() }
             default:
                 // The scooter refused the owner key: a made key tied to it is untied (OnboardingScreen.keyRefused).
-                if case .ownerRejected = failure, let records = madeKeys, let mine = saved(), !transport.isSimulated {
+                if case .ownerRejected = failure, let records = madeKeys, let mine = saved(), !transport.isSimulated, !offeringPending() {
                     _ = NewOwnerKey.refusedBy(records, profileId: mine.id.uuidString, address: offerAddress())
                 }
                 stop(L.failure(failure), failure: failure)
@@ -653,6 +658,15 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     var diagnosticFrames: [StatsDiagnostics.Frame] { telemetry?.diagnosticFrames ?? [] }
     /// Every reading of this connection's telemetry, for Export's fields.
     var diagnosticMetrics: [Metric] { telemetry?.metrics ?? [] }
+    /// The telemetry is kept from an earlier session (none has opened on this connection): Export gives it no ages.
+    var diagnosticRestored: Bool { telemetry != nil && !telemetryFromSession }
+
+    /// When a reading last arrived (StatsDisplayReadings.wallMs): its own read time in this session, the kept readings'
+    /// time for a kept one, else the last-seen time.
+    func readingWallMs(_ m: Metric) -> Int64 {
+        let seen = lastSeen.flatMap { DisplayTime.wallMs($0) } ?? 0
+        return StatsDisplayReadings.wallMs(m, sessionNowMs: lastSeenSessionMs, wallNow: seen, keptWallMs: keptWallMs, lastSeenWallMs: seen)
+    }
 
     /// When each read last answered (its response_xx reading's session time), for the Refresh's wait.
     var diagnosticAnswers: [String: Int64] {
@@ -825,7 +839,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private func adopt(_ s: Session) {
         guard telemetry !== s.telemetry else { return }
         // What Home showed until now stays as last known under the new session's readings, key by key.
-        if let shown = telemetry.map({ shownTelemetry($0) }) { keptTelemetry = shown.lastKnownCopy() }
+        if let shown = telemetry.map({ shownTelemetry($0) }) {
+            keptTelemetry = shown.lastKnownCopy()
+            keptWallMs = lastSeen.flatMap { DisplayTime.wallMs($0) }
+        }
         telemetry = s.telemetry
         telemetryFromSession = true
         odometerReadingMs = -1
@@ -926,10 +943,22 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// live, never used for a write), and the last-seen time. The charging view stays off: it needs a live charging
     /// state. The Controls page's rows need a session, as before.
     func restore(_ kept: LastKnownReadings) {
-        guard telemetry == nil, !transport.isSimulated else { return }
+        guard !transport.isSimulated else { return }
+        // #743 r2 F01: a session opened before the kept readings arrived (the history's latest snapshot loads on its
+        // worker): they go under the session's, key by key, filling in what it hasn't reported (Android's display cache
+        // merge). Nothing else of the session's (its time, direction, lock) is touched.
+        if telemetry != nil {
+            guard telemetryFromSession else { return }
+            let t = kept.telemetry()
+            keptTelemetry = keptTelemetry.map { $0.displayMerging(t) } ?? t
+            if keptWallMs == nil, DisplayTime.shows(kept.capturedWallMs) { keptWallMs = kept.capturedWallMs }
+            refresh()
+            return
+        }
         let t = kept.telemetry()
         telemetry = t
         keptTelemetry = t
+        keptWallMs = DisplayTime.shows(kept.capturedWallMs) ? kept.capturedWallMs : nil
         telemetryFromSession = false
         // A damaged capture time (out of range) is no last-seen time at all.
         lastSeen = DisplayTime.shows(kept.capturedWallMs) ? kept.capturedDate : nil
@@ -950,6 +979,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// link up so do the last session's, so Home shows none until the scooter reports again.
     func historyCleared() {
         keptTelemetry = nil
+        keptWallMs = nil
         lastKnownWrittenMs = nil
         if phase != .ready {
             telemetry = nil

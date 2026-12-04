@@ -75,12 +75,21 @@ final class HomeArea: VoltArea {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { c.close() }
         }
         r.scene(["dashboard", "lock-locked", "home-connection"]) { _, model, router in
+            // The charging picture's pulses held at one moment, so renders compare (ChargePictureValidation's tour).
+            ChargePictureTour.seconds = 3
             model.startSimulation()
             router.path = []
         }
-        r.scene(["charging-early", "charging-mid", "charging-top", "charging-mid-note"]) { screen, model, router in
+        r.scene(["charging-early", "charging-mid", "charging-top", "charging-mid-note", "charging-folded", "charging-photo",
+                 "charging-nophoto", "charging-live"]) { screen, model, router in
+            // The picture's moment held still; -folded shows a folded still (GT3 Max's), -photo the model's photo with no
+            // picture, -nophoto neither (a model without a photo); -live runs the pulses as the app does.
+            ChargePictureTour.seconds = screen == "charging-live" ? nil : 3
+            ChargePictureTour.key = screen == "charging-folded" ? "gt3max" : screen == "charging-photo" ? "-photo"
+                : screen == "charging-nophoto" ? "-nophoto" : nil
             let charge = screen == "charging-early" ? SimulationScene.Charge(startPercent: 22.3, limit: 100)
-                : screen.hasPrefix("charging-mid") ? SimulationScene.Charge(startPercent: 55.4, limit: 80)
+                : screen.hasPrefix("charging-mid") || ["charging-folded", "charging-photo", "charging-nophoto", "charging-live"].contains(screen)
+                    ? SimulationScene.Charge(startPercent: 55.4, limit: 80)
                 : SimulationScene.Charge(startPercent: 96.5, limit: 100)
             model.startSimulation(charge: charge)
             router.path = []

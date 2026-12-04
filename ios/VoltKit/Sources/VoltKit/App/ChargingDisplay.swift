@@ -71,6 +71,8 @@ public struct ChargingDisplay: Equatable, Sendable {
     public let watts: String?
     /// The time tile's readings: [LIMIT, FULL] when two, else [FULL] alone.
     public let readings: [ChargeTimeReading]
+    /// The charging power in watts (the estimate's inputWatts), nil while unknown: the charging picture's pulses follow it.
+    public var inputWatts: Double? = nil
 
     public var two: Bool { readings.count == 2 }
 
@@ -113,7 +115,7 @@ public struct ChargingDisplay: Equatable, Sendable {
         }
         return ChargingDisplay(level: level, limit: hasLimit ? estimate.targetPercent : nil, pill: kind,
                                pillRungs: kind.rungs(batteryTempC: slowdown.batteryTempC, fahrenheit: fahrenheit, normal: normal), watts: watts,
-                               readings: readings)
+                               readings: readings, inputWatts: estimate.inputWatts)
     }
 
     /// The reading shown at rest: index into readings (ChargeTimeReadings.shown with the owner's saved choice).

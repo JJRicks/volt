@@ -761,6 +761,128 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertEqual(other.error, SetupText.pickSaved)
     }
 
+    // MARK: - #756 r3 follow-ups: made keys on restored scooters, and a second key after a lost reply
+
+    private var records: NewOwnerKey.PrefRecords { NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))) }
+
+    /// A restored profile with no key, claiming `at` (optionally with the serial it kept).
+    private func restoredKeyless(_ m: AppModel, at s: ScanSighting, serial: String? = nil) -> SavedScooter {
+        let p = SavedScooter(name: "Restored", peripheralID: s.id, hardwareAddress: s.address?.text, advertisedPid: "25382", serial: serial)
+        m.store.put(p)
+        return p
+    }
+
+    /// F01: a made key tied to A (lost reply) is refused for scooter B even when B is a restored scooter with no key.
+    func testATiedMadeKeyNeverGoesToARestoredScooter() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let restored = restoredKeyless(m, at: sightingB)
+        let (session, first, _) = madeKeyWithALostReply(m, clock)
+        session.scooterID = nil
+        XCTAssertNil(SetupConnectView.add(sightingB, model: m, session: session))
+        XCTAssertEqual(session.error, TextCatalog.string("ble_failed_new_key_elsewhere"))
+        XCTAssertNil(m.keys.keyText(for: restored.id), "B got nothing")
+        XCTAssertNil(records.get(NewOwnerKey.key(restored.id.uuidString)))
+        XCTAssertEqual(m.store.scooter(first.id)?.peripheralID, sighting.id, "A still matched")
+    }
+
+    /// F02: a made key refused by a restored scooter, then its own owner key (as imported) passes: the made-key record
+    /// goes with the made key it replaced, so no write-down popup shows for the imported key.
+    func testAnImportedKeyNeverGetsTheMadeKeyPopup() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let restored = restoredKeyless(m, at: sighting)
+        let session = SetupSession()
+        session.unownedTicked = true
+        session.makeKey()
+        var owner = "860012345678"
+        m.makeTransport = { [sighting] _, scheduler in
+            SetupTransport(scheduler: scheduler as! ManualScheduler, owner: owner, peripheral: sighting.id, address: sighting.address)
+        }
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, restored.id)
+        clock.advance(3_000)
+        XCTAssertEqual(m.connection?.phase, .stopped(L.failure(.ownerRejected(1))))
+        session.useTyped()
+        session.identityText = "8600 1234 5678"
+        session.scooterID = nil
+        owner = "860012345678"
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, restored.id)
+        clock.advance(3_000)
+        XCTAssertEqual(m.connection?.phase, .ready)
+        XCTAssertEqual(m.keys.keyText(for: restored.id), "860012345678")
+        XCTAssertNil(records.get(NewOwnerKey.key(restored.id.uuidString)), "the made-key record retired")
+        XCTAssertFalse(MadeKeyPromptHost.due(m.store.scooter(restored.id)!, key: "860012345678", settings: settings))
+    }
+
+    /// F03/F04: a made key for a restored profile whose earlier popup was shown and which kept its serial: no popup
+    /// before the scooter accepts this key, and its popup once it does.
+    func testAMadeKeyOnARestoredProfileGetsItsOwnPopupOnlyOnceAccepted() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let restored = restoredKeyless(m, at: sighting, serial: "N2538000US0000001")
+        MadeKeyPromptHost.recordShown(restored.id, settings: settings) // an earlier made key's popup
+        let session = SetupSession()
+        session.unownedTicked = true
+        session.makeKey()
+        let made = session.key!
+        m.makeTransport = { [sighting] _, scheduler in
+            SetupTransport(scheduler: scheduler as! ManualScheduler, owner: made, peripheral: sighting.id, address: sighting.address)
+        }
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, restored.id)
+        XCTAssertFalse(MadeKeyPromptHost.due(m.store.scooter(restored.id)!, key: made, settings: settings), "not before the owner check")
+        clock.advance(3_000)
+        XCTAssertEqual(m.connection?.phase, .ready)
+        XCTAssertTrue(MadeKeyPromptHost.due(m.store.scooter(restored.id)!, key: made, settings: settings), "this key's popup")
+    }
+
+    /// F05: Back after a made key went to a restored scooter, then Continue: the same key, and the scooter can be picked
+    /// again (no second key, no greyed row).
+    func testAMadeKeyOnARestoredScooterResumes() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let restored = restoredKeyless(m, at: sighting)
+        let session = SetupSession()
+        session.unownedTicked = true
+        session.makeKey()
+        let made = session.key!
+        _ = setupTransport(m, owner: "860012345678") // refuses the made key
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, restored.id)
+        clock.advance(3_000)
+        session.scooterID = nil
+        XCTAssertEqual(SetupNewKeyView.earlierMadeKey(model: m, session: session), made, "Continue: the same key")
+        XCTAssertTrue(SetupConnectView.madeKeyMayPick(sighting, model: m, session: session))
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, restored.id)
+        XCTAssertEqual(m.keys.keyText(for: restored.id), made)
+        XCTAssertEqual(m.saved.count, 1)
+    }
+
+    /// F06/F07: made key K1 offered to A (reply lost), then typed K2 for A: it goes on the key-update path, A refuses
+    /// K2, and K1's tie to A stays (the refusal was K2's); Try again offers K2 again, never K1.
+    func testASecondKeyRefusedAfterALostReplyKeepsTheFirstKeysTie() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let (session, first, made) = madeKeyWithALostReply(m, clock)
+        _ = setupTransport(m, owner: made) // A holds K1 after all
+        session.useTyped()
+        session.identityText = "1111 2222 3333"
+        session.scooterID = nil
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, first.id)
+        XCTAssertNotNil(session.keyUpdatePick, "the key-update path")
+        XCTAssertEqual(m.keys.pendingKeyText(for: first.id), "111122223333")
+        clock.advance(3_000)
+        XCTAssertEqual(m.connection?.phase, .stopped(L.keptPreviousKey))
+        XCTAssertEqual(records.get(NewOwnerKey.key(first.id.uuidString)), sighting.address!.text, "K1 still tied to A")
+        XCTAssertEqual(m.keys.keyText(for: first.id), made)
+        SetupConnectView.tryAgain(model: m, session: session)
+        XCTAssertEqual(m.keys.pendingKeyText(for: first.id), "111122223333", "Try again offers K2")
+        // Another scooter afterwards: A's profile stays whole (still tied).
+        session.scooterID = nil
+        session.identityText = "4444 5555 6666"
+        _ = SetupConnectView.add(sightingB, model: m, session: session)
+        XCTAssertEqual(m.store.scooter(first.id)?.peripheralID, sighting.id)
+        XCTAssertEqual(m.store.scooter(first.id)?.hardwareAddress, sighting.address?.text)
+    }
+
     /// Advance until the owner check passed (the session is opening: serial and status not read yet), then drop the link.
     private func dropAfterOwnerCheck(_ m: AppModel, _ clock: ManualScheduler, _ transport: () -> SetupTransport?) {
         for _ in 0..<5_000 where m.connection?.phase != .opening { clock.advance(1) }
