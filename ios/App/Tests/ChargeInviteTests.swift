@@ -14,7 +14,9 @@ final class ChargeInviteTests: XCTestCase {
         XCTAssertEqual(steps.count, 5, "HubText.chargeInviteSteps' five points")
         XCTAssertTrue(steps[0].contains(L.recordThisCharge) && steps[0].contains(L.autoRecord), steps[0])
         XCTAssertTrue(steps[2].contains("100%") && !steps[2].contains("%%"), steps[2])
-        XCTAssertTrue(steps[4].contains(L.chargeHistoryPageTitle) && steps[4].contains(TextCatalog.string("compat_email")), steps[4])
+        // A row the iPhone has: Export charge recordings (Email to Volt isn't on the iPhone yet).
+        XCTAssertTrue(steps[4].contains(L.chargeHistoryPageTitle) && steps[4].contains(L.exportCharges), steps[4])
+        XCTAssertFalse(steps[4].contains(TextCatalog.string("compat_email")), steps[4])
         for step in steps { XCTAssertFalse(step.contains("%1$") || step.contains("%2$"), step) }
         XCTAssertFalse(L.chargeInviteTitle.isEmpty)
         XCTAssertFalse(L.chargeInviteHide.isEmpty)

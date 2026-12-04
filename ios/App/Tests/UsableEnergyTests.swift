@@ -155,4 +155,21 @@ final class UsableEnergyTests: XCTestCase {
         XCTAssertEqual(ask()()?.unavailableReason, "Sample data")
         XCTAssertEqual(model.usableEnergy.analyses, 0)
     }
+
+    /// The simulation starting drops what was kept (ScooterService.setSimulation's invalidateCapacityEstimate).
+    func testTheSimulationStartingDropsTheKeptAnswer() throws {
+        model.store.put(scooter)
+        try seedRides()
+        openRides()
+        _ = ask()
+        settle()
+        XCTAssertEqual(model.usableEnergy.analyses, 1)
+        _ = model.startSimulation()
+        clock.advance(3_000)
+        model.exitSimulation()
+        let after = ask()
+        settle()
+        XCTAssertNotNil(after())
+        XCTAssertEqual(model.usableEnergy.analyses, 2, "read again, inside the 10 s the kept answer would have served")
+    }
 }

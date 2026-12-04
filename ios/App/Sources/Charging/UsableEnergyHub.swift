@@ -21,7 +21,7 @@ final class UsableEnergyHub {
     private var pending: [String: [(BatteryCapacityEstimate.Result) -> Void]] = [:]
     /// invalidateCapacityEstimate's count beside the rides' own (a ride starting, which the learned range ignores).
     private var epoch = 0
-    private var started: AnyCancellable?
+    private var started, simulation: AnyCancellable?
     /// Tests: the cache's monotonic clock (the window's wall time is the rides' own clock), and how many analyses ran.
     var monoSource: (() -> Int64)?
     private(set) var analyses = 0
@@ -31,6 +31,10 @@ final class UsableEnergyHub {
         // Android invalidates when a recording starts: the new ride joins the estimate.
         started = model.rides.$active.map { $0?.id }.removeDuplicates().dropFirst().sink { [weak self] id in
             if id != nil { self?.invalidate() }
+        }
+        // Android invalidates when the simulation starts or ends (ScooterService.setSimulation).
+        simulation = model.$connection.map { $0?.isSimulated == true }.removeDuplicates().dropFirst().sink { [weak self] _ in
+            self?.invalidate()
         }
     }
 

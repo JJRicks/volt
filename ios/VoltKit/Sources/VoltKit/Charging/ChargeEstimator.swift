@@ -87,6 +87,15 @@ public final class ChargeEstimator {
         return detection.selected(setup.profile, nowMs) ?? learned.selected(setup.profile, nowMs)
     }
 
+    /// Why a family drives the estimates (ScooterService.ChargerBasis), in precedence order.
+    public enum Basis: Sendable { case recording, manual, detected, unknown }
+    public func basis(_ nowMs: Int64) -> Basis {
+        if recordingBasis != nil { return .recording }
+        if setup.chosenCharger != nil { return .manual }
+        let detected = detection.selected(setup.profile, nowMs) ?? learned.selected(setup.profile, nowMs)
+        return detected != nil ? .detected : .unknown
+    }
+
     /// chargerBasis RECORDING: the recording's label when it counts as a charger (ChargeAutoRecordPolicy.countsAsCharger).
     var recordingBasis: Setup.Recording? {
         guard let recording = setup.recording, ChargeAutoRecordPolicy.countsAsCharger(recording.source) else { return nil }

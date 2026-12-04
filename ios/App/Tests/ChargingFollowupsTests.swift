@@ -29,4 +29,20 @@ final class ChargingFollowupsTests: XCTestCase {
         XCTAssertTrue(root.path.hasPrefix(FileManager.default.temporaryDirectory.path))
         XCTAssertNotEqual(root.standardizedFileURL, RideController.applicationSupport().standardizedFileURL)
     }
+
+    /// #780 r1 F06/F04: the Charger row as MainActivity's chargerLine shows it.
+    func testTheChargerRowNamesTheFamilyInUseAndWhy() {
+        let label = ChargerRow.shown(effective: .highSpeed, basis: .recording, savedAuto: false, locked: true)
+        XCTAssertEqual(label.value, L.chargerHighSpeed)
+        XCTAssertEqual(label.sub, L.chargerRecordingLabel, "the owner's recording label: stop to change")
+        let detectedRecording = ChargerRow.shown(effective: .stock, basis: .recording, savedAuto: true, locked: false)
+        XCTAssertEqual(detectedRecording.value, L.chargerAutoFamily(L.chargerStock))
+        XCTAssertEqual(detectedRecording.sub, L.chargerDetected)
+        let otherScooterRecording = ChargerRow.shown(effective: .stock, basis: .manual, savedAuto: false, locked: true)
+        XCTAssertEqual(otherScooterRecording.sub, L.chargerStopRecording)
+        let manual = ChargerRow.shown(effective: .stock, basis: .manual, savedAuto: false, locked: false)
+        XCTAssertEqual(manual.value, L.chargerStock)
+        XCTAssertNil(manual.sub)
+        XCTAssertEqual(ChargerRow.shown(effective: nil, basis: .unknown, savedAuto: true, locked: false).value, L.chargerAutomatic)
+    }
 }

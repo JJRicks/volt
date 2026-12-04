@@ -198,8 +198,11 @@ struct ChargeHistoryPage: View {
     static let recordAnchor = "charge-invite-record-this"
 
     var body: some View {
-        VoltPage(title: L.chargeHistoryPageTitle) {
-            ChargeHistoryContent(charges: model.charges, model: model, recordOnOpen: recordOnOpen)
+        // The reader wraps the page's scroll view, so the invite's Record this charge can bring its row on screen.
+        ScrollViewReader { scroll in
+            VoltPage(title: L.chargeHistoryPageTitle) {
+                ChargeHistoryContent(charges: model.charges, model: model, recordOnOpen: recordOnOpen, scroll: scroll)
+            }
         }
         .navigationTitle("")
     }
@@ -218,6 +221,7 @@ private struct ChargeHistoryContent: View {
     @ObservedObject var charges: ChargeRecordingController
     let model: AppModel
     var recordOnOpen = false
+    var scroll: ScrollViewProxy?
     @State private var recordHandled = false
     @State private var flashing = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -230,29 +234,26 @@ private struct ChargeHistoryContent: View {
 
     var body: some View {
         let profile = model.activeScooter?.id.uuidString
-        // The reader lets the invite's Record this charge bring its row on screen (VoltPage holds the scroll view).
-        ScrollViewReader { scroll in
-            VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
-                VoltSectionLabel(text: L.learnedLabel)
-                LearnedBatterySection(summaries: charges.learnedSummaries(profile))
-                VoltSectionLabel(text: L.chargeRecordingLabel)
-                // The charger estimates use, and its one home (Charger for estimates), as MoreScreen's charger link row.
-                if let connection = model.connection, ChargerRow.offered(connection) {
-                    chargeGroupCard { ChargerRow(connection: connection) }
-                }
-                LearningStatusCard(charges: charges, model: model)
-                captureGroup
-                Text(statusLine)
-                    .font(VoltType.caption.font)
-                    .foregroundStyle(VoltPalette.muted)
-                    .padding(.horizontal, 4)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("charge-capture-status")
-                dataGroup(profile)
-                if let message { MessageCard(text: message) }
+        VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
+            VoltSectionLabel(text: L.learnedLabel)
+            LearnedBatterySection(summaries: charges.learnedSummaries(profile))
+            VoltSectionLabel(text: L.chargeRecordingLabel)
+            // The charger estimates use, and its one home (Charger for estimates), as MoreScreen's charger link row.
+            if let connection = model.connection, ChargerRow.offered(connection) {
+                chargeGroupCard { ChargerRow(connection: connection) }
             }
-            .onAppear { if recordOnOpen && !recordHandled { recordHandled = true; DispatchQueue.main.async { openRecord(scroll) } } }
+            LearningStatusCard(charges: charges, model: model)
+            captureGroup
+            Text(statusLine)
+                .font(VoltType.caption.font)
+                .foregroundStyle(VoltPalette.muted)
+                .padding(.horizontal, 4)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("charge-capture-status")
+            dataGroup(profile)
+            if let message { MessageCard(text: message) }
         }
+        .onAppear { if recordOnOpen && !recordHandled { recordHandled = true; DispatchQueue.main.async { openRecord() } } }
         .sheet(isPresented: $asking) { RecordChargeSheet(model: model, charges: charges) }
         .renderOpens(ChargeRenderFlags.list) { ChargeRecordingsView(charges: charges, profile: model.activeScooter?.id.uuidString ?? "") }
         .onAppear { if ChargeRenderFlags.recordSheet { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { asking = true } } }
@@ -277,9 +278,9 @@ private struct ChargeHistoryContent: View {
     }
 
     /// The invite's Record this charge: the row on screen, then its question or a flash with the reason.
-    private func openRecord(_ scroll: ScrollViewProxy) {
-        if reduceMotion { scroll.scrollTo(ChargeHistoryPage.recordAnchor, anchor: .center) }
-        else { withAnimation(.easeInOut(duration: 0.28)) { scroll.scrollTo(ChargeHistoryPage.recordAnchor, anchor: .center) } }
+    private func openRecord() {
+        if reduceMotion { scroll?.scrollTo(ChargeHistoryPage.recordAnchor, anchor: .center) }
+        else { withAnimation(.easeInOut(duration: 0.28)) { scroll?.scrollTo(ChargeHistoryPage.recordAnchor, anchor: .center) } }
         let next = ChargeHistoryPage.recordOnOpen(recording: charges.recording, unavailable: charges.unavailable(),
                                                   scooterChosen: model.activeScooter != nil)
         if let shown = next.message { message = shown }
@@ -403,7 +404,8 @@ private struct LearningStatusCard: View {
     var body: some View {
         let profile = model.activeScooter?.id.uuidString ?? ""
         let c = model.connection
-        let effective: ChargeSessionStore.Charger? = c?.chosenCharger ?? c?.chargeEstimator?.charger(c?.nowMs ?? 0)
+        // effectiveChargeCharger: a running recording's label first, then the setting, then detection.
+        let effective: ChargeSessionStore.Charger? = c?.chargeEstimator?.charger(c?.nowMs ?? 0) ?? c?.chosenCharger
         let qualified = charges.loading ? -1 : effective.flatMap { charges.snapshot?.curve(profile, $0)?.qualifiedSessions } ?? 0
         let scope = qualified < 0 ? "" : effective == nil ? TextCatalog.string("more_dev_not_applied")
             : effective == .stock ? TextCatalog.string("more_dev_stock_charges") : TextCatalog.string("more_dev_fast_charges")
