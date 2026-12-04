@@ -62,8 +62,6 @@ struct VoltDashboard: View {
 
     static let lockBarID = "lock-bar"
     private var columns: Int { typeSize.isAccessibilitySize ? 1 : typeSize >= .xxLarge ? 2 : 3 }
-    /// WideLayout.wide for the window's width at Volt's text size: the expanded bank.
-    private var wideBank: Bool { window.width > 0 && WideLayout.wide(widthDp: Int(window.width), textScale: Float(WidgetsGrid.textScale(typeSize))) }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -132,8 +130,6 @@ struct VoltDashboard: View {
         #endif
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { if widgets != nil { WidgetsDock() } }
-        // The dashboard's bank follows the window (DashboardScreen: ui.wideLayout()): landscape edits never touch portrait's.
-        .onChange(of: wideBank, initial: true) { _, wide in widgets?.useBank(expanded: wide) }
         // The window's size, system bars included (Android 15's Configuration.screenWidthDp/screenHeightDp): TopArea.
         .onGeometryChange(for: CGSize.self) { p in
             CGSize(width: p.size.width + p.safeAreaInsets.leading + p.safeAreaInsets.trailing,

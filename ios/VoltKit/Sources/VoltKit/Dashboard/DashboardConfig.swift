@@ -205,17 +205,7 @@ public final class DashboardConfig {
 
     let store: DashboardStore
     let storageKey: String, slotKeyPrefix: String, emptyExampleKey: String
-    /// Which bank this screen edits and shows (DashboardScreen: ui.wideLayout()); the iPhone turning changes it.
-    public private(set) var expanded: Bool
-
-    /// A rotation or text-size change moved the screen across WideLayout's line: Android builds the screen again with
-    /// the other bank; here the same dashboard switches to it. True when it changed.
-    @discardableResult
-    public func useBank(expanded wide: Bool) -> Bool {
-        guard wide != expanded else { return false }
-        expanded = wide
-        return true
-    }
+    public let expanded: Bool
     public internal(set) var widgets: [Widget] = []
     var modelTiles: [String]
     /// New widgets' random ids (UUID.randomUUID) and the example's (DashboardExampleIds.create).

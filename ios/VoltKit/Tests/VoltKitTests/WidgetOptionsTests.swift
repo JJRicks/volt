@@ -123,33 +123,4 @@ final class WidgetOptionsTests: XCTestCase {
         XCTAssertFalse(DashboardRestoreUndo.resume(DashboardConfig(store: store, profileId: "p1"), editing: true, history: try DashboardEditHistory()))
         XCTAssertFalse(DashboardRestoreUndo.pending(config))
     }
-
-    /// tests/WideLayoutTest.java's edges.
-    func testWideLayoutMatchesTheJavaTest() {
-        XCTAssertTrue(WideLayout.wide(widthDp: 725, textScale: 1))
-        XCTAssertFalse(WideLayout.wide(widthDp: 725, textScale: 1.15))
-        XCTAssertTrue(WideLayout.wide(widthDp: 650, textScale: 1))
-        XCTAssertFalse(WideLayout.wide(widthDp: 649, textScale: 1))
-        XCTAssertTrue(WideLayout.wide(widthDp: 910, textScale: 1.4))
-        XCTAssertFalse(WideLayout.wide(widthDp: 909, textScale: 1.4))
-        XCTAssertTrue(WideLayout.wide(widthDp: 748, textScale: 1.15))
-        XCTAssertFalse(WideLayout.wide(widthDp: 747, textScale: 1.15))
-        XCTAssertTrue(WideLayout.wide(widthDp: 650, textScale: .nan), "an unreadable scale counts as 1")
-    }
-
-    /// The bank follows the screen: an edit in the expanded bank leaves the compact one as it was.
-    func testEachBankKeepsItsOwnPlacement() throws {
-        let config = DashboardConfig(store: MemoryDashboardStore(), profileId: "p")
-        let widget = try XCTUnwrap(config.widgets.last)
-        let compact = config.layout(2, nil).first { $0.id == widget.id }
-        XCTAssertTrue(config.useBank(expanded: true))
-        XCTAssertFalse(config.useBank(expanded: true), "already there")
-        let history = try DashboardEditHistory()
-        let grid = DashboardEdits.GridContext(columns: 2, widthDp: 800, textScale: 1)
-        DashboardEdits.move(config, widget, column: 0, row: 0, grid: grid, displayed: config.layout(2, nil), history: history)
-        XCTAssertEqual(config.layout(2, nil).first { $0.id == widget.id }?.y, 0)
-        config.useBank(expanded: false)
-        XCTAssertEqual(config.layout(2, nil).first { $0.id == widget.id }, compact, "portrait's placement untouched")
-    }
 }
-
