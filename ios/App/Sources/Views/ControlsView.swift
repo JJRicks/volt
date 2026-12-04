@@ -100,14 +100,15 @@ private struct ControlsCard: View {
         switch item {
         case .row(let row):
             if ControlRowWords.inline(row.key, choice: row.kind == .choice) {
-                if row.key.hasSuffix("_pattern") { InlinePatternRow(row: row, connection: connection) }
-                else { InlineColorRow(row: row, connection: connection) }
+                // Search lands on them by their key, as on ControlRowView (Android tags the inline rows the same way).
+                if row.key.hasSuffix("_pattern") { InlinePatternRow(row: row, connection: connection).searchAnchor(row.key) }
+                else { InlineColorRow(row: row, connection: connection).searchAnchor(row.key) }
             } else {
                 ControlRowView(row: row, connection: connection)
             }
         case .link(let page): SettingsLinkRow(title: HubPages.title(page) ?? page, route: Route(page))
-        case .headlight: HeadlightInfoRow()
-        case .clock(let clock): ClockSyncRow(clock: clock, connection: connection)
+        case .headlight: HeadlightInfoRow().searchAnchor(HubSearchTables.rowHeadlightInfo)
+        case .clock(let clock): ClockSyncRow(clock: clock, connection: connection).searchAnchor(HubSearchTables.rowClockSync)
         }
     }
 }
@@ -185,6 +186,16 @@ extension ControlsView {
 
     /// The page's cards (ControlsPages.cards) with what this model shows: its rows (the top speed card is drawn on its
     /// own above them) and the links to sub-pages that have rows (ControlsPages.linkShown). Empty cards are left out.
+    /// Whether Lights & sound draws its Headlight row for this snapshot, as body builds it (search's gate for that row).
+    static func drawsHeadlight(_ controls: ControlPanel.Snapshot) -> Bool {
+        let snapshot = controls.shown(units: UnitPreferences.unitsDefault)
+        let rows = snapshot.sections.filter { $0.page == HubPages.lights }.flatMap(\.rows)
+        let shown = Set(snapshot.sections.flatMap { s in s.rows.map(\.key) })
+        return cards(HubPages.lights, rows: rows, shown: shown).contains { card in
+            card.contains { if case .headlight = $0 { return true } else { return false } }
+        }
+    }
+
     static func cards(_ page: String, rows: [ControlPanel.Row], shown: Set<String>, clock: ControlPanel.ClockRow? = nil) -> [[Item]] {
         let byKey = Dictionary(rows.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
         let links = Set(subPages(page, shown: shown))
