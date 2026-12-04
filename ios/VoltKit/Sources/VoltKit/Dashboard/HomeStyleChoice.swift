@@ -19,6 +19,17 @@ public enum HomeStyleChoice {
         return origin == originUpdate
     }
 
+    /// What the app stores at launch while no style is (HomeStyleChoice's seed; Android's HomeStyle.reseed, and setup's
+    /// end for a new installation, which on the iPhone is the first launch: no setup step asks for a style). A known
+    /// origin is never re-decided (install gives Clean, update Widgets); none at all is a new installation: Clean,
+    /// unchosen, origin install, as Android stores for a new phone whose setup skipped the style. A stored style is left.
+    /// So a restore meets the style and origin Android's restore rules expect (#745 review: pre-Hub restores).
+    public static func seed(storedStyle: String?, storedOrigin: String?) -> [(String, String)] {
+        guard storedStyle == nil else { return [] }
+        if storedOrigin == originUpdate { return [(key, widgets)] }
+        return [(key, clean), (originKey, originInstall)]
+    }
+
     /// HomeStyle.pickedOrigin(storedOrigin, styleStored): the origin an explicit pick records.
     public static func pickedOrigin(_ storedOrigin: String?, styleStored: Bool) -> String {
         if storedOrigin == originInstall || storedOrigin == originUpdate { return storedOrigin! }

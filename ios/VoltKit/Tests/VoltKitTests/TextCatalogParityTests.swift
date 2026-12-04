@@ -61,7 +61,7 @@ final class TextCatalogParityTests: XCTestCase {
         let languages = json["languages"] as! [String]
         var withCases: [String: Set<String>] = [:]
         for item in json["cases"] as! [[String: Any]] { withCases[item["lang"] as! String, default: []].insert(item["key"] as! String) }
-        let plain = json["plainKeys"] as! [String: String]
+        let plain = try XCTUnwrap(json["plainKeys"] as? [String: String], "text-v1.json has no plainKeys (an old file: run tests/parity-export.sh)")
         let key = try XCTUnwrap(plain.keys.sorted().first { $0.hasPrefix("common_") } ?? plain.keys.sorted().first)
         var changed = plain; changed[key] = String(repeating: "0", count: 64)
         XCTAssertEqual(Self.plainMismatches(changed, languages: languages, withCases: withCases).map { String($0.prefix(5 + key.count)) }, ["text \(key)"])

@@ -40,18 +40,19 @@ struct SetupConnectView: View {
 
     var body: some View {
         if let connection {
-            SetupConnectAttempt(connection: connection, made: session.made, retry: retry, otherWay: otherWay) {
+            SetupConnectAttempt(connection: connection, made: session.made, fromAccount: session.fromAccount, retry: retry, otherWay: otherWay) {
                 // Ready: on to You're connected, once.
                 if router.path.last != .setup(.done) { router.path.append(.setup(.done)) }
             }
         } else {
             SetupPage(page: .connect, title: SetupText.connectTitle) {
+                // Above the scan list, which at large text fills the screen: a refused pick is seen where it was made.
+                if let error = session.error {
+                    Text(error).font(VoltType.body.weight(.semibold).font).foregroundStyle(VoltPalette.accentText).padding(.top, 10)
+                }
                 if session.scooterID == nil {
                     VStack(spacing: VoltMetrics.cardGap) { SetupScanList(pick: pick) }
                         .padding(.top, SetupLayout.checklistTop)
-                }
-                if let error = session.error {
-                    Text(error).font(VoltType.body.weight(.semibold).font).foregroundStyle(VoltPalette.accentText).padding(.top, 10)
                 }
             }
             .onAppear { if RenderMode.isOff, session.scooterID == nil { hub.startScan() } }
@@ -81,7 +82,14 @@ struct SetupConnectView: View {
             pendingAtRisk = (s, pending)
             return
         }
-        guard SetupConnectView.add(s, model: model, session: session) != nil else { return }
+        guard SetupConnectView.add(s, model: model, session: session) != nil else {
+            // #773 r3 (11): a key update found a key waiting only once this setup's own scooter was set aside (it was
+            // left out of the check above): the same confirmation, not a silent stop.
+            if session.error == nil, let key = session.key, !session.made, let pending = model.pendingKeyAtRisk(s, keyText: key) {
+                pendingAtRisk = (s, pending)
+            }
+            return
+        }
         hub.stopScan()
     }
 
@@ -93,6 +101,7 @@ struct SetupConnectView: View {
     static func add(_ s: ScanSighting, model: AppModel, session: SetupSession, pendingKeySaved: Bool = false) -> SavedScooter? {
         guard let key = session.key else { return nil }
         session.error = nil
+        session.notice = nil
         if let why = model.scooterChangeUnavailable() { session.error = why; return nil }
         // A scooter already saved: a key Volt made never goes to it (it has an owner); a typed, scanned or file key
         // updates its key through Add a scooter's pending path (keyUpdate).
@@ -104,6 +113,11 @@ struct SetupConnectView: View {
             session.error = TextCatalog.string("ble_failed_new_key_elsewhere")
             return nil
         }
+        // The same for an account number's key tied to the scooter it went to (AccountKeyOffers), on any route.
+        if accountTiedElsewhere(s, key: key, model: model, session: session) {
+            session.error = TextCatalog.string("ble_failed_new_key_elsewhere")
+            return nil
+        }
         // The made key couldn't be taken back (the Keychain refused the delete): the restored profile keeps it, in the
         // owner's role, and the pick saves nothing (#789 r2).
         guard releaseMadeKeyless(s, model: model, session: session) else {
@@ -112,6 +126,7 @@ struct SetupConnectView: View {
         }
         if case .handled(let scooter) = toSaved(s, key: key, model: model, session: session, pendingKeySaved: pendingKeySaved) { return scooter }
         if let reused = reuseOrRelease(s, key: key, model: model, session: session) {
+            if session.fromAccount { AppBackupStorage.keyRouteSaved(defaults: model.settings, reused.id, route: KeyRoute.ACCOUNT_ID) }
             session.scooterID = reused.id
             model.connect(reused.id, addPick: s.id, fresh: true)
             return reused
@@ -120,17 +135,31 @@ struct SetupConnectView: View {
         // saved scooter like any other, on the key-update path, never a second entry for the same scooter.
         if case .handled(let scooter) = toSaved(s, key: key, model: model, session: session, pendingKeySaved: pendingKeySaved) { return scooter }
         let id = UUID()
-        let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
-        if session.made, !NewOwnerKey.recordNew(records, profileId: id.uuidString) {
+        // A made key's record, or an account key's (AccountKeyOffers), before the scooter exists: the connection ties it
+        // to the scooter before the owner check, so a retry knows whether that scooter may hold it.
+        let records: NewOwnerKey.Records = session.made ? NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
+            : AccountKeyOffers.Records(model.settings)
+        let recorded = session.made || session.fromAccount
+        if recorded, !NewOwnerKey.recordNew(records, profileId: id.uuidString) {
             session.error = SetupText.newSaveFailed
             return nil
         }
         let scooter: SavedScooter
         do { scooter = try model.add(s, keyText: key, name: session.name, id: id, role: session.givenRole) } catch {
-            if session.made { _ = try? records.write(NewOwnerKey.key(id.uuidString), nil) }
+            if recorded { _ = try? records.write(NewOwnerKey.key(id.uuidString), nil) }
             session.error = L.saveFailed
             return nil
         }
+        // model.add matched a saved scooter after all: it took the key the pending way. It isn't this setup's own, and
+        // the record written for the unused ID goes.
+        if scooter.id != id {
+            if recorded { _ = try? records.write(NewOwnerKey.key(id.uuidString), nil) }
+            session.scooterID = scooter.id
+            model.connect(scooter.id, addPick: s.id, fresh: true)
+            return scooter
+        }
+        // How the key reached Volt (KeyRoute), for backups: only the account number route saves one on the iPhone so far.
+        if session.fromAccount { AppBackupStorage.keyRouteSaved(defaults: model.settings, scooter.id, route: KeyRoute.ACCOUNT_ID) }
         session.createdID = scooter.id
         session.scooterID = scooter.id
         model.connect(scooter.id, addPick: s.id, fresh: true)
@@ -143,6 +172,13 @@ struct SetupConnectView: View {
     enum SavedPick { case notSaved, handled(SavedScooter?) }
     static func toSaved(_ s: ScanSighting, key: String, model: AppModel, session: SetupSession, pendingKeySaved: Bool) -> SavedPick {
         guard savedElsewhere(s, model: model, session: session) else { return .notSaved }
+        // The account number's key (AccountKeyPick): Volt already has it, has another accepted one, or the saved one never
+        // passed (keyUpdate's pending way). Also for this setup's own scooter once released but kept (a key it went to may
+        // be on the scooter): a saved scooter then, never adopted again as this setup's own (#773 r3).
+        let own = unaccepted(session.createdID, model: model)?.id
+        if session.fromAccount, let pick = AccountKeyPick.of(s, key: key, model: model, excluding: own) {
+            return .handled(accountPick(s, pick, key: key, model: model, session: session, pendingKeySaved: pendingKeySaved))
+        }
         guard session.made else { return .handled(keyUpdate(s, key: key, model: model, session: session, pendingKeySaved: pendingKeySaved)) }
         // Not while another key waits for it (#785 r1): the owner check would offer that one, not the made key.
         if let id = session.madeKeylessID, let p = model.store.scooter(id), model.keys.keyText(for: id) == key,
@@ -322,6 +358,20 @@ struct SetupConnectView: View {
         var p = created
         let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
         let record = records.get(NewOwnerKey.key(created.id.uuidString))
+        // A key from an account number (AccountKeyOffers): tied to the scooter it went to, with no answer, that scooter
+        // may hold it (an unowned one takes the first owner key it hears), so the scooter stays whole, key, identifier
+        // and address, and Volt can still reach it; never offered, or refused by every scooter it went to, it goes.
+        let accountRecords = AccountKeyOffers.Records(model.settings)
+        let accountRecord = accountRecords.get(NewOwnerKey.key(created.id.uuidString))
+        if accountRecord != nil {
+            if AccountKeyOffers.releasable(accountRecord) && !model.keys.hasPending(for: created.id) {
+                try? model.keys.remove(for: created.id)
+                model.store.remove(created.id)
+                _ = try? accountRecords.write(NewOwnerKey.key(created.id.uuidString), nil)
+            }
+            session.createdID = nil
+            return
+        }
         let removable = record == nil || NewOwnerKey.removable(offered: NewOwnerKey.offered(record), accepted: false)
         if removable && !model.keys.hasPending(for: created.id) {
             try? model.keys.remove(for: created.id)
@@ -333,6 +383,17 @@ struct SetupConnectView: View {
             model.store.put(p)
         }
         session.createdID = nil
+    }
+
+    /// This setup's account key would go to a scooter other than the one it is tied to: the same key re-picked for
+    /// another scooter (reuse would point the profile there) while the first may hold it.
+    static func accountTiedElsewhere(_ s: ScanSighting, key: String, model: AppModel, session: SetupSession) -> Bool {
+        // Any route (#773 r3, 13): the official app's QR code carries the same account key.
+        guard let created = unaccepted(session.createdID, model: model),
+              model.keys.keyText(for: created.id) == OwnerKeyText.normalize(key) else { return false }
+        let tie = NewOwnerKey.tie(AccountKeyOffers.Records(model.settings).get(NewOwnerKey.key(created.id.uuidString)))
+        let address = s.address?.text ?? NewOwnerKey.peripheralAddress(s.id.uuidString)
+        return !tie.isEmpty && !FindNearby.sameAddress(tie, address)
     }
 
     private func retry() { Self.tryAgain(model: model, session: session) }
@@ -356,6 +417,7 @@ struct SetupConnectView: View {
     private func otherWay() {
         model.disconnect()
         session.scooterID = nil
+        session.notice = nil
         // Back from the path page still returns where setup was opened (My scooters, Settings), as Cancel does.
         router.path = session.returnPath + [.setup(.path)]
     }
@@ -415,6 +477,7 @@ struct SetupNotice: View {
 struct SetupConnectAttempt: View {
     @ObservedObject var connection: ScooterConnection
     let made: Bool
+    var fromAccount = false
     let retry: () -> Void
     let otherWay: () -> Void
     let ready: () -> Void
@@ -428,9 +491,13 @@ struct SetupConnectAttempt: View {
         let refused = made && why == L.failure(.ownerRejected(1))
         let footer = SetupLayout.connectFooter(busy: busy, tried: true, refusedMadeKey: refused)
         SetupPage(page: .connect, title: Self.title(state, connection: connection)) {
+            // "Volt already has this key for <name>" (the account number route's pick of a saved scooter).
+            if let notice = session.notice {
+                Text(notice).font(VoltType.body.weight(.semibold).font).foregroundStyle(VoltPalette.text).padding(.top, 10)
+            }
             SetupConnectProgress(connection: connection).padding(.top, SetupLayout.checklistTop)
             if let why {
-                Text(refused ? SetupText.newRefused : why)
+                Text(Self.stoppedText(why, made: made, fromAccount: fromAccount))
                     .font(VoltTypeSpec(.regular, CGFloat(SetupLayout.statusSize), .footnote).font)
                     .lineSpacing(2)
                     .foregroundStyle(VoltPalette.muted)
@@ -453,6 +520,16 @@ struct SetupConnectAttempt: View {
             }
         }
         .onChange(of: connection.phase, initial: true) { _, phase in if phase == .ready { ready() } }
+    }
+
+    /// The stop's words: a refused made key says the scooter has an owner; a refused key from an account number says
+    /// nothing changed on the scooter and to check the number; anything else as the connection says it.
+    static func stoppedText(_ why: String, made: Bool, fromAccount: Bool) -> String {
+        // A refused pending key on the account route: the earlier key never passed either (#773 r3, 9).
+        if fromAccount && why == L.keptPreviousKey { return SetupText.accountRefused }
+        guard why == L.failure(.ownerRejected(1)) else { return why }
+        if made { return SetupText.newRefused }
+        return fromAccount ? SetupText.accountRefused : why
     }
 
     /// Android's busy: not ready, and connecting or linked. A stopped or closed attempt isn't.

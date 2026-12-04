@@ -143,7 +143,11 @@ Settings come from `ModelRegistry`'s per-model rules, with no fallback to the UT
 **How writes are gated.** The app asks the session for a model, control and value (`Session.change(_:to:)`,
 `lock(_:)`). `ControlWriter` asks `MutationGate` (`CapabilityResolver` on this model's rule, fresh status, the motion
 check and the value's domain) and only then builds the frame, through `WireCommands`, whose `WriteOpcode` has no case
-for releasing the scooter (0x50), the PIN (0x63, 0x7A), proximity unlock (0x61), firmware, unbind or reset. The
+for releasing the scooter (0x50), the PIN (0x63, 0x7A), proximity unlock (0x61), firmware, unbind or reset. The Security
+page's writes have their own path (`SecurityWrites.swift`): `Session.readPin`, `setPin`, `enablePin`, `setProximity` and
+`releaseOwner`, each through its own `MutationGate` kind (PIN_READ, PIN_SET, PIN_ENABLE, PROXIMITY, RELEASE: Java's rules,
+`CapabilityResolver.decideRelease` included) and BleController's checks before sending, sealed to its own opcode; firmware,
+unbind and reset still have none. The
 result is a `MutationFrame` with no public initialiser, sent as `OutboundFrame.change`: the session sends one at a
 time, checks it again just before it goes, lets nothing but reads, the owner check and that one change through
 `MutationGate.mayTransmit`, and confirms it by reading the setting back. volt-probe's `ReadOnlyAllowList` is unchanged
@@ -199,6 +203,14 @@ and refuses every such frame.
   value (not finite, beyond a four-byte field (2^32), a percentage outside 0...100) is dropped on restore.
 - **The advertised model ID comes from the manufacturer data**, which iOS hands over already parsed. Android's fallback
   to raw scan-record bytes has no counterpart.
+- **Owner key from the NAVEE account number (iPhone only).** Setup's Enter owner key links to "Use your NAVEE account
+  number": the rider types their own account's user ID, read with an HTTPS capture app from the App Store, and
+  `AccountNumberKey` makes the key NAVEE's app sends (six big-endian bytes, 0x88 on top when the number leaves it zero:
+  NewOwnerKey.java). The profile saves `key_route` `account_id`, which Android keeps as a newer Volt's word. The app
+  gives one sentence and links to the steps in [docs/iphone-account-number.md](../docs/iphone-account-number.md)
+  (`AccountNumberKey.guideURL`): App Review guideline 2.4.4 rules out an in-app walkthrough of trusting a
+  certificate. Volt makes no network call for it, and the number is never logged or kept. Android has its own capture
+  routes, and NAVEE's Android app doesn't trust user-installed certificates by default.
 - **Sub-pages close after a minute away** as Android's (`Areas/SubPageAway.swift`), with the iPhone's counterparts of
   its exceptions: setup and Add a scooter, anything Volt presents over its window (Android's own dialogs), a ride's
   details (a dialog on Android, a page here), and a page that just opened another app. A restart always opens Home:

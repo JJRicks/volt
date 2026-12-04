@@ -168,7 +168,7 @@ while IFS=$'\t' read -r _ target || [[ -n "$target" ]]; do
 done < <(grep -v '^#' "$TEST_DIR/parity-exports.tsv")
 # Widgets Home's cases (ParityExportDashboard) run the real DashboardConfig, with a test-only copy of Android's org.json.
 sources+=("$TEST_DIR"/json-stubs/org/json/*.java)
-for name in DashboardConfig DashboardLayout DefaultDashboard AllWidgetsDashboard DashboardExampleIds RecorderTap ModelTiles Fmt; do sources+=("$APP_DIR/src/com/jjricks/volt/$name.java"); done
+for name in DashboardConfig DashboardLayout DashboardEditHistory DefaultDashboard AllWidgetsDashboard DashboardExampleIds RecorderTap ModelTiles Fmt; do sources+=("$APP_DIR/src/com/jjricks/volt/$name.java"); done
 # The connection policy's cases (ParityExportConnection) need Android's WorkReasons.
 sources+=("$APP_DIR/src/com/jjricks/volt/WorkReasons.java")
 # Its range and rides cases (tests/ParityExportRides.java; LiveRangeScenarios, RideText and RangeFigure come from the lists above and below).

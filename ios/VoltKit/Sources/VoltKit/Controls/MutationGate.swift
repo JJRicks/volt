@@ -3,11 +3,17 @@
 // boundary, so a path that skips check() fails closed. Pure; it builds no frames.
 // Parity: ios/Parity/controls-v1.json ("gate", "transmit").
 //
-// Kinds ported: SET (the lock and settings), CHARGE_START and CLOCK. Not ported, deliberately: the PIN kinds (PIN_SET,
-// PIN_ENABLE, PIN_READ), BOND, PROXIMITY and RELEASE. The iPhone has no path that could send those frames.
+// Every kind is ported. The PIN kinds (PIN_SET, PIN_ENABLE, PIN_READ), BOND, PROXIMITY and RELEASE are the Security
+// page's (Session's security writes, ControlWriter's admit functions); Java's rules, order and refusals as they are.
 
 public enum MutationGate {
-    public enum Kind: String, CaseIterable, Sendable { case set = "SET", chargeStart = "CHARGE_START", clock = "CLOCK" }
+    /// RELEASE: the owner's Release this scooter (OwnerRelease, feature OwnerRelease.KEY), only from the owner's tap.
+    public enum Kind: String, CaseIterable, Sendable {
+        case set = "SET", chargeStart = "CHARGE_START", clock = "CLOCK", pinSet = "PIN_SET", pinEnable = "PIN_ENABLE", pinRead = "PIN_READ"
+        case bond = "BOND", proximity = "PROXIMITY", release = "RELEASE"
+        /// The kinds a setting row, the charge start and the clock use (controls-v1.json's gate sweep).
+        public static let plain: [Kind] = [.set, .chargeStart, .clock]
+    }
     /// EXPERIMENTAL: a change from Experimental controls, admitted only through the experimental rule (Lab variants).
     /// AUTOMATIC_KEEP_ON: "Keep the scooter on while charging" raising or restoring the lock duration.
     public enum Origin: String, CaseIterable, Sendable {
@@ -26,16 +32,19 @@ public enum MutationGate {
         public var description: String { "\(kind.rawValue) \(feature)=\(value) \(origin.rawValue)" }
     }
 
-    /// Kind → control: CHARGE_START "charge_start", CLOCK "clock_sync".
+    /// Kind → control: CHARGE_START "charge_start", CLOCK "clock_sync", PIN_* "pin", BOND/PROXIMITY "proximity_key".
     static func feature(_ kind: Kind, _ key: String) -> String {
         switch kind {
         case .chargeStart: return "charge_start"
         case .clock: return "clock_sync"
-        case .set: return key
+        case .pinSet, .pinEnable, .pinRead: return "pin"
+        case .bond, .proximity: return "proximity_key"
+        case .set, .release: return key
         }
     }
 
     public static func check(_ r: Request, _ d: DeviceDescriptor?, _ s: StatusFields?, _ rt: CapabilityResolver.Runtime?) -> CapabilityResolver.Decision {
+        if r.kind == .release { return release(r, d, s, rt) }
         if r.origin == .guidedTest || r.origin == .guidedRestore { return guided(r, d, s, rt) }
         if r.origin == .experimental { return experimental(r, d, s, rt) }
         var decision: CapabilityResolver.Decision
@@ -46,6 +55,13 @@ public enum MutationGate {
             let f = r.feature == "clock_sync" ? nil : ScooterCommands.find(r.feature)
             if decision.available && (f == nil || f!.sensitive || f!.type == .time || f!.requiresBond || decision.variant?.lab == true) {
                 decision = CapabilityResolver.withReason(decision, .modelExcluded)
+            }
+        case .proximity: decision = CapabilityResolver.admit(r.feature, r.value, d, s, rt)
+        case .pinRead:
+            // A PIN read changes nothing on the scooter, so riding (or the scooter being switched off) does not block it.
+            decision = CapabilityResolver.decide(r.feature, d, s, rt)
+            if decision.reason == .moving || decision.reason == .noMotionReport || decision.reason == CapabilityResolver.offReason {
+                decision = CapabilityResolver.withReason(decision, .none)
             }
         default: decision = CapabilityResolver.decide(r.feature, d, s, rt)
         }
@@ -67,6 +83,14 @@ public enum MutationGate {
             return decision
         default: return decision
         }
+    }
+
+    /// Releasing the scooter has its own rule (CapabilityResolver.decideRelease), never a registry row: only the owner's
+    /// own tap (origin USER) for the release feature with its one value, 1; anything else is refused.
+    private static func release(_ r: Request, _ d: DeviceDescriptor?, _ s: StatusFields?, _ rt: CapabilityResolver.Runtime?) -> CapabilityResolver.Decision {
+        let decision = CapabilityResolver.decideRelease(d, s, rt)
+        if r.origin != .user || r.feature != OwnerRelease.KEY || r.value != 1 { return CapabilityResolver.withReason(decision, .modelExcluded) }
+        return decision
     }
 
     /// A plain Experimental controls change, on the simulator only (memory, no frames). On a scooter every try is a

@@ -253,4 +253,129 @@ final class HomeParityP1Tests: XCTestCase {
         XCTAssertNil(c.homeLockNote, "the newer change has its own result")
         XCTAssertNotEqual(DashboardState(c).lockBar.note, TextCatalog.string("ble_lock_not_ready"))
     }
+
+    /// #767 r1 F05: the card's spoken "last seen" is the battery reading's own time, not the connection's newest report
+    /// (DashboardScreen.overviewSpoken's charge.capturedWallMs). Here a status reply, with no battery in it, comes two
+    /// seconds after the last battery reading, then the link drops.
+    func testTheBatterySaysItsOwnLastSeenTime() throws {
+        let (c, clock) = simulation(.start)
+        let scooter = try XCTUnwrap(c.simulationScene?.scooter)
+        let session = scooter.session
+        let battery = try XCTUnwrap(c.diagnosticMetrics.first { $0.key == "battery_percent" })
+        scooter.session = nil                       // two seconds of reports that never arrive (under the write timeout)
+        clock.advance(2_000)
+        scooter.session = session
+        scooter.push(Int(ReadCommand.vehicle.rawValue), try XCTUnwrap(scooter.replies[.vehicle]))
+        clock.advance(100)                          // the status reply lands; no battery report yet
+        XCTAssertEqual(c.phase, .ready)
+        XCTAssertEqual(c.diagnosticMetrics.first { $0.key == "battery_percent" }?.updatedMs, battery.updatedMs, "no newer battery")
+        XCTAssertGreaterThan(c.lastSeenSessionMs, battery.updatedMs + 1_500, "a newer report")
+        c.transportLost()
+        let state = DashboardState(c)
+        XCTAssertFalse(state.r.batteryLive)
+        let seen = try XCTUnwrap(state.batterySeen)
+        let last = try XCTUnwrap(state.lastSeen)
+        let gap = Double(c.lastSeenSessionMs - battery.updatedMs) / 1000
+        XCTAssertGreaterThan(gap, 1.5)
+        XCTAssertEqual(last.timeIntervalSince(seen), gap, accuracy: 0.05, "the battery's own time, before the last report")
+        let text = DashboardState.lastSeenText(seen)
+        XCTAssertEqual(state.batterySpoken, DashboardState.overviewSpoken(level: state.r.batteryPercent, said: state.rangeSpoken,
+                                                                         seen: text.isEmpty ? nil : text))
+    }
+
+    /// #767 r1 F08: Developer options › Scene switches the rider's simulation between Parked, Riding and Charging at
+    /// once, and a scene rebuilt by a reopen keeps the choice (BleController.setSimulationScene).
+    func testTheSimulationSwitchesScenes() throws {
+        let (c, clock) = simulation(.start)
+        XCTAssertEqual(c.simulatedScene, .parked)
+        c.setSimulatedScene(.riding)
+        clock.advance(6_000)
+        XCTAssertEqual(c.simulatedScene, .riding)
+        XCTAssertGreaterThan(c.readings.speed.raw ?? 0, 0, "riding the loop")
+        c.setSimulatedScene(.charging)
+        clock.advance(3_000)
+        XCTAssertEqual(c.readings.speed.raw ?? -1, 0, "a switch stops the ride at once")
+        XCTAssertEqual(DashboardState(c).r.charging, true, "plugged in and charging")
+        c.setSimulatedScene(.parked)
+        clock.advance(3_000)
+        XCTAssertEqual(DashboardState(c).r.charging, false)
+        // A reopen after the simulated scooter closed builds a fresh one (its lock and counters start over): it starts in
+        // the charge's own scene again, never riding unlocked (#795 r1).
+        c.setSimulatedScene(.riding)
+        c.simulationScene?.scooter.close()
+        c.transportLost()
+        for _ in 0..<20 where c.phase != .ready { clock.advance(500) }
+        XCTAssertEqual(c.phase, .ready)
+        XCTAssertEqual(c.simulatedScene, .parked)
+        clock.advance(3_000)
+        XCTAssertEqual(c.readings.speed.raw ?? -1, 0, "standing")
+    }
+
+    /// #795 r1 F05 (P2): Home's overview names a reading as Android's Home does (DashboardScreen.readingCaption over
+    /// cardLabel): an unsigned current or power is "Battery current" or "Power", never with a direction, at every rung and
+    /// in what VoiceOver reads. Data keeps its own label.
+    func testHomeNamesReadingsByAndroidsCardLabel() {
+        for key in ["current_a", "power_w"] {
+            let names = VoltDashboard.cardNames(key)
+            for name in [names.full, names.normal, names.compact] {
+                XCTAssertFalse(name.contains(L.directionUnknown), "\(key): \(name)")
+                XCTAssertFalse(name.contains("(signed)"), "\(key): \(name)")
+            }
+        }
+        XCTAssertEqual(VoltDashboard.cardNames("current_a").full, TextCatalog.string("readings_current_a_short"))
+        XCTAssertEqual(VoltDashboard.cardNames("current_a").compact, TextCatalog.string("readings_current_a_compact"))
+        XCTAssertEqual(VoltDashboard.cardNames("power_w").compact, TextCatalog.string("readings_power_w_compact"))
+        XCTAssertEqual(VoltDashboard.cardNames("remaining_range_km").full, TextCatalog.string("dashboard_estimated_range"))
+    }
+
+    /// #795 r1: the battery's spoken time is the shown level's own. The session's reading once it has one; before it
+    /// reports a battery level (right after a reconnect), the kept level's own time, not the newest report's.
+    func testTheShownBatteryLevelsTimeIsSpoken() {
+        XCTAssertEqual(ScooterConnection.batteryWallMs(own: 3_000, keptShown: true, keptBattery: 1_000, kept: 2_000, restored: true), 3_000)
+        XCTAssertEqual(ScooterConnection.batteryWallMs(own: nil, keptShown: true, keptBattery: 1_000, kept: 2_000, restored: true), 1_000,
+                       "reconnected, no battery yet: the kept level's own time")
+        XCTAssertEqual(ScooterConnection.batteryWallMs(own: nil, keptShown: true, keptBattery: nil, kept: 2_000, restored: true), 2_000)
+        XCTAssertEqual(ScooterConnection.batteryWallMs(own: nil, keptShown: false, keptBattery: nil, kept: 2_000, restored: true), 2_000,
+                       "readings restored at launch")
+        XCTAssertNil(ScooterConnection.batteryWallMs(own: nil, keptShown: false, keptBattery: nil, kept: 2_000, restored: false))
+    }
+
+    /// #795 r1: a reconnect carries the earlier session's battery time over with its kept level (adopt), so it is
+    /// the battery's own time (before the last report), not the time of the link's end.
+    func testAReconnectKeepsTheBatterysOwnTime() throws {
+        let (c, clock) = simulation(.start)
+        let scooter = try XCTUnwrap(c.simulationScene?.scooter)
+        let session = scooter.session
+        let battery = try XCTUnwrap(c.diagnosticMetrics.first { $0.key == "battery_percent" })
+        scooter.session = nil
+        clock.advance(2_000)
+        scooter.session = session
+        scooter.push(Int(ReadCommand.vehicle.rawValue), try XCTUnwrap(scooter.replies[.vehicle]))
+        clock.advance(100)
+        let ownTime = try XCTUnwrap(c.shownBatteryWallMs)
+        XCTAssertGreaterThan(c.lastSeenSessionMs, battery.updatedMs + 1_500)
+        c.transportLost()
+        for _ in 0..<20 where c.phase != .ready { clock.advance(250) }
+        XCTAssertEqual(c.phase, .ready)
+        XCTAssertEqual(c.keptBatteryWallMs, ownTime, "the kept level keeps its own time over the reconnect")
+    }
+
+    /// #767 r2: a tap waiting behind another write when the link drops goes back with "Connection lost", and that note
+    /// goes once the automatic reconnect is back.
+    func testAConnectionLostNoteGoesWhenTheLinkIsBack() {
+        let (c, clock) = simulation()
+        c.simulationScene?.scooter.acknowledgesChanges = false
+        guard case .sent = c.change("charge_limit", to: 90) else { return XCTFail("charge limit refused") }
+        c.homeLockTap(false)
+        XCTAssertTrue(c.homeLockQueue.waiting, "held behind the charge limit")
+        c.transportLost()
+        clock.advance(200)
+        XCTAssertFalse(c.homeLockQueue.waiting)
+        XCTAssertEqual(c.homeLockNote, TextCatalog.string("ble_lock_connection_lost"))
+        XCTAssertEqual(DashboardState(c).lockBar.note, TextCatalog.string("ble_lock_connection_lost"), "shown while away")
+        c.simulationScene?.scooter.acknowledgesChanges = true
+        for _ in 0..<20 where c.phase != .ready { clock.advance(500) }
+        XCTAssertEqual(c.phase, .ready, "reconnected")
+        XCTAssertNil(c.homeLockNote, "the drop's note went with the reconnect")
+    }
 }

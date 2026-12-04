@@ -12,6 +12,9 @@ struct ScootersView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var router: Router
     @State private var forgetting: ScooterRow?
+    /// Release this scooter (Views/Security/ReleaseViews.swift), and the words for how a release ended or why it can't start.
+    @State private var releasing: ScooterRow?
+    @State private var releaseNote: String?
     /// Find at a new address (Views/Setup/FindNearbySheet.swift).
     @State private var finding: FindTarget?
 
@@ -37,6 +40,12 @@ struct ScootersView: View {
         guard let s = model.saved.first(where: { $0.id == id }), model.connection?.isSimulated != true,
               FindNearby.offerRow(savedMac: s.hardwareAddress, savedSerial: s.serial) else { return nil }
         return { finding = FindTarget(id: id) }
+    }
+
+    /// MoreScreen's Release tap: releaseReady first (connected to this scooter, parked, nothing waiting), else its words.
+    private func startRelease(_ row: ScooterRow) {
+        if let why = model.releaseRefusal(row.id) { releaseNote = why; return }
+        releasing = row
     }
 
     var body: some View {
@@ -81,7 +90,9 @@ struct ScootersView: View {
                                 }
                             },
                             forget: { forgetting = row },
-                            find: findAction(row.id))
+                            find: findAction(row.id),
+                            release: { startRelease(row) },
+                            held: model.releaseHeld(row.id))
             }
 
             // Connection & recording (moved here from App preferences on Android): Telemetry refresh with its value,
@@ -103,6 +114,12 @@ struct ScootersView: View {
         #if DEBUG
         // Renders only (-voltScroll bottom): the Connection & recording rows in sight.
         .defaultScrollAnchor(UserDefaults.standard.string(forKey: "voltScroll") == "bottom" ? .bottom : nil)
+        .onAppear {
+            // Renders only (-voltSecuritySheet release): Release's sheet for the first scooter.
+            if SecurityRenderScenes.sheet() == "release", let row = model.rows().first {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { releasing = row }
+            }
+        }
         .onReceive(router.$renderForget) { id in
             guard let id, let row = model.rows().first(where: { $0.id == id }) else { return }
             forgetting = row
@@ -111,6 +128,12 @@ struct ScootersView: View {
         .sheet(item: $finding, onDismiss: { if model.connection?.findPick != nil { router.path = [] } }) { target in
             FindNearbySheet(scooterID: target.id).environmentObject(model).environmentObject(model.bluetooth)
         }
+        .sheet(item: $releasing) { row in
+            ReleaseSheet(row: row) { outcome in releaseNote = AppModel.releaseWords(outcome) }
+            .environmentObject(model)
+        }
+        .alert(releaseNote ?? "", isPresented: Binding(get: { releaseNote != nil }, set: { if !$0 { releaseNote = nil } }),
+               actions: { Button(L.ok, role: .cancel) {} })
         .sheet(item: $forgetting) { row in
             ForgetSheet(row: row)
             // The sheet covers the window's overlay: "Stop the recording first" shows on the sheet itself.
@@ -232,6 +255,10 @@ struct ScooterCard: View {
     let forget: () -> Void
     /// Find at a new address, when FindNearby offers it.
     var find: (() -> Void)? = nil
+    /// Release this scooter (OwnerRelease.offered: every iPhone profile is its owner's), above Forget as on Android.
+    var release: (() -> Void)? = nil
+    /// A release of this scooter is held: its status says so while it isn't linked (MoreScreen: bleReleaseHeld).
+    var held = false
     @ScaledMetric(relativeTo: .title3) private var pictureWidth: CGFloat = VoltMetrics.scooterPictureWidth
     @ScaledMetric(relativeTo: .title3) private var pictureHeight: CGFloat = VoltMetrics.scooterPictureHeight
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -279,6 +306,7 @@ struct ScooterCard: View {
             .overlay(alignment: .topTrailing) {
                 Menu {
                     if let find { Button(FindText.entry, systemImage: "dot.radiowaves.left.and.right", action: find) }
+                    if let release { Button(SecurityText.release, systemImage: "arrow.counterclockwise", role: .destructive, action: release) }
                     Button(L.forgetThis, systemImage: "trash", role: .destructive, action: forget)
                 } label: {
                     // Android's pencil button (MoreScreen.java:1000-1004): an 18 dp glyph on a raised 48 dp square, 14 dp corners.
@@ -289,11 +317,12 @@ struct ScooterCard: View {
                         .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.raised))
                 }
                 // With Find at a new address in it, the menu is Android's Edit button; Forget alone keeps its name.
-                .accessibilityLabel(find == nil ? L.forgetThis : TextCatalog.string("more_scooters_edit_named", row.title))
+                .accessibilityLabel(find == nil && release == nil ? L.forgetThis : TextCatalog.string("more_scooters_edit_named", row.title))
             }
         }
         .contextMenu {
             if let find { Button(FindText.entry, systemImage: "dot.radiowaves.left.and.right", action: find) }
+            if let release { Button(SecurityText.release, systemImage: "arrow.counterclockwise", role: .destructive, action: release) }
             Button(L.forgetThis, systemImage: "trash", role: .destructive, action: forget)
         }
     }
@@ -306,7 +335,7 @@ struct ScooterCard: View {
         HStack(spacing: 6) {
             Circle().fill(row.live ? VoltPalette.ok : VoltPalette.muted.opacity(0.6)).frame(width: 8, height: 8)
                 .accessibilityHidden(true)
-            Text(row.status)
+            Text(held && !linked ? SecurityText.heldLine : row.status)
                 .font(VoltType.caption.font)
                 .foregroundStyle(VoltPalette.muted)
         }

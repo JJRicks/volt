@@ -1,0 +1,471 @@
+// The Security page and Release this scooter on the iPhone's connection, against the connection double (a simulated
+// scooter behind a stand-in transport, ManualScheduler): what the page's rows show, the words a tap gets, the bytes that
+// reach the double, and every way a release ends (confirmed, refused, unanswered, a quick drop by the scooter, a drop of
+// another kind) with its hold, the held question, Reconnect, and the owner-key backup rule. No radio, synthetic keys and
+// PINs only.
+
+import XCTest
+import VoltBLE
+import VoltKit
+@testable import Volt
+
+private let testKey = "860012345678"
+
+private final class DoubleTransport: ConnectionTransport {
+    weak var events: TransportEvents?
+    let scheduler: ManualScheduler
+    var candidate: ScooterCandidate?
+    var advertisedPid: String? = "25382"
+    private(set) var scooter: SimulatedScooter
+    var drop: LinkDrop?
+    private(set) var opens = 0
+
+    init(scheduler: ManualScheduler, candidate: ScooterCandidate?) {
+        self.scheduler = scheduler; self.candidate = candidate
+        scooter = SimulatedScooter(owner: testKey, style: .aes, serial: "N2538000US0000001", scheduler: scheduler)
+    }
+    var link: ScooterLink { scooter }
+    var isSimulated: Bool { false }
+    var lastDrop: LinkDrop? { drop }
+    func open() {
+        opens += 1
+        // A scooter whose link a session closed answers nothing more: a new link is a fresh one (as a reconnect is).
+        if scooter.closed { scooter = SimulatedScooter(owner: testKey, style: .aes, serial: "N2538000US0000001", scheduler: scheduler) }
+        events?.transportConnecting()
+        scheduler.after(100) { [weak self] in self?.events?.transportReady() }
+    }
+    func attach(_ session: Session) { scooter.session = session }
+    func shutdown() {}
+}
+
+final class SecurityScreensTests: XCTestCase {
+    private var suite: String!
+    private var settings: UserDefaults!
+    private var clock: ManualScheduler!
+    private var transport: DoubleTransport!
+    private var model: AppModel!
+    private var scooter: SavedScooter!
+
+    override func setUp() {
+        suite = "volt-security-tests-\(UUID().uuidString)"
+        settings = UserDefaults(suiteName: suite)!
+        clock = ManualScheduler()
+        model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+                         makeScheduler: { [unowned self] in self.clock }, policyClock: clock)
+        model.makeTransport = { [unowned self] _, _ in
+            if let t = self.transport { return t }
+            let t = DoubleTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
+            self.transport = t
+            return t
+        }
+        scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+        model.store.put(scooter)
+        try? model.keys.save(testKey, for: scooter.id)
+    }
+
+    override func tearDown() { settings.removePersistentDomain(forName: suite) }
+
+    private func t(_ key: String) -> String { TextCatalog.string(key) }
+
+    private func connect() throws -> ScooterConnection {
+        model.appVisible(true)
+        let end = Date().addingTimeInterval(30)
+        while model.rides.opening_ && Date() < end { model.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        let c = try XCTUnwrap(model.connect(scooter.id))
+        clock.advance(3_000)
+        XCTAssertEqual(c.phase, .ready)
+        return c
+    }
+
+    private func parked() {
+        transport.scooter.push(0x92, [0, 0, 0, 0, 0])
+        clock.advance(100)
+    }
+
+    /// Runs the main queue until everything posted to it before now has run (a release's completion is posted there),
+    /// 30 s at most. A fixed spin isn't enough: one run-loop wake-up serves a due timer or the main queue, not both, so
+    /// on a slow runner a slow timer can use up a short spin before the queue is served (GitHub's run of 7162c443).
+    private func flushMain() {
+        var drained = false
+        DispatchQueue.main.async { drained = true }
+        let end = Date().addingTimeInterval(30)
+        while !drained && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    }
+
+    private func securityFrames() -> [[UInt8]] {
+        transport.scooter.written.compactMap { f -> [UInt8]? in
+            switch f.kind {
+            case .pinRead: return f.bytes
+            case .change(let c) where c.security: return f.bytes
+            default: return nil
+            }
+        }
+    }
+
+    // MARK: the page's rows
+
+    func testThePinRowsFollowTheReadAndTheSetConfirms() throws {
+        let c = try connect()
+        XCTAssertTrue(c.security.owner)
+        XCTAssertEqual(c.security.pinStatus, SecurityText.pinNotRead)
+        XCTAssertNil(c.security.pinSwitch)
+        XCTAssertFalse(c.security.pinSwitchEnabled, "no switch before a read")
+        c.readPin()
+        clock.advance(200)
+        XCTAssertEqual(c.security.pinStatus, SecurityText.pinNotSet)
+        XCTAssertEqual(c.security.pinStep, 1)
+        parked()
+        XCTAssertNil(c.setPin("4821"))
+        XCTAssertEqual(c.security.pending, "pin")
+        XCTAssertTrue(c.security.pinPending)
+        clock.advance(1_000)
+        XCTAssertEqual(c.security.pinStatus, SecurityText.pinEnabled)
+        XCTAssertTrue(c.security.pinOn)
+        XCTAssertEqual(c.security.pinStep, 2)
+        XCTAssertEqual(c.securityMessage, t("ble_pin_confirmed"))
+        // What reached the double: the read, the set (0x63 [1, 1, 4, 8, 2, 1], VoltKit's frames are Java's byte for byte:
+        // SecurityParityTests), then the set's own read.
+        let frames = securityFrames()
+        XCTAssertEqual(frames.map { $0[3] }, [0x7a, 0x63, 0x7a])
+        XCTAssertEqual(frames[0].count, 7)
+        XCTAssertEqual(Array(frames[1][5..<11]), [1, 1, 4, 8, 2, 1])
+        XCTAssertEqual(c.security.footnote, SecurityText.securityNotice)
+    }
+
+    func testSetPinsLastTapSaysWhyAndSendsNothing() throws {
+        let c = try connect()
+        // Before a motion report: the session's words, inside the dialog's "didn't start" line.
+        XCTAssertEqual(c.setPin("1234"), SecurityText.pinNotStarted(t("ble_waiting_speed_report")))
+        parked()
+        transport.scooter.acknowledgesChanges = false
+        c.lock(false)
+        XCTAssertEqual(c.setPin("1234"), SecurityText.pinWait)
+        XCTAssertTrue(securityFrames().isEmpty)
+    }
+
+    func testProximityOnIsNeverOfferedWithoutAKnownPairingAndOffStillWorks() throws {
+        var status = SimulatedScooter.standardReplies(serial: "N2538000US0000001")[.vehicle]!
+        status[14] = 1 // proximity unlock on (status byte 13 bit 0)
+        let c = try connect()
+        transport.scooter.replies[.vehicle] = status
+        transport.scooter.pinReply = [0, 1, 1, 2, 3, 4]
+        clock.advance(2_100)
+        c.readPin(); clock.advance(200); parked()
+        XCTAssertEqual(c.security.proximity, 1)
+        XCTAssertFalse(c.security.paired, "iOS never says")
+        XCTAssertEqual(c.security.proximityNote, SecurityText.unknownPairingNote)
+        XCTAssertTrue(c.security.proximitySwitchEnabled, "turning it off needs no pairing")
+        XCTAssertEqual(c.pair(), true, "the iPhone explains instead of pairing")
+        c.setProximity(false)
+        clock.advance(1_000)
+        XCTAssertEqual(c.security.proximity, 0)
+        XCTAssertFalse(c.security.proximitySwitchEnabled, "on needs the pairing")
+        XCTAssertEqual(c.security.proximityReason, SecurityText.pairFirst)
+        XCTAssertEqual(securityFrames().last.map { Array($0[3...5]) }, [0x61, 1, 0])
+    }
+
+    func testTheSimulationRefusesEverySecurityTapWithAndroidsWords() throws {
+        let c = model.startSimulation()
+        clock.advance(3_000)
+        c.readPin(); XCTAssertEqual(c.securityMessage, SecurityText.pinReadSimulation)
+        c.enablePin(true); XCTAssertEqual(c.securityMessage, SecurityText.pinChangeSimulation)
+        XCTAssertEqual(c.setPin("1234"), SecurityText.pinChangeSimulation)
+        XCTAssertFalse(c.pair()); XCTAssertEqual(c.securityMessage, SecurityText.pairSimulation)
+        c.setProximity(true); XCTAssertEqual(c.securityMessage, SecurityText.proximitySimulation)
+        var outcome: OwnerRelease.Outcome?
+        c.releaseOwner { outcome = $0 }
+        flushMain()
+        XCTAssertEqual(outcome, .NOT_SENT)
+        XCTAssertEqual(c.securityMessage, SecurityText.releaseSimulation)
+        XCTAssertFalse(c.security.owner)
+    }
+
+    // MARK: Release this scooter
+
+    func testReleaseNeedsTheKeyInASavedBackupFirst() throws {
+        _ = try connect()
+        parked()
+        XCTAssertNil(model.releaseRefusal(scooter.id))
+        XCTAssertFalse(model.releaseKeySafe(scooter.id), "no backup holds the key yet")
+        var outcome: OwnerRelease.Outcome?
+        model.release(scooter.id) { outcome = $0 }
+        flushMain()
+        XCTAssertEqual(outcome, .NOT_SENT)
+        XCTAssertTrue(securityFrames().isEmpty, "nothing sent without the backup")
+        XCTAssertTrue(model.keys.hasKey(for: scooter.id))
+    }
+
+    func testAConfirmedReleaseRemovesTheScooterAfterTheLinkEnds() throws {
+        let c = try connect()
+        parked()
+        AppBackup.recordSaved(settings: settings, keys: model.keys, scooter.id)
+        XCTAssertTrue(model.releaseKeySafe(scooter.id))
+        var outcome: OwnerRelease.Outcome?
+        model.release(scooter.id) { outcome = $0 }
+        XCTAssertEqual(c.securityMessage, SecurityText.releasing)
+        clock.advance(500)
+        flushMain()
+        XCTAssertEqual(outcome, .RELEASED)
+        XCTAssertEqual(AppModel.releaseWords(.RELEASED), SecurityText.released)
+        XCTAssertEqual(securityFrames(), [[0x55, 0xaa, 0x00, 0x50, 0x01, 0x01, 0x51, 0xfe, 0xfd]])
+        XCTAssertNil(model.store.scooter(scooter.id))
+        XCTAssertFalse(model.keys.hasKey(for: scooter.id))
+        let opens = transport.opens
+        clock.advance(60_000)
+        XCTAssertEqual(transport.opens, opens, "nothing reconnects with a key the scooter no longer knows")
+    }
+
+    func testARefusedReleaseKeepsEverything() throws {
+        let c = try connect()
+        parked()
+        AppBackup.recordSaved(settings: settings, keys: model.keys, scooter.id)
+        transport.scooter.releaseStatus = 3
+        var outcome: OwnerRelease.Outcome?
+        model.release(scooter.id) { outcome = $0 }
+        clock.advance(500); flushMain()
+        XCTAssertEqual(outcome, .REJECTED)
+        XCTAssertEqual(AppModel.releaseWords(.REJECTED), SecurityText.releaseRefused)
+        XCTAssertNotNil(model.store.scooter(scooter.id))
+        XCTAssertFalse(model.releaseHeld(scooter.id))
+        XCTAssertEqual(c.phase, .ready)
+    }
+
+    func testAnUnansweredReleaseHoldsEveryReconnectUntilTheOwnerChooses() throws {
+        let c = try connect()
+        parked()
+        AppBackup.recordSaved(settings: settings, keys: model.keys, scooter.id)
+        transport.scooter.releaseStatus = nil
+        var outcome: OwnerRelease.Outcome?
+        model.release(scooter.id) { outcome = $0 }
+        clock.advance(Session.changeTimeoutMs + 200); flushMain()
+        XCTAssertEqual(outcome, .NOT_CONFIRMED)
+        XCTAssertNil(AppModel.releaseWords(.NOT_CONFIRMED), "the held sheet speaks for it")
+        XCTAssertTrue(model.releaseHeld(scooter.id))
+        XCTAssertEqual(model.releaseOwed, scooter.id)
+        XCTAssertNotNil(model.store.scooter(scooter.id), "kept: it may not have released")
+        XCTAssertTrue(model.keys.hasKey(for: scooter.id))
+        let opens = transport.opens
+        clock.advance(60_000)
+        XCTAssertEqual(transport.opens, opens, "no automatic reconnect")
+        XCTAssertEqual(c.phase, .closed)
+        // Closing the sheet keeps the hold; Connect asks again and connects nothing.
+        model.releaseAsked(scooter.id)
+        XCTAssertNil(model.releaseOwed)
+        XCTAssertNil(model.connect(scooter.id))
+        XCTAssertEqual(model.releaseOwed, scooter.id)
+        XCTAssertEqual(transport.opens, opens)
+        // The hold is on disk: a new model (a relaunch) holds it too.
+        let again = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+                             makeScheduler: { [unowned self] in self.clock }, policyClock: clock)
+        XCTAssertTrue(again.releaseHolds.held(scooter.id.uuidString))
+        // Reconnect ends it, and the current scooter connects.
+        model.reconnectHeldRelease(scooter.id)
+        XCTAssertFalse(model.releaseHeld(scooter.id))
+        clock.advance(3_000)
+        XCTAssertEqual(model.connection?.phase, .ready)
+    }
+
+    func testTheScooterEndingTheLinkQuicklyIsItsAnswerAndAnyOtherDropHolds() throws {
+        // The UT5 MAX ends the link ~88 ms after the release: released.
+        var c = try connect()
+        parked()
+        AppBackup.recordSaved(settings: settings, keys: model.keys, scooter.id)
+        transport.scooter.releaseStatus = nil
+        transport.scooter.onRelease = { [unowned self] in
+            self.transport.drop = LinkDrop(native: true, code: 19, adapterOn: true, atMs: self.clock.nowMs + 88)
+            self.clock.after(88) { self.transport.events?.transportLost() }
+        }
+        var outcome: OwnerRelease.Outcome?
+        model.release(scooter.id) { outcome = $0 }
+        clock.advance(500); flushMain()
+        XCTAssertEqual(outcome, .RELEASED)
+        XCTAssertNil(model.store.scooter(scooter.id))
+
+        // A lost link (supervision timeout) after the send: not the scooter's answer, so held.
+        setUp()
+        transport = nil
+        c = try connect()
+        parked()
+        AppBackup.recordSaved(settings: settings, keys: model.keys, scooter.id)
+        transport.scooter.releaseStatus = nil
+        transport.scooter.onRelease = { [unowned self] in
+            self.transport.drop = LinkDrop(native: false, code: OwnerRelease.LINK_LOST, adapterOn: true, atMs: self.clock.nowMs + 50)
+            self.clock.after(50) { self.transport.events?.transportLost() }
+        }
+        outcome = nil
+        model.release(scooter.id) { outcome = $0 }
+        clock.advance(500); flushMain()
+        XCTAssertEqual(outcome, .NOT_CONFIRMED)
+        XCTAssertTrue(model.releaseHeld(scooter.id))
+        XCTAssertNotNil(model.store.scooter(scooter.id))
+        XCTAssertEqual(c.phase, .closed)
+    }
+
+    func testReleaseRefusalsBeforeTheSheet() throws {
+        XCTAssertEqual(model.releaseRefusal(scooter.id), SecurityText.releaseConnectFirst)
+        _ = try connect()
+        XCTAssertEqual(model.releaseRefusal(scooter.id), t("ble_waiting_speed_report"))
+        transport.scooter.push(0x92, [0, 0, 1, 40, 0]); clock.advance(100)
+        XCTAssertEqual(model.releaseRefusal(scooter.id), t("ble_stop_scooter_first"))
+    }
+}
+
+extension SecurityScreensTests {
+    /// A proximity change whose link drops after it went out: "reconnecting to confirm", then the reconnect's first
+    /// status read confirms it (ProximityFollowUp), never "cancelled".
+    func testAProximityChangeDroppedAfterSendingIsConfirmedAfterTheReconnect() throws {
+        var status = SimulatedScooter.standardReplies(serial: "N2538000US0000001")[.vehicle]!
+        status[14] = 1
+        let c = try connect()
+        transport.scooter.replies[.vehicle] = status
+        clock.advance(2_100); parked()
+        XCTAssertEqual(c.security.proximity, 1)
+        // The scooter takes it (its status now reads off) and drops the link before any answer.
+        transport.scooter.acknowledgesChanges = false
+        c.setProximity(false)
+        clock.advance(50)
+        XCTAssertNotNil(c.proximitySent)
+        status[14] = 0
+        transport.scooter.replies[.vehicle] = status
+        transport.events?.transportLost()
+        XCTAssertTrue(c.security.confirming)
+        XCTAssertEqual(c.security.proximityNote, SecurityText.reconnectingNote)
+        clock.advance(3_000)
+        XCTAssertEqual(c.phase, .ready)
+        XCTAssertFalse(c.security.confirming)
+        XCTAssertEqual(c.securityMessage, TextCatalog.string("ios_security_proximity_confirmed_off"))
+    }
+
+    // MARK: a PIN or proximity change that doesn't go through (#744 review F06)
+
+    /// Connected, parked, the PIN read as set and on (1234, made up).
+    private func pinRead() throws -> ScooterConnection {
+        let c = try connect()
+        transport.scooter.pinReply = [0, 1, 1, 2, 3, 4]
+        parked()
+        c.readPin()
+        clock.advance(200)
+        XCTAssertEqual(c.security.pinStatus, SecurityText.pinEnabled)
+        return c
+    }
+
+    func testARefusedPinSetSaysSoAndThePinIsNoLongerShownAsItWas() throws {
+        let c = try pinRead()
+        transport.scooter.refusesChanges = 3
+        XCTAssertNil(c.setPin("4821"))
+        clock.advance(200)
+        XCTAssertEqual(c.securityMessage, t("ble_change_rejected"))
+        XCTAssertEqual(c.security.pinStatus, SecurityText.pinNotRead, "unknown until read again")
+        XCTAssertNil(c.security.pending)
+        XCTAssertEqual(c.phase, .ready, "a refusal keeps the link")
+    }
+
+    func testARefusedPinSwitchSaysSoToo() throws {
+        let c = try pinRead()
+        transport.scooter.refusesChanges = 1
+        c.enablePin(false)
+        clock.advance(200)
+        XCTAssertEqual(c.securityMessage, t("ble_change_rejected"))
+        XCTAssertEqual(c.security.pinStatus, SecurityText.pinNotRead)
+    }
+
+    func testAnUnconfirmedPinSetSaysSoAndForgetsThePin() throws {
+        let c = try pinRead()
+        // Acknowledged, but the scooter keeps its old PIN: the follow-up read never matches.
+        transport.scooter.appliesChanges = false
+        XCTAssertNil(c.setPin("4821"))
+        clock.advance(Session.changeTimeoutMs + 500)
+        XCTAssertEqual(c.securityMessage, t("ble_failed_not_confirmed"))
+        XCTAssertEqual(c.security.pinStatus, SecurityText.pinNotRead)
+        XCTAssertNotEqual(c.security.pinStatus, SecurityText.pinEnabled)
+    }
+
+    func testAPinChangeDroppedBeforeItGoesOutSaysWhy() throws {
+        let c = try pinRead()
+        // A read is being written (slowly), so the change waits in the queue; the scooter starts moving meanwhile.
+        transport.scooter.writeDelayMs = 300
+        c.session?.readStatusNow()
+        XCTAssertNil(c.setPin("4821"))
+        transport.scooter.push(0x92, [0, 0, 1, 40, 0])
+        clock.advance(1_000)
+        XCTAssertFalse(transport.scooter.changes.contains { $0.request.kind == .pinSet }, "never sent once moving")
+        let words = try XCTUnwrap(c.securityMessage)
+        XCTAssertNotEqual(words, t("ble_pin_confirmed"))
+        XCTAssertTrue(words == CapabilityResolver.text(.moving) || words == t("ble_result_cancelled"), words)
+    }
+
+    func testARefusedProximityChangeSaysSo() throws {
+        var status = SimulatedScooter.standardReplies(serial: "N2538000US0000001")[.vehicle]!
+        status[14] = 1
+        let c = try pinRead()
+        transport.scooter.replies[.vehicle] = status
+        clock.advance(2_100); parked()
+        XCTAssertEqual(c.security.proximity, 1)
+        transport.scooter.refusesChanges = 2
+        c.setProximity(false)
+        clock.advance(200)
+        XCTAssertEqual(c.securityMessage, t("ble_change_rejected"))
+        XCTAssertEqual(c.security.proximity, 1, "still reads on")
+        XCTAssertNil(c.proximitySent.flatMap { _ in c.recheck }, "no recheck for a refusal")
+    }
+
+    // MARK: the review's P3s
+
+    func testAnUnreadPinIsNeverSpokenAsOff() throws {
+        let c = try connect()
+        XCTAssertNil(c.security.pin)
+        XCTAssertEqual(SecurityText.chipPinUnread, t("ios_security_chip_pin_unread"))
+        XCTAssertNotEqual(SecurityText.chipPinUnread, SecurityText.chipPinOff)
+    }
+
+    func testAHeldReleaseShowsOnHomesLine() throws {
+        let c = try connect()
+        parked()
+        AppBackup.recordSaved(settings: settings, keys: model.keys, scooter.id)
+        transport.scooter.releaseStatus = nil
+        model.release(scooter.id) { _ in }
+        clock.advance(Session.changeTimeoutMs + 200); flushMain()
+        XCTAssertTrue(model.releaseHeld(scooter.id))
+        let state = DashboardState(c)
+        XCTAssertTrue(state.held)
+        let words = HomeStatusText.words(state)
+        XCTAssertEqual(words.rungs.first, SecurityText.heldShort)
+        XCTAssertEqual(words.spoken, SecurityText.heldLine)
+        model.reconnectHeldRelease(scooter.id)
+        XCTAssertFalse(DashboardState(c).held)
+    }
+
+    func testReconnectWorksAfterBluetoothWentOffDuringARelease() throws {
+        let c = try connect()
+        parked()
+        AppBackup.recordSaved(settings: settings, keys: model.keys, scooter.id)
+        transport.scooter.releaseStatus = nil
+        var outcome: OwnerRelease.Outcome?
+        model.release(scooter.id) { outcome = $0 }
+        clock.advance(50)
+        transport.events?.transportUnavailable(.off)
+        flushMain()
+        XCTAssertEqual(outcome, .NOT_CONFIRMED)
+        XCTAssertTrue(model.releaseHeld(scooter.id))
+        XCTAssertEqual(c.phase, .closed, "held: closed, not waiting for Bluetooth")
+        let opens = transport.opens
+        model.reconnectHeldRelease(scooter.id)
+        XCTAssertGreaterThan(transport.opens, opens)
+        clock.advance(3_000)
+        XCTAssertEqual(c.phase, .ready)
+    }
+
+    func testARideCantStartWhileReleaseWaitsForItsReply() throws {
+        _ = try connect()
+        parked()
+        AppBackup.recordSaved(settings: settings, keys: model.keys, scooter.id)
+        transport.scooter.releaseStatus = nil
+        model.release(scooter.id) { _ in }
+        clock.advance(50)
+        XCTAssertEqual(model.releaseRideGate(), t("ble_wait_current_change"))
+        XCTAssertEqual(model.rides.start(), .notStarted)
+        XCTAssertFalse(model.rides.recording)
+        clock.advance(Session.changeTimeoutMs + 200); flushMain()
+        XCTAssertNil(model.releaseRideGate())
+    }
+}

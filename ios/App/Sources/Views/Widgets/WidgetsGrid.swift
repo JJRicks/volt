@@ -9,14 +9,25 @@ import UIKit
 import VoltKit
 
 struct WidgetsGrid: View {
-    let config: DashboardConfig
+    @ObservedObject var editor: WidgetsEditor
     let state: DashboardState
     @ObservedObject var connection: ScooterConnection
     let actions: WidgetActions
     @State private var width: CGFloat = 0
+    /// The finger while moving a card (grid coordinates) and where on the card it took hold.
+    @State private var finger: CGPoint?
+    @State private var anchor: CGSize = .zero
+    @State private var sizing: DashboardConfig.Widget?
+    @State private var placing: DashboardConfig.Widget?
+    /// The card a finger is on (its grip or corner), whether it has lifted, and the touch-and-hold that lifts it.
+    @State private var pressed: String?
+    @State private var lifted = false
+    @State private var hold: DispatchWorkItem?
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let gap: CGFloat = 10
+    static let space = "widgets-grid"
 
     /// Volt's text size on top of the iPhone's (Android's ui.textScale × fontScale).
     static func textScale(_ typeSize: DynamicTypeSize) -> CGFloat {
@@ -30,33 +41,232 @@ struct WidgetsGrid: View {
         return max(1, min(requested, DashboardLayout.maximumColumns(Float(width))))
     }
 
+    /// The cells to draw: while a card moves, the stored layout around its preview (Grid.onMeasure's gesture branch);
+    /// otherwise the layout adapted to the measured width and text. Records the grid for the edits.
+    private func cells(scale: CGFloat) -> [DashboardLayout.Cell] {
+        let config = editor.config
+        if let g = editor.gesture { return config.layout(g.columns, g.id) }
+        guard width > 0 else { return [] }
+        let columns = WidgetsGrid.columns(requested: max(0, config.columnPreference()), width: width)
+        let shown = config.layout(columns, nil, availableWidthDp: Float(width), gapDp: Float(WidgetsGrid.gap), textScale: Float(scale))
+        editor.grid = DashboardEdits.GridContext(columns: columns, widthDp: Float(width), textScale: Float(scale))
+        editor.displayed = shown
+        return shown
+    }
+
     var body: some View {
-        let scale = WidgetsGrid.textScale(typeSize)
-        let requested = max(0, config.columnPreference())
-        let columns = WidgetsGrid.columns(requested: requested, width: width)
-        let cells: [DashboardLayout.Cell] = width > 0
-            ? config.layout(columns, nil, availableWidthDp: Float(width), gapDp: Float(WidgetsGrid.gap), textScale: Float(scale)) : []
+        let _ = editor.revision
+        let g: GridLayout = gridLayout()
+        return pickers(placed(stack(g), g))
+    }
+
+    /// What one drawing of the grid needs: the cells, the cards by id, the cell size and the rows they take.
+    struct GridLayout {
+        let shown: [DashboardLayout.Cell]
+        let byId: [String: DashboardConfig.Widget]
+        let measure: Measure
+        let rows: Int
+    }
+
+    private func gridLayout() -> GridLayout {
+        let scale: CGFloat = WidgetsGrid.textScale(typeSize)
+        let shown: [DashboardLayout.Cell] = cells(scale: scale)
+        let columns: Int = editor.gesture?.columns ?? editor.grid.columns
         let columnWidth: CGFloat = max(1, (width + WidgetsGrid.gap) / CGFloat(columns))
         let rowHeight: CGFloat = 64 * max(1, scale)
-        let rows: Int = cells.map { $0.y + $0.h }.max() ?? 0
-        let byId: [String: DashboardConfig.Widget] = Dictionary(config.widgets.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let bottoms: [Int] = shown.map { (c: DashboardLayout.Cell) -> Int in c.y + c.h }
+        var byId: [String: DashboardConfig.Widget] = [:]
+        for widget in editor.config.widgets where byId[widget.id] == nil { byId[widget.id] = widget }
+        return GridLayout(shown: shown, byId: byId, measure: Measure(columnWidth: columnWidth, rowHeight: rowHeight), rows: bottoms.max() ?? 0)
+    }
+
+    /// The cards over the moving card's preview outline.
+    private func stack(_ g: GridLayout) -> some View {
         ZStack(alignment: .topLeading) {
             Color.clear
-            ForEach(cells, id: \.id) { cell in
-                if let widget = byId[cell.id] {
-                    let frame = WidgetsGrid.frame(cell, columnWidth: columnWidth, rowHeight: rowHeight)
-                    WidgetCard(widget: widget, state: state, connection: connection, actions: actions, size: frame.size)
-                        .frame(width: frame.width, height: frame.height)
-                        // Placed by alignment, so the card's own frame is where it shows (scrollTo finds it there).
-                        .alignmentGuide(.leading) { _ in -frame.minX }
-                        .alignmentGuide(.top) { _ in -frame.minY }
-                        .id("widget-type-" + widget.type)
-                }
-            }
+            preview(g.measure)
+            ForEach(g.shown, id: \.id) { (cell: DashboardLayout.Cell) in cellCard(cell, g) }
         }
-        .frame(maxWidth: .infinity, minHeight: max(100, (CGFloat(rows) * rowHeight).rounded()), alignment: .topLeading)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .accessibilityIdentifier("widgets-grid")
+    }
+
+    @ViewBuilder
+    private func preview(_ measure: Measure) -> some View {
+        if let target = editor.gesture?.requested {
+            previewOutline(WidgetsGrid.frame(target, columnWidth: measure.columnWidth, rowHeight: measure.rowHeight))
+        }
+    }
+
+    @ViewBuilder
+    private func cellCard(_ cell: DashboardLayout.Cell, _ g: GridLayout) -> some View {
+        if let widget = g.byId[cell.id] { card(widget, cell: cell, measure: g.measure) }
+    }
+
+    /// The grid's size, coordinate space, measured width, motion and haptics.
+    private func placed<V: View>(_ grid: V, _ g: GridLayout) -> some View {
+        let height: CGFloat = max(100, (CGFloat(g.rows) * g.measure.rowHeight).rounded())
+        let motion: Animation? = reduceMotion ? nil : .easeOut(duration: 0.15)
+        return grid
+            .frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
+            .coordinateSpace(name: WidgetsGrid.space)
+            .onGeometryChange(for: CGFloat.self) { (p: GeometryProxy) -> CGFloat in p.size.width } action: { (w: CGFloat) in width = w }
+            .animation(motion, value: editor.revision)
+            // Haptics as Android's: a lift as a card is taken, a tick at each new cell (Haptics.lift, Haptics.tick).
+            .voltSensoryFeedback(.impact(weight: .medium), trigger: editor.gesture?.id) { (_: String?, new: String?) -> Bool in new != nil }
+            .voltSensoryFeedback(.selection, trigger: editor.gesture?.requested) { (old: DashboardLayout.Cell?, new: DashboardLayout.Cell?) -> Bool in
+                old != nil && new != nil
+            }
+            .accessibilityIdentifier("widgets-grid")
+    }
+
+    /// The Size and Position pickers the cards open.
+    private func pickers<V: View>(_ grid: V) -> some View {
+        let sizingRef = Binding<WidgetRef?>(get: { sizing.map(WidgetRef.init) }, set: { sizing = $0?.widget })
+        let placingRef = Binding<WidgetRef?>(get: { placing.map(WidgetRef.init) }, set: { placing = $0?.widget })
+        return grid
+            .sheet(item: sizingRef) { (ref: WidgetRef) in WidgetSizeSheet(editor: editor, widget: ref.widget) }
+            .sheet(item: placingRef) { (ref: WidgetRef) in WidgetPositionSheet(editor: editor, widget: ref.widget) }
+    }
+
+    struct Measure { let columnWidth: CGFloat, rowHeight: CGFloat }
+
+    @ViewBuilder
+    private func card(_ widget: DashboardConfig.Widget, cell: DashboardLayout.Cell, measure: Measure) -> some View {
+        let frame = WidgetsGrid.frame(cell, columnWidth: measure.columnWidth, rowHeight: measure.rowHeight)
+        let moving = editor.gesture?.id == widget.id && editor.gesture?.resize == false
+        let placed = moving ? fingerFrame(frame) : frame
+        WidgetCard(widget: widget, state: state, connection: connection, actions: actions, size: frame.size)
+            .opacity(editor.editing ? 0.4 : 1)
+            .allowsHitTesting(!editor.editing)
+            .frame(width: frame.width, height: frame.height)
+            .background { if editor.editing { editChrome(widget, lifted: editor.gesture?.id == widget.id) } }
+            .overlay { if editor.editing { editControls(widget, frame: frame, measure: measure) } }
+            .scaleEffect(moving ? 1.03 : 1)
+            .shadow(color: .black.opacity(moving ? 0.25 : 0), radius: 12, y: 4)
+            .zIndex(moving ? 1 : 0)
+            // Placed by alignment, so the card's own frame is where it shows (scrollTo finds it there).
+            .alignmentGuide(.leading) { _ in -placed.minX }
+            .alignmentGuide(.top) { _ in -placed.minY }
+            .id("widget-type-" + widget.type)
+    }
+
+    /// The card under the finger while it moves (Grid.followFinger).
+    private func fingerFrame(_ frame: CGRect) -> CGRect {
+        guard let finger else { return frame }
+        return CGRect(x: finger.x - anchor.width, y: finger.y - anchor.height, width: frame.width, height: frame.height)
+    }
+
+    /// Volt card while editing (Tile.chrome): surface, 20 pt corners, a faint edge; red while lifted.
+    private func editChrome(_ widget: DashboardConfig.Widget, lifted: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .fill(VoltPalette.surface)
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(lifted ? VoltPalette.accent : VoltPalette.text.opacity(0.12), lineWidth: lifted ? 1.5 : 1))
+    }
+
+    /// Where the moving card will land (Grid's preview bounds).
+    private func previewOutline(_ frame: CGRect) -> some View {
+        RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .strokeBorder(VoltPalette.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(VoltPalette.accent.opacity(0.08)))
+            .frame(width: frame.width, height: frame.height)
+            .alignmentGuide(.leading) { _ in -frame.minX }
+            .alignmentGuide(.top) { _ in -frame.minY }
+            .accessibilityHidden(true)
+    }
+
+    private func editControls(_ widget: DashboardConfig.Widget, frame: CGRect, measure: Measure) -> some View {
+        let name = DashboardConfig.displayTitle(widget)
+        return ZStack(alignment: .topLeading) {
+            WidgetEditBar(editor: editor, widget: widget, width: frame.width, height: frame.height) {
+                WidgetEditSquareLook(symbol: "line.3.horizontal", ink: VoltPalette.surface)
+                    .highPriorityGesture(moveGesture(widget, frame: frame, measure: measure))
+                    .accessibilityElement()
+                    .accessibilityLabel(TextCatalog.string("dashboard_move_widget_named", name))
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { placing = widget }
+                    .accessibilityIdentifier("widget-grip:" + widget.type)
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            WidgetCornerHandle()
+                .highPriorityGesture(resizeGesture(widget, measure: measure))
+                .accessibilityElement()
+                .accessibilityLabel(TextCatalog.string("dashboard_resize_widget_named", name))
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { sizing = widget }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        }
+        .padding(4)
+        // VoiceOver: the card's edits as actions (the pickers stand in for dragging).
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(named: Text(TextCatalog.string("dashboard_move_widget_named", name))) { placing = widget }
+        .accessibilityAction(named: Text(TextCatalog.string("dashboard_resize_widget_named", name))) { sizing = widget }
+        .accessibilityAction(named: Text(TextCatalog.string("dashboard_duplicate_named", name))) { editor.duplicate(widget) }
+        .accessibilityAction(named: Text(TextCatalog.string("dashboard_remove_named", name))) { editor.remove(widget) }
+    }
+
+    /// Android's touch slop (8 dp) and long-press time (ViewConfiguration: 400 ms).
+    static let slop: CGFloat = 8
+    static let holdSeconds = 0.4
+
+    /// The grip (EditorTouch): a touch and hold, or a drag past the slop, lifts the card, which then follows the finger,
+    /// its top-left snapping to the nearest cell; a plain tap opens the Position picker.
+    private func moveGesture(_ widget: DashboardConfig.Widget, frame: CGRect, measure: Measure) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(WidgetsGrid.space))
+            .onChanged { value in
+                if pressed != widget.id {
+                    press(widget)
+                    anchor = CGSize(width: value.startLocation.x - frame.minX, height: value.startLocation.y - frame.minY)
+                    let work = DispatchWorkItem { lift(widget, resize: false) }
+                    hold = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + WidgetsGrid.holdSeconds, execute: work)
+                }
+                finger = value.location
+                if !lifted, hypot(value.translation.width, value.translation.height) > WidgetsGrid.slop { lift(widget, resize: false) }
+                guard lifted else { return }
+                let column = Int(((value.location.x - anchor.width) / measure.columnWidth).rounded())
+                let row = Int(((value.location.y - anchor.height) / measure.rowHeight).rounded())
+                editor.drag(column: column, row: row)
+            }
+            .onEnded { _ in release(widget) { placing = widget } }
+    }
+
+    /// The corner: past the slop the card's size follows in whole cells, never under its minimum; a tap opens Size.
+    private func resizeGesture(_ widget: DashboardConfig.Widget, measure: Measure) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(WidgetsGrid.space))
+            .onChanged { value in
+                if pressed != widget.id { press(widget) }
+                if !lifted, hypot(value.translation.width, value.translation.height) > WidgetsGrid.slop { lift(widget, resize: true) }
+                guard lifted else { return }
+                let dw = Int((value.translation.width / measure.columnWidth).rounded())
+                let dh = Int((value.translation.height / measure.rowHeight).rounded())
+                editor.stretch(dw: dw, dh: dh, minimumWidth: editor.minimumWidth(widget)) { editor.minimumHeight(widget, columnsWide: $0) }
+            }
+            .onEnded { _ in release(widget) { sizing = widget } }
+    }
+
+    private func press(_ widget: DashboardConfig.Widget) {
+        hold?.cancel()
+        hold = nil
+        pressed = widget.id
+        lifted = false
+    }
+
+    private func lift(_ widget: DashboardConfig.Widget, resize: Bool) {
+        guard pressed == widget.id, !lifted, editor.editing else { return }
+        hold?.cancel()
+        hold = nil
+        lifted = true
+        editor.begin(widget, resize: resize)
+    }
+
+    /// The finger leaves: a lifted card lands (and is saved and recorded if it moved); otherwise it was a tap.
+    private func release(_ widget: DashboardConfig.Widget, tap: () -> Void) {
+        hold?.cancel()
+        hold = nil
+        if lifted { editor.finishGesture(commit: true) } else if pressed == widget.id { tap() }
+        pressed = nil
+        lifted = false
+        finger = nil
     }
 
     /// A card's frame: its cells, rounded at both edges as Android rounds them, less the gap.
@@ -69,13 +279,19 @@ struct WidgetsGrid: View {
     }
 }
 
+/// A widget as a sheet's item.
+struct WidgetRef: Identifiable {
+    let widget: DashboardConfig.Widget
+    var id: String { widget.id }
+}
+
 /// What a card can do on Home (the dashboard's DashboardActions).
 struct WidgetActions {
     /// MainActivity.toggleManualCharge: no scooter says connect; a blocked schedule says why; else the schedule flips.
-    static func toggleManualCharge(_ hub: ChargeScheduleHub, say: (String) -> Void) {
+    static func toggleManualCharge(_ hub: ChargeScheduleHub, say: @escaping (String) -> Void) {
         guard let v = hub.view else { say(L.scheduleConnectYourScooter); return }
         if let blocked = v.manualBlockedReason { if let text = ChargeScheduleText.shown(blocked) { say(text) }; return }
-        hub.setManual(!v.manualEnabled)
+        hub.setManual(!v.manualEnabled, say: say)
     }
 
     var lock: (Bool) -> Void = { _ in }
