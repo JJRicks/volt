@@ -927,6 +927,8 @@ final class RideController: ObservableObject {
 
     /// A message for a moment from elsewhere in the app (a refused scooter change).
     func notify(_ text: String) { say(text) }
+    /// The same, for Android's long toast (3.5 s).
+    func notifyLong(_ text: String) { say(text, long: true) }
 
     private func say(_ text: String, long: Bool = false) {
         messageSerial += 1

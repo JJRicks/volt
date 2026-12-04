@@ -2,6 +2,7 @@
 # Swift file. Counts may only go down. Columns: file, count, why it is still there.
 file	count	why
 ios/App/Sources/Areas/AreaRegistry.swift	2	precondition messages for a programming error (two areas claiming one page), never shown
+ios/App/Sources/Areas/WhatsNewArea.swift	2	the code face's font names (Menlo-Regular, Menlo-Bold), never shown
 ios/App/Sources/Backup/AppBackupHost.swift	2	log message (os Logger interpolation) and an assertion message, not shown
 ios/App/Sources/Backup/BackupFlow.swift	1	iOS's Documents/Inbox folder name (a path), not shown
 ios/App/Sources/Charging/UsableEnergyHub.swift	4	usable ride energy unavailable reasons: English data in ScooterService.requestCapacityEstimate too; move with Android
@@ -56,7 +57,7 @@ ios/VoltKit/Sources/VoltKit/Controls/ModelRules.swift	125	model names and option
 ios/VoltKit/Sources/VoltKit/Controls/ScooterCommands.swift	59	option labels: English data, as ScooterCommands in Java
 ios/VoltKit/Sources/VoltKit/Controls/ScooterModels.swift	41	model names: data
 ios/VoltKit/Sources/VoltKit/Controls/SimulatorModels.swift	5	Simulation scene names (DEBUG-only screens use them); data, as SimulatorModels in Java
-ios/VoltKit/Sources/VoltKit/Controls/WireCommands.swift	4	precondition messages
+ios/VoltKit/Sources/VoltKit/Controls/WireCommands.swift	3	precondition messages
 ios/VoltKit/Sources/VoltKit/Crypto.swift	3	error messages
 ios/VoltKit/Sources/VoltKit/Dashboard/AndroidJSON.swift	26	org.json's exception messages, kept for parity with Android's JSONException texts; never shown
 ios/VoltKit/Sources/VoltKit/Dashboard/DashboardConfig.swift	48	DashboardConfig's IllegalArgumentException messages and saved English data (default titles), as Android keeps them; titles are shown through DashboardConfig.displayTitle's catalog names

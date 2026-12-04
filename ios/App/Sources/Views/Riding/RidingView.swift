@@ -60,24 +60,36 @@ struct RidingView: View {
             VoltPalette.background.ignoresSafeArea()
             VStack(spacing: 0) {
                 if s.simulating { RidingSimulationBanner() }
-                RidingTopBar(model: model, leave: leave, openEditor: { if model.openPicker() { editorOpen = true } }, alertOver: alertInline)
-                    .overlay(alignment: .leading) {
-                        // Over the top bar between back and the end: the status pill, tune and moon under it.
-                        if alertInline, let look = s.alert {
-                            RidingAlertBannerView(look: look, close: { model.closeAlert() })
-                                .padding(.leading, RidingMetrics.touch + RidingAlertMetrics.backGap)
-                                .transition(.opacity)
+                VStack(spacing: 0) {
+                    RidingTopBar(model: model, leave: leave, openEditor: { if model.openPicker() { editorOpen = true } }, alertOver: alertInline)
+                        .overlay(alignment: .leading) {
+                            // Over the top bar between back and the end: the status pill, tune and moon under it.
+                            if alertInline, let look = s.alert {
+                                RidingAlertBannerView(look: look, close: { model.closeAlert() })
+                                    .padding(.leading, RidingMetrics.touch + RidingAlertMetrics.backGap)
+                                    .transition(.opacity)
+                            }
                         }
-                    }
-                    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { barWidth = $0 }
-                    .padding(.bottom, side ? 10 : 14)
-                if !alertInline, let look = s.alert {
-                    // Its own row under the top bar, covering nothing.
-                    RidingAlertBannerView(look: look, close: { model.closeAlert() })
-                        .padding(.top, -(side ? 10 : 14) + RidingAlertMetrics.rowGap)
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { barWidth = $0 }
                         .padding(.bottom, side ? 10 : 14)
-                        .transition(.opacity)
+                    if !alertInline, let look = s.alert {
+                        // Its own row under the top bar, covering nothing.
+                        RidingAlertBannerView(look: look, close: { model.closeAlert() })
+                            .padding(.top, -(side ? 10 : 14) + RidingAlertMetrics.rowGap)
+                            .padding(.bottom, side ? 10 : 14)
+                            .transition(.opacity)
+                    }
                 }
+                // The too-short ride's Undo bar at the top (ShortRideUndoBar's atTop in riding mode), hung just under the
+                // top bar and the alert's own row rather than over them, so Back and Stop sound stay reachable for its
+                // 8 s (#775 r1 F03); it covers only readings, which take no taps. Its top meets their bottom.
+                .overlay(alignment: .bottom) {
+                    // Its own height (an overlay is offered only the top bar's), so large text grows the bar, not past it.
+                    RideOverlay(parts: .undoAtTop)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .alignmentGuide(.bottom) { $0[.top] }
+                }
+                .zIndex(1)
                 HStack(spacing: 16) {
                     if s.powerBarOn {
                         RidingPowerBar(watts: s.barWatts, direction: s.barDirection, drawW: s.scaleDrawW, regenW: s.scaleRegenW)

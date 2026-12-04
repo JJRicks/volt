@@ -78,6 +78,8 @@ struct DashboardState {
     let scooterOff: Bool
     /// The connection is stopped by the background pause (the iPhone's ten-second stop), not by a failure.
     let paused: Bool
+    /// Not connected or connecting, with a release held (DashboardScreen.updateStatus: "Release not confirmed").
+    let held: Bool
     let isSimulated: Bool
     let lastSeen: Date?
     let r: DashboardReadings
@@ -134,6 +136,7 @@ struct DashboardState {
         scooterOff = rt.map { $0.scooterOff && !$0.offWordsSuspended } ?? false
         if case .closed = c.phase, c.pausedInBackground { paused = true } else { paused = false }
         isSimulated = c.isSimulated
+        held = !live && !busy && !c.isSimulated && c.releaseHeld()
         r = c.readings.shown(units: units, temperature: temperature)
         controls = c.controls
         lockBar = c.homeLockBar.noting(c.homeLockNote)
@@ -314,7 +317,7 @@ struct DashboardContent: View {
 
     /// Allow Bluetooth: iOS asks only once, so the route is the Settings app's page for Volt.
     private func openSettings() {
-        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+        if let url = URL(string: UIApplication.openSettingsURLString) { SubPageAway.shared.opened(url) }
     }
 }
 

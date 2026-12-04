@@ -12,6 +12,7 @@
 import Combine
 import Foundation
 import os
+import VoltBLE
 import VoltKit
 
 /// What a connection runs over: the scooter's link, plus how to open it.
@@ -36,10 +37,13 @@ protocol ConnectionTransport: AnyObject {
     var advertisedMarker: Int { get }
     /// Find it nearby ended: forget the confirmed target; unless it was found (now the saved scooter), its peripheral too.
     func endFind(found: Bool)
+    /// How the link last ended (Release's quick-drop rule), nil when the transport can't say.
+    var lastDrop: LinkDrop? { get }
 }
 
 extension ConnectionTransport {
     func endFind(found: Bool) {}
+    var lastDrop: LinkDrop? { nil }
     func identify() { open() }
     var advertisedMarker: Int { -1 }
 }
@@ -101,6 +105,23 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     @Published private(set) var serial: String?
     /// The lock bar and the Controls page (ControlPanel over this connection's session).
     @Published private(set) var controls = ControlPanel.Snapshot.empty
+    /// The Security page's PIN and proximity rows (ScooterConnection+Security.swift), refreshed with the controls.
+    @Published private(set) var security = SecurityState.empty
+    /// The Security page's latest words (Android's toast after a PIN, pairing or proximity tap, or the session's notice).
+    @Published var securityMessage: String?
+    /// The Release this scooter in flight: its completion (ScooterConnection+Release.swift).
+    var releaseDone: ((OwnerRelease.Outcome) -> Void)?
+    /// A release was confirmed: forget this scooter and its key now (the connection has already closed).
+    var onReleased: (() -> Void)?
+    /// A release went out unconfirmed: hold every automatic reconnect to this scooter (ReleaseHolds).
+    var onReleaseHeld: (() -> Void)?
+    /// Whether a release of this scooter is held (BleController.releaseHeld): Home's and the page headers' line say so.
+    var releaseHeld: () -> Bool = { false }
+    /// A proximity change sent on this connection: its frame and when it went out (for a recheck after a drop).
+    var proximitySent: (frame: MutationFrame, ms: Int64)?
+    /// A proximity change whose link dropped before it was confirmed, judged at the reconnect's first status read.
+    var recheck: ProximityFollowUp.Recheck?
+    var recheckToken = 0
     /// The charging view while the scooter charges (Android's charging hero), nil otherwise: never shown unless the
     /// estimate says charging, which needs a fresh charging_state of 1.
     @Published private(set) var charging: ChargingDisplay?
@@ -136,8 +157,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// Session.writeTimeoutMs). Then the attempt fails and reconnects, as a lost link does.
     static let ownerCheckDeadlineMs: Int64 = 8_000
 
-    private let transport: ConnectionTransport
-    private let scheduler: SessionScheduler
+    let transport: ConnectionTransport
+    let scheduler: SessionScheduler
     private let keyFor: () -> OwnerIdentity?
     /// The Keychain refused the read (before the first unlock after a restart): the key is there, not readable yet.
     private let keyUnreadable: () -> Bool
@@ -349,6 +370,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     func close(_ cause: CloseCause = .owner) {
         endFind()
         identifying = false
+        // The owner's close abandons a proximity recheck (BleController.disconnect: ABANDONED, no notice).
+        if recheck != nil { endRecheck(.ABANDONED, read: nil) }
         guard phase != .closed else { return }
         diagnostic(cause == .backgroundStop ? .BACKGROUND_PAUSE : .EXPLICIT_DISCONNECT)
         closeCause = cause
@@ -551,6 +574,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         identifying = false
         keepLastKnown(force: true)
         session?.linkLost()
+        // The session's end may have closed this connection (a release that went out unconfirmed is held): it stays
+        // closed, so the held sheet's Reconnect starts it again.
+        if userClosed { return }
         session = nil
         if why == .off { diagnostic(.ADAPTER_OFF) }
         // Held after a ride ended with the scooter off, out of sight: no wait for Bluetooth either, so Bluetooth coming
@@ -595,6 +621,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             }
             if let serial = s.serial { onOpened?(serial, transport.candidate, pid) }
             if let identified { onIdentified?(identified) }
+            confirmRecheck(s)
             // The serial matched and the link is ready (its status read): onOpened saved the new address. Android's
             // notice (foundAtNewAddress) shows on Home as the held note; the find is over.
             if findPick != nil {
@@ -703,13 +730,26 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         return scheduler.nowMs
     }
 
-    func sessionChangeSent(_ s: Session, _ frame: MutationFrame) { onChangeSent?(s, frame) }
+    func sessionChangeSent(_ s: Session, _ frame: MutationFrame) {
+        if frame.request.kind == .proximity { proximitySent = (frame, scheduler.nowMs) }
+        onChangeSent?(s, frame)
+    }
+
+    func sessionNotice(_ s: Session, _ text: String) {
+        guard s === session else { return }
+        securityMessage = text
+        publishControls()
+    }
 
     func sessionChangeFinished(_ s: Session, _ outcome: ChangeOutcome) {
         onCommand?(s, outcome, nil)
         // The charge schedule's writes (ChargeScheduleHub) hear every outcome first; they match their own session.
         onChangeFinished?(s, outcome)
         onKeepOnFinished?(s, outcome)
+        if case .release(let result, let sentMs) = outcome { return releaseEnded(s, result, sentMs: sentMs) }
+        if case .notConfirmed("proximity_key", _, _) = outcome { proximityDropped(s) }
+        if case .confirmed("proximity_key", _) = outcome { proximitySent = nil }
+        securityChangeEnded(outcome)
         // The panel's session, even when this connection already let it go (a change ends with its session).
         guard s === panel.session else { return }
         panel.finished(outcome, session: s)
@@ -796,9 +836,12 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         checkSession?.compatibilityReport(appVersion: AppModel.appVersion, simulated: isSimulated, random: { Int.random(in: 0..<$0) })
     }
 
-    private func publishControls() {
+    /// Internal: the security and release extensions publish after their changes too.
+    func publishControls() {
         let next = panel.snapshot()
         if next != controls { controls = next }
+        let shown = securityState()
+        if shown != security { security = shown }
         // A waiting Home tap looks again at every change of the connection (MainActivity.pumpLockQueue).
         pumpHomeLock()
     }
@@ -1106,6 +1149,13 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             if keptWallMs == nil, DisplayTime.shows(kept.capturedWallMs) { keptWallMs = kept.capturedWallMs }
             // The readings this adds keep their own times; ones already kept keep theirs.
             for (key, time) in kept.times where !had.contains(key) { keptWallByKey[key] = time }
+            // A session that hasn't read a sign state yet takes the kept one (and the kept current's sign), as a restore
+            // does, so a kept unsigned current or power shows its unknown direction (#791 follow-up); the session's own
+            // sign state, when it comes, is judged over it as every later reading is.
+            if !powerSign.present {
+                if let state = t.metric("current_sign_state"), let n = state.numericValue, n.isFinite { powerSign.signState(n) }
+                if let current = t.number("current_a"), current.isFinite { powerSign.current(current) }
+            }
             refresh()
             return
         }
@@ -1219,5 +1269,6 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                                                     origin: origin))
     }
 
-    private func catchUp() { (scheduler as? CatchUpScheduler)?.runDue() }
+    /// The security paths (ScooterConnection+Security, +Release) run due timers too.
+    func catchUp() { (scheduler as? CatchUpScheduler)?.runDue() }
 }
