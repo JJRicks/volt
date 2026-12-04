@@ -43,7 +43,7 @@ extension AppModel {
         let c = connection?.scooterID == id ? connection : nil
         let modelId = c?.reportModelId ?? saved.first { $0.id == id }?.advertisedPid ?? ""
         let json = ConnectionReport.json(appVersion: AppModel.appVersion, iosVersion: AppModel.iosVersion, phone: AppModel.phoneModel,
-                                         modelId: modelId, transport: "unknown", mtu: c?.reportMtu ?? 23,
+                                         modelId: modelId, transport: "unknown", mtu: connectJournal.linkMtu(profile) ?? 23,
                                          records: connectJournal.records(profile), activity: connectJournal.activity(profile))
         return ReportDraft(subject: ConnectionReport.subject(modelId), body: ConnectionReport.body(json, model: choice, modelId: modelId),
                            file: nil) { [weak self] in

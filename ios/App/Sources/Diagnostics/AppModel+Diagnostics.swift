@@ -49,6 +49,10 @@ extension AppModel {
         }
         // The activity lines the Couldn't connect report may share (ConnectionReport.safe keeps only protocol steps and
         // fixed notices), real scooters only.
+        c.onLinkMtu = { [weak c] mtu in
+            guard let c, !c.isSimulated else { return }
+            journal.linkMtu(profile, mtu)
+        }
         c.onActivityLine = { [weak c] line in
             guard let c, !c.isSimulated else { return }
             journal.line(profile, line)

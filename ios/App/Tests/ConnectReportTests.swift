@@ -134,6 +134,21 @@ final class ConnectReportTests: XCTestCase {
         XCTAssertTrue(body.contains("Bluetooth MTU 185"), "the link's MTU line (BleController's)")
     }
 
+    /// #809 r2: the report keeps the MTU of the last link that came up for the scooter across Try again's fresh
+    /// connection, whose attempts never linked.
+    func testTheMtuSurvivesAFreshConnection() throws {
+        let s = scooter()
+        mode = .silentOwnerCheck
+        model.connect(s.id)
+        settle(1_000)
+        XCTAssertEqual(model.connectJournal.linkMtu(s.id.uuidString), 185)
+        mode = .connectFails
+        model.connect(s.id, fresh: true)
+        settle(700)
+        let body = model.connectReportDraft(s.id, choice: .unsure).body
+        XCTAssertTrue(body.contains("\"mtu\": 185") || body.contains("\"mtu\":185"), body)
+    }
+
     /// #809 r1 F10: the session's sends and receives reach the report as Android's lines (through the SAFE filter),
     /// never the owner check's commands.
     func testTheSessionsSendsAndReceivesReachTheReport() throws {
