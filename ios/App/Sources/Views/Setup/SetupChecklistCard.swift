@@ -25,9 +25,10 @@ enum SetupChecklist {
 
     /// Allow Bluetooth: asked once by iOS's own prompt (the central's first start), then only the Settings app can
     /// change it.
-    static func allowBluetooth(_ model: AppModel, openURL: OpenURLAction) {
+    @MainActor static func allowBluetooth(_ model: AppModel) {
         if CBManager.authorization == .notDetermined { model.bluetooth.start(); return }
-        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+        // Through SubPageAway, so the page that sent the owner to Settings is kept for the return (launchedAt).
+        if let url = URL(string: UIApplication.openSettingsURLString) { SubPageAway.shared.opened(url) }
     }
 }
 
@@ -36,7 +37,6 @@ struct SetupChecklistCard: View {
     @EnvironmentObject private var router: Router
     /// The model's hub (not an environment object: Settings is drawn without one in places, e.g. tests).
     @ObservedObject var hub: BluetoothHub
-    @Environment(\.openURL) private var openURL
 
     var body: some View {
         if SetupChecklist.shown(model) {
@@ -52,7 +52,7 @@ struct SetupChecklistCard: View {
                 }
                 Divider().overlay(VoltPalette.outline)
                 SettingsChecklistRow(icon: "bluetooth", title: L.allowBluetooth, step: 2, done: SetupChecklist.bluetoothAllowed(hub.availability)) {
-                    SetupChecklist.allowBluetooth(model, openURL: openURL)
+                    SetupChecklist.allowBluetooth(model)
                 }
                 Divider().overlay(VoltPalette.outline)
                 SettingsChecklistRow(icon: "scooter", title: TextCatalog.string("more_connect"), step: 3,
@@ -134,13 +134,13 @@ struct SettingsChecklistRow: View {
 /// once iOS says Bluetooth was refused; its button opens Volt's page in the Settings app (iOS asks only once).
 struct BluetoothAllowCard: View {
     @ObservedObject var hub: BluetoothHub
-    @Environment(\.openURL) private var openURL
 
     var body: some View {
         if hub.availability == .unauthorized {
             VStack(spacing: 6) {
                 Button {
-                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    // On My scooters and Settings: the page is kept for the return (SubPageAway.opened).
+                    if let url = URL(string: UIApplication.openSettingsURLString) { SubPageAway.shared.opened(url) }
                 } label: {
                     HStack(spacing: 8) {
                         VoltLineIcon(key: "bluetooth", size: 18)

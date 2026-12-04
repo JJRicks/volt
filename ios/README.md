@@ -127,6 +127,7 @@ The build goes to `/tmp/build` inside the container, so it never touches the Mac
 | `App/LastKnownReadings.swift` | `TelemetryHistory`'s "latest" snapshot as Home uses it: the last readings per saved scooter, kept every five seconds while connected and when the link ends, shown dimmed after a restart |
 | `Rides/` (range and rides) | `PowerSign`, `LiveRangeEstimator`, `RangeReadout`, `LearnedRangeEstimate`, `RangeSource`, `RangeFollowPolicy`, `RangeFigure` (numbers), `RideText`, `RideStore`'s summary maths and keep rule, the journal file (`RideJournal`, byte for byte) and the store on disk (`RideLibrary`, with `RideHold`'s Undo and `RideSummaryStore`'s saved summaries), `RideRecorder` (ScooterService's ride paths), `AutoStartPolicy`, `RideAutoStopPolicy`, `RideChargeRule`, `RideAutoEnds`, `RideTotals`, `RideTotalsLadder`, `RideAverages`, `ChartScale`, `RideChartData` (the scooter's series) |
 | `Prefs/` | `BackupRegistry`: every preference key and per-scooter prefix Android classifies (`PrefsRegistry`, in its order, by namespace), with Android's type, backup category, default and valid values; `Prefs` reads and writes them over `PrefStorage` (UserDefaults: app_settings keys under their own names, other namespaces as `<namespace>.<key>`; memory in tests). Not backups themselves. |
+| `Home/HubNav.swift`, `Home/WhatsNewNotes.swift` | `HubNav`'s rule for closing sub-pages after a minute away (`closeSubPages`, `subPagesOpen`, `awayExpired`, `awayClockStarts`); `WhatsNewNotes` and `VersionName.numbers`/`compare` (the What's new sheet's notes) |
 
 ### Not ported yet
 
@@ -198,6 +199,16 @@ and refuses every such frame.
   value (not finite, beyond a four-byte field (2^32), a percentage outside 0...100) is dropped on restore.
 - **The advertised model ID comes from the manufacturer data**, which iOS hands over already parsed. Android's fallback
   to raw scan-record bytes has no counterpart.
+- **Sub-pages close after a minute away** as Android's (`Areas/SubPageAway.swift`), with the iPhone's counterparts of
+  its exceptions: setup and Add a scooter, anything Volt presents over its window (Android's own dialogs), a ride's
+  details (a dialog on Android, a page here), and a page that just opened another app. A restart always opens Home:
+  the iPhone keeps no page stack across launches. The clock lives with the process, so Android's boot count isn't kept.
+- **What's new shows only the installed version's notes**, from `ios/RELEASE-NOTES.md` (bundled whole). Android's sheet
+  also offers Clean Home (the iPhone has Clean only) and the background-recording notice. That notice is for an update
+  from a Volt without the switch, which no iPhone install is; a restore's notice, now that Recording settings has the
+  switch, is a follow-up. Android's sheet also links to the release page, which the iPhone app doesn't have yet, so a cut list doesn't say
+  "The release page has them all". It shows once after an update to a version with notes, never on a first install.
+  No version has notes yet, so it doesn't show.
 
 ## The app (`App/`)
 
