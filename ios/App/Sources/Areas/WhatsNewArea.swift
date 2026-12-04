@@ -148,6 +148,12 @@ struct WhatsNewSheet: View {
 private struct WhatsNewItemRow: View {
     let item: WhatsNewNotes.Item
     @ScaledMetric(relativeTo: .body) private var gap: CGFloat = 10
+    /// addNotes' 14 sp lines.
+    static let spec = VoltTypeSpec(.regular, 14, .body)
+    /// Code in a monospaced face at the line's own size: Volt's text scale, and Dynamic Type relative to the same style.
+    static func codeFont(bold: Bool) -> Font {
+        .custom(bold ? "Menlo-Bold" : "Menlo-Regular", size: spec.size * VoltTextScale.factor(for: spec.style), relativeTo: spec.style)
+    }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: gap) {
@@ -157,7 +163,7 @@ private struct WhatsNewItemRow: View {
             styled.fixedSize(horizontal: false, vertical: true)
         }
         // addNotes: 14 sp lines.
-        .font(VoltTypeSpec(.regular, 14, .body).font)
+        .font(WhatsNewItemRow.spec.font)
         .foregroundStyle(VoltPalette.text)
         .padding(.leading, item.nested ? 16 : 0)
         // The notes are English whatever the app's language.
@@ -168,7 +174,7 @@ private struct WhatsNewItemRow: View {
         item.spans.reduce(Text("")) { line, span in
             var piece = Text(span.text)
             if span.bold { piece = piece.bold() }
-            if span.code { piece = piece.font(.system(.body, design: .monospaced)) }
+            if span.code { piece = piece.font(WhatsNewItemRow.codeFont(bold: span.bold)) }
             return line + piece
         }
     }

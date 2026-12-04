@@ -116,6 +116,8 @@ extension View {
 /// The card's charges, loaded off the main thread when the page shows, and again when the scooter changes or a
 /// recording is saved or cleared (historyRevision).
 struct ChargeHistoryCardView: View {
+    /// Where the card leads: Charge history, a page of the stack (so SubPageAway's minute counts it).
+    static let opens = Route.batteryHistory
     @ObservedObject var charges: ChargeRecordingController
     let profile: String?
     @State private var loaded: [ChargeHistoryBars.Charge?] = []
@@ -124,7 +126,7 @@ struct ChargeHistoryCardView: View {
 
     var body: some View {
         let line = ChargeHistoryText.cardLine(ChargeHistoryBars.line(failed: failed, loaded), ChargeHistoryBars.last(loaded))
-        NavigationLink { ChargeHistoryPage() } label: {
+        NavigationLink(value: ChargeHistoryCardView.opens) {
             VStack(alignment: .leading, spacing: 10) {
                 ChargeHistoryBarsView(charges: loaded)
                     .frame(height: CGFloat(ChargeHistoryBars.TRACK_DP))
@@ -275,7 +277,7 @@ private struct ChargeHistoryContent: View {
     private func dataGroup(_ profile: String?) -> some View {
         let capturing = charges.recording
         return chargeGroupCard {
-            NavigationLink { ChargeRecordingsView(charges: charges, profile: profile ?? "") } label: {
+            NavigationLink(value: Route.chargeRecordings(profile ?? "")) {
                 ChargeSubtitledRow(symbol: "chart.xyaxis.line", title: L.chargeRecordings, sub: L.chargeRecordingsSub, muted: profile == nil)
             }
             .buttonStyle(.plain)
@@ -512,7 +514,7 @@ struct ChargeRecordingsView: View {
                     if list.isEmpty { Text(L.chargeHistoryEmpty).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted) }
                     LazyVStack(spacing: 10) {
                         ForEach(Array(list.prefix(shown).enumerated()), id: \.element.id) { index, session in
-                            NavigationLink { ChargeRecordingDetail(charges: charges, profile: profile, session: session) } label: {
+                            NavigationLink(value: Route.chargeRecording(session)) {
                                 ChargeRow(session: session)
                             }
                             .buttonStyle(.plain)

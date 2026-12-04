@@ -37,12 +37,26 @@ final class SubPageAwayTests: XCTestCase {
         XCTAssertEqual(router.path, [.settings], "a minute closes back to the subject")
         awayFor(600_000)
         XCTAssertEqual(router.path, [.settings], "a subject's own page stays")
-        router.path = [.battery, Route(HubPages.batteryHistory)]
-        awayFor(60_000)
-        XCTAssertEqual(router.path, [.battery])
         router.path = []
         awayFor(600_000)
         XCTAssertEqual(router.path, [], "Home is never forced")
+    }
+
+    /// #798 r1: Charge history is a page of the stack, opened by Battery's history card (its link's own value), so the
+    /// minute counts it; its recordings and a recording's details are Android's ChargeHistoryDialog, which keeps the page.
+    func testChargeHistoryOpensAsAPageTheMinuteCounts() {
+        XCTAssertEqual(ChargeHistoryCardView.opens, Route(HubPages.batteryHistory))
+        for page in [HubPages.batteryHistory, Route.chargeRecordingsPage, Route.chargeRecordingPage] {
+            XCTAssertTrue(AreaRegistry.shared.hasPage(page), page)
+        }
+        router.path = [.battery, ChargeHistoryCardView.opens]
+        awayFor(60_000)
+        XCTAssertEqual(router.path, [.battery], "Charge history closes back to Battery & charging")
+        router.path = [.battery, ChargeHistoryCardView.opens, .chargeRecordings("p")]
+        awayFor(120_000)
+        XCTAssertEqual(router.path, [.battery, ChargeHistoryCardView.opens, .chargeRecordings("p")], "the recordings list: a dialog on Android")
+        XCTAssertEqual(SubPageAway.stack([.battery, ChargeHistoryCardView.opens, .chargeRecordings("p")]),
+                       [HubPages.home, HubPages.battery, HubPages.batteryHistory, HubPages.batteryHistory])
     }
 
     func testPagesOpenedThroughAnotherSubjectClose() {

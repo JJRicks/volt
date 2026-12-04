@@ -27,6 +27,9 @@ final class SubPageAway {
     /// When a page last sent the owner to another app (-1: none since the last leave).
     private(set) var launchedAt: Int64 = -1
 
+    /// A deliberate route (a notice's tap) beats an expired return: the away clock stops (MainActivity.clearAway).
+    func clearAway() { awayAt = nil }
+
     /// A page opens another app (Settings, a link): leaving just after keeps its page for the return.
     func opened(_ url: URL) {
         launchedAt = now()
@@ -46,7 +49,7 @@ final class SubPageAway {
     private func left(_ router: Router) {
         let at = now()
         let path = router.path
-        let ownDialog = presenting() || !router.sheets.isEmpty || path.last?.page == Route.rideDetailPage
+        let ownDialog = presenting() || !router.sheets.isEmpty || SubPageAway.dialogPages.contains(path.last?.page ?? "")
         // The first leave since Volt was last on screen sets the clock (markAway).
         if awayAt == nil && HubNav.awayClockStarts(subPagesOpen: HubNav.subPagesOpen(SubPageAway.stack(path)),
                                                    setupShowing: SubPageAway.setupShowing(path),
@@ -64,6 +67,10 @@ final class SubPageAway {
               let kept = HubNav.closeSubPages(SubPageAway.stack(path)) else { return nil }
         return kept.dropFirst().filter { AreaRegistry.shared.hasPage($0) }.map { Route($0) }
     }
+
+    /// The iPhone's pages for what Android shows as a dialog over its page (OwnDialogs): a ride's details, and Charge
+    /// history's recordings list and a recording's details (ChargeHistoryDialog).
+    static let dialogPages: Set<String> = [Route.rideDetailPage, Route.chargeRecordingsPage, Route.chargeRecordingPage]
 
     /// The router's stack as Android's HubNav holds it: Home, then each page's HubPages id.
     static func stack(_ path: [Route]) -> [String] { [HubPages.home] + path.map { HubNav.hubPage($0.page) } }
