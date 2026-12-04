@@ -132,11 +132,13 @@ struct SettingsView: View {
         return ScootersIndexLine.text(none: false, name: name, link: SettingsView.link(mine?.phase))
     }
 
-    /// BleController's state as My scooters' line names it: ready is connected, DISCONNECTED (no connection, idle,
-    /// closed or stopped) is not connected, anything between is connecting.
+    /// BleController's state as My scooters' line names it: ready is connected; DISCONNECTED (no connection, idle,
+    /// closed or stopped, and Bluetooth off, not allowed or missing, where Android's link never leaves DISCONNECTED) is
+    /// not connected; anything between is connecting.
     static func link(_ phase: ScooterConnection.Phase?) -> ScootersIndexLine.Link {
         guard let phase else { return .disconnected }
         if phase == .ready { return .connected }
+        if case .waitingForBluetooth(let why) = phase, why == .off || why == .unauthorized || why == .unsupported { return .disconnected }
         return AppModel.disconnected(phase) ? .disconnected : .connecting
     }
 }

@@ -47,8 +47,13 @@ final class SettingsIndexLayoutTests: XCTestCase {
     func testMyScootersLinkWords() {
         XCTAssertEqual(SettingsView.link(nil), .disconnected)
         XCTAssertEqual(SettingsView.link(.ready), .connected)
-        for phase: ScooterConnection.Phase in [.idle, .closed, .stopped("x")] { XCTAssertEqual(SettingsView.link(phase), .disconnected) }
-        for phase: ScooterConnection.Phase in [.searching, .connecting, .reconnecting, .checkingOwner, .opening, .waitingForBluetooth(.off)] {
+        // #754 F06: Bluetooth off, not allowed or missing is Android's DISCONNECTED: "not connected".
+        for phase: ScooterConnection.Phase in [.idle, .closed, .stopped("x"), .waitingForBluetooth(.off), .waitingForBluetooth(.unauthorized),
+                                               .waitingForBluetooth(.unsupported)] {
+            XCTAssertEqual(SettingsView.link(phase), .disconnected, "\(phase)")
+        }
+        for phase: ScooterConnection.Phase in [.searching, .connecting, .reconnecting, .checkingOwner, .opening, .waitingForBluetooth(.unknown),
+                                               .waitingForBluetooth(.ready)] {
             XCTAssertEqual(SettingsView.link(phase), .connecting, "\(phase)")
         }
     }
@@ -69,6 +74,25 @@ final class SettingsIndexLayoutTests: XCTestCase {
         XCTAssertEqual(AboutPermissions.notifications(.authorized), .init(words: "Allowed", good: true))
         XCTAssertEqual(AboutPermissions.notifications(.provisional), .init(words: "Allowed", good: true))
         XCTAssertEqual(AboutPermissions.notifications(.denied), .init(words: "Off", good: false))
+    }
+
+    /// #754 F03: a permission row asks iOS while iOS has never asked; after that it opens iOS's Settings.
+    func testPermissionRowsAskFirst() {
+        XCTAssertTrue(AboutPermissions.asks(CBManagerAuthorization.notDetermined))
+        for auth: CBManagerAuthorization in [.allowedAlways, .denied, .restricted] { XCTAssertFalse(AboutPermissions.asks(auth)) }
+        XCTAssertTrue(AboutPermissions.asks(CLAuthorizationStatus.notDetermined))
+        for status: CLAuthorizationStatus in [.authorizedWhenInUse, .authorizedAlways, .denied, .restricted] {
+            XCTAssertFalse(AboutPermissions.asks(status))
+        }
+    }
+
+    /// #754 F04: Connect selected scooter says why when Bluetooth can't be used.
+    func testConnectSaysWhyBluetoothIsUnusable() {
+        XCTAssertEqual(AboutPermissions.bluetoothWords(.off), L.bluetoothOff)
+        XCTAssertEqual(AboutPermissions.bluetoothWords(.unauthorized), L.bluetoothDenied)
+        XCTAssertEqual(AboutPermissions.bluetoothWords(.unsupported), L.bluetoothUnsupported)
+        XCTAssertNil(AboutPermissions.bluetoothWords(.ready))
+        XCTAssertNil(AboutPermissions.bluetoothWords(.unknown))
     }
 
     func testFullNoticesAreTheBundledLicences() {

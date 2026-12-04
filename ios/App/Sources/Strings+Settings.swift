@@ -31,7 +31,8 @@ extension L {
     static var aboutLocation: String { TextCatalog.string("more_about_location") }
     static var aboutLocationSub: String { TextCatalog.string("more_about_location_sub") }
     static var aboutNotifications: String { TextCatalog.string("more_about_notifications") }
-    static var aboutNotificationsSub: String { TextCatalog.string("more_about_notifications_sub") }
+    /// What Volt's notifications do on the iPhone (the recording's Stop is the Live Activity, apart from notifications).
+    static var aboutNotificationsSubIos: String { TextCatalog.string("ios_about_notifications_sub") }
     static var aboutYourData: String { TextCatalog.string("more_about_your_data") }
     static var aboutDataNote: String { TextCatalog.string("more_about_data_note") }
     static var aboutConnect: String { TextCatalog.string("more_about_connect") }

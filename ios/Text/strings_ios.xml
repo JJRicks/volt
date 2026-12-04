@@ -109,6 +109,9 @@
     <string name="ios_about_bluetooth">Bluetooth</string>
     <string name="ios_about_license_saira">Saira typeface\nCopyright 2020 The Saira Project Authors. SIL Open Font License 1.1; not covered by the app\'s MIT licence.</string>
     <string name="ios_about_license_protocol">Protocol research reference\npepperonas/navee-st3-pro, MIT License.</string>
+    <!-- About & permissions' Notifications row: what Volt's notifications are for on the iPhone (Android's line names the
+         recording notification's Stop, which on the iPhone is the Live Activity, a separate permission). -->
+    <string name="ios_about_notifications_sub">Ride, charging and maintenance alerts</string>
     <string name="ios_about_license_photos">UT5 MAX, N65i and ST3 Pro photos\n© NAVEE; not covered by app licence.</string>
     <!-- A notification planned for the moment a ride's automatic end falls due while iOS keeps Volt suspended: the ride is
          ended as of then at Volt's next wake. It says only that the ride ended; the notice for the stop replaces it. -->

@@ -36,14 +36,21 @@ struct AboutView: View {
             }
             SettingsLabel(text: L.aboutPermissions)
             SettingsGroup {
+                // Each row asks iOS while iOS has never asked (Android's rows ask too); after that, iOS's Settings.
                 permissionRow(L.aboutBluetooth, sub: L.aboutBluetoothSub, icon: "bluetooth", state: permissions.bluetooth,
-                              identifier: "about-bluetooth", open: UIApplication.openSettingsURLString)
+                              identifier: "about-bluetooth") {
+                    // Making the central is what asks (BluetoothHub.start); the hub's state change refreshes the row.
+                    if AboutPermissions.asks(CBManager.authorization) { model.bluetooth.start() } else { open(UIApplication.openSettingsURLString) }
+                }
                 SettingsDivider()
                 permissionRow(L.aboutLocation, sub: L.aboutLocationSub, icon: "route", state: permissions.location,
-                              identifier: "about-location", open: UIApplication.openSettingsURLString)
+                              identifier: "about-location") {
+                    if !model.phone.askLocationFromAbout({ permissions.refresh() }) { open(UIApplication.openSettingsURLString) }
+                }
                 SettingsDivider()
-                permissionRow(L.aboutNotifications, sub: L.aboutNotificationsSub, icon: "sound", state: permissions.notifications,
-                              identifier: "about-notifications", open: UIApplication.openNotificationSettingsURLString)
+                // Notices.allowTapped: iOS's one prompt if it never asked, else iOS's notification settings for Volt.
+                permissionRow(L.aboutNotifications, sub: L.aboutNotificationsSubIos, icon: "sound", state: permissions.notifications,
+                              identifier: "about-notifications") { model.notices.allowTapped() }
             }
             SettingsLabel(text: L.aboutYourData)
             VoltCard {
@@ -64,27 +71,33 @@ struct AboutView: View {
         .navigationTitle("")
         .sheet(isPresented: $licenses) { LicensesSheet() }
         .onAppear { permissions.refresh() }
+        .onReceive(model.bluetooth.$availability) { _ in permissions.refresh() }
+        .onReceive(model.notices.$permission) { _ in permissions.refresh() }
         // Back from the iPhone's Settings: the states as they are now.
         .onChange(of: scenePhase) { _, phase in if phase == .active { permissions.refresh() } }
     }
 
     private func permissionRow(_ title: String, sub: String, icon: String, state: AboutPermissions.State, identifier: String,
-                               open: String) -> some View {
+                               tap: @escaping () -> Void) -> some View {
         // MoreScreen.permissionValue: Allowed in green and semibold; any other state muted and regular.
         SettingsActionRow(title: title, subtitle: sub, value: state.words, valueColor: state.good ? VoltPalette.ok : VoltPalette.muted,
-                          valueBold: state.good, style: .more, icon: icon, identifier: identifier) {
-            guard let url = URL(string: open) else { return }
-            UIApplication.shared.open(url)
-        }
+                          valueBold: state.good, style: .more, icon: icon, identifier: identifier, action: tap)
+    }
+
+    private func open(_ link: String) {
+        guard let url = URL(string: link) else { return }
+        UIApplication.shared.open(url)
     }
 
     /// MainActivity.connect: the active scooter connects (the simulation restarts); with none saved My scooters opens,
-    /// and a scooter with no owner key yet opens Settings.
+    /// and a scooter with no owner key yet opens Settings. With Bluetooth off, not allowed or missing, it says so, as
+    /// Android's connect does (it asks to turn Bluetooth on, or says there is none).
     private func connect() {
         switch model.connectLast() {
         case .noScooter: router.path = [.settings, .scooters]
         case .notConfigured: router.path = [.settings]
-        default: break
+        default:
+            if let words = AboutPermissions.bluetoothWords(model.bluetooth.availability) { model.rides.notify(words) }
         }
     }
 }
@@ -109,6 +122,20 @@ final class AboutPermissions: ObservableObject {
         UNUserNotificationCenter.current().getNotificationSettings { settings in
             let status = settings.authorizationStatus
             Task { @MainActor [weak self] in self?.notifications = Self.notifications(status) }
+        }
+    }
+
+    /// Whether a permission row's tap asks iOS (iOS has never asked) rather than opening iOS's Settings.
+    nonisolated static func asks(_ auth: CBManagerAuthorization) -> Bool { auth == .notDetermined }
+    nonisolated static func asks(_ status: CLAuthorizationStatus) -> Bool { status == .notDetermined }
+
+    /// Connect selected scooter's words when Bluetooth can't be used: off, not allowed, or missing; nil otherwise.
+    nonisolated static func bluetoothWords(_ availability: BluetoothAvailability) -> String? {
+        switch availability {
+        case .off: return L.bluetoothOff
+        case .unauthorized: return L.bluetoothDenied
+        case .unsupported: return L.bluetoothUnsupported
+        case .unknown, .ready: return nil
         }
     }
 
