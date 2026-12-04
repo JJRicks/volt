@@ -1106,6 +1106,13 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             if keptWallMs == nil, DisplayTime.shows(kept.capturedWallMs) { keptWallMs = kept.capturedWallMs }
             // The readings this adds keep their own times; ones already kept keep theirs.
             for (key, time) in kept.times where !had.contains(key) { keptWallByKey[key] = time }
+            // A session that hasn't read a sign state yet takes the kept one (and the kept current's sign), as a restore
+            // does, so a kept unsigned current or power shows its unknown direction (#791 follow-up); the session's own
+            // sign state, when it comes, is judged over it as every later reading is.
+            if !powerSign.present {
+                if let state = t.metric("current_sign_state"), let n = state.numericValue, n.isFinite { powerSign.signState(n) }
+                if let current = t.number("current_a"), current.isFinite { powerSign.current(current) }
+            }
             refresh()
             return
         }

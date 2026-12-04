@@ -92,7 +92,7 @@ struct PageConnectionLineView: View {
         }
 
         private func openSettings() {
-            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            if let url = URL(string: UIApplication.openSettingsURLString) { SubPageAway.shared.opened(url) }
         }
     }
 }
