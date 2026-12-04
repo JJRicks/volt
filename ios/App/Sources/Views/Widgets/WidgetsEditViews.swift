@@ -108,45 +108,90 @@ struct WidgetsEditTools: View {
 
 // MARK: a card's controls
 
-/// The editor bar (Tile's EditorBar): the grip, Duplicate and Remove as solid squares at the card's top.
+/// The editor bar (Tile's EditorBar): the grip, Duplicate and Remove as solid squares at the card's top, placed by
+/// EditorBar.onMeasure's rules. A short card (under 96 pt) keeps a 48 pt lane clear for the resize corner; four
+/// columns of controls fit from 144 pt, two from 96, one below; a narrow or short card folds Duplicate and Remove into
+/// one menu (the compact rail), and only the grip shows where even that has no room (single action). Wide cards
+/// that leave the title 96 pt group their controls at the end (DashboardLayout.editorAtEnd); lock cards never do.
 struct WidgetEditBar<Grip: View>: View {
     @ObservedObject var editor: WidgetsEditor
     let widget: DashboardConfig.Widget
     let width: CGFloat
+    var height: CGFloat = 200
     @ViewBuilder let grip: Grip
+
+    struct Rule: Equatable {
+        let inset: CGFloat, target: CGFloat, columns: Int
+        let single: Bool, compact: Bool, atEnd: Bool
+    }
+
+    /// EditorBar.onMeasure (the options button aside: the iPhone has no widget options yet).
+    static func rule(width: CGFloat, height: CGFloat, type: String) -> Rule {
+        let inset: CGFloat = height < 96 ? 48 : 0
+        let available = max(1, width - inset)
+        let single = inset > 0 && available < 96
+        let columns = available < 144 ? (available >= 96 ? 2 : 1) : 4
+        let target = min(columns < 4 ? 48 : 52, (available / CGFloat(columns)).rounded(.down))
+        let compact = single || (inset > 0 && columns < 4) || (type == "quick" && available < 96)
+            || (inset == 0 && target * CGFloat(4 / columns) > height - 48)
+        let atEnd = !compact && !DashboardEdits.lockType(type)
+            && DashboardLayout.editorAtEnd(Int(available), Int(target), columns, 96)
+        return Rule(inset: inset, target: target, columns: columns, single: single, compact: compact, atEnd: atEnd)
+    }
 
     var body: some View {
         let name = DashboardConfig.displayTitle(widget)
         let canCopy = DashboardEdits.canDuplicate(editor.config, widget)
-        let roomy = width >= 144
-        HStack(spacing: 4) {
-            grip
-            if roomy {
-                Spacer(minLength: 0)
-                WidgetEditSquare(symbol: "plus.square.on.square", ink: VoltPalette.surface, label: TextCatalog.string("dashboard_duplicate_named", name)) {
-                    editor.duplicate(widget)
+        let r = WidgetEditBar.rule(width: width, height: height, type: widget.type)
+        let copy = WidgetEditSquare(symbol: "plus.square.on.square", ink: VoltPalette.surface,
+                                    label: TextCatalog.string("dashboard_duplicate_named", name)) { editor.duplicate(widget) }
+            .disabled(!canCopy).opacity(canCopy ? 1 : 0.42)
+        let remove = WidgetEditSquare(symbol: "trash", ink: WidgetEditSquareLook.removeInk,
+                                      label: TextCatalog.string("dashboard_remove_named", name)) { editor.remove(widget) }
+        Group {
+            if r.single {
+                HStack(spacing: 0) { grip; Spacer(minLength: 0) }
+            } else if r.compact {
+                HStack(spacing: 0) {
+                    grip
+                    Spacer(minLength: 0)
+                    // Duplicate and Remove in one menu, as Android's compact rail's named actions.
+                    Menu {
+                        Button { editor.duplicate(widget) } label: { Label(TextCatalog.string("dashboard_duplicate_widget"), systemImage: "plus.square.on.square") }
+                            .disabled(!canCopy)
+                        Button(role: .destructive) { editor.remove(widget) } label: { Label(TextCatalog.string("dashboard_remove_widget"), systemImage: "trash") }
+                    } label: {
+                        WidgetEditSquareLook(symbol: "ellipsis", ink: VoltPalette.surface)
+                    }
+                    .accessibilityLabel(TextCatalog.string("dashboard_options_for", name))
                 }
-                .disabled(!canCopy).opacity(canCopy ? 1 : 0.42)
-                WidgetEditSquare(symbol: "trash", ink: WidgetEditSquareLook.removeInk, label: TextCatalog.string("dashboard_remove_named", name)) {
-                    editor.remove(widget)
+            } else if r.columns < 4 {
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) { grip; Spacer(minLength: 0) }
+                    HStack(spacing: 0) { copy; Spacer(minLength: 0); remove }
                 }
+            } else if r.atEnd {
+                HStack(spacing: 0) { Spacer(minLength: 0); grip; copy; remove }
             } else {
-                Spacer(minLength: 0)
-                // A narrow card: Duplicate and Remove in one menu, as Android's compact rail.
-                Menu {
-                    Button { editor.duplicate(widget) } label: { Label(TextCatalog.string("dashboard_duplicate_widget"), systemImage: "plus.square.on.square") }
-                        .disabled(!canCopy)
-                    Button(role: .destructive) { editor.remove(widget) } label: { Label(TextCatalog.string("dashboard_remove_widget"), systemImage: "trash") }
-                } label: {
-                    WidgetEditSquareLook(symbol: "ellipsis", ink: VoltPalette.surface)
-                }
-                .accessibilityLabel(TextCatalog.string("dashboard_options_for", name))
+                HStack(spacing: 0) { grip; copy; Spacer(minLength: 0); remove }
             }
         }
+        .environment(\.widgetEditTarget, r.target)
+        .padding(.trailing, r.inset)
+    }
+}
+
+private struct WidgetEditTargetKey: EnvironmentKey { static let defaultValue: CGFloat = 52 }
+extension EnvironmentValues {
+    /// The editor bar's square size (EditorBar's target: 52 pt in a four-column bar, 48 otherwise, less when narrow).
+    var widgetEditTarget: CGFloat {
+        get { self[WidgetEditTargetKey.self] }
+        set { self[WidgetEditTargetKey.self] = newValue }
     }
 }
 
 struct WidgetEditSquareLook: View {
+    @Environment(\.widgetEditTarget) private var target
     /// Remove's glyph: Android's accentDeep (#A8161C light, #B81B22 dark).
     static let removeInk = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0xB8 / 255, green: 0x1B / 255, blue: 0x22 / 255, alpha: 1)
         : UIColor(red: 0xA8 / 255, green: 0x16 / 255, blue: 0x1C / 255, alpha: 1) })
@@ -156,7 +201,7 @@ struct WidgetEditSquareLook: View {
         Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).foregroundStyle(ink)
             .frame(width: 30, height: 30)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(VoltPalette.text))
-            .frame(width: 44, height: 44).contentShape(Rectangle())
+            .frame(width: target, height: target).contentShape(Rectangle())
     }
 }
 
@@ -178,7 +223,7 @@ struct WidgetCornerHandle: View {
         Image(systemName: "arrow.down.right").font(.system(size: 13, weight: .bold)).foregroundStyle(VoltPalette.surface)
             .frame(width: 26, height: 26)
             .background(Circle().fill(VoltPalette.text))
-            .frame(width: 44, height: 44).contentShape(Rectangle())
+            .frame(width: 48, height: 48).contentShape(Rectangle())
     }
 }
 
@@ -440,7 +485,7 @@ struct WidgetsLayoutSheet: View {
                     typed = saved.map { DashboardConfig.displaySlotName($0, index) } ?? base
                     saving = index
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.bordered).tint(VoltPalette.accentText)
                 .accessibilityLabel(TextCatalog.string("dashboard_save_to_slot_description", String(index + 1)))
                 Button(TextCatalog.string("dashboard_restore")) { restoring = index }
                     .buttonStyle(.borderedProminent).tint(VoltPalette.accent)

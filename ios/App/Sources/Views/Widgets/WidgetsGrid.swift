@@ -141,7 +141,7 @@ struct WidgetsGrid: View {
     private func editControls(_ widget: DashboardConfig.Widget, frame: CGRect, measure: Measure) -> some View {
         let name = DashboardConfig.displayTitle(widget)
         return ZStack(alignment: .topLeading) {
-            WidgetEditBar(editor: editor, widget: widget, width: frame.width) {
+            WidgetEditBar(editor: editor, widget: widget, width: frame.width, height: frame.height) {
                 WidgetEditSquareLook(symbol: "line.3.horizontal", ink: VoltPalette.surface)
                     .highPriorityGesture(moveGesture(widget, frame: frame, measure: measure))
                     .accessibilityElement()

@@ -243,4 +243,23 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertEqual(v.metric, 20)
         XCTAssertNil(WidgetReadings.Value(ReadingValue(number: nil, unit: "", raw: nil, live: false)).metric)
     }
+
+    /// EditorBar.onMeasure: a short card keeps the resize lane; narrow cards fold Duplicate and Remove into a menu.
+    func testEditorBarRules() {
+        let lockbar = WidgetEditBar<EmptyView>.rule(width: 361, height: 54, type: "lockbar")
+        XCTAssertEqual(lockbar.inset, 48, "a one-row card leaves the corner its lane")
+        XCTAssertEqual(lockbar.columns, 4)
+        XCTAssertFalse(lockbar.compact)
+        XCTAssertFalse(lockbar.atEnd, "lock cards keep their controls where they were")
+        let wide = WidgetEditBar<EmptyView>.rule(width: 361, height: 246, type: "overview")
+        XCTAssertEqual(wide.inset, 0)
+        XCTAssertTrue(wide.atEnd, "361 - 4 x 52 leaves the title its 96")
+        XCTAssertEqual(wide.target, 52)
+        let narrowShort = WidgetEditBar<EmptyView>.rule(width: 120, height: 54, type: "metric")
+        XCTAssertTrue(narrowShort.single, "72 pt beside the lane: the grip alone")
+        let twoColumns = WidgetEditBar<EmptyView>.rule(width: 120, height: 182, type: "metric")
+        XCTAssertEqual(twoColumns.columns, 2)
+        XCTAssertFalse(twoColumns.compact)
+        XCTAssertEqual(twoColumns.target, 48)
+    }
 }
