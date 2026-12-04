@@ -673,7 +673,12 @@ struct ChargePanel: View {
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: full ? 0 : 20, style: .continuous).fill(VoltPalette.surface))
-        .onAppear { if let opening { viewport = opening.0; cursor = opening.1 } }
+        .onAppear {
+            if let opening { viewport = opening.0; cursor = opening.1 }
+            #if DEBUG
+            if !full && ChargeRenders.opensExpanded { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { expanded = true } }
+            #endif
+        }
         .onDisappear { handBack?(viewport, cursor) }
         .fullScreenCover(isPresented: $expanded) {
             ExpandedChargePanel(session: session, opening: (viewport, cursor)) { v, c in viewport = v; cursor = c }
