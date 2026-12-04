@@ -54,8 +54,10 @@ final class AppModel: ObservableObject {
     /// Scheduled charging and Charge done by (the Battery & charging page): one controller, a record per scooter.
     private(set) lazy var chargeSchedule = ChargeScheduleHub(model: self, defaults: settings)
     private(set) lazy var chargeAlerts = ChargeAlertHub(model: self, defaults: settings) // battery alerts (Views/Battery/ChargeAlertHub.swift)
+    private(set) lazy var keepOn = KeepOnHub(model: self, defaults: settings) // keep on while charging (Views/Battery/KeepOnHub.swift)
     /// Charge recording, Charge history and what the saved charges teach (ChargeRecordingController; AppModel+Charging).
     private(set) lazy var charges = makeCharges()
+    private(set) lazy var chargeLive = ChargeLiveHub(model: self, defaults: settings) // Live charging (Charging/ChargeLiveHub.swift)
     private(set) lazy var notices: Notices = makeNotices() // notifications (Notifications/NoticeWiring.swift)
     private(set) lazy var restoration = RestorationHost(model: self) // Bluetooth state restoration (Connection/Restoration.swift)
     private var refreshTimer: Timer?
@@ -88,6 +90,7 @@ final class AppModel: ObservableObject {
         _ = chargeSchedule // follows every connection from launch (observe only: it never writes at connect)
         charges.open() // Android opens its charge store when its service starts: an interrupted recording is closed now
         _ = notices // the launch replan and a tap that opened Volt (Notifications/NoticeWiring.swift)
+        _ = keepOn // follows every connection from launch: a restore owed from an earlier run goes at the next connection
     }
 
     #if DEBUG
@@ -232,6 +235,7 @@ final class AppModel: ObservableObject {
         try? keys.remove(for: id)
         LastKnownStore(defaults: settings).remove(id)
         maintenance.forget(id)
+        keepOn.forget(id.uuidString) // its pending lock-duration restore goes with it (ScooterService.forget)
         // Its odometer record goes, kept by serial so setting the same scooter up again still carries a reset over.
         odometerCarry.forget(id.uuidString, serial: store.scooter(id)?.serial)
         store.remove(id)
@@ -324,7 +328,7 @@ final class AppModel: ObservableObject {
         }
         // Home's last-known readings (Android's TelemetryHistory "latest"): kept per scooter, shown after a restart.
         let lastKnown = LastKnownStore(defaults: settings)
-        if let kept = lastKnown.load(id) { c.restore(kept) }
+        if let kept = lastKnown.load(id) { c.restore(kept) } else { seedFromHistory(c, id) }
         c.onLastKnown = { lastKnown.save($0, for: id) }
         // The readings history (Android's TelemetryHistory, fed as ScooterService.observeTelemetry feeds it).
         let observer = historyObserver
@@ -334,6 +338,7 @@ final class AppModel: ObservableObject {
         c.onOdometer = { [weak maintenance] km, bits in maintenance?.observe(id.uuidString, km: km, bits: bits) }
         wireOffHold(c, id)
         wireOdometerCarry(c, id)
+        wireLearnedRange(c, id)
         wireIdentify(c) // Connection/AppModel+Identify.swift
         // Telemetry refresh, read at every poll tick (BleController.pollTick): BleController's recording flag is
         // isRecording() || isChargeRecording() || holding() (ScooterService.bleVisibility's argument).
@@ -353,11 +358,22 @@ final class AppModel: ObservableObject {
         return c
     }
 
+    /// #738 r1 F02: no readings kept on this phone (a restored backup, cleared settings): Home's last readings come from
+    /// the history's latest snapshot, as Android's display cache loads it (ScooterService.ensureDisplayCache). It arrives
+    /// from the history's worker; a session that has reported by then keeps its own (restore() takes none over it).
+    private func seedFromHistory(_ c: ScooterConnection, _ id: UUID) {
+        history.load(id.uuidString) { [weak c] snapshot in
+            guard let c, let kept = LastKnownReadings(history: snapshot) else { return }
+            c.restore(kept)
+        }
+    }
+
     @discardableResult
     func startSimulation(charge: SimulationScene.Charge = SimulationScene.Charge()) -> ScooterConnection {
         if let connection, connection.isSimulated, connection.phase != .closed { return connection }
         if let connection, refuseScooterChange() { return connection }
         dropConnection()
+        keepOn.forget(KeepOnHub.simulationScope) // a simulation starts with no keep-on note (ScooterService.setSimulation)
         let scheduler = makeScheduler()
         let c = ScooterConnection(scooterID: nil, title: L.simulatedScooter, transport: SimulatedTransport(scheduler: scheduler, charge: charge),
                                   scheduler: scheduler, saved: { nil },
@@ -416,6 +432,8 @@ final class AppModel: ObservableObject {
     /// Another scooter, a simulation or Forget replaces the connection: the old one closes and goes.
     func dropConnection() {
         if stoppedForBackup { return }
+        // The simulator's keep-on note never outlives its session (ScooterService.setSimulation).
+        if connection?.isSimulated == true { keepOn.forget(KeepOnHub.simulationScope) }
         maintenance.flush()
         connection?.close(.replaced)
         connection = nil
@@ -509,7 +527,7 @@ final class AppModel: ObservableObject {
                     // holding(): Charge done by measuring, a schedule test, a charge that just ended the ride (no keep-on yet)
                     holding: chargeSchedule.holding || rides.chargeEndHolds(nowMs: policyClock.nowMs, chargeRecording: charges.recording),
                     chargeAlertHold: chargeAlerts.hold,  // chargeAlertHold(): a watched charge alert or its alarm
-                    chargeLiveHold: false,   // chargeLiveHold(): Live charging
+                    chargeLiveHold: chargeLive.holding, // chargeLiveHold(): Live charging
                     phoneSaving: false)      // phoneSaving(): a phone ride being saved
     }
 
@@ -614,10 +632,46 @@ final class AppModel: ObservableObject {
     }
 
     /// stopIdleWork: BleController.suspend ends the link; the connection stays (closed, "Paused in background") with
-    /// its last readings. The simulation is left alone, as Android's suspend leaves it.
+    /// its last readings. The simulation is left alone, as Android's suspend leaves it. Every stop Volt makes on its own
+    /// comes here, so keep-on's restore after a complete charge goes first (keepOnDefersStop).
     private func pauseInBackground() {
+        if keepOnDefersStop() { return }
         cancelBackgroundStop()
         connection?.pause()
+    }
+
+    /// The work policy's clock now (the keep-on hold's end is on it).
+    var policyNowMs: Int64 { policyClock.nowMs }
+    /// Tests: the stops keep-on deferred.
+    private(set) var keepOnDeferrals = 0
+
+    /// ScooterService.keepOnDefersStop and backgroundStop's keep-on wait: while keep-on holds the link (its restore after
+    /// a complete charge due or in flight, at most KeepOnCharging.sleepHoldMs after the charge completed), the stop waits,
+    /// checked every second, and goes ahead as soon as the restore is settled or the hold's end comes. The rider's
+    /// Disconnect, a backup or a scooter change end the hold first, so those stop at once. Not one of the work reasons:
+    /// Android's holding() doesn't count keep-on either.
+    private func keepOnDefersStop() -> Bool {
+        guard !backgroundStop.visible, keepOn.holds else { return false }
+        keepOnDeferrals += 1
+        let until = keepOn.holdEnd
+        stopToken += 1
+        let token = stopToken
+        func check() {
+            policyClock.after(1_000) { [weak self] in
+                guard let self, self.stopToken == token, !self.backgroundStop.visible else { return }
+                // Work that keeps the connection began meanwhile (backgroundStop's first check): no stop.
+                if self.workReasons.keepsServiceUp(visible: false, backgroundConnection: self.policyBackgroundConnection,
+                                                   simulating: self.connection?.isSimulated == true) {
+                    self.cancelBackgroundStop()
+                    return
+                }
+                if self.keepOn.holds && self.policyClock.nowMs < until { check(); return }
+                self.cancelBackgroundStop()
+                self.connection?.pause()
+            }
+        }
+        check()
+        return true
     }
 
     /// What BleController.connectLast did.

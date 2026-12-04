@@ -71,6 +71,11 @@ final class RidingScreenTests: XCTestCase {
     override func setUp() {
         suite = "volt-riding-tests-\(UUID().uuidString)"
         settings = UserDefaults(suiteName: suite)!
+        // GPS route off: the record disc starts as Home's Record does (startFromTap), and this simulator's location
+        // question would otherwise wait for an answer no test gives.
+        settings.set(false, forKey: PrefsRegistry.App.phoneGps.name)
+        // The record disc asks for notifications from its tap: a stand-in center, never the simulator's real prompt.
+        AppModel.makeNoticeCenter = { FakeNoticeCenter() }
         clock = ManualScheduler()
         root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
         app = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
@@ -94,6 +99,7 @@ final class RidingScreenTests: XCTestCase {
         settings.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: root)
         RidingModel.reduceMotionOverride = nil
+        AppModel.makeNoticeCenter = { SystemNoticeCenter() }
     }
 
     /// Stands still until the stopped controls show (Android's stopped gate), at most ten scripted seconds.
@@ -112,6 +118,15 @@ final class RidingScreenTests: XCTestCase {
         clock.advance(3_000)
         settle()
         XCTAssertEqual(app.connection?.phase, .ready)
+    }
+
+    /// Waits for the ride library's first open, which runs on the rides queue and lands on the main thread: a start
+    /// before it says noStorage. A fixed settle() was too short on GitHub's slower runner (#753's app job, Dec 3).
+    /// Real time only bounds a hang; nothing here is timed.
+    private func awaitLibrary() {
+        let deadline = Date().addingTimeInterval(30)
+        while !app.rides.storageReady && Date() < deadline { app.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertTrue(app.rides.storageReady, "the ride library opened")
     }
 
     private func open(wall: Int64 = 1_783_000_000_000, zone: TimeZone = TimeZone(identifier: "America/Boise")!) -> RidingModel {
@@ -479,6 +494,7 @@ final class RidingScreenTests: XCTestCase {
         connect()
         let host = hostOnThisApp()
         let m = host.open(app)!
+        awaitLibrary()
         XCTAssertEqual(app.rides.start(), .started)
         settle()
         for i in 0..<60 { transport.ride(speedTenths: 150); clock.advance(1_000); app.rides.tick(); if i % 10 == 0 { settle() } }
@@ -635,6 +651,7 @@ final class RidingScreenTests: XCTestCase {
     /// never held behind a long history, and the main thread never waits on it.
     func testAStartIsNotHeldBehindTheRangeReplay() {
         connect()
+        awaitLibrary()
         app.rides.rangeQueue.suspend()
         let m = RidingModel(app: app, clock: clock, settings: settings, phone: owner)
         m.start()

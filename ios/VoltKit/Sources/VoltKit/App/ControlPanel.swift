@@ -19,6 +19,9 @@ public final class ControlPanel {
         case cancelled
         /// The gate (or the value's builder) refused it: its words.
         case refused(String)
+        /// Queued, then cancelled before sending because the gate refused it while it waited (BleController's
+        /// admitQueuedMutation: RESULT_CANCELLED, and the refusal's notice): its words.
+        case dropped(String)
     }
 
     public struct LockBar: Equatable, Sendable {
@@ -70,7 +73,9 @@ public final class ControlPanel {
             }
         }
         /// VoiceOver's hint: what a double-tap does (Lock or Unlock), or nil when it does nothing.
-        public var accessibilityHint: String? { actionWord }
+        /// VoiceOver's hint: what a tap does, never while a change waits (a held tap included: the bar then says Updating
+        /// and a double tap takes the held tap back, as Android's switch keeps its confirmed state for TalkBack).
+        public var accessibilityHint: String? { pending ? nil : actionWord }
     }
 
     public struct Option: Equatable, Sendable, Identifiable {
@@ -112,6 +117,24 @@ public final class ControlPanel {
         public var lastKnown: Bool = false
         /// This control's changes confirmed by readback so far (its success haptic follows it, as the lock bar's does).
         public var confirmations: Int = 0
+        /// The row's own sub-line under its name (MainActivity.rowDetail): Parking assist's and Low Battery Mode's, else nil.
+        public var detail: String? = nil
+        /// A failed change's small red pill on the row's line (Android's resultChip: "Rejected" or "Not confirmed"), nil
+        /// while it waits, after a success, and once a status came RESULT_CHIP_MS after it.
+        public var chip: String? = nil
+        /// The waiting change has gone a second unconfirmed (PendingControl): the spinner takes the control's slot. Inside
+        /// the first second a switch shows the asked side and nothing else changes.
+        public var waiting: Bool = false
+        /// A parked-only control while the scooter moves: drawn at 45%, and a tap says "Stop to change" and sends nothing.
+        public var parkedBlocked: Bool = false
+        /// The scooter is switched off: drawn at 45%, and a tap says these words (the row's note) and sends nothing.
+        public var offWords: String? = nil
+        /// A number that opens Android's slider sheet (its variant has no explicit value list); else a choice sheet.
+        public var sliderSheet: Bool = false
+        /// The sheet's explanation line (MainActivity.explanation): Lock duration's lock-out warning only.
+        public var explanation: String? { key == "lock_expiry" && !about.isEmpty ? about : nil }
+        /// A tap does something: it changes the value (enabled), or says why it can't (parked or switched off).
+        public var tappable: Bool { enabled || parkedBlocked || offWords != nil }
         public var id: String { key }
         public var pending: Bool { pendingValue != nil }
         /// The toggle's On value (1, or the second option), for a switch.
@@ -130,6 +153,8 @@ public final class ControlPanel {
         public let sections: [Section]
         /// The session is open: rows may change.
         public let live: Bool
+        /// A change is waiting for its readback (any control's): a sheet's choices wait for it (ChoiceSheet's enabled).
+        public var busy: Bool = false
         /// Whether the model is known to the resolver beyond the lock (else readings and lock only).
         public var hasControls: Bool { !sections.isEmpty }
         public static let empty = Snapshot(lock: LockBar(state: .unknown, live: false, pending: false, pendingLocks: nil, target: nil,
@@ -155,6 +180,9 @@ public final class ControlPanel {
     private var confirmations = 0
     /// Each control's confirmed changes (the rows' haptics follow them).
     private var rowConfirmations: [String: Int] = [:]
+    /// When each control's waiting change was sent (the session clock), and its PendingControl.
+    private var pendingSince: [String: Int64] = [:]
+    private var looks: [String: PendingControl] = [:]
 
     public init() {}
 
@@ -175,9 +203,10 @@ public final class ControlPanel {
     @discardableResult
     public func lock(_ locked: Bool) -> ChangeRequest { record("lock", session?.lock(locked)) }
 
-    /// Changes one control through Session.change. A value the row doesn't offer never reaches the session.
+    /// Changes one control through Session.change. A value the row doesn't offer never reaches the session. `origin`:
+    /// the owner's tap, or Keep the scooter on while charging (the lock duration only, as BleController.setKeepOn).
     @discardableResult
-    public func change(_ feature: String, to value: Int) -> ChangeRequest {
+    public func change(_ feature: String, to value: Int, origin: MutationGate.Origin = .user) -> ChangeRequest {
         // Only a row the page shows as changeable: never the lock (its own bar), the PIN, proximity unlock, an
         // Experimental entry or Scheduled charging (ChargeScheduleController's, on the Battery & charging page).
         guard let session else { return record(feature, .refused(.notConnected, ControlsText.reasonNotConnected)) }
@@ -191,7 +220,7 @@ public final class ControlPanel {
         if decision.variant?.readable == true, decision.current == nil {
             return record(feature, .refused(.fieldAbsent, ControlsText.reasonFieldAbsent))
         }
-        return record(feature, session.change(feature, to: value))
+        return record(feature, session.change(feature, to: value, origin: origin))
     }
 
     /// The confirmation to ask before sending this value (ModelRegistry.caution: official-mapped models only), or nil.
@@ -212,7 +241,7 @@ public final class ControlPanel {
         case .notConfirmed(let f, _): feature = f; result = .notConfirmed
         case .cancelled(let f, let reason):
             feature = f
-            result = reason.map { .refused(CapabilityResolver.text($0)) } ?? .cancelled
+            result = reason.map { .dropped(CapabilityResolver.text($0)) } ?? .cancelled
         }
         results[feature] = (result, from.runtime.nowMs)
         if case .confirmed = result {
@@ -223,7 +252,10 @@ public final class ControlPanel {
     private func record(_ feature: String, _ request: ChangeRequest?) -> ChangeRequest {
         let request = request ?? .refused(.notConnected, ControlsText.reasonNotConnected)
         switch request {
-        case .sent, .alreadySet: results[feature] = nil
+        case .sent:
+            results[feature] = nil
+            pendingSince[feature] = session?.runtime.nowMs ?? 0
+        case .alreadySet: results[feature] = nil
         case .refused(_, let words), .invalid(let words):
             results[feature] = (.refused(words), session?.runtime.nowMs ?? 0)
         }
@@ -234,7 +266,19 @@ public final class ControlPanel {
 
     public func snapshot() -> Snapshot {
         guard let session else { return Snapshot(lock: lockBar(nil), sections: [], live: false) }
-        return Snapshot(lock: lockBar(session), sections: sections(session), live: session.state == .ready)
+        return Snapshot(lock: lockBar(session), sections: sections(session, Inputs(session)), live: session.state == .ready,
+                        busy: session.pendingChange != nil)
+    }
+
+    /// What every row's decision is made from (Session.decision's arguments), read once per snapshot: nothing a row
+    /// does changes them, and the connection rebuilds the snapshot on every reading (Dec 3 2026: reading them again for
+    /// each row was most of the panel's time).
+    struct Inputs {
+        let descriptor: DeviceDescriptor
+        let status: StatusFields
+        let runtime: CapabilityResolver.Runtime
+        init(_ s: Session) { descriptor = s.descriptor; status = s.status; runtime = s.runtime }
+        func decision(_ feature: String) -> CapabilityResolver.Decision { CapabilityResolver.decide(feature, descriptor, status, runtime) }
     }
 
     /// The note to show for a result now, by Android's resultChip rule: nothing for a success; a failure or refusal
@@ -272,7 +316,7 @@ public final class ControlPanel {
         case .notConfirmed?, .acceptedUnreadable?: return ControlsText.lockNotConfirmed
         case .cancelled?: return ControlsText.lockConnectionLost
         case .rejected(let code)?: return ControlsText.resultRejected(code)
-        case .refused(let words)?: return words
+        case .refused(let words)?, .dropped(let words)?: return words
         }
     }
 
@@ -318,15 +362,15 @@ public final class ControlPanel {
         return pages
     }
 
-    private func sections(_ s: Session) -> [Section] {
+    private func sections(_ s: Session, _ inputs: Inputs) -> [Section] {
         var out: [Section] = []
-        for plan in pageLayout(s.descriptor) {
+        for plan in pageLayout(inputs.descriptor) {
             var rows: [Row] = []
             for item in plan.rows {
                 guard let f = ScooterCommands.feature(item.key) else { continue }
                 switch item.placement {
-                case .topSpeed: rows.append(row(f, s, kind: .topSpeed))
-                case .ordinary: rows.append(row(f, s, kind: nil))
+                case .topSpeed: rows.append(row(f, s, inputs, kind: .topSpeed))
+                case .ordinary: rows.append(row(f, s, inputs, kind: nil))
                 case .experimental: rows.append(experimentalRow(f, s))
                 }
             }
@@ -356,8 +400,8 @@ public final class ControlPanel {
         return ControlPanel.offered(s.decision(feature))
     }
 
-    private func row(_ f: ScooterCommands.Feature, _ s: Session, kind forced: Row.Kind?) -> Row {
-        let decision = s.decision(f.key)
+    private func row(_ f: ScooterCommands.Feature, _ s: Session, _ inputs: Inputs, kind forced: Row.Kind?) -> Row {
+        let decision = inputs.decision(f.key)
         let values = ControlPanel.offered(decision)
         let options = values.map { Option(value: $0, label: decision.label($0)) }
         let kind: Row.Kind = forced ?? {
@@ -376,36 +420,71 @@ public final class ControlPanel {
         let pending = s.pendingChange.flatMap { $0.request.feature == f.key ? $0.request.value : nil }
         // A toggle with no reported value is unknown (never shown or written as Off).
         let unknownToggle = kind == .toggle && current == nil
-        let enabled = live && pending == nil && s.pendingChange == nil && decision.rowTappable && !values.isEmpty && !unknownToggle
-            && remembered == nil
+        // MainActivity.ControlRow.refresh: available needs a live value and a tappable decision (a waiting change makes
+        // every decision BUSY, so no row is usable until it settles). A parked-only control while moving, or a
+        // switched-off scooter's, greys to 45% and its tap says why without sending (parkedBlocked, offWords).
+        let available = live && decision.rowTappable && !values.isEmpty && !unknownToggle && remembered == nil
+        let parkedBlocked = available && decision.parkedOnly
+        let offWords: String? = available && !decision.available && !decision.parkedOnly ? decision.reasonText : nil
+        let enabled = available && !parkedBlocked && offWords == nil
+        let unconfirmed = live && ModelRegistry.unconfirmed(inputs.descriptor, f.key)
+        let chip = pending == nil ? chipWords(f.key) : nil
+        // The top speed card's status line: the failure, else "Unconfirmed here" (TopSpeedCard.refresh); a row's sub-line
+        // is controlNote's (the resolver's refusal unless parked, else "Unconfirmed here").
+        // A change the gate cancelled while it waited said nothing when tapped (the tap was sent): the row says why
+        // (Android's notice) beside its Not confirmed pill.
+        let dropped = pending == nil ? droppedWords(f.key) : nil
+        let note: String? = kind == .topSpeed ? dropped ?? chip ?? (unconfirmed ? ControlsText.rowUnconfirmed : nil)
+            : dropped ?? (live && !decision.parkedOnly && decision.rowRefusal != nil ? decision.reasonText : unconfirmed ? ControlsText.rowUnconfirmed : nil)
         var row = Row(key: f.key, label: f.label, about: f.description, kind: kind, unit: decision.variant?.unit ?? f.unit, options: options,
                       current: current, currentText: current.map { decision.label($0) }, enabled: enabled, pendingValue: pending,
-                      note: note(f.key, decision, pending: pending != nil, live: live, descriptor: s.descriptor))
+                      note: note)
         row.lastKnown = remembered != nil
         row.confirmations = rowConfirmations[f.key] ?? 0
+        row.detail = ControlPanel.rowDetail(f.key)
+        row.chip = kind == .topSpeed ? nil : chip
+        row.parkedBlocked = parkedBlocked
+        row.offWords = offWords
+        row.sliderSheet = kind == .slider && (decision.variant?.values.isEmpty ?? true)
+        row.waiting = look(f.key, pending: pending != nil, nowMs: s.runtime.nowMs)
         return row
+    }
+
+    /// MainActivity.rowDetail: a sub-line only on Parking assist and Low Battery Mode.
+    static func rowDetail(_ key: String) -> String? {
+        switch key {
+        case "parking_assist": return ControlsText.detailParking
+        case "low_power": return ControlsText.detailLowPower
+        default: return nil
+        }
+    }
+
+    /// PendingControl's look for this control now: whether its spinner shows.
+    private func look(_ key: String, pending: Bool, nowMs: Int64) -> Bool {
+        var p = looks[key] ?? PendingControl()
+        p.look(pending, startedMs: pending ? pendingSince[key] ?? 0 : 0, nowMs: nowMs)
+        looks[key] = p
+        return p.showing(nowMs)
+    }
+
+    /// Android's failureWords for the latest result: "Rejected" when the scooter said so, else "Not confirmed"; nil for
+    /// a success, a refusal (said when tapped) or nothing to say.
+    private func chipWords(_ key: String) -> String? {
+        switch shownResult(key) {
+        case .rejected?: return ControlsText.chipRejected
+        case .notConfirmed?, .acceptedUnreadable?, .cancelled?, .dropped?: return ControlsText.chipNotConfirmed
+        case .confirmed?, .refused?, nil: return nil
+        }
+    }
+
+    /// The words of a change cancelled while it waited (Result.dropped), while its result shows.
+    private func droppedWords(_ key: String) -> String? {
+        if case .dropped(let words)? = shownResult(key) { return words }
+        return nil
     }
 
     private func experimentalRow(_ f: ScooterCommands.Feature, _ s: Session) -> Row {
         Row(key: f.key, label: f.label, about: f.description, kind: .experimental, unit: f.unit, options: [], current: nil,
             currentText: nil, enabled: false, pendingValue: nil, note: ControlsText.experimentalNotOnPhone)
-    }
-
-    /// The row's note: Confirming… while pending, else its latest result, else the resolver's refusal (Android's
-    /// controlNote), else "Unconfirmed here" where an owner saw this model keep its old value.
-    private func note(_ key: String, _ d: CapabilityResolver.Decision, pending: Bool, live: Bool, descriptor: DeviceDescriptor) -> String? {
-        if pending { return ControlsText.confirming }
-        // Android's failureWords: Rejected, else Not confirmed; a refusal keeps the gate's words. Success says nothing.
-        if let result = shownResult(key) {
-            switch result {
-            case .confirmed: break
-            case .rejected: return ControlsText.chipRejected
-            case .notConfirmed, .acceptedUnreadable, .cancelled: return ControlsText.chipNotConfirmed
-            case .refused(let words): return words
-            }
-        }
-        guard live else { return nil }
-        if !d.parkedOnly, d.rowRefusal != nil { return d.reasonText }
-        return ModelRegistry.unconfirmed(descriptor, key) ? ControlsText.rowUnconfirmed : nil
     }
 }

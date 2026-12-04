@@ -65,6 +65,69 @@ final class ParityExportControlsUi {
         }
         out.close(']');
 
+        // The Controls rows' feedback (lane P6): PendingControl's timing over scripted looks, ActionBannerFit's banner
+        // rule, and the numbers MainActivity draws with (read from its source, as RESULT_CHIP_MS is).
+        out.key("pendingControl").open('{').key("delayMs").num(PendingControl.DELAY_MS).key("limitMs").num(PendingControl.LIMIT_MS);
+        out.key("scripts").open('[');
+        java.util.Random random = new java.util.Random(6006);
+        for (int script = 0; script < 40; script++) {
+            PendingControl p = new PendingControl();
+            long now = 10_000 + random.nextInt(5000);
+            out.open('[');
+            for (int step = 0; step < 12; step++) {
+                now += random.nextInt(4) == 0 ? random.nextInt(25_000) : random.nextInt(1500);
+                boolean waiting = random.nextInt(5) != 0;
+                long started = random.nextInt(4) == 0 ? 0 : now - random.nextInt(3000) + (random.nextInt(10) == 0 ? 4000 : 0);
+                long latest = random.nextInt(3) == 0 ? now - random.nextInt(2000) : 0;
+                p.look(waiting, started, latest, now);
+                out.open('[').bool(waiting).num(started).num(latest).num(now).bool(p.showing(now)).num(p.nextLookIn(now));
+                long later = now + random.nextInt(1500);
+                out.num(later).bool(p.showing(later)).num(p.nextLookIn(later)).close(']');
+            }
+            out.close(']');
+        }
+        out.close(']').close('}');
+        out.key("actionBannerFit").open('{').key("pad").num(ActionBannerFit.PILL_PAD_DP).key("min").num(ActionBannerFit.PILL_MIN_DP)
+                .key("gap").num(ActionBannerFit.GAP_DP);
+        out.key("cases").open('[');
+        float[] rooms = {120, 180, 220, 260.5f, 300, 343, 375};
+        float[] labels = {0, 20, 32, 48.25f, 80, 130};
+        float[] words = {0, 40, 70.5f, 96, 140, 200};
+        for (float room : rooms) for (float label : labels) for (float word : words) {
+            float pill = ActionBannerFit.pill(label, ActionBannerFit.PILL_PAD_DP, ActionBannerFit.PILL_MIN_DP);
+            out.open('[').dbl(room).dbl(label).dbl(word).dbl(pill).bool(ActionBannerFit.actionBelow(room, pill, ActionBannerFit.GAP_DP, word)).close(']');
+        }
+        out.close(']').close('}');
+        out.key("drawn").open('{');
+        out.key("choiceCompact").open('[');
+        java.util.regex.Matcher compact = java.util.regex.Pattern.compile(
+                "compact=choices\\.length>=(\\d+)&&choices\\.length<=(\\d+)&&!feature\\.key\\.equals\\(\"range_algorithm\"\\)").matcher(main);
+        if (!compact.find()) throw new IllegalStateException("ChoiceSheet's compact rule not found");
+        out.num(Long.parseLong(compact.group(1))).num(Long.parseLong(compact.group(2))).close(']');
+        java.util.regex.Matcher over = java.util.regex.Pattern.compile("compact&=!textOver\\(labels\\[i\\],(\\d+),([0-9.]+),").matcher(main);
+        if (!over.find()) throw new IllegalStateException("ChoiceSheet's label rule not found");
+        out.key("choiceLabelChars").num(Long.parseLong(over.group(1))).key("choiceLabelEms").str(over.group(2));
+        java.util.regex.Matcher bars = java.util.regex.Pattern.compile(
+                "float bar=design\\.dp\\((\\d+)\\),gap=design\\.dp\\((\\d+)\\),h=getHeight\\(\\),x=\\(getWidth\\(\\)-\\(4\\*bar\\+3\\*gap\\)\\)/2;float\\[\\] heights=\\{([^}]*)\\}").matcher(main);
+        if (!bars.find()) throw new IllegalStateException("SignalBars not found");
+        out.key("signalBarWidth").num(Long.parseLong(bars.group(1))).key("signalBarGap").num(Long.parseLong(bars.group(2)));
+        out.key("signalBarHeights").open('[');
+        for (String h : bars.group(3).split(",")) out.str(h.trim().replace("f", ""));
+        out.close(']');
+        java.util.regex.Matcher banner = java.util.regex.Pattern.compile(
+                "banner\\.setPadding\\(design\\.dp\\((\\d+)\\),design\\.dp\\((\\d+)\\),design\\.dp\\((\\d+)\\),design\\.dp\\((\\d+)\\)\\);banner\\.setMinimumHeight\\(design\\.dp\\((\\d+)\\)\\);").matcher(main);
+        if (!banner.find()) throw new IllegalStateException("The Last seen banner's padding not found");
+        out.key("bannerPadding").open('[');
+        for (int g = 1; g <= 4; g++) out.num(Long.parseLong(banner.group(g)));
+        out.close(']').key("bannerMinHeight").num(Long.parseLong(banner.group(5)));
+        java.util.regex.Matcher fill = java.util.regex.Pattern.compile(
+                "banner\\.setBackground\\(design\\.shape\\(Ui\\.withAlpha\\(design\\.accent,design\\.dark\\?(\\d+):(\\d+)\\),(\\d+),Ui\\.withAlpha\\(design\\.accent,design\\.dark\\?(\\d+):(\\d+)\\)\\)\\);").matcher(main);
+        if (!fill.find()) throw new IllegalStateException("The Last seen banner's fill not found");
+        out.key("bannerFillAlpha").open('[').num(Long.parseLong(fill.group(2))).num(Long.parseLong(fill.group(1))).close(']')
+                .key("bannerRadius").num(Long.parseLong(fill.group(3)))
+                .key("bannerStrokeAlpha").open('[').num(Long.parseLong(fill.group(5))).num(Long.parseLong(fill.group(4))).close(']');
+        out.close('}');
+
         out.key("never").open('[');
         for (String id : ControlsPages.NEVER) out.str(id);
         out.close(']');

@@ -164,7 +164,7 @@ final class SetupScreensTests: XCTestCase {
     }
 
     /// importFile's file: an owner setup file gives its key (through the identity step, as typed text) and its name;
-    /// a file without a key is "Not an owner file."; a shared rider's file is read but refused (role 1, for now).
+    /// a file without a key is "Not an owner file."; a shared rider's file gives its key with role 1 (#777).
     func testOwnerFileReadsTheKeyAndName() throws {
         let owner = "{\"format\": \"navee-offline-owner-v1\", \"name\": \" Commuter \", \"owner_identity\": \"860012345678\", \"role\": 0}"
         let file = try XCTUnwrap(SetupOwnerFile.read(Data(owner.utf8)))
@@ -177,7 +177,8 @@ final class SetupScreensTests: XCTestCase {
         let sharedFile = try XCTUnwrap(SetupOwnerFile.read(Data(shared.utf8)))
         XCTAssertEqual(sharedFile.role, 1)
         XCTAssertEqual(SetupOwnerFileView.summary(sharedFile), "Commuter · shared rider")
-        XCTAssertNil(SetupFlow.identity(sharedFile.text).key)
+        XCTAssertEqual(SetupFlow.identity(sharedFile.text).key, "860012345678")
+        XCTAssertEqual(SetupFlow.identity(sharedFile.text).role, 1)
         let nameless = try XCTUnwrap(SetupOwnerFile.read(Data("{\"owner_identity\": \"860012345678\"}".utf8)))
         XCTAssertEqual(SetupOwnerFileView.summary(nameless), "owner")
         let session = SetupSession()

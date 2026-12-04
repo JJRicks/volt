@@ -198,7 +198,7 @@ final class BackupLaunchTests: XCTestCase {
     }
 
     /// #724 review 5 and 8: closing the page runs launch recovery again before the model is rebuilt, and recovery removes
-    /// pages' private folders an ended Volt left behind (only "volt-backup-<UUID>" ones).
+    /// pages' private folders an ended Volt left behind (only "volt-backup-<UUID>" ones). The old model's history closes.
     func testRestartRecoversThenRebuilds() throws {
         var made = 0, recovered = 0
         let session = AppSession(make: { made += 1; return AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: self.settings, ridesRoot: self.folder) })
@@ -208,6 +208,9 @@ final class BackupLaunchTests: XCTestCase {
         XCTAssertEqual(recovered, 1)
         XCTAssertEqual(made, 2)
         XCTAssertFalse(session.model === first)
+        // The old model's readings history closed (no more writes; the new one waits for its queued ones).
+        XCTAssertEqual(first?.history.isClosed, true)
+        XCTAssertEqual(session.model?.history.isClosed, false)
 
         let temp = folder.appendingPathComponent("temp", isDirectory: true)
         let stale = temp.appendingPathComponent("volt-backup-" + UUID().uuidString), other = temp.appendingPathComponent("volt-backup-screens-x")

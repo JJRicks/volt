@@ -32,7 +32,7 @@ struct RidingCell: View {
         let s = shown ?? RidingShown()
         VStack(alignment: centered ? .center : .leading, spacing: 2) {
             if showLabel {
-                RidingLadder(rungs: s.rungs + (s.icon.map { _ in [] } ?? []), size: RidingMetrics.labelSize, color: VoltPalette.muted)
+                RidingLadder(rungs: s.rungs, size: RidingMetrics.labelSize, color: VoltPalette.muted, icon: s.icon)
             }
             RidingNumber(shown: s, maxSize: maxSize, unitBelow: unitBelow, centered: centered)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -248,7 +248,7 @@ struct RidingCard: View {
             if inline {
                 let s = shown ?? RidingShown()
                 HStack(spacing: 8) {
-                    RidingLadder(rungs: s.rungs, size: RidingMetrics.labelSize, color: VoltPalette.muted)
+                    RidingLadder(rungs: s.rungs, size: RidingMetrics.labelSize, color: VoltPalette.muted, icon: s.icon)
                     RidingNumber(shown: s, maxSize: maxSize, middle: true).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .accessibilityElement(children: .ignore)
@@ -291,7 +291,7 @@ struct RidingStrip: View {
                 if i > 0 { Rectangle().fill(VoltPalette.outline).frame(width: 1).padding(.vertical, 8) }
                 let s = r ?? RidingShown()
                 HStack(spacing: 8) {
-                    RidingLadder(rungs: s.rungs, size: RidingMetrics.labelSize, color: VoltPalette.muted)
+                    RidingLadder(rungs: s.rungs, size: RidingMetrics.labelSize, color: VoltPalette.muted, icon: s.icon)
                     RidingNumber(shown: s, maxSize: 30, middle: true).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .accessibilityElement(children: .ignore)
@@ -349,7 +349,7 @@ struct RidingHalo: View {
             let side = min(g.size.width, g.size.height)
             let top = (g.size.height - side) / 2
             ZStack(alignment: .topLeading) {
-                RidingRing(share: s.ringShare, maxShare: s.ringMaxShare)
+                RidingRing(share: s.ringShare, maxShare: s.ringMaxShare, color: RidingColors.ringColor(s.ringTone))
                     .frame(width: side, height: side)
                     .position(x: g.size.width / 2, y: top + side / 2)
                 RidingNumber(shown: shown("big") ?? RidingShown(), maxSize: 150, unitBelow: true, centered: true)
@@ -357,14 +357,22 @@ struct RidingHalo: View {
                     .position(x: g.size.width / 2, y: top + side * 0.49)
                 if let caption = s.ringCaption {
                     RidingLadder(rungs: [caption], size: RidingMetrics.labelSize, weight: .medium,
-                                 color: s.speedLast != nil ? RidingColors.dim : VoltPalette.muted)
+                                 color: s.ringCaptionDim ? RidingColors.dim : VoltPalette.muted)
                         .frame(width: side * 0.62)
                         .position(x: g.size.width / 2, y: top + side * 0.86)
                 }
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(shown("big")?.spokenReading ?? "")
+        .accessibilityLabel(RidingHalo.spoken(shown("big"), s))
+    }
+
+    /// What VoiceOver reads for the ring: the big reading, then its caption (this ride's max, the last speed, or the
+    /// battery said with its name), as Android's caption is its own TalkBack item.
+    static func spoken(_ big: RidingShown?, _ s: RidingSnapshot) -> String {
+        let reading = big?.spokenReading ?? ""
+        guard let caption = s.ringCaptionSpoken ?? s.ringCaption, !caption.isEmpty else { return reading }
+        return reading.isEmpty ? caption : reading + ", " + caption
     }
 
     private func tiles(_ maxSize: CGFloat) -> some View {
@@ -379,6 +387,7 @@ struct RidingHalo: View {
 struct RidingRing: View {
     let share: Float
     var maxShare: Float = -1
+    var color: Color = VoltPalette.accent
     var body: some View {
         GeometryReader { g in
             let s = min(g.size.width, g.size.height)
@@ -389,7 +398,7 @@ struct RidingRing: View {
             ZStack {
                 RidingArc(from: start, to: full, inset: stroke).stroke(VoltPalette.surface, style: StrokeStyle(lineWidth: stroke, lineCap: .round))
                 if share > 0 {
-                    RidingArc(from: start, to: end, inset: stroke).stroke(VoltPalette.accent, style: StrokeStyle(lineWidth: stroke, lineCap: .round))
+                    RidingArc(from: start, to: end, inset: stroke).stroke(color, style: StrokeStyle(lineWidth: stroke, lineCap: .round))
                 }
                 if maxShare >= 0 {
                     let a = Double(RidingFrames.ringAngle(maxShare)) * .pi / 180
