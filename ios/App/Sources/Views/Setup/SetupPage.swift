@@ -31,8 +31,9 @@ struct SetupPage<Content: View, Bottom: View>: View {
         }
         .scrollDismissesKeyboard(.interactively)
         #if DEBUG
-        // Renders only (-voltScroll bottom): the page's end in sight.
-        .defaultScrollAnchor(UserDefaults.standard.string(forKey: "voltScroll") == "bottom" ? .bottom : nil)
+        // Renders only (-voltScroll bottom, and onboarding-style*: the last step's Home style choice): the page's end in sight.
+        .defaultScrollAnchor(UserDefaults.standard.string(forKey: "voltScroll") == "bottom"
+                             || RenderSetup.current?.screen.hasPrefix("onboarding-style") == true ? .bottom : nil)
         #endif
         .safeAreaInset(edge: .top, spacing: 0) {
             if header {
@@ -344,12 +345,14 @@ enum SetupBack {
     static func leave(router: Router, session: SetupSession) {
         let back = session.returnPath
         session.reset()
+        SetupHomeStyle.pending = nil
         router.path = back
     }
 
     /// finish(true) on first-run setup's Skip, and Go to Home: Home, setup's progress dropped.
     static func finish(router: Router, session: SetupSession) {
         session.reset()
+        SetupHomeStyle.pending = nil
         router.path = []
     }
 }

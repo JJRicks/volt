@@ -33,11 +33,10 @@ struct VoltLineIcon: View {
         }
     }
 
-    /// One icon into a square of `side` points, in the context's foreground style.
-    static func draw(_ key: String, in context: inout GraphicsContext, side: CGFloat) {
+    /// One icon into a square of `side` points, in the context's foreground style or the shading given.
+    static func draw(_ key: String, in context: inout GraphicsContext, side: CGFloat, shading: GraphicsContext.Shading = .foreground) {
         let k = side / 24
         context.scaleBy(x: k, y: k)
-        let shading = GraphicsContext.Shading.foreground
         let style = StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)
         var strokes = Path(), fills = Path()
         switch key {

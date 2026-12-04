@@ -625,6 +625,8 @@ struct SetupDoneView: View {
     @EnvironmentObject private var router: Router
     @ObservedObject private var session = SetupSession.shared
     @State private var windowHeight: CGFloat = 0
+    /// The style picked here; kept in SetupHomeStyle.pending too, so a rebuilt page shows it again.
+    @State private var picked: String? = SetupHomeStyle.pending
 
     var body: some View {
         let scooter = session.scooterID.flatMap { id in model.saved.first { $0.id == id } }
@@ -654,18 +656,57 @@ struct SetupDoneView: View {
                     .padding(.top, SetupLayout.madeNoteTop)
                     .accessibilityIdentifier("setup-made-key-note")
             }
-            // Android's Home style choice (homeStyleChoice) comes here once the iPhone has the Widgets style (PHASE39).
+            homeStyleChoice
         } bottom: {
             if place == .footer {
                 backup.padding(.top, SetupLayout.madeNoteBelow).padding(.bottom, SetupLayout.backupBelow)
             }
-            Button(SetupText.goHome) { SetupBack.finish(router: router, session: session) }
+            Button(SetupText.goHome) { Self.goHome(style: shownStyle, model: model, router: router, session: session) }
                 .buttonStyle(SetupPrimaryButtonStyle())
                 .accessibilityIdentifier("setup-go-home")
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { windowHeight = $0 }
         // Android's Back here is Go to Home (back(): DONE → home()); no swipe back into the connect step.
         .navigationBarBackButtonHidden(true)
+    }
+
+    /// The style this step shows (OnboardingScreen.homeStyle): the one picked here, else the current one on a rerun or
+    /// a style already stored (an earlier owner's, restored during setup), else Clean. A new iPhone installation has
+    /// Clean stored by the launch seed (HomeStyleChoice.seed), so it shows Clean too.
+    private var shownStyle: String {
+        HomeStyleChoice.setupChoice(pending: picked, rerun: session.rerun,
+                                    stored: model.settings.string(forKey: HomeStyleChoice.key))
+    }
+
+    /// homeStyleChoice(): the title, one line and the two styles, 24 above and 8 below. A pick is held until Go to Home.
+    private var homeStyleChoice: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(TextCatalog.string("home_setup_style_title"))
+                .font(VoltTypeSpec(.bold, 20, .title3).font)
+                .foregroundStyle(VoltPalette.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text(TextCatalog.string("home_setup_style_body"))
+                .font(VoltTypeSpec(.regular, 13.5, .footnote).font)
+                .foregroundStyle(VoltPalette.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6).padding(.bottom, 12)
+            HomeStylePicker(widgets: shownStyle == HomeStyleChoice.widgets) { widgets in
+                picked = widgets ? HomeStyleChoice.widgets : HomeStyleChoice.clean
+                SetupHomeStyle.pending = picked
+            }
+        }
+        .padding(.top, 24).padding(.bottom, 8)
+        .accessibilityIdentifier("onboarding-home-style")
+    }
+
+    /// Go to Home (OnboardingScreen.finish(false)): finishing is an explicit Home style choice, the one this step shows
+    /// (HomeStylePrefs.markChosen: the style, chosen, and the origin when none is stored). Skip chooses nothing.
+    static func goHome(style: String, model: AppModel, router: Router, session: SetupSession) {
+        model.setWidgetsHome(style == HomeStyleChoice.widgets)
+        SetupBack.finish(router: router, session: session)
     }
 
     /// Back up Volt (Ui.secondaryButton with the shield): the backup screens' Back up, nothing chosen ahead.
@@ -680,6 +721,12 @@ struct SetupDoneView: View {
     static func descriptor(_ s: SavedScooter) -> DeviceDescriptor {
         DeviceDescriptor.of(serial: s.serial, advertisedPid: s.advertisedPid, advertisedWallMs: s.advertisedPid.isEmpty ? 0 : 1)
     }
+}
+
+/// The Home style picked on setup's last step (OnboardingScreen.KEY_HOME_STYLE), held until setup ends: Go to Home
+/// stores it, and setup's end (SetupBack.finish, leave) forgets it. In memory, as the rest of setup's progress.
+enum SetupHomeStyle {
+    static var pending: String?
 }
 
 /// The scooters whose key passed an owner check on this phone (Android's authenticated, before the serial and status are
