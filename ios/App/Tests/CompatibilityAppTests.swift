@@ -150,10 +150,12 @@ final class CompatibilityAppTests: XCTestCase {
     /// it; scooter changes still wait for a library that hasn't opened (awaitingLibrary), as before.
     func testAFailedLibraryOpenDoesntHoldTheCheck() throws {
         try Data([0]).write(to: folder.appendingPathComponent("rides"))
+        // Opening Volt asks for the library (a failed open is tried again on each ask); wait until no open is under way.
         connect(waitForRides: false)
-        model.rides.open()
         let deadline = Date().addingTimeInterval(60)
-        while !model.rides.storageFailed && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        while (!model.rides.storageFailed || model.rides.openingLibrary) && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
         XCTAssertTrue(model.rides.storageFailed, "a file where the rides folder goes: the open fails")
         XCTAssertFalse(model.rides.openingLibrary)
         XCTAssertTrue(model.rides.awaitingLibrary, "scooter changes still wait for the library")
