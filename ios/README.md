@@ -204,8 +204,7 @@ and refuses every such frame.
   Scooter name until My scooters can rename) is left out (`SearchDestination.notOnPhone`, which SearchTests checks is
   still missing, and every result for a row must land on a row its page draws); Language is listed once Settings
   offers it; Battery modes and Estimates & charger are sections of Battery & charging on the iPhone, so their
-  results land there; End rides automatically and Record rides automatically land where the iPhone has them, in My
-  scooters' Connection & recording card. A reading opens Data's Readings with that row alone and its name in the field, as Android's, and a
+  results land there. A reading opens Data's Readings with that row alone and its name in the field, as Android's, and a
   saved reading has no "Last seen" line of its own (the page's connection line says it). Swift has no Unicode script
   property, so `displayFold` names the Latin, Greek and Cyrillic blocks whose accents it strips.
 - **The advertised model ID comes from the manufacturer data**, which iOS hands over already parsed. Android's fallback

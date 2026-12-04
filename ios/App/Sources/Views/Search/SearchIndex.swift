@@ -115,10 +115,9 @@ enum SearchDestination {
     /// Estimates & charger): their results open that page, at the section.
     static let foldedInto: [String: String] = [HubPages.batteryModes: HubPages.battery, HubPages.batteryEstimates: HubPages.battery]
 
-    /// Rows the iPhone draws on another page than Android: Record rides automatically and End rides automatically sit in
-    /// My scooters' Connection & recording card (RideSwitchRows), not on Ride › Recording settings.
-    static let movedOnPhone: [String: String] = [HubSearchTables.settingRidingAutoRecord: HubPages.settingsScooters,
-                                                 HubSearchTables.settingRideAutoStop: HubPages.settingsScooters]
+    /// Rows the iPhone draws on another page than Android's, by anchor (none now: #775 put End rides automatically and
+    /// Record rides automatically on Ride › Recording settings, as Android has them).
+    static let movedOnPhone: [String: String] = [:]
 
     /// Rows and pages Android lists that the iPhone doesn't draw yet, by anchor or page id (why, beside each). Search leaves
     /// them out until their row lands (SearchTests checks each is still missing, so this list can't go stale).
@@ -127,7 +126,6 @@ enum SearchDestination {
         HubSearchTables.rowClockSync,              // no Sync scooter clock row on the iPhone
         HubSearchTables.settingUpdateAuto,         // updates come from the App Store
         HubSearchTables.settingCheckUpdates,
-        HubSearchTables.settingRecordBackground,   // the iPhone records in the background without a switch
         HubSearchTables.settingAutoSave,           // ride auto-save isn't on the iPhone yet
         HubSearchTables.settingAutoSaveFolder,
         HubSearchTables.settingMapStyle,           // Map settings aren't on the iPhone yet

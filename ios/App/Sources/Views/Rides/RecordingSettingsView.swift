@@ -6,26 +6,113 @@
 // iPhone: turning GPS route on asks for location (When In Use) when it was never asked, from that tap; while location
 // isn't allowed (refused, or never asked: auto-record has no tap to ask from) the row says so in the live status's words
 // (Location permission not granted) instead of its caption.
-// Left out until the iPhone has them: the page's other cards (Start recording in the background, ride auto-export).
+// Above it, Android's first card (MoreScreen.recording): Keep screen awake (PHASE38), End rides automatically, Record rides automatically and Start
+// recording in the background (moved here from My scooters' Connection & recording, as on Android). Left out: Android's
+// Battery use row (Android's battery optimisation, no iPhone equivalent) and its Map row (the iPhone has no basemap
+// yet), and ride auto-export's card.
 
 import SwiftUI
 import VoltKit
 
 struct RecordingSettingsView: View {
     @EnvironmentObject private var model: AppModel
-    /// MoreScreen.recording's first row: Keep screen awake (keep_screen_awake, on by default), the screen kept on while a
-    /// ride records and Volt is in front (RidingHost.keepAwakeForRecording).
-    @AppStorage(KeepScreenOn.SETTING_KEY) private var keepAwake = true
 
     var body: some View {
         VoltPage(title: L.recordingSettings) {
-            SettingsGroup {
-                SettingsToggleRow(title: TextCatalog.string("more_prefs_awake"), subtitle: TextCatalog.string("more_prefs_awake_sub"), isOn: $keepAwake)
-                    .accessibilityIdentifier("preference-keep-screen-awake")
-            }
+            RecordingOptionsCard(model: model)
             PhoneSensorsSection(rides: model.rides, phone: model.phone)
         }
         .navigationTitle("")
+    }
+}
+
+/// MoreScreen.recording's first card (preference-recording-options): Keep screen awake (keep_screen_awake, on by default:
+/// the screen kept on while a ride records and Volt is in front, RidingHost.keepAwakeForRecording), End rides
+/// automatically (ride_auto_stop, on by default), Record rides automatically (auto_record_rides, off; turning it on asks for location first, as
+/// offerRideLocation, and either answer turns it on), and Start recording in the background (auto_record_background,
+/// off; it counts only while Record rides automatically is on, so it waits greyed and drawn off until then, keeping its
+/// stored value: AutoStartPolicy.backgroundSwitchDrawnOn).
+struct RecordingOptionsCard: View {
+    let model: AppModel
+    @AppStorage(KeepScreenOn.SETTING_KEY) private var keepAwake = true
+    @AppStorage(PrefsRegistry.App.rideAutoStop.name) private var autoStop = PrefsRegistry.App.rideAutoStop.defaultValue ?? true
+    @AppStorage(PrefsRegistry.App.autoRecordRides.name) private var autoRecord = PrefsRegistry.App.autoRecordRides.defaultValue ?? false
+    @AppStorage(PrefsRegistry.App.autoRecordBackground.name) private var background = PrefsRegistry.App.autoRecordBackground.defaultValue ?? false
+
+    var body: some View {
+        SettingsGroup {
+            SettingsToggleRow(title: TextCatalog.string("more_prefs_awake"), subtitle: TextCatalog.string("more_prefs_awake_sub"), isOn: $keepAwake)
+                .accessibilityIdentifier("preference-keep-screen-awake")
+            SettingsDivider()
+            SettingsToggleRow(title: L.rideAutoStop, subtitle: L.rideAutoStopSub, isOn: $autoStop)
+                .accessibilityIdentifier("setting-ride-auto-stop")
+                .searchAnchor(HubSearchTables.settingRideAutoStop)
+            SettingsDivider()
+            SettingsToggleRow(title: L.rideAutoRecord, subtitle: L.rideAutoRecordSub, isOn: autoRecordBinding)
+                .accessibilityIdentifier("setting-riding-auto-record")
+                .searchAnchor(HubSearchTables.settingRidingAutoRecord)
+            SettingsDivider()
+            RecordingDependentSwitch(title: L.recordInBackground, subtitle: L.recordInBackgroundNote,
+                                     isOn: Binding(get: { AutoStartPolicy.backgroundSwitchDrawnOn(autoRecord: autoRecord, backgroundAllowed: background) },
+                                                   set: { background = $0 }),
+                                     enabled: autoRecord)
+                .accessibilityIdentifier("setting-record-background")
+                .searchAnchor(HubSearchTables.settingRecordBackground)
+        }
+        .accessibilityIdentifier("preference-recording-options")
+    }
+
+    /// MoreScreen's auto-record switch: turning it on offers the ride location prompt first (AutoStartPolicy
+    /// .asksLocationFirst: GPS route on, not simulating, not riding); either answer turns it on.
+    private var autoRecordBinding: Binding<Bool> {
+        Binding(get: { autoRecord }, set: { on in
+            autoRecord = on
+            guard on else { return }
+            let f = model.rideFacts()
+            let gps = Prefs(UserDefaultsPrefStorage(model.settings)).get(PrefsRegistry.App.phoneGps) ?? true
+            if AutoStartPolicy.asksLocationFirst(phoneGps: gps, simulating: f.simulating, riding: model.rides.recording) {
+                model.phone.askLocationIfNeeded {}
+            }
+        })
+    }
+}
+
+/// A switch that counts only while another is on (MoreScreen.refreshSwitch with enabled false): its title muted and the
+/// switch greyed while it doesn't count.
+private struct RecordingDependentSwitch: View {
+    let title: String
+    let subtitle: String
+    @Binding var isOn: Bool
+    let enabled: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) {
+                    label
+                    Toggle(title, isOn: $isOn).labelsHidden()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+            } else {
+                Toggle(isOn: $isOn) { label }
+            }
+        }
+        .disabled(!enabled)
+        .tint(VoltPalette.accent)
+        .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+        .padding(.vertical, VoltMetrics.rowPaddingVertical)
+        .frame(minHeight: VoltMetrics.rowMinHeight)
+    }
+
+    private var label: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(VoltType.body.font).foregroundStyle(enabled ? VoltPalette.text : VoltPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(subtitle).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 

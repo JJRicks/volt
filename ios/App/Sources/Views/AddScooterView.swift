@@ -287,6 +287,9 @@ struct OwnerKeyForm: View {
             return true
         } catch AppModel.AddError.pendingKeyNotSaved {
             return false
+        } catch AppModel.AddError.sharedOverOwner(let why) {
+            entry.error = why
+            return false
         } catch AppModel.AddError.changeUnavailable(let why) {
             entry.error = why
             return false
