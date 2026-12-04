@@ -50,6 +50,7 @@ struct SettingsView: View {
                 SettingsLinkRow(title: L.scooters, subtitle: scootersSubtitle, style: .index, route: .scooters)
                 SettingsDivider()
                 SettingsActionRow(title: L.backupAndRestore, style: .index, identifier: "data-backup") { AppSession.current?.askBackup() }
+                    .searchAnchor(HubSearchTables.settingBackup)
             }
             SettingsLabel(text: L.settingsSectionAbout)
             aboutGroup
@@ -67,23 +68,28 @@ struct SettingsView: View {
                 // Android's Home style page (HubPages.SETTINGS_HOME): Clean's quick actions, overview readings and moments.
                 SettingsLinkRow(title: TextCatalog.string("home_style_title"), value: TextCatalog.string(model.widgetsHome ? "home_style_widgets" : "home_style_clean"),
                                 style: .index, route: Route(HubPages.settingsHome))
+                    .searchAnchor(HubSearchTables.settingHomeStyle)
                 SettingsDivider()
                 SettingsActionRow(title: L.appearance, value: Appearance.value(theme), style: .index,
                                   identifier: "preference-appearance") { router.settingsSheet = .appearance }
                 SettingsDivider()
                 SettingsLinkRow(title: L.unitsRow, value: unitsValue, style: .index, route: .units)
+                    .searchAnchor(HubSearchTables.settingUnits)
                 SettingsDivider()
                 SettingsActionRow(title: L.textSize, value: TextSize.percent(Float(textScale)), style: .index,
                                   identifier: "preference-text-size") { router.settingsSheet = .textSize }
+                    .searchAnchor(HubSearchTables.settingDisplay)
                 SettingsDivider()
                 // placeLanguageRow: right above Haptic feedback, and only once offered.
                 if AppLanguages.offered() {
                     SettingsActionRow(title: L.language, value: languageValue, style: .index,
                                       identifier: "preference_language") { router.settingsSheet = .language }
+                        .searchAnchor(HubSearchTables.settingLanguage)
                     SettingsDivider()
                 }
                 SettingsToggleRow(title: L.hapticFeedback, style: .index, isOn: $haptics)
                     .accessibilityIdentifier("setting-haptics")
+                    .searchAnchor(HubSearchTables.settingHaptics)
             }
     }
 
@@ -94,6 +100,7 @@ struct SettingsView: View {
                 SettingsLinkRow(title: L.aboutSection, style: .index, route: .about)
                 SettingsDivider()
                 SettingsLinkRow(title: L.developerOptions, value: developerValue, valueColor: VoltPalette.lab, style: .index, route: .developer)
+                    .searchAnchor(HubSearchTables.settingDeveloper)
             }
     }
 

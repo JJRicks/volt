@@ -293,16 +293,25 @@ struct RidingScreenCover: View {
     @ObservedObject var model: RidingModel
     let leave: () -> Void
     @AppStorage(RidingBars.HIDE_STATUS_BAR_KEY) private var hideStatusBar = false
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         RidingView(model: model, leave: leave)
             // The ride messages and the too-short ride's Undo bar over riding mode, as Android's maybeShowUndoBar puts
             // them over it (the cover would otherwise hide RootView's own): the messages at the foot, the Undo bar at the
             // top under the status bar (ShortRideUndoBar's atTop in riding mode).
-            .overlay(alignment: .bottom) { RideOverlay(parts: .messages).padding(.bottom, 8) }
-            .overlay(alignment: .top) { RideOverlay(parts: .undoAtTop) }
+            .overlay(alignment: .bottom) { asRidingMode(RideOverlay(parts: .messages).padding(.bottom, 8)) }
+            .overlay(alignment: .top) { asRidingMode(RideOverlay(parts: .undoAtTop)) }
             .statusBarHidden(RidingBars.hidesStatusBar(hideStatusBar))
             .persistentSystemOverlays(.hidden)
+    }
+
+    /// RidingView's night look for what sits over it: the same night-vision filter, and dark whenever night vision
+    /// shows, so a Light-theme rider at night never gets a bright bar (#801 r1 F06).
+    private func asRidingMode(_ content: some View) -> some View {
+        content
+            .nightVision(amount: model.snapshot.nightAmount)
+            .environment(\.colorScheme, model.snapshot.night ? .dark : colorScheme)
     }
 }
 

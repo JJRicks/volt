@@ -45,6 +45,7 @@ struct CleanHomeQuick: View {
     private func perform(_ id: String) {
         CleanHomeQuickLogic.perform(id, connection: connection, rides: rides, open: { page in
             guard let shown = CleanHomeQuickLogic.target(page) else { return }
+            if shown == HubPages.search { SearchLanding.shared.startFresh() }
             router.path = HubPages.path(shown).dropFirst().filter { AreaRegistry.shared.hasPage($0) }.map { Route($0) }
         }, ask: { asking = $0 }, askNotifications: { model.notices.askFromTap() },
            alerts: model.chargeAlerts, rangeSource: {

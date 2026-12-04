@@ -9,6 +9,7 @@
 // reconnect (ReleaseHolds, saved on this phone, never in a backup) until the owner answers the held sheet: Remove from
 // Volt (Forget, with its backup rule) or Reconnect.
 
+import Combine
 import Foundation
 import VoltKit
 
@@ -28,6 +29,8 @@ extension AppModel {
     func releaseRefusal(_ id: UUID) -> String? {
         // MoreScreen.canChangeScooter: while a ride records (or the library starts), its own words.
         if let why = scooterChangeUnavailable() { return why }
+        // An automatic ride start under way (its library read): Release waits for it, so the two never cross (#761 r2 F04).
+        if rides.autoStartUnderWay { return TextCatalog.string("ble_wait_current_change") }
         guard let c = connection, c.scooterID == id, !c.isSimulated, c.phase == .ready, let s = c.session else {
             return SecurityText.releaseConnectFirst
         }
@@ -66,6 +69,8 @@ extension AppModel {
         c.onReleased = { [weak self] in self?.forgetReleased(id) }
         c.onReleaseHeld = { [weak self] in self?.releaseHolds.ended(id.uuidString, releaseSent: true); self?.objectWillChange.send() }
         c.releaseHeld = { [weak self] in self?.releaseHeld(id) ?? false }
+        c.onReleaseWaiting = { [weak self] waiting in self?.rides.releaseWaitingChanged(waiting) }
+        wireSecurityNotices(c)
         // No automatic reconnect reaches a held scooter (BleController.heldBack, retries).
         let earlier = c.mayReconnect
         c.mayReconnect = { [weak self] in !(self?.releaseHolds.held(id.uuidString) ?? false) && earlier() }
@@ -83,11 +88,33 @@ extension AppModel {
         releaseHolds.prune(store.scooters.map(\.id.uuidString))
     }
 
+    /// Every Security message (a PIN or proximity outcome, a refusal, Release's words) goes to the app's message line as
+    /// it arrives, as Android's toast does, so one that lands after the rider left the Security page is still seen. The
+    /// line draws under a sheet, so one that arrives while a sheet is up waits for it to close (HeldSecurityNotice).
+    func wireSecurityNotices(_ c: ScooterConnection) {
+        c.securityWatch = c.$securityMessage.compactMap { $0 }.sink { [weak self] text in
+            // The connection publishes on the main thread (its words come from its own main-thread work).
+            MainActor.assumeIsolated {
+                // "Releasing…" is the Release sheet's own progress: never held for later (#761 r2 F03).
+                HeldSecurityNotice.shared.show(text, hold: text != SecurityText.releasing) { [weak self] words in
+                    // The ride controller is found when the words are shown: a backup's restart may have replaced the
+                    // model meanwhile (#761 r2 F01).
+                    guard let rides = AppModel.live(self)?.rides else { return }
+                    SecuritySection.announce(words, rides)
+                }
+            }
+        }
+    }
+
     /// A ride can't start while Release waits for the scooter's reply: a release that works ends the link and removes
     /// the scooter, so the ride would end with it.
     func releaseRideGate() -> String? {
-        connection?.releaseDone != nil ? TextCatalog.string("ble_wait_current_change") : nil
+        releaseWaiting ? TextCatalog.string("ble_wait_current_change") : nil
     }
+
+    /// Release this scooter was sent and waits for the scooter's reply: no ride or charge recording starts (by hand or
+    /// automatically) until it ends.
+    var releaseWaiting: Bool { connection?.releaseDone != nil }
 
     /// This scooter's release went out unconfirmed: no connection reaches it until the owner chooses.
     func releaseHeld(_ id: UUID) -> Bool { releaseHolds.held(id.uuidString) }
@@ -110,5 +137,46 @@ extension AppModel {
         releaseHolds.end(id.uuidString)
         objectWillChange.send()
         if activeScooter?.id == id { connect(id) }
+    }
+}
+
+extension AppModel {
+    /// The model words should reach now: this one while it runs, else the one Back up & restore's restart made (the old
+    /// one stopped when the page opened).
+    static func live(_ model: AppModel?) -> AppModel? {
+        if let model, !model.stoppedForBackup { return model }
+        return AppSession.current?.model
+    }
+}
+
+/// A Security outcome that arrives while a sheet is up waits until none is (#761 r1 F01): the app's message line draws
+/// under presented sheets and clears after 3.5 s, so it would go unseen. The newest one waiting is the one shown.
+@MainActor
+final class HeldSecurityNotice {
+    static let shared = HeldSecurityNotice()
+    /// Whether Volt presents a sheet over its window now (SubPageAway's own-dialog check). Riding mode isn't one: it has
+    /// its own message line (#761 r2 F02).
+    var presenting: @MainActor () -> Bool = { SubPageAway.shared.presenting() && RidingHost.shared.model == nil }
+    /// How often a held notice looks again.
+    var poll: TimeInterval = 0.5
+    private(set) var held: String?
+
+    /// `hold`: false for words that mean nothing later (Release's progress): under a sheet they're dropped, and they
+    /// replace nothing already held.
+    func show(_ text: String, hold: Bool = true, _ deliver: @escaping (String) -> Void) {
+        guard presenting() else { held = nil; deliver(text); return }
+        guard hold else { return }
+        let waiting = held != nil
+        held = text
+        if !waiting { wait(deliver) }
+    }
+
+    private func wait(_ deliver: @escaping (String) -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + poll) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let text = self.held else { return }
+                if self.presenting() { self.wait(deliver) } else { self.held = nil; deliver(text) }
+            }
+        }
     }
 }

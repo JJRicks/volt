@@ -22,6 +22,9 @@ public enum ControlsPages {
     /// Controls never placed as rows: the lock bar, the handlebar PIN and proximity unlock live elsewhere.
     public static let never = ["lock", "pin", "proximity_key"]
     static let ownCard = [chargeHistory]
+    /// Row ids no page shows any more, each still reachable elsewhere (ControlsPages.RETIRED): Rename (My scooters), the
+    /// zones row (the Line lights and Star lights links), Maintenance reminders and Security (pages of their own now).
+    public static let retired = ["scooter_name", "light_zones", "maintenance_reminders", "security_link"]
 
     public struct Spec: Equatable, Sendable {
         public let page: String

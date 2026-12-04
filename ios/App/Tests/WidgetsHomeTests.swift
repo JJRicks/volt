@@ -135,6 +135,7 @@ final class WidgetsHomeTests: XCTestCase {
     }
 
     /// #745 review F16: a row picked in the dock's All sheet closes it and opens the page on Home's stack.
+    @MainActor
     func testAllSheetOpensThePageOnHomesStack() {
         let router = Router()
         var closed = false
@@ -142,6 +143,23 @@ final class WidgetsHomeTests: XCTestCase {
         WidgetsDockRule.openFromAll(battery, router: router) { closed = true }
         XCTAssertTrue(closed)
         XCTAssertEqual(router.path, [battery])
+    }
+
+    /// #769 round 2: the All sheet starts with Search, then Settings (HubDock.allSheet), and Search from there is a fresh
+    /// open: an empty field, so the keyboard comes up (SearchLanding.startFresh).
+    @MainActor
+    func testAllSheetListsSearchThenSettingsAndSearchOpensFresh() {
+        XCTAssertEqual(WidgetsDockRule.allPages, [HubPages.search, HubPages.settings])
+        for page in WidgetsDockRule.allPages { XCTAssertTrue(AreaRegistry.shared.hasPage(page), page) }
+        SearchLanding.shared.query = "brake"
+        let router = Router()
+        WidgetsDockRule.openFromAll(Route(HubPages.search), router: router) {}
+        XCTAssertEqual(router.path, [Route(HubPages.search)])
+        XCTAssertEqual(SearchLanding.shared.query, "", "a fresh open never keeps the last query")
+        SearchLanding.shared.query = "brake"
+        WidgetsDockRule.openFromAll(Route(HubPages.settings), router: router) {}
+        XCTAssertEqual(SearchLanding.shared.query, "brake", "only Search's own opens clear it")
+        SearchLanding.shared.query = ""
     }
 
     /// #745 review F14: the gauge's arc is the metric reading against the metric bounds, whatever units are shown.

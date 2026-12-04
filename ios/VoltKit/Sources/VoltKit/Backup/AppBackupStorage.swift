@@ -320,6 +320,36 @@ public final class AppBackupStorage: BackupRestoreStorage {
         return role == 1 ? 1 : 0
     }
 
+    /// ScooterProfiles.Profile.lastConnected (wall ms, 0 for never): kept with Android's other profile fields (EXTRAS),
+    /// so a restore brings it and every backup writes it back, and Clear history leaves it (My scooters' "Last connected").
+    public static func profileLastConnected(defaults: UserDefaults, _ id: UUID) -> Int64 {
+        let extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
+        guard let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case let .object(more) = parsed,
+              let ms = more["lastConnected"]?.number else { return 0 }
+        return lastConnectedMs(ms)
+    }
+
+    /// A kept lastConnected as wall ms, as Android's optLong reads it (a fraction dropped); anything that isn't a time
+    /// a phone could have written (not finite, not positive, or past Int64) reads as never, so a restored 1e20 can't
+    /// trap (#761 r2 F01).
+    static func lastConnectedMs(_ value: Double) -> Int64 {
+        guard value.isFinite, value >= 1, value < 9_223_372_036_854_775_807 else { return 0 }
+        return Int64(exactly: value.rounded(.towardZero)) ?? 0
+    }
+
+    /// BleController's ready path: while connected, the profile's lastConnected is now, written at most once a minute
+    /// (or when it was never set), as Android saves the profile.
+    public static func markConnected(defaults: UserDefaults, _ id: UUID, nowMs: Int64) {
+        let last = profileLastConnected(defaults: defaults, id)
+        guard last == 0 || nowMs - last > 60_000 || nowMs < last else { return }
+        var extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
+        var more = OrderedMap<BackupJsonValue>()
+        if let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case let .object(kept) = parsed { more = kept }
+        more.put("lastConnected", .long(nowMs))
+        extras[id.uuidString] = MaintenanceJson.write(.object(more))
+        defaults.set(extras, forKey: EXTRAS)
+    }
+
     /// A scooter setup just saved with a shared rider's key (ScooterProfiles.create's role). Only for a new scooter's
     /// record: nothing turns an owner's scooter into a shared rider's.
     public static func setNewProfileRole(defaults: UserDefaults, _ id: UUID, role: Int) {
@@ -380,6 +410,27 @@ public final class AppBackupStorage: BackupRestoreStorage {
         more.put("name_default", .bool(false))
         extras[id.uuidString] = MaintenanceJson.write(.object(more))
         defaults.set(extras, forKey: EXTRAS)
+    }
+
+    /// How this scooter's owner key reached Volt (KeyRoute), saved as Android's profile field `key_route`, so a backup
+    /// carries it as Android's does (ScooterProfiles.save). Only a word Volt knows is saved (KeyRoute.saved); "unknown"
+    /// or anything else removes the field. Never the key.
+    public static func keyRouteSaved(defaults: UserDefaults, _ id: UUID, route: String) {
+        var extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
+        var more = OrderedMap<BackupJsonValue>()
+        if let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case let .object(kept) = parsed { more = kept }
+        let word = KeyRoute.saved(route)
+        if word.isEmpty { more.remove("key_route") } else { more.put("key_route", .string(word)) }
+        extras[id.uuidString] = MaintenanceJson.write(.object(more))
+        defaults.set(extras, forKey: EXTRAS)
+    }
+
+    /// The route word saved for this scooter (keyRouteSaved, or a restored profile's key_route), or nil.
+    public static func keyRoute(defaults: UserDefaults, _ id: UUID) -> String? {
+        let extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
+        guard let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case let .object(more) = parsed,
+              case let .string(word)? = more["key_route"] else { return nil }
+        return word
     }
 
     private func profileExtras() -> [String: String] { (defaults.dictionary(forKey: Self.EXTRAS) as? [String: String]) ?? [:] }
