@@ -27,6 +27,8 @@ struct MadeKeyPromptHost: ViewModifier {
         content
             .onChange(of: model.saved, initial: true) { _, _ in check() }
             .onReceive(Self.backupClosed) { _ in comeBack() }
+            // A made key accepted by a scooter whose saved fields didn't change (no model.saved change): check now.
+            .onReceive(NotificationCenter.default.publisher(for: Self.acceptedNotice).receive(on: DispatchQueue.main)) { _ in check() }
             .sheet(item: $item) { shown in
                 MadeKeyPopup(key: shown.key, saved: model.backupHoldsKeys(shown.id), save: {
                     // Back up & restore's page covers the app: the popup steps aside unrecorded, and shows again when
@@ -87,7 +89,10 @@ struct MadeKeyPromptHost: ViewModifier {
         guard var ids = settings.stringArray(forKey: awaitingKey), let i = ids.firstIndex(of: id.uuidString) else { return }
         ids.remove(at: i)
         settings.set(ids, forKey: awaitingKey)
+        NotificationCenter.default.post(name: acceptedNotice, object: nil)
     }
+
+    static let acceptedNotice = Notification.Name("VoltMadeKeyAccepted")
 
     /// A key that isn't Volt's made key replaced the profile's (a pending key passed): its made-key record and shown
     /// marker go, so no write-down popup ever shows for an imported or typed key.
