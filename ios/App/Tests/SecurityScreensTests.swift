@@ -557,14 +557,31 @@ extension SecurityScreensTests {
         XCTAssertNil(held.held)
     }
 
-    /// #761 r3: an answer that comes while "Releasing…" still waits (its alert says how it ended) withdraws it, so it
-    /// never shows after the answer.
+    /// #761 r3: an answer that comes while "Releasing…" still waits withdraws it, so it never shows after the answer.
+    /// A confirmed release speaks only through the sheet's alert: nothing is left waiting.
     @MainActor
-    func testReleasesAnswerWithdrawsAWaitingReleasing() throws {
+    func testAConfirmedReleaseWithdrawsAWaitingReleasing() throws {
+        _ = try connect()
+        parked()
+        AppBackup.recordSaved(settings: settings, keys: model.keys, scooter.id)
+        try assertReleasingNeverShowsAfter(.RELEASED) { held in XCTAssertNil(held, "the answer withdrew it") }
+    }
+
+    /// #761 r3: a refused release's own words replace a waiting "Releasing…" (the newest waiting is the one shown).
+    @MainActor
+    func testARefusedReleasesWordsReplaceAWaitingReleasing() throws {
         _ = try connect()
         parked()
         AppBackup.recordSaved(settings: settings, keys: model.keys, scooter.id)
         transport.scooter.releaseStatus = 3
+        try assertReleasingNeverShowsAfter(.REJECTED) { held in
+            XCTAssertNotNil(held)
+            XCTAssertNotEqual(held, SecurityText.releasing, "the refusal, not the progress")
+        }
+    }
+
+    @MainActor
+    private func assertReleasingNeverShowsAfter(_ expected: OwnerRelease.Outcome, _ waiting: (String?) -> Void) throws {
         let held = HeldSecurityNotice.shared
         var sheet = true
         held.presenting = { sheet }
@@ -574,8 +591,8 @@ extension SecurityScreensTests {
         model.release(scooter.id) { outcome = $0 }
         XCTAssertEqual(held.held, SecurityText.releasing)
         clock.advance(500); flushMain()
-        XCTAssertEqual(outcome, .REJECTED)
-        XCTAssertNil(held.held, "the answer withdrew it")
+        XCTAssertEqual(outcome, expected)
+        waiting(held.held)
         sheet = false
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         XCTAssertNotEqual(model.rides.message?.text, SecurityText.releasing, "never shown after the answer")
