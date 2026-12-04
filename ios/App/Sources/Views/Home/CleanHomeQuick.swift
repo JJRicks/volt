@@ -201,7 +201,11 @@ enum CleanHomeQuickLogic {
             if let page = HubRoutes.forFeature(feature, lab: r?.kind == .experimental) { open(page); return }
             if feature.key == "lock" {
                 let bar = connection.controls.lock
-                if !bar.pending, bar.state != .unknown { connection.lock(bar.state != .locked) }
+                // A refusal says why (another change in flight, moving), as a control tile's does (ControlsView.pick:
+                // tapWords); the lock bar may not be on Home to show it (#813 r2 F06).
+                if !bar.pending, bar.state != .unknown, let words = ControlPanel.tapWords(connection.lock(bar.state != .locked)) {
+                    rides.notify(words)
+                }
                 return
             }
             if entry.directToggle, let r, r.kind == .toggle {

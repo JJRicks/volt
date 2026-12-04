@@ -32,6 +32,17 @@ public enum DashboardRestoreUndo {
         if pending(config) { config.store.commit([(config.restoreUndoKey, nil)]) }
     }
 
+    /// A widget's option changed after the restore (its colour, a title): the pending Undo moves along with the stored
+    /// dashboard, as reconcileModelTiles moves it with adapted tiles, so the offer survives a relaunch (#813 r1 F13).
+    /// `before`: the stored dashboard before this change was saved.
+    public static func moveAlong(_ config: DashboardConfig, before: String?) {
+        guard let before, case .string(let raw)? = config.store.value(config.restoreUndoKey),
+              var saved = try? AndroidJSON.object(raw), (try? saved.getString("restored")) == before,
+              let now = config.storedWidgetsJson() else { return }
+        do { try saved.put("restored", .string(now)) } catch { return }
+        config.store.commit([(config.restoreUndoKey, .string(saved.text))])
+    }
+
     /// resumeRestoreUndo: while editing, with the stored dashboard still the restored defaults, the step before them
     /// goes back into `history` (true); otherwise the offer ends (false).
     @discardableResult

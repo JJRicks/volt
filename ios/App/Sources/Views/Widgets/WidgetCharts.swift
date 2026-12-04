@@ -53,7 +53,7 @@ struct WidgetChartWidget: View {
         let loading: Bool = !simulating && !data.loaded && series.points.isEmpty
         VStack(alignment: .leading, spacing: 4) {
             if widget.type == "health" { WidgetHealthTop(readings: readings, context: context) }
-            DataChartCanvas(series: series, color: frozen ? VoltPalette.muted : WidgetChartWidget.color(widget),
+            DataChartCanvas(series: series, color: frozen ? VoltPalette.muted : WidgetCard.ink(widget),
                             empty: loading ? "" : TextCatalog.string("dashboard_no_readings"), loading: loading, height: 60)
                 .frame(maxHeight: .infinity)
             if widget.type != "health" {
@@ -71,12 +71,6 @@ struct WidgetChartWidget: View {
         let wall = Int64(Date().timeIntervalSince1970 * 1000)
         return StatsChartRules.simulationHistory(key, base: context.readings[key]?.number, from: wall - windowMs, to: wall,
                                                  value: context.simulationValue)
-    }
-
-    /// DashboardScreen.color: the widget's swatch (red, blue, amber, rose).
-    static func color(_ widget: DashboardConfig.Widget) -> Color {
-        let i = Int(widget.color)
-        return WidgetOptionsSheet.swatches[i >= 0 && i < WidgetOptionsSheet.swatches.count ? i : 0].color
     }
 
     /// refreshChart: the simulation's sample history; else Live trend's live point, and the saved window every 10 s.

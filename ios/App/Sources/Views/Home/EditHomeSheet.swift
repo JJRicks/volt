@@ -97,12 +97,21 @@ struct QuickActionPicker: View {
     private var groups: [(String, [QuickAccessActions.Entry])] {
         let d = model.homeDescriptor
         var out: [(String, [QuickAccessActions.Entry])] = []
+        let lab = d.map(ControlPanel.experimentalKeys)
         let own = self.own ? HomeQuickActions.ownEntries(chargeAlertsOffered: d.map { ChargeAlertPolicy.offered($0) } ?? false) : []
         if !own.isEmpty { out.append((TextCatalog.string("hub_subject_ride"), own)) }
         for entry in QuickAccessActions.catalog() where !(own.contains { $0.id == entry.id }) {
             if let key = entry.featureKey, let d, !HomeQuickActions.offered(d, key) { continue }
             // A shortcut to a page the iPhone doesn't have yet (Search, Experimental controls, Data storage) isn't offered.
             if let page = HubRoutes.pageFor(entry.id), !AreaRegistry.shared.hasPage(page) { continue }
+            // A control that opens a page the iPhone doesn't have yet (an Experimental control's Service › Experimental
+            // controls) isn't offered either: it would open Service instead (#813 r1 F04).
+            // Experimental is the model's own call, connected or not (#813 r2 F01); a live row only without a model.
+            if let feature = entry.feature {
+                let row = model.homeConnection.flatMap { CleanHomeQuickLogic.row($0, feature.key) }
+                let lab = lab?.contains(feature.key) ?? (row?.kind == .experimental)
+                if let page = HubRoutes.forFeature(feature, lab: lab), !AreaRegistry.shared.hasPage(page) { continue }
+            }
             if let i = out.firstIndex(where: { $0.0 == entry.group }) { out[i].1.append(entry) } else { out.append((entry.group, [entry])) }
         }
         return out

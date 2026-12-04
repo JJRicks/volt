@@ -142,13 +142,16 @@ extension AppModel {
         settings.removeObject(forKey: HomeReadings.key(1, id.uuidString))
     }
 
-    /// MainActivity.renameScooter: the scooter Home shows gets the typed name (no longer a restore's default name);
-    /// false with no scooter saved.
+    /// MainActivity.renameScooter: the scooter Home shows gets the typed name (no longer a restore's default name), and
+    /// Home's header follows at once (Android rebuilds Home); false with no scooter saved, or in the simulation, whose
+    /// scooter isn't a saved one (#813 r1 F02).
     func renameActiveScooter(_ name: String) -> Bool {
-        guard var s = activeScooter else { return false }
+        guard connection?.isSimulated != true, var s = activeScooter else { return false }
         s.name = name
         store.put(s)
         AppBackupStorage.nameTyped(defaults: settings, s.id)
+        if let c = connection, c.scooterID == s.id { c.renamed(displayName(s)) }
+        objectWillChange.send()
         return true
     }
 

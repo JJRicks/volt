@@ -56,8 +56,10 @@ public enum WidgetOptions {
     }
 
     /// advertisedCapacity's Save: empty is 0 (the model's rating), else a number from 0 to 10,000 Wh; nil is refused.
+    /// A comma decimal (the decimal keypad's only separator in comma regions) reads as a point (#813 r1 F08).
     public static func capacity(_ typed: String) -> Double? {
-        let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.contains("."), text.filter({ $0 == "," }).count == 1 { text = text.replacingOccurrences(of: ",", with: ".") }
         if text.isEmpty { return 0 }
         guard let n = Double(text), n.isFinite, n >= 0, n <= 10_000 else { return nil }
         return n
