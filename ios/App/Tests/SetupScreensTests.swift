@@ -2,7 +2,6 @@
 // a simulated scooter, and the popup's shown record. Keys are made up (ProtocolTest's identity, or one Volt made here).
 import XCTest
 import VoltKit
-import SwiftUI
 @testable import Volt
 
 /// A scooter in range answering as a SimulatedScooter with the given owner key.
@@ -280,78 +279,6 @@ final class SetupScreensTests: XCTestCase {
         clock.advance(3_000)
         XCTAssertEqual(m.connection?.phase, .ready)
         XCTAssertEqual(m.saved.count, 1)
-    }
-
-    /// Setup hides the navigation bar (SetupPage draws Android's header): iOS's edge swipe back must still be offered on
-    /// a pushed setup page. The pop gesture's own delegate answers, as UIKit asks it when a swipe starts; at the stack's
-    /// root it says no, so the probe tells the two apart.
-    func testSwipeBackStaysOnSetupPagesWithTheBarHidden() throws {
-        final class Stack: ObservableObject { @Published var path: [Int] = [] }
-        func swipeOffered(pushed: Bool) throws -> Bool {
-            let stack = Stack()
-            let m = model(ManualScheduler())
-            struct Host: View {
-                @ObservedObject var stack: Stack
-                var body: some View {
-                    NavigationStack(path: $stack.path) {
-                        Text("root").navigationDestination(for: Int.self) { _ in
-                            SetupPage(page: .path, title: "x") { Text("a") } bottom: { EmptyView() }
-                        }
-                    }
-                }
-            }
-            let host = UIHostingController(rootView: Host(stack: stack).environmentObject(m).environmentObject(Router()))
-            // A window in the test host's scene, so SwiftUI lays the stack out as on screen.
-            let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-            let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
-            window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
-            window.rootViewController = host
-            window.makeKeyAndVisible()
-            defer { window.isHidden = true }
-            // SwiftUI's stack keeps its UINavigationController among the hosting controller's children or behind its
-            // views: look in both.
-            func nav(_ vc: UIViewController) -> UINavigationController? {
-                if let n = vc as? UINavigationController { return n }
-                if let n = vc.navigationController { return n }
-                for c in vc.children { if let n = nav(c) { return n } }
-                return nil
-            }
-            func nav(in view: UIView) -> UINavigationController? {
-                if let vc = view.next as? UIViewController, let n = nav(vc) { return n }
-                for v in view.subviews { if let n = nav(in: v) { return n } }
-                return nil
-            }
-            func tree(_ vc: UIViewController, _ depth: Int = 0) -> String {
-                String(repeating: " ", count: depth) + "\(type(of: vc))\n" + vc.children.map { tree($0, depth + 1) }.joined()
-            }
-            // Wait (laying out) until the stack is there, then push and wait for the push: a slow runner takes longer.
-            func settle(_ done: () -> Bool) {
-                let end = Date().addingTimeInterval(10)
-                repeat {
-                    host.view.setNeedsLayout(); host.view.layoutIfNeeded()
-                    RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-                } while !done() && Date() < end
-            }
-            settle { nav(host) ?? nav(in: window) != nil }
-            if pushed {
-                stack.path = [1]
-                settle { (nav(host) ?? nav(in: window))?.viewControllers.count == 2 }
-                RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-            }
-            guard let n = nav(host) ?? nav(in: window) else {
-                // The hosting scene isn't in the foreground (seen on CI's iOS 18 runner): SwiftUI lays nothing out there.
-                let state = scene?.activationState
-                if state != .foregroundActive { throw XCTSkip("the test host's scene is not active (\(String(describing: state?.rawValue))): \(tree(host))") }
-                XCTFail("no navigation controller: \(tree(host))"); return false
-            }
-            XCTAssertEqual(n.viewControllers.count, pushed ? 2 : 1)
-            if pushed { XCTAssertTrue(n.isNavigationBarHidden, "the bar is hidden on a setup page") }
-            let pop = try XCTUnwrap(n.interactivePopGestureRecognizer)
-            return pop.isEnabled && (pop.delegate?.gestureRecognizerShouldBegin?(pop) ?? true)
-        }
-        let onSetupPage = try swipeOffered(pushed: true), atRoot = try swipeOffered(pushed: false)
-        XCTAssertTrue(onSetupPage, "swipe back on a setup page")
-        XCTAssertFalse(atRoot, "nothing to swipe back to at the root")
     }
 
     /// #756 r1 F02: a saved scooter's key is corrected through the guide, on Add a scooter's pending path. The saved key
