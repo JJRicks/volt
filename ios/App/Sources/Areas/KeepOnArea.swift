@@ -16,6 +16,22 @@ final class KeepOnArea: VoltArea {
             model.keepOn.setEnabled(true)
             router.path = [.battery]
         }
+        // estimate-tip-record(-sheet): Home's charging view at 41% for a saved scooter with no recording saved, showing
+        // Improve this estimate (and its sheet opened); estimate-tip-charger(-sheet) and estimate-tip-files(-sheet): the
+        // charger tip as a far-off run would show it, suggesting high-speed (files: with an automatic guess running).
+        r.scene(["estimate-tip-record", "estimate-tip-record-sheet", "estimate-tip-charger", "estimate-tip-charger-sheet",
+                 "estimate-tip-files", "estimate-tip-files-sheet"]) { screen, model, router in
+            let saved = SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01",
+                                     advertisedPid: SimulationScene.advertisedPid, serial: SimulationScene.serial)
+            model.store.put(saved)
+            model.select(saved.id)
+            if !screen.hasPrefix("estimate-tip-record") {
+                model.estimateTips.chargerForTest = .highSpeed
+                model.estimateTips.filesForTest = screen.hasPrefix("estimate-tip-files")
+            }
+            model.startSimulation(charge: SimulationScene.Charge(startPercent: 41.5, limit: 100))
+            router.path = []
+        }
         // keepon-home: Home's charging view at 41% with this charge's lock duration raised (back to 6 h after);
         // keepon-tip: the same with the one-time suggestion, its sheet opened.
         r.scene(["keepon-home", "keepon-tip"]) { screen, model, router in
@@ -43,5 +59,7 @@ final class KeepOnArea: VoltArea {
 enum KeepOnRenders {
     /// keepon-tip: the suggestion shows (the simulated scooter's lock duration isn't set) and its sheet opens.
     static var showsTip: Bool { RenderSetup.current?.screen == "keepon-tip" }
+    /// estimate-tip-*-sheet: the estimate tip's sheet opens.
+    static var opensEstimateTip: Bool { RenderSetup.current?.screen.hasSuffix("-sheet") == true && RenderSetup.current?.screen.hasPrefix("estimate-tip") == true }
 }
 #endif

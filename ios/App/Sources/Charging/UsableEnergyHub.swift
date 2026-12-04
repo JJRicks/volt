@@ -92,26 +92,26 @@ final class UsableEnergyHub {
                     result = BatteryCapacityEstimate.unavailable(profileId: profile, advertisedWh: reference, windowDays: days,
                                                                  reason: "Recorded rides could not be analyzed", now: wall)
                 }
-                DispatchQueue.main.async { self?.finished(key, profile, days, reference, generation, result) }
+                DispatchQueue.main.async { self?.finished(key, days, reference, generation, result) }
             }
         }
     }
 
-    private func finished(_ key: String, _ profile: String, _ days: Int, _ reference: Double?, _ generation: Int,
+    private func finished(_ key: String, _ days: Int, _ reference: Double?, _ generation: Int,
                           _ result: BatteryCapacityEstimate.Result) {
         let callbacks = pending.removeValue(forKey: key) ?? []
-        guard let model else { return }
+        guard model != nil else { return }
         let current = self.generation
-        // The rides changed while it ran: the same scooter's callers ask again.
-        if generation != current && profile == (model.activeScooter?.id.uuidString ?? "") {
+        // Anything changed while it ran (the rides, a ride starting, the simulation starting or ending): every caller asks
+        // again, so an answer read for an earlier state (another scooter, real rides during the simulation) never
+        // reaches them (#780 r2).
+        if generation != current {
             for done in callbacks { request(advertisedWh: reference, windowDays: days, done) }
             return
         }
-        if generation == current {
-            if cache[key] == nil { cacheOrder.append(key) }
-            cache[key] = Cached(mono: nowMono(), generation: current, result: result)
-            while cacheOrder.count > 16 { cache[cacheOrder.removeFirst()] = nil }
-        }
+        if cache[key] == nil { cacheOrder.append(key) }
+        cache[key] = Cached(mono: nowMono(), generation: current, result: result)
+        while cacheOrder.count > 16 { cache[cacheOrder.removeFirst()] = nil }
         for done in callbacks { done(result) }
     }
 

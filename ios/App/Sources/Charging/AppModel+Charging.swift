@@ -89,8 +89,12 @@ extension AppModel {
     func makeCharges() -> ChargeRecordingController {
         let controller = ChargeRecordingController(root: rides.root, settings: settings, clock: rides.clock)
         controller.facts = { [weak self] in
-            self?.syncLearned()
-            return self?.chargeFacts() ?? ChargeRecordingController.Facts()
+            guard let self else { return ChargeRecordingController.Facts() }
+            self.syncLearned()
+            let f = self.chargeFacts()
+            // The same frames against the learned curves, for the charger tip (ScooterService.updateChargerDetection).
+            self.estimateTips.observe(f)
+            return f
         }
         controller.onRecordingChanged = { [weak self] in
             self?.objectWillChange.send(); self?.applyWorkPolicy()

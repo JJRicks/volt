@@ -354,6 +354,20 @@ final class ChargeRecordingController: ObservableObject {
         return true
     }
 
+    /// ScooterService.fileChargeRecordingAs: the charger tip's action on a running automatic recording still labelled a
+    /// guess: filed under `charger` as the owner's choice (CHOSEN), so it teaches that charger's curve; the saved setting
+    /// is left as it is. `offered`: the recording the tip's sheet offered (its start); one that has ended or was labelled
+    /// since is left alone. False when there is no such recording or the relabel fails.
+    func fileAs(_ charger: Store.Charger, profile: String?, offered: Int64? = nil) -> Bool {
+        guard let a = active, a.profile == profile, a.automatic, a.labelSource == .guess else { return false }
+        if let offered, offered != a.startedMono { return false }
+        let done: Bool = queue.sync { (try? recorder?.relabel(charger, .chosen)) ?? false }
+        guard done else { return false }
+        onReferenceReset?()
+        publishActive()
+        return true
+    }
+
     /// The running recording's label for `profile` while it is the charger in effect (chargerBasis RECORDING), or nil.
     func estimateLabel(profile: String?) -> ChargeEstimator.Setup.Recording? {
         guard let a = active, a.profile == profile, ChargeAutoRecordPolicy.countsAsCharger(a.labelSource) else { return nil }

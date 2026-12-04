@@ -602,4 +602,65 @@ final class ChargeRecordingTests: XCTestCase {
         settle(1_000)
         XCTAssertFalse(model.rides.queuedStartSeesChargeRecording)
     }
+
+    // MARK: Home's estimate tips (EstimateTips; ScooterService.chargeRecordingsSaved, chargerTipFiles, fileChargeRecordingAs)
+
+    /// No recording saved: Improve this estimate, after Keep the scooter on's suggestion and only while nothing records;
+    /// Hide this tip keeps it away for good.
+    func testTheRecordTipShowsUntilARecordingIsSavedOrItIsHidden() throws {
+        charge = SimulationScene.Charge(startPercent: 60, limit: 100)
+        try connect()
+        let tips = model.estimateTips
+        XCTAssertEqual(tips.recordingsSaved(), false, "an empty folder: the snapshot answers")
+        XCTAssertEqual(tips.tip(keepOn: false), .noRecordings)
+        XCTAssertEqual(tips.tip(keepOn: true), .keepOn, "Keep the scooter on's suggestion comes first")
+        XCTAssertFalse(tips.chargerShows(), "no learned curve: no far-off run")
+        XCTAssertNil(tips.chargerFamily())
+        XCTAssertTrue(charges.start(charger: .stock))
+        XCTAssertNil(tips.tip(keepOn: false), "nothing while a charge records")
+        charges.stop()
+        settle(1_000)
+        tips.hide(.noRecordings)
+        XCTAssertEqual(settings.object(forKey: ChargeEstimateTip.Tip.noRecordings.hiddenKey) as? Bool, true)
+        XCTAssertNil(tips.tip(keepOn: false), "hidden for good")
+        XCTAssertEqual(tips.tip(keepOn: true), .keepOn, "the suggestion isn't the hidden tip")
+    }
+
+    /// The charger tip's Save this recording (#577 F03): only the automatic recording it offered, and only while its charger
+    /// is still a guess; filed as the owner's choice. Never starts one.
+    func testTheChargerTipFilesOnlyTheGuessItOffered() throws {
+        charge = SimulationScene.Charge(startPercent: 60, limit: 100)
+        charges.autoEnabled = true
+        model.connect(scooter.id)
+        // The first look, before the charger is detected: no setting and nothing recorded, so a guess.
+        for _ in 0..<40 where !charges.recording { settle(250, step: 250) }
+        let c = try XCTUnwrap(model.connection)
+        let profile = c.scooterID?.uuidString
+        XCTAssertFalse(charges.fileAs(.highSpeed, profile: nil), "another scooter's or none")
+        let first = try XCTUnwrap(charges.active)
+        XCTAssertTrue(first.automatic)
+        XCTAssertEqual(first.labelSource, .guess, "no setting and nothing recorded: a guess (ChargeAutoRecordPolicy)")
+        let other: ChargeSessionStore.Charger = first.charger == .stock ? .highSpeed : .stock
+        XCTAssertFalse(charges.fileAs(other, profile: profile, offered: first.startedMono + 1), "not the recording it offered")
+        XCTAssertEqual(charges.active?.labelSource, .guess)
+        XCTAssertTrue(charges.fileAs(other, profile: profile, offered: first.startedMono))
+        XCTAssertEqual(charges.active?.charger, other)
+        XCTAssertEqual(charges.active?.labelSource, .chosen)
+        XCTAssertFalse(charges.fileAs(first.charger, profile: profile), "the owner's label now: not filed again")
+        XCTAssertEqual(charges.active?.charger, other)
+    }
+
+    /// Off the simulation the test flags never show the charger tip; on it, they stand in for the far-off run.
+    func testTheChargerTipsTestFlagsOnlyActOnTheSimulation() throws {
+        charge = SimulationScene.Charge(startPercent: 60, limit: 100)
+        try connect()
+        let tips = model.estimateTips
+        tips.chargerForTest = .highSpeed
+        tips.filesForTest = true
+        XCTAssertFalse(tips.chargerShows())
+        XCTAssertNil(tips.chargerFamily())
+        XCTAssertFalse(tips.chargerFiles())
+        tips.chargerForTest = nil
+        tips.filesForTest = false
+    }
 }
