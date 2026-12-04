@@ -24,8 +24,8 @@ final class WidgetChartTests: XCTestCase {
         XCTAssertFalse(tail.wasLive)
         tail.update(reading(14, at: 27_000), windowMs: 60_000, wallNow: 27_000)
         XCTAssertTrue(tail.points.last!.gapBefore, "after a non-live look")
-        tail.update(reading(15, at: 90_000), windowMs: 60_000, wallNow: 90_000)
-        XCTAssertEqual(tail.points.map(\.value), [14, 15], "older than the window go")
+        tail.update(reading(15, at: 80_000), windowMs: 60_000, wallNow: 80_000)
+        XCTAssertEqual(tail.points.map(\.value), [13, 14, 15], "older than the window (before 20 s) go")
     }
 
     /// drawChart: saved points before the first live one, then the live ones; Live trend goes grey once not live.
