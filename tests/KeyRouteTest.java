@@ -37,6 +37,8 @@ public final class KeyRouteTest {
         require(KeyRoute.saved(KeyRoute.TYPED).equals(KeyRoute.TYPED) && KeyRoute.saved(KeyRoute.MADE).equals(KeyRoute.MADE), "a known route is saved as it is");
         // Read back, a newer Volt's word stays (so saving the profile again keeps it); free text never does.
         require(KeyRoute.kept("a_newer_route").equals("a_newer_route") && KeyRoute.kept(KeyRoute.SHIZUKU).equals(KeyRoute.SHIZUKU), "route-shaped words are kept");
+        require(KeyRoute.kept("account_id").equals("account_id") && KeyRoute.known("account_id").equals(KeyRoute.UNKNOWN),
+                "the iPhone's account number route is kept through a profile, reported as unknown");
         for (String other : new String[]{null, "", "Typed", PROFILE_NAME, MAC, OWNER_KEY, SERIAL.toLowerCase(Locale.ROOT) + "x_long_enough_to_pass_32_chars"})
             require(KeyRoute.kept(other).isEmpty(), "free text is not kept: " + other);
     }
@@ -174,7 +176,8 @@ public final class KeyRouteTest {
     private static void backups() {
         Map<String, Object> p = new HashMap<>();
         require(BackupProfiles.validModelEvidence(p), "no route: valid");
-        for (String ok : new String[]{KeyRoute.TYPED, KeyRoute.MADE, "a_newer_route"}) { p.put("key_route", ok); require(BackupProfiles.validModelEvidence(p), "a route word restores: " + ok); }
+        // "account_id": the iPhone's account number route (ios KeyRoute.ACCOUNT_ID), which Android doesn't list.
+        for (String ok : new String[]{KeyRoute.TYPED, KeyRoute.MADE, "a_newer_route", "account_id"}) { p.put("key_route", ok); require(BackupProfiles.validModelEvidence(p), "a route word restores: " + ok); }
         for (Object bad : new Object[]{"", PROFILE_NAME, MAC, 3, Boolean.TRUE, null}) { p.put("key_route", bad); require(!BackupProfiles.validModelEvidence(p), "not a route word: " + bad); }
     }
 

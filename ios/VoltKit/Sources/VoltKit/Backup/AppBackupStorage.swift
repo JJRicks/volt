@@ -382,6 +382,27 @@ public final class AppBackupStorage: BackupRestoreStorage {
         defaults.set(extras, forKey: EXTRAS)
     }
 
+    /// How this scooter's owner key reached Volt (KeyRoute), saved as Android's profile field `key_route`, so a backup
+    /// carries it as Android's does (ScooterProfiles.save). Only a word Volt knows is saved (KeyRoute.saved); "unknown"
+    /// or anything else removes the field. Never the key.
+    public static func keyRouteSaved(defaults: UserDefaults, _ id: UUID, route: String) {
+        var extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
+        var more = OrderedMap<BackupJsonValue>()
+        if let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case let .object(kept) = parsed { more = kept }
+        let word = KeyRoute.saved(route)
+        if word.isEmpty { more.remove("key_route") } else { more.put("key_route", .string(word)) }
+        extras[id.uuidString] = MaintenanceJson.write(.object(more))
+        defaults.set(extras, forKey: EXTRAS)
+    }
+
+    /// The route word saved for this scooter (keyRouteSaved, or a restored profile's key_route), or nil.
+    public static func keyRoute(defaults: UserDefaults, _ id: UUID) -> String? {
+        let extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
+        guard let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case let .object(more) = parsed,
+              case let .string(word)? = more["key_route"] else { return nil }
+        return word
+    }
+
     private func profileExtras() -> [String: String] { (defaults.dictionary(forKey: Self.EXTRAS) as? [String: String]) ?? [:] }
 
     static func backupValue(_ v: PrefValue) -> BackupValue {

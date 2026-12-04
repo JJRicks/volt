@@ -150,6 +150,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// first scooter offered it, on disk before the owner check, and goes to no other until that one refuses it. Nil:
     /// no made-key rule (tests that don't need it).
     var madeKeys: NewOwnerKey.Records?
+    /// The same rule for a key setup made from an account number (AccountKeyOffers), in its own store.
+    var accountKeys: NewOwnerKey.Records?
     /// Whether the key this connection offers is a pending one (a key update), not the profile's saved key: the made-key
     /// tie and its refusal (NewOwnerKey) are about the saved made key only.
     var offeringPending: () -> Bool = { false }
@@ -507,13 +509,18 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// for a key that must not go to this scooter, else nil. The scan's address saved by Add is no accepted address
     /// (NewOwnerKey.acceptedAddress), so the first offer still ties the key.
     private func madeKeyRefusal() -> String? {
-        guard let records = madeKeys, let mine = saved(), !offeringPending() else { return nil }
+        // A pending key on offer (a key update) is never the profile's made or account key: no tie (#785).
+        guard let mine = saved(), !offeringPending() else { return nil }
         let accepted = NewOwnerKey.acceptedAddress(saved: mine.hardwareAddress, serial: mine.serial)
-        switch NewOwnerKey.offerTo(records, profileId: mine.id.uuidString, savedMac: accepted, address: offerAddress()) {
-        case .ELSEWHERE: return TextCatalog.string("ble_failed_new_key_elsewhere")
-        case .UNSAVED: return TextCatalog.string("ble_failed_new_key_unsaved")
-        case .SEND, .TIE: return nil
+        // A key with no record in a store is sent as it is (offerTo: SEND, nothing written).
+        for records in [madeKeys, accountKeys].compactMap({ $0 }) {
+            switch NewOwnerKey.offerTo(records, profileId: mine.id.uuidString, savedMac: accepted, address: offerAddress()) {
+            case .ELSEWHERE: return TextCatalog.string("ble_failed_new_key_elsewhere")
+            case .UNSAVED: return TextCatalog.string("ble_failed_new_key_unsaved")
+            case .SEND, .TIE: continue
+            }
         }
+        return nil
     }
 
     /// The address a made key is tied to: the advertised hardware address, else (none advertised) this phone's
@@ -657,8 +664,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                 if transport.isSimulated { session = nil; transport.open() }
             default:
                 // The scooter refused the owner key: a made key tied to it is untied (OnboardingScreen.keyRefused).
-                if case .ownerRejected = failure, let records = madeKeys, let mine = saved(), !transport.isSimulated, !offeringPending() {
-                    _ = NewOwnerKey.refusedBy(records, profileId: mine.id.uuidString, address: offerAddress())
+                // A refused pending key says nothing about the profile's own made or account key (#785): untouched.
+                if case .ownerRejected = failure, let mine = saved(), !transport.isSimulated, !offeringPending() {
+                    for records in [madeKeys, accountKeys].compactMap({ $0 }) {
+                        _ = NewOwnerKey.refusedBy(records, profileId: mine.id.uuidString, address: offerAddress())
+                    }
                 }
                 stop(L.failure(failure), failure: failure)
             }

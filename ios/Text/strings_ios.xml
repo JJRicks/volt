@@ -139,6 +139,34 @@
     <string name="ios_setup_qr_no_camera">This iPhone has no camera Volt can use. Enter the key instead.</string>
     <string name="ios_setup_qr_not_key">That QR code doesn\'t hold an owner key.</string>
     <string name="ios_setup_pick_saved">Already saved. Use it from My scooters.</string>
+    <!-- Setup's account number route (iPhone only): the rider types their own NAVEE account number and Volt makes the key
+         the NAVEE app itself sends from it. Volt goes online for none of it. The number is as private as the key. Keep
+         "read your own account number"; never words like "intercept" or "capture the sign-in". -->
+    <string name="ios_setup_account_title" volt:screen="Account number" volt:purpose="title"
+        volt:safety="owner-key" volt:dnt="NAVEE">Use your NAVEE account number</string>
+    <string name="ios_setup_account_body" volt:screen="Account number" volt:purpose="body"
+        volt:safety="owner-key" volt:dnt="NAVEE|Volt">Volt makes your owner key from your NAVEE account\'s number. It\'s the key the NAVEE app already uses, so the NAVEE app keeps working.</string>
+    <!-- The one line on how to read the number; the steps are in the guide (docs), not in the app. -->
+    <string name="ios_setup_account_how" volt:screen="Account number" volt:purpose="body"
+        volt:dnt="HTTPS">Read your own account number with an HTTPS capture app, as the guide shows.</string>
+    <string name="ios_setup_account_guide" volt:screen="Account number" volt:purpose="link">Read the guide</string>
+    <string name="ios_setup_account_privacy" volt:screen="Account number" volt:purpose="note"
+        volt:safety="privacy" volt:dnt="NAVEE|Volt">A capture app sees your phone\'s web traffic while it runs, so remove its certificate when you\'re done. Volt never sees your NAVEE password and never goes online for this.</string>
+    <string name="ios_setup_account_label" volt:screen="Account number" volt:purpose="label">Account number</string>
+    <!-- Refusals of the typed number (AccountNumberKey.Refusal). -->
+    <string name="ios_setup_account_empty" volt:screen="Account number" volt:purpose="error">Enter your account number.</string>
+    <string name="ios_setup_account_not_a_number" volt:screen="Account number" volt:purpose="error"
+        volt:dnt="0–9">Only the digits 0–9.</string>
+    <string name="ios_setup_account_zero" volt:screen="Account number" volt:purpose="error">0 isn\'t an account number.</string>
+    <string name="ios_setup_account_too_long" volt:screen="Account number" volt:purpose="error">That number is too long for an account number.</string>
+    <!-- Find your scooter, after the account number route: the scooter picked is already saved. -->
+    <string name="ios_setup_account_already" volt:screen="Find your scooter" volt:purpose="status"
+        volt:safety="owner-key" volt:dnt="Volt">Volt already has this key for %1$s.</string>
+    <string name="ios_setup_account_other_key" volt:screen="Find your scooter" volt:purpose="error"
+        volt:safety="owner-key" volt:dnt="Volt">Volt has a different key for %1$s. Check the number. Nothing was saved.</string>
+    <!-- The scooter refused the key made from the number: a wrong number changes nothing on the scooter. -->
+    <string name="ios_setup_account_refused" volt:screen="Find your scooter" volt:purpose="status"
+        volt:safety="owner-key">The scooter refused this key, and nothing changed on it. Check the account number and try again.</string>
     <!-- The Security page (Views/Security): Android's English that BleController and ProximityFollowUp write in code, and the
          iPhone's pairing words (iOS lets no app start a Bluetooth pairing or read whether one exists). -->
     <string name="ios_security_pin_read_simulation">Handlebar PIN access is unavailable in simulation. No scooter command was sent.</string>

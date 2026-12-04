@@ -13,6 +13,12 @@
 //   setup-owner-file | setup-owner-file-found               Import your owner file: none chosen, a made-up file picked
 //   setup-connect-cancelled                                 Find your scooter after Cancel (Try again)
 //   setup-settings-checklist | setup-bluetooth-refused      Settings with no scooter (the checklist), and with Bluetooth refused
+//   setup-account | setup-account-invalid                   Use your NAVEE account number: a synthetic number, a refused one
+//   setup-account-already | setup-account-other | setup-account-refused
+//                                                           Find your scooter after it: the key Volt has, a different saved
+//                                                           key, the scooter refusing the key
+//   setup-account-add | setup-account-add-other             Add a scooter's account number page for a saved scooter:
+//                                                           Volt has this key, or another (accepted) one
 
 #if DEBUG
 import Foundation
@@ -21,10 +27,16 @@ import VoltKit
 enum SetupRenders {
     /// A made-up made key (0x88 and five fixed bytes).
     static let madeKey = NewOwnerKey.generate(rest: [0xA1, 0xB2, 0xC3, 0xD4, 0xE5])
+    /// A made-up account number (never a real account's) and its key, 880000BC614E.
+    static let accountNumber = "12345678"
+    static var accountKey: String { AccountNumberKey.key(accountNumber).key! }
+    /// The account page's text for the render, read once by the page.
+    static var accountText: String?
 
     static func prepare(_ screen: String, model: AppModel, router: Router) {
         let session = SetupSession.shared
         session.reset()
+        accountText = nil
         let demo = RenderSetup.demoKey
         switch screen {
         case "setup-path": router.path = [.setup(.path)]
@@ -110,6 +122,40 @@ enum SetupRenders {
             model.store.put(s)
             model.bluetooth.showDemoSightings()
             router.path = [.scooters, .setup(.find(s.id))]
+        case "setup-account", "setup-account-invalid":
+            accountText = screen == "setup-account" ? "12 345 678" : "1234.5"
+            session.name = screen == "setup-account" ? "Commuter" : ""
+            router.path = [.setup(.path), .setup(.identity), .setup(.accountNumber)]
+        case "setup-account-already", "setup-account-other", "setup-account-refused":
+            session.useAccount(accountKey)
+            // "Other": a key an owner check accepted (its serial saved), so another number's key is refused.
+            let s = SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382",
+                                 serial: screen == "setup-account-other" ? "N2538000US0000001" : nil)
+            if screen != "setup-account-refused" {
+                // A scooter saved already, with this key or another one; the scan hears it.
+                model.store.put(s)
+                try? model.keys.save(screen == "setup-account-already" ? accountKey : demo, for: s.id)
+            }
+            model.bluetooth.showDemoSightings()
+            // The demo sightings' first scooter (02:00:00:00:00:01, the saved one's address) is the one picked.
+            let picked = model.bluetooth.sightings[0]
+            model.makeTransport = { _, scheduler -> ConnectionTransport in
+                if screen == "setup-account-refused" { return RenderSimulatedTransport(scheduler: scheduler, peripheral: picked.id) }
+                return SetupStalledTransport()
+            }
+            router.path = [.setup(.path), .setup(.identity), .setup(.accountNumber), .setup(.connect)]
+            // The pick, as the rider makes it.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { SetupConnectView.add(picked, model: model, session: session) }
+        case "setup-account-add", "setup-account-add-other":
+            accountText = "12345678"
+            model.bluetooth.showDemoSightings()
+            let picked = model.bluetooth.sightings[0]
+            let other = screen == "setup-account-add-other"
+            let s = SavedScooter(name: "Commuter", peripheralID: picked.id, hardwareAddress: picked.address?.text, advertisedPid: "25382",
+                                 serial: other ? "N2538000US0000001" : nil)
+            model.store.put(s)
+            try? model.keys.save(other ? demo : accountKey, for: s.id)
+            router.path = [.add, .addKey(picked.id), .addAccount(picked.id)]
         default: break
         }
     }
