@@ -1,0 +1,152 @@
+// Clean Home's moments after a ride (CleanHomeScreen.refresh): the recording moment held a moment after its stop until
+// Home finds the ride just saved, then Just back for it; closed by its X until the next ride; gone after an hour or with
+// its switch off; the tiles' words. A simulated scooter on a ManualScheduler, the wall clock scripted. Synthetic only.
+
+import XCTest
+import VoltKit
+@testable import Volt
+
+/// ProtocolTest's identity (tests/ProtocolTest.java); no other key material appears in these tests.
+private let testKey = "860012345678"
+
+final class JustBackTests: XCTestCase {
+    private var suite: String!
+    private var settings: UserDefaults!
+    private var clock: ManualScheduler!
+    private var transport: RideScooterTransport!
+    private var model: AppModel!
+    private var scooter: SavedScooter!
+    private var root: URL!
+    private var odometer = 12_000
+    private let base: Int64 = 1_790_000_000_000
+
+    override func setUp() {
+        suite = "volt-just-back-tests-\(UUID().uuidString)"
+        settings = UserDefaults(suiteName: suite)!
+        clock = ManualScheduler()
+        root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+                         makeScheduler: { [unowned self] in self.clock }, policyClock: clock, ridesRoot: root)
+        model.rides.timerTicks = false
+        model.rides.autoStartPolicy = AutoStartPolicy()
+        model.rides.wallClock = { [unowned self] in self.base + self.clock.nowMs }
+        scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+        model.makeTransport = { [unowned self] _, _ in
+            let t = RideScooterTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
+            self.transport = t
+            return t
+        }
+        model.store.put(scooter)
+        try? model.keys.save(testKey, for: scooter.id)
+    }
+
+    override func tearDown() {
+        settings.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    private var wall: Int64 { base + clock.nowMs }
+
+    /// Runs the rides queue dry, then the main queue up to everything posted to it; real time only bounds a hang.
+    private func settle(_ until: () -> Bool = { true }) {
+        let end = Date().addingTimeInterval(30)
+        repeat {
+            model.rides.drain()
+            var reached = false
+            DispatchQueue.main.async { reached = true }
+            while !reached && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        } while !until() && Date() < end
+    }
+
+    private func ride(seconds: Int) {
+        for i in 0..<seconds {
+            if i % 4 == 0 { odometer += 1 }
+            transport.ride(speedTenths: 184, odometerTenths: odometer)
+            clock.advance(1_000)
+            model.rides.tick()
+        }
+        settle()
+    }
+
+    private func next(_ keeper: HomeMomentKeeper, rideOn: Bool = true, dismissed: String? = nil, at: Int64? = nil) -> (HomeMoment.Moment, RideStore.Summary?) {
+        let n = keeper.next(chargingOn: true, charging: false, recordingOn: true, rideOn: rideOn, rides: model.rides, dismissed: dismissed, now: at ?? wall)
+        return (n.moment, n.ride)
+    }
+
+    func testTheRecordingHandsOffToJustBackAndTheCardCloses() throws {
+        model.appVisible(true)
+        clock.advance(3_000)
+        settle { self.model.rides.storageReady && self.model.rides.history == .loaded }
+        let keeper = HomeMomentKeeper()
+        XCTAssertEqual(next(keeper).0, .parked, "no ride yet: the battery card")
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 90)
+        let id = try XCTUnwrap(model.rides.active?.id)
+        XCTAssertEqual(next(keeper).0, .recording)
+        // The stop: the saved ride isn't in Home's list yet, so the recording stays, held ("Ride saved").
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        let held = next(keeper)
+        XCTAssertEqual(held.0, .recording, "held for the hand-off, never the battery card between")
+        XCTAssertTrue(keeper.held)
+        let facts = RecordingMomentFacts(model: model, ride: try XCTUnwrap(model.rides.rides.first(where: { $0.id == id }) ?? lastActive(id)),
+                                         nowWall: wall, units: "mi", saved: true)
+        XCTAssertEqual(facts.look, .SAVED)
+        XCTAssertNil(facts.speedNow)
+        XCTAssertEqual(facts.spoken, "Ride saved. Opens the Ride page.")
+        // The list reloads with the ride just saved: Just back for it at once.
+        settle { self.model.rides.rides.contains { $0.id == id } }
+        let back = next(keeper)
+        XCTAssertEqual(back.0, .justBack)
+        XCTAssertEqual(back.1?.id, id)
+        XCTAssertFalse(keeper.held)
+        // Its X: closed until the next ride.
+        XCTAssertEqual(next(keeper, dismissed: id).0, .parked)
+        // Its switch off: never shown.
+        XCTAssertEqual(next(keeper, rideOn: false).0, .parked)
+        // An hour after the ride's end: the battery card again.
+        let end = try XCTUnwrap(back.1?.shownEndWallMs)
+        XCTAssertEqual(next(keeper, at: end + HomeMoment.justBackMs - 1_000).0, .justBack, "just under the hour")
+        XCTAssertEqual(next(keeper, at: end + HomeMoment.justBackMs + 1_000).0, .parked, "the hour is up")
+    }
+
+    /// Back long after a stop (Home not looking meanwhile): nothing is held, past the hand-off's five seconds.
+    func testNothingIsHeldLongAfterTheStop() throws {
+        model.appVisible(true)
+        clock.advance(3_000)
+        settle { self.model.rides.storageReady && self.model.rides.history == .loaded }
+        let keeper = HomeMomentKeeper()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 90)
+        XCTAssertEqual(next(keeper).0, .recording)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        clock.advance(HomeMoment.handoffMs)
+        XCTAssertNotEqual(next(keeper).0, .recording, "the stop was five seconds ago: no hold")
+        XCTAssertFalse(keeper.held)
+        settle()
+    }
+
+    /// The tiles' words (HubText's Just back section).
+    func testTheTilesWords() {
+        XCTAssertEqual(L.justBackRideTimeValue(45_000), "45s")
+        XCTAssertEqual(L.justBackRideTimeValue(24 * 60_000 + 59_000), "24m")
+        XCTAssertEqual(L.justBackRideTimeValue(62 * 60_000), "1h 02m")
+        XCTAssertEqual(L.justBackRideTimeValue(-5), "0s")
+        XCTAssertEqual(L.justBackRideTimeSpoken(45_000), "45 seconds")
+        XCTAssertEqual(L.justBackRideTimeSpoken(20 * 60_000), "20 minutes")
+        XCTAssertEqual(L.justBackRideTimeSpoken(60 * 60_000), "1 hour")
+        XCTAssertEqual(L.justBackRideTimeSpoken(62 * 60_000), "1 hour 2 minutes")
+        XCTAssertEqual(L.justBackEnded(0), "Ride ended just now")
+        XCTAssertEqual(L.justBackEnded(12), "Ride ended 12 minutes ago")
+        XCTAssertEqual(L.justBackSpoken(12, distance: "6.2 mi"), "Ride ended 12 minutes ago, 6.2 mi. Opens the ride.")
+        XCTAssertEqual(L.momentRide, "Show the last ride after riding")
+    }
+
+    /// The ride's summary as the library has it (the list may not have it yet).
+    private func lastActive(_ id: String) -> RideStore.Summary? {
+        var found: RideStore.Summary?
+        var done = false
+        model.rides.summary(id) { found = $0; done = true }
+        settle { done }
+        return found
+    }
+}

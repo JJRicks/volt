@@ -694,6 +694,9 @@ final class RideController: ObservableObject {
         guard let library, let summary = library.activeSummary else { return (nil, nil) }
         return (summary, (try? library.trend(summary.id))?.last)
     }
+    /// When the last recording stopped (wall ms; -1 for none this run): RideStore.lastStopWallMs, which Home's
+    /// recording moment holds its ride by until Just back finds it (HomeMoment.holdRecording).
+    private(set) var lastStopWallMs: Int64 = -1
     /// Counts starts and stops, so a step queued before one never redraws the card after it.
     private var rideEpoch = 0
 
@@ -709,6 +712,7 @@ final class RideController: ObservableObject {
     /// After any stop (the rider's, auto-stop, a charge's end, a stale recovery): the live card goes, a short ride
     /// offers Undo, Retry save's stale mode ends, and the list reloads.
     func stopped(_ outcome: RideRecorder.StopOutcome?) {
+        lastStopWallMs = wallClock()
         stepsHeld = false
         // Any stop ends the held recovery's retry: a later ride's stop is the rider's own (#731 r3 F11).
         staleRetry = false; staleRetryAnnounced = nil
