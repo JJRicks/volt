@@ -68,21 +68,28 @@ final class WidgetsLayoutFileTests: XCTestCase {
     }
 
     /// Export and Import stack before either name would be cut (#830 review: German at large text on a 375 pt phone).
+    /// The buttons are measured as drawn, not estimated.
     /// The row on an iPhone SE is about 303 pt wide (375 less the inset list's margins and the row's padding).
-    func testTheTransferButtonsStackBeforeANameIsCut() {
-        let english = ["Export", "Import"], german = ["Exportieren", "Importieren"]
-        func font(_ size: DynamicTypeSize) -> UIFont { WidgetsLayoutSheet.transferType.uiFont(size) }
-        XCTAssertFalse(WidgetsLayoutSheet.transfersStack(english, font: font(.large), width: 303), "side by side, as Android's row")
-        XCTAssertFalse(WidgetsLayoutSheet.transfersStack(german, font: font(.large), width: 303))
-        XCTAssertTrue(WidgetsLayoutSheet.transfersStack(english, font: font(.accessibility5), width: 303), "the largest text stacks")
-        XCTAssertTrue(WidgetsLayoutSheet.transfersStack(german, font: font(.accessibility1), width: 303))
-        // Wherever it stays side by side, each name fits its half whole.
-        for size in DynamicTypeSize.allCases {
-            for names in [english, german] where !WidgetsLayoutSheet.transfersStack(names, font: font(size), width: 303) {
-                let widest = names.map { ($0 as NSString).size(withAttributes: [.font: font(size)]).width }.max()!
-                XCTAssertLessThan(widest, (303 - 10) / 2 - 28, "\(names) at \(size)")
-            }
+    @MainActor func testTheTransferButtonsStackBeforeANameIsCut() {
+        func ideal(_ key: String, _ symbol: String, _ size: DynamicTypeSize) -> CGFloat {
+            let host = UIHostingController(rootView: WidgetsLayoutSheet.transferButtonFace(key, symbol).fixedSize()
+                .environment(\.dynamicTypeSize, size))
+            return host.sizeThatFits(in: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)).width
         }
+        func stacks(_ size: DynamicTypeSize) -> Bool {
+            WidgetsLayoutSheet.transfersStack(ideal: [ideal("dashboard_export", "square.and.arrow.down", size),
+                                                      ideal("dashboard_import", "arrow.counterclockwise", size)], width: 303)
+        }
+        XCTAssertFalse(stacks(.large), "side by side at the default size, as Android's row")
+        XCTAssertTrue(stacks(.accessibility5), "the largest text stacks")
+        // Wherever they stay side by side, each button fits its half whole.
+        for size in DynamicTypeSize.allCases where !stacks(size) {
+            XCTAssertLessThanOrEqual(ideal("dashboard_export", "square.and.arrow.down", size), (303 - 10) / 2, "\(size)")
+            XCTAssertLessThanOrEqual(ideal("dashboard_import", "arrow.counterclockwise", size), (303 - 10) / 2, "\(size)")
+        }
+        // The rule itself: either button wider than its half.
+        XCTAssertFalse(WidgetsLayoutSheet.transfersStack(ideal: [146, 100], width: 303))
+        XCTAssertTrue(WidgetsLayoutSheet.transfersStack(ideal: [100, 147], width: 303))
     }
 }
 

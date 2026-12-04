@@ -426,6 +426,8 @@ struct WidgetsLayoutSheet: View {
     /// An export's or import's result, shown under Export and Import (Android's toasts).
     @State private var fileNotice: String?
     @State private var filesWidth: CGFloat = 0
+    @State private var exportIdeal: CGFloat = 0
+    @State private var importIdeal: CGFloat = 0
     /// The file Export is saving (MainActivity.saveText's "volt-dashboards.json").
     @State private var exportFile: LayoutFileDocument?
     @State private var importing = false
@@ -592,6 +594,18 @@ struct WidgetsLayoutSheet: View {
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { filesWidth = $0 }
+            // Each button as wide as it wants to be, unseen: what the row is measured against.
+            .background(alignment: .topLeading) {
+                HStack(spacing: 0) {
+                    Self.transferButtonFace("dashboard_export", "square.and.arrow.down")
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { exportIdeal = $0 }
+                    Self.transferButtonFace("dashboard_import", "arrow.counterclockwise")
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { importIdeal = $0 }
+                }
+                .fixedSize()
+                .hidden()
+                .accessibilityHidden(true)
+            }
             // What became of an export or an import, by its buttons, where the eye already is.
             if let fileNotice {
                 Text(fileNotice).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
@@ -606,25 +620,27 @@ struct WidgetsLayoutSheet: View {
     /// The transfer buttons' words: Android's toolButton text (13.5 sp), in Volt's scaled font.
     static let transferType = VoltTypeSpec(.regular, 13.5, .subheadline)
 
-    /// Whether Export and Import stack: either name, its icon and the button's insets, wider than half the row.
+    /// Whether Export and Import stack: either button, measured whole (transferButtonFace unconstrained), wider than
+    /// its half of the row.
     private var transfersStacked: Bool {
-        guard filesWidth > 0 else { return typeSize.isAccessibilitySize }
-        return Self.transfersStack([TextCatalog.string("dashboard_export"), TextCatalog.string("dashboard_import")],
-                                   font: Self.transferType.uiFont(typeSize), width: filesWidth)
+        guard filesWidth > 0, exportIdeal > 0, importIdeal > 0 else { return typeSize.isAccessibilitySize }
+        return Self.transfersStack(ideal: [exportIdeal, importIdeal], width: filesWidth)
     }
 
-    /// Whether two transfer buttons with these names stack in a row this wide: the longer name, its symbol (about the
-    /// text's size), the label's spacing and the bordered style's insets, wider than half the row less the gap.
-    static func transfersStack(_ names: [String], font: UIFont, width: CGFloat) -> Bool {
-        let words = names.map { ($0 as NSString).size(withAttributes: [.font: font]).width }
-        let need = (words.max() ?? 0) + font.pointSize * 1.3 + 8 + 2 * 14
-        return need > (width - 10) / 2
+    /// Two buttons wanting these widths stack in a row this wide when either is wider than half of it less the gap.
+    static func transfersStack(ideal: [CGFloat], width: CGFloat) -> Bool {
+        (ideal.max() ?? 0) > (width - 10) / 2
+    }
+
+    /// A transfer button's face as drawn (its label in the bordered style), for the row and for measuring.
+    static func transferButtonFace(_ key: String, _ symbol: String) -> some View {
+        Button {} label: { transferLabel(key, symbol) }.buttonStyle(.bordered).tint(VoltPalette.accentText)
     }
 
     static let filesRow = "layout-files"
 
     private var exportButton: some View {
-        Button { export() } label: { transferLabel("dashboard_export", "square.and.arrow.down") }
+        Button { export() } label: { Self.transferLabel("dashboard_export", "square.and.arrow.down") }
             .buttonStyle(.bordered).tint(VoltPalette.accentText)
             .fileExporter(isPresented: Binding(get: { exportFile != nil }, set: { if !$0 { exportFile = nil } }), document: exportFile,
                           contentType: .json, defaultFilename: LayoutFileDocument.name) { result in
@@ -634,15 +650,20 @@ struct WidgetsLayoutSheet: View {
     }
 
     private var importButton: some View {
-        Button { importing = true } label: { transferLabel("dashboard_import", "arrow.counterclockwise") }
+        Button { importing = true } label: { Self.transferLabel("dashboard_import", "arrow.counterclockwise") }
             .buttonStyle(.bordered).tint(VoltPalette.accentText)
             .fileImporter(isPresented: $importing, allowedContentTypes: [.json, .plainText, .data]) { picked($0) }
     }
 
-    private func transferLabel(_ key: String, _ symbol: String) -> some View {
-        Label { Text(TextCatalog.string(key)).font(Self.transferType.font).lineLimit(1) } icon: { Image(systemName: symbol).font(Self.transferType.font) }
-            .foregroundStyle(VoltPalette.accentText)
-            .frame(maxWidth: .infinity, minHeight: 36)
+    static func transferLabel(_ key: String, _ symbol: String) -> some View {
+        // An icon and its name, 8 apart (toolButton's glyph and text), not a Label: inside a List a Label takes the row's
+        // icon column, which pushed the name past its half and cut it.
+        HStack(spacing: 8) {
+            Image(systemName: symbol).font(Self.transferType.font)
+            Text(TextCatalog.string(key)).font(Self.transferType.font).lineLimit(1)
+        }
+        .foregroundStyle(VoltPalette.accentText)
+        .frame(maxWidth: .infinity, minHeight: 36)
     }
 
     /// The scooter this dashboard belongs to, as Home's header names it (Profile.shownName).
