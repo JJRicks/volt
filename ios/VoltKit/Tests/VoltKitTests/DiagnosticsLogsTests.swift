@@ -329,6 +329,22 @@ final class DiagnosticsLogsTests: XCTestCase {
         XCTAssertNil(DiagnosticsBundle.chargeTail(cutPlain))
         XCTAssertEqual(DiagnosticsBundle.lastCharge(dir)?["end"], .string("stopped"))
         XCTAssertEqual(DiagnosticsBundle.lastCharge(dir)?["duration_s"], .long(4_999))
+        // Newer still, cut just after a sample's last comma: parse reads it (the empty field is an optional estimate's),
+        // but its last line isn't complete, so it gives way too (#788 r2 P3).
+        let comma = dir.appendingPathComponent("f.csv")
+        let full = journal(6_000_000, samples: 2, end: "COMPLETE")
+        let endLine = try XCTUnwrap(full.range(of: "end,COMPLETE")).lowerBound
+        let cutText = String(full[..<endLine].dropLast(2))
+        XCTAssertTrue(cutText.hasSuffix(","))
+        try cutText.write(to: comma, atomically: true, encoding: .utf8)
+        XCTAssertNotNil(ChargeSessionStore.Session.parse(Data(cutText.utf8)), "parse alone takes it")
+        XCTAssertNil(DiagnosticsBundle.chargeTail(comma))
+        XCTAssertEqual(DiagnosticsBundle.lastCharge(dir)?["end"], .string("stopped"))
+        XCTAssertEqual(DiagnosticsBundle.lastCharge(dir)?["duration_s"], .long(4_999))
+        // A complete plain journal with no end line (Volt went away mid-charge) still counts: its end is unknown.
+        try String(full[..<endLine]).write(to: comma, atomically: true, encoding: .utf8)
+        XCTAssertEqual(DiagnosticsBundle.lastCharge(dir)?["end"], .string("unknown"))
+        XCTAssertEqual(DiagnosticsBundle.lastCharge(dir)?["duration_s"], .long(1))
     }
 
     /// DiagnosticsProvider's snapshots: each write makes its own new file (it used to trap on .atomic with
