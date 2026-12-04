@@ -225,6 +225,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// field's width (32 for the simulation, as Android's simulating() gives). Never a restored last-known reading.
     var onOdometer: ((_ km: Double, _ bits: Int) -> Void)?
     private var odometerReadingMs: Int64 = -1
+    /// When the odometer Home shows was read (wall ms): a kept reading's own capture time, else the frame that brought
+    /// the session's reading. The carry-over is judged by it, never by the latest frame (a cached reading from before a
+    /// reset is never given the carry because a new session has sent other readings since).
+    private(set) var shownOdometerWallMs: Int64?
     /// Each new real odometer reading for the carry-over: km, field bits, the v1 report's 32-bit bytes, its frame.
     var onOdometerReading: ((_ km: Double, _ bits: Int, _ extended: Bool, _ frame: Int64) -> Void)?
     /// The odometer Home shows for a raw reading (live or kept, its bits, extended, when it was seen).
@@ -240,6 +244,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private var keptTelemetry: Telemetry?
     /// When the kept readings were last reported (wall ms): their "Last seen" on Data (#743 r2 F08).
     private(set) var keptWallMs: Int64?
+    /// Each kept reading's own time where it has one (#779 r1 F04/F11): Android's saved readings keep theirs.
+    private(set) var keptWallByKey: [String: Int64] = [:]
     private var lastKnownWrittenMs: Int64?
     /// A session on this connection was judged by ScooterPowerState (BleController.powerJudged), kept after it ends.
     var powerJudged = false
@@ -547,6 +553,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         session?.linkLost()
         session = nil
         if why == .off { diagnostic(.ADAPTER_OFF) }
+        // Held after a ride ended with the scooter off, out of sight: no wait for Bluetooth either, so Bluetooth coming
+        // back doesn't reopen it (BleController.applyHold ends a WAITING connection the same way). Logged as the hold's.
+        guard mayReconnect() else { close(.offHold); return }
         phase = .waitingForBluetooth(why)
     }
 
@@ -667,7 +676,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// time for a kept one, else the last-seen time.
     func readingWallMs(_ m: Metric) -> Int64 {
         let seen = lastSeen.flatMap { DisplayTime.wallMs($0) } ?? 0
-        return StatsDisplayReadings.wallMs(m, sessionNowMs: lastSeenSessionMs, wallNow: seen, keptWallMs: keptWallMs, lastSeenWallMs: seen)
+        return StatsDisplayReadings.wallMs(m, sessionNowMs: lastSeenSessionMs, wallNow: seen, keptWallMs: keptWallByKey[m.key] ?? keptWallMs,
+                                           lastSeenWallMs: seen)
     }
 
     /// When each read last answered (its response_xx reading's session time), for the Refresh's wait.
@@ -895,9 +905,16 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         return ChargeSessionStore.Charger(rawValue: raw)
     }
 
+    /// The running charge recording's label for this scooter, when it counts as the charger in effect (AppModel sets it;
+    /// ScooterService.chargerBasis RECORDING). Read at every estimate pass.
+    var chargeRecordingLabel: () -> ChargeEstimator.Setup.Recording? = { nil }
+    /// The recording's side of a charger choice (ScooterService.setChargeCharger: refused while a recording the owner
+    /// labelled runs; an automatic one they didn't label takes the choice as its label). AppModel sets it.
+    var chargerChoice: (ChargeSessionStore.Charger?) -> Bool = { _ in true }
+
     /// The owner's choice (nil: Automatic), kept for this scooter; the estimator takes it at once (its reference gate resets).
     func setChosenCharger(_ charger: ChargeSessionStore.Charger?) {
-        guard let id = scooterID, let pref = PrefsRegistry.App.chargeCharger(id.uuidString) else { return }
+        guard let id = scooterID, let pref = PrefsRegistry.App.chargeCharger(id.uuidString), chargerChoice(charger) else { return }
         prefs.set(pref, charger?.rawValue ?? "")
         if let estimator = chargeEstimator { estimator.setup.chosenCharger = charger }
         objectWillChange.send()
@@ -912,7 +929,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let setup = ChargeEstimator.Setup(profile: chargeProfile, serial: s.serial ?? "",
                                           referenceProduct: ModelRegistry.chargeReferenceProduct(d), finishProduct: ModelRegistry.chargeFinishProduct(d),
                                           chosenCharger: isSimulated ? SimulationScene.charger : chosenCharger)
-        return learnedSetup(setup)
+        var made = learnedSetup(setup)
+        made.recording = isSimulated ? nil : chargeRecordingLabel()
+        return made
     }
 
     /// One pass of Android's order: the frame through the charge observers (observe: a new reading arrived, or the link
@@ -927,6 +946,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         }
         let linkUp = phase == .ready
         let now = scheduler.nowMs
+        // A recording starting, relabelled or ending changes the charger in effect (chargerBasis).
+        let label = isSimulated ? nil : chargeRecordingLabel()
+        if estimator.setup.recording != label { estimator.setup.recording = label }
         let frame = ChargeFrames.frame(telemetry, nowMs: now, linkUp: linkUp)
         // As updateChargerDetection: readings are observed only while the session is open; the drop itself once.
         if (observe && linkUp) || (chargeLinked && !linkUp) { estimator.observe(frame); onChargeFrame?(frame) }
@@ -954,8 +976,15 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         guard telemetry !== s.telemetry else { return }
         // What Home showed until now stays as last known under the new session's readings, key by key.
         if let shown = telemetry.map({ shownTelemetry($0) }) {
+            // Each reading keeps the time it last arrived (taken before the new session's clock replaces the old).
+            var times: [String: Int64] = [:]
+            for m in shown.metrics where m.value != nil {
+                let t = readingWallMs(m)
+                if DisplayTime.shows(t) { times[m.key] = t }
+            }
             keptTelemetry = shown.lastKnownCopy()
             keptWallMs = lastSeen.flatMap { DisplayTime.wallMs($0) }
+            keptWallByKey = times
         }
         telemetry = s.telemetry
         telemetryFromSession = true
@@ -998,6 +1027,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         guard let m = t.metric(MaintenanceView.odometerKey), let km = m.numericValue,
               m.updatedMs > 0, m.updatedMs != odometerReadingMs else { return }
         odometerReadingMs = m.updatedMs
+        shownOdometerWallMs = lastSeen.flatMap { DisplayTime.wallMs($0) } ?? 0
         onOdometer?(km, isSimulated ? MaintenanceDistance.bits32 : t.odometerBits)
         // The odometer carry-over (OdometerCarry): real scooters only, each reading once, its frame its update time.
         if !isSimulated { onOdometerReading?(km, t.odometerBits, t.odometerExtended, m.updatedMs) }
@@ -1011,7 +1041,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     private func odometerCarried(_ r: DashboardReadings, _ t: Telemetry) -> DashboardReadings {
         guard let odometerShown, !isSimulated, let raw = r.odometer.raw else { return r }
-        let wall = lastSeen.flatMap { DisplayTime.wallMs($0) } ?? 0
+        let wall = shownOdometerWallMs ?? lastSeen.flatMap { DisplayTime.wallMs($0) } ?? 0
         let km = odometerShown(raw, r.odometer.live, t.odometerBits, t.odometerExtended, wall)
         guard km.isFinite, km != raw else { return r }
         var out = r
@@ -1071,8 +1101,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         if telemetry != nil {
             guard telemetryFromSession else { return }
             let t = kept.telemetry()
+            let had = Set((keptTelemetry?.metrics ?? []).filter { $0.value != nil }.map(\.key))
             keptTelemetry = keptTelemetry.map { $0.displayMerging(t) } ?? t
             if keptWallMs == nil, DisplayTime.shows(kept.capturedWallMs) { keptWallMs = kept.capturedWallMs }
+            // The readings this adds keep their own times; ones already kept keep theirs.
+            for (key, time) in kept.times where !had.contains(key) { keptWallByKey[key] = time }
             refresh()
             return
         }
@@ -1080,9 +1113,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         telemetry = t
         keptTelemetry = t
         keptWallMs = DisplayTime.shows(kept.capturedWallMs) ? kept.capturedWallMs : nil
+        keptWallByKey = kept.times
         telemetryFromSession = false
         // A damaged capture time (out of range) is no last-seen time at all.
         lastSeen = DisplayTime.shows(kept.capturedWallMs) ? kept.capturedDate : nil
+        shownOdometerWallMs = t.metric(MaintenanceView.odometerKey) == nil ? nil : (DisplayTime.shows(kept.capturedWallMs) ? kept.capturedWallMs : 0)
         let mine = saved()
         driveModeProduct = ModelNames.driveModeLabelProduct(DeviceIdentity(serial: mine?.serial, advertisedPid: mine?.advertisedPid))
         powerSign = PowerSign()
@@ -1101,11 +1136,13 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     func historyCleared() {
         keptTelemetry = nil
         keptWallMs = nil
+        keptWallByKey = [:]
         lastKnownWrittenMs = nil
         if phase != .ready {
             telemetry = nil
             telemetryFromSession = false
             lastSeen = nil
+            shownOdometerWallMs = nil
             readings = .empty
         }
         refresh()
@@ -1132,7 +1169,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         guard let onLastKnown, !transport.isSimulated, telemetryFromSession, let telemetry, let lastSeen else { return }
         let now = scheduler.nowMs
         if !force, let written = lastKnownWrittenMs, now - written < LastKnownReadings.writeIntervalMs { return }
-        let snapshot = LastKnownReadings(telemetry: telemetry, capturedWallMs: Int64((lastSeen.timeIntervalSince1970 * 1000).rounded()))
+        let snapshot = LastKnownReadings(telemetry: telemetry, capturedWallMs: Int64((lastSeen.timeIntervalSince1970 * 1000).rounded()),
+                                         wallOf: { [unowned self] in self.readingWallMs($0) })
         // The ready callback runs before the first reports: an empty snapshot is never written (nor counted).
         guard snapshot.hasReadings else { return }
         lastKnownWrittenMs = now

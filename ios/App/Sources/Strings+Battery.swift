@@ -13,7 +13,6 @@ extension L {
     static var batteryEstimatesTitle: String { TextCatalog.string("hub_page_battery_estimates") }
     static var batteryNotCharging: String { TextCatalog.string("hub_battery_not_charging") }
     static func batteryChargingTo(_ limit: String) -> String { TextCatalog.string("hub_battery_charging_to", limit) }
-    static func batteryLevelRange(_ level: String, _ range: String) -> String { TextCatalog.string("hub_battery_level_range", level, range) }
     static var healthCompact: String { TextCatalog.string("readings_battery_health_percent_compact") }
     static var packTemperatureCompact: String { TextCatalog.string("readings_temperature_c_compact") }
     static var on: String { TextCatalog.string("common_on") }
@@ -46,9 +45,9 @@ extension L {
     static var doneByFinish: String { TextCatalog.string("hub_done_by_finish") }
     static func measuringValue(_ minutes: Int) -> String { TextCatalog.string("main_schedule_measuring_value", String(minutes)) }
     static var measureTitle: String { TextCatalog.string("main_schedule_measure_title") }
-    /// iPhone wording: no notification yet, so the result waits on this page (Android's main_schedule_measure_body*).
-    static var measureBody: String { TextCatalog.string("ios_schedule_measure_body") }
-    static var measureBodyForeground: String { TextCatalog.string("ios_schedule_measure_body_foreground") }
+    /// Android's words: the iPhone shows the result as a notification too (Charge done by's CHARGE_DONE notice).
+    static var measureBody: String { TextCatalog.string("main_schedule_measure_body") }
+    static var measureBodyForeground: String { TextCatalog.string("main_schedule_measure_body_foreground") }
     static var measureFirst: String { TextCatalog.string("main_schedule_measure_first") }
     static var scheduleNow: String { TextCatalog.string("main_schedule_schedule_now") }
     static func measuringToast(_ minutes: Int) -> String { TextCatalog.string("main_schedule_measuring_toast", String(minutes)) }
@@ -82,6 +81,9 @@ extension L {
     static var chargerStock: String { TextCatalog.string("main_row_stock") }
     static var chargerHighSpeed: String { TextCatalog.string("main_row_high_speed") }
     static var chargerDetected: String { TextCatalog.string("main_row_detected") }
+    /// The Charger row while a recording the owner labelled records (MainActivity's chargerLine sub-lines).
+    static var chargerRecordingLabel: String { TextCatalog.string("main_row_recording_label") }
+    static var chargerStopRecording: String { TextCatalog.string("main_row_stop_recording") }
     static var chargerIntro: String { TextCatalog.string("main_charger_intro") }
     static var chargerNote: String { TextCatalog.string("main_charger_note") }
 

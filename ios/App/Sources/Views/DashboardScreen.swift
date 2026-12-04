@@ -243,17 +243,58 @@ struct DashboardContent: View {
         let state = DashboardState(connection, units: units, temperature: temperature)
         Group {
         switch look {
-        case .volt: VoltDashboard(state: state, retry: state.bluetooth == .unauthorized ? openSettings : retry, exitSimulation: { model.exitSimulation(); router.path = [] },
-                                  lock: { connection.homeLockTap($0) }, switchChargeTime: { connection.switchChargeTime() },
-                                  cancel: { model.disconnect() }, dismissNote: { connection.dismissNote() },
-                                  openScooters: { router.path = [.settings, .scooters] },
-                                  openSettings: { router.path = [.settings] },
-                                  quickActions: AnyView(CleanHomeQuick(connection: connection, rides: model.rides, schedule: model.chargeSchedule)),
-                                  connection: connection, allowBluetooth: openSettings)
+        case .volt:
+            WidgetsRidesReader(rides: model.rides) { rides in
+                VoltDashboard(state: state, retry: state.bluetooth == .unauthorized ? openSettings : retry, exitSimulation: { model.exitSimulation(); router.path = [] },
+                              lock: { connection.homeLockTap($0) }, switchChargeTime: { connection.switchChargeTime() },
+                              cancel: { model.disconnect() }, dismissNote: { connection.dismissNote() },
+                              openScooters: { router.path = [.settings, .scooters] },
+                              openSettings: { router.path = [.settings] },
+                              quickActions: AnyView(CleanHomeQuick(connection: connection, rides: model.rides, schedule: model.chargeSchedule)),
+                              connection: connection, allowBluetooth: openSettings,
+                              widgets: model.widgetsHome ? model.dashboard(for: connection) : nil,
+                              widgetActions: widgetActions(state, rides),
+                              openRide: { RidingHost.shared.open(model) }) // DashboardScreen host::openRiding: riding mode
+            }
         case .ios: IOSDashboard(state: state, retry: retry, dismissNote: { connection.dismissNote() })
         }
         }
         // The connection's haptics are Android's connection cues (ConnectionCues, at the app's root).
+    }
+
+    /// What Widgets Home's cards do (DashboardScreen's Actions): the lock, Connect and Cancel as the lock bar does them,
+    /// a shortcut or setting tile as Clean's quick actions run it, and the recorder's disc as Record does.
+    private func widgetActions(_ state: DashboardState, _ rides: RideController) -> WidgetActions {
+        var a = WidgetActions()
+        a.lock = { connection.lock($0) }
+        a.connect = state.canConnect ? (state.bluetooth == .unauthorized ? openSettings : retry) : nil
+        a.connectTitle = state.connectTitle
+        a.cancel = state.busy && !state.isSimulated ? { model.disconnect() } : nil
+        let open: (String) -> Void = { page in
+            // The iPhone has no Search page yet: "Search settings" (the Controls shortcut) opens Settings instead.
+            if page == HubPages.search, !AreaRegistry.shared.hasPage(page) { router.path = [.settings]; return }
+            guard let shown = CleanHomeQuickLogic.target(page) else { return }
+            router.path = HubPages.path(shown).dropFirst().filter { AreaRegistry.shared.hasPage($0) }.map { Route($0) }
+        }
+        a.quick = { id in
+            // The scheduled-charging tile switches the schedule (MainActivity.toggleManualCharge), as the Battery page's row.
+            if id == "feature:timed_charging" {
+                WidgetActions.toggleManualCharge(model.chargeSchedule, say: rides.notify)
+                return
+            }
+            CleanHomeQuickLogic.perform(id, connection: connection, rides: rides, open: open,
+                                        ask: { ask in open(CleanHomeQuickLogic.pageOf(ask.key) ?? HubPages.controls) },
+                                        askNotifications: { model.notices.askFromTap() }, alerts: model.chargeAlerts)
+        }
+        a.record = {
+            if !rides.recording && !state.live && state.canConnect { retry(); return }
+            CleanHomeQuickLogic.perform(HomeQuickActions.record, connection: connection, rides: rides, open: open,
+                                        askNotifications: { model.notices.askFromTap() })
+        }
+        a.recording = rides.recording
+        a.recordingClock = rides.active.map { DashboardRecorderWords.clock($0.elapsedMs) }
+        a.descriptor = model.homeDescriptor
+        return a
     }
 
     private func retry() {

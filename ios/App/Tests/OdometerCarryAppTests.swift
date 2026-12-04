@@ -81,4 +81,46 @@ final class OdometerCarryAppTests: XCTestCase {
         XCTAssertNil(settings.string(forKey: OdometerCarry.key(profile)))
         XCTAssertNotNil(settings.string(forKey: OdometerCarry.keptKey("N2538000US0000001")))
     }
+
+    // FOLLOWUPS #740 r1 F01 and F05: Home's first frame after a launch draws the kept odometer with its carry-over, and a
+    // kept reading is judged by its own capture time.
+    private func recordWithCarry(base: Int64) -> String {
+        let profile = scooter.id.uuidString
+        model.odometerCarry.observe(profile, 90_000, bits: MaintenanceDistance.bits32, frame: 1, wall: base)
+        model.odometerCarry.observe(profile, 100, bits: MaintenanceDistance.bits32, frame: 2, wall: base + 1_000)
+        model.odometerCarry.observe(profile, 100.1, bits: MaintenanceDistance.bits32, frame: 3, wall: base + 2_000)
+        return profile
+    }
+
+    private func keep(odometer: Double, at wall: Int64) {
+        LastKnownStore(defaults: settings).save(LastKnownReadings(capturedWallMs: wall, entries: [
+            .init(key: "odometer_km", value: JavaFormat.fixed(odometer, 1) + " km", number: odometer, sourceCmd: 0x72)]), for: scooter.id)
+    }
+
+    func testTheKeptOdometerIsDrawnWithItsCarryFromTheFirstFrame() throws {
+        let base: Int64 = 1_760_000_000_000
+        let profile = recordWithCarry(base: base)
+        let record = model.odometerCarry.load(profile)
+        XCTAssertEqual(record.carries.count, 1)
+        keep(odometer: 120, at: base + 60_000)
+        model.showIdle(scooter.id)
+        let c = try XCTUnwrap(model.connection)
+        XCTAssertEqual(c.shownOdometerWallMs, base + 60_000, "a kept reading is dated by its own capture")
+        XCTAssertEqual(c.readings.odometer.raw ?? 0, record.displayKm(120), accuracy: 0.001,
+                       "the first readings Home draws already hold the carry-over")
+    }
+
+    func testAKeptReadingFromBeforeTheResetIsNeverGivenTheCarry() throws {
+        let base: Int64 = 1_760_000_000_000
+        let profile = recordWithCarry(base: base)
+        let record = model.odometerCarry.load(profile)
+        keep(odometer: 89_000, at: base - 60_000)
+        model.showIdle(scooter.id)
+        let c = try XCTUnwrap(model.connection)
+        XCTAssertEqual(c.shownOdometerWallMs, base - 60_000)
+        XCTAssertEqual(c.readings.odometer.raw ?? 0, record.displayKm(record.lastRawKm), accuracy: 0.001,
+                       "older than the record's last reading: the record's own number, no carry added to 89,000")
+        c.refresh()
+        XCTAssertEqual(c.shownOdometerWallMs, base - 60_000, "a refresh doesn't re-date the kept reading")
+    }
 }

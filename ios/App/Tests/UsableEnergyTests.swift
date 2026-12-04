@@ -1,0 +1,175 @@
+// Usable ride energy on the iPhone (UsableEnergyHub, ScooterService.requestCapacityEstimate): the selected scooter's
+// recorded rides replayed off the main thread, the answer kept 10 s, shared by callers asking while it runs, made old by
+// a ride deleted or started, and Android's reasons when it can't run. Synthetic rides in the test's own folder, a
+// ManualScheduler and a hand-set monotonic clock; no real time decides anything.
+
+import XCTest
+import VoltKit
+@testable import Volt
+
+final class UsableEnergyTests: XCTestCase {
+    private var suite: String!
+    private var settings: UserDefaults!
+    private var clock: ManualScheduler!
+    private var model: AppModel!
+    private var scooter: SavedScooter!
+    private var root: URL!
+    private var mono: Int64 = 1_000_000
+    private let rating = 716.04
+
+    override func setUp() {
+        suite = "volt-usable-energy-tests-\(UUID().uuidString)"
+        settings = UserDefaults(suiteName: suite)!
+        clock = ManualScheduler()
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("usable-energy-\(UUID().uuidString)")
+        model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
+                         makeScheduler: { [unowned self] in self.clock }, policyClock: clock, ridesRoot: root)
+        model.usableEnergy.monoSource = { [unowned self] in self.mono }
+        scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+    }
+
+    override func tearDown() {
+        settings.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    /// Three recorded rides of this scooter in the last few days, each dropping 10 battery points.
+    @discardableResult
+    private func seedRides() throws -> [String] {
+        let library = try RideLibrary(directory: root.appendingPathComponent("rides"), heldDirectory: root.appendingPathComponent("rides-held"))
+        let now = RideController.wallMs()
+        var ids: [String] = []
+        for i in 0..<3 {
+            let wall = now - Int64(3 - i) * 86_400_000
+            ids.append(try library.start(scooterId: scooter.id.uuidString, label: "Ride \(i)", wallMs: wall, monoMs: 0))
+            for s in stride(from: 0, through: 600, by: 5) {
+                let ms = Int64(s) * 1000
+                try library.sample(wallMs: wall + ms, monoMs: ms, readings: [
+                    ("speed_kmh", RideJournal.Reading(number: 12, text: "12", unit: "", sourceCmd: 0x92, updatedMonoMs: ms)),
+                    ("odometer_km", RideJournal.Reading(number: 100 + Double(i) * 2 + Double(s) / 300, text: "", unit: "", sourceCmd: 0x92, updatedMonoMs: ms)),
+                    ("battery_percent", RideJournal.Reading(number: 80 - Double(s / 60), text: "", unit: "", sourceCmd: 0x90, updatedMonoMs: ms))])
+            }
+            _ = try library.stop(wallMs: wall + 600_000, monoMs: 600_000)
+        }
+        return ids
+    }
+
+    private func openRides() {
+        model.rides.open()
+        let end = Date().addingTimeInterval(30)
+        while !model.rides.storageReady && Date() < end { model.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertTrue(model.rides.storageReady)
+    }
+
+    /// Every analysis started has answered on the main thread.
+    private func settle() {
+        for _ in 0..<5 {
+            model.rides.drain()
+            model.rides.rangeQueue.sync {}
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+    }
+
+    private func ask() -> () -> BatteryCapacityEstimate.Result? {
+        var answer: BatteryCapacityEstimate.Result?
+        model.usableEnergy.request(advertisedWh: rating) { answer = $0 }
+        return { answer }
+    }
+
+    func testTheRidesAreReadOnceAndKeptTenSeconds() throws {
+        model.store.put(scooter)
+        try seedRides()
+        openRides()
+        // Two callers while it runs share one analysis.
+        model.rides.rangeQueue.suspend()
+        let first = ask(), second = ask()
+        model.rides.rangeQueue.resume()
+        XCTAssertNil(first(), "answered off the main thread, not at once")
+        settle()
+        let result = try XCTUnwrap(first())
+        XCTAssertEqual(second()?.computedWallMs, result.computedWallMs)
+        XCTAssertEqual(model.usableEnergy.analyses, 1)
+        XCTAssertEqual(result.profileId, scooter.id.uuidString)
+        XCTAssertEqual(result.windowDays, BatteryCapacityEstimate.DEFAULT_WINDOW_DAYS)
+        XCTAssertEqual(result.advertisedWh, rating)
+        XCTAssertNil(result.unavailableReason)
+        XCTAssertEqual(result.qualifiedRides + result.proxyRides + result.rejectedRides, 3, "all three rides were read")
+        XCTAssertFalse(result.includesActive)
+        // Inside 10 s: the kept answer, at once.
+        mono += 9_999
+        XCTAssertEqual(ask()()?.computedWallMs, result.computedWallMs)
+        XCTAssertEqual(model.usableEnergy.analyses, 1)
+        // Another window or reference is its own answer.
+        model.usableEnergy.request(advertisedWh: nil) { _ in }
+        XCTAssertEqual(model.usableEnergy.analyses, 2)
+        settle()
+        // After 10 s: read again.
+        mono += 1
+        let again = ask()
+        settle()
+        XCTAssertNotNil(again())
+        XCTAssertEqual(model.usableEnergy.analyses, 3)
+    }
+
+    func testADeletedRideMakesTheAnswerOld() throws {
+        model.store.put(scooter)
+        let ids = try seedRides()
+        openRides()
+        _ = ask()
+        settle()
+        XCTAssertEqual(model.usableEnergy.analyses, 1)
+        XCTAssertTrue(model.rides.deleteRide(ids[0]))
+        let after = ask()
+        settle()
+        XCTAssertEqual(model.usableEnergy.analyses, 2, "the deleted ride's answer isn't kept")
+        let result = try XCTUnwrap(after())
+        XCTAssertEqual(result.qualifiedRides + result.proxyRides + result.rejectedRides, 2)
+    }
+
+    func testARideEndingWhileItRunsAsksAgain() throws {
+        model.store.put(scooter)
+        let ids = try seedRides()
+        openRides()
+        model.rides.rangeQueue.suspend()
+        let answer = ask()
+        XCTAssertTrue(model.rides.deleteRide(ids[1]))
+        model.rides.rangeQueue.resume()
+        settle()
+        XCTAssertEqual(model.usableEnergy.analyses, 2, "the caller who asked before the change gets a fresh read")
+        let result = try XCTUnwrap(answer())
+        XCTAssertEqual(result.qualifiedRides + result.proxyRides + result.rejectedRides, 2)
+    }
+
+    func testAndroidsReasonsWhenItCantRun() throws {
+        // No scooter saved.
+        XCTAssertEqual(ask()()?.unavailableReason, "No scooter set up")
+        // The rides not open yet.
+        model.store.put(scooter)
+        let closed = try XCTUnwrap(ask()())
+        XCTAssertEqual(closed.unavailableReason, "Ride storage unavailable")
+        // Simulation: sample data, never the saved scooter's rides.
+        try seedRides()
+        openRides()
+        _ = model.startSimulation()
+        clock.advance(3_000)
+        XCTAssertEqual(ask()()?.unavailableReason, "Sample data")
+        XCTAssertEqual(model.usableEnergy.analyses, 0)
+    }
+
+    /// The simulation starting drops what was kept (ScooterService.setSimulation's invalidateCapacityEstimate).
+    func testTheSimulationStartingDropsTheKeptAnswer() throws {
+        model.store.put(scooter)
+        try seedRides()
+        openRides()
+        _ = ask()
+        settle()
+        XCTAssertEqual(model.usableEnergy.analyses, 1)
+        _ = model.startSimulation()
+        clock.advance(3_000)
+        model.exitSimulation()
+        let after = ask()
+        settle()
+        XCTAssertNotNil(after())
+        XCTAssertEqual(model.usableEnergy.analyses, 2, "read again, inside the 10 s the kept answer would have served")
+    }
+}

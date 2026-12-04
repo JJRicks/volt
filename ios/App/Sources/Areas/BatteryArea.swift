@@ -43,14 +43,22 @@ private struct ChargeRecordingRoute: View {
 final class BatteryArea: VoltArea {
     override class func register(_ r: AreaRegistry) {
         r.page(Route.battery.page) { _ in BatteryView() }
-        r.page(Route.batteryHistory.page) { _ in ChargeHistoryPage() }
+        // Its sub-pages behind the link rows (MainActivity.scooterPage): Battery modes (ControlsScreen over its spec),
+        // Estimates & charger, and Charge history & recordings (MoreScreen's charging section).
+        r.page(HubPages.batteryModes) { _ in ControlsView(page: HubPages.batteryModes) }
+        r.page(HubPages.batteryEstimates) { _ in BatteryEstimatesView() }
+        r.page(HubPages.batteryHistory) { _ in ChargeHistoryPage() }
         r.page(Route.chargeRecordingsPage) { route in ChargeRecordingsRoute(profile: route.item ?? "") }
         r.page(Route.chargeRecordingPage) { route in ChargeRecordingRoute(id: route.item ?? "") }
         r.subject(HubPages.battery, opens: .battery, summary: { $0.batterySummary() })
         // A missed scheduled start, on whichever page Volt is showing (MainActivity.maybeShowMissedStart).
         r.root { content in MissedStartRoot(content: content) }
         #if DEBUG
-        r.scene(where: { $0.hasPrefix("battery") }) { s, model, router in BatteryRenders.prepare(s, model: model, router: router) }
+        r.scene(where: { $0.hasPrefix("battery") && !BatteryRenders.inviteScenes.contains($0) }) { s, model, router in
+            BatteryRenders.prepare(s, model: model, router: router)
+        }
+        // The charge invite shows only with a scooter chosen: these scenes have the saved ones.
+        r.scene(BatteryRenders.inviteScenes, savedScooters: true) { s, model, router in BatteryRenders.prepare(s, model: model, router: router) }
         // Charging (ChargeRenders): charges kept in a temporary root, never the app's own folder.
         let chargesRoot = FileManager.default.temporaryDirectory.appendingPathComponent("volt-render-charges", isDirectory: true)
         r.scene(where: ChargeRenders.handles, options: { _ in

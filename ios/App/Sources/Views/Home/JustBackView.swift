@@ -19,6 +19,17 @@ final class HomeMomentKeeper: ObservableObject {
     private var endedRide: String?
     /// Whether the last choice held the recording moment for the hand-off.
     private(set) var held = false
+    /// The moment changes' crossfades (CleanHomeScreen.show).
+    private(set) var fade = HomeCrossfade()
+    /// The charging view's last display, for it to fade out with (Android's view keeps its last bind as it goes).
+    var lastCharging: ChargingDisplay?
+
+    /// The top area shows `moment` now (wall ms; `motion`: animations on). Returns whether a crossfade runs.
+    @discardableResult
+    func show(_ moment: HomeMoment.Moment, nowMs: Int64, motion: Bool) -> Bool {
+        fade.show(moment, nowMs: nowMs, motion: motion)
+        return fade.running(nowMs)
+    }
 
     /// The moment to show now, and the newest finished ride (Just back's).
     func next(chargingOn: Bool, charging: Bool, recordingOn: Bool, rideOn: Bool, rides: RideController, dismissed: String?,

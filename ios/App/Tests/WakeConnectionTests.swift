@@ -649,7 +649,7 @@ final class IdentifyModelAppTests: XCTestCase {
     /// The scooter pages hosted as the app hosts them, and the ones that drew the banner.
     @MainActor private func bannerPages() -> [String] {
         let pages = [HubPages.controls, HubPages.controlsAssists, HubPages.controlsLimits, HubPages.battery,
-                     HubPages.lights, HubPages.security]
+                     HubPages.batteryModes, HubPages.batteryEstimates, HubPages.lights, HubPages.security]
         var shown: [String] = []
         for page in pages {
             XCTAssertTrue(AreaRegistry.shared.hasPage(page), page)
@@ -670,11 +670,13 @@ final class IdentifyModelAppTests: XCTestCase {
     }
 
     /// Android's ControlsScreen holds every scooter page's rows, and its readOnlyBanner with them: Controls and its
-    /// sub-pages, Lights, Security, and Battery & charging under its summary (HubBatterySummary over ControlsScreen).
+    /// sub-pages, Lights, Security, Battery & charging under its summary (HubBatterySummary over ControlsScreen), and
+    /// Battery's own ControlsScreen sub-pages (Battery modes, Estimates & charger).
     @MainActor func testTheBannerIsOnEveryScooterPage() throws {
         _ = try connected()
         XCTAssertEqual(bannerPages(), [HubPages.controls, HubPages.controlsAssists, HubPages.controlsLimits,
-                                       HubPages.battery, HubPages.lights, HubPages.security])
+                                       HubPages.battery, HubPages.batteryModes, HubPages.batteryEstimates,
+                                       HubPages.lights, HubPages.security])
         assertNothingWritten()
     }
 }
