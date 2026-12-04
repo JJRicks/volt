@@ -633,7 +633,7 @@ final class IdentifyModelAppTests: XCTestCase {
         XCTAssertEqual(model.identifyModel(), .simulation)
     }
 
-    func testAUT5MaxIsNeitherLimitedNorOffered() throws {
+    @MainActor func testAUT5MaxIsNeitherLimitedNorOffered() throws {
         let ut5 = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "25382", serial: testSerial)
         model.store.put(ut5)
         try? model.keys.save(testKey, for: ut5.id)
@@ -643,6 +643,39 @@ final class IdentifyModelAppTests: XCTestCase {
         XCTAssertEqual(c.scooterID, ut5.id)
         XCTAssertFalse(model.limitedModel(c))
         XCTAssertFalse(model.identifyOffered(c))
+        XCTAssertTrue(bannerPages().isEmpty, "the UT5 MAX layer: no banner on any scooter page")
+    }
+
+    /// The scooter pages hosted as the app hosts them, and the ones that drew the banner.
+    @MainActor private func bannerPages() -> [String] {
+        let pages = [HubPages.controls, HubPages.controlsAssists, HubPages.controlsLimits, HubPages.battery,
+                     HubPages.lights, HubPages.security]
+        var shown: [String] = []
+        for page in pages {
+            XCTAssertTrue(AreaRegistry.shared.hasPage(page), page)
+            LimitedModelBanner.appearances = 0
+            let host = UIHostingController(rootView: NavigationStack { AreaRegistry.shared.view(for: Route(page)) }
+                .environmentObject(model).environmentObject(Router()))
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 4000))
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            host.view.layoutIfNeeded()
+            let end = Date().addingTimeInterval(0.6)
+            while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            if LimitedModelBanner.appearances > 0 { shown.append(page) }
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        return shown
+    }
+
+    /// Android's ControlsScreen holds every scooter page's rows, and its readOnlyBanner with them: Controls and its
+    /// sub-pages, Lights, Security, and Battery & charging under its summary (HubBatterySummary over ControlsScreen).
+    @MainActor func testTheBannerIsOnEveryScooterPage() throws {
+        _ = try connected()
+        XCTAssertEqual(bannerPages(), [HubPages.controls, HubPages.controlsAssists, HubPages.controlsLimits,
+                                       HubPages.battery, HubPages.lights, HubPages.security])
+        assertNothingWritten()
     }
 }
 

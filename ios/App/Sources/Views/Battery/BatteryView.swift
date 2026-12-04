@@ -54,6 +54,8 @@ private struct BatteryContent: View {
                         .foregroundStyle(VoltPalette.muted)
                 }
                 BatterySummaryCard(connection: connection)
+                // Android's ControlsScreen under the summary: its "Limited controls on this model" banner first.
+                LimitedModelNotice(connection: connection)
             }
             if let message = hub.pageMessage { MessageCard(text: message) }
             if hub.measuring, let notices = hub.notices { NotificationsOffLine(notices: notices) }

@@ -123,7 +123,7 @@ final class Notices: ObservableObject {
     /// The "Notifications are off" state's action: the prompt if iOS never asked, else iOS's Settings for Volt.
     func allowTapped() {
         if !asked { askFromTap(); return }
-        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { SubPageAway.shared.opened(url) }
     }
 
     /// A simulation's scope (charging's "simulation:", maintenance's "simulation<id>").
