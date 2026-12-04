@@ -76,6 +76,8 @@ final class PhoneSensors: ObservableObject, PhoneSensorSink {
     /// What the live card's sensor icons would say (PhoneRideRecorder.statusFlags), refreshed with each flush; Android's
     /// final flags after a stop. Main thread.
     @Published private(set) var flags: Set<PhoneRideRecorderCore.StatusFlag> = [.idle]
+    /// Motion samples came in the last two seconds (the live card's motion icon: green, else orange), with `flags`.
+    @Published private(set) var motionArriving = false
     /// Recording, and the ride's id (main thread).
     @Published private(set) var running = false
     private var mainRideId: String?
@@ -268,7 +270,11 @@ final class PhoneSensors: ObservableObject, PhoneSensorSink {
         guard let core else { return }
         let now = clock.nowMs
         let set = core.statusFlags(nowMono: now)
-        DispatchQueue.main.async { [self] in flags = set }
+        let arriving = core.motionArriving(nowMono: now)
+        DispatchQueue.main.async { [self] in
+            flags = set
+            motionArriving = arriving
+        }
     }
 
     // MARK: the rider's ask (When In Use, from a tap)
