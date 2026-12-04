@@ -15,6 +15,13 @@ struct ReportDraft: Identifiable, Hashable {
     let body: String
     /// The diagnostics file (DiagnosticsBundle.json), or nil when it couldn't be prepared or would carry a private value.
     let file: String?
+    /// Runs once the owner sent it (Mail says sent, or the share sheet completed): a compatibility report's "sent".
+    var sent: (() -> Void)?
+    /// The words when the file goes with them, where they say so (the compatibility email); nil: the same as `body`.
+    var attachedBody: String?
+
+    /// The words for this email: `attachedBody` when the file goes with it.
+    func body(attached: Bool) -> String { attached ? attachedBody ?? body : body }
 
     static let to = ReportInvite.ADDRESS
 
@@ -26,7 +33,8 @@ struct ReportDraft: Identifiable, Hashable {
     func attachment(include: Bool) -> String? { include ? file : nil }
 
     /// The share sheet's text: the address first (a share sheet has no recipient), then the subject and body.
-    var shareText: String { L.reportTo(ReportDraft.to) + "\n" + subject + "\n\n" + body }
+    var shareText: String { shareText(attached: false) }
+    func shareText(attached: Bool) -> String { L.reportTo(ReportDraft.to) + "\n" + subject + "\n\n" + body(attached: attached) }
 
     static func ==(a: ReportDraft, b: ReportDraft) -> Bool { a.id == b.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
@@ -34,8 +42,9 @@ struct ReportDraft: Identifiable, Hashable {
     /// Report an issue (IssueReport): Volt's and iOS's versions, the iPhone model and the selected scooter's model line.
     static func issue(_ model: AppModel) -> ReportDraft {
         let version = AppModel.appVersion
-        let c = model.connection
-        let simulated = c?.isSimulated == true && c?.phase != .closed
+        // The model line and its "(simulated)" mark come from the same connection: a simulation that ended still
+        // names its model on Home, so the report says it was simulated (Android's descriptor.simulated).
+        let simulated = model.homeConnection?.isSimulated == true
         let line = ModelRegistry.modelLineWithId(model.homeDescriptor)
         let body = IssueReport.body(appVersion: version, iosVersion: AppModel.iosVersion, phone: AppModel.phoneModel, scooterModel: line,
                                     simulated: simulated)
@@ -111,9 +120,11 @@ struct ReportSheet: View {
         .onAppear { if RenderSetup.current?.screen == "report-preview" { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { previewing = true } } }
         #endif
         .sheet(item: $mail) { d in
-            MailDraft(draft: d, attachment: d.attachment(include: include)) { sent in mail = nil; if sent { dismiss() } }.ignoresSafeArea()
+            MailDraft(draft: d, attachment: d.attachment(include: include)) { sent in mail = nil; if sent { d.sent?(); dismiss() } }.ignoresSafeArea()
         }
-        .sheet(item: $share) { d in ReportShareSheet(draft: d, attachment: d.attachment(include: include)) { share = nil; dismiss() } }
+        .sheet(item: $share) { d in
+            ReportShareSheet(draft: d, attachment: d.attachment(include: include)) { completed in share = nil; if completed { d.sent?() }; dismiss() }
+        }
         .alert(refusal ?? "", isPresented: Binding(get: { refusal != nil }, set: { if !$0 { refusal = nil } })) { Button(L.close, role: .cancel) {} }
     }
 
@@ -189,7 +200,7 @@ struct DiagnosticsPreview: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(DiagnosticsBundle.previewBlocks(file).enumerated()), id: \.offset) { _, block in
-                        Text(block).font(.system(size: 12, design: .monospaced)).foregroundStyle(VoltPalette.text).textSelection(.enabled)
+                        Text(block).font(.system(.caption, design: .monospaced)).foregroundStyle(VoltPalette.text).textSelection(.enabled)
                     }
                 }
                 .padding(12)
@@ -213,7 +224,7 @@ struct MailDraft: UIViewControllerRepresentable {
         mail.mailComposeDelegate = context.coordinator
         mail.setToRecipients([ReportDraft.to])
         mail.setSubject(draft.subject)
-        mail.setMessageBody(draft.body, isHTML: false)
+        mail.setMessageBody(draft.body(attached: attachment != nil), isHTML: false)
         if let attachment { mail.addAttachmentData(Data(attachment.utf8), mimeType: DiagnosticsSnapshots.TYPE, fileName: DiagnosticsSnapshots.NAME) }
         return mail
     }
@@ -224,7 +235,8 @@ struct MailDraft: UIViewControllerRepresentable {
         let done: (Bool) -> Void
         init(_ done: @escaping (Bool) -> Void) { self.done = done }
         func mailComposeController(_ controller: MFMailComposeViewController, didFinishWith result: MFMailComposeResult, error: Error?) {
-            done(result == .sent || result == .saved)
+            // Only a sent email counts (a saved draft may never go): Android can't tell and counts the hand-off.
+            done(result == .sent)
         }
     }
 }
@@ -233,22 +245,23 @@ struct MailDraft: UIViewControllerRepresentable {
 struct ReportShareSheet: UIViewControllerRepresentable {
     let draft: ReportDraft
     let attachment: String?
-    let done: () -> Void
+    let done: (_ completed: Bool) -> Void
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
         let items = ReportShareSheet.items(draft, attachment: attachment, caches: caches, nowMs: Int64(Date().timeIntervalSince1970 * 1000))
         let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
-        controller.completionWithItemsHandler = { _, _, _, _ in done() }
+        controller.completionWithItemsHandler = { _, completed, _, _ in done(completed) }
         return controller
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 
     /// What the share sheet gets: the text, then (when included) the file as a fresh snapshot (DiagnosticsSnapshots).
     static func items(_ draft: ReportDraft, attachment: String?, caches: URL?, nowMs: Int64) -> [Any] {
-        var items: [Any] = [draft.shareText]
-        if let attachment, let caches, let file = try? DiagnosticsSnapshots.write(attachment, in: caches, nowMs: nowMs) { items.append(file) }
-        return items
+        guard let attachment, let caches, let file = try? DiagnosticsSnapshots.write(attachment, in: caches, nowMs: nowMs) else {
+            return [draft.shareText(attached: false)]
+        }
+        return [draft.shareText(attached: true), file]
     }
 }
 

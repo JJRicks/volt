@@ -272,6 +272,42 @@ final class DiagnosticsLogsTests: XCTestCase {
         XCTAssertNil(CrashRecord.read(file), "too large: not one of ours")
     }
 
+    /// The charge recordings' ages and the newest one's length come from each file's head and the newest one's tail only
+    /// (#770 r1 F11): a compressed recording's start is read without inflating the rest of it, so one cut short after its
+    /// first kilobytes (which the full, checked read refuses) still gives its start, as Java's stream does.
+    func testChargeRecordingsAreReadByTheirHeadsAndTheNewestsTail() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("charges-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func journal(_ start: Int64, samples: Int, end: String) -> String {
+            var text = "charge-v2,p1,USB,\(start),5\n"
+            for i in 0..<samples { text += "s,\(start + Int64(i) * 1_000),\(i % 100),52.1,3.2,\(i)\n" }
+            return text + "end,\(end)\n"
+        }
+        let plain = dir.appendingPathComponent("a.csv")
+        try journal(1_000_000, samples: 10, end: "STOPPED").write(to: plain, atomically: true, encoding: .utf8)
+        let newest = dir.appendingPathComponent("b.csv")
+        let big = journal(2_000_000, samples: 60_000, end: "COMPLETE")
+        try XCTUnwrap(ChargeGzip.write(Data(big.utf8), comment: "facts")).write(to: newest)
+        let cut = dir.appendingPathComponent("c.csv")
+        let whole = try XCTUnwrap(ChargeGzip.write(Data(journal(500_000, samples: 60_000, end: "COMPLETE").utf8), comment: "facts"))
+        try whole.prefix(3_000).write(to: cut)
+        XCTAssertNil(ChargeGzip.open(try Data(contentsOf: cut)), "cut short: the full read refuses it")
+        XCTAssertEqual(DiagnosticsBundle.chargeStart(cut), 500_000, "its head is enough")
+        XCTAssertEqual(DiagnosticsBundle.chargeStart(plain), 1_000_000)
+        XCTAssertEqual(DiagnosticsBundle.chargeStart(newest), 2_000_000)
+        XCTAssertEqual(ChargeGzip.head(newest, count: DiagnosticsBundle.CHARGE_HEAD_BYTES)?.count, DiagnosticsBundle.CHARGE_HEAD_BYTES)
+        XCTAssertEqual(ChargeGzip.head(newest, count: 26).map { String(decoding: $0, as: UTF8.self) }, "charge-v2,p1,USB,2000000,5")
+        let last = try XCTUnwrap(DiagnosticsBundle.lastCharge(dir))
+        XCTAssertEqual(last["duration_s"], .long(59_999))
+        XCTAssertEqual(last["end"], .string("complete"))
+        XCTAssertEqual(last["bytes"], .long(Int64(try Data(contentsOf: newest).count)))
+        // A plain newest recording's tail is a seek.
+        try journal(3_000_000, samples: 5_000, end: "STOPPED").write(to: plain, atomically: true, encoding: .utf8)
+        XCTAssertEqual(DiagnosticsBundle.chargeTail(plain).map { $0.count }, DiagnosticsBundle.CHARGE_TAIL_BYTES)
+        XCTAssertEqual(DiagnosticsBundle.lastCharge(dir)?["end"], .string("stopped"))
+    }
+
     /// DiagnosticsProvider's snapshots: each write makes its own new file (it used to trap on .atomic with
     /// .withoutOverwriting, which Foundation doesn't allow together), and only the newest ten, a day at most, stay.
     func testEachSnapshotIsANewFileAndOldOnesGo() throws {

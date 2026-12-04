@@ -6,10 +6,12 @@ app	ParityExportApp.app
 backup	ParityExportBackup.build
 backup-planner	ParityExportBackupPlanner.build
 backup-restore	ParityExportBackupPlan.build
+capacity	ParityExportCapacity.build
 charge-recorder	ParityExportChargeRecorder.build
 charge-schedule	ParityExportChargeSchedule.build
 charging	ParityExportCharging.build
 charging-views	ParityExportChargingViews.build
+compat	ParityExportCompat.build
 connection	ParityExportConnection.connection
 controls	ParityExportControls.controls
 controls-ui	ParityExportControlsUi.build
@@ -28,6 +30,7 @@ readings	ParityExport.readings
 ride-export	ParityExportRideExport.build
 ride-history	ParityExportRideHistory.build
 rides	ParityExportRides.rides
+rides-list	ParityExportRideList.build
 rides-recorder	ParityExportRideRecorder.build
 rides-summary	ParityExportRideSummary.build
 riding	ParityExportRiding.build

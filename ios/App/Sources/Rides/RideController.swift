@@ -61,6 +61,11 @@ final class RideController: ObservableObject {
     struct LoadProgress: Equatable { var read: Int; var total: Int }
     /// When the current load began (clock ms), -1 when none runs: the page's progress line waits 1.5 s from here.
     @Published private(set) var loadStartedMs: Int64 = -1
+    /// The saved rides' size on disk (rides and phone-rides), measured after each load (RidesScreen.measureStorage); 0
+    /// until known. RideController+List.
+    @Published internal(set) var storedBytes: Int64 = 0
+    /// All rides' route outlines by ride id, as loaded (RidesScreen's thumbs); absent while loading, empty for no route.
+    @Published internal(set) var thumbnails: [String: [Float]] = [:]
 
     // MARK: setup
 
@@ -449,10 +454,12 @@ final class RideController: ObservableObject {
     /// ScooterService.chargeEndHolds: the hold is running and no charge recording has started yet.
     func chargeEndHolds(nowMs: Int64, chargeRecording: Bool) -> Bool { chargeEndKeepUntil > nowMs && !chargeRecording }
 
-    /// Auto-record while Volt is on screen (its background switch waits for the background lane).
+    /// Auto-record (ScooterService: AutoStartPolicy.recordsNow): while Volt is on screen, and out of sight too with Start
+    /// recording in the background on (Recording settings). Such a ride has no GPS route: iOS starts no location updates
+    /// for an app out of sight, as Android gives Volt no location there.
     private func observeAutoStart(_ f: Facts, now: Int64) {
         let enabled = AutoStartPolicy.recordsNow(autoRecord: settingBool(PrefsRegistry.App.autoRecordRides),
-                                                 backgroundAllowed: false, onScreen: f.visible)
+                                                 backgroundAllowed: settingBool(PrefsRegistry.App.autoRecordBackground), onScreen: f.visible)
         let look = RideRecorder.AutoStartLook(linkUp: f.link.connected && !f.simulating, generation: f.generation, switchedOff: f.link.switchedOff,
                                               transport: f.transport, riderDisconnects: f.riderDisconnects, ownPause: f.ownPause,
                                               speedRaw: f.speedRaw, speedSampleMs: f.speedMs, profile: f.profile, liveCharging: f.liveCharging,
@@ -467,18 +474,29 @@ final class RideController: ObservableObject {
             var checked = look
             let link = linkNow()
             if link.simulating || !link.ready || link.profile != look.profile { checked.canStart = false; checked.simulating = link.simulating }
+            // A charge recording started (or ended) since this look was queued counts as it is now (#730 r2 F04).
+            checked.chargeRecording = link.chargeRecording
             guard recorder?.observeAutoStart(checked, monoMs: now, wallMs: wall, label: { label }, timeZone: zone) != nil else { return }
             DispatchQueue.main.async { [self] in afterStart() }
         }
     }
 
-    /// The link's state as the main thread last saw it (simulating, ready, the selected scooter), read on the queue.
-    private struct LinkNow { var simulating = false, ready = false; var profile: String? }
+    /// The link's state as the main thread last saw it (simulating, ready, the selected scooter, a charge recording),
+    /// read on the queue.
+    private struct LinkNow { var simulating = false, ready = false, chargeRecording = false; var profile: String? }
     private var linkSnapshot = LinkNow()
     private let linkLock = NSLock()
     private func publishLink(_ f: Facts) {
-        linkLock.lock(); linkSnapshot = LinkNow(simulating: f.simulating, ready: f.ready, profile: f.profile); linkLock.unlock()
+        linkLock.lock()
+        linkSnapshot = LinkNow(simulating: f.simulating, ready: f.ready, chargeRecording: f.chargeRecording, profile: f.profile)
+        linkLock.unlock()
     }
+    /// A charge recording started or ended (AppModel+Charging): an automatic start already queued sees it.
+    func chargeRecordingChanged(_ recording: Bool) {
+        linkLock.lock(); linkSnapshot.chargeRecording = recording; linkLock.unlock()
+    }
+    /// Tests: whether a queued automatic start would see a charge recording now.
+    var queuedStartSeesChargeRecording: Bool { linkNow().chargeRecording }
     private func linkNow() -> LinkNow { linkLock.lock(); defer { linkLock.unlock() }; return linkSnapshot }
 
     /// beginRide + noteRideStart: the ride for the selected scooter, named now.
@@ -757,8 +775,8 @@ final class RideController: ObservableObject {
     /// A kept ride stopped within the hand-off's few seconds (HomeMoment.handoffMs): Home's clock looks every second.
     var stopRecent: Bool {
         guard lastStopWallMs >= 0 else { return false }
-        let since: Int64 = wallClock() - lastStopWallMs
-        return since >= 0 && since < HomeMoment.handoffMs
+        let (since, overflow) = wallClock().subtractingReportingOverflow(lastStopWallMs)
+        return !overflow && since >= 0 && since < HomeMoment.handoffMs
     }
     /// Counts starts and stops, so a step queued before one never redraws the card after it.
     private var rideEpoch = 0
@@ -776,9 +794,6 @@ final class RideController: ObservableObject {
     /// After any stop (the rider's, auto-stop, a charge's end, a stale recovery): the live card goes, a short ride
     /// offers Undo, Retry save's stale mode ends, and the list reloads.
     func stopped(_ outcome: RideRecorder.StopOutcome?) {
-        // Only a kept ride's stop: a discarded one (held for Undo) leaves it as it was, so nothing reads it as a saved
-        // ride (RideStore.stop returns before setting it when lastStopDiscarded).
-        if let outcome, !outcome.discarded { lastStopWallMs = wallClock() }
         stepsHeld = false
         // Any stop ends the held recovery's retry: a later ride's stop is the rider's own (#731 r3 F11).
         staleRetry = false; staleRetryAnnounced = nil
@@ -789,7 +804,23 @@ final class RideController: ObservableObject {
         recordingError = nil
         pause = .none
         active = nil; latestPoint = nil; liveTrend = []
-        let held = queue.sync { () -> RideHold? in queueError = nil; lastLink = nil; return library?.hold }
+        let (held, libraryStop) = queue.sync { () -> (RideHold?, Int64) in
+            queueError = nil; lastLink = nil
+            return (library?.hold, library?.lastStopWallMs ?? -1)
+        }
+        // RideStore.lastStopWallMs: only a kept ride's stop (a discarded one, held for Undo, leaves it as it was, so
+        // nothing reads it as a saved ride), and at the ride's own end: an automatic end that ran while Volt was
+        // suspended saved the ride at its deadline, which Home's hand-off measures from (#766 r2 F02).
+        if let outcome, !outcome.discarded {
+            lastStopWallMs = libraryStop >= 0 ? libraryStop : wallClock()
+            // The hand-off's window ends: Home picks its slower clock again (#766 r2 F03).
+            // A nonsense clock (wall time far from the stop, either way) gets no timer: the age must be a sane count of
+            // milliseconds inside the window (#776 r1 F01; RideRecorder.finishStaleRecovery's care).
+            let (age, overflow) = wallClock().subtractingReportingOverflow(lastStopWallMs)
+            if !overflow, age >= 0, age < HomeMoment.handoffMs {
+                clock.after(HomeMoment.handoffMs - age + 50) { [weak self] in self?.objectWillChange.send() }
+            }
+        }
         rangeGeneration += 1
         // stopPhoneRecording, then discardPhoneRide for a ride too short to keep: its phone files join it for Undo.
         phone?.rideStopped(discarded: outcome?.discarded == true ? outcome?.rideId : nil,
@@ -864,6 +895,7 @@ final class RideController: ObservableObject {
             if let listing, listing.unreadable.isEmpty {
                 rides = listing.rides.filter { !$0.active }
                 history = .loaded
+                measureStorage()
             } else {
                 history = .unreadable
             }
