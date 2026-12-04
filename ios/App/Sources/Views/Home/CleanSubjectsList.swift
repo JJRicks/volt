@@ -9,6 +9,8 @@ import VoltKit
 
 struct CleanSubjectsList: View {
     @EnvironmentObject private var model: AppModel
+    /// Android's chevron (CleanSubjects: ui.icon("chevron", 15)).
+    static let chevronPt: CGFloat = 15
 
     /// The SF Symbol standing in for each HubPages.icon key (Android's Ui glyphs).
     static func symbol(_ icon: String) -> String {
@@ -40,7 +42,7 @@ struct CleanSubjectsList: View {
     }
 }
 
-private struct SubjectRow: View {
+struct SubjectRow: View {
     let id: String
     let subject: AreaRegistry.Subject
     @EnvironmentObject private var model: AppModel
@@ -64,9 +66,10 @@ private struct SubjectRow: View {
                     words(title: title, summary: summary, dot: dot)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right")
-                    .voltSymbol(13, weight: .semibold)
+                // Android's 15 dp line chevron (ui.icon("chevron", 15, muted)), 8 dp after the words.
+                VoltLineIcon(key: "chevron", size: CleanSubjectsList.chevronPt)
                     .foregroundStyle(VoltPalette.muted)
+                    .padding(.leading, 8)
                     .accessibilityHidden(true)
             }
             .padding(.vertical, 5)
@@ -75,10 +78,15 @@ private struct SubjectRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title)
+        // While a check is due, the name says so, as the dot does (CleanSubjects.refresh: HubText.dueDescription).
+        .accessibilityLabel(SubjectRow.spokenName(title, due: id == HubPages.service && model.serviceDue()))
         .accessibilityValue(summary ?? "")
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("home-subject-" + id)
+    }
+
+    static func spokenName(_ title: String, due: Bool) -> String {
+        due ? TextCatalog.string("maintenance_tab_due", title) : title
     }
 
     private func words(title: String, summary: String?, dot: Bool) -> some View {

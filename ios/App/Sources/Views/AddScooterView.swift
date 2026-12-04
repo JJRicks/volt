@@ -21,7 +21,7 @@ struct AddScooterView: View {
             case .unsupported:
                 notice(L.bluetoothUnsupported)
                 Button(L.trySimulation) {
-                    model.startSimulation()
+                    model.startSimulation(charge: .start)
                     router.path = []
                 }
                 .buttonStyle(VoltPrimaryButtonStyle())
