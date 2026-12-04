@@ -73,15 +73,17 @@ struct ScootersView: View {
             }
 
             // Connection & recording (moved here from App preferences on Android): Telemetry refresh with its value,
-            // Connect automatically, then Stay connected in background with Android's sub-line.
+            // Connect automatically, then Stay connected in background with Android's sub-line; MoreScreen.row's size
+            // and icon tiles (clock, bluetooth, bluetooth).
             SettingsLabel(text: L.connectionSection)
             SettingsGroup {
-                SettingsActionRow(title: L.telemetryRefresh, value: ConnectionSettings.refreshValue(model.refreshMs),
-                                  identifier: "telemetry-refresh") { router.settingsSheet = .telemetryRefresh }
+                SettingsActionRow(title: L.telemetryRefresh, value: ConnectionSettings.refreshValue(model.refreshMs), style: .more,
+                                  icon: "clock", identifier: "telemetry-refresh") { router.settingsSheet = .telemetryRefresh }
                 Divider().overlay(VoltPalette.outline).padding(.leading, 18)
-                SettingsToggleRow(title: L.autoConnect, isOn: Binding(get: { model.autoConnect }, set: { model.autoConnect = $0 }))
+                SettingsToggleRow(title: L.autoConnect, style: .more, icon: "bluetooth",
+                                  isOn: Binding(get: { model.autoConnect }, set: { model.autoConnect = $0 }))
                 Divider().overlay(VoltPalette.outline).padding(.leading, 18)
-                SettingsToggleRow(title: L.backgroundConnection, subtitle: L.backgroundConnectionSub,
+                SettingsToggleRow(title: L.backgroundConnection, subtitle: L.backgroundConnectionSub, style: .more, icon: "bluetooth",
                                   isOn: Binding(get: { model.backgroundConnection }, set: { model.backgroundConnection = $0 }))
                 RideSwitchRows()
             }
@@ -112,7 +114,6 @@ struct ScootersView: View {
 struct TelemetryRefreshSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let selection = Binding(get: { ConnectionSettings.refreshChoice(model.refreshMs) },
@@ -122,16 +123,7 @@ struct TelemetryRefreshSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(L.telemetryRefreshRides).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
                         .fixedSize(horizontal: false, vertical: true)
-                    if typeSize.isAccessibilitySize {
-                        // The largest text: "10 seconds" can't fit a third of the width, so the choices stack (as UnitsField).
-                        RefreshChoiceList(selection: selection)
-                    } else {
-                        Picker(L.telemetryRefresh, selection: selection) {
-                            ForEach(Array(L.telemetryRefreshChoices.enumerated()), id: \.offset) { i, words in Text(words).tag(i) }
-                        }
-                        .pickerStyle(.segmented)
-                        .accessibilityIdentifier("telemetry-refresh-choice")
-                    }
+                    TelemetryRefreshChoices(selection: selection)
                 }
             }
             .padding(.horizontal, VoltMetrics.pageSide)
@@ -142,6 +134,47 @@ struct TelemetryRefreshSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+/// The three choices side by side in Volt's type (Android's SegmentedSelector), or, when they don't fit at the text size
+/// drawn (Volt's own Text size and the iPhone's together), one under another: never a word cut or squeezed.
+struct TelemetryRefreshChoices: View {
+    @Binding var selection: Int
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            RefreshSegments(selection: $selection)
+            RefreshChoiceList(selection: $selection)
+        }
+        .accessibilityIdentifier("telemetry-refresh-choice")
+    }
+}
+
+private struct RefreshSegments: View {
+    @Binding var selection: Int
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(L.telemetryRefreshChoices.enumerated()), id: \.offset) { index, words in
+                Button { selection = index } label: {
+                    Text(words)
+                        .font(VoltType.body.font)
+                        .foregroundStyle(VoltPalette.text)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 10).padding(.vertical, 8)
+                        .frame(maxWidth: .infinity)
+                        .background(Capsule().fill(index == selection ? VoltPalette.raised : Color.clear))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(index == selection ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(Capsule().fill(VoltPalette.surface))
+        .overlay(Capsule().strokeBorder(VoltPalette.outline, lineWidth: 1))
     }
 }
 

@@ -31,9 +31,13 @@ final class AppSession: ObservableObject {
     var recover: () -> Void = { AppBackupHost.recover() }
 
     /// The page closed: launch recovery runs again (a restore whose rollback failed is finished or rolled back, as at
-    /// a start), then a fresh model reads every store again. The old one stopped when the page opened.
+    /// a start), then a fresh model reads every store again. The old one stopped when the page opened. Its readings
+    /// history closes, as ScooterService.prepareDataMaintenance closes Android's (close, closeAndAwait): it takes no
+    /// more writes, and the new model's history runs nothing until the old one's queued writes and close have run, so
+    /// none lands after the new one's.
     func restart() {
         model?.dropConnection()
+        model?.history.close()
         recover()
         model = AppBackupHost.recoveryError == nil ? make() : nil
         // A failed recovery leaves no model: the delegate doesn't keep the stopped one (#724 r2 F02).

@@ -37,7 +37,11 @@ public final class ChargeProgressTracker {
     private var lastAmps = Double.nan, beforeAmps = Double.nan, peakAmps = Double.nan
     private var minutes = [Double](repeating: 0, count: ChargeProgressTracker.CAPACITY)
     private var amps = [Double](repeating: 0, count: ChargeProgressTracker.CAPACITY)
-    private var count = 0
+    private var count = 0 { didSet { inferred = nil } }
+    /// inferStartAge over the samples as they stand: it reads only minutes, amps and count, and every estimate asks for
+    /// it, so it's kept until a sample is added, thinned or cleared (each of those sets count). Dec 3 2026: 9% of the app
+    /// tests' main thread.
+    private var inferred: Double?
 
     public init() {}
 
@@ -103,8 +107,15 @@ public final class ChargeProgressTracker {
         let sinceFull = !peakAmps.isFinite ? Double.nan : Double(lowMs) / 60000
         if startObserved { return Progress(watched, startSoc, true, false, level, peakAmps, sinceFull) }
         let infer = watched >= Ut5MaxStockPackModel.AGE_INFERENCE_MINUTES && count >= 2
-        let before = infer ? Ut5MaxStockPackModel.inferStartAge(minutes, amps, count) : 0
+        let before = infer ? inferredStartAge() : 0
         return Progress(before + watched, startSoc, false, infer, level, peakAmps, sinceFull)
+    }
+
+    private func inferredStartAge() -> Double {
+        if let inferred { return inferred }
+        let made = Ut5MaxStockPackModel.inferStartAge(minutes, amps, count)
+        inferred = made
+        return made
     }
 
     private func compact() {

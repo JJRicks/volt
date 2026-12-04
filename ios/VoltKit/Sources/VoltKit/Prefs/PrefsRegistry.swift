@@ -565,6 +565,31 @@ public enum PrefsRegistry {
 
     /// The rule's position in BackupRegistry's order, or nil.
     public static func index(_ namespace: String, _ key: String) -> Int? {
+        if let known = indexes.answer(namespace, key) { return known }
+        let found = indexAfresh(namespace, key)
+        indexes.keep(namespace, key, found)
+        return found
+    }
+
+    /// `rules` never changes, so each name's answer is kept: every stored setting read asks it (Dec 3 2026: 8% of the
+    /// app tests' main thread went to this search).
+    private static let indexes = KnownIndexes()
+    private final class KnownIndexes: @unchecked Sendable {
+        private var known: [String: [String: Int?]] = [:]
+        private let lock = NSLock()
+        /// nil: not asked yet; .some(nil): no rule matches.
+        func answer(_ namespace: String, _ key: String) -> Int?? {
+            lock.lock(); defer { lock.unlock() }
+            guard let forNamespace = known[namespace], let entry = forNamespace[key] else { return nil }
+            return .some(entry)
+        }
+        func keep(_ namespace: String, _ key: String, _ index: Int?) {
+            lock.lock(); defer { lock.unlock() }
+            known[namespace, default: [:]][key] = .some(index)
+        }
+    }
+
+    static func indexAfresh(_ namespace: String, _ key: String) -> Int? {
         var found: Int?
         for (i, rule) in rules.enumerated() where rule.namespace == namespace && rule.matches(key) {
             precondition(found == nil, "Two backup rules match \(namespace)/\(key)")
