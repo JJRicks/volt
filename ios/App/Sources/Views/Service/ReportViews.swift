@@ -17,6 +17,11 @@ struct ReportDraft: Identifiable, Hashable {
     let file: String?
     /// Runs once the owner sent it (Mail says sent, or the share sheet completed): a compatibility report's "sent".
     var sent: (() -> Void)?
+    /// The words when the file goes with them, where they say so (the compatibility email); nil: the same as `body`.
+    var attachedBody: String?
+
+    /// The words for this email: `attachedBody` when the file goes with it.
+    func body(attached: Bool) -> String { attached ? attachedBody ?? body : body }
 
     static let to = ReportInvite.ADDRESS
 
@@ -28,7 +33,8 @@ struct ReportDraft: Identifiable, Hashable {
     func attachment(include: Bool) -> String? { include ? file : nil }
 
     /// The share sheet's text: the address first (a share sheet has no recipient), then the subject and body.
-    var shareText: String { L.reportTo(ReportDraft.to) + "\n" + subject + "\n\n" + body }
+    var shareText: String { shareText(attached: false) }
+    func shareText(attached: Bool) -> String { L.reportTo(ReportDraft.to) + "\n" + subject + "\n\n" + body(attached: attached) }
 
     static func ==(a: ReportDraft, b: ReportDraft) -> Bool { a.id == b.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
@@ -193,7 +199,7 @@ struct DiagnosticsPreview: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(DiagnosticsBundle.previewBlocks(file).enumerated()), id: \.offset) { _, block in
-                        Text(block).font(.system(size: 12, design: .monospaced)).foregroundStyle(VoltPalette.text).textSelection(.enabled)
+                        Text(block).font(.system(.caption, design: .monospaced)).foregroundStyle(VoltPalette.text).textSelection(.enabled)
                     }
                 }
                 .padding(12)
@@ -217,7 +223,7 @@ struct MailDraft: UIViewControllerRepresentable {
         mail.mailComposeDelegate = context.coordinator
         mail.setToRecipients([ReportDraft.to])
         mail.setSubject(draft.subject)
-        mail.setMessageBody(draft.body, isHTML: false)
+        mail.setMessageBody(draft.body(attached: attachment != nil), isHTML: false)
         if let attachment { mail.addAttachmentData(Data(attachment.utf8), mimeType: DiagnosticsSnapshots.TYPE, fileName: DiagnosticsSnapshots.NAME) }
         return mail
     }
@@ -228,7 +234,8 @@ struct MailDraft: UIViewControllerRepresentable {
         let done: (Bool) -> Void
         init(_ done: @escaping (Bool) -> Void) { self.done = done }
         func mailComposeController(_ controller: MFMailComposeViewController, didFinishWith result: MFMailComposeResult, error: Error?) {
-            done(result == .sent || result == .saved)
+            // Only a sent email counts (a saved draft may never go): Android can't tell and counts the hand-off.
+            done(result == .sent)
         }
     }
 }
@@ -250,9 +257,10 @@ struct ReportShareSheet: UIViewControllerRepresentable {
 
     /// What the share sheet gets: the text, then (when included) the file as a fresh snapshot (DiagnosticsSnapshots).
     static func items(_ draft: ReportDraft, attachment: String?, caches: URL?, nowMs: Int64) -> [Any] {
-        var items: [Any] = [draft.shareText]
-        if let attachment, let caches, let file = try? DiagnosticsSnapshots.write(attachment, in: caches, nowMs: nowMs) { items.append(file) }
-        return items
+        guard let attachment, let caches, let file = try? DiagnosticsSnapshots.write(attachment, in: caches, nowMs: nowMs) else {
+            return [draft.shareText(attached: false)]
+        }
+        return [draft.shareText(attached: true), file]
     }
 }
 

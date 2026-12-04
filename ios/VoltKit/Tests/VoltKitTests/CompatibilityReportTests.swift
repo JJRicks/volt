@@ -248,6 +248,9 @@ final class CompatibilityReportTests: XCTestCase {
     func testTheEmail() throws {
         let now: Int64 = 1_800_000_000_000
         XCTAssertTrue(ReportInvite.due("", nowMs: now) && ReportInvite.due(nil, nowMs: now))
+        // A restored value no clock wrote is due rather than a trap (#778 r1 F01).
+        XCTAssertTrue(ReportInvite.due("later:-9223372036854775808", nowMs: now))
+        XCTAssertFalse(ReportInvite.due("later:9223372036854775807", nowMs: now), "a date in the far future: not yet")
         XCTAssertTrue(!ReportInvite.due("never", nowMs: now) && !ReportInvite.due("sent", nowMs: now))
         XCTAssertFalse(ReportInvite.due(ReportInvite.later(now - ReportInvite.LATER_MS + 1), nowMs: now))
         XCTAssertTrue(ReportInvite.due(ReportInvite.later(now - ReportInvite.LATER_MS), nowMs: now))

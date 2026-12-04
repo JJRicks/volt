@@ -36,6 +36,14 @@ extension AppModel {
         return c.startCheck(recording: checkBlockedByRecording)
     }
 
+    /// A ride or charge recording (or a measuring hold) that starts while the check runs stops it, so the recording gets
+    /// its battery reads again at once (BleController.visibility: `if(started&&discovering)stopDiscovery()`). A
+    /// simulation's check runs on, as Android's simulated link has no recording flag. Called on every recording change.
+    func stopCheckForRecording() {
+        guard let c = connection, c.checking, !c.isSimulated, checkBlockedByRecording else { return }
+        c.stopCheck()
+    }
+
     /// BleController.discoveryAllowed: connected, no check running, nothing recording, no change in flight.
     var compatibilityCheckAllowed: Bool {
         guard let c = connection, c.phase == .ready, !c.checking else { return false }
@@ -64,10 +72,12 @@ extension AppModel {
     /// "sent" for the offer and thanks the owner.
     func compatibilityDraft(_ report: CompatibilityReport, flow: CompatFlow, choice: ScooterModels.Choice?) -> ReportDraft {
         let pid = flow.model
-        return ReportDraft(subject: ReportInvite.subject(pid), body: ReportInvite.body(report, model: choice, modelId: pid),
-                           file: diagnosticsFile(report: report)) { [weak self] in
+        var draft = ReportDraft(subject: ReportInvite.subject(pid), body: ReportInvite.body(report, model: choice, modelId: pid),
+                                file: diagnosticsFile(report: report)) { [weak self] in
             self?.answerReportInvite(pid, "sent")
             self?.rides.notify(TextCatalog.string("main_report_thanks_report"))
         }
+        draft.attachedBody = ReportInvite.body(report, model: choice, modelId: pid, attached: true)
+        return draft
     }
 }

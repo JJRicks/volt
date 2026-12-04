@@ -66,7 +66,9 @@ public enum ReportInvite {
     public static func due(_ stored: String?, nowMs: Int64) -> Bool {
         guard let stored, !stored.isEmpty else { return true }
         guard stored.hasPrefix("later:"), let at = Int64(stored.dropFirst(6)) else { return false }
-        return nowMs - at >= LATER_MS
+        // A value no clock could have written (a damaged or hand-made backup) never traps: it is due.
+        let (since, overflow) = nowMs.subtractingReportingOverflow(at)
+        return overflow || since >= LATER_MS
     }
     public static func later(_ nowMs: Int64) -> String { "later:" + String(nowMs) }
     public static func subject(_ model: String?) -> String { "Volt compatibility report · Model " + ((model ?? "").isEmpty ? "unknown" : model!) }

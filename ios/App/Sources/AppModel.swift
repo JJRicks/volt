@@ -538,6 +538,7 @@ final class AppModel: ObservableObject {
 
     /// Android's applyWorkPolicy(false) after a reason or the setting changed.
     func applyWorkPolicy() {
+        stopCheckForRecording()
         switch backgroundStop.reconsider(nowMs: policyClock.nowMs, reasons: workReasons, backgroundConnection: policyBackgroundConnection) {
         case .keep: cancelBackgroundStop()
         case .stop: pauseInBackground()

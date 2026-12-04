@@ -111,9 +111,13 @@ extension ReportInvite {
     }
     /// The whole email: the model the owner picked (or a prompt to type it), a short note, the report exactly as the
     /// preview shows it, then anything else the owner added.
-    public static func body(_ report: CompatibilityReport, model: ScooterModels.Choice? = nil, modes: DriveModeSurvey? = nil, modelId: String = "") -> String {
+    /// `attached`: the iPhone's email also carries the diagnostics file (Include diagnostics on), and says so; Android's
+    /// compatibility email attaches nothing.
+    public static func body(_ report: CompatibilityReport, model: ScooterModels.Choice? = nil, modes: DriveModeSurvey? = nil, modelId: String = "",
+                            attached: Bool = false) -> String {
         OwnerNotes.appendTo(OwnerNotes.firstLine(model)
-            + "\n\nThis came from Volt's read-only compatibility check. It is everything Volt sends; nothing is attached.\n\n"
+            + "\n\nThis came from Volt's read-only compatibility check. "
+            + (attached ? "With the diagnostics file attached, it is everything Volt sends.\n\n" : "It is everything Volt sends; nothing is attached.\n\n")
             + report.summary() + "\n" + report.json(), modelId, model, modes)
     }
 }

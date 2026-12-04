@@ -236,7 +236,8 @@ struct CompatibilityView: View {
                 // The report, and anything shared or emailed from it, stays English; a translated page says so.
                 if !TextCatalog.language.hasPrefix("en") { muted(L.compatReportInEnglish) }
                 Text(showJson ? report.json() : report.summary())
-                    .font(.system(size: 12, design: .monospaced)).foregroundStyle(VoltPalette.text).textSelection(.enabled)
+                    // Android's 12 sp: 12 pt at the default size, growing with the text size.
+                    .font(.system(.caption, design: .monospaced)).foregroundStyle(VoltPalette.text).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true).padding(.top, 4)
                     .accessibilityIdentifier("compat-report-text")
             }
@@ -288,10 +289,20 @@ struct CompatRootSheet: View {
         #endif
         guard model.connection?.phase == .ready else { readySince = nil; return }
         if readySince == nil { readySince = now }
-        guard now.timeIntervalSince(readySince!) >= 2.5, scenePhase == .active, router.sheets.isEmpty,
+        guard now.timeIntervalSince(readySince!) >= 2.5,
+              CompatRootSheet.screenAllows(path: router.path, sheetsOpen: !router.sheets.isEmpty || router.compatFlow != nil,
+                                           covered: RidingHost.pageCovered(), active: scenePhase == .active),
               let pid = model.reportInviteModel(nowMs: Int64(now.timeIntervalSince1970 * 1000)) else { return }
+        // Marked offered only now that it shows (an offer held back by another screen is asked on a later tick).
         AppModel.reportInvited.insert(pid)
         router.compatFlow = CompatFlow(model: pid, scooter: model.connection?.scooterID, invite: true, finished: nil)
+    }
+
+    /// MainActivity.maybeInviteReport's screen rules: never during setup (Android's onboarding; every setup page is a
+    /// "setup." route), over another sheet, dialog or riding mode (anything presented over the page, or the keyboard),
+    /// or while Volt isn't in front.
+    static func screenAllows(path: [Route], sheetsOpen: Bool, covered: Bool, active: Bool) -> Bool {
+        active && !sheetsOpen && !covered && !path.contains { $0.page.hasPrefix("setup.") }
     }
 }
 

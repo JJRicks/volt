@@ -101,6 +101,38 @@ final class CompatibilityAppTests: XCTestCase {
         XCTAssertNil(model.reportInviteModel(nowMs: now), "not while the check runs")
     }
 
+    /// A ride that starts during the check stops it at once, so the ride's battery reads resume (BleController.visibility:
+    /// a recording that starts stops discovery). #778 r1 F08.
+    func testARideStartedDuringTheCheckStopsIt() throws {
+        connect()
+        model.rides.open()
+        // The rides folder opens on its own queue: wait in real time, not the scripted clock's.
+        let deadline = Date().addingTimeInterval(60)
+        while !model.rides.storageReady && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertNil(model.startCompatibilityCheck())
+        clock.advance(1_000); flushMain()
+        let c = try XCTUnwrap(model.connection)
+        XCTAssertTrue(c.checking)
+        XCTAssertEqual(model.rides.start(), .started)
+        flushMain()
+        XCTAssertFalse(c.checking, "the ride stopped the check")
+        XCTAssertEqual(c.check?.interrupted, true)
+        model.rides.stop()
+    }
+
+    /// The offer never opens during setup, over a sheet or riding mode, or with Volt out of sight (MainActivity's
+    /// maybeInviteReport: onboarding, dialogs, resumed). #778 r1 F05, F04.
+    func testTheOfferWaitsForAClearScreen() {
+        XCTAssertTrue(CompatRootSheet.screenAllows(path: [], sheetsOpen: false, covered: false, active: true))
+        XCTAssertTrue(CompatRootSheet.screenAllows(path: [.service], sheetsOpen: false, covered: false, active: true))
+        XCTAssertFalse(CompatRootSheet.screenAllows(path: [Route.setup(.done)], sheetsOpen: false, covered: false, active: true),
+                       "setup's You're connected page")
+        XCTAssertFalse(CompatRootSheet.screenAllows(path: [.service, Route.setup(.connect)], sheetsOpen: false, covered: false, active: true))
+        XCTAssertFalse(CompatRootSheet.screenAllows(path: [], sheetsOpen: true, covered: false, active: true))
+        XCTAssertFalse(CompatRootSheet.screenAllows(path: [], sheetsOpen: false, covered: true, active: true), "riding mode or a sheet over the page")
+        XCTAssertFalse(CompatRootSheet.screenAllows(path: [], sheetsOpen: false, covered: false, active: false))
+    }
+
     func testTheCheckRunsFromTheAppAndItsReportGoesInTheEmail() throws {
         connect()
         model.workReasonsSource = { WorkReasons(chargeRecording: true) }
@@ -121,6 +153,15 @@ final class CompatibilityAppTests: XCTestCase {
         XCTAssertEqual(draft.subject, "Volt compatibility report · Model 39991")
         XCTAssertTrue(draft.body.hasPrefix("Scooter model, from the owner: GT3 Max\n\nThis came from Volt's read-only compatibility check."))
         XCTAssertTrue(draft.body.contains(report.summary()))
+        // With the diagnostics file it says so; without it, nothing is attached (#778 r1 F07).
+        XCTAssertTrue(draft.body(attached: false).contains("nothing is attached"))
+        XCTAssertTrue(draft.body(attached: true).contains("With the diagnostics file attached"))
+        XCTAssertFalse(draft.body(attached: true).contains("nothing is attached"))
+        let caches = folder.appendingPathComponent("caches")
+        let shared = ReportShareSheet.items(draft, attachment: draft.attachment(include: true), caches: caches, nowMs: 1_800_000_000_000)
+        XCTAssertTrue((shared.first as? String)?.contains("With the diagnostics file attached") == true)
+        let textOnly = ReportShareSheet.items(draft, attachment: draft.attachment(include: false), caches: caches, nowMs: 1_800_000_000_000)
+        XCTAssertTrue((textOnly.first as? String)?.contains("nothing is attached") == true)
         let file = try XCTUnwrap(draft.file)
         XCTAssertTrue(file.contains("\"compatibility_report\": {") && file.contains("\"format\": \"volt-compat-report-v1\""))
         for secret in [testSerial, "0000001", testKey, "02:00:00:00:00:01", scooter.id.uuidString] {
