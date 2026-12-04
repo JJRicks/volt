@@ -61,6 +61,52 @@ final class RidingNameGroupTests: XCTestCase {
         XCTAssertFalse(RidingNameGroupHolder.icons(seen), "both names again")
     }
 
+    /// #782 r1: a grouped member whose names shrink while it shows its third (inferred regen's three names back to
+    /// Power when regen ends) draws without trapping, and its fit is read afresh for the new names.
+    func testAMemberWhoseNamesShrinkIsMeasuredAgain() {
+        let names = Names(["Regen power, direction unknown", "Regen power", "Power"], width: 60)
+        var seen: [Int: RidingNameFit] = [:]
+        host(NamedPair(names: names).onPreferenceChange(RidingNameFitKey.self) { seen = $0 }.ridingNameGroup())
+        settle { seen[1]?.fit == 2 }
+        XCTAssertEqual(seen[1]?.fit, 2, "only Power fits")
+        names.rungs = ["Power"]
+        settle { seen[1]?.fit == 0 }
+        XCTAssertEqual(seen[1]?.fit, 0, "measured again: its one name")
+        XCTAssertFalse(RidingNameGroupHolder.icons(seen))
+        names.rungs = ["Regen power, direction unknown", "Regen power", "Power"]
+        settle { seen[1]?.fit == 2 }
+        XCTAssertEqual(seen[1]?.fit, 2, "and back")
+    }
+
+    /// #782 r1: the layout editor gives a spot on its short rung another, one-name reading (and its icon and content):
+    /// no trap, and the new name is measured.
+    func testALayoutEditorSwapIsMeasuredAgain() {
+        let names = Names(["Battery level", "Battery"], width: 80)
+        var seen: [Int: RidingNameFit] = [:]
+        host(NamedPair(names: names).onPreferenceChange(RidingNameFitKey.self) { seen = $0 }.ridingNameGroup())
+        settle { seen[1]?.fit == 1 }
+        XCTAssertEqual(seen[1]?.fit, 1, "Battery, its short rung")
+        names.swap(["Ride time"], icon: "stopwatch", content: RidingLayout.RIDE_TIME)
+        settle { seen[1]?.fit == 0 && seen[1]?.content == RidingLayout.RIDE_TIME }
+        XCTAssertEqual(seen[1]?.fit, 0, "Ride time fits")
+        XCTAssertEqual(seen[1]?.content, RidingLayout.RIDE_TIME)
+        names.swap(["Range at this pace"], icon: "route", content: RidingLayout.RANGE_AT_PACE)
+        settle { seen[1]?.fit == -1 && seen[1]?.content == RidingLayout.RANGE_AT_PACE }
+        XCTAssertEqual(seen[1]?.fit, -1, "too long for its room")
+        XCTAssertTrue(RidingNameGroupHolder.icons(seen), "both icons")
+    }
+
+    private func host<V: View>(_ view: V) {
+        let w = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 120))
+        w.rootViewController = UIHostingController(rootView: view)
+        w.makeKeyAndVisible()
+        window = w
+    }
+
+    private func settle(_ until: () -> Bool) {
+        for _ in 0..<50 where !until() { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    }
+
     /// One tile's name has no room: both show their icons.
     func testOneNameWithoutRoomTurnsBothToIcons() {
         let m = members(200, 8)
@@ -94,6 +140,28 @@ private struct GroupPair: View {
                 .frame(width: 200, alignment: .leading)
             RidingLadder(rungs: ["Battery level", "Battery"], size: 15, color: .white, icon: "battery", member: 1, content: RidingLayout.BATTERY)
                 .frame(width: room.second, alignment: .leading)
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+private final class Names: ObservableObject {
+    @Published var rungs: [String]
+    @Published var icon = "battery"
+    @Published var content: String? = RidingLayout.BATTERY
+    let width: CGFloat
+    init(_ rungs: [String], width: CGFloat) { self.rungs = rungs; self.width = width }
+    func swap(_ rungs: [String], icon: String, content: String) { self.rungs = rungs; self.icon = icon; self.content = content }
+}
+
+private struct NamedPair: View {
+    @ObservedObject var names: Names
+    var body: some View {
+        HStack(spacing: 0) {
+            RidingLadder(rungs: ["Trip"], size: 15, color: .white, icon: "trip", member: 0, content: RidingLayout.TRIP)
+                .frame(width: 200, alignment: .leading)
+            RidingLadder(rungs: names.rungs, size: 15, color: .white, icon: names.icon, member: 1, content: names.content)
+                .frame(width: names.width, alignment: .leading)
             Spacer(minLength: 0)
         }
     }

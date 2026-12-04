@@ -238,8 +238,12 @@ struct RidingLadder: View {
     var cue = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.ridingNameGroupIcons) private var groupIcons
-    /// This member's own ladder choice (RidingNameGroup's fit): the first rung that fits, -1 for none.
-    @State private var fit = RidingNameGroup.UNMEASURED
+    /// This member's own ladder choice (RidingNameGroup's fit: the first rung that fits, -1 for none) and the names it
+    /// was measured for. A fit counts only for those names: once they change (inferred regen's three names back to
+    /// one, a spot given another reading) it is UNMEASURED until the new ladder has appeared, as Android's Label.set()
+    /// re-fits at once (#782 r1).
+    @State private var measured = RidingLadderMeasure(rungs: [], fit: RidingNameGroup.UNMEASURED)
+    private var fit: Int { measured.rungs == rungs ? measured.fit : RidingNameGroup.UNMEASURED }
     private var sizes: [CGFloat] {
         let top = RidingType.size(size, typeSize)
         guard autoSize, top > 12 else { return [top] }
@@ -283,13 +287,15 @@ struct RidingLadder: View {
         return ViewThatFits(in: .horizontal) {
             ForEach(Array(rungs.enumerated()), id: \.offset) { i, name in
                 Text(name).font(.custom(weight.rawValue, fixedSize: top)).lineLimit(1).fixedSize()
-                    .onAppear { fit = i }
+                    .onAppear { measured = RidingLadderMeasure(rungs: rungs, fit: i) }
             }
             Group {
                 if let icon { Image(systemName: RidingIcons.symbol(icon)).font(.system(size: top)).fixedSize() } else { Text("") }
             }
-            .onAppear { fit = -1 }
+            .onAppear { measured = RidingLadderMeasure(rungs: rungs, fit: -1) }
         }
+        // New names or icon: a new hidden ladder, whose chosen rung appears (and is read) afresh.
+        .id(RidingLadderMeasure.Key(rungs: rungs, icon: icon))
         .opacity(0)
         .overlay(alignment: .leading) {
             if rungs.isEmpty {
@@ -297,12 +303,19 @@ struct RidingLadder: View {
             } else if shown == RidingNameGroup.ICON, let icon {
                 Image(systemName: RidingIcons.symbol(icon)).font(.system(size: top)).fixedSize()
             } else {
-                Text(rungs[Swift.max(0, shown)]).font(.custom(weight.rawValue, fixedSize: top)).lineLimit(1)
+                Text(rungs[Swift.min(Swift.max(0, shown), rungs.count - 1)]).font(.custom(weight.rawValue, fixedSize: top)).lineLimit(1)
             }
         }
         .preference(key: RidingNameFitKey.self, value: [member: RidingNameFit(fit: fit, icon: offered, content: content)])
         .foregroundStyle(color)
     }
+}
+
+/// A grouped ladder's measured fit and the names it was measured for.
+struct RidingLadderMeasure: Equatable {
+    struct Key: Hashable { let rungs: [String]; let icon: String? }
+    var rungs: [String]
+    var fit: Int
 }
 
 /// One member's choice, offered to its group (NameGroup.settle reads each Label's fit and groupIcon).
