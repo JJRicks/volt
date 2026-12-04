@@ -1,7 +1,7 @@
 // Usable ride energy on the iPhone (UsableEnergyHub, ScooterService.requestCapacityEstimate): the selected scooter's
 // recorded rides replayed off the main thread, the answer kept 10 s, shared by callers asking while it runs, made old by
 // a ride deleted or started, and Android's reasons when it can't run. Synthetic rides in the test's own folder, a
-// ManualScheduler and a hand-set monotonic clock; no real time decides anything.
+// ManualScheduler and a hand-set monotonic clock; no real time decides anything (it only bounds a wait for an answer).
 
 import XCTest
 import VoltKit
@@ -61,13 +61,25 @@ final class UsableEnergyTests: XCTestCase {
         XCTAssertTrue(model.rides.storageReady)
     }
 
-    /// Every analysis started has answered on the main thread.
+    /// Lets what was started run a moment (the rides' queues, then the main thread): for checks that nothing more arrives.
     private func settle() {
         for _ in 0..<5 {
             model.rides.drain()
             model.rides.rangeQueue.sync {}
             RunLoop.main.run(until: Date().addingTimeInterval(0.02))
         }
+    }
+
+    /// Lets the analyses run until `done` holds: the answer itself, not a guess at how long a slow runner takes (GitHub's
+    /// app job answered after settle() had returned). Real time only bounds the wait; the scripted clocks never move.
+    private func settle(until done: () -> Bool, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        let end = Date().addingTimeInterval(60)
+        while !done() && Date() < end {
+            model.rides.drain()
+            model.rides.rangeQueue.sync {}
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertTrue(done(), "no answer within 60 s: " + what, file: file, line: line)
     }
 
     private func ask() -> () -> BatteryCapacityEstimate.Result? {
@@ -85,7 +97,7 @@ final class UsableEnergyTests: XCTestCase {
         let first = ask(), second = ask()
         model.rides.rangeQueue.resume()
         XCTAssertNil(first(), "answered off the main thread, not at once")
-        settle()
+        settle(until: { first() != nil && second() != nil }, "both callers")
         let result = try XCTUnwrap(first())
         XCTAssertEqual(second()?.computedWallMs, result.computedWallMs)
         XCTAssertEqual(model.usableEnergy.analyses, 1)
@@ -100,14 +112,15 @@ final class UsableEnergyTests: XCTestCase {
         XCTAssertEqual(ask()()?.computedWallMs, result.computedWallMs)
         XCTAssertEqual(model.usableEnergy.analyses, 1)
         // Another window or reference is its own answer.
-        model.usableEnergy.request(advertisedWh: nil) { _ in }
+        var unrated: BatteryCapacityEstimate.Result?
+        model.usableEnergy.request(advertisedWh: nil) { unrated = $0 }
         XCTAssertEqual(model.usableEnergy.analyses, 2)
-        settle()
+        settle(until: { unrated != nil }, "the unrated request")
         // After 10 s: read again.
         mono += 1
         let again = ask()
-        settle()
-        XCTAssertNotNil(again())
+        XCTAssertEqual(model.usableEnergy.analyses, 3)
+        settle(until: { again() != nil }, "the read after 10 s")
         XCTAssertEqual(model.usableEnergy.analyses, 3)
     }
 
@@ -115,12 +128,12 @@ final class UsableEnergyTests: XCTestCase {
         model.store.put(scooter)
         let ids = try seedRides()
         openRides()
-        _ = ask()
-        settle()
+        let first = ask()
+        settle(until: { first() != nil }, "the first read")
         XCTAssertEqual(model.usableEnergy.analyses, 1)
         XCTAssertTrue(model.rides.deleteRide(ids[0]))
         let after = ask()
-        settle()
+        settle(until: { after() != nil }, "the read after the delete")
         XCTAssertEqual(model.usableEnergy.analyses, 2, "the deleted ride's answer isn't kept")
         let result = try XCTUnwrap(after())
         XCTAssertEqual(result.qualifiedRides + result.proxyRides + result.rejectedRides, 2)
@@ -134,7 +147,7 @@ final class UsableEnergyTests: XCTestCase {
         let answer = ask()
         XCTAssertTrue(model.rides.deleteRide(ids[1]))
         model.rides.rangeQueue.resume()
-        settle()
+        settle(until: { answer() != nil }, "the fresh read")
         XCTAssertEqual(model.usableEnergy.analyses, 2, "the caller who asked before the change gets a fresh read")
         let result = try XCTUnwrap(answer())
         XCTAssertEqual(result.qualifiedRides + result.proxyRides + result.rejectedRides, 2)
@@ -161,15 +174,14 @@ final class UsableEnergyTests: XCTestCase {
         model.store.put(scooter)
         try seedRides()
         openRides()
-        _ = ask()
-        settle()
+        let first = ask()
+        settle(until: { first() != nil }, "the first read")
         XCTAssertEqual(model.usableEnergy.analyses, 1)
         _ = model.startSimulation()
         clock.advance(3_000)
         model.exitSimulation()
         let after = ask()
-        settle()
-        XCTAssertNotNil(after())
+        settle(until: { after() != nil }, "the read after the simulation")
         XCTAssertEqual(model.usableEnergy.analyses, 2, "read again, inside the 10 s the kept answer would have served")
     }
 }
