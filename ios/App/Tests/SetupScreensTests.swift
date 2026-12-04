@@ -571,8 +571,7 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertEqual(accepted.serial, "N2538000US0000001")
         XCTAssertFalse(MadeKeyPromptHost.due(accepted, key: key, settings: settings), "no made-key popup")
         // The route word, as a backup carries it; the number itself appears nowhere in the settings.
-        let extras = (settings.dictionary(forKey: AppBackupStorage.EXTRAS) as? [String: String]) ?? [:]
-        XCTAssertTrue((extras[scooter.id.uuidString] ?? "").contains("\"key_route\":\"account_id\""))
+        XCTAssertEqual(AppBackupStorage.keyRoute(defaults: settings, scooter.id), KeyRoute.ACCOUNT_ID)
         let everything = "\(settings.dictionaryRepresentation())"
         XCTAssertFalse(everything.contains("12345678") || everything.contains("12 345 678"), "the account number is never stored")
     }
@@ -616,8 +615,7 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertNil(session.createdID, "nothing was created")
         XCTAssertEqual(m.store.scooters.count, 1, "no duplicate")
         XCTAssertNil(m.keys.pendingKeyText(for: saved.id))
-        let extras = (settings.dictionary(forKey: AppBackupStorage.EXTRAS) as? [String: String]) ?? [:]
-        XCTAssertNil(extras[saved.id.uuidString], "the saved scooter's route is left as it was")
+        XCTAssertNil(AppBackupStorage.keyRoute(defaults: settings, saved.id), "the saved scooter's route is left as it was")
         drainMain()
         clock.advance(3_000)
         drainMain()

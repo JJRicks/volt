@@ -344,6 +344,14 @@ public final class AppBackupStorage: BackupRestoreStorage {
         defaults.set(extras, forKey: EXTRAS)
     }
 
+    /// The route word saved for this scooter (keyRouteSaved, or a restored profile's key_route), or nil.
+    public static func keyRoute(defaults: UserDefaults, _ id: UUID) -> String? {
+        let extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
+        guard let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case let .object(more) = parsed,
+              case let .string(word)? = more["key_route"] else { return nil }
+        return word
+    }
+
     private func profileExtras() -> [String: String] { (defaults.dictionary(forKey: Self.EXTRAS) as? [String: String]) ?? [:] }
 
     static func backupValue(_ v: PrefValue) -> BackupValue {

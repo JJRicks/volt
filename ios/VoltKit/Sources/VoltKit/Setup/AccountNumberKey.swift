@@ -38,7 +38,7 @@ public enum AccountNumberKey {
 
         public var key: String? { if case .key(let k) = self { return k } else { return nil } }
         public var refusal: Refusal? { if case .refused(let r) = self { return r } else { return nil } }
-        public var description: String { refusal.map { "refused " + $0.rawValue } ?? "key hidden" }
+        public var description: String { refusal.map { "refused " + $0.rawValue } ?? "hidden" }
         public var debugDescription: String { description }
     }
 

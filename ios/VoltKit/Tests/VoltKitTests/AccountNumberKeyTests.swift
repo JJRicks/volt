@@ -155,6 +155,7 @@ final class AccountNumberKeyTests: XCTestCase {
         AppBackupStorage.keyRouteSaved(defaults: aDefaults, id, route: KeyRoute.ACCOUNT_ID)
         let written = try items(a)
         XCTAssertEqual(written[0]["key_route"] as? String, "account_id")
+        XCTAssertEqual(AppBackupStorage.keyRoute(defaults: aDefaults, id), KeyRoute.ACCOUNT_ID)
         XCTAssertEqual(written[0]["identity"] as? String, k)
         // Android's checks of a backup's profile: the word has KeyRoute.SHAPE (BackupProfiles.validModelEvidence).
         let element = try a.profileItems()

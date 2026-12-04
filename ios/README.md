@@ -198,6 +198,14 @@ and refuses every such frame.
   value (not finite, beyond a four-byte field (2^32), a percentage outside 0...100) is dropped on restore.
 - **The advertised model ID comes from the manufacturer data**, which iOS hands over already parsed. Android's fallback
   to raw scan-record bytes has no counterpart.
+- **Owner key from the NAVEE account number (iPhone only).** Setup's Enter owner key links to "Use your NAVEE account
+  number": the rider types their own account's user ID, read with an HTTPS capture app from the App Store, and
+  `AccountNumberKey` makes the key NAVEE's app sends (six big-endian bytes, 0x88 on top when the number leaves it zero:
+  NewOwnerKey.java). The profile saves `key_route` `account_id`, which Android keeps as a newer Volt's word. The app
+  gives one sentence and links to the steps in [docs/iphone-account-number.md](../docs/iphone-account-number.md)
+  (`AccountNumberKey.guideURL`): App Review guideline 2.4.4 rules out an in-app walkthrough of trusting a
+  certificate. Volt makes no network call for it, and the number is never logged or kept. Android has its own capture
+  routes, and NAVEE's Android app doesn't trust user-installed certificates by default.
 
 ## The app (`App/`)
 
