@@ -279,9 +279,11 @@ final class DiagnosticsLogsTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("charges-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
+        // A journal ChargeSessionStore.Session.parse reads (the compressed ones run past its sample cap; their reads
+        // aren't parsed).
         func journal(_ start: Int64, samples: Int, end: String) -> String {
-            var text = "charge-v2,p1,USB,\(start),5\n"
-            for i in 0..<samples { text += "s,\(start + Int64(i) * 1_000),\(i % 100),52.1,3.2,\(i)\n" }
+            var text = "charge-v2,p1,STOCK,\(start),5\n"
+            for i in 0..<samples { text += "s,\(start + Int64(i) * 1_000),\(5 + i * 1_000),\(i % 100),52,2,104,,0,,,,,,,0\n" }
             return text + "end,\(end)\n"
         }
         let plain = dir.appendingPathComponent("a.csv")
@@ -297,13 +299,14 @@ final class DiagnosticsLogsTests: XCTestCase {
         XCTAssertEqual(DiagnosticsBundle.chargeStart(plain), 1_000_000)
         XCTAssertEqual(DiagnosticsBundle.chargeStart(newest), 2_000_000)
         XCTAssertEqual(ChargeGzip.head(newest, count: DiagnosticsBundle.CHARGE_HEAD_BYTES)?.count, DiagnosticsBundle.CHARGE_HEAD_BYTES)
-        XCTAssertEqual(ChargeGzip.head(newest, count: 26).map { String(decoding: $0, as: UTF8.self) }, "charge-v2,p1,USB,2000000,5")
+        XCTAssertEqual(ChargeGzip.head(newest, count: 28).map { String(decoding: $0, as: UTF8.self) }, "charge-v2,p1,STOCK,2000000,5")
         let last = try XCTUnwrap(DiagnosticsBundle.lastCharge(dir))
         XCTAssertEqual(last["duration_s"], .long(59_999))
         XCTAssertEqual(last["end"], .string("complete"))
         XCTAssertEqual(last["bytes"], .long(Int64(try Data(contentsOf: newest).count)))
-        // A plain newest recording's tail is a seek.
+        // A plain newest recording's tail: its last few kilobytes, once the journal reads.
         try journal(3_000_000, samples: 5_000, end: "STOPPED").write(to: plain, atomically: true, encoding: .utf8)
+        XCTAssertNotNil(ChargeSessionStore.Session.parse(try Data(contentsOf: plain)))
         XCTAssertEqual(DiagnosticsBundle.chargeTail(plain).map { $0.count }, DiagnosticsBundle.CHARGE_TAIL_BYTES)
         XCTAssertEqual(DiagnosticsBundle.lastCharge(dir)?["end"], .string("stopped"))
         // A newer compressed recording cut short after its start: its end can't be read, so the last readable charge
@@ -313,6 +316,17 @@ final class DiagnosticsLogsTests: XCTestCase {
         try newer.prefix(3_000).write(to: damaged)
         XCTAssertEqual(DiagnosticsBundle.chargeStart(damaged), 4_000_000)
         XCTAssertNil(DiagnosticsBundle.chargeTail(damaged))
+        XCTAssertEqual(DiagnosticsBundle.lastCharge(dir)?["end"], .string("stopped"))
+        XCTAssertEqual(DiagnosticsBundle.lastCharge(dir)?["duration_s"], .long(4_999))
+        // A newer plain journal cut mid-sample: ChargeSessionStore's parse refuses it, so it gives way too, rather than
+        // showing as a one-second charge with an unknown end (#788 r1 P3).
+        let cutPlain = dir.appendingPathComponent("e.csv")
+        let text = journal(5_000_000, samples: 2, end: "COMPLETE")
+        let cutAt = try XCTUnwrap(text.range(of: "s,5001000,")).upperBound
+        try String(text[..<cutAt]).write(to: cutPlain, atomically: true, encoding: .utf8)
+        XCTAssertEqual(DiagnosticsBundle.chargeStart(cutPlain), 5_000_000)
+        XCTAssertNil(ChargeSessionStore.Session.parse(try Data(contentsOf: cutPlain)))
+        XCTAssertNil(DiagnosticsBundle.chargeTail(cutPlain))
         XCTAssertEqual(DiagnosticsBundle.lastCharge(dir)?["end"], .string("stopped"))
         XCTAssertEqual(DiagnosticsBundle.lastCharge(dir)?["duration_s"], .long(4_999))
     }
