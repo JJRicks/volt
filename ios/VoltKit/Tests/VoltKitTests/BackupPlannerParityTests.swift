@@ -119,7 +119,9 @@ final class BackupPlannerParityTests: XCTestCase {
                 XCTAssertEqual(plan.mapping.dictionary, j["mapping"] as! [String: String], label)
                 XCTAssertEqual(plan.historyMapping.dictionary, j["historyMapping"] as! [String: String], label)
                 XCTAssertEqual(plan.additions, j["additions"] as! [String], label)
-                XCTAssertEqual(plan.lines, j["lines"] as! [String], label)
+                // Android's "Online map: on" follows Android's tile switches; the iPhone's follows its own map (AppleMaps), which
+                // no Android backup turns on (AppleMapsTests checks both ways).
+                XCTAssertEqual(plan.lines, (j["lines"] as! [String]).filter { $0 != "Online map: on" }, label)
                 let bytes = try BackupPreferences.encode(plan.preferences, namespaces: plan.preferences.keys)
                 XCTAssertEqual(Data(bytes).base64EncodedString(), j["preferences"] as! String, "\(label): the settings it writes")
                 XCTAssertEqual(plan.preferences.keys, BackupPreferences.namespaces.filter { plan.preferences.contains($0) }, "\(label): registry order")

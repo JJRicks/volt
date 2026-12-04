@@ -365,8 +365,14 @@ final class WidgetsHomeTests: XCTestCase {
     func testCardLabelsAsAndroids() {
         XCTAssertFalse(WidgetReadings.cardLabel("power_w").contains("("))
         XCTAssertFalse(WidgetReadings.cardLabel("current_a").contains("("))
+        // The narrow rungs too, whatever the scooter's current carries (the simulation's is unsigned until a sign is seen).
+        let c = model.startSimulation(charge: SimulationScene.Charge(startPercent: 78, limit: 100))
+        let readings = WidgetReadings(connection: c, state: DashboardState(c))
+        for key in ["power_w", "current_a"] {
+            XCTAssertFalse(readings.rungs(key).contains { $0.contains(L.directionUnknown) }, key)
+        }
         XCTAssertEqual(WidgetReadings.cardLabel("remaining_range_km"), TextCatalog.string("dashboard_estimated_range"))
-        XCTAssertEqual(WidgetReadings.cardLabel("driving_mode"), TextCatalog.string("dashboard_drive_mode"))
+        XCTAssertEqual(WidgetReadings.cardLabel("driving_mode"), L.driveMode)
     }
 }
 

@@ -224,21 +224,20 @@ struct WidgetReadings {
         Value(shown: ShownValue(number: s ?? L.noReading, unit: ""), text: s ?? L.noReading, live: live, has: s != nil)
     }
 
-    func label(_ key: String) -> String { WidgetReadings.cardLabel(key) }
-
-    /// DashboardScreen.cardLabel: a reading's name on the cards (the top rung, and what VoiceOver reads) from Telemetry's
-    /// catalogue: the full name, the short one for a signed reading and Drive mode. Android's widgets add no "(direction
-    /// unknown)" to it (#795 r1 F05), so neither do these.
-    static func cardLabel(_ key: String) -> String {
-        if key == "remaining_range_km" { return TextCatalog.string("dashboard_estimated_range") }
+    func label(_ key: String) -> String {
+        if key == HomeReadings.odometer { return L.odometer }
         if key == "driving_mode" { return TextCatalog.string("dashboard_drive_mode") }
-        guard let m = Telemetry().metrics.first(where: { $0.key == key }) else { return key }
-        let signed = " (signed)"
-        return m.label.hasSuffix(signed) ? ScooterReadingLabels.label(key, fallback: String(m.label.dropLast(signed.count)))
-            : ScooterReadingLabels.full(key, fallback: m.label)
+        if key == "remaining_range_km" { return TextCatalog.string("dashboard_estimated_range") }
+        // DashboardScreen.readingCaption over cardLabel, as Home's overview (#795 r1): no direction text on Home.
+        if connection.readings.groups.lazy.flatMap(\.metrics).contains(where: { $0.key == key }) { return VoltDashboard.cardLabel(key) }
+        return HomeStylePage.name(key)
     }
 
-    /// readingCaption's rungs: the full name, ScooterReadingLabels' normal and compact names, each once.
+    /// DashboardScreen.cardLabel, for a reading not read yet too (the options' Parameter row).
+    static func cardLabel(_ key: String) -> String { VoltDashboard.cardLabel(key) }
+
+    /// readingCaption's rungs: the full name, ScooterReadingLabels' normal and compact names, each once. Android's widgets
+    /// add no "(direction unknown)" to any of them (#795 r1 F05), so neither do these.
     func rungs(_ key: String) -> [String] {
         let full = label(key)
         let normal = ScooterReadingLabels.label(key, fallback: full)

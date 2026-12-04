@@ -5,7 +5,8 @@
 // starts with Android's "Last seen (disconnected)" banner and Connect (LastSeenBanner). Each row answers as Android's
 // ControlRow does (ControlRowView); a row offers only the values its decision allows (ControlPanel), and every change
 // goes through ScooterConnection.change, so the gate decides again and the readback confirms.
-// An unknown model shows no rows: readings and the lock only.
+// A model outside the UT5 MAX layer shows the "Limited controls on this model" banner (with Identify while its model
+// can't be told) and only the rows its model maps; an unknown one has no rows: readings and the lock only.
 
 import SwiftUI
 import VoltKit
@@ -21,6 +22,8 @@ struct ControlsView: View {
         VoltPage(title: page == HubPages.controls ? L.controlsTitle : HubPages.title(page) ?? L.controlsTitle, page: page) {
             if let c = model.connection {
                 ControlsList(connection: c, page: page, exitSimulation: { model.exitSimulation(); router.path = [] })
+                // Scooter › Security's own part under its rows (Views/Security): the PIN and proximity unlock.
+                if page == HubPages.security { SecuritySection(connection: c) }
             } else {
                 LastSeenBannerHost(page: page)
                 if page == HubPages.security { SecurityLockBar(connection: nil) }
@@ -42,11 +45,8 @@ private struct ControlsList: View {
         let snapshot = connection.controls.shown(units: units)
         VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
             LastSeenBannerHost(page: page)
-            // Connected to a model outside the UT5 MAX layer: one banner, with Identify while the model can't be told
-            // (MainActivity.ControlsScreen's readOnlyBanner and identifyAction, after the Last seen banner).
-            if model.limitedModel(connection) {
-                LimitedModelBanner(identify: model.identifyOffered(connection) ? { model.identifyModel() } : nil)
-            }
+            // After the Last seen banner, as Android's ControlsScreen: the limited-controls banner (LimitedModelNotice).
+            LimitedModelNotice(connection: connection)
             if page == HubPages.security { SecurityLockBar(connection: connection) }
             if !snapshot.hasControls && snapshot.live {
                 VoltCard {
@@ -104,11 +104,30 @@ private struct ControlsCard: View {
     }
 }
 
+/// Connected to a model outside the UT5 MAX layer: one banner, with Identify while the model can't be told
+/// (MainActivity.ControlsScreen's readOnlyBanner and identifyAction). Android's ControlsScreen holds every scooter page's
+/// rows, so the banner is on each of them: the Controls, Lights and Security pages here, and Battery & charging under its
+/// summary (HubBatterySummary over ControlsScreen). Rows the model doesn't map are left out by ControlPanel's placement.
+struct LimitedModelNotice: View {
+    @ObservedObject var connection: ScooterConnection
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        if model.limitedModel(connection) {
+            LimitedModelBanner(identify: model.identifyOffered(connection) ? { model.identifyModel() } : nil)
+        }
+    }
+}
+
 /// "Limited controls on this model" with the lock icon, and the Identify pill when offered (MainActivity's readOnlyBanner:
 /// the accent tint and outline, 16 dp corners, 52 dp tall at least, the pill beside the words or under them when narrow).
 struct LimitedModelBanner: View {
     let identify: (() -> Void)?
     @Environment(\.dynamicTypeSize) private var typeSize
+    #if DEBUG
+    /// Tests: how many times a banner came on screen.
+    nonisolated(unsafe) static var appearances = 0
+    #endif
 
     var body: some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
@@ -139,6 +158,9 @@ struct LimitedModelBanner: View {
         .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(VoltPalette.accent.opacity(0.10)))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(VoltPalette.accent.opacity(0.35), lineWidth: 1))
+        #if DEBUG
+        .onAppear { LimitedModelBanner.appearances += 1 }
+        #endif
     }
 }
 

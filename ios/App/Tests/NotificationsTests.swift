@@ -666,6 +666,37 @@ final class NotificationsTests: XCTestCase {
         XCTAssertEqual(router.path, [])
     }
 
+    /// #798 r1: a notice's route beats an expired return (MainActivity.showMaintenanceFromNotice → clearAway). iOS hands
+    /// the tap over before the scene is active again, so the route lands first and the return must not close it.
+    @MainActor func testANoticeRouteBeatsAnExpiredReturn() {
+        let model = makeModel(storage: InMemoryScooterListStorage())
+        let a = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:0A", advertisedPid: SimulationScene.advertisedPid)
+        model.store.put(a)
+        model.select(a.id)
+        let router = Router()
+        let away = SubPageAway.shared
+        let savedNow = away.now
+        var clock: Int64 = 1_000_000
+        away.now = { clock }
+        away.resetForTests()
+        defer { away.now = savedNow; away.resetForTests() }
+        for kind in [NoticeKind.maintenance, .scheduleTest] {
+            router.path = [.settings, .units]
+            away.phaseChanged(from: .active, to: .background, router: router)
+            XCTAssertNotNil(away.awayAt, "left over a sub-page: the clock runs")
+            clock += 120_000
+            model.notices.post(NoticeRequest(kind: kind, scope: a.id.uuidString, title: "t", body: "b"))
+            center.tap(NoticeRequest.id(kind, a.id.uuidString))
+            NoticeTaps.route(model.notices.opened!, model: model, router: router)
+            model.notices.opened = nil
+            let routed = router.path
+            XCTAssertNil(away.awayAt, "the route stops the clock")
+            away.phaseChanged(from: .background, to: .active, router: router)
+            XCTAssertEqual(router.path, routed, "\(kind): the notice's page stays, though two minutes passed")
+        }
+        XCTAssertEqual(router.path, [.battery])
+    }
+
     func testForgettingAScooterWithdrawsItsNoticesAndTheBookChecksAtItsPoints() {
         let storage = InMemoryScooterListStorage()
         let model = makeModel(storage: storage)
