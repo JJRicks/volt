@@ -813,7 +813,7 @@ final class SetupScreensTests: XCTestCase {
         AppBackupStorage.setPendingRole(defaults: settings, waiting.id, role: 0)
         AppBackupStorage.setPromoting(defaults: settings, promoted.id, role: 0) // its key passed, then Volt stopped
         AppBackupStorage.setPromoting(defaults: settings, waiting.id, role: 0)  // stopped before the promotion
-        AppBackupStorage.finishPromotions(defaults: settings, promoted: { m.keys.promoted($0) }, pendingGone: { m.keys.pendingGone($0) })
+        m.finishPromotions()
         XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, promoted.id), 0)
         XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, waiting.id), 1, "never promoted: unchanged")
         XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, waiting.id), 0)
@@ -1171,7 +1171,7 @@ final class SetupScreensTests: XCTestCase {
         // The same at launch, from the journal.
         AppBackupStorage.setProfileRole(defaults: settings, s.id, role: 1)
         AppBackupStorage.setPromoting(defaults: settings, s.id, role: 0)
-        AppBackupStorage.finishPromotions(defaults: settings, promoted: { m.keys.promoted($0) }, pendingGone: { m.keys.pendingGone($0) })
+        m.finishPromotions()
         XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, s.id), 0)
     }
 
@@ -1251,11 +1251,7 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertEqual(AppBackupStorage.pendingRoleEntry(defaults: settings, s.id), 1, "the copy keeps its role")
         XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, s.id), 1)
         AppBackupStorage.setPromoting(defaults: settings, s.id, role: 1) // a stop mid-promotion, as journalled
-        let finish = { AppBackupStorage.finishPromotions(defaults: self.settings, promoted: { id in
-            let done = m.keys.promoted(id)
-            if done == true { m.keys.discardPending(for: id) }
-            return done
-        }, pendingGone: { m.keys.pendingGone($0) }) }
+        let finish = { m.finishPromotions() }
         finish()
         XCTAssertEqual(AppBackupStorage.pendingRoleEntry(defaults: settings, s.id), 1, "still waiting: still role 1")
         secrets.failDeletes = nil
@@ -1280,13 +1276,87 @@ final class SetupScreensTests: XCTestCase {
         AppBackupStorage.setPromoting(defaults: settings, s.id, role: 0)
         secrets.failReads = s.id.uuidString
         XCTAssertNil(m.keys.promoted(s.id))
-        AppBackupStorage.finishPromotions(defaults: settings, promoted: { m.keys.promoted($0) }, pendingGone: { m.keys.pendingGone($0) })
+        m.finishPromotions()
         XCTAssertNotNil(settings.object(forKey: AppBackupStorage.PROMOTING), "kept for later")
         XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, s.id), 1)
         secrets.failReads = nil
-        AppBackupStorage.finishPromotions(defaults: settings, promoted: { m.keys.promoted($0) }, pendingGone: { m.keys.pendingGone($0) })
+        m.finishPromotions()
         XCTAssertNil(settings.object(forKey: AppBackupStorage.PROMOTING))
         XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, s.id), 0, "the owner key is labelled the owner's")
+    }
+
+    // MARK: - #789 rounds 3-4: promotion recovery
+
+    /// Launch recovery takes onOpened's steps after a promotion: the made-key record of the key it replaced goes
+    /// (MadeKeyPromptHost.retired), and an account number's key gets its route word (AccountKeyOffers.promoted).
+    func testRecoveryRetiresTheMadeKeyAndSavesTheAccountRoute() throws {
+        let m = model(ManualScheduler())
+        let s = try m.add(sighting, keyText: "860012345678", name: "", role: 0)
+        _ = try records.write(NewOwnerKey.key(s.id.uuidString), NewOwnerKey.MADE) // the key it replaced was a made one
+        AccountKeyOffers.pendingRoute(defaults: settings, s.id, key: "860012345678", route: KeyRoute.ACCOUNT_ID)
+        AppBackupStorage.setPromoting(defaults: settings, s.id, role: 0, key: "860012345678") // promoted, then a stop
+        m.finishPromotions()
+        XCTAssertNil(records.get(NewOwnerKey.key(s.id.uuidString)), "no write-down popup for a key Volt didn't make")
+        XCTAssertEqual(AppBackupStorage.keyRoute(defaults: settings, s.id), KeyRoute.saved(KeyRoute.ACCOUNT_ID))
+        XCTAssertNil(settings.object(forKey: AppBackupStorage.PROMOTING))
+        XCTAssertNil(settings.object(forKey: AppBackupStorage.PROMOTING_KEYS))
+    }
+
+    /// An open journal never puts its role on another key: a key saved since (the journal kept open by a locked
+    /// Keychain) keeps the role it was saved with, and the journal goes.
+    func testAnOpenJournalNeverLabelsAnotherKey() throws {
+        let m = model(ManualScheduler())
+        let s = try m.add(sighting, keyText: "860012345678", name: "", role: 1)
+        AppBackupStorage.setPromoting(defaults: settings, s.id, role: 0, key: "ABCDEF012345") // journalled for another key
+        m.finishPromotions()
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, s.id), 1, "the saved key keeps its own role")
+        XCTAssertNil(settings.object(forKey: AppBackupStorage.PROMOTING))
+        XCTAssertNil(settings.object(forKey: AppBackupStorage.PROMOTING_KEYS))
+    }
+
+    /// #829 r1 F03: the waiting copy is gone but the saved key can't be read (a locked Keychain at launch): the
+    /// promotion isn't known, so the journal stays, fingerprint and all, and the owner key never keeps the shared
+    /// rider's role for good. Once readable, it finishes.
+    func testAnUnreadableSavedKeyKeepsTheJournalWhenNothingWaits() throws {
+        let secrets = FlakySecrets()
+        let m = AppModel(storage: InMemoryScooterListStorage(), secrets: secrets, settings: settings,
+                         makeScheduler: { ManualScheduler() }, policyClock: ManualScheduler())
+        let s = try m.add(sighting, keyText: "ABCDEF012345", name: "", role: 1)
+        // The owner key's promotion went through (saved, waiting copy deleted), then Volt stopped before the role.
+        try m.keys.save("860012345678", for: s.id)
+        AppBackupStorage.setPromoting(defaults: settings, s.id, role: 0, key: "860012345678")
+        XCTAssertFalse(m.keys.hasPending(for: s.id))
+        secrets.failReads = s.id.uuidString // the saved slot only; the pending slot reads as empty
+        m.finishPromotions()
+        XCTAssertNotNil(settings.object(forKey: AppBackupStorage.PROMOTING), "kept: not known")
+        XCTAssertNotNil(settings.object(forKey: AppBackupStorage.PROMOTING_KEYS), "with its fingerprint")
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, s.id), 1, "unchanged until known")
+        secrets.failReads = nil
+        m.finishPromotions()
+        XCTAssertNil(settings.object(forKey: AppBackupStorage.PROMOTING))
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, s.id), 0, "the owner key is the owner's")
+    }
+
+    /// A journal the locked Keychain kept open finishes before a key edit reads or writes roles (and before Forget and
+    /// a backup, through the same AppModel.finishPromotions).
+    func testAnOpenJournalFinishesBeforeAKeyEdit() throws {
+        let secrets = FlakySecrets()
+        let m = AppModel(storage: InMemoryScooterListStorage(), secrets: secrets, settings: settings,
+                         makeScheduler: { ManualScheduler() }, policyClock: ManualScheduler())
+        let s = try m.add(sighting, keyText: "ABCDEF012345", name: "", role: 1)
+        _ = try m.add(sighting, keyText: "860012345678", name: "", role: 0)
+        // Volt stopped after the saved-key write; the next launch found the Keychain locked, so the journal stayed.
+        try secrets.inner.write(XCTUnwrap(secrets.inner.read(account: s.id.uuidString + ".pending")), account: s.id.uuidString)
+        AppBackupStorage.setPromoting(defaults: settings, s.id, role: 0, key: "860012345678")
+        secrets.failReads = s.id.uuidString
+        m.finishPromotions()
+        XCTAssertNotNil(settings.object(forKey: AppBackupStorage.PROMOTING), "kept while the Keychain is locked")
+        secrets.failReads = nil
+        // Unlocked: the next key edit (another scooter here) finishes it first.
+        _ = try m.add(sightingB, keyText: "111122223333", name: "")
+        XCTAssertNil(settings.object(forKey: AppBackupStorage.PROMOTING))
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, s.id), 0, "the promoted owner key is the owner's")
+        XCTAssertFalse(m.keys.hasPending(for: s.id))
     }
 
     /// #773 reconcile: an account number's key is recorded before every untied send too. Its scooter accepted it once
