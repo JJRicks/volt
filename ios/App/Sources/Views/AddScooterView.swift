@@ -21,7 +21,7 @@ struct AddScooterView: View {
             case .unsupported:
                 notice(L.bluetoothUnsupported)
                 Button(L.trySimulation) {
-                    model.startSimulation()
+                    model.startSimulation(charge: .start)
                     router.path = []
                 }
                 .buttonStyle(VoltPrimaryButtonStyle())
@@ -289,6 +289,9 @@ struct OwnerKeyForm: View {
             router.path = []
             return true
         } catch AppModel.AddError.pendingKeyNotSaved {
+            return false
+        } catch AppModel.AddError.sharedOverOwner(let why) {
+            entry.error = why
             return false
         } catch AppModel.AddError.changeUnavailable(let why) {
             entry.error = why

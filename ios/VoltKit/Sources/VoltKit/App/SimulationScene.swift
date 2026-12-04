@@ -21,9 +21,16 @@ public final class SimulationScene {
         /// How many times faster than the real charger the battery rises each simulated second (1, the default, is the
         /// charger's real shape). Tests that charge across many percent use more, so they step fewer simulated seconds.
         public var pace: Double
-        public init(startPercent: Double = 74.2, limit: Int = 80, pace: Double = 1) {
-            self.startPercent = startPercent; self.limit = limit; self.pace = pace
+        /// The charger plugged in at the start (the Charging scene), else the Parked scene.
+        public var pluggedIn: Bool
+        /// The lock at the start.
+        public var locked: Bool
+        public init(startPercent: Double = 74.2, limit: Int = 80, pace: Double = 1, pluggedIn: Bool = true, locked: Bool = true) {
+            self.startPercent = startPercent; self.limit = limit; self.pace = pace; self.pluggedIn = pluggedIn; self.locked = locked
         }
+
+        /// What the rider's simulation starts as, as Android's (ScooterSimulation: Scene.PARKED, battery 78, unlocked).
+        public static let start = Charge(startPercent: 78, limit: 80, pluggedIn: false, locked: false)
     }
 
     public let scooter: SimulatedScooter
@@ -72,7 +79,9 @@ public final class SimulationScene {
             }
             scooter.replies[.vehicle] = status
         }
+        pluggedIn = charge.pluggedIn
         refreshReplies()
+        if !charge.locked { locked = false }
     }
 
     public var batteryPercent: Int { Int(battery.rounded(.down)) }

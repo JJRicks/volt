@@ -234,7 +234,7 @@ enum AccountKeyPick {
         case .unfinished?, nil: break
         }
         do {
-            let scooter = try model.add(s, keyText: key, name: name)
+            let scooter = try model.add(s, keyText: key, name: name, role: 0) // the account's own key: the owner's
             route(scooter.id, key: key, model: model)
             return .success(scooter)
         } catch AppModel.AddError.changeUnavailable(let why) {

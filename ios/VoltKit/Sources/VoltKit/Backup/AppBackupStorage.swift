@@ -309,16 +309,67 @@ public final class AppBackupStorage: BackupRestoreStorage {
         guard let data = defaults.data(forKey: Self.CARRIED) else { return BackupPrefs() }
         return try BackupPreferences.decode([UInt8](data), subset: true)
     }
-    /// The owner check passed with this scooter's owner key: a profile restored as a shared user's (role 1) is an owner
-    /// profile from now on, so Replace everything guards its key (BackupPlanner.guarded) like any owner scooter's.
-    public static func ownerKeyAccepted(defaults: UserDefaults, _ id: UUID) {
+    /// The scooter's role, ScooterProfiles.Profile.role: 1 for a shared rider's key, 0 (the owner) otherwise. Kept with
+    /// Android's other profile fields (EXTRAS), which a restore writes and every backup writes back (profileItems), so a
+    /// restored shared rider stays one and a profile without the field is the owner's, as Android's optInt("role", 0).
+    /// Android never changes a profile's role (not at the owner check either): neither does the iPhone.
+    public static func profileRole(defaults: UserDefaults, _ id: UUID) -> Int {
+        let extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
+        guard let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case let .object(more) = parsed,
+              let role = more["role"]?.number else { return 0 }
+        return role == 1 ? 1 : 0
+    }
+
+    /// A scooter setup just saved with a shared rider's key (ScooterProfiles.create's role). Only for a new scooter's
+    /// record: nothing turns an owner's scooter into a shared rider's.
+    public static func setNewProfileRole(defaults: UserDefaults, _ id: UUID, role: Int) {
+        guard role == 1 else { return }
         var extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
-        guard let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case var .object(more) = parsed,
-              more.contains("role") else { return }
-        if case .long(0)? = more["role"] { return }
-        more.put("role", .long(0))
+        var more = OrderedMap<BackupJsonValue>()
+        if let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case let .object(kept) = parsed {
+            // An owner's record is never demoted.
+            if let kept = kept["role"]?.number, kept == 0 { return }
+            more = kept
+        }
+        more.put("role", .long(1))
         extras[id.uuidString] = MaintenanceJson.write(.object(more))
         defaults.set(extras, forKey: EXTRAS)
+    }
+
+    /// The role of the key that just became the scooter's saved key (iPhone only: Android never changes a profile's key,
+    /// so its role never changes either). The role always belongs to the key: an owner's key on a shared rider's record
+    /// makes it the owner's, and the reverse, so no profile ever holds one role's key under the other.
+    /// A role that changes also drops the scooter's KeyBackups record: a backup saved before holds the key in the other
+    /// role (restoring it would give a shared rider's access for an owner's key), so Forget and Replace everything
+    /// need a new backup (Android's KeyBackups.dropped compares the role too; its fingerprint, kept byte-equal to
+    /// Android's for the records backups carry, can't).
+    public static func setProfileRole(defaults: UserDefaults, _ id: UUID, role: Int) {
+        var extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
+        var more = OrderedMap<BackupJsonValue>()
+        if let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case let .object(kept) = parsed { more = kept }
+        if profileRole(defaults: defaults, id) != (role == 1 ? 1 : 0) {
+            _ = UserDefaultsPrefStorage(defaults).set(nil, "app_settings", KeyBackups.key(id.uuidString))
+        }
+        if role != 1, more["role"] == nil { return } // no role field already reads as the owner's
+        more.put("role", .long(role == 1 ? 1 : 0))
+        extras[id.uuidString] = MaintenanceJson.write(.object(more))
+        defaults.set(extras, forKey: EXTRAS)
+    }
+
+    /// The role of a new key waiting for its owner check (OwnerKeyStore's pending key), kept apart from the profile's
+    /// fields so no backup carries it: the owner check sends this role with the pending key, and it becomes the
+    /// profile's role only when the key passes (setProfileRole). A pending key with no role here is an owner's (Add a
+    /// scooter took owner keys only before roles were sent).
+    public static let PENDING_ROLES = "volt.app.pendingKeyRole.v1"
+
+    public static func pendingRole(defaults: UserDefaults, _ id: UUID) -> Int {
+        ((defaults.dictionary(forKey: PENDING_ROLES) as? [String: Int]) ?? [:])[id.uuidString] == 1 ? 1 : 0
+    }
+
+    public static func setPendingRole(defaults: UserDefaults, _ id: UUID, role: Int?) {
+        var roles = (defaults.dictionary(forKey: PENDING_ROLES) as? [String: Int]) ?? [:]
+        roles[id.uuidString] = role
+        if roles.isEmpty { defaults.removeObject(forKey: PENDING_ROLES) } else { defaults.set(roles, forKey: PENDING_ROLES) }
     }
 
     /// The rider typed a name for this scooter: a name_default flag kept from a restore no longer applies.

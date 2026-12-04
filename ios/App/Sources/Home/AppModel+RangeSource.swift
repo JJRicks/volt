@@ -15,7 +15,8 @@ extension AppModel {
     /// The learned estimate Home uses, per scooter, with the ride generation it was read at (ScooterService.rangeCache);
     /// and the scooters whose estimate is being read (rangePending).
     private final class LearnedRangeCache {
-        var results: [String: (generation: Int, result: LearnedRangeEstimate.Result?)] = [:]
+        /// Each scooter's last answer with the ride generation its replay read and the day it was read on.
+        var results: [String: (generation: Int, day: Int64, result: LearnedRangeEstimate.Result?)] = [:]
         var pending: Set<String> = []
     }
 
@@ -61,17 +62,18 @@ extension AppModel {
 
     /// ScooterService.requestLearnedRangeEstimate for the active scooter: Android's sample-data answer in simulation
     /// or with no scooter; otherwise RideController's replay of its rides (nil from it: the rides couldn't be read).
-    func requestLearnedRange(_ done: @escaping (LearnedRangeEstimate.Result) -> Void) {
+    func requestLearnedRange(fresh: Bool = false, _ done: @escaping (LearnedRangeEstimate.Result) -> Void) {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         guard let id = activeScooter?.id.uuidString, connection?.isSimulated != true else {
             let why = connection?.isSimulated == true ? RangeSourceSheet.reasonSimulation : RangeSourceSheet.reasonNoScooter
             done(LearnedRangeEstimate.unavailable(profile: activeScooter?.id.uuidString, reason: why, now: now))
             return
         }
-        let generation = rides.rangeGeneration
-        rides.learnedRangeEstimate(profile: id) { [weak self] result in
+        let day = RideController.rangeDay(rides.wallClock())
+        rides.learnedRange(profile: id, fresh: fresh) { [weak self] result, generation in
             let answer = result ?? LearnedRangeEstimate.unavailable(profile: id, reason: RangeSourceSheet.reasonUnreadable, now: now)
-            self?.learnedRangeCache.results[id] = (generation, answer)
+            // Kept under the generation its replay read, never a newer one (#750 r1 F02).
+            self?.learnedRangeCache.results[id] = (generation, day, answer)
             done(answer)
         }
     }
@@ -90,15 +92,16 @@ extension AppModel {
             let learned = RangeSource.learned(profileId: profile, stored: stored)
             guard learned else { return nil }
             let cache = self.learnedRangeCache
-            let cached = cache.results[profile].flatMap { $0.generation == self.rides.rangeGeneration ? $0.result : nil }
+            // Good for the rides it read and the day it was read on (Android recomputes daily; #750 r1 F03).
+            let day = RideController.rangeDay(self.rides.wallClock())
+            let cached = cache.results[profile].flatMap { $0.generation == self.rides.rangeGeneration && $0.day == day ? $0.result : nil }
             if cached == nil, !cache.pending.contains(profile) {
                 cache.pending.insert(profile)
-                let generation = self.rides.rangeGeneration
-                self.rides.learnedRangeEstimate(profile: profile) { [weak self, weak c] result in
+                self.rides.learnedRange(profile: profile) { [weak self, weak c] result, generation in
                     guard let self else { return }
                     let now = Int64(Date().timeIntervalSince1970 * 1000)
                     let answer = result ?? LearnedRangeEstimate.unavailable(profile: profile, reason: RangeSourceSheet.reasonUnreadable, now: now)
-                    self.learnedRangeCache.results[profile] = (generation, answer)
+                    self.learnedRangeCache.results[profile] = (generation, day, answer)
                     self.learnedRangeCache.pending.remove(profile)
                     // Never inside the refresh that asked (a cached estimate answers at once).
                     DispatchQueue.main.async { c?.refresh() }

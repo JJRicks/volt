@@ -79,6 +79,18 @@ final class SetupSession: ObservableObject {
     /// The key the connect step adds the picked scooter with.
     var key: String? { madeKey ?? accountKey ?? SetupFlow.identity(identityText).key }
 
+    /// The key's role: a made key is the owner's; typed or pasted text says (a shared rider's backup is role 1).
+    /// The account number's key is the account's own: the owner's (#773).
+    var role: Int { madeKey != nil || accountKey != nil ? 0 : SetupFlow.identity(identityText).role }
+    /// The role the rider gave with the key: a backup line's (owner or shared rider), else none (a bare key is the
+    /// owner's, and the saved key typed again keeps its role: AppModel.add).
+    var givenRole: Int? {
+        guard madeKey == nil else { return nil }
+        if accountKey != nil { return 0 }
+        let identity = SetupFlow.identity(identityText)
+        return identity.status == .backupOwner || identity.status == .backupShared ? identity.role : nil
+    }
+
     func makeKey() { madeKey = NewOwnerKey.generate(); accountKey = nil; notice = nil }
 
     /// Make a new owner key again in the same setup: the key this setup made already (Android's generatedProfile).
@@ -388,7 +400,7 @@ struct SetupIdentityView: View {
         switch status {
         case .none: return nil
         case .backupOwner: return (SetupText.backupOwner, true)
-        case .sharedUnsupported: return (SetupText.sharedUnsupported, false)
+        case .backupShared: return (SetupText.backupShared, true)
         case .hexOnly: return (SetupText.hexOnly, false)
         }
     }
