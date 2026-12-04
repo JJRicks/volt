@@ -98,13 +98,15 @@ public final class ParityExport {
     }
 
     /**
-     * Files whose cases include values that went through Math.exp, log10 or pow (the live range, chart scales). The JDK
+     * Files whose cases include values that went through Math.exp, log, log10, tan or pow (the live range, chart scales, map boxes). The JDK
      * computes those on each platform's own math library, so the last bits differ between this Mac and the CI's Linux:
      * there, a finite number (the hex of its bits; in the charging file its Double.toString text) may differ from the committed one by 1e-9 relative. A non-finite number
      * (NaN, an infinity) must have the same bits, and everything else must be byte for byte the same. The Swift tests hold those values to the same tolerance and every other value exactly.
      */
     private static final java.util.Set<String> TOLERANT = new java.util.HashSet<String>(Arrays.asList("rides-v" + VERSION + ".json", "charging-v" + VERSION + ".json",
-            "ride-export-v" + VERSION + ".json", "ride-history-v" + VERSION + ".json"));
+            "ride-export-v" + VERSION + ".json", "ride-history-v" + VERSION + ".json",
+            // The Just back card's map box (JustBackBasemap.box: Math.log and Math.tan).
+            "route-map-v" + VERSION + ".json"));
     private static final java.util.regex.Pattern NUMBER = java.util.regex.Pattern.compile("\"([0-9a-f]{16})\"");
 
     private static boolean matches(String name, byte[] committed, byte[] wanted) {
