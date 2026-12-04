@@ -1659,6 +1659,8 @@
 "ios_lock_switch_unlocked":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Electronic lock, unlocked"}}}},
 "ios_look":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Look"}}}},
 "ios_look_ios":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"iOS"}}}},
+"ios_maps_consent_message":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Apple sees your IP and map area. Rides stay on phone."}}}},
+"ios_maps_source_apple":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Apple Maps"}}}},
 "ios_more_readings":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"More readings"}}}},
 "ios_name_optional":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Name (optional)"}}}},
 "ios_owner_check_challenge":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Owner check passed (challenge)"}}}},

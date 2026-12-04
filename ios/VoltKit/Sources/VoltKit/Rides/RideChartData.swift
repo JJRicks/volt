@@ -308,15 +308,30 @@ public enum RideChartData {
             while low < high { let mid = (low + high) / 2; if points[mid].monotonicMs < monoMs { low = mid + 1 } else { high = mid } }
             var left = low - 1, right = low
             while left >= 0 || right < points.count {
-                let ld: Int64 = left < 0 ? Int64.max : abs(monoMs - points[left].monotonicMs)
-                let rd: Int64 = right >= points.count ? Int64.max : abs(monoMs - points[right].monotonicMs)
+                let ld: UInt64 = left < 0 ? UInt64.max : ClockIndex.distance(monoMs, points[left].monotonicMs)
+                let rd: UInt64 = right >= points.count ? UInt64.max : ClockIndex.distance(monoMs, points[right].monotonicMs)
                 if Swift.min(ld, rd) > 120_000 { break }
                 let p: RideStore.Point
                 if ld <= rd { p = points[left]; left -= 1 } else { p = points[right]; right += 1 }
-                let monoDelta = monoMs - p.monotonicMs
-                if abs((wallMs - p.wallMs) - monoDelta) <= 3000 { return Swift.max(0, p.elapsedMs + monoDelta) }
+                // A row whose clocks can't be compared within Int64 (a damaged journal's extreme times) is skipped, never
+                // a trap: it can't share this fix's boot (#797 r1).
+                let (monoDelta, monoOver) = monoMs.subtractingReportingOverflow(p.monotonicMs)
+                let (wallDelta, wallOver) = wallMs.subtractingReportingOverflow(p.wallMs)
+                if monoOver || wallOver { continue }
+                let (drift, driftOver) = wallDelta.subtractingReportingOverflow(monoDelta)
+                if driftOver || drift.magnitude > 3000 { continue }
+                let (time, timeOver) = p.elapsedMs.addingReportingOverflow(monoDelta)
+                if timeOver { continue }
+                return Swift.max(0, time)
             }
             return nil
+        }
+
+        /// |a - b| without overflow (two monotonic times far apart: the most a UInt64 holds).
+        static func distance(_ a: Int64, _ b: Int64) -> UInt64 {
+            let (d, over) = a.subtractingReportingOverflow(b)
+            if !over { return d.magnitude }
+            return a > b ? UInt64(bitPattern: a) &- UInt64(bitPattern: b) : UInt64(bitPattern: b) &- UInt64(bitPattern: a)
         }
     }
 

@@ -88,8 +88,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     @Published private(set) var phase: Phase = .idle {
         didSet {
             guard phase != oldValue else { return }
-            // An earlier Home tap's note goes with the link (a tap still waiting says why it went back instead).
-            if oldValue == .ready && !homeLockQueue.waiting { homeLockNote = nil }
+            // An earlier Home tap's note goes with the link (a tap still waiting says why it went back instead), and a
+            // note left by the drop ("Connection lost") goes when the link is back: Android toasts it once (#767 r2).
+            if (oldValue == .ready || phase == .ready) && !homeLockQueue.waiting { homeLockNote = nil }
             // Readings are live only while the session is open: leaving .ready dims them at once.
             if phase == .ready || oldValue == .ready { refresh() }
             if phase == .checkingOwner { armOwnerCheckDeadline() }
@@ -276,6 +277,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private(set) var keptWallMs: Int64?
     /// Each kept reading's own time where it has one (#779 r1 F04/F11): Android's saved readings keep theirs.
     private(set) var keptWallByKey: [String: Int64] = [:]
+    /// The kept battery level's own time (#795 r1): carried over a reconnect with it, so Home speaks the shown level's
+    /// time rather than the newest report's.
+    var keptBatteryWallMs: Int64? { keptWallByKey["battery_percent"] }
     private var lastKnownWrittenMs: Int64?
     /// A session on this connection was judged by ScooterPowerState (BleController.powerJudged), kept after it ends.
     var powerJudged = false
@@ -716,6 +720,24 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
                                            lastSeenWallMs: seen)
     }
 
+    /// When the battery level Home shows was read (wall ms), for its spoken "last seen" (DashboardScreen.overviewSpoken's
+    /// charge.capturedWallMs): this session's own reading once it reported one, else the kept level's own time.
+    var shownBatteryWallMs: Int64? {
+        let own = telemetry?.metric("battery_percent").flatMap { m in m.numericValue != nil && m.updatedMs > 0 ? readingWallMs(m) : nil }
+        let keptShown = keptTelemetry?.number("battery_percent") != nil
+        let restored = telemetry?.number("battery_percent") != nil
+        return ScooterConnection.batteryWallMs(own: own, keptShown: keptShown, keptBattery: keptBatteryWallMs, kept: keptWallMs,
+                                               restored: restored)
+    }
+
+    /// The choice behind shownBatteryWallMs: the session's own reading, else a kept level's time (its own, or the kept
+    /// readings' when it isn't known), else (readings restored at launch, no session) the kept readings' time.
+    static func batteryWallMs(own: Int64?, keptShown: Bool, keptBattery: Int64?, kept: Int64?, restored: Bool) -> Int64? {
+        if let own { return own }
+        if keptShown { return keptBattery ?? kept }
+        return restored ? kept : nil
+    }
+
     /// When each read last answered (its response_xx reading's session time), for the Refresh's wait.
     var diagnosticAnswers: [String: Int64] {
         var out: [String: Int64] = [:]
@@ -923,6 +945,23 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// Renders and tests: the simulated scooter behind this connection, if it is one.
     var simulationScene: SimulationScene? { (transport as? SimulatedTransport)?.scene }
     #endif
+
+    /// A simulated chart point following the scene (BleController.simulationHistoryValue): Parked's shape when this
+    /// isn't the simulation.
+    func simulationHistoryValue(_ key: String, _ base: Double, _ fraction: Double, _ secondsBefore: Double) -> Double {
+        guard let simulated = transport as? SimulatedTransport else { return StatsChartRules.simulationValue(key, base: base, fraction: fraction) }
+        return simulated.scene.historyValue(key, base: base, fraction: fraction, secondsBefore: secondsBefore)
+    }
+
+    /// Developer options › Scene: the simulation's scene, or nil when this connection isn't the simulation.
+    var simulatedScene: SimulationScene.Scene? { (transport as? SimulatedTransport)?.scene.scene }
+
+    /// Switches the simulation to `scene` at once (BleController.setSimulationScene); nothing else is changed or saved.
+    func setSimulatedScene(_ scene: SimulationScene.Scene) {
+        guard let simulated = transport as? SimulatedTransport else { return }
+        simulated.sceneChoice = scene
+        objectWillChange.send()
+    }
 
     // MARK: helpers
 

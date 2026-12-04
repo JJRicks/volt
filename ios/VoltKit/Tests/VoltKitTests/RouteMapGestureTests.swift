@@ -269,4 +269,20 @@ final class RouteMapGestureTests: XCTestCase {
         XCTAssertEqual(RouteMapText.signed(-0.0, 0), "-0")
         XCTAssertEqual(RouteMapText.grouped(1234567.5, 0), "1,234,568")
     }
+
+    /// The basemap's area: every route point sits where the visible area puts it, at every zoom the buttons reach.
+    func testVisibleWorldPlacesThePointsWhereTheRouteDraws() {
+        let track = Self.line()
+        let m = map(track, 344, 300)
+        for zoom in [4, 12, 17, 19] {
+            m.restore(.init(zoom: Double(zoom), centerX: m.centerX, centerY: m.centerY, fitted: true, metric: m.metric, selected: -1))
+            let v = m.visibleWorld()
+            XCTAssertEqual(v.width / v.height, 344.0 / 300.0, accuracy: 1e-12)
+            for p in [track[0], track[20], track[40]] {
+                let x = (RouteMapModel.x(p.longitude) - v.x) / v.width * 344, y = (RouteMapModel.y(p.latitude) - v.y) / v.height * 300
+                XCTAssertEqual(x, m.screenX(p), accuracy: 1e-6, "zoom \(zoom)")
+                XCTAssertEqual(y, m.screenY(p), accuracy: 1e-6, "zoom \(zoom)")
+            }
+        }
+    }
 }

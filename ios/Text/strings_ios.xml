@@ -10,6 +10,8 @@
     <string name="ios_scooters_none_hint">Add your scooter with its owner key, or try Volt without one.</string>
     <string name="ios_simulation_try">Try it without a scooter</string>
     <string name="ios_simulation_try_hint">A simulated UT5 MAX on its charger. Nothing connects.</string>
+    <string name="ios_maps_source_apple">Apple Maps</string>
+    <string name="ios_maps_consent_message">Apple sees your IP and map area. Rides stay on phone.</string>
     <string name="ios_scooters_forget_message">Removes its connection setup and owner key from this iPhone.</string>
     <string name="ios_scooters_forget_save_key_title">Save the owner key first</string>
     <string name="ios_scooters_forget_save_key_body">This iPhone holds the only copy Volt has of this scooter\'s owner key, and the scooter stays tied to it. Write it down or copy it somewhere safe before you forget the scooter.</string>
