@@ -13,12 +13,12 @@ final class LiveActivityRenderTests: XCTestCase {
     /// otherwise decides, and a 12-hour "6:27 PM" is wider than "18:27": Dec 3 2026, the charge-recording card fit
     /// 160 pt only with the 24-hour clock of the Mac that ran these tests).
     static let clocks = ["12h", "24h"]
-    private func withClock<T>(_ clock: String, _ body: () throws -> T) rethrows -> T {
+    /// Settings' time format set to `clock`; returns what puts it back.
+    private func setClock(_ clock: String) -> () -> Void {
         let key = PrefsRegistry.App.timeFormat.name
         let before = UserDefaults.standard.object(forKey: key)
         UserDefaults.standard.set(clock, forKey: key)
-        defer { UserDefaults.standard.set(before, forKey: key) }
-        return try body()
+        return { UserDefaults.standard.set(before, forKey: key) }
     }
 
     private func states() -> [(String, VoltLiveAttributes.ContentState, Bool)] {
@@ -85,7 +85,9 @@ final class LiveActivityRenderTests: XCTestCase {
     func testTheLockScreenCardFitsAtEveryTextSize() throws {
         XCTAssertGreaterThan(VoltLiveStyle.lockLargest, DynamicTypeSize.large, "never below the default size")
         var report: [String] = []
-        for clock in Self.clocks { try withClock(clock) {
+        for clock in Self.clocks {
+        let restore = setClock(clock)
+        defer { restore() }
         for (name, state, stale) in states() {
             for size in [DynamicTypeSize.large, .xLarge, .xxLarge, .xxxLarge, .accessibility1, .accessibility5] {
                 func height(_ only: VoltLiveLockScreen.Layout?) throws -> CGFloat {
@@ -106,14 +108,16 @@ final class LiveActivityRenderTests: XCTestCase {
                 if size == .large { XCTAssertLessThanOrEqual(whole.min() ?? .infinity, VoltLiveStyle.lockHeight, "\(name) \(clock) at the default size") }
             }
         }
-        } }
+        }
         print(report.joined(separator: "\n"))
     }
 
     @MainActor
     func testRenders() throws {
         guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
-        for clock in Self.clocks { try withClock(clock) {
+        for clock in Self.clocks {
+        let restore = setClock(clock)
+        defer { restore() }
         for (name, state, stale) in states() {
             for scheme in [ColorScheme.light, .dark] {
                 for (tag, size) in [("default", DynamicTypeSize.large), ("ax5", DynamicTypeSize.accessibility5)] {
@@ -162,6 +166,6 @@ final class LiveActivityRenderTests: XCTestCase {
                 }
             }
         }
-        } }
+        }
     }
 }
