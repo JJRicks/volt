@@ -217,6 +217,26 @@ final class RangeSourceAppTests: XCTestCase {
         XCTAssertEqual(RideController.rangeDay(wall), RideController.rangeDay(wall + 1))
     }
 
+    /// #779's note: rides changing while the sheet's read runs. The revision handler's request waits (one read at a time);
+    /// the answer then records the revision it read, not the new one, so the sheet sees it moved and reads again instead
+    /// of keeping "more rides needed" until it is reopened. A late answer to the older read is dropped.
+    func testTheSheetReadsAgainWhenTheRidesChangedDuringARead() {
+        var reads = RangeSourceReads()
+        let first = reads.begin(revision: 3)
+        XCTAssertNotNil(first)
+        XCTAssertNil(reads.begin(revision: 4), "a ride saved mid-read: the revision handler waits")
+        XCTAssertTrue(reads.finish(first!))
+        XCTAssertEqual(reads.answered, 3, "the answer read revision 3")
+        XCTAssertNotEqual(reads.answered, 4, "so the sheet sees the rides moved and reads again")
+        let second = reads.begin(revision: 4)
+        XCTAssertNotNil(second, "the read again starts")
+        XCTAssertFalse(reads.finish(first!), "an older read's late answer is dropped")
+        XCTAssertTrue(reads.pending)
+        XCTAssertTrue(reads.finish(second!))
+        XCTAssertEqual(reads.answered, 4)
+        XCTAssertFalse(reads.pending)
+    }
+
     /// F07: Home's Range shortcut says Learned or Scooter and opens the Range source sheet.
     func testTheRangeShortcutSaysTheSourceAndOpensTheSheet() throws {
         let c = try connect()
