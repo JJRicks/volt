@@ -336,6 +336,35 @@ public final class AppBackupStorage: BackupRestoreStorage {
         defaults.set(extras, forKey: EXTRAS)
     }
 
+    /// The role of the key that just became the scooter's saved key (iPhone only: Android never changes a profile's key,
+    /// so its role never changes either). The role always belongs to the key: an owner's key on a shared rider's record
+    /// makes it the owner's, and the reverse, so no profile ever holds one role's key under the other.
+    public static func setProfileRole(defaults: UserDefaults, _ id: UUID, role: Int) {
+        var extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
+        var more = OrderedMap<BackupJsonValue>()
+        if let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case let .object(kept) = parsed { more = kept }
+        if role != 1, more["role"] == nil { return } // no role field already reads as the owner's
+        more.put("role", .long(role == 1 ? 1 : 0))
+        extras[id.uuidString] = MaintenanceJson.write(.object(more))
+        defaults.set(extras, forKey: EXTRAS)
+    }
+
+    /// The role of a new key waiting for its owner check (OwnerKeyStore's pending key), kept apart from the profile's
+    /// fields so no backup carries it: the owner check sends this role with the pending key, and it becomes the
+    /// profile's role only when the key passes (setProfileRole). A pending key with no role here is an owner's (Add a
+    /// scooter took owner keys only before roles were sent).
+    public static let PENDING_ROLES = "volt.app.pendingKeyRole.v1"
+
+    public static func pendingRole(defaults: UserDefaults, _ id: UUID) -> Int {
+        ((defaults.dictionary(forKey: PENDING_ROLES) as? [String: Int]) ?? [:])[id.uuidString] == 1 ? 1 : 0
+    }
+
+    public static func setPendingRole(defaults: UserDefaults, _ id: UUID, role: Int?) {
+        var roles = (defaults.dictionary(forKey: PENDING_ROLES) as? [String: Int]) ?? [:]
+        roles[id.uuidString] = role
+        if roles.isEmpty { defaults.removeObject(forKey: PENDING_ROLES) } else { defaults.set(roles, forKey: PENDING_ROLES) }
+    }
+
     /// The rider typed a name for this scooter: a name_default flag kept from a restore no longer applies.
     public static func nameTyped(defaults: UserDefaults, _ id: UUID) {
         var extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]

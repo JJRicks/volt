@@ -85,13 +85,11 @@ struct SetupConnectView: View {
             return nil
         }
         let scooter: SavedScooter
-        do { scooter = try model.add(s, keyText: key, name: session.name, id: id) } catch {
+        do { scooter = try model.add(s, keyText: key, name: session.name, id: id, role: session.role) } catch {
             if session.made { _ = try? records.write(NewOwnerKey.key(id.uuidString), nil) }
             session.error = L.saveFailed
             return nil
         }
-        // A shared rider's key is saved as role 1 (ScooterProfiles.create(name, identity, role)), before the connection.
-        AppBackupStorage.setNewProfileRole(defaults: model.settings, scooter.id, role: session.role)
         session.createdID = scooter.id
         session.scooterID = scooter.id
         model.connect(scooter.id, addPick: s.id, fresh: true)

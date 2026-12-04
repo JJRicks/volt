@@ -294,6 +294,87 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, saved.id), 1, "never flipped")
     }
 
+    // MARK: - #777 r1: a key's role goes with the key
+
+    /// F02: the owner's key added to a saved shared rider's scooter waits with role 0: its owner check sends role 0,
+    /// the shared key and role stay until it passes, then the profile is the owner's (and its backup says so).
+    func testAnOwnersKeyForASharedScooterChecksInAsTheOwner() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let shared = try m.add(sighting, keyText: "ABCDEF012345", name: "", role: 1)
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, shared.id), 1)
+        _ = try m.add(sighting, keyText: "8600 1234 5678", name: "")
+        XCTAssertEqual(m.keys.keyText(for: shared.id), "ABCDEF012345", "the shared key stays until the owner's passes")
+        XCTAssertEqual(m.keys.pendingKeyText(for: shared.id), "860012345678")
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, shared.id), 1, "not before the check")
+        let transport = setupTransport(m, owner: "860012345678")
+        m.connect(shared.id, addPick: sighting.id, fresh: true)
+        clock.advance(3_000)
+        XCTAssertEqual(m.connection?.phase, .ready)
+        XCTAssertEqual(ownerChecks(transport()).first?.bytes,
+                       OutboundFrame.ownerCheck(OwnerIdentity(hex: "860012345678")!, role: .owner).bytes, "role byte 0 with the owner's key")
+        XCTAssertEqual(m.keys.keyText(for: shared.id), "860012345678")
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, shared.id), 0, "the owner's now: backups write role 0")
+        XCTAssertNil((settings.dictionary(forKey: AppBackupStorage.PENDING_ROLES) as? [String: Int])?[shared.id.uuidString])
+        // The next connection checks in as the owner too.
+        m.connect(shared.id, fresh: true)
+        clock.advance(3_000)
+        XCTAssertEqual(ownerChecks(transport()).first?.bytes[6], 0)
+    }
+
+    /// A refused owner's key for a shared scooter is dropped only because the scooter refused it, and the shared key
+    /// and role stay; it was sent as the owner's (role 0), so the refusal is about the key, never the role.
+    func testARefusedOwnersKeyLeavesTheSharedKeyAndRole() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let shared = try m.add(sighting, keyText: "ABCDEF012345", name: "", role: 1)
+        _ = try m.add(sighting, keyText: "111122223333", name: "")
+        let transport = setupTransport(m, owner: "860012345678")
+        m.connect(shared.id, addPick: sighting.id, fresh: true)
+        clock.advance(3_000)
+        XCTAssertEqual(ownerChecks(transport()).first?.bytes[6], 0, "sent as the owner's")
+        XCTAssertEqual(m.connection?.phase, .stopped(L.keptPreviousKey))
+        XCTAssertEqual(m.keys.keyText(for: shared.id), "ABCDEF012345")
+        XCTAssertFalse(m.keys.hasPending(for: shared.id))
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, shared.id), 1)
+        XCTAssertNil((settings.dictionary(forKey: AppBackupStorage.PENDING_ROLES) as? [String: Int])?[shared.id.uuidString])
+    }
+
+    /// A shared rider's key never waits to replace a saved owner's key (no owner-key lockout): refused, nothing changes.
+    func testASharedKeyNeverReplacesAnOwnersKey() throws {
+        let m = model(ManualScheduler())
+        let owner = try m.add(sighting, keyText: "860012345678", name: "Commuter")
+        XCTAssertThrowsError(try m.add(sighting, keyText: "ABCDEF012345", name: "", role: 1)) {
+            guard case AppModel.AddError.sharedOverOwner(let why)? = $0 as? AppModel.AddError else { return XCTFail("\($0)") }
+            XCTAssertEqual(why, TextCatalog.string("ios_add_shared_over_owner", "Commuter"))
+        }
+        XCTAssertEqual(m.keys.keyText(for: owner.id), "860012345678")
+        XCTAssertFalse(m.keys.hasPending(for: owner.id))
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, owner.id), 0)
+    }
+
+    /// A pending key from before roles were sent has no role kept: it is the owner's (Add took owner keys only).
+    func testAnOldPendingKeyChecksInAsTheOwners() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let s = try m.add(sighting, keyText: "ABCDEF012345", name: "", role: 1)
+        try m.keys.savePending("860012345678", for: s.id) // as an earlier build left it
+        let transport = setupTransport(m, owner: "860012345678")
+        m.connect(s.id, addPick: sighting.id, fresh: true)
+        clock.advance(3_000)
+        XCTAssertEqual(ownerChecks(transport()).first?.bytes[6], 0)
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, s.id), 0)
+    }
+
+    /// F03: My scooters' model line ends " · Shared rider" for a shared rider's scooter (MoreScreen's card).
+    func testMyScootersMarksASharedRidersScooter() throws {
+        let m = model(ManualScheduler())
+        let shared = try m.add(sighting, keyText: "ABCDEF012345", name: "Shared", role: 1)
+        let rows = m.rows()
+        let row = try XCTUnwrap(rows.first { $0.id == shared.id })
+        XCTAssertTrue(row.model.hasSuffix(TextCatalog.string("more_scooters_shared_suffix")), row.model)
+    }
+
     /// Advance until the owner check passed (the session is opening: serial and status not read yet), then drop the link.
     private func dropAfterOwnerCheck(_ m: AppModel, _ clock: ManualScheduler, _ transport: () -> SetupTransport?) {
         for _ in 0..<5_000 where m.connection?.phase != .opening { clock.advance(1) }

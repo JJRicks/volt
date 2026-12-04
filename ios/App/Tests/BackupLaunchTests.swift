@@ -181,6 +181,20 @@ final class BackupLaunchTests: XCTestCase {
         let fresh = UUID()
         AppBackupStorage.setNewProfileRole(defaults: settings, fresh, role: 1)
         XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, fresh), 1)
+        // The role goes with the key that passed (setProfileRole): the other fields stay; a missing role stays missing
+        // for an owner's key (it already reads 0).
+        AppBackupStorage.setProfileRole(defaults: settings, shared, role: 0)
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, shared), 0)
+        XCTAssertTrue((settings.dictionary(forKey: key) as? [String: String])?[shared.uuidString]?.contains("firmware_seen") == true)
+        AppBackupStorage.setProfileRole(defaults: settings, old, role: 0)
+        XCTAssertEqual((settings.dictionary(forKey: key) as? [String: String])?[old.uuidString], "{\"firmware_seen\":\"1.2\"}")
+        // A waiting key's role is kept apart (never in a backup's fields) and reads 0 when none was kept.
+        XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, shared), 0)
+        AppBackupStorage.setPendingRole(defaults: settings, shared, role: 1)
+        XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, shared), 1)
+        XCTAssertFalse((settings.dictionary(forKey: key) as? [String: String])?[shared.uuidString]?.contains("pending") == true)
+        AppBackupStorage.setPendingRole(defaults: settings, shared, role: nil)
+        XCTAssertNil(settings.object(forKey: AppBackupStorage.PENDING_ROLES))
     }
 
     /// #724 review 5 and 8: closing the page runs launch recovery again before the model is rebuilt, and recovery removes

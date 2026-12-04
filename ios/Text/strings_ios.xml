@@ -137,4 +137,7 @@
     <string name="ios_setup_qr_not_key">That QR code doesn\'t hold an owner key.</string>
     <string name="ios_setup_shared_unsupported">Shared-rider keys can\'t be used on iPhone yet. Use the owner\'s key.</string>
     <string name="ios_setup_pick_saved">Already saved. Use it from My scooters.</string>
+    <!-- A shared rider's key (role 1) for a scooter saved with the owner's key: it never waits to replace the owner's key
+         (no owner-key lockout). %1$s: the scooter's name. -->
+    <string name="ios_add_shared_over_owner">%1$s is saved with the owner\'s key. A shared rider\'s key can\'t replace it. Use the owner\'s key, or back up Volt and forget %1$s first.</string>
 </resources>
