@@ -165,7 +165,18 @@ final class ParityExportSettings {
         for (int i : LanguagePicker.choices(statuses)) out.num(i);
         out.close(']').key("inProgress").open('[');
         for (int i : LanguagePicker.inProgress(statuses)) out.num(i);
-        out.close(']').close('}');
+        out.close(']').key("offered").bool(offered(statuses)).close('}');
+    }
+
+    /**
+     * LanguageSheet.offered without the pseudo APK, for these statuses: the Language row shows once a language other
+     * than English ships (LanguagePicker.shipped: beta or stable). Android's own method reads AppLanguages.STATUSES and the
+     * installed APK, so the loop is repeated here over the statuses given (the iPhone's are its finished set).
+     */
+    private static boolean offered(String[] statuses) {
+        for (int i = 0; i < statuses.length; i++)
+            if (LanguagePicker.shipped(statuses[i]) && !AppLanguages.ENGLISH.equals(AppLanguages.tag(i))) return true;
+        return false;
     }
 
     /**
