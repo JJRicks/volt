@@ -54,12 +54,12 @@ private struct DataChartsBody: View {
         let keys = shownKeys
         let needle = choices.chartQuery.trimmingCharacters(in: .whitespaces).lowercased()
         let groups = DataChartsBody.grouped(keys).map { g in (name: g.name, keys: g.keys.filter { matches($0, needle) }) }
-        let matches = groups.reduce(0) { $0 + $1.keys.count }
+        let matchCount = groups.reduce(0) { $0 + $1.keys.count }
         VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
             DataWindowPicker(choices: choices)
                 .padding(.bottom, 2)
             DataSearchField(text: $choices.chartQuery, description: L.statsChartsSearchDescription)
-            Text(keys.isEmpty ? L.statsChartsEmpty : matches == 0 ? L.statsChartsNoMatches : L.statsChartsCount(matches))
+            Text(keys.isEmpty ? L.statsChartsEmpty : matchCount == 0 ? L.statsChartsNoMatches : L.statsChartsCount(matchCount))
                 .font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
                 .frame(maxWidth: .infinity, minHeight: 32, alignment: .trailing)
             ForEach(groups.filter { !$0.keys.isEmpty }, id: \.name) { group in
