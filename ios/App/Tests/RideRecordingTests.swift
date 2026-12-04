@@ -276,6 +276,41 @@ final class RideRecordingTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(try savedRides().first).stopReason, RideStore.stopCharging)
     }
 
+    /// ScooterService.chargeEndHolds (1433, 1440-1441, 3115): a charge that ended the ride out of sight keeps the link
+    /// for CHARGE_END_KEEP_MS (60 s) so Record charges automatically can start, then the work policy runs again.
+    func testAChargeThatEndsTheRideOutOfSightKeepsTheLinkForAMinute() throws {
+        try openAndConnect()
+        let c = try XCTUnwrap(model.connection)
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 60)
+        model.appVisible(false) // a recording keeps the link: no ten seconds armed
+        settle()
+        transport.charging = true
+        transport.applyCharging()
+        for _ in 0..<120 where model.rides.recording {
+            transport.ride(speedTenths: 0, odometerTenths: odometer)
+            clock.advance(1_000)
+            model.rides.tick()
+            model.rides.linkChanged()
+            settle()
+        }
+        XCTAssertFalse(model.rides.recording)
+        XCTAssertEqual(try XCTUnwrap(try savedRides().first).stopReason, RideStore.stopCharging)
+        XCTAssertTrue(model.workReasons.holding || model.charges.recording, "chargeEndHolds (or the charge recording it waits for)")
+        XCTAssertEqual(c.phase, .ready, "the link stays after the ride's stop")
+        clock.advance(59_000)
+        settle()
+        XCTAssertEqual(c.phase, .ready, "within CHARGE_END_KEEP_MS")
+        clock.advance(1_500)
+        settle()
+        if model.charges.recording {
+            XCTAssertEqual(c.phase, .ready, "the charge recording keeps it now")
+        } else {
+            XCTAssertFalse(model.workReasons.holding, "the hold ran out")
+            XCTAssertEqual(c.phase, .closed, "then the policy runs again: no reason, out of sight → the link ends")
+        }
+    }
+
     // MARK: recovery
 
     func testAnUnfinishedRideIsRecoveredAtLaunch() throws {
