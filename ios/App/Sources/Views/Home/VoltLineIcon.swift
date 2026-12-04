@@ -13,7 +13,7 @@ struct VoltLineIcon: View {
     static let drawn: Set<String> = ["speed", "speed_max", "speed_average", "clock", "history", "bulb", "stats", "chart", "analytics",
                                      "battery", "rides", "route", "lock", "unlock", "bolt", "energy", "record", "chevron", "back",
                                      "shield", "bars", "wrench", "gear", "search", "walk", "scooter", "check", "close", "plus", "home",
-                                     "dashboard", "power", "bluetooth", "scan"]
+                                     "dashboard", "power", "bluetooth", "scan", "sound", "map", "copy"]
 
     var body: some View {
         if VoltLineIcon.drawn.contains(key) {
@@ -143,6 +143,25 @@ struct VoltLineIcon: View {
             }
             strokes.closeSubpath()
             strokes.addEllipse(in: circle(12, 12, 3.3))
+        case "sound":
+            // Ui.drawIcon's speaker and its two waves (About's Notifications row, Lights' sound rows).
+            strokes.addLines([CGPoint(x: 3, y: 9), CGPoint(x: 7, y: 9), CGPoint(x: 12, y: 5), CGPoint(x: 12, y: 19), CGPoint(x: 7, y: 15),
+                              CGPoint(x: 3, y: 15)])
+            strokes.closeSubpath()
+            var waves = Path()
+            arc(&waves, CGRect(x: 8, y: 6, width: 12, height: 12), -60, 120)
+            arc(&waves, CGRect(x: 7, y: 2, width: 18, height: 20), -45, 90)
+            strokes.addPath(waves)
+        case "map":
+            // A folded paper map: three panels and their two folds (About's Online map, Just back's basemap switch).
+            strokes.addLines([CGPoint(x: 3, y: 6.5), CGPoint(x: 9, y: 4), CGPoint(x: 15, y: 6.5), CGPoint(x: 21, y: 4), CGPoint(x: 21, y: 17.5),
+                              CGPoint(x: 15, y: 20), CGPoint(x: 9, y: 17.5), CGPoint(x: 3, y: 20)])
+            strokes.closeSubpath()
+            line(&strokes, 9, 4, 9, 17.5); line(&strokes, 15, 6.5, 15, 20)
+        case "copy":
+            // Two sheets: the front one whole, the back one's corner behind it (About's Licenses & attribution).
+            strokes.addRoundedRect(in: CGRect(x: 8, y: 8, width: 13, height: 13), cornerSize: CGSize(width: 2, height: 2))
+            strokes.addLines([CGPoint(x: 16, y: 5), CGPoint(x: 16, y: 3), CGPoint(x: 3, y: 3), CGPoint(x: 3, y: 16), CGPoint(x: 5, y: 16)])
         default:
             break
         }

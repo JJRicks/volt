@@ -85,8 +85,8 @@ public final class ChargeAlertPolicy {
     /// iPhone only (not in the Java): when the current watch began on the wall clock, 0 when not watching. The app saves
     /// it beside the State, so a watch that iOS ended Volt during keeps its 12-hour limit when it comes back.
     public private(set) var watchWall: Int64 = 0
-    /// iPhone only: a saved watch start (restoreWatch) for the next watch of this charge.
-    private var restoredWall: Int64 = 0
+    /// iPhone only: a saved watch start (restoreWatch) for the next watch of this charge, and that charge's start level.
+    private var restoredWall: Int64 = 0, restoredStart = -1
     private var lastPct: Int?
     private var lastFresh = false
     private var chargeBaseline = false, lowBaseline = false
@@ -113,9 +113,17 @@ public final class ChargeAlertPolicy {
     /// iPhone only: when a watch whose link is being retried pauses (the reconnect window's end, monotonic), so the app
     /// can plan the paused notice for that moment while iOS keeps Volt suspended; 0 when not watching or linked.
     public func pausedDeadline() -> Int64 { watchingNow && lostSince > 0 ? lostSince &+ Self.RECONNECT_MS : 0 }
-    /// iPhone only: the watch start the app saved (watchWall) before iOS ended Volt. The next watch of this charge counts
-    /// its 12 hours from then; a new charge or Stop watching forgets it.
-    public func restoreWatch(sinceWall: Int64) { restoredWall = max(0, sinceWall) }
+    /// iPhone only: the watch start the app saved (watchWall) before iOS ended Volt, with the start level of the charge
+    /// it belonged to (sessionStart). The next watch of that same charge counts its 12 hours from then; another charge,
+    /// Stop watching, an alert, the alert switched off or the charge's end forgets it.
+    public func restoreWatch(sinceWall: Int64, sessionStart: Int) {
+        guard sinceWall > 0, state.session, state.startPct == sessionStart else { restoredWall = 0; restoredStart = -1; return }
+        restoredWall = sinceWall; restoredStart = sessionStart
+    }
+    /// iPhone only: a restored watch start is still waiting for its watch (the app keeps it saved meanwhile).
+    public var watchRestorePending: Bool { restoredWall > 0 }
+    /// iPhone only: the charge in progress, by its start level (saved with the watch's start); nil with none.
+    public var sessionStart: Int? { state.session ? state.startPct : nil }
 
     /// Alerts fire on reaching a level, never on choosing one.
     public func settings(_ next: Settings?) {
@@ -136,7 +144,7 @@ public final class ChargeAlertPolicy {
     /// The owner opened Volt: a paused or timed-out watch may hold again.
     public func resume() { capped = false; paused = false }
     /// Not evaluated (alerts off, a model with a charge limit, sample data): nothing is watched meanwhile.
-    public func idle() { watchingNow = false; watchSince = 0; watchWall = 0 }
+    public func idle() { watchingNow = false; watchSince = 0; watchWall = 0; restoredWall = 0 }
 
     /// One evaluation (see the Java). offered: the model has no native charge limit. canNotify: an alert would show.
     public func step(_ nowMono: Int64, _ nowWall: Int64, _ offered: Bool, _ canNotify: Bool, _ link: Link,
@@ -194,8 +202,9 @@ public final class ChargeAlertPolicy {
         }
         if want && watchSince == 0 {
             watchSince = nowMono; watchWall = nowWall
-            // iPhone only: a watch that began before iOS ended Volt keeps its start (watchSince stays non-zero).
-            if restoredWall > 0 && restoredWall <= nowWall {
+            // iPhone only: a watch that began before iOS ended Volt keeps its start (watchSince stays non-zero), only on
+            // the charge it was saved with.
+            if restoredWall > 0 && restoredWall <= nowWall && state.session && state.startPct == restoredStart {
                 let since: Int64 = nowMono &- (nowWall &- restoredWall)
                 watchSince = since == 0 ? -1 : since
                 watchWall = restoredWall
@@ -211,12 +220,16 @@ public final class ChargeAlertPolicy {
     }
 
     private func due(_ level: Int) -> Bool { state.firedAt < level && state.startPct < (level >= 100 ? Self.FULL_FROM : level) }
-    private func fire(_ level: Int) -> Event { state.firedAt = level; dirty = true; return level >= 100 ? .full : .charge }
+    private func fire(_ level: Int) -> Event {
+        restoredWall = 0
+        state.firedAt = level; dirty = true; return level >= 100 ? .full : .charge
+    }
     private func begin(_ pct: Int, _ wall: Int64) {
         state.session = true; state.startPct = pct; state.bestPct = pct; state.firedAt = 0; state.seenWall = wall; dirty = true
         capped = false; watchSince = 0; watchWall = 0; restoredWall = 0
     }
     private func end() {
+        restoredWall = 0
         if state.session { dirty = true }
         state.session = false; state.startPct = 0; state.bestPct = 0; state.firedAt = 0; stoppedSince = 0; capped = false
     }

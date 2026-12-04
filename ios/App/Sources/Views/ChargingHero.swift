@@ -25,6 +25,8 @@ struct ChargingHero: View {
     var screen: CGSize = .zero
     /// The view is on screen while charging: the picture's pulses and the glow's breathing run.
     var animates: Bool = false
+    /// Under the tiles: Keep the scooter on's line and suggestion (KeepOnHomeLines), as Android's rows hold them.
+    var below: AnyView? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -75,6 +77,7 @@ struct ChargingHero: View {
         return photo
     }
 
+    /// The readings' rows (the tiles and, under them, `below`) are measured together, as Android's rows are.
     private var plan: ChargingFit.Plan {
         ChargingFit.plan(Int(area.rounded(.down)), Int(lineHeight.rounded(.up)), Int(shortHeight.rounded(.up)),
                          PercentFont.height(percentFull), Int(readingsHeight.rounded(.up)), 1, keepLine: display.pill.slowed)
@@ -96,6 +99,7 @@ struct ChargingHero: View {
             if plan.readings {
                 Color.clear.frame(height: CGFloat(plan.readingsGap))
                 tiles.id("charging-tiles")
+                if let below { below }
             }
         }
         .frame(height: area, alignment: .top)
@@ -108,6 +112,7 @@ struct ChargingHero: View {
             Color.clear.frame(height: CGFloat(ChargingFit.LINE_GAP_DP + PercentFont.height(percentFull)) + Self.under
                               + CGFloat(ChargingFit.READINGS_GAP_MIN_DP))
             tiles
+            if let below { below }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -119,8 +124,12 @@ struct ChargingHero: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lineHeight = $0 }
             pillLine(ChargingText.charging).fixedSize()
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shortHeight = $0 }
-            tiles.fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { readingsHeight = $0 }
+            VStack(spacing: 0) {
+                tiles
+                if let below { below }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { readingsHeight = $0 }
         }
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }

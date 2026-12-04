@@ -62,7 +62,6 @@
     <string name="ios_failure_owner_check">The owner check didn\'t finish</string>
     <string name="ios_failure_unrecognised">This scooter\'s serial isn\'t one Volt recognises</string>
     <string name="ios_failure_not_expected">This isn\'t the saved scooter (its serial is different)</string>
-    <string name="ios_failure_firmware">This scooter\'s firmware encrypts its replies, which Volt doesn\'t support yet</string>
     <string name="ios_failure_write">Sending to the scooter failed</string>
     <string name="ios_failure_write_timeout">The scooter stopped answering</string>
     <string name="ios_failure_change_not_confirmed">The scooter didn\'t confirm a change in time</string>
@@ -110,6 +109,10 @@
     <string name="ios_about_bluetooth">Bluetooth</string>
     <string name="ios_about_license_saira">Saira typeface\nCopyright 2020 The Saira Project Authors. SIL Open Font License 1.1; not covered by the app\'s MIT licence.</string>
     <string name="ios_about_license_protocol">Protocol research reference\npepperonas/navee-st3-pro, MIT License.</string>
+    <!-- About & permissions' Notifications row: what Volt's notifications are for on the iPhone (Android's line names the
+         recording notification's Stop, which on the iPhone is the Live Activity, a separate permission). -->
+    <string name="ios_about_notifications_sub">Ride, charging and maintenance alerts</string>
+    <string name="ios_about_license_photos">UT5 MAX, N65i and ST3 Pro photos\n© NAVEE; not covered by app licence.</string>
     <!-- A notification planned for the moment a ride's automatic end falls due while iOS keeps Volt suspended: the ride is
          ended as of then at Volt's next wake. It says only that the ride ended; the notice for the stop replaces it. -->
     <string name="ios_ride_ended_auto_notice">Ride ended automatically</string>
@@ -138,4 +141,6 @@
     <string name="ios_setup_qr_not_key">That QR code doesn\'t hold an owner key.</string>
     <string name="ios_setup_shared_unsupported">Shared-rider keys can\'t be used on iPhone yet. Use the owner\'s key.</string>
     <string name="ios_setup_pick_saved">Already saved. Use it from My scooters.</string>
+    <string name="ios_charge_live_off">Live Activities are off</string>
+    <string name="ios_charge_live_perm">Live Activities are off for Volt in Settings, so the live charging card can\'t show.</string>
 </resources>
