@@ -136,6 +136,17 @@ extension L {
     // MARK: Home's recording moment (RecordingView, HubText)
     static var rideMomentTrip: String { TextCatalog.string("riding_label_trip") }
     static var rideMomentBattery: String { TextCatalog.string("hub_just_back_battery") }
+    /// HubText.recordingRange(full) and recordingSpeed(full): the Range cell's and the ribbon's names, full then short.
+    static var rideMomentRange: [String] { [TextCatalog.string("hub_recording_range"), TextCatalog.string("hub_recording_range_short")] }
+    static var rideMomentSpeed: [String] { [TextCatalog.string("hub_recording_speed"), TextCatalog.string("hub_recording_speed_short")] }
+    /// HubText.recordingSpeedNow: "16.8 mph now".
+    static func rideMomentSpeedNow(_ speed: String) -> String { TextCatalog.string("hub_recording_speed_now", speed) }
+    /// HubText.recordingOpenRiding: the Ride page's own words.
+    static var rideOpenRiding: String { TextCatalog.string("hub_ride_open_riding") }
+    /// HubText.recordingSaved: riding mode's "Ride saved", in place of "Recording" while Home holds the stopped ride.
+    static var rideSaved: String { TextCatalog.string("riding_status_ride_saved") }
+    /// HubText.recordingRangeSpoken: "about 23 mi", the parked card's words for the same figure.
+    static func rideMomentAbout(_ figure: String) -> String { TextCatalog.string("dashboard_about", figure) }
     static var rideScooterOff: String { TextCatalog.string("ble_status_scooter_off") }
     static var rideReconnecting: String { TextCatalog.string("riding_status_reconnecting") }
     static var rideNotConnected: String { TextCatalog.string("riding_status_not_connected_seen_compact") }

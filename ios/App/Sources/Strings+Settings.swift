@@ -27,5 +27,20 @@ extension L {
     static var aboutLicenses: String { TextCatalog.string("more_about_licenses") }
     static var licenseSaira: String { TextCatalog.string("ios_about_license_saira") }
     static var licenseProtocol: String { TextCatalog.string("ios_about_license_protocol") }
+    static var licensePhotos: String { TextCatalog.string("ios_about_license_photos") }
+    static var aboutLocation: String { TextCatalog.string("more_about_location") }
+    static var aboutLocationSub: String { TextCatalog.string("more_about_location_sub") }
+    static var aboutNotifications: String { TextCatalog.string("more_about_notifications") }
+    /// What Volt's notifications do on the iPhone (the recording's Stop is the Live Activity, apart from notifications).
+    static var aboutNotificationsSubIos: String { TextCatalog.string("ios_about_notifications_sub") }
+    static var aboutYourData: String { TextCatalog.string("more_about_your_data") }
+    static var aboutDataNote: String { TextCatalog.string("more_about_data_note") }
+    static var aboutConnect: String { TextCatalog.string("more_about_connect") }
+    static var permissionAllowed: String { TextCatalog.string("more_permission_allowed") }
+    static var permissionNotAllowed: String { TextCatalog.string("more_permission_not_allowed") }
+    static var permissionApproximate: String { TextCatalog.string("more_permission_approximate") }
+    static var noticesView: String { TextCatalog.string("more_notices_view") }
+    static var noticesFull: String { TextCatalog.string("more_notices_full") }
+    static var noticesUnreadable: String { TextCatalog.string("more_notices_unreadable") }
     static func settingsFooter(_ version: String) -> String { TextCatalog.string("more_footer", version) }
 }

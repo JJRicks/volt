@@ -62,9 +62,12 @@ struct DeveloperOptionsView: View {
                     set: { if $0 { model.startSimulation() } else { model.exitSimulation() } }))
             }
             if on {
+                // MoreScreen.developerOptions: the simulation's footnote in Ui's orange.
                 Text(L.simulationActive)
                     .font(VoltType.caption.font)
-                    .foregroundStyle(VoltPalette.muted)
+                    .foregroundStyle(RidingColors.orange)
+                    .padding(.horizontal, 4)
+                    .accessibilityIdentifier("developer-simulation-status")
             }
         }
         .navigationTitle("")
@@ -97,17 +100,64 @@ struct SettingsGroup<Content: View>: View {
     }
 }
 
+/// Which of Android's row sizes a settings row takes.
+enum SettingsRowStyle {
+    /// Ui.settingRow (Ui.java:666-667): 56 dp at least, 10 dp above and below.
+    case setting
+    /// A row of Settings' index (MoreScreen.indexRow: SettingsRows.MIN_HEIGHT_DP 48, PAD_DP 8).
+    case index
+    /// MoreScreen.row, the rows of Settings' own pages (About & permissions, My scooters' Connection & recording):
+    /// 58 dp at least, 9 dp above and below, with a 34 dp icon tile when it names one.
+    case more
+
+    var minHeight: CGFloat {
+        switch self {
+        case .setting: return VoltMetrics.rowMinHeight
+        case .index: return VoltMetrics.indexRowMinHeight
+        case .more: return VoltMetrics.moreRowMinHeight
+        }
+    }
+
+    var paddingVertical: CGFloat {
+        switch self {
+        case .setting: return VoltMetrics.rowPaddingVertical
+        case .index: return VoltMetrics.indexRowPaddingVertical
+        case .more: return VoltMetrics.moreRowPaddingVertical
+        }
+    }
+}
+
+/// MoreScreen.RowIcon: a row's glyph, Android's own line icon at 54% of a 34 dp square with 10 dp corners, in the
+/// accent, on the page colour in dark mode and the raised colour in light.
+struct MoreRowIcon: View {
+    let key: String
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VoltLineIcon(key: key, size: VoltMetrics.moreRowIcon * 0.54)
+            .foregroundStyle(VoltPalette.accent)
+            .frame(width: VoltMetrics.moreRowIcon, height: VoltMetrics.moreRowIcon)
+            .background(RoundedRectangle(cornerRadius: VoltMetrics.rowIconRadius, style: .continuous)
+                .fill(scheme == .dark ? VoltPalette.background : VoltPalette.raised))
+            .accessibilityHidden(true)
+    }
+}
+
 struct SettingsLinkRow: View {
     let title: String
     var subtitle: String? = nil
     var value: String? = nil
     var valueColor: Color = VoltPalette.muted
+    var style: SettingsRowStyle = .setting
+    /// The row's icon tile (MoreScreen.row's iconKey), if it has one.
+    var icon: String? = nil
     let route: Route
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         NavigationLink(value: route) {
             HStack(spacing: VoltMetrics.rowIconGap) {
+                if let icon { MoreRowIcon(key: icon) }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(VoltType.body.font)
@@ -135,10 +185,10 @@ struct SettingsLinkRow: View {
                     .foregroundStyle(VoltPalette.muted)
                     .accessibilityHidden(true)
             }
-            // Ui.settingRow (Ui.java:666-667) in Ui.groupCard's 12 dp sides: 10 dp above and below, 56 dp at least.
+            // In Ui.groupCard's 12 dp sides, at the row style's height and padding.
             .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
-            .padding(.vertical, VoltMetrics.rowPaddingVertical)
-            .frame(minHeight: VoltMetrics.rowMinHeight)
+            .padding(.vertical, style.paddingVertical)
+            .frame(minHeight: style.minHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -149,6 +199,9 @@ struct SettingsToggleRow: View {
     let title: String
     /// Android's caption under the row's title (preferenceToggle's sub-line), if any.
     var subtitle: String? = nil
+    var style: SettingsRowStyle = .setting
+    /// The row's icon tile (MoreScreen.toggleRow's iconKey), if it has one.
+    var icon: String? = nil
     @Binding var isOn: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -168,11 +221,18 @@ struct SettingsToggleRow: View {
         }
         .tint(VoltPalette.accent)
         .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
-        .padding(.vertical, VoltMetrics.rowPaddingVertical)
-        .frame(minHeight: VoltMetrics.rowMinHeight)
+        .padding(.vertical, style.paddingVertical)
+        .frame(minHeight: style.minHeight)
     }
 
     private var label: some View {
+        HStack(spacing: VoltMetrics.rowIconGap) {
+            if let icon { MoreRowIcon(key: icon) }
+            words
+        }
+    }
+
+    private var words: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(VoltType.body.font)
