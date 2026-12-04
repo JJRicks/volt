@@ -212,6 +212,9 @@ extension ScooterConnection {
             words = TextCatalog.string("ble_change_rejected")
         case .notConfirmed(let feature, _, _) where ScooterConnection.securityFeatures.contains(feature):
             words = recheck == nil ? TextCatalog.string("ble_failed_not_confirmed") : nil
+        // Acknowledged but its readback can't be read: not confirmed either (ControlPanel's lock says the same).
+        case .acceptedUnreadable(let feature) where ScooterConnection.securityFeatures.contains(feature):
+            words = recheck == nil ? TextCatalog.string("ble_failed_not_confirmed") : nil
         case .cancelled(let feature, let reason) where ScooterConnection.securityFeatures.contains(feature):
             words = reason.map(CapabilityResolver.text) ?? TextCatalog.string("ble_result_cancelled")
         default:

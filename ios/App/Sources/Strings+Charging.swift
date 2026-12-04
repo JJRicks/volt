@@ -82,14 +82,13 @@ extension L {
     static var chargeInviteHide: String { TextCatalog.string("hub_charge_invite_hide") }
     static var chargeInviteIntro: String { TextCatalog.string("hub_charge_invite_intro") }
     static var notNow: String { TextCatalog.string("main_report_not_now") }
-    /// The sheet's points, in order; the first and last name the controls they point to (HubText.chargeInviteSteps).
-    /// The last names Export charge recordings, the row the iPhone has (its share sheet sends the file), until Email to
-    /// Volt lands on Charge history & recordings; then it names that row, as Android's does.
+    /// The sheet's points, in order; the first and last name the controls they point to (HubText.chargeInviteSteps): the
+    /// last, Charge history & recordings' Email to Volt, as Android's does (#780 r2).
     static var chargeInviteSteps: [String] {
         [TextCatalog.string("hub_charge_invite_step_record", recordThisCharge, autoRecord),
          TextCatalog.string("hub_charge_invite_step_any"), TextCatalog.string("hub_charge_invite_step_full"),
          TextCatalog.string("hub_charge_invite_step_nearby"),
-         TextCatalog.string("hub_charge_invite_step_send", chargeHistoryPageTitle, exportCharges)]
+         TextCatalog.string("hub_charge_invite_step_send", chargeHistoryPageTitle, chargeSendRow)]
     }
     /// Android's sub-line without its notifications clause: the iPhone's automatic recording doesn't need them (#730 r1 F06).
     static var autoRecordSub: String { TextCatalog.string("ios_charge_auto_record_sub") }

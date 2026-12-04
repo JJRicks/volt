@@ -558,10 +558,25 @@ public enum PrefsRegistry {
         Onboarding.tick.rule,
     ]
 
-    /// BackupRegistry.rule: the one rule for a stored key, or nil for an unregistered key.
+    /// BackupRegistry.rule: the one rule for a stored key, or nil for an unregistered key. The iPhone's own settings
+    /// (iPhoneRules) come after Android's.
     public static func rule(_ namespace: String, _ key: String) -> PrefRule? {
-        index(namespace, key).map { rules[$0] }
+        index(namespace, key).map { $0 < rules.count ? rules[$0] : iPhoneRules[$0 - rules.count] }
     }
+
+    /// The iPhone's own settings, which Android's BackupRegistry doesn't have (IOS-ANDROID-DIFFERENCES.md): stored,
+    /// backed up and restored like Android's under their rules; Android doesn't read them.
+    public enum IPhone {
+        /// Apple's map under the ride maps' routes (the iPhone's basemap switch).
+        public static let mapAppleEnabled = Pref<Bool>("app_settings", AppleMaps.enabledKey, .preferences, fallback: .boolean(false), reads: [])
+        /// Map on Home's last ride: Apple's map under the Just back card's route (the iPhone's card switch).
+        public static let mapAppleCard = Pref<Bool>("app_settings", AppleMaps.cardKey, .preferences, fallback: .boolean(false), reads: [])
+        /// The rider agreed to Apple's maps (the iPhone's online map consent).
+        public static let mapAppleExplained = Pref<Bool>("app_settings", AppleMaps.explainedKey, .preferences, fallback: .boolean(false), reads: [])
+    }
+
+    /// The iPhone's own rules, in a list of their own so `rules` stays Android's BackupRegistry rule for rule.
+    public static let iPhoneRules: [PrefRule] = [IPhone.mapAppleEnabled.rule, IPhone.mapAppleCard.rule, IPhone.mapAppleExplained.rule]
 
     /// The rule's position in BackupRegistry's order, or nil.
     public static func index(_ namespace: String, _ key: String) -> Int? {
@@ -591,7 +606,8 @@ public enum PrefsRegistry {
 
     static func indexAfresh(_ namespace: String, _ key: String) -> Int? {
         var found: Int?
-        for (i, rule) in rules.enumerated() where rule.namespace == namespace && rule.matches(key) {
+        // Android's rules, then the iPhone's own (their index runs on past Android's).
+        for (i, rule) in (rules + iPhoneRules).enumerated() where rule.namespace == namespace && rule.matches(key) {
             precondition(found == nil, "Two backup rules match \(namespace)/\(key)")
             found = i
         }

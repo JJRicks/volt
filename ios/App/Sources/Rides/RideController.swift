@@ -94,6 +94,8 @@ final class RideController: ObservableObject {
     var facts: () -> Facts = { Facts() }
     /// A charge recording's say on a ride started by hand (AppModel+Charging): nil lets it start, else the refusal's words.
     var chargeGate: (() -> String?)?
+    /// Release this scooter waits for the scooter's reply (AppModel+Release): no ride starts, automatic ones included.
+    var releaseWaiting: () -> Bool = { false }
 
     /// `root` holds rides, rides-held and rides-index (the app passes Application Support).
     init(root: URL, settings: UserDefaults, clock: SessionScheduler,
@@ -177,6 +179,9 @@ final class RideController: ObservableObject {
                 let summary = lib.activeSummary
                 DispatchQueue.main.async { [self] in
                     storageReady = true; storageFailed = false; opening = false
+                    // Link changes before this were left unobserved (linkChanged waits for the library): the link as it is
+                    // now is what the queue reads from here on.
+                    publishLink(facts())
                     active = summary
                     // A failed save there is handled as every failed stop (Retry save), and the ride isn't resumed over
                     // what that save may have written: no record steps until a stop succeeds.
@@ -203,6 +208,10 @@ final class RideController: ObservableObject {
     var loading_: Bool { loading }
     /// An open was asked for and none has succeeded yet (still opening, or failed): scooter changes wait.
     var awaitingLibrary: Bool { openAsked && !storageReady }
+    /// An open is under way and hasn't finished (it may still recover and resume a ride). Unlike awaitingLibrary, a
+    /// failed open ends it: the Compatibility check waits only for this (#788 r1 P3), so storage that won't open
+    /// never refuses it for good.
+    var openingLibrary: Bool { opening && !storageReady }
     private var openAsked = false
     /// A recent-rides load asked for while the library was opening without one (F05).
     private var recentAsked = false
@@ -238,6 +247,9 @@ final class RideController: ObservableObject {
     @discardableResult
     func stop() -> Outcome {
         guard recording else { return .notRecording }
+        // The rider's hold is kept with the scooter the link shows now (keepRiderHold reads linkNow on the queue): a
+        // stop before any link change since the library opened (a recovered ride, the scooter not back yet) still has it.
+        publishLink(facts())
         let now = clock.nowMs, wall = wallClock()
         var failed = false
         // Retry save after a stale recovery's failed save ends the ride where that recovery would have (its last row,
@@ -463,17 +475,23 @@ final class RideController: ObservableObject {
         let look = RideRecorder.AutoStartLook(linkUp: f.link.connected && !f.simulating, generation: f.generation, switchedOff: f.link.switchedOff,
                                               transport: f.transport, riderDisconnects: f.riderDisconnects, ownPause: f.ownPause,
                                               speedRaw: f.speedRaw, speedSampleMs: f.speedMs, profile: f.profile, liveCharging: f.liveCharging,
-                                              movingFast: f.movingFast, enabled: enabled, canStart: f.ready && f.profile != nil,
+                                              movingFast: f.movingFast, enabled: enabled, canStart: f.ready && f.profile != nil && !releaseWaiting(),
                                               chargeRecording: f.chargeRecording, simulating: f.simulating)
         let label = defaultName(f)
         let zone = timeZone().identifier
         let wall = wallClock()
+        // A look that could start a ride is under way until the queue has answered it: Release waits for it (#761 r2 F04).
+        let couldStart = look.enabled && look.canStart
+        if couldStart { autoStartsUnderWay += 1 }
         queue.async { [self] in
+            defer { if couldStart { DispatchQueue.main.async { [self] in autoStartsUnderWay -= 1 } } }
             // Where the start is made: the link as the main thread last saw it, so a simulation started or a link lost
             // since this look was queued holds the start.
             var checked = look
             let link = linkNow()
             if link.simulating || !link.ready || link.profile != look.profile { checked.canStart = false; checked.simulating = link.simulating }
+            // A Release sent since this look was queued holds the start too (#761 r1 F02).
+            if link.releaseWaiting { checked.canStart = false }
             // A charge recording started (or ended) since this look was queued counts as it is now (#730 r2 F04).
             checked.chargeRecording = link.chargeRecording
             guard recorder?.observeAutoStart(checked, monoMs: now, wallMs: wall, label: { label }, timeZone: zone) != nil else { return }
@@ -483,20 +501,35 @@ final class RideController: ObservableObject {
 
     /// The link's state as the main thread last saw it (simulating, ready, the selected scooter, a charge recording),
     /// read on the queue.
-    private struct LinkNow { var simulating = false, ready = false, chargeRecording = false; var profile: String? }
+    private struct LinkNow { var simulating = false, ready = false, chargeRecording = false, releaseWaiting = false; var profile: String? }
     private var linkSnapshot = LinkNow()
     private let linkLock = NSLock()
+    private var publishes = 0
     private func publishLink(_ f: Facts) {
         linkLock.lock()
-        linkSnapshot = LinkNow(simulating: f.simulating, ready: f.ready, chargeRecording: f.chargeRecording, profile: f.profile)
+        publishes += 1
+        linkSnapshot = LinkNow(simulating: f.simulating, ready: f.ready, chargeRecording: f.chargeRecording, releaseWaiting: releaseWaiting(),
+                               profile: f.profile)
         linkLock.unlock()
     }
     /// A charge recording started or ended (AppModel+Charging): an automatic start already queued sees it.
     func chargeRecordingChanged(_ recording: Bool) {
         linkLock.lock(); linkSnapshot.chargeRecording = recording; linkLock.unlock()
     }
+    /// Automatic starts that could begin a ride, queued and not yet answered (main thread): Release refuses meanwhile, so
+    /// no ride starts on a link a Release is about to end (AppModel.releaseRefusal).
+    var autoStartsUnderWay = 0
+    var autoStartUnderWay: Bool { autoStartsUnderWay > 0 }
+
+    /// A Release began or stopped waiting for the scooter's reply (AppModel+Release): an automatic start already queued sees it.
+    func releaseWaitingChanged(_ waiting: Bool) {
+        linkLock.lock(); linkSnapshot.releaseWaiting = waiting; linkLock.unlock()
+    }
     /// Tests: whether a queued automatic start would see a charge recording now.
     var queuedStartSeesChargeRecording: Bool { linkNow().chargeRecording }
+    /// Tests: whether a queued automatic start would see a waiting Release now.
+    var queuedStartSeesReleaseWaiting: Bool { linkNow().releaseWaiting }
+    private var publishCount: Int { linkLock.lock(); defer { linkLock.unlock() }; return publishes }
     private func linkNow() -> LinkNow { linkLock.lock(); defer { linkLock.unlock() }; return linkSnapshot }
 
     /// beginRide + noteRideStart: the ride for the selected scooter, named now.
@@ -586,9 +619,19 @@ final class RideController: ObservableObject {
     private func keepRiderHold() {
         let settings = self.settings
         autoStartPolicy.recordHoldChanged = { [weak self] held in
+            let profile = held ? self?.linkNow().profile : nil
+            self?.noteHold((held ? "held:" + (profile ?? "no-profile") : "released") + " pubs:" + String(self?.publishCount ?? -1))
             if !held { settings.removeObject(forKey: RideController.riderHoldKey) }
-            else if let profile = self?.linkNow().profile { settings.set(profile, forKey: RideController.riderHoldKey) }
+            else if let profile { settings.set(profile, forKey: RideController.riderHoldKey) }
         }
+    }
+    /// The hold's changes as they happened, each with the scooter its key went to and the link looks published so far
+    /// (tests' diagnostics: the last 8).
+    var holdTrace: [String] { holdTraceLock.lock(); defer { holdTraceLock.unlock() }; return trace }
+    private var trace: [String] = []
+    private let holdTraceLock = NSLock()
+    private func noteHold(_ s: String) {
+        holdTraceLock.lock(); trace = Array((trace + [s]).suffix(8)); holdTraceLock.unlock()
     }
     /// A relaunch took back this scooter's connection: a hold the rider set on it holds again.
     func restoreRiderHold(for scooter: String) {

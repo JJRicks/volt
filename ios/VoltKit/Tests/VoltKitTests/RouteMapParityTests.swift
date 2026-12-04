@@ -1,5 +1,6 @@
 // Replays ios/Parity/route-map-v1.json (tests/ParityExportRouteMap.java): RouteSpeedScale's source, top, per-point speeds
-// and colours, labels and the power ramp's top; RoutePopupPlacement; SelectorWrap. Plain arithmetic only, so every
+// and colours, labels and the power ramp's top; RoutePopupPlacement; SelectorWrap; MapStyle and
+// JustBackBasemap.summary (AppleMaps.summary). Plain arithmetic only, so every
 // value is compared bit for bit.
 import Foundation
 import XCTest
@@ -105,5 +106,67 @@ final class RouteMapParityTests: XCTestCase {
             XCTAssertEqual(SelectorWrap.balancedColumns(count, natural, available, word), int(r[6]), "balanced \(r)")
             XCTAssertEqual(SelectorWrap.rows(count, columns), int(r[7]), "rows \(r)")
         }
+    }
+
+    func testMapStyleMatchesJava() throws {
+        let style = try json()["style"] as! [String: Any]
+        let states = style["states"] as! [[Any]]
+        for r in states {
+            let stored = r[0] as? String, theme = bool(r[1])
+            XCTAssertEqual(MapStyle.dark(stored, darkTheme: theme), bool(r[2]), "dark \(r)")
+            XCTAssertEqual(MapStyle.picked(stored), bool(r[3]), "picked \(r)")
+            XCTAssertEqual(MapStyle.flipped(stored, darkTheme: theme), r[4] as! String, "flipped \(r)")
+        }
+        XCTAssertEqual(states.count, 12)
+        XCTAssertEqual([MapStyle.pick(false), MapStyle.pick(true)], style["pick"] as! [String])
+        for r in style["shown"] as! [[Any]] { XCTAssertEqual(MapStyle.shown(rideMaps: bool(r[0]), card: bool(r[1])), bool(r[2])) }
+        let beside = style["beside"] as! [[Any]]
+        for r in beside {
+            XCTAssertEqual(MapStyle.beside(width: int(r[0]), gap: int(r[1]), inset: int(r[2]), basemap: int(r[3]), style: int(r[4])), bool(r[5]), "beside \(r)")
+        }
+        XCTAssertEqual(beside.count, 300)
+    }
+
+    func testSummaryMatchesJava() throws {
+        let rows = try json()["summary"] as! [[Any]]
+        for r in rows {
+            XCTAssertEqual(AppleMaps.summary(rideMaps: bool(r[0]), card: bool(r[1]), provider: "Apple Maps", off: "Off", home: "Last ride"), r[2] as! String)
+        }
+        XCTAssertEqual(rows.count, 4)
+    }
+
+    /// Within 1e-9 relative: box and world go through log and tan, whose last bits differ between platforms.
+    private func near(_ a: Double, _ b: Double) -> Bool { a == b || abs(a - b) <= 1e-9 * max(abs(a), abs(b)) }
+
+    func testJustBackBasemapMatchesJava() throws {
+        let j = try json()["justBack"] as! [String: Any]
+        let boxes = j["boxes"] as! [[Any]]
+        for r in boxes {
+            let lat = (r[0] as! [Any]).map(d), lon = (r[1] as! [Any]).map(d), want = (r[2] as! [Any]).map(d)
+            let got = try XCTUnwrap(JustBackBasemap.box(lat, lon))
+            XCTAssert(zip(got, want).allSatisfy { near($0, $1) }, "box \(got) vs \(want)")
+        }
+        XCTAssertEqual(boxes.count, 120)
+        XCTAssertNil(JustBackBasemap.box([], []))
+        for r in j["world"] as! [[Any]] {
+            let outline = [float(r[0]), float(r[1])], scale = float(r[2])
+            let box = [d(r[3]), d(r[4]), d(r[5]), d(r[6])]
+            let world = JustBackBasemap.world(outline, box, scale, 128)
+            XCTAssert(near(world, d(r[7])), "world \(r)")
+            XCTAssertEqual(JustBackBasemap.tileZoom(d(r[7]), 128, 19), int(r[8]), "zoom \(r)")
+        }
+        for r in j["zoom"] as! [[Any]] {
+            XCTAssertEqual(JustBackBasemap.tileZoom(d(r[0]), 128, int(r[1])), int(r[2]), "zoom \(r)")
+        }
+        let touches = j["touches"] as! [[Any]]
+        var hits = 0
+        for r in touches {
+            let outline = (r[0] as! [Any]).map(float)
+            let rect = [float(r[4]), float(r[5]), float(r[6]), float(r[7])]
+            let hit = JustBackBasemap.touches(outline, float(r[1]), float(r[2]), float(r[3]), rect, 7)
+            XCTAssertEqual(hit, bool(r[8]), "touches \(r)")
+            if hit { hits += 1 }
+        }
+        XCTAssert(hits > 40 && hits < touches.count - 40, "both answers swept: \(hits) of \(touches.count)")
     }
 }
