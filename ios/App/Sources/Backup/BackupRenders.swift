@@ -68,7 +68,7 @@ enum BackupRenders {
         defaults.removePersistentDomain(forName: suite)
         return try AppBackupStorage(root: root, defaults: defaults, scooters: SavedScooterStore(storage: InMemoryScooterListStorage()),
                                     secrets: InMemorySecretBackend(), versionCode: AppBackup.ANDROID_VERSION_CODE,
-                                    history: FixtureHistoryDatabase(), layouts: RefusingLayoutReader())
+                                    history: FixtureHistoryDatabase(), layouts: DashboardTransferLayoutReader())
     }
 
     /// The source phone's complete backup: "Fold UT5" (with the made-up key) and "Spare", three rides, a few settings.
