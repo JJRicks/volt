@@ -82,8 +82,15 @@ final class SecurityScreensTests: XCTestCase {
         clock.advance(100)
     }
 
-    /// Runs the main queue (the release's completion is posted there).
-    private func flushMain() { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    /// Runs the main queue until everything posted to it before now has run (a release's completion is posted there),
+    /// 30 s at most. A fixed spin isn't enough: one run-loop wake-up serves a due timer or the main queue, not both, so
+    /// on a slow runner a slow timer can use up a short spin before the queue is served (GitHub's run of 7162c443).
+    private func flushMain() {
+        var drained = false
+        DispatchQueue.main.async { drained = true }
+        let end = Date().addingTimeInterval(30)
+        while !drained && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    }
 
     private func securityFrames() -> [[UInt8]] {
         transport.scooter.written.compactMap { f -> [UInt8]? in
