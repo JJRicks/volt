@@ -40,6 +40,10 @@ struct SetupConnectView: View {
             if let notice = session.notice {
                 Text(notice).font(VoltType.body.weight(.semibold).font).foregroundStyle(VoltPalette.text)
             }
+            // Above the scan list, which at large text fills the screen: a refused pick is seen where it was made.
+            if session.scooterID == nil, let error = session.error {
+                Text(error).font(VoltType.body.weight(.semibold).font).foregroundStyle(VoltPalette.accentText)
+            }
             if session.scooterID == nil {
                 SetupScanList(pick: pick)
             } else if let connection {
@@ -49,7 +53,7 @@ struct SetupConnectView: View {
                     if router.path.last != .setup(.done) { router.path.append(.setup(.done)) }
                 }
             }
-            if let error = session.error {
+            if session.scooterID != nil, let error = session.error {
                 Text(error).font(VoltType.body.weight(.semibold).font).foregroundStyle(VoltPalette.accentText)
             }
         }
@@ -73,29 +77,23 @@ struct SetupConnectView: View {
         session.error = nil
         session.notice = nil
         if let why = model.scooterChangeUnavailable() { session.error = why; return nil }
-        if let reused = reuseOrRelease(s, key: key, model: model, session: session) {
-            if session.fromAccount { AppBackupStorage.keyRouteSaved(defaults: model.settings, reused.id, route: KeyRoute.ACCOUNT_ID) }
-            session.scooterID = reused.id
-            model.connect(reused.id, addPick: s.id, fresh: true)
-            return reused
-        }
-        // The account number's key for a scooter already saved: the same key connects that scooter, saving nothing;
-        // a different one is refused with words. Nothing is added or replaced either way.
-        if session.fromAccount, let saved = savedOther(s, model: model, session: session) {
-            let name = model.displayName(saved)
-            guard model.keys.keyText(for: saved.id) == OwnerKeyText.normalize(key) else {
-                session.error = SetupText.accountOtherKey(name)
-                return nil
-            }
-            session.notice = SetupText.accountAlready(name)
-            session.scooterID = saved.id
-            model.connect(saved.id, addPick: s.id, fresh: true)
-            return saved
+        // A scooter already saved is decided before this setup's own earlier scooter is reused or released, so that
+        // one is never pointed at a saved scooter. The account number's key: AccountKeyPick (this setup's own scooter
+        // goes on below: reused for the same key, else kept aside by reuseOrRelease).
+        let own = unaccepted(session.createdID, model: model)?.id
+        if session.fromAccount, let pick = AccountKeyPick.of(s, key: key, model: model, excluding: own) {
+            return accountPick(s, pick, key: key, model: model, session: session)
         }
         // Setup never adds a key to a scooter someone already saved (the list greys those out).
         guard !savedElsewhere(s, model: model, session: session) else {
             session.error = SetupText.pickSaved
             return nil
+        }
+        if let reused = reuseOrRelease(s, key: key, model: model, session: session) {
+            if session.fromAccount { AppBackupStorage.keyRouteSaved(defaults: model.settings, reused.id, route: KeyRoute.ACCOUNT_ID) }
+            session.scooterID = reused.id
+            model.connect(reused.id, addPick: s.id, fresh: true)
+            return reused
         }
         let id = UUID()
         let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
@@ -115,12 +113,6 @@ struct SetupConnectView: View {
         session.scooterID = scooter.id
         model.connect(scooter.id, addPick: s.id, fresh: true)
         return scooter
-    }
-
-    /// The saved scooter other than this setup's own unaccepted one that this sighting is, if any.
-    static func savedOther(_ s: ScanSighting, model: AppModel, session: SetupSession) -> SavedScooter? {
-        let own = unaccepted(session.createdID, model: model)?.id
-        return model.saved.first { $0.id != own && ScooterMatcher.match(s.candidate, among: [$0]) != nil }
     }
 
     /// A scooter another saved profile claims (setup never adds a key to it). This setup's own scooter that no owner
@@ -156,7 +148,10 @@ struct SetupConnectView: View {
         }
         let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
         let record = records.get(NewOwnerKey.key(created.id.uuidString))
-        let removable = record == nil || NewOwnerKey.removable(offered: NewOwnerKey.offered(record), accepted: false)
+        // A key from an account number may be on an unowned scooter whose reply was lost (it takes the first owner key
+        // it hears), so, like a made key that was offered, it is never deleted here: no owner-key lockout.
+        let accountKey = AppBackupStorage.keyRoute(defaults: model.settings, created.id) == KeyRoute.ACCOUNT_ID
+        let removable = !accountKey && (record == nil || NewOwnerKey.removable(offered: NewOwnerKey.offered(record), accepted: false))
         if removable && !model.keys.hasPending(for: created.id) {
             try? model.keys.remove(for: created.id)
             model.store.remove(created.id)

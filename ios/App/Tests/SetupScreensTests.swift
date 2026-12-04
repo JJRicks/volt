@@ -628,7 +628,9 @@ final class SetupScreensTests: XCTestCase {
     func testAccountKeyDifferentFromTheSavedOne() {
         let clock = ManualScheduler()
         let m = model(clock)
-        let saved = SavedScooter(name: "Commuter", peripheralID: sighting.id, hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+        // Accepted before (its serial saved): its key is the scooter's, so another one is refused.
+        let saved = SavedScooter(name: "Commuter", peripheralID: sighting.id, hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382",
+                                 serial: "N2538000US0000001")
         m.store.put(saved)
         try! m.keys.save("860012345678", for: saved.id)
         let session = SetupSession()
@@ -672,5 +674,147 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertNil(session.notice)
         XCTAssertEqual(SetupStep.accountNumber.id, "account_number")
         XCTAssertTrue(AreaRegistry.shared.hasPage(Route.setup(.accountNumber).page), "the page opens (SetupArea)")
+    }
+
+    // MARK: #773 r1
+
+    private let sightingB = ScanSighting(id: UUID(), name: "NAVEE", rssi: -60, advertisedPid: "25382",
+                                         address: HardwareAddress(text: "02:00:00:00:00:02"))
+
+    /// F06: a key from an account number that went to a scooter whose reply was lost is never deleted when the rider
+    /// tries again (an unowned scooter takes the first owner key it hears). A typed key's profile still goes.
+    func testAnAccountKeyIsNeverDeletedOnARetry() {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let wrong = AccountNumberKey.key("12345679").key!, right = AccountNumberKey.key("12345678").key!
+        accountTransport(m, owner: wrong)
+        let session = SetupSession()
+        session.useAccount(wrong)
+        let first = SetupConnectView.add(sighting, model: m, session: session)!
+        // No reply comes (the link drops before the owner check's answer); the rider goes back with another number and
+        // picks another scooter.
+        drainMain()
+        session.useAccount(right)
+        let second = SetupConnectView.add(sightingB, model: m, session: session)!
+        XCTAssertNotEqual(second.id, first.id)
+        XCTAssertEqual(m.keys.keyText(for: first.id), wrong, "the key the first scooter may hold is kept")
+        let kept = m.store.scooter(first.id)!
+        XCTAssertNil(kept.peripheralID, "kept aside: it claims no scooter by identifier")
+        XCTAssertNil(kept.hardwareAddress)
+        XCTAssertEqual(m.keys.keyText(for: second.id), right)
+
+        // A typed key's unaccepted profile is still released, as before (the rider has that key).
+        let n = model(ManualScheduler())
+        n.makeTransport = { [sighting] _, scheduler in
+            SetupTransport(scheduler: scheduler as! ManualScheduler, owner: "000000000000", peripheral: sighting.id, address: sighting.address)
+        }
+        let typed = SetupSession()
+        typed.identityText = "8600 1234 5678"
+        let p = SetupConnectView.add(sighting, model: n, session: typed)!
+        typed.identityText = "8600 1234 5679"
+        _ = SetupConnectView.add(sightingB, model: n, session: typed)
+        XCTAssertNil(n.store.scooter(p.id))
+    }
+
+    /// F02: a mistyped number refused by the scooter can be corrected after leaving setup: the earlier profile, never
+    /// accepted, takes the right key the pending way (the wrong one stays until the scooter accepts the new one).
+    func testACorrectedNumberAfterLeavingSetup() {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let wrong = AccountNumberKey.key("12345679").key!, right = AccountNumberKey.key("12345678").key!
+        accountTransport(m, owner: right)
+        let first = SetupSession()
+        first.useAccount(wrong)
+        let p = SetupConnectView.add(sighting, model: m, session: first)!
+        drainMain(); clock.advance(3_000); drainMain()
+        guard case .stopped? = m.connection?.phase else { return XCTFail("refused") }
+        // Setup left and opened again: a new session knows nothing of the earlier one.
+        let again = SetupSession()
+        again.useAccount(right)
+        let picked = SetupConnectView.add(sighting, model: m, session: again)
+        XCTAssertEqual(picked?.id, p.id, "the same profile")
+        XCTAssertNil(again.error)
+        XCTAssertEqual(m.store.scooters.count, 1)
+        XCTAssertEqual(m.keys.keyText(for: p.id), wrong, "the old key stays until the new one is accepted")
+        XCTAssertEqual(m.keys.pendingKeyText(for: p.id), right)
+        drainMain(); clock.advance(3_000); drainMain()
+        XCTAssertEqual(m.connection?.phase, .ready)
+        XCTAssertEqual(m.keys.keyText(for: p.id), right, "accepted: the new key is the saved one")
+        XCTAssertEqual(AppBackupStorage.keyRoute(defaults: settings, p.id), KeyRoute.ACCOUNT_ID)
+    }
+
+    /// F03: a saved scooter with no key (restored from a backup without one) takes the account's key.
+    func testAKeylessSavedScooterTakesTheAccountKey() {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let key = AccountNumberKey.key("12345678").key!
+        let saved = SavedScooter(name: "Commuter", peripheralID: sighting.id, hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+        m.store.put(saved)
+        accountTransport(m, owner: key)
+        let session = SetupSession()
+        session.useAccount(key)
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, saved.id)
+        XCTAssertNil(session.error)
+        XCTAssertEqual(m.keys.keyText(for: saved.id), key)
+        drainMain(); clock.advance(3_000); drainMain()
+        XCTAssertEqual(m.connection?.phase, .ready)
+    }
+
+    /// F07: after a failed attempt, picking a scooter someone already saved never points this setup's own profile at it.
+    func testAFailedAttemptsProfileIsNeverPointedAtASavedScooter() {
+        let m = model(ManualScheduler())
+        m.makeTransport = { [sighting] _, scheduler in
+            SetupTransport(scheduler: scheduler as! ManualScheduler, owner: "000000000000", peripheral: sighting.id, address: sighting.address)
+        }
+        let b = SavedScooter(name: "Other", peripheralID: sightingB.id, hardwareAddress: "02:00:00:00:00:02", advertisedPid: "25382")
+        m.store.put(b)
+        try! m.keys.save("0A0B0C0D0E0F", for: b.id)
+        let session = SetupSession()
+        session.identityText = "8600 1234 5678"
+        let p = SetupConnectView.add(sighting, model: m, session: session)!
+        XCTAssertNil(SetupConnectView.add(sightingB, model: m, session: session))
+        XCTAssertEqual(session.error, SetupText.pickSaved)
+        XCTAssertEqual(m.store.scooter(p.id)?.hardwareAddress, "02:00:00:00:00:01", "not pointed at B")
+        XCTAssertEqual(m.keys.keyText(for: b.id), "0A0B0C0D0E0F")
+    }
+
+    /// F08: Add a scooter's owner-key form reaches the route; its save says and does what setup's pick does.
+    func testAddAScooterAccountRoute() {
+        XCTAssertTrue(AreaRegistry.shared.hasPage(Route.addAccount(UUID()).page))
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let key = AccountNumberKey.key("12345678").key!
+        // A scooter not saved yet: added with the key and the route word.
+        accountTransport(m, owner: key)
+        guard case .success(let added) = AccountKeyPick.add(sighting, key: key, name: "", model: m) else { return XCTFail("added") }
+        XCTAssertEqual(m.keys.keyText(for: added.id), key)
+        XCTAssertEqual(AppBackupStorage.keyRoute(defaults: settings, added.id), KeyRoute.ACCOUNT_ID)
+        // The same scooter again: Volt already has this key; nothing changes.
+        let pick = AccountKeyPick.of(sighting, key: key, model: m)
+        XCTAssertEqual(pick?.line(m)?.text, "Volt already has this key for UT5 MAX.")
+        XCTAssertEqual(pick?.line(m)?.ok, true)
+        guard case .success(let same) = AccountKeyPick.add(sighting, key: key, name: "", model: m) else { return XCTFail("same") }
+        XCTAssertEqual(same.id, added.id)
+        XCTAssertNil(m.keys.pendingKeyText(for: added.id))
+        // Once accepted (serial saved), another number's key is refused with words and nothing saved.
+        var accepted = m.store.scooter(added.id)!
+        accepted.serial = "N2538000US0000001"
+        m.store.put(accepted)
+        let other = AccountNumberKey.key("12345679").key!
+        XCTAssertEqual(AccountKeyPick.of(sighting, key: other, model: m)?.refused, true)
+        guard case .failure(let why) = AccountKeyPick.add(sighting, key: other, name: "", model: m) else { return XCTFail("refused") }
+        XCTAssertEqual(why.text, "Volt has a different key for UT5 MAX. Check the number. Nothing was saved.")
+        XCTAssertEqual(m.keys.keyText(for: added.id), key)
+        XCTAssertNil(m.keys.pendingKeyText(for: added.id))
+    }
+
+    /// F01: the "already has this key" line goes when the rider switches route.
+    func testTheNoticeGoesWithTheRoute() {
+        let session = SetupSession()
+        for change in [{ session.useTyped() }, { session.makeKey() }, { session.useMade("88A1B2C3D4E5") }, { session.useAccount("880000BC614E") }] {
+            session.notice = "x"
+            change()
+            XCTAssertNil(session.notice)
+        }
     }
 }

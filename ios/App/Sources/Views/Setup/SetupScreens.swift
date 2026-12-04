@@ -65,16 +65,16 @@ final class SetupSession: ObservableObject {
     /// The key the connect step adds the picked scooter with.
     var key: String? { madeKey ?? accountKey ?? SetupFlow.identity(identityText).key }
 
-    func makeKey() { madeKey = NewOwnerKey.generate(); accountKey = nil }
+    func makeKey() { madeKey = NewOwnerKey.generate(); accountKey = nil; notice = nil }
 
     /// Make a new owner key again in the same setup: the key this setup made already (Android's generatedProfile).
-    func useMade(_ key: String) { madeKey = key; accountKey = nil }
+    func useMade(_ key: String) { madeKey = key; accountKey = nil; notice = nil }
 
     /// A typed or scanned key replaces a made one that no scooter was offered yet.
-    func useTyped() { madeKey = nil; accountKey = nil }
+    func useTyped() { madeKey = nil; accountKey = nil; notice = nil }
 
     /// The key from the account number replaces a made or typed one.
-    func useAccount(_ key: String) { madeKey = nil; accountKey = key }
+    func useAccount(_ key: String) { madeKey = nil; accountKey = key; notice = nil }
 
     func reset() {
         path = .qr; identityText = ""; name = ""; unownedTicked = false; parkedTicked = false

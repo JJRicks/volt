@@ -19,6 +19,10 @@ final class SetupArea: VoltArea {
         for step in [SetupStep.path, .qr, .identity, .newKey, .connect, .done, .accountNumber] {
             r.page(Route.setup(step).page) { _ in SetupScreen(step: step) }
         }
+        // Add a scooter's account number page for the picked scooter (Route.addAccount).
+        r.page("settings.scooters.add.account") { route in
+            if let id = route.item.flatMap(UUID.init(uuidString:)) { SetupAccountNumberView(sightingID: id) }
+        }
         r.page("setup.find") { route in
             if let id = route.item.flatMap(UUID.init(uuidString:)) { SetupScreen(step: .find(id)) }
         }
