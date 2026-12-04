@@ -38,10 +38,8 @@ final class ServiceArea: VoltArea {
             // Compatibility test: "compat-page" not connected, "compat-results" (and "compat-preview") after a check on the
             // simulated scooter, "compat-invite" and "compat-picker" Help support your model's sheet (synthetic Model ID).
             router.path = [.service, .compatibility]
-            if s == "compat-invite" || s == "compat-picker" {
-                router.compatFlow = CompatFlow(model: "39991", scooter: nil, invite: s == "compat-invite", finished: nil)
-            }
-            guard s == "compat-results" || s == "compat-preview" else { return }
+            if s == "compat-invite" { router.compatFlow = CompatFlow(model: "39991", scooter: nil, invite: true, finished: nil) }
+            guard s == "compat-results" || s == "compat-preview" || s == "compat-picker" else { return }
             let c = model.startSimulation()
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                 // Every read answers (the simulated scooter leaves four silent), so the check ends after its 10 s window.
@@ -50,6 +48,12 @@ final class ServiceArea: VoltArea {
                     scooter.replies[.drive] = [0, 1, 2, 3, 4]; scooter.replies[.batterySerial] = [0] + Array(repeating: 0x30, count: 12)
                 }
                 _ = model.startCompatibilityCheck()
+            }
+            // "Which scooter is this?" from the finished check's Email to Volt.
+            if s == "compat-picker" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 16) {
+                    router.compatFlow = CompatFlow(model: "39991", scooter: c.scooterID, invite: false, finished: c.compatibilityReport())
+                }
             }
         }
         r.scene(where: { $0.hasPrefix("report") }, savedScooters: true) { s, model, router in

@@ -59,14 +59,17 @@ struct CompatibilityView: View {
                     .buttonStyle(VoltSecondaryButtonStyle()).accessibilityIdentifier("compat-preview")
                 }
             }
-            Text(L.compatFooter).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
-                .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4).padding(.top, 4)
+            // Android's footer (compat_footer) sends tries to Service › Experimental controls, which the iPhone doesn't have
+            // yet: it returns with them (IOS-ANDROID-DIFFERENCES.md).
         }
-        .onChange(of: running) { _, now in if now { preview = nil; refusal = nil } }
+        .onChange(of: running) { _, now in
+            if now { preview = nil; refusal = nil }
+            #if DEBUG
+            // Renders: the preview right under the identity once the check is done.
+            if !now && RenderSetup.current?.screen == "compat-preview", let r = c?.compatibilityReport() { expanded = []; preview = r }
+            #endif
+        }
         .sheet(item: $sharing) { r in ShareTextSheet(text: r.summary() + "\n" + r.json(), subject: "Volt compatibility report") { sharing = nil } }
-        #if DEBUG
-        .onAppear { if RenderSetup.current?.screen == "compat-preview", let r = c?.compatibilityReport() { preview = r } }
-        #endif
     }
 
     private func run() {
@@ -306,6 +309,7 @@ struct CompatFlowSheet: View {
     @State private var ready: CompatibilityReport?
     /// The owner closed it rather than finishing: the offer is asked again in three days.
     @State private var finished = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Group {
@@ -372,14 +376,21 @@ struct CompatFlowSheet: View {
     private var picker: some View {
         let primary: (label: String, enabled: Bool) = checking ? (L.reportNext, false) : ready == nil ? (L.commonTryAgain, true) : (L.reportNext, choice != nil)
         let line = checking ? L.reportChecking : ready == nil ? status : choice == nil ? L.reportCheckChoose : L.reportCheckFinished
+        let title = HStack(alignment: .firstTextBaseline) {
+            Text(L.reportWhich).font(VoltType.pageTitle.font).foregroundStyle(VoltPalette.text).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            Button(L.close) { dismiss() }.font(VoltType.button.font).foregroundStyle(VoltPalette.accentText)
+        }
+        .padding(.bottom, 10)
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(L.reportWhich).font(VoltType.pageTitle.font).foregroundStyle(VoltPalette.text).accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
-                Button(L.close) { dismiss() }.font(VoltType.button.font).foregroundStyle(VoltPalette.accentText)
+            // At the accessibility sizes the title and the search scroll away with the list, so it keeps the height.
+            if typeSize.isAccessibilitySize {
+                ScrollView { VStack(alignment: .leading, spacing: 0) { title; ModelPickerList(choice: $choice, scrolls: false) } }
+                    .scrollDismissesKeyboard(.immediately)
+            } else {
+                title
+                ModelPickerList(choice: $choice, scrolls: true)
             }
-            .padding(.bottom, 10)
-            ModelPickerList(choice: $choice)
             if !line.isEmpty {
                 HStack(spacing: 10) {
                     if checking { ProgressView().controlSize(.small) }
@@ -412,6 +423,8 @@ struct CompatFlowSheet: View {
 /// card of radio rows per series, with Not sure, and a typed name when it isn't listed (ModelPicker).
 struct ModelPickerList: View {
     @Binding var choice: ScooterModels.Choice?
+    /// The list scrolls on its own under a fixed search box; false when the sheet scrolls everything.
+    var scrolls = true
     @State private var query = ""
 
     var body: some View {
@@ -425,29 +438,33 @@ struct ModelPickerList: View {
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.surface))
                 .accessibilityLabel(L.modelSearchDescription)
                 .accessibilityIdentifier("model-search")
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
-                    if typed.isEmpty {
-                        SettingsGroup { radio(L.modelNotSure, .unsure, "model-unsure") }.padding(.top, 12)
-                    } else if ScooterModels.exact(typed) == nil {
-                        VoltSectionLabel(text: L.modelNotListed)
-                        SettingsGroup { radio(L.modelUseTyped(typed), .typedName(typed), "model-typed") }
-                    }
-                    ForEach(seriesGroups(matches), id: \.name) { s in
-                        VoltSectionLabel(text: CompatibilityText.seriesHeading(s.series))
-                        SettingsGroup {
-                            ForEach(Array(s.models.enumerated()), id: \.offset) { i, m in
-                                if i > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
-                                radio(m, .listed(m)!, "model-" + ScooterModels.fold(m))
-                            }
-                        }
+            if scrolls {
+                ScrollView { rows(typed, matches) }.scrollDismissesKeyboard(.immediately).accessibilityIdentifier("model-list")
+            } else {
+                rows(typed, matches).accessibilityIdentifier("model-list")
+            }
+        }
+    }
+
+    private func rows(_ typed: String, _ matches: [String]) -> some View {
+        LazyVStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
+            if typed.isEmpty {
+                SettingsGroup { radio(L.modelNotSure, .unsure, "model-unsure") }.padding(.top, 12)
+            } else if ScooterModels.exact(typed) == nil {
+                VoltSectionLabel(text: L.modelNotListed)
+                SettingsGroup { radio(L.modelUseTyped(typed), .typedName(typed), "model-typed") }
+            }
+            ForEach(seriesGroups(matches), id: \.name) { s in
+                VoltSectionLabel(text: CompatibilityText.seriesHeading(s.series))
+                SettingsGroup {
+                    ForEach(Array(s.models.enumerated()), id: \.offset) { i, m in
+                        if i > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
+                        radio(m, .listed(m)!, "model-" + ScooterModels.fold(m))
                     }
                 }
-                .padding(.bottom, 4)
             }
-            .scrollDismissesKeyboard(.immediately)
-            .accessibilityIdentifier("model-list")
         }
+        .padding(.bottom, 4)
     }
 
     private struct SeriesGroup { let name: String; let series: ScooterModels.Series; let models: [String] }
@@ -485,7 +502,6 @@ extension L {
     static var compatEmail: String { TextCatalog.string("compat_email") }
     static var compatPreviewReport: String { TextCatalog.string("compat_preview_report") }
     static var compatNoFinishedCheck: String { TextCatalog.string("compat_no_finished_check") }
-    static var compatFooter: String { TextCatalog.string("compat_footer") }
     static var compatConnectToCheck: String { TextCatalog.string("compat_connect_to_check") }
     static var compatConnect: String { TextCatalog.string("compat_connect") }
     static var compatModelNotCaptured: String { TextCatalog.string("compat_model_not_captured") }
