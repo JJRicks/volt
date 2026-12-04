@@ -132,7 +132,7 @@ struct VoltDashboard: View {
             if moment == .recording { HomeRecordingMoment(area: area) }
             // The charging view's own height, measured on a hidden copy: the area takes at least that.
             ChargingHero(display: charging ?? .layoutStandIn(), preferred: state.chargeTimePreferred, switchTime: {},
-                         below: charging == nil ? nil : AnyView(KeepOnHomeLines(hub: model.keepOn, minutesLeft: connection?.minutesLeft, shown: true)))
+                         below: charging == nil ? nil : AnyView(KeepOnHomeLines(hub: model.keepOn, minutesLeft: connection?.minutesLeft, shown: false)))
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chargingHeight = $0 }
                 .hidden()
