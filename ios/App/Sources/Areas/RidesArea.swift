@@ -67,11 +67,17 @@ final class RidesArea: VoltArea {
             model.rides.open()
             router.path = [.ride, .recording]
         }
-        r.scene(where: { ($0.hasPrefix("rides-") && $0 != "rides-all") || $0 == "home-recording" || $0 == "home-undo" || $0 == "phone-sensors-recording" },
+        r.scene(where: { ($0.hasPrefix("rides-") && $0 != "rides-all") || $0 == "home-recording" || $0 == "home-undo" || $0 == "phone-sensors-recording"
+                         || $0 == "home-just-back" },
                 savedScooters: true, options: { screen in
             try? FileManager.default.removeItem(at: ridesRoot)
             return AreaRegistry.ModelOptions(ridesRoot: ridesRoot) { model in
                 if screen == "rides-three" || screen == "rides-loading" { RenderRides.seed(ridesRoot) }
+                // Home's Just back: the newest ride ended 12 minutes ago, with its phone journal's route.
+                if screen == "home-just-back" {
+                    RenderRides.seedHistory(ridesRoot, newestAgoMs: 26 * 60_000)
+                    RenderPhoneHardware.seedPhoneRide(ridesRoot)
+                }
                 if screen == "rides-loading" { model.rides.beforeEachRead = { Thread.sleep(forTimeInterval: 1.2) } }
                 if screen == "phone-sensors-recording" { RenderPhoneHardware.prepare(screen, model) }
             }
@@ -91,7 +97,7 @@ final class RidesArea: VoltArea {
             let pushes = Timer(timeInterval: 1, repeats: true) { _ in
                 odometer += 1
                 // Home's recording moment: a speed that changes, so its ribbon draws a line (RecordingFit.trace).
-                let speed = s == "home-undo" ? 0 : s == "home-recording" ? Int(184 + 70 * sin(Double(odometer) / 6)) : 184
+                let speed = s == "home-undo" || s == "home-just-back" ? 0 : s == "home-recording" ? Int(184 + 70 * sin(Double(odometer) / 6)) : 184
                 transport?.ride(speedTenths: speed, odometerTenths: odometer)
                 model.rides.linkChanged()
             }
@@ -193,12 +199,12 @@ extension RenderRides {
 
     /// Renders only: five synthetic rides for All rides & compare, with readings that move (so the chart has shape),
     /// a Bluetooth gap in the newest, a name on two, and one too short for an energy figure.
-    static func seedHistory(_ root: URL) {
+    static func seedHistory(_ root: URL, newestAgoMs: Int64 = 2 * 3_600_000) {
         guard let library = try? RideLibrary(directory: root.appendingPathComponent("rides", isDirectory: true),
                                              heldDirectory: root.appendingPathComponent("rides-held", isDirectory: true)) else { return }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         let day: Int64 = 86_400_000
-        let starts: [Int64] = [now - 12 * day, now - 5 * day, now - 3 * day, now - day - 5 * 3_600_000, now - 2 * 3_600_000]
+        let starts: [Int64] = [now - 12 * day, now - 5 * day, now - 3 * day, now - day - 5 * 3_600_000, now - newestAgoMs]
         let minutes = [31, 1, 9, 22, 14]
         let names = ["", "", "Hill loop", "", "Commute home"]
         var ids: [String] = []
