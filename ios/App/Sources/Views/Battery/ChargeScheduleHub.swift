@@ -122,8 +122,9 @@ final class ChargeScheduleHub: ObservableObject {
 
     // MARK: actions (each answer is shown in Android's words)
 
-    func setManual(_ on: Bool) {
-        controller.setManualEnabled(on, { [weak self] in self?.answered($0) }, confirmed: { [weak self] in self?.startSent($0, doneBy: false) })
+    /// - Parameter say: also given the answer's words (Home's scheduled-charging tile shows them, as MainActivity.scheduleResult).
+    func setManual(_ on: Bool, say: ((String) -> Void)? = nil) {
+        controller.setManualEnabled(on, { [weak self] in self?.answered($0, say: say) }, confirmed: { [weak self] in self?.startSent($0, doneBy: false) })
         tick()
     }
     func setManualStart(_ wallMs: Int64) {
@@ -245,8 +246,11 @@ final class ChargeScheduleHub: ObservableObject {
     private var renderOnly = false
     #endif
 
-    private func answered(_ result: String?) {
-        if let result { message = ChargeScheduleText.shown(result) }
+    private func answered(_ result: String?, say: ((String) -> Void)? = nil) {
+        if let result {
+            message = ChargeScheduleText.shown(result)
+            if let say, let message { say(message) }
+        }
         tick()
     }
 
@@ -586,6 +590,7 @@ final class ChargeScheduleHub: ObservableObject {
             case .clockAccepted: guard w.feature == "clock_sync" else { return }; ok = true
             case .rejected(let f, _), .acceptedUnreadable(let f), .notConfirmed(let f, _, _): guard f == w.feature else { return }; ok = false
             case .cancelled(let f, _): guard f == w.feature else { return }; ok = false
+            case .release: return
             }
             waiting = nil
             // A cancelled change never went out; any other did (sent already ran when the frame left, if it was seen).

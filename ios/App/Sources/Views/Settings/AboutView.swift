@@ -3,8 +3,8 @@
 // scooter. Every row is MoreScreen.row: 58 dp, its 34 dp icon tile. Android's permission rows open Android's own pages;
 // the iPhone's open Volt's page in the iPhone's Settings (Notifications its notification page). The iPhone names its
 // Bluetooth permission "Bluetooth" where Android says "Nearby devices", as each system's Settings does.
-// Not here yet (work/ios-port/parity-p7-STATE.md): Online map (the iPhone has no online map) and Connection activity
-// (the iPhone keeps no command result log yet).
+// Your data's Online map opens Map settings (Apple's map on the iPhone). Not here yet (work/ios-port/parity-p7-STATE.md):
+// Connection activity (the iPhone keeps no command result log yet).
 
 import CoreBluetooth
 import CoreLocation
@@ -61,6 +61,9 @@ struct AboutView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.vertical, 7)
                     .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            SettingsGroup {
+                MapSettingsRow(title: L.aboutOnlineMap, defaults: model.settings, style: .more, icon: "map", identifier: "about-online-map")
             }
             SettingsGroup {
                 SettingsActionRow(title: L.aboutLicenses, style: .more, icon: "copy", identifier: "about-licenses") { licenses = true }

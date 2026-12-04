@@ -14,6 +14,11 @@ final class SimulatedTransport: ConnectionTransport {
     private var running = false
     private var generation = 0
     private let charge: SimulationScene.Charge
+    /// Developer options › Scene: applied at once. A reopen that builds a fresh simulated scooter (its lock, battery and
+    /// counters start over) starts in the charge's own scene again, never riding unlocked (#795 r1). Nil: that scene.
+    var sceneChoice: SimulationScene.Scene? {
+        didSet { if let sceneChoice { scene.scene = sceneChoice } }
+    }
 
     init(scheduler: SessionScheduler, charge: SimulationScene.Charge = SimulationScene.Charge()) {
         self.scheduler = scheduler
@@ -29,7 +34,10 @@ final class SimulatedTransport: ConnectionTransport {
     func open() {
         generation += 1
         running = true
-        if scene.scooter.closed { scene = SimulationScene(scheduler: scheduler, charge: charge) }
+        if scene.scooter.closed {
+            scene = SimulationScene(scheduler: scheduler, charge: charge)
+            sceneChoice = nil
+        }
         let g = generation
         events?.transportConnecting()
         scheduler.after(300) { [weak self] in

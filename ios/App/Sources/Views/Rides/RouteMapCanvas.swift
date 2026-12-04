@@ -4,7 +4,10 @@
 // gesture recogniser that the page's scroller waits for, so a touch that starts on the map never scrolls the page
 // (Android's requestDisallowInterceptTouchEvent on every touch down).
 //
-// No basemap and no network: the route draws on its own.
+// With Apple's map under it (RouteMapStack, RouteBasemap) the canvas is clear where Android draws its paper and grid,
+// its casing follows the map's style, and it keeps clear of Apple's logo and Legal link. Drawing is batched (one casing
+// path, one path per run of a colour, nothing off screen) and, while a point is inspected, the route is kept as an image
+// so a scrub redraws only the point and its popup (#793 review: about 3,600 fixes cost ~21 ms a frame unbatched).
 
 import SwiftUI
 import UIKit
@@ -15,11 +18,20 @@ final class RouteMapCanvas: UIView {
     /// The rider's distance units ("mi", "km", "dual"), for the scale chip and the popup.
     var units = "mi" { didSet { if units != oldValue { setNeedsDisplay() } } }
     private let touches = RouteTouchRecognizer()
+    /// Runs before each draw (RouteMapStack sets Apple's map to the route's area).
+    var beforeDraw: (() -> Void)?
+    /// Whether Apple's map is under the canvas, and drawn dark (MapStyle).
+    private(set) var basemap = false, mapDark = false
+    /// Apple's logo and Legal link, in this view's points: drawn around, their touches let through.
+    var keepClear: [CGRect] = [] { didSet { if keepClear != oldValue { setNeedsDisplay() } } }
+    /// The route, markers included, while a point is inspected: a scrub redraws only the point and its popup.
+    private var routeImage: (key: RouteKey, image: CGImage)?
 
     init(model: RouteMapModel) {
         self.model = model
         super.init(frame: .zero)
         isOpaque = true
+        backgroundColor = nil
         contentMode = .redraw
         isMultipleTouchEnabled = true
         touches.model = model
@@ -31,6 +43,19 @@ final class RouteMapCanvas: UIView {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    func setBasemap(_ on: Bool, dark: Bool) {
+        guard on != basemap || dark != mapDark else { return }
+        basemap = on; mapDark = dark
+        isOpaque = !on
+        setNeedsDisplay()
+    }
+
+    /// Touches on Apple's logo or Legal link go to them; every other touch is the route's.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard super.point(inside: point, with: event) else { return false }
+        return !keepClear.contains { $0.contains(point) }
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -53,8 +78,8 @@ final class RouteMapCanvas: UIView {
     /// Volt's map plate: near-black with light text in both themes, so it reads on any map (RouteMapView.paper / ink).
     private var plate: UIColor { color(0x161716, 0x111211) }
     private var ink: UIColor { color(0xFFFFFF, 0xF4F5F0) }
-    /// The paper is the theme's while there is no basemap (RouteMapView.darkPaper).
-    private var darkPaper: Bool { dark }
+    /// The paper is the map style's with a basemap, else the theme's (RouteMapView.darkPaper).
+    private var darkPaper: Bool { basemap ? mapDark : dark }
     /// The casing keeps every ramp value visible: white on dark paper, near-black on light.
     private var casing: UIColor { darkPaper ? .white : UIColor(hex: 0x20242C) }
 
@@ -70,20 +95,31 @@ final class RouteMapCanvas: UIView {
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext() else { return }
         model.fitIfNeeded()
+        beforeDraw?()
         let width = bounds.width, height = bounds.height
-        raised.setFill()
-        context.fill(bounds)
-        context.setStrokeColor(outline.cgColor)
-        context.setLineWidth(1)
-        var x: CGFloat = 0
-        while x < width { context.move(to: CGPoint(x: x + 0.5, y: 0)); context.addLine(to: CGPoint(x: x + 0.5, y: height)); x += 40 }
-        var y: CGFloat = 0
-        while y < height { context.move(to: CGPoint(x: 0, y: y + 0.5)); context.addLine(to: CGPoint(x: width, y: y + 0.5)); y += 40 }
-        context.strokePath()
-        drawRoute(context)
+        if basemap {
+            // Apple's map shows through; its logo and Legal link stay clear of everything drawn here.
+            context.clear(bounds)
+            if !keepClear.isEmpty {
+                let clip = CGMutablePath()
+                clip.addRect(bounds)
+                for r in keepClear { clip.addRect(r) }
+                context.addPath(clip)
+                context.clip(using: .evenOdd)
+            }
+        } else {
+            raised.setFill()
+            context.fill(bounds)
+            context.setStrokeColor(outline.cgColor)
+            context.setLineWidth(1)
+            var x: CGFloat = 0
+            while x < width { context.move(to: CGPoint(x: x + 0.5, y: 0)); context.addLine(to: CGPoint(x: x + 0.5, y: height)); x += 40 }
+            var y: CGFloat = 0
+            while y < height { context.move(to: CGPoint(x: 0, y: y + 0.5)); context.addLine(to: CGPoint(x: width, y: y + 0.5)); y += 40 }
+            context.strokePath()
+        }
         if let first = model.points.first, let last = model.points.last {
-            marker(context, first, TextCatalog.string("maps_route_marker_start"), start: true)
-            marker(context, last, TextCatalog.string("maps_route_marker_end"), start: false)
+            drawRouteAndMarkers(context, first, last)
             if model.selected >= 0 && model.selected < model.points.count {
                 let chosen = model.points[model.selected]
                 let center = point(chosen)
@@ -105,28 +141,120 @@ final class RouteMapCanvas: UIView {
 
     private func point(_ p: PhoneTrack.Point) -> CGPoint { CGPoint(x: model.screenX(p), y: model.screenY(p)) }
 
+    /// What the route's drawing depends on: an inspected point's scrub keeps all of it.
+    struct RouteKey: Equatable {
+        let zoom, centerX, centerY: Double
+        let size: CGSize
+        let scale: CGFloat
+        let metric: String
+        let darkPaper: Bool
+        let clear: [CGRect]
+    }
+
+    /// The route and its S and E markers: drawn straight in, or (while a point is inspected) from the kept image,
+    /// made again only when the view, colouring or style changes.
+    private func drawRouteAndMarkers(_ context: CGContext, _ first: PhoneTrack.Point, _ last: PhoneTrack.Point) {
+        let draw: (CGContext) -> Void = { c in
+            self.drawRoute(c)
+            self.marker(c, first, TextCatalog.string("maps_route_marker_start"), start: true)
+            self.marker(c, last, TextCatalog.string("maps_route_marker_end"), start: false)
+        }
+        guard model.selected >= 0 else { routeImage = nil; draw(context); return }
+        let scale = window?.screen.scale ?? traitCollection.displayScale
+        let key = RouteKey(zoom: model.zoom, centerX: model.centerX, centerY: model.centerY, size: bounds.size, scale: scale,
+                           metric: model.metric, darkPaper: darkPaper, clear: keepClear)
+        if routeImage?.key != key {
+            let format = UIGraphicsImageRendererFormat(for: traitCollection)
+            format.opaque = false
+            format.scale = scale
+            let image = UIGraphicsImageRenderer(size: bounds.size, format: format).image { draw($0.cgContext) }
+            routeImage = image.cgImage.map { (key, $0) }
+        }
+        guard let image = routeImage?.image else { draw(context); return }
+        // UIKit's context is flipped; CGContext.draw puts an image's origin at the bottom left.
+        context.saveGState()
+        context.translateBy(x: 0, y: bounds.height)
+        context.scaleBy(x: 1, y: -1)
+        context.draw(image, in: CGRect(origin: .zero, size: bounds.size))
+        context.restoreGState()
+    }
+
     /// Two passes: the 7 pt casing, then the 4 pt coloured line; a missing value's stretches join one dashed path.
-    private func drawRoute(_ context: CGContext) {
+    /// Batched (#793 review): the casing is one path, each run of one colour one path (round joins keep the per-segment
+    /// look), fixes under a stroke's width apart merged, and a segment wholly off screen skipped.
+    func drawRoute(_ context: CGContext) {
         let points = model.points
         guard points.count > 1 else { return }
         context.setLineCap(.round)
+        context.setLineJoin(.round)
+        let visible = bounds.insetBy(dx: -8, dy: -8)
+        var shown: [Bool] = Array(repeating: false, count: points.count)
+        let screen: [CGPoint] = points.map { point($0) }
+        func far(_ a: CGPoint, _ b: CGPoint, _ d: CGFloat) -> Bool { (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) >= d * d }
+        // The casing: one path; a fix within 0.75 pt of the last one kept adds nothing a stroke 7 pt wide could show.
+        let casingPath = CGMutablePath()
+        var casingEnd = -1, casingLast = CGPoint.zero
+        for i in 1..<points.count where model.drawn(i) {
+            let a = screen[i - 1], b = screen[i]
+            if max(a.x, b.x) < visible.minX || min(a.x, b.x) > visible.maxX || max(a.y, b.y) < visible.minY || min(a.y, b.y) > visible.maxY { continue }
+            shown[i] = true
+            if casingEnd != i - 1 {
+                // A break: the last stretch keeps its own end.
+                if casingEnd >= 0 && casingLast != screen[casingEnd] { casingPath.addLine(to: screen[casingEnd]) }
+                casingPath.move(to: a); casingLast = a
+            }
+            if far(casingLast, b, 0.75) { casingPath.addLine(to: b); casingLast = b }
+            casingEnd = i
+        }
+        if casingEnd >= 0 && casingLast != screen[casingEnd] { casingPath.addLine(to: screen[casingEnd]) }
+        context.setStrokeColor(casing.cgColor)
+        context.setLineWidth(7)
+        context.addPath(casingPath)
+        context.strokePath()
         let missing = CGMutablePath()
         var missingEnd = -1
-        for pass in 0..<2 {
-            for i in 1..<points.count where model.drawn(i) {
-                let a = point(points[i - 1]), b = point(points[i])
-                if pass == 1 && model.missing(i) {
-                    if missingEnd != i - 1 { missing.move(to: a) }
-                    missing.addLine(to: b)
-                    missingEnd = i
-                    continue
-                }
-                context.setStrokeColor(pass == 0 ? casing.cgColor : UIColor(hex: model.color(i)).cgColor)
-                context.setLineWidth(pass == 0 ? 7 : 4)
-                context.move(to: a); context.addLine(to: b)
-                context.strokePath()
-            }
+        context.setLineWidth(4)
+        // The coloured line: consecutive fixes closer than 1.5 pt merge into one stroke in the later fix's colour (what
+        // drawing each in turn leaves showing at that size), and consecutive strokes of one colour share a path.
+        var run = CGMutablePath(), runColor: UInt32 = 0, runLast: CGPoint?
+        func flush() {
+            guard runLast != nil else { return }
+            context.setStrokeColor(UIColor(hex: runColor).cgColor)
+            context.addPath(run)
+            context.strokePath()
+            run = CGMutablePath()
+            runLast = nil
         }
+        func add(_ a: CGPoint, _ b: CGPoint, _ color: UInt32) {
+            if runLast != nil && color != runColor { flush() }
+            if runLast != a { run.move(to: a) }
+            run.addLine(to: b)
+            runColor = color; runLast = b
+        }
+        var pendingA: CGPoint?, pendingB = CGPoint.zero, pendingColor: UInt32 = 0, pendingEnd = -1
+        func emit() {
+            guard let a = pendingA else { return }
+            add(a, pendingB, pendingColor)
+            pendingA = nil
+        }
+        for i in 1..<points.count where shown[i] {
+            let a = screen[i - 1], b = screen[i]
+            if model.missing(i) {
+                if missingEnd != i - 1 { missing.move(to: a) }
+                missing.addLine(to: b)
+                missingEnd = i
+                continue
+            }
+            let color = model.color(i)
+            if let start = pendingA, pendingEnd == i - 1, !far(start, pendingB, 1.5) {
+                pendingB = b; pendingColor = color; pendingEnd = i
+                continue
+            }
+            emit()
+            pendingA = a; pendingB = b; pendingColor = color; pendingEnd = i
+        }
+        emit()
+        flush()
         if missingEnd >= 0 {
             // Butt caps keep the gaps open; round caps would close a 5 pt gap on a 4 pt line.
             context.saveGState()
