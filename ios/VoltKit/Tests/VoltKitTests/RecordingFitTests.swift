@@ -93,6 +93,12 @@ final class RecordingFitTests: XCTestCase {
             }
         }
         XCTAssertTrue(gave)
+        // Below that, nothing changes: the readings stay at every size the windows check (RecordingFitTest.largest's end).
+        for text: Float in [1, 1.3, 1.4, 1.6] {
+            for (w, h) in [(344, 882), (390, 844), (412, 915), (360, 640), (280, 640), (411, 731), (393, 852)] {
+                XCTAssertGreaterThan(RecordingFit.layout(area(w, h, text), Float(min(w - 32, 560)), text).stats, 0, "\(w)x\(h) at \(text)x: the readings stay")
+            }
+        }
         let a = area(308, 614, 2)
         let l = RecordingFit.layout(a, 276, 2)
         XCTAssertTrue(a == TopArea.FLOOR_DP && l.stats == 0 && l.total <= a && l.button >= 48 && l.clockSize >= RecordingFit.CLOCK_FLOOR_SP,

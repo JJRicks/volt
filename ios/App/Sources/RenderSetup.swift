@@ -22,7 +22,7 @@
 //                                                               stand-in transport): its connection ended by the
 //                                                               background stop (last readings, "Paused in background"),
 //                                                               and connected again with a refused attempt's held note
-//   -voltRender rides-empty | rides-three | rides-recording | rides-loading | home-recording | home-undo
+//   -voltRender rides-empty | rides-three | rides-recording | rides-loading | home-recording | home-undo | home-just-back
 //                                                               the Ride page with no rides, with four synthetic rides
 //                                                               (three shown), while recording, while a slow library loads
 //                                                               (placeholder rows, then the progress line); Home with the
@@ -73,7 +73,7 @@ struct RenderSetup {
         settings.removePersistentDomain(forName: "volt-render")
         let options = scene?.options(screen) ?? AreaRegistry.ModelOptions()
         let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
-                             ridesRoot: options.ridesRoot)
+                             ridesRoot: options.ridesRoot ?? RenderSetup.defaultRoot())
         options.prepareModel?(model)
         if scene?.savedScooters == true {
             model.store.put(SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01",
@@ -84,6 +84,14 @@ struct RenderSetup {
             }
         }
         return model
+    }
+
+    /// #738 r2 F01: a render whose scene names no folder of its own (Home's, Settings'...) still keeps its rides, charges
+    /// and readings history out of the install's real ones: a temporary folder, emptied for each render.
+    static func defaultRoot() -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("volt-render-default", isDirectory: true)
+        try? FileManager.default.removeItem(at: root)
+        return root
     }
 
     func prepare(model: AppModel, router: Router) {

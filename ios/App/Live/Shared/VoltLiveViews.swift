@@ -63,7 +63,23 @@ extension VoltLiveAttributes.ContentState {
 /// each (ending in "…", never a word broken). The type stops
 /// growing at `lockLargest`; the default size is Android's.
 struct VoltLiveLockScreen: View {
-    enum Layout: CaseIterable { case beside, buttonUp, buttonUpNoName, limited }
+    /// One rung of the lock screen's ladder: an arrangement (the button beside the details, then beside the title, then
+    /// the same without the scooter's name, then the lines limited) and the button's words (0 its full words, then its
+    /// narrower rungs, actionLabelNarrow). Each whole arrangement tries every rung of the button's words before the next
+    /// arrangement, so the words give way before any content does (the narrow-label ladder; Dec 3 2026: with a 12-hour
+    /// clock, "Stop charge recording" beside "Done 6:27 PM · 412 W" made the charge-recording card 175 pt, over iOS's
+    /// 160). The limited arrangement, last, takes the narrowest words.
+    struct Layout: Hashable {
+        enum Arrangement { case beside, buttonUp, buttonUpNoName, limited }
+        let arrangement: Arrangement
+        let rung: Int
+        static let limited = Layout(arrangement: .limited, rung: Int.max)
+        /// Every rung in the order tried, for a button with `narrow` narrower words.
+        static func ladder(_ narrow: Int) -> [Layout] {
+            [Arrangement.beside, .buttonUp, .buttonUpNoName].flatMap { a in (0...narrow).map { Layout(arrangement: a, rung: $0) } }
+                + [limited]
+        }
+    }
     let key: String
     let state: VoltLiveAttributes.ContentState
     let stale: Bool
@@ -75,17 +91,19 @@ struct VoltLiveLockScreen: View {
             // Tests: one layout at its own height.
             card(only).dynamicTypeSize(...VoltLiveStyle.lockLargest)
         } else {
-            ViewThatFits(in: .vertical) { ForEach(Layout.allCases, id: \.self) { card($0) } }
+            ViewThatFits(in: .vertical) { ForEach(Layout.ladder(state.actionLabelNarrow?.count ?? 0), id: \.self) { card($0) } }
                 .frame(maxHeight: VoltLiveStyle.lockHeight, alignment: .top)
                 .dynamicTypeSize(...VoltLiveStyle.lockLargest)
         }
     }
 
     private func card(_ layout: Layout) -> some View {
-        let limit: Int? = layout == .limited ? 2 : nil
+        let limit: Int? = layout.arrangement == .limited ? 2 : nil
         // The button beside the title only in the middle two: the last keeps the title full width, so with its lines
         // limited no word is ever broken.
-        let up = layout == .buttonUp || layout == .buttonUpNoName
+        let up = layout.arrangement == .buttonUp || layout.arrangement == .buttonUpNoName
+        let named = layout.arrangement == .beside || layout.arrangement == .buttonUp
+        let short = layout.rung
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 10) {
                 VoltLiveIcon(state: state, stale: stale)
@@ -98,12 +116,12 @@ struct VoltLiveLockScreen: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityLabel(state.spoken(stale))
-                if up && !state.bare(stale) { VoltLiveButton(key: key, state: state) }
+                if up && !state.bare(stale) { VoltLiveButton(key: key, state: state, short: short) }
             }
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     VoltLiveDetail(state: state, stale: stale, lineLimit: limit)
-                    if !state.scooterName.isEmpty && (layout == .beside || layout == .buttonUp) {
+                    if !state.scooterName.isEmpty && named {
                         Text(state.scooterName)
                             .font(VoltLiveStyle.saira(13, "Saira-Regular", relativeTo: .footnote))
                             .foregroundStyle(.secondary)
@@ -115,7 +133,7 @@ struct VoltLiveLockScreen: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityHidden(true)
-                if !up && !state.bare(stale) { VoltLiveButton(key: key, state: state) }
+                if !up && !state.bare(stale) { VoltLiveButton(key: key, state: state, short: short) }
             }
         }
         .padding(14)
@@ -166,9 +184,11 @@ struct VoltLiveDetail: View {
 struct VoltLiveButton: View {
     let key: String
     let state: VoltLiveAttributes.ContentState
+    /// Which words: 0 the full ones, n the n-th of actionLabelNarrow (its last when there are fewer).
+    var short = 0
 
     var body: some View {
-        if let label = state.actionLabel {
+        if let label = Self.words(state, short) {
             Button(intent: VoltLiveActionIntent(action: state.action, key: key)) {
                 Text(label)
                     .font(VoltLiveStyle.saira(15, "Saira-SemiBold", relativeTo: .subheadline))
@@ -180,6 +200,11 @@ struct VoltLiveButton: View {
             .tint(VoltLiveStyle.accent)
             .accessibilityLabel(state.actionAccessibility ?? label)
         }
+    }
+
+    static func words(_ state: VoltLiveAttributes.ContentState, _ rung: Int) -> String? {
+        guard rung > 0, let narrow = state.actionLabelNarrow, !narrow.isEmpty, state.actionLabel != nil else { return state.actionLabel }
+        return narrow[min(rung, narrow.count) - 1]
     }
 }
 
