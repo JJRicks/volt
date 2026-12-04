@@ -166,6 +166,14 @@ final class HeldSecurityNotice {
     /// own line (#761 r2 F02) but not under a sheet presented over it, such as its editor (#761 r3).
     static let defaultPresenting: @MainActor () -> Bool = { HeldSecurityNotice.sheetUp(ridingCover: RidingHost.shared.model != nil) }
     var presenting: @MainActor () -> Bool = HeldSecurityNotice.defaultPresenting
+
+    /// A control's failure words (Home's charge bar, ScooterConnection.change's announce): they wait while a sheet is up
+    /// (Edit Home, a choice sheet) or while Volt isn't in front, then show once, the newest one (#844 r1 F01/F02).
+    static func controls() -> HeldSecurityNotice {
+        let held = HeldSecurityNotice()
+        held.presenting = { HeldSecurityNotice.defaultPresenting() || UIApplication.shared.applicationState != .active }
+        return held
+    }
     /// How often a held notice looks again.
     var poll: TimeInterval = 0.5
     private(set) var held: String?

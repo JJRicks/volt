@@ -891,18 +891,23 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     // MARK: a change whose outcome is said wherever Volt is (Home's charge bar)
 
-    private struct Announced { weak var session: Session? }
-    /// The changes whose failure is said app-wide when they end, by feature, each in the session that sent it.
+    private struct Announced { weak var session: Session?; let value: Int }
+    /// The changes whose failure is said app-wide when they end, by feature, each in the session that sent it, with the
+    /// value it asked for.
     private var announced: [String: Announced] = [:]
-    /// Says a failed change's words wherever Volt is (AppModel: the rides' message, Android's toast).
+    /// Says a failed change's words wherever Volt is (AppModel: held until they can be seen, then the rides' message).
     var onChangeWords: ((String) -> Void)?
 
-    /// The change of `feature` just sent (Home's charge bar) has its failure said app-wide when it ends, whatever view is
-    /// on screen then (Android reports a change's outcome from the controller, not the view that started it). Only in
-    /// this session; a newer change of the feature takes over (change), and a success says nothing.
-    func announceOutcome(_ feature: String) {
-        guard let session else { return }
-        announced[feature] = Announced(session: session)
+    #if DEBUG
+    /// Tests: called as a change goes to the session, where a test can finish it at once as a readmit cancel does.
+    var willSendChange: ((String) -> Void)?
+    #endif
+
+    /// The value an announced change of `feature` still in flight in this session asked for (nil: none): a charge bar
+    /// rebuilt mid-write shows it, not the old value, as the one confirming (#844 r1 F04).
+    func announcedTarget(_ feature: String) -> Int? {
+        guard let watched = announced[feature], let s = watched.session, s === session else { return nil }
+        return watched.value
     }
 
     private func announceEnded(_ s: Session, _ outcome: ChangeOutcome) {
@@ -948,10 +953,19 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// One control to one value the Controls page offers: Session.change, through the gate. `origin`: the owner's
     /// (USER), or Keep the scooter on while charging's (AUTOMATIC_KEEP_ON, the lock duration only: BleController.setKeepOn).
     @discardableResult
-    func change(_ feature: String, to value: Int, origin: MutationGate.Origin = .user) -> ChangeRequest {
+    func change(_ feature: String, to value: Int, origin: MutationGate.Origin = .user, announce: Bool = false) -> ChangeRequest {
         // A newer change of the feature takes over: an earlier one's outcome is no longer said app-wide.
         announced[feature] = nil
+        // `announce` (Home's charge bar): its failure is said app-wide when it ends, whatever view is on screen then
+        // (Android reports a change's outcome from the controller, not the view that started it); a success says nothing.
+        // Watched before it goes to the session, which may finish it at once (a readmit cancel; #844 r1 F05).
+        if announce, let session { announced[feature] = Announced(session: session, value: value) }
+        #if DEBUG
+        willSendChange?(feature)
+        #endif
         let request = panel.change(feature, to: value, origin: origin)
+        // Not sent (refused, or already set): nothing to watch; its caller says the refusal.
+        if case .sent = request {} else { announced[feature] = nil }
         logRefusal(request, feature, value, origin: origin)
         if origin == .user { switch request { case .sent, .alreadySet: onRiderChange?(feature); default: break } }
         publishControls()
