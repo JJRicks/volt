@@ -394,6 +394,58 @@ final class AppBackupStoresTests: XCTestCase {
         try assertNoKeyOutsideKeychain(q, [keyA])
     }
 
+    // MARK: - Shared rider's role (Android's ScooterProfiles.Profile.role)
+
+    /// A restored profile's role is Android's optInt("role", 0): a profile from an old backup that has no role field is
+    /// the owner's (0), one with role 1 a shared rider's (1); the restore keeps it in the profile's kept fields, which
+    /// is where the connection and the next backup read it. The owner's key is synthetic.
+    func testARestoredProfilesRoleIsAndroidsOptInt() throws {
+        let old = UUID(uuidString: "C0000000-0000-4000-8000-0000000000A1")!, shared = UUID(uuidString: "C0000000-0000-4000-8000-0000000000A2")!
+        let owner = UUID(uuidString: "C0000000-0000-4000-8000-0000000000A3")!
+        let items = "[{\"id\":\"\(old.uuidString)\",\"name\":\"Old\",\"identity\":\"860012345678\",\"mac\":\"\",\"serial\":\"\",\"last_connected\":0}," +
+            "{\"id\":\"\(shared.uuidString)\",\"name\":\"Shared\",\"identity\":\"860012345678\",\"role\":1,\"mac\":\"\",\"serial\":\"\"}," +
+            "{\"id\":\"\(owner.uuidString)\",\"name\":\"Owner\",\"identity\":\"860012345678\",\"role\":0,\"mac\":\"\",\"serial\":\"\"}]"
+        let parsed = try AppBackupStorage.parseItems(.string(items))
+        let suite = "volt-role-restore-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(Dictionary(uniqueKeysWithValues: parsed.map { ($0.id.uppercased(), $0.extras) }), forKey: AppBackupStorage.EXTRAS)
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: defaults, old), 0, "an old backup without a role: the owner's")
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: defaults, shared), 1)
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: defaults, owner), 0)
+        XCTAssertFalse(parsed[0].extras.contains("role"), "nothing invented for the old profile")
+    }
+
+    /// Profiles kept without a role (as an old backup restores them) and a shared one, through a backup, a Replace
+    /// everything on another phone and the backup that phone writes next: 0 and 1 as Android reads them, never flipped.
+    /// Needs backup encryption (the Mac).
+    func testRolesSurviveARestoreAndTheNextBackup() throws {
+        try XCTSkipUnless(hasBackupCrypto, "The Linux test build has no backup encryption")
+        let p = try phone("role-source")
+        let prepared = try staged(p)
+        try AppBackup.apply(p.storage, try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: false, chosen: try suggested(p, prepared)))
+        var extras = (p.defaults.dictionary(forKey: AppBackupStorage.EXTRAS) as? [String: String]) ?? [:]
+        XCTAssertFalse(extras.isEmpty)
+        for (id, raw) in extras {
+            var o = (try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]) ?? [:]
+            if id == A { o["role"] = 1 } else { o.removeValue(forKey: "role") } // A shared; the rest as an old backup's
+            extras[id] = String(decoding: try JSONSerialization.data(withJSONObject: o), as: UTF8.self)
+        }
+        p.defaults.set(extras, forKey: AppBackupStorage.EXTRAS)
+        let file = scratch.appendingPathComponent("roles.voltbackup")
+        try AppBackup.write(p.storage, to: file, password: "a long backup password", categories: BackupArchive.CATEGORIES, now: Date(timeIntervalSince1970: 1_800_000_000))
+        let q = try phone("role-copy")
+        let again = try AppBackup.stage(q.storage, file: file, password: "a long backup password")
+        try AppBackup.apply(q.storage, try AppBackup.plan(q.storage, again, BackupArchive.CATEGORIES, replace: true, chosen: nil))
+        let items = BackupProfiles.readable(try q.storage.preferences()["profiles"]?["items"])
+        XCTAssertFalse(items.isEmpty)
+        for item in items {
+            let role = AppBackupStorage.profileRole(defaults: q.defaults, UUID(uuidString: item.id)!)
+            XCTAssertEqual(role, item.id.uppercased() == A ? 1 : 0, item.id)
+            XCTAssertEqual(item.role, role, "the next backup writes the same role")
+        }
+    }
+
     // MARK: - #718 review
 
     /// #724 r2: a profile restored as a shared user's (role 1) whose owner key this iPhone holds (typed before its first
