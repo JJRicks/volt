@@ -171,6 +171,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
     /// The latest computed charging estimate (its planning minutes and pack model), for the charge schedule's context.
     private(set) var planningEstimate: ChargingEstimate.Result?
+    /// The estimate every screen shows (held at plug-in), for Live charging's card (ScooterService.chargingEstimate).
+    private(set) var shownEstimate: ChargingEstimate.Result?
     /// Hears every finished change of this connection's sessions (the charge schedule's driver).
     var onChangeFinished: ((Session, ChangeOutcome) -> Void)?
     /// Hears each change's frame as it goes out (the charge schedule's `sent`).
@@ -399,7 +401,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             return stop(L.noKey)
         }
         waitingForKey = false
-        let s = Session(owner: owner, expectedSerial: saved()?.serial, advertisedPid: transport.advertisedPid ?? saved()?.advertisedPid,
+        let s = Session(owner: owner, expectedSerial: saved()?.serial, advertisedPid: liveModelId(),
                         link: transport.link, scheduler: scheduler)
         s.delegate = self
         s.batteryReadIntervalMs = batteryReadIntervalMs
@@ -412,6 +414,16 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         #endif
         s.linkReady()
         catchUp()
+    }
+
+    /// The model ID this session goes by (BleController.transportDescriptor): the advertisement's while
+    /// FindNearby.captureModelId keeps it (not a fallback ID that disagrees with the serial), else the saved one. The
+    /// session's serial isn't read yet, so the saved serial judges it, as Android's profile serial does then.
+    private func liveModelId() -> String? {
+        let mine = saved()
+        let live = FindNearby.liveModelId(transport.advertisedPid, marker: transport.advertisedMarker, serial: mine?.serial,
+                                          savedPid: mine?.advertisedPid)
+        return live.isEmpty ? (transport.isSimulated || mine == nil ? transport.advertisedPid : nil) : live
     }
 
     /// Find it nearby's key boundary: exactly the confirmed peripheral, at an address no other saved scooter has, for a
@@ -678,6 +690,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         guard let telemetry, let estimator = chargeEstimator else {
             planningEstimate = nil
             minutesLeft = nil
+            shownEstimate = nil
             if charging != nil { charging = nil }
             return
         }
@@ -693,6 +706,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let shown = isSimulated ? estimate.computed : estimate.shown
         let hasLimit = shown?.targetPercent.map { $0 < 100 } ?? false
         minutesLeft = hasLimit ? shown?.remainingMinutesToLimit : shown?.remainingMinutesToFull
+        shownEstimate = shown
         // The countdown to a charge alert's level (ScooterService.chargeAlertEstimate): only this estimate's target.
         let alert = chargeAlertLevel?(frame.soc).map { level -> ChargingEstimate.Result? in
             let e = estimator.estimate(frame, target: Double(level), useTarget: true)

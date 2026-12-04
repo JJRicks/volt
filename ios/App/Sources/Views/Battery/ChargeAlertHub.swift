@@ -369,7 +369,13 @@ final class ChargeAlertHub: ObservableObject {
         if choice.alarm { startAlarm() }
         // In sight: Volt's dialog; the alarm is the sounding notice's sound alone (the system center shows no banner
         // for it while Volt is in front), taken back when the alarm ends.
-        if visible { pending = alert; if sounding { alertNotice(keep: false) }; return }
+        if visible {
+            pending = alert
+            // Riding mode open: its banner takes the alert instead of the dialog (MainActivity.maybeShowChargeAlert).
+            if ridingOpen() { _ = showInRiding() }
+            if sounding { alertNotice(keep: false) }
+            return
+        }
         if choice.notify || sounding { alertNotice(keep: choice.notify) }
     }
 
@@ -468,7 +474,76 @@ final class ChargeAlertHub: ObservableObject {
         update()
     }
 
+    // MARK: riding mode's banner (ScooterService.showChargeAlertInRiding, ridingAlert, closeRidingAlert, ridingModeClosed)
+
+    /// Whether riding mode is open now (RidingHost sets it).
+    var ridingOpen: () -> Bool = { false }
+    private var riding: Shown?
+    private var ridingSeen = RidingAlert.Seen()
+    private var ridingSounded = false, ridingOnScreen = false
+    private(set) var ridingAlertId: Int64 = 0
+
+    /// Riding mode takes the pending alert as its banner instead of a dialog; a newer alert replaces the one showing.
+    /// False with none pending.
+    @discardableResult
+    func showInRiding() -> Bool {
+        guard let alert = pending else { return false }
+        pending = nil
+        riding = alert
+        ridingSeen = RidingAlert.Seen()
+        ridingSounded = sounding
+        ridingOnScreen = false
+        ridingAlertId += 1
+        return true
+    }
+
+    /// The banner put this alert on screen: from now on leaving riding mode counts it as shown.
+    func ridingAlertOnScreen(_ id: Int64) { if riding != nil && id == ridingAlertId { ridingOnScreen = true } }
+
+    /// The banner's alert while it shows, else nil; one whose time has passed is dropped, so it never shows again.
+    /// inView: no sheet of Volt's covers riding mode; only that time counts toward a silent banner's ten seconds.
+    func ridingAlert(_ nowMs: Int64, inView: Bool) -> RidingAlert? {
+        guard let alert = riding else { return nil }
+        let shown = RidingAlert(event: alert.event, level: alert.level, id: ridingAlertId, seenMs: ridingSeen.tick(nowMs, inView: inView),
+                                sounded: ridingSounded, text: alert.text)
+        if shown.shown(sounding: sounding) { return shown }
+        riding = nil
+        return nil
+    }
+
+    /// Stop sound or close: the banner goes and the alarm ends; a close meant for an older banner leaves a newer one.
+    func closeRidingAlert(_ id: Int64) {
+        guard riding != nil, id == ridingAlertId else { return }
+        riding = nil
+        stopAlarm()
+    }
+
+    /// Riding mode closed with its banner up (RidingAlert.leave): a sounding alarm keeps its timeout with Stop on its
+    /// notice (or stops where notices aren't allowed); a silent alert the banner showed counts as shown; one never seen
+    /// goes back to Volt's usual path, the dialog in view or the alert notice out of view.
+    func ridingModeClosed() {
+        let held = riding
+        let unseen = held != nil && !ridingOnScreen
+        riding = nil
+        let leave = RidingAlert.leave(held: held != nil, unseen: unseen, sounding: sounding, visible: visible, notify: settings.notify,
+                                      noticesAllowed: notices?.allowed ?? false)
+        switch leave {
+        case .NOTICE: alertNotice(keep: false)
+        case .STOP: stopAlarm()
+        case .POST where held == shown: alertNotice(keep: true)
+        case .NOTHING: break
+        default: if pending == nil { pending = held }
+        }
+    }
+
     #if DEBUG
+    /// Renders: an alert firing in sight while riding mode is open (its banner), silent or with the alarm sounding (no
+    /// notice, no sound).
+    func renderRidingAlert(_ event: ChargeAlertPolicy.Event, level: Int, sounding: Bool) {
+        pending = Shown(event: event, level: level, percent: level, scooter: "", scope: scope(), firedMono: nowMono())
+        if sounding { startAlarm() } else { stopAlarm() }
+    }
+
     /// Renders: the alert at the chosen level as it fires in sight, the alarm sounding (no notice, no sound).
     func renderAlert(name: String) {
         let here = scope()

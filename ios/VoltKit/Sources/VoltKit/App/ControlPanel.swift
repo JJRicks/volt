@@ -70,7 +70,9 @@ public final class ControlPanel {
             }
         }
         /// VoiceOver's hint: what a double-tap does (Lock or Unlock), or nil when it does nothing.
-        public var accessibilityHint: String? { actionWord }
+        /// VoiceOver's hint: what a tap does, never while a change waits (a held tap included: the bar then says Updating
+        /// and a double tap takes the held tap back, as Android's switch keeps its confirmed state for TalkBack).
+        public var accessibilityHint: String? { pending ? nil : actionWord }
     }
 
     public struct Option: Equatable, Sendable, Identifiable {

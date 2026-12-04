@@ -698,9 +698,12 @@ public final class Session {
         let policy = currentPolicy()
         policy.tick(nowMs: now)
         send(.read(.vehicle))
-        if lastBatteryMs < 0 || now - lastBatteryMs >= (batteryReadIntervalMs?() ?? Session.pollIntervalMs) {
+        // BleController.pollTick judges the battery reads on now() (elapsedRealtime): time asleep counts, so after a
+        // sleep they go out at the first tick rather than an interval of awake time later.
+        let wallNow = scheduler.nowMs
+        if lastBatteryMs < 0 || wallNow - lastBatteryMs >= (batteryReadIntervalMs?() ?? Session.pollIntervalMs) {
             for command in policy.periodicBattery() { send(.read(command)) }
-            lastBatteryMs = now
+            lastBatteryMs = wallNow
         }
         lastPollMs = now
         schedulePoll()
