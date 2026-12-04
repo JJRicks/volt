@@ -726,7 +726,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     @discardableResult
     func change(_ feature: String, to value: Int, origin: MutationGate.Origin = .user) -> ChangeRequest {
         let request = panel.change(feature, to: value, origin: origin)
-        logRefusal(request, feature, value)
+        logRefusal(request, feature, value, origin: origin)
         if origin == .user { switch request { case .sent, .alreadySet: onRiderChange?(feature); default: break } }
         publishControls()
         if case .sent = request {
@@ -742,6 +742,49 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     /// The confirmation to ask before this change (official-mapped models only), or nil.
     func caution(_ feature: String, _ value: Int) -> String? { panel.caution(feature, value) }
+
+    // MARK: the compatibility check (Service › Compatibility test, Help support your model)
+
+    /// Bumped when the check starts, sends a read, hears a reply or ends: the page redraws from `check`.
+    @Published private(set) var checkTick = 0
+    /// The session that ran this connection's last check, so its results stay after a reconnect (BleController keeps
+    /// the last check for the active scooter for the app session; another scooter is another connection).
+    private(set) var checkSession: Session?
+    var check: DiscoveryCoordinator? { checkSession?.discovery }
+    var checking: Bool { checkSession?.discovering == true }
+    /// The check ended: interrupted (Stop, the lock, a lost link) or finished. AppModel shows the notice.
+    var onCheckEnded: ((_ interrupted: Bool) -> Void)?
+
+    func sessionDiscoveryChanged(_ s: Session) {
+        guard s === session || s === checkSession else { return }
+        let wasChecking = lastCheckRunning
+        lastCheckRunning = s.discovering
+        checkTick &+= 1
+        publishControls()
+        if wasChecking && !s.discovering, let check = s.discovery { onCheckEnded?(check.interrupted) }
+    }
+    private var lastCheckRunning = false
+
+    /// Starts the read-only check from the owner's tap (BleController.startDiscovery's refusals, in its order); the words
+    /// to show when it can't start, or nil once it runs. recording: a ride, charge recording or measuring hold.
+    func startCheck(recording: Bool) -> String? {
+        if checking { return nil }
+        guard let s = session, phase == .ready else {
+            return TextCatalog.string(isSimulated ? "ble_connect_simulated_first" : "ble_connect_first")
+        }
+        if recording && !isSimulated { return TextCatalog.string("ble_stop_recording_first") }
+        switch s.startDiscovery() {
+        case .started, .alreadyRunning: checkSession = s; return nil
+        case .notReady: return TextCatalog.string("ble_connect_first")
+        case .changePending: return TextCatalog.string("ble_wait_current_change")
+        }
+    }
+    /// The owner's Stop: pending reads become Interrupted.
+    func stopCheck() { checkSession?.stopDiscovery() }
+    /// The finished check's report (a fresh report ID each time, from the system's secure generator), or nil.
+    func compatibilityReport() -> CompatibilityReport? {
+        checkSession?.compatibilityReport(appVersion: AppModel.appVersion, simulated: isSimulated, random: { Int.random(in: 0..<$0) })
+    }
 
     private func publishControls() {
         let next = panel.snapshot()
@@ -998,6 +1041,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             guard let self, self.deadlineToken == token, self.phase == .checkingOwner, !self.userClosed,
                   let s, s === self.session else { return }
             self.log.info("owner check got no answer in time")
+            // A silent link, as Android's watchdog records it (READ_TIMEOUT): the drop that follows isn't a second event.
+            if !self.transport.isSimulated {
+                self.diagnostic(.READ_TIMEOUT)
+                self.lossRecorded = true
+            }
             self.session = nil
             self.phase = .reconnecting
             s.close() // closes the link; the transport reports the drop (transportLost) and reopens
@@ -1126,9 +1174,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
 
     /// A change the gate refused before sending: its command event (BleController logs Volt's refusals too).
-    private func logRefusal(_ request: ChangeRequest, _ feature: String, _ value: Int) {
+    /// `origin`: whose change it was (the owner's, or Keep the scooter on's AUTOMATIC_KEEP_ON), as the log keeps it.
+    private func logRefusal(_ request: ChangeRequest, _ feature: String, _ value: Int, origin: MutationGate.Origin = .user) {
         guard case .refused(let reason, _) = request else { return }
-        onCommand?(session, nil, CommandLog.refused(feature, value: value, reason: reason, wallMs: Int64(Date().timeIntervalSince1970 * 1000)))
+        onCommand?(session, nil, CommandLog.refused(feature, value: value, reason: reason, wallMs: Int64(Date().timeIntervalSince1970 * 1000),
+                                                    origin: origin))
     }
 
     private func catchUp() { (scheduler as? CatchUpScheduler)?.runDue() }

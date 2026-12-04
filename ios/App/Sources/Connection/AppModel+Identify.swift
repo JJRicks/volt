@@ -29,7 +29,8 @@ extension AppModel {
         let known = p.map { $0.peripheralID != nil || $0.hardwareAddress != nil } ?? false
         if let refusal = IdentifyModel.refusal(simulating: c?.isSimulated == true,
                                                recording: reasons.recording || reasons.chargeRecording || reasons.holding,
-                                               changing: c?.session?.pendingChange != nil, configured: configured, known: known) {
+                                               changing: c?.session?.pendingChange != nil, checking: c?.session?.discovering == true,
+                                               configured: configured, known: known) {
             if refusal != .simulation { rides.notify(refusal.words) }
             return refusal
         }

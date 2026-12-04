@@ -584,7 +584,7 @@ final class ChargeScheduleHub: ObservableObject {
             switch outcome {
             case .confirmed(let f, _): guard f == w.feature else { return }; ok = true
             case .clockAccepted: guard w.feature == "clock_sync" else { return }; ok = true
-            case .rejected(let f, _), .acceptedUnreadable(let f), .notConfirmed(let f, _): guard f == w.feature else { return }; ok = false
+            case .rejected(let f, _), .acceptedUnreadable(let f), .notConfirmed(let f, _, _): guard f == w.feature else { return }; ok = false
             case .cancelled(let f, _): guard f == w.feature else { return }; ok = false
             }
             waiting = nil
