@@ -482,7 +482,12 @@ final class RelaunchTests: XCTestCase {
         let first = try recordingProcess()
         XCTAssertEqual(first.model.rides.stop(), .stopped)
         settle(first)
-        XCTAssertEqual(settings.string(forKey: RideController.riderHoldKey), scooter.id.uuidString)
+        // The hold and its key are written inside stop() (RideRecorder.stop -> riderStoppedRecording -> recordHoldChanged),
+        // so no wait helps them. A CI run once saw the key missing here (run 47315185698): recordHeld tells which way.
+        // Held but no key: the write found no scooter on the link. Not held: a later link look ended the session.
+        XCTAssertTrue(first.model.rides.autoStartPolicy.recordHeld, "the rider's stop holds auto-record")
+        XCTAssertEqual(settings.string(forKey: RideController.riderHoldKey), scooter.id.uuidString,
+                       "kept with its scooter (held: \(first.model.rides.autoStartPolicy.recordHeld))")
         let p = relaunch(after: first, restored: [scooter.peripheralID!], linked: [])
         XCTAssertEqual(p.model.restoration.lastPlan?.adopt, scooter.peripheralID, "taken back as a pending connect")
         XCTAssertFalse(p.model.rides.autoStartPolicy.recordHeld, "a pending connect is a new connection")

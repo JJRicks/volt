@@ -353,7 +353,6 @@ final class AppModel: ObservableObject {
         }
         // Home's last-known readings (Android's TelemetryHistory "latest"): kept per scooter, shown after a restart.
         let lastKnown = LastKnownStore(defaults: settings)
-        if let kept = lastKnown.load(id) { c.restore(kept) } else { seedFromHistory(c, id) }
         c.onLastKnown = { lastKnown.save($0, for: id) }
         // The readings history (Android's TelemetryHistory, fed as ScooterService.observeTelemetry feeds it).
         let observer = historyObserver
@@ -373,6 +372,9 @@ final class AppModel: ObservableObject {
             return ConnectionSettings.batteryReadIntervalMs(storedMs: ConnectionSettings.refreshMs(settings),
                                                             recording: r.recording || r.chargeRecording || r.holding)
         }
+        // The kept readings go up once everything above is wired, so the odometer is drawn with its carry-over from the
+        // first frame (never the raw reading first).
+        if let kept = lastKnown.load(id) { c.restore(kept) } else { seedFromHistory(c, id) }
         c.onStopped = { failure in
             // A new key is dropped only when the scooter refused it; any other stop (another scooter, unsupported
             // firmware...) keeps it for the next attempt and shows the real failure. The saved key was never touched.

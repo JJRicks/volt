@@ -23,6 +23,12 @@ struct VoltDashboard: View {
     /// The connection the status line's details describe (MainActivity.showConnectionDetails), and Allow Bluetooth.
     var connection: ScooterConnection? = nil
     var allowBluetooth: () -> Void = {}
+    /// Widgets Home (Settings › Home style): the scooter's dashboard in place of Clean's top area, lock bar, quick actions
+    /// and subjects, with the header's Ride button and the subjects' dock (Views/Widgets). Nil is Clean Home.
+    var widgets: DashboardConfig? = nil
+    var widgetActions = WidgetActions()
+    var openRide: (() -> Void)? = nil
+    @State private var showingDetails = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject private var model: AppModel
     @AppStorage(PrefsRegistry.App.homeMomentRecording.name) private var recordingMomentOn = true
@@ -57,19 +63,31 @@ struct VoltDashboard: View {
         ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
-                CleanHomeHeader(state: state, connection: connection, connect: retry, allowBluetooth: allowBluetooth,
-                                openScooters: openScooters, openSettings: openSettings)
-                // Clean Home has no status card (CleanHomeScreen): connecting shows on the status line with its spinner,
-                // and Bluetooth off or a stopped connection's reason in the connection's details, which the line opens.
-                if let note = state.homeNote { noteTile(note.text, dismissable: note.dismissable) }
-                // The top area sits right under the header (CleanHeaderFit.BOTTOM_DP is its only gap).
-                topArea.padding(.top, state.homeNote == nil ? -VoltMetrics.cardGap : 0)
-                LockBarView(bar: state.lockBar, connect: state.canConnect ? retry : nil, connectTitle: state.connectTitle, toggle: lock,
-                            cancel: state.busy && !state.isSimulated ? cancel : nil, compact: true)
-                    .id(VoltDashboard.lockBarID)
-                    .padding(.top, 12 - VoltMetrics.cardGap)
-                if let quickActions { quickActions.padding(.top, 12 - VoltMetrics.cardGap) }
-                CleanSubjectsList().padding(.top, 16 - VoltMetrics.cardGap).id("home-subjects")
+                if let widgets, let connection {
+                    // Widgets Home keeps its own header (status line, name, RIDE, Settings: DashboardScreen's toolbar).
+                    widgetsHeader
+                    if let note = state.homeNote { noteTile(note.text, dismissable: note.dismissable) }
+                    // Widgets' charging view sits above the grid while charging (DashboardScreen's ChargingHero.refresh).
+                    if let charging = state.charging {
+                        ChargingHero(display: charging, preferred: state.chargeTimePreferred, switchTime: switchChargeTime)
+                    }
+                    WidgetsGrid(config: widgets, state: state, connection: connection, actions: widgetActions)
+                        .padding(.top, 12 - VoltMetrics.cardGap)
+                } else {
+                    CleanHomeHeader(state: state, connection: connection, connect: retry, allowBluetooth: allowBluetooth,
+                                    openScooters: openScooters, openSettings: openSettings)
+                    // Clean Home has no status card (CleanHomeScreen): connecting shows on the status line with its spinner,
+                    // and Bluetooth off or a stopped connection's reason in the connection's details, which the line opens.
+                    if let note = state.homeNote { noteTile(note.text, dismissable: note.dismissable) }
+                    // The top area sits right under the header (CleanHeaderFit.BOTTOM_DP is its only gap).
+                    topArea.padding(.top, state.homeNote == nil ? -VoltMetrics.cardGap : 0)
+                    LockBarView(bar: state.lockBar, connect: state.canConnect ? retry : nil, connectTitle: state.connectTitle, toggle: lock,
+                                cancel: state.busy && !state.isSimulated ? cancel : nil, compact: true)
+                        .id(VoltDashboard.lockBarID)
+                        .padding(.top, 12 - VoltMetrics.cardGap)
+                    if let quickActions { quickActions.padding(.top, 12 - VoltMetrics.cardGap) }
+                    CleanSubjectsList().padding(.top, 16 - VoltMetrics.cardGap).id("home-subjects")
+                }
             }
             .padding(.horizontal, VoltMetrics.pageSide)
             .padding(.bottom, 24)
@@ -80,6 +98,10 @@ struct VoltDashboard: View {
                 // Renders of Home's subjects (a check due: Service's dot) bring the list's foot on screen.
                 if RenderSetup.current?.screen == "home-odometer-carry-sheet" {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) { showingCarry = true }
+                }
+                if let screen = RenderSetup.current?.screen, screen.hasPrefix("widgets-all@") {
+                    let type = String(screen.dropFirst("widgets-all@".count))
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { proxy.scrollTo("widget-type-" + type, anchor: UnitPoint(x: 0.5, y: 0.08)) }
                 }
                 if RenderSetup.current?.screen == "home-due" {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { proxy.scrollTo("home-subjects", anchor: .bottom) }
@@ -101,6 +123,7 @@ struct VoltDashboard: View {
         }
         #endif
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { if widgets != nil { WidgetsDock() } }
         // The window's size, system bars included (Android 15's Configuration.screenWidthDp/screenHeightDp): TopArea.
         .onGeometryChange(for: CGSize.self) { p in
             CGSize(width: p.size.width + p.safeAreaInsets.leading + p.safeAreaInsets.trailing,
@@ -280,6 +303,58 @@ struct VoltDashboard: View {
         return VoltTypeSpec(spec.weight, rounded ? CGFloat(TopArea.round(size)) : CGFloat(size), spec.style)
     }
 
+    /// Widgets Home's header (DashboardScreen's toolbar): the status line (a tap opens the connection's details), the
+    /// name (My scooters), the RIDE pill and Settings.
+    private var widgetsHeader: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            // A tap opens the connection's details (Android's status line is a button).
+            Button { showingDetails = connection != nil } label: {
+                HomeStatusText(state: state).frame(maxWidth: .infinity, minHeight: 32, alignment: .leading).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .sheet(isPresented: $showingDetails) {
+                if let connection { ConnectionDetailsSheet(connection: connection, connect: retry, allowBluetooth: allowBluetooth) }
+            }
+            HStack(alignment: .center, spacing: 8) {
+                if let openScooters {
+                    Button(action: openScooters) { name.frame(maxWidth: .infinity, minHeight: VoltMetrics.buttonMinHeight, alignment: .leading).contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L.switchScooterDescription(state.title))
+                } else {
+                    name.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                // Widgets Home's header has the Ride button (DashboardScreen's header ride pill); at the largest text sizes
+                // it takes its own line under the name, so a long name never breaks inside a word.
+                if widgets != nil, let openRide, !typeSize.isAccessibilitySize { WidgetsRideButton(action: openRide) }
+                // Android's search button sits before the gear; the iPhone has no Search page yet (nav-STATE.md).
+                if let openSettings {
+                    Button(action: openSettings) {
+                        // A fixed-size icon in its 48 pt target, as Android's header buttons (they don't grow with text).
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 20, weight: .regular))
+                            .foregroundStyle(VoltPalette.text)
+                            .frame(width: 44, height: 44)
+                            .background(Circle().fill(VoltPalette.surface))
+                            .frame(width: 48, height: 48)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L.settings)
+                }
+            }
+            if widgets != nil, let openRide, typeSize.isAccessibilitySize { WidgetsRideButton(action: openRide).padding(.top, 6) }
+        }
+        .padding(.top, 4)
+        .padding(.bottom, 4)
+    }
+
+    private var name: some View {
+        Text(state.title)
+            .font(VoltType.homeName.font)
+            .foregroundStyle(VoltPalette.text)
+            .accessibilityAddTraits(.isHeader)
+    }
+
     private func noteTile(_ note: String, dismissable: Bool) -> some View {
         VoltTile {
             VStack(alignment: .leading, spacing: 10) {
@@ -404,6 +479,13 @@ struct VoltDashboard: View {
         }
     }
 
+    /// VoiceOver's words for a carried odometer: both units when both are drawn (ValueText.joined), with the
+    /// carry-over's spoken cue until it's been opened.
+    static func carriedOdometerSpoken(_ value: ValueText, cue: Bool) -> String {
+        let reading = L.odometer + ", " + value.joined
+        return cue ? TextCatalog.string("dashboard_odometer_carry_spoken", reading) : reading
+    }
+
     /// A line's width (pt) at a type spec's current size.
     static func width(of text: String, _ spec: VoltTypeSpec) -> Float {
         let size: CGFloat = UIFontMetrics(forTextStyle: .body).scaledValue(for: spec.size * VoltTextScale.factor(for: spec.style))
@@ -425,8 +507,7 @@ struct VoltDashboard: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(style == .NONE ? Text(L.odometer + ", " + pair.value.number + " " + pair.value.unit)
-                                : Text(TextCatalog.string("dashboard_odometer_carry_spoken", L.odometer + ", " + pair.value.number + " " + pair.value.unit)))
+            .accessibilityLabel(Text(VoltDashboard.carriedOdometerSpoken(pair.value, cue: style != .NONE)))
             .sheet(isPresented: $showingCarry) { OdometerCarrySheet() }
         } else {
             pair

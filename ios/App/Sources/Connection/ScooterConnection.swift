@@ -225,6 +225,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// field's width (32 for the simulation, as Android's simulating() gives). Never a restored last-known reading.
     var onOdometer: ((_ km: Double, _ bits: Int) -> Void)?
     private var odometerReadingMs: Int64 = -1
+    /// When the odometer Home shows was read (wall ms): a kept reading's own capture time, else the frame that brought
+    /// the session's reading. The carry-over is judged by it, never by the latest frame (a cached reading from before a
+    /// reset is never given the carry because a new session has sent other readings since).
+    private(set) var shownOdometerWallMs: Int64?
     /// Each new real odometer reading for the carry-over: km, field bits, the v1 report's 32-bit bytes, its frame.
     var onOdometerReading: ((_ km: Double, _ bits: Int, _ extended: Bool, _ frame: Int64) -> Void)?
     /// The odometer Home shows for a raw reading (live or kept, its bits, extended, when it was seen).
@@ -549,6 +553,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         session?.linkLost()
         session = nil
         if why == .off { diagnostic(.ADAPTER_OFF) }
+        // Held after a ride ended with the scooter off, out of sight: no wait for Bluetooth either, so Bluetooth coming
+        // back doesn't reopen it (BleController.applyHold ends a WAITING connection the same way). Logged as the hold's.
+        guard mayReconnect() else { close(.offHold); return }
         phase = .waitingForBluetooth(why)
     }
 
@@ -1020,6 +1027,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         guard let m = t.metric(MaintenanceView.odometerKey), let km = m.numericValue,
               m.updatedMs > 0, m.updatedMs != odometerReadingMs else { return }
         odometerReadingMs = m.updatedMs
+        shownOdometerWallMs = lastSeen.flatMap { DisplayTime.wallMs($0) } ?? 0
         onOdometer?(km, isSimulated ? MaintenanceDistance.bits32 : t.odometerBits)
         // The odometer carry-over (OdometerCarry): real scooters only, each reading once, its frame its update time.
         if !isSimulated { onOdometerReading?(km, t.odometerBits, t.odometerExtended, m.updatedMs) }
@@ -1033,7 +1041,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     private func odometerCarried(_ r: DashboardReadings, _ t: Telemetry) -> DashboardReadings {
         guard let odometerShown, !isSimulated, let raw = r.odometer.raw else { return r }
-        let wall = lastSeen.flatMap { DisplayTime.wallMs($0) } ?? 0
+        let wall = shownOdometerWallMs ?? lastSeen.flatMap { DisplayTime.wallMs($0) } ?? 0
         let km = odometerShown(raw, r.odometer.live, t.odometerBits, t.odometerExtended, wall)
         guard km.isFinite, km != raw else { return r }
         var out = r
@@ -1109,6 +1117,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         telemetryFromSession = false
         // A damaged capture time (out of range) is no last-seen time at all.
         lastSeen = DisplayTime.shows(kept.capturedWallMs) ? kept.capturedDate : nil
+        shownOdometerWallMs = t.metric(MaintenanceView.odometerKey) == nil ? nil : (DisplayTime.shows(kept.capturedWallMs) ? kept.capturedWallMs : 0)
         let mine = saved()
         driveModeProduct = ModelNames.driveModeLabelProduct(DeviceIdentity(serial: mine?.serial, advertisedPid: mine?.advertisedPid))
         powerSign = PowerSign()
@@ -1133,6 +1142,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             telemetry = nil
             telemetryFromSession = false
             lastSeen = nil
+            shownOdometerWallMs = nil
             readings = .empty
         }
         refresh()
