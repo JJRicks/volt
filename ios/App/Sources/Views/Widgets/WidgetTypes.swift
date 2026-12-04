@@ -610,12 +610,3 @@ struct ChargingWidget: View {
         .accessibilityValue(value ?? L.noReading)
     }
 }
-
-/// Live trend, History chart and Reported health until their charts land: the reading the chart follows, as Single
-/// reading draws it (work/ios-port/widgets-home-STATE.md).
-struct ChartPendingWidget: View {
-    let value: WidgetReadings.Value
-    let label: String
-    var rungs: [String] = []
-    var body: some View { MetricWidget(value: value, label: label, rungs: rungs) }
-}

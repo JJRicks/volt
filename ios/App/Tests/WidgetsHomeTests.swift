@@ -374,5 +374,22 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertEqual(WidgetReadings.cardLabel("remaining_range_km"), TextCatalog.string("dashboard_estimated_range"))
         XCTAssertEqual(WidgetReadings.cardLabel("driving_mode"), L.driveMode)
     }
+
+    /// drawChart's caption: the reading and window; the window alone under a title that is the reading's own name; the
+    /// scooter's range in its own words; the simulation's sample line.
+    func testChartCaptions() {
+        let chart = DashboardConfig.Widget(id: "c", type: "live")
+        chart.metric = "power_w"
+        chart.windowMs = 30 * 60_000
+        let rungs = WidgetChartWidget.caption(chart, key: "power_w", simulating: false)
+        XCTAssertEqual(rungs.first, VoltDashboard.cardLabel("power_w") + " · 30 minutes")
+        chart.title = "Battery power"
+        XCTAssertTrue(WidgetChartWidget.caption(chart, key: "power_w", simulating: false).contains("30 minutes"), "named: the window alone")
+        chart.metric = "remaining_range_km"
+        XCTAssertEqual(WidgetChartWidget.caption(chart, key: "remaining_range_km", simulating: false).first,
+                       TextCatalog.string("dashboard_range_reported") + " · 30 minutes")
+        XCTAssertEqual(WidgetChartWidget.caption(chart, key: "power_w", simulating: true).last, "Sample · 30 minutes")
+        XCTAssertEqual(WidgetChartWidget.englishLabel("power_w"), "Battery power")
+    }
 }
 

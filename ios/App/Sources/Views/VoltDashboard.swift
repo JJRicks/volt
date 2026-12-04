@@ -134,7 +134,8 @@ struct VoltDashboard: View {
         }
         #endif
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { if widgets != nil { WidgetsDock() } }
+        // HubDock's hidden supplier: the dock goes while the dashboard is being edited (dashboard::editing).
+        .safeAreaInset(edge: .bottom, spacing: 0) { if let widgets, !widgets.editing { WidgetsDock() } }
         // The window's size, system bars included (Android 15's Configuration.screenWidthDp/screenHeightDp): TopArea.
         .onGeometryChange(for: CGSize.self) { p in
             CGSize(width: p.size.width + p.safeAreaInsets.leading + p.safeAreaInsets.trailing,
