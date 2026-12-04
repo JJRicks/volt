@@ -80,6 +80,7 @@ final class RidingScreenTests: XCTestCase {
         root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
         app = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
                        makeScheduler: { [unowned self] in self.clock }, policyClock: clock, ridesRoot: root)
+        historyOffIfListed(app)
         app.rides.timerTicks = false
         app.makeTransport = { [unowned self] _, _ in
             let t = RidingScooterTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
@@ -133,10 +134,25 @@ final class RidingScreenTests: XCTestCase {
         let m = RidingModel(app: app, clock: clock, settings: settings, phone: owner, wall: { [unowned self] in wall + self.clock.nowMs },
                             zone: { zone })
         m.start()
-        // Range at this pace's learned prior answers from the recorder's queue: let it land before anything is compared.
-        app.rides.drain(); settle()
+        // Range at this pace's learned prior answers from the range replay's own queue (RideController.rangeQueue, #725 r2),
+        // not the recorder's: wait, bounded, until it has landed, so it never lands between a snapshot and the reference
+        // it's compared with (the #760 CI failure: range_at_pace "—" against "0 mi"). The same bounded wait as #753's
+        // awaitLibrary, for the prior.
+        awaitPrior(m)
         return m
     }
+
+    private func awaitPrior(_ m: RidingModel, file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(30)
+        while !m.session.priorSet && Date() < deadline {
+            app.rides.rangeQueue.sync {}
+            app.rides.drain()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertTrue(m.session.priorSet, "the learned prior landed", file: file, line: line)
+        settle()
+    }
+
 
     /// What the formatter gives for this content now, from the model's own session (the reference the view must equal).
     private func expected(_ m: RidingModel, _ content: String) -> RidingShown {

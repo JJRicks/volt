@@ -107,7 +107,8 @@ final class HomeFollowupsTests: XCTestCase {
         let ut5 = DeviceDescriptor.of(serial: nil, advertisedPid: "25382", advertisedWallMs: 1)
         XCTAssertEqual(ScooterPhotoFiles.file(for: ut5), "ut5max")
         XCTAssertNotNil(Bundle.main.path(forResource: "ut5max", ofType: "webp"), "the photo is in the app")
-        XCTAssertNil(Bundle.main.path(forResource: "ut5max_charge", ofType: "webp"), "the charging pictures stay out")
+        // The charging pictures' cut-outs ship too (Home's charging stage, ChargePictureTests).
+        XCTAssertNotNil(Bundle.main.path(forResource: "ut5max_charge", ofType: "webp"), "the charging picture is in the app")
         XCTAssertNotNil(ParkedPhoto.image(for: ut5))
     }
 

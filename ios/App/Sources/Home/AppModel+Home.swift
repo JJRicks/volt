@@ -67,8 +67,9 @@ extension AppModel {
         }
         guard rides.history == .loaded else { return nil }
         guard let last = rides.rides.first else { return HubSummaryText.rideNone }
-        let units = UnitPreferences.units()
-        let distance = RideFormat.distance(last.distanceKm, units: units)
+        // CleanSubjects.rideSummary: no line for a ride with no distance; one decimal (the rides list has two).
+        guard let km = last.distanceKm, km.isFinite else { return nil }
+        let distance = RideText.distance(km, units: UnitPreferences.units(), decimals: 1).text
         let end = Date(timeIntervalSince1970: Double(last.shownEndWallMs) / 1000)
         let calendar = Calendar.current
         if calendar.isDateInToday(end) { return HubSummaryText.rideLastToday(distance) }

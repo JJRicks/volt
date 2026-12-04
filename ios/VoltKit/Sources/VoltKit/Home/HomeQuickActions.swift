@@ -205,6 +205,12 @@ public enum HomeQuickActions {
         return defaults(chargeDoneOffered: doneBy, chargeAlertsOffered: alerts) { quickControl(d, $0) }
     }
 
+    /// MainActivity.offered for a shortcut's control: the range estimate is Volt's own source choice, so it is always
+    /// offered; every other control as BleController.controlOffered (#750 r1 F09).
+    public static func offered(_ d: DeviceDescriptor, _ key: String) -> Bool {
+        key == "range_algorithm" || controlOffered(d, key)
+    }
+
     /// BleController.controlOffered: a known encoding, or catalogue rows while the profile has no identity evidence.
     public static func controlOffered(_ d: DeviceDescriptor, _ key: String) -> Bool {
         let decision = CapabilityResolver.decide(key, d, nil, nil)
