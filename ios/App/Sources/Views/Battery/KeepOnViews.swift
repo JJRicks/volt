@@ -18,7 +18,7 @@ struct KeepOnRowContent: View {
 
     var body: some View {
         if hub.offered {
-            VoltCard(padding: 0) {
+            Group {
                 Button { hub.setEnabled(!hub.enabled) } label: {
                     VStack(alignment: .leading, spacing: 0) {
                         ScheduleRowLayout(symbol: "lock", title: L.keepOnRow, muted: false) {
@@ -34,8 +34,6 @@ struct KeepOnRowContent: View {
                             .padding(.leading, 2)
                             .padding(.bottom, 8)
                     }
-                    .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
-                    .padding(.vertical, VoltMetrics.groupCardPaddingVertical)
                 }
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .ignore)
@@ -44,6 +42,8 @@ struct KeepOnRowContent: View {
                 .accessibilityIdentifier("keep-on-row")
                 .sensoryFeedback(.selection, trigger: hub.enabled)
             }
+            // Its own card, or a row of Battery & charging's CHARGING card (glued under Low battery alert).
+            .modifier(BatteryCardPiece())
             // A search result for the row lands here (Android's keep_on_charging_row tag).
             .searchAnchor(HubSearchTables.rowKeepOn)
         }

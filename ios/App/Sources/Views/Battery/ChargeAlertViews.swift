@@ -22,15 +22,13 @@ struct ChargeAlertRowsContent: View {
 
     var body: some View {
         if hub.offered {
-            VoltCard(padding: 0) {
-                VStack(spacing: 0) {
-                    row(low: false).searchAnchor(HubSearchTables.rowChargeAlert)
-                    Rectangle().fill(VoltPalette.outline).frame(height: 1)
-                    row(low: true).searchAnchor(HubSearchTables.rowLowAlert)
-                }
-                .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
-                .padding(.vertical, VoltMetrics.groupCardPaddingVertical)
+            VStack(spacing: 0) {
+                row(low: false).searchAnchor(HubSearchTables.rowChargeAlert)
+                Rectangle().fill(VoltPalette.outline).frame(height: 1)
+                row(low: true).searchAnchor(HubSearchTables.rowLowAlert)
             }
+            // Their own card, or rows of Battery & charging's CHARGING card (after Charge done by, as Android's).
+            .modifier(BatteryCardPiece())
             #if DEBUG
             .onAppear { if ChargeAlertRenders.opensSheet { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { hub.showSheet() } } }
             #endif

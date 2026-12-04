@@ -87,7 +87,7 @@ final class SearchTests: XCTestCase {
             let found = all.filter { $0.anchor == row.key && $0.kind == .setting }
             XCTAssertEqual(found.count, 1, row.key)
             let landed = found.first.flatMap { SearchDestination.place($0)?.route.page }
-            XCTAssertEqual(landed, AreaRegistry.shared.hasPage(page) ? page : SearchDestination.foldedInto[page], row.key)
+            XCTAssertEqual(landed, page, row.key)
         }
     }
 

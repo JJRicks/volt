@@ -30,7 +30,7 @@ struct RangeEstimateRow: View {
         .accessibilityIdentifier("scooter-range-estimate")
         // The Range estimate control's search result lands here (its feature key, range_algorithm).
         .searchAnchor("range_algorithm")
-        .sheet(isPresented: $choosing) { RangeSourceSheetView() }
+        .sheet(isPresented: $choosing) { RangeSourceSheetView().voltPageRows() }
         #if DEBUG
         .background { if RangeSourceRenders.scrollsToRow { RenderScrollIntoSight() } }
         .onAppear { if RangeSourceRenders.opensSheet { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { choosing = true } } }

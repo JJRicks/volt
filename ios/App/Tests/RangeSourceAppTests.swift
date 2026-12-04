@@ -246,6 +246,14 @@ final class RangeSourceAppTests: XCTestCase {
         XCTAssertEqual(scooterWords, TextCatalog.string("dashboard_model_tile_range_scooter"))
         let learnedWords = CleanHomeQuickLogic.item(id, entry, connection: c, recording: false, learnedRange: true).spokenState
         XCTAssertEqual(learnedWords, TextCatalog.string("dashboard_model_tile_range_learned"))
+        // #786 P3: it opens a sheet, so its circle is the plain one, never the scooter's range_algorithm setting's look;
+        // at 65% only with no scooter chosen (QuickAccessGrid).
+        for learned in [false, true] {
+            let item = CleanHomeQuickLogic.item(id, entry, connection: c, recording: false, learnedRange: learned)
+            XCTAssertNil(item.state, "the plain circle")
+            XCTAssertFalse(item.dimmed)
+        }
+        XCTAssertTrue(CleanHomeQuickLogic.item(id, entry, connection: c, recording: false, learnedRange: nil).dimmed, "no scooter chosen")
         var opened: [String] = [], sheet = 0
         CleanHomeQuickLogic.perform(id, connection: c, rides: model.rides, open: { opened.append($0) }, rangeSource: { sheet += 1 })
         XCTAssertEqual(sheet, 1, "the Range source sheet")

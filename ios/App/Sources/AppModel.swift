@@ -64,6 +64,7 @@ final class AppModel: ObservableObject {
     /// Charge recording, Charge history and what the saved charges teach (ChargeRecordingController; AppModel+Charging).
     private(set) lazy var charges = makeCharges()
     private(set) lazy var chargeLive = ChargeLiveHub(model: self, defaults: settings) // Live charging (Charging/ChargeLiveHub.swift)
+    private(set) lazy var usableEnergy = UsableEnergyHub(model: self) // Usable ride energy (Charging/UsableEnergyHub.swift)
     private(set) lazy var notices: Notices = makeNotices() // notifications (Notifications/NoticeWiring.swift)
     private(set) lazy var restoration = RestorationHost(model: self) // Bluetooth state restoration (Connection/Restoration.swift)
     private var refreshTimer: Timer?
@@ -352,7 +353,6 @@ final class AppModel: ObservableObject {
         }
         // Home's last-known readings (Android's TelemetryHistory "latest"): kept per scooter, shown after a restart.
         let lastKnown = LastKnownStore(defaults: settings)
-        if let kept = lastKnown.load(id) { c.restore(kept) } else { seedFromHistory(c, id) }
         c.onLastKnown = { lastKnown.save($0, for: id) }
         // The readings history (Android's TelemetryHistory, fed as ScooterService.observeTelemetry feeds it).
         let observer = historyObserver
@@ -372,6 +372,9 @@ final class AppModel: ObservableObject {
             return ConnectionSettings.batteryReadIntervalMs(storedMs: ConnectionSettings.refreshMs(settings),
                                                             recording: r.recording || r.chargeRecording || r.holding)
         }
+        // The kept readings go up once everything above is wired, so the odometer is drawn with its carry-over from the
+        // first frame (never the raw reading first).
+        if let kept = lastKnown.load(id) { c.restore(kept) } else { seedFromHistory(c, id) }
         c.onStopped = { failure in
             // A new key is dropped only when the scooter refused it; any other stop (another scooter, unsupported
             // firmware...) keeps it for the next attempt and shows the real failure. The saved key was never touched.
@@ -470,6 +473,8 @@ final class AppModel: ObservableObject {
 
     func use(_ c: ScooterConnection) {
         connection = c
+        // The charge recording's part in the charger in effect and in a charger choice (AppModel+Charging).
+        wireCharging(c)
         // The scooter list shows the connection's state.
         connectionWatch = c.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()

@@ -566,6 +566,10 @@ final class RideRecordingTests: XCTestCase {
         XCTAssertLessThanOrEqual(s.endWallMs, base + lastFrame + RideAutoStopPolicy.quietLongMs + 2_000, "as of its deadline")
         XCTAssertGreaterThanOrEqual(s.endWallMs, base + lastFrame + RideAutoStopPolicy.quietLongMs - 2_000)
         XCTAssertLessThan(s.elapsedMs, 60_000 + RideAutoStopPolicy.quietLongMs + 5_000, "the late reading never lengthens it")
+        // #766 r2 F02: Home's hand-off measures from the ride's own end (RideStore.lastStopWallMs), not the wake: long
+        // past, so nothing is held as "Ride saved".
+        XCTAssertEqual(model.rides.lastStopWallMs, s.endWallMs)
+        XCTAssertFalse(model.rides.stopRecent)
     }
 
     // MARK: #721 r1 gates 6 and 7: the planned "Ride ended automatically" and the ride agree

@@ -3,7 +3,8 @@
 // CHARGING card: the charge limit, Scheduled charging and its start time, and Charge done by (one row; its sheet holds
 // the switch and the finish time), each drawn from ChargeScheduleController's view, so a switch shows the controller's
 // side, never a tap's guess. Battery modes and Estimates & charger follow as sections (one card per Android sub-page,
-// as the Controls page does). The HISTORY card (ChargeHistoryViews) opens Charge history & recordings. Not on iPhone
+// as the Controls page does). The HISTORY card (ChargeHistoryViews) opens Charge history & recordings. Above CHARGING,
+// the invite to record charges (ChargeInviteViews) until it's hidden or answered. Not on iPhone
 // yet, so not shown: usable energy (work/ios-port/battery-page-STATE.md).
 
 import SwiftUI
@@ -34,11 +35,13 @@ private struct BatteryContent: View {
     let exitSimulation: () -> Void
 
     enum Ask: Identifiable {
-        case measureOffer, measuring, testIntro, testing
-        var id: Int { switch self { case .measureOffer: 0; case .measuring: 1; case .testIntro: 2; case .testing: 3 } }
+        case measureOffer, measuring
+        var id: Int { self == .measureOffer ? 0 : 1 }
     }
     @State private var asking: Ask?
     @State private var doneBySheet = false
+    /// Charge history & recordings, as the invite's sheet asked (at its Record this charge row or not).
+    @State private var inviteOpens: ChargeInviteOpen?
     @State private var picking: TimePick?
     @Environment(\.scenePhase) private var scenePhase
     @State private var onPage = false
@@ -47,32 +50,24 @@ private struct BatteryContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
-            if let connection {
-                if connection.phase != .ready {
-                    Text(ControlsText.controlsNotConnected)
-                        .font(VoltType.body.font)
-                        .foregroundStyle(VoltPalette.muted)
-                }
-                BatterySummaryCard(connection: connection)
-            }
+            if let connection { BatterySummaryCard(connection: connection) }
+            // HubBatterySummary over ControlsScreen: its "Last seen (disconnected)" banner with Connect under the summary.
+            LastSeenBannerHost(page: HubPages.battery)
             if let message = hub.pageMessage { MessageCard(text: message) }
             if hub.measuring, let notices = hub.notices { NotificationsOffLine(notices: notices) }
+            // The invite to record charges (ChargeInviteViews.swift): under the status banners, above CHARGING.
+            ChargeInviteBanner { inviteOpens = $0 }
             VoltSectionLabel(text: L.batterySectionCharging)
             if let connection {
-                PanelSections(connection: connection, hub: hub, testTap: testTapped, schedule: { scheduleRows })
+                PanelSections(connection: connection, hub: hub, schedule: { scheduleRows })
             } else {
-                Text(ControlsText.controlsNotConnected)
-                    .font(VoltType.body.font)
-                    .foregroundStyle(VoltPalette.muted)
-                groupCard { scheduleRows }
-                ChargeAlertRows() // battery alerts (ChargeAlertViews.swift): in CHARGING, as Android's Battery group has them
-                KeepOnRow() // keep on while charging (KeepOnViews.swift): glued below the alerts, as Android's, above Live charging
-                ChargeLiveRow() // Live charging (ChargeLiveViews.swift): every model, under the alerts, as Android's
+                groupCard { scheduleRows; ChargingTail() }
                 BatteryHistory(model: model)
-                // ControlsPages' card under HISTORY: Range estimate, always shown (MainActivity.offered), opening the Range source sheet.
-                groupCard { RangeEstimateRow() }
+                groupCard { RangeEstimateRow(); BatteryLinkCardTail(links: BatteryLinks.shown(modes: false, estimates: false)) }
             }
         }
+        // Android's Battery & charging rows have no icon tiles (ControlsPages.iconTiles); sheets opened here keep theirs.
+        .environment(\.voltBareRows, true)
         .onAppear {
             onPage = true
             hub.tick()
@@ -89,10 +84,11 @@ private struct BatteryContent: View {
         .onChange(of: scenePhase) { _, phase in if phase == .active { clearLater() } else { seenRun += 1 } }
         // The finish time's picker opens from inside this sheet (one sheet at a time per view).
         .sheet(isPresented: $doneBySheet) { DoneBySheet(hub: hub, toggle: toggleDoneBy) }
+        .navigationDestination(item: $inviteOpens) { ChargeHistoryPage(recordOnOpen: $0 == .record) }
         .sheet(item: $picking) { pick in TimePickerSheet(pick: pick, done: { picked(pick, $0, $1) }) }
         .alert(alertTitle, isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking,
                actions: alertActions, message: { Text(alertMessage($0)) })
-        .alert(hub.testDialog?.title ?? "", isPresented: Binding(get: { hub.testDialog != nil }, set: { if !$0 { hub.testDialogDone() } }),
+        .alert(hub.testDialog?.title ?? "", isPresented: Binding(get: { onPage && hub.testDialog != nil }, set: { if !$0 { hub.testDialogDone() } }),
                actions: { Button(L.ok, role: .cancel) { hub.testDialogDone() } },
                message: { Text(hub.testDialog?.text ?? "").onAppear { hub.testDialogShown() } })
     }
@@ -181,8 +177,6 @@ private struct BatteryContent: View {
         switch asking {
         case .measureOffer: return L.measureTitle
         case .measuring: return L.measuringTitle
-        case .testIntro: return L.testTitle
-        case .testing: return L.testingTitle
         case nil: return ""
         }
     }
@@ -191,8 +185,6 @@ private struct BatteryContent: View {
         switch ask {
         case .measureOffer: return backgroundConnection ? L.measureBody : L.measureBodyForeground
         case .measuring: return L.measuringBody(hub.measureMinutes)
-        case .testIntro: return L.testIntro
-        case .testing: return L.testBody(L.clock(hub.view?.testStartWallMs ?? 0, zone: hub.zone()))
         }
     }
 
@@ -212,35 +204,18 @@ private struct BatteryContent: View {
             Button(L.keepMeasuring, role: .cancel) {}
             Button(L.scheduleNow) { hub.scheduleNow() }
             Button(L.stopMeasuring, role: .destructive) { hub.stopMeasuring() }
-        case .testIntro:
-            Button(L.startTest) { if let refused = hub.startTest() { hub.message = ChargeScheduleText.shown(refused) } }
-            Button(L.cancel, role: .cancel) {}
-        case .testing:
-            Button(L.keepTesting, role: .cancel) {}
-            Button(L.cancelTest, role: .destructive) { hub.cancelTest() }
         }
-    }
-
-    private func testTapped() {
-        guard connection != nil, let v = hub.view else { hub.message = L.scheduleConnectTheScooter; return }
-        if hub.controller.testing() {
-            if let phase = v.testPhase, phase != .ending { asking = .testing }
-            else if let phase = v.testPhase { hub.message = L.testStatus(phase, leftMs: v.testStartWallMs - hub.nowWall()) }
-            return
-        }
-        if let blocked = v.testBlockedReason { hub.message = ChargeScheduleText.shown(blocked); return }
-        asking = .testIntro
     }
 }
 
 // MARK: the panel's battery rows around the schedule's
 
-/// The open connection's battery pages from ControlPanel (Android's battery spec), with the schedule's rows after the
-/// charge limit, then Battery modes, then Estimates & charger's schedule test (UT5 MAX).
+/// The open connection's Battery & charging rows in ControlsPages.cards' order: the CHARGING card (the charge limit, the
+/// schedule's rows, the battery alerts, Keep on while charging, Live charging), the HISTORY card, then Range estimate
+/// with the links to Battery modes and Estimates & charger (while they have rows) and Charge history & recordings.
 private struct PanelSections<Schedule: View>: View {
     @ObservedObject var connection: ScooterConnection
     @ObservedObject var hub: ChargeScheduleHub
-    let testTap: () -> Void
     @ViewBuilder let schedule: Schedule
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
 
@@ -257,34 +232,40 @@ private struct PanelSections<Schedule: View>: View {
             ForEach(limit) { row in ControlRowView(row: row, connection: connection); Rectangle().fill(VoltPalette.outline).frame(height: 1) }
             schedule
             ForEach(rest) { row in Rectangle().fill(VoltPalette.outline).frame(height: 1); ControlRowView(row: row, connection: connection) }
+            ChargingTail()
         }
-        ChargeAlertRows() // battery alerts (ChargeAlertViews.swift): in CHARGING, as Android's Battery group has them
-        KeepOnRow() // keep on while charging (KeepOnViews.swift): glued below the alerts, as Android's, above Live charging
-        ChargeLiveRow() // Live charging (ChargeLiveViews.swift): every model, under the alerts, as Android's
         // The Layout Plan's HISTORY card stands alone between the CHARGING rows and the rest.
         BatteryHistory(model: model)
-        // ControlsPages' card under HISTORY: Range estimate, always shown (MainActivity.offered), opening the Range source sheet.
-        groupCard { RangeEstimateRow() }
-        if !modes.isEmpty {
-            // Battery modes' own search result lands on its section (SearchDestination.foldedInto).
-            VoltSectionLabel(text: L.batteryModesTitle).searchAnchor(HubPages.batteryModes)
-            groupCard { rows(modes) }
-        }
-        let charger = ChargerRow.offered(connection)
-        if hub.testOffered || charger {
-            VoltSectionLabel(text: L.batteryEstimatesTitle).searchAnchor(HubPages.batteryEstimates)
-            groupCard {
-                if charger { ChargerRow(connection: connection).searchAnchor(HubSearchTables.rowCharger) }
-                if charger && hub.testOffered { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
-                if hub.testOffered { TestRow(hub: hub, tap: testTap).searchAnchor(HubSearchTables.rowScheduleTest) }
-            }
+        // ControlsPages' card under HISTORY: Range estimate, always shown (MainActivity.offered), opening the Range source
+        // sheet; then the sub-pages' links.
+        groupCard {
+            RangeEstimateRow()
+            BatteryLinkCardTail(links: BatteryLinks.shown(modes: !modes.isEmpty,
+                                                          estimates: ChargerRow.offered(connection) || hub.testOffered))
         }
     }
+}
 
-    @ViewBuilder private func rows(_ list: [ControlPanel.Row]) -> some View {
-        ForEach(Array(list.enumerated()), id: \.element.id) { index, row in
-            if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
-            ControlRowView(row: row, connection: connection)
+/// The CHARGING card's rows after the schedule's (ControlsPages' battery spec): the battery alerts, Keep on while
+/// charging glued under Low battery alert, then Live charging, each after a rule.
+private struct ChargingTail: View {
+    var body: some View {
+        Group {
+            ChargeAlertRows() // battery alerts (ChargeAlertViews.swift)
+            KeepOnRow() // keep on while charging (KeepOnViews.swift): models with a confirmed lock duration
+            ChargeLiveRow() // Live charging (ChargeLiveViews.swift): every model
+        }
+        .environment(\.voltInCard, true)
+    }
+}
+
+/// The links after Range estimate, each after a rule.
+private struct BatteryLinkCardTail: View {
+    let links: [String]
+    var body: some View {
+        ForEach(links, id: \.self) { page in
+            Rectangle().fill(VoltPalette.outline).frame(height: 1)
+            BatteryLinkRow(page: page)
         }
     }
 }

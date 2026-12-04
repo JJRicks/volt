@@ -66,7 +66,7 @@ struct SettingsView: View {
     private var appGroup: some View {
             SettingsGroup {
                 // Android's Home style page (HubPages.SETTINGS_HOME): Clean's quick actions, overview readings and moments.
-                SettingsLinkRow(title: TextCatalog.string("home_style_title"), value: TextCatalog.string("home_style_clean"),
+                SettingsLinkRow(title: TextCatalog.string("home_style_title"), value: TextCatalog.string(model.widgetsHome ? "home_style_widgets" : "home_style_clean"),
                                 style: .index, route: Route(HubPages.settingsHome))
                     .searchAnchor(HubSearchTables.settingHomeStyle)
                 SettingsDivider()

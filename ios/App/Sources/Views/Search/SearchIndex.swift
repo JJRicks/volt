@@ -50,8 +50,8 @@ struct PhoneSearchGates: HubSearch.Gates {
 
     /// A sub-page shows when its link would (ControlsPages.linkShown, an Experimental entry counting) and the iPhone has it.
     func page(_ page: String) -> Bool {
-        guard AreaRegistry.shared.hasPage(page) || SearchDestination.foldedInto[page] != nil else { return false }
-        // Estimates & charger: Battery & charging draws that section only with its schedule test or charger row (its
+        guard AreaRegistry.shared.hasPage(page) else { return false }
+        // Estimates & charger: Battery & charging links it only with its schedule test or charger row (BatteryLinks; its
         // Range estimate row stands under History on the iPhone).
         if page == HubPages.batteryEstimates { return handBuilt(HubSearchTables.rowScheduleTest) || handBuilt(HubSearchTables.rowCharger) }
         return ControlsPages.linkShown(page) { id in
@@ -111,10 +111,6 @@ enum SearchDestination {
         let anchor: String?
     }
 
-    /// Android sub-pages the iPhone draws as sections of their subject's page (Battery & charging's Battery modes and
-    /// Estimates & charger): their results open that page, at the section.
-    static let foldedInto: [String: String] = [HubPages.batteryModes: HubPages.battery, HubPages.batteryEstimates: HubPages.battery]
-
     /// Rows the iPhone draws on another page than Android's, by anchor (none now: #775 put End rides automatically and
     /// Record rides automatically on Ride › Recording settings, as Android has them).
     static let movedOnPhone: [String: String] = [:]
@@ -153,10 +149,8 @@ enum SearchDestination {
         case .inspect: return has(entry.page) ? Place(route: Route(entry.page), anchor: entry.anchor) : nil
         case .page:
             if let anchor = entry.anchor, let moved = movedOnPhone[anchor], has(moved) { return Place(route: Route(moved), anchor: anchor) }
-            if has(entry.page) { return Place(route: Route(entry.page), anchor: entry.anchor ?? entry.key.flatMap { phoneAnchor[$0] }) }
-            guard let parent = foldedInto[entry.page], has(parent) else { return nil }
-            // A folded page's own result lands on its section's label.
-            return Place(route: Route(parent), anchor: entry.anchor ?? (entry.kind == .page ? entry.page : nil))
+            guard has(entry.page) else { return nil }
+            return Place(route: Route(entry.page), anchor: entry.anchor ?? entry.key.flatMap { phoneAnchor[$0] })
         }
     }
 }

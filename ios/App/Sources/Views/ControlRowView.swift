@@ -66,6 +66,7 @@ struct ControlRowView: View {
     @ObservedObject var connection: ScooterConnection
     @EnvironmentObject private var model: AppModel
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.voltBareRows) private var bare
     @State private var asking: ControlAsk?
     @State private var choosing = false
 
@@ -107,7 +108,8 @@ struct ControlRowView: View {
             }
         } else {
             HStack(spacing: VoltMetrics.rowIconGap) {
-                VoltIconSquare(symbol: ControlIcons.symbol(row.key))
+                // Battery & charging's rows have no icon tile (SettingLine.bare).
+                if !bare { VoltIconSquare(symbol: ControlIcons.symbol(row.key)) }
                 words
                 Spacer(minLength: 8)
                 status
@@ -144,6 +146,10 @@ struct ControlRowView: View {
         }
         .accessibilityElement(children: row.kind == .experimental ? .combine : .contain)
     }
+
+    /// ControlsScreen.emphasizeLimit: on Battery & charging (no icon tiles) the charge limit's value is semibold, in the
+    /// text colour unless its name is muted.
+    private var emphasized: Bool { bare && row.key == "charge_limit" }
 
     private var nameMuted: Bool { row.kind != .experimental && !row.enabled }
 
@@ -192,8 +198,8 @@ struct ControlRowView: View {
             Button(action: lineTapped) {
                 HStack(spacing: 6) {
                     Text(row.currentText ?? ControlsText.notReported)
-                        .font(VoltType.rowValue.font)
-                        .foregroundStyle(VoltPalette.muted)
+                        .font(emphasized ? VoltType.limitValue.font : VoltType.rowValue.font)
+                        .foregroundStyle(emphasized && !nameMuted ? VoltPalette.text : VoltPalette.muted)
                         .multilineTextAlignment(.trailing)
                     VoltLineIcon(key: "chevron", size: 15).foregroundStyle(VoltPalette.muted).accessibilityHidden(true)
                 }

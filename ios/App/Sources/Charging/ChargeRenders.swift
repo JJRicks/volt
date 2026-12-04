@@ -22,13 +22,15 @@ enum ChargeRenders {
     static var opensList: Bool { screen.hasPrefix("charging-list") || screen.hasPrefix("charging-detail") }
     static var detailIndex: Int? {
         switch screen {
-        case "charging-detail-full": return 0
+        case "charging-detail-full", "charging-detail-expanded": return 0
         case "charging-detail-gap": return 1
         case "charging-detail-short": return 2
         default: return nil
         }
     }
     static var opensRecordSheet: Bool { screen == "charging-record" }
+    /// charging-detail-expanded: the full charge's chart opens full screen (Expand).
+    static var opensExpanded: Bool { screen == "charging-detail-expanded" }
 
     static func prepare(_ screen: String, model: AppModel, router: Router) {
         let scooter = SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01",

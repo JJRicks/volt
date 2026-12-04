@@ -12,9 +12,12 @@ public struct LastKnownReadings: Codable, Equatable {
         public let value: String
         public let number: Double?
         public let sourceCmd: Int
+        /// When this reading last arrived (wall ms), as Android's saved reading keeps its own capturedWallMs (#779 r1
+        /// F04/F11); nil in a snapshot kept before it was written: the snapshot's time then.
+        public let capturedWallMs: Int64?
 
-        public init(key: String, value: String, number: Double?, sourceCmd: Int) {
-            self.key = key; self.value = value; self.number = number; self.sourceCmd = sourceCmd
+        public init(key: String, value: String, number: Double?, sourceCmd: Int, capturedWallMs: Int64? = nil) {
+            self.key = key; self.value = value; self.number = number; self.sourceCmd = sourceCmd; self.capturedWallMs = capturedWallMs
         }
     }
 
@@ -30,12 +33,20 @@ public struct LastKnownReadings: Codable, Equatable {
         self.entries = entries
     }
 
-    /// Every reading the session has a value for.
-    public init(telemetry: Telemetry, capturedWallMs: Int64) {
+    /// Every reading the session has a value for, each dated by `wallOf` (its own arrival) where it gives a time.
+    public init(telemetry: Telemetry, capturedWallMs: Int64, wallOf: ((Metric) -> Int64?)? = nil) {
         self.capturedWallMs = capturedWallMs
         entries = telemetry.metrics.compactMap { m in
-            m.value.map { Entry(key: m.key, value: $0, number: m.numericValue.flatMap { $0.isFinite ? $0 : nil }, sourceCmd: m.sourceCmd) }
+            m.value.map { Entry(key: m.key, value: $0, number: m.numericValue.flatMap { $0.isFinite ? $0 : nil }, sourceCmd: m.sourceCmd,
+                                capturedWallMs: wallOf?(m).flatMap { DisplayTime.shows($0) ? $0 : nil }) }
         }
+    }
+
+    /// Each kept reading's own time (wall ms), for the ones that have a shown one (DisplayTime.shows).
+    public var times: [String: Int64] {
+        var out: [String: Int64] = [:]
+        for e in entries { if let t = e.capturedWallMs, DisplayTime.shows(t), out[e.key] == nil { out[e.key] = t } }
+        return out
     }
 
     /// Whether any reading carries a number (a snapshot taken before the first reports has none).
