@@ -155,9 +155,12 @@ struct BatteryCellView: View {
             .accessibilityLabel(BatteryCellLook.spoken(percent, detail: spokenDetail, charging: charging, live: live))
     }
 
-    private var spokenDetail: String {
+    private var spokenDetail: String { BatteryCellView.spokenDetail(detail, live: detailLive) }
+
+    /// The range as said: its fullest rung, with the last-known qualifier when the range itself is old (F09).
+    static func spokenDetail(_ detail: [String], live: Bool) -> String {
         guard let full = detail.first else { return "" }
-        return detailLive ? full : full + ", " + L.lastKnown
+        return live ? full : full + ", " + L.lastKnown
     }
 
     private func color(_ hex: UInt32) -> Color { Color(UIColor(hex: hex)) }

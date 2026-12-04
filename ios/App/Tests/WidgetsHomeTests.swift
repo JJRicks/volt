@@ -569,6 +569,10 @@ final class WidgetsHomeTests: XCTestCase {
         XCTAssertNil(BatteryWidget.powerTint(live: true, watts: 0))
         XCTAssertNil(BatteryWidget.powerTint(live: false, watts: 300))
         XCTAssertNil(BatteryWidget.powerTint(live: true, watts: nil))
+        // F09: a last-known range is said as last known even while the level is live; a live one plainly.
+        XCTAssertEqual(BatteryCellView.spokenDetail(["about 20 mi"], live: true), "about 20 mi")
+        XCTAssertEqual(BatteryCellView.spokenDetail(["about 20 mi"], live: false), "about 20 mi, " + L.lastKnown)
+        XCTAssertEqual(BatteryCellView.spokenDetail([], live: false), "")
     }
 
     /// While the scooter charges, the battery card's strip is charging power, the time and the battery temperature.
