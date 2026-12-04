@@ -105,14 +105,15 @@ private struct BatteryContent: View {
 
     // MARK: the schedule's rows
 
-    /// The schedule's three rows show on a model that takes Charge done by, and with no scooter connected.
+    /// The schedule's three rows show on a model that takes Charge done by, and with no scooter connected (scheduleRows'
+    /// own condition, which the CHARGING card's rules follow).
     static func scheduleShown(_ hub: ChargeScheduleHub, _ connection: ScooterConnection?) -> Bool {
         hub.doneByOffered || connection?.session == nil
     }
 
     @ViewBuilder private var scheduleRows: some View {
         let v = hub.view
-        if BatteryContent.scheduleShown(hub, connection) {
+        if hub.doneByOffered || connection?.session == nil {
             ScheduleToggleRow(hub: hub, tap: toggleManual)
             divider
             ScheduleRow(symbol: "calendar.badge.clock", title: L.chargeStartShort, value: startValue(v),
