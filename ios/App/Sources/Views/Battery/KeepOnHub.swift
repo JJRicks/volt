@@ -206,7 +206,8 @@ final class KeepOnHub: ObservableObject {
         switch outcome {
         case .confirmed(let name, let value): feature = name; confirmed = value == f.target
         case .rejected(let name, _), .acceptedUnreadable(let name), .notConfirmed(let name, _, _), .cancelled(let name, _): feature = name
-        case .clockAccepted: feature = nil
+        // A release (#744) is never the lock duration's.
+        case .clockAccepted, .release: feature = nil
         }
         guard feature == KeepOnCharging.feature else { return }
         flight = nil

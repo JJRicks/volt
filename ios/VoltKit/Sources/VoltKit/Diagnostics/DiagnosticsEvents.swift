@@ -48,6 +48,10 @@ public extension CommandLog {
             }
             return Command(wallMs: wallMs, kind: .SET, origin: origin, key: feature, value: nil, outcome: .CANCELLED, code: -1, reason: nil,
                            read: nil, elapsedMs: -1)
+        // Releasing the scooter (#744): not logged yet. Android logs it by OwnerRelease.KEY and its outcome only, never a
+        // value or a frame (CommandLog.control); that mapping is a follow-up.
+        case .release:
+            return nil
         }
     }
 

@@ -586,6 +586,7 @@ final class ChargeScheduleHub: ObservableObject {
             case .clockAccepted: guard w.feature == "clock_sync" else { return }; ok = true
             case .rejected(let f, _), .acceptedUnreadable(let f), .notConfirmed(let f, _, _): guard f == w.feature else { return }; ok = false
             case .cancelled(let f, _): guard f == w.feature else { return }; ok = false
+            case .release: return
             }
             waiting = nil
             // A cancelled change never went out; any other did (sent already ran when the frame left, if it was seen).

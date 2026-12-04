@@ -103,12 +103,32 @@ struct ChargePictureLayer: UIViewRepresentable {
     let watts: Double?
     let running: Bool
     let dark: Bool
+    /// Plug in's cable, dash and bay light (the wire picture only; at rest, none).
+    var arrival = ChargeArrival.rest
 
     func makeUIView(context: Context) -> ChargePictureUIView { ChargePictureUIView() }
 
     func updateUIView(_ view: ChargePictureUIView, context: Context) {
         view.configure(kind: kind, width: width, floor: floor, box: box, edge: edge, margin: margin, watts: watts, running: running,
-                       dark: dark)
+                       dark: dark, arrival: arrival)
+    }
+
+    /// Where the picture draws in the stage (ChargePicture.bounds): the wire's cut-out or the folded still, nil when it
+    /// has no room.
+    static func bounds(_ kind: ChargePictureKind, width: CGFloat, floor: CGFloat, box: CGFloat) -> CGRect? {
+        switch kind {
+        case .wire(let key):
+            guard let model = ChargeWireModels.forKey(key) else { return nil }
+            let at = ChargeWireModels.place(model, Int(width.rounded(.down)), Float(floor), Float(box))
+            let s = CGFloat(at.scale)
+            return s > 0 ? CGRect(x: CGFloat(at.left), y: CGFloat(at.top), width: CGFloat(model.width) * s, height: CGFloat(model.height) * s) : nil
+        case .folded(let key):
+            guard let model = ChargeFolded.forKey(key) else { return nil }
+            let widthBox = CGFloat(ChargePictureFit.widthBox(Float(width)))
+            let at = ChargeFolded.place(model, Int(width.rounded(.down)), Float(floor), widthBox <= 0 ? 0 : Float(box / widthBox))
+            let s = CGFloat(at.scale)
+            return s > 0 ? CGRect(x: CGFloat(at.left), y: CGFloat(at.top), width: CGFloat(model.width) * s, height: CGFloat(model.height) * s) : nil
+        }
     }
 }
 
@@ -137,10 +157,29 @@ final class ChargePictureUIView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         live.frame = bounds
+        maskCable()
+    }
+
+    /// Plug in's cable past the cut-out hidden where it has not been drawn in yet: a band cut out of the still picture
+    /// (the live layer clips its own drawing the same way).
+    private func maskCable() {
+        guard let wire, let band = wire.plugBand(layerWidth: bounds.width) else {
+            if rest.layer.mask != nil { rest.layer.mask = nil }
+            return
+        }
+        let mask = (rest.layer.mask as? CAShapeLayer) ?? CAShapeLayer()
+        let local = rest.bounds.insetBy(dx: -4, dy: -4)
+        let path = CGMutablePath()
+        path.addRect(local)
+        path.addRect(CGRect(x: band.lowerBound - rest.frame.minX, y: local.minY, width: band.upperBound - band.lowerBound, height: local.height))
+        mask.frame = rest.bounds
+        mask.fillRule = .evenOdd
+        mask.path = path
+        rest.layer.mask = mask
     }
 
     func configure(kind: ChargePictureKind, width: CGFloat, floor: CGFloat, box: CGFloat, edge: CGFloat, margin: CGFloat,
-                   watts: Double?, running: Bool, dark: Bool) {
+                   watts: Double?, running: Bool, dark: Bool, arrival: ChargeArrival = .rest) {
         if kind != self.kind || (wire.map { $0.dark != dark } ?? false) {
             self.kind = kind
             wire = nil
@@ -165,11 +204,17 @@ final class ChargePictureUIView: UIView {
                 }
             }
             wire.running = running && wire.placement.scale > 0
-            live.draw = { [weak wire] ctx in
+            let changed = wire.arrival != arrival
+            wire.arrival = arrival
+            live.draw = { [weak wire, weak self] ctx in
                 ctx.translateBy(x: 0, y: margin)
-                wire?.drawLive(ctx)
+                wire?.drawLive(ctx, layerWidth: self?.bounds.width ?? 0)
             }
             live.run(running && wire.placement.scale > 0)
+            if changed {
+                maskCable()
+                live.setNeedsDisplay()
+            }
         case .folded(let key):
             live.run(false)
             live.draw = nil
@@ -288,6 +333,9 @@ final class ChargeWireDrawing: ChargeWireCometSink {
     private var lit: [(image: CGImage, rect: CGRect)?] = []
     private var litScale: CGFloat = 0
     private static let RING: CGFloat = 2.2, STAMP_PX = 96
+    /// Plug in's cable, dash and bay light (ChargeWireView.arrival); at rest, none.
+    var arrival = ChargeArrival.rest
+    private let dashColor: UInt32
 
     init(model: ChargeWireModels.Model, cut: CGImage, dark: Bool) {
         self.model = model
@@ -299,6 +347,7 @@ final class ChargeWireDrawing: ChargeWireCometSink {
         cableEdge = dark ? 0xFFB0_B1AE : 0xFF8C_8E89
         cableCore = dark ? 0xFFCB_CBC9 : 0xFFA5_A7A2
         let white: UInt32 = 0xFFFF_FFFF
+        dashColor = dark ? 0xFFD6_FBE0 : ChargeWireComet.mix(green, white, 0.6)
         comets = ChargeWireComet(cableWidth: Float(model.cableWidth), glowGreen: green,
                                  litCable: dark ? 0xFF79_DB95 : ChargeWireComet.mix(green, white, 0.15),
                                  bodyHead: dark ? 0xFFD6_FBE0 : ChargeWireComet.mix(green, white, 0.6),
@@ -523,11 +572,92 @@ final class ChargeWireDrawing: ChargeWireCometSink {
 
     private weak var drawing: CGContext?
 
-    /// The lit columns at their light, the pack's bloom and the pulses' comets at the animation's time now.
-    func drawLive(_ ctx: CGContext) {
+    /// The cable's band past the cut-out not drawn in yet (ChargeWireView.clipPlug), in the stage's points; nil when all of
+    /// it shows. `layerWidth` is the picture's layer's width (its right edge when no screen edge is known).
+    func plugBand(layerWidth: CGFloat) -> ClosedRange<CGFloat>? {
+        guard arrival.plug < 1 else { return nil }
+        let s = CGFloat(placement.scale)
+        guard s > 0 else { return nil }
+        let cutRight = CGFloat(placement.left) + CGFloat(model.width) * s
+        var far = !fadeEnd.isInfinite ? CGFloat(placement.left) + CGFloat(fadeEnd) * s : edge.isNaN ? layerWidth : max(edge, layerWidth)
+        far = max(far, cutRight) + 4
+        let reached = cutRight + CGFloat(1 - max(0, arrival.plug)) * (far - cutRight)
+        return cutRight...max(cutRight, reached)
+    }
+
+    /// The live layer: the pulses while they run (or a frozen moment), then Plug in's bay light and dash, all clipped where
+    /// the cable has not been drawn in yet (ChargeWireView.drawLive).
+    func drawLive(_ ctx: CGContext, layerWidth: CGFloat) {
+        guard placement.scale > 0 else { return }
+        #if DEBUG
+        let frozen = ChargePictureTour.seconds != nil
+        #else
+        let frozen = false
+        #endif
+        let arriving = arrival.fill > 0.001 || arrival.charge != nil
+        guard frozen || running || arriving else { return }
+        ctx.saveGState()
+        if let band = plugBand(layerWidth: layerWidth) {
+            let path = CGMutablePath()
+            path.addRect(CGRect(x: -100_000, y: -100_000, width: 200_000, height: 200_000))
+            path.addRect(CGRect(x: band.lowerBound, y: -100_000, width: band.upperBound - band.lowerBound, height: 200_000))
+            ctx.addPath(path)
+            ctx.clip(using: .evenOdd)
+        }
+        if frozen || running { drawPulses(ctx) }
+        drawArrival(ctx)
+        ctx.restoreGState()
+    }
+
+    /// Each lit column at its light (0 to 1), baked at the context's scale.
+    private func drawColumns(_ ctx: CGContext, _ light: (Int) -> Float) {
+        let screen = ctx.ctm.a > 0 ? max(1, ctx.ctm.a) : UIScreen.main.scale
+        if lit.isEmpty || litScale != screen { bakeLit(scale: screen) }
+        for c in 0..<min(lit.count, ChargeWire.HALF_COLUMNS) {
+            let level = light(c)
+            guard level > 0.004, let strip = lit[c] else { continue }
+            ctx.saveGState()
+            ctx.setAlpha(CGFloat(min(1, level)))
+            ctx.translateBy(x: strip.rect.minX, y: strip.rect.maxY)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(strip.image, in: CGRect(origin: .zero, size: strip.rect.size))
+            ctx.restoreGState()
+        }
+    }
+
+    /// The bay lit up to the arrival's share (whole columns, the last one partly) and a dash running in along the cable.
+    private func drawArrival(_ ctx: CGContext) {
         let place = placement
         let s = CGFloat(place.scale)
-        guard s > 0 else { return }
+        if arrival.fill > 0.001 {
+            let litColumns = Float(arrival.fill) * Float(ChargeWire.HALF_COLUMNS)
+            drawColumns(ctx) { c in max(0, min(1, litColumns - Float(c))) }
+        }
+        guard let charge = arrival.charge, charge > 0, charge < 1 else { return }
+        let w = wire
+        let run = w.length - w.cableStart
+        let head = w.length - charge * run, tail = Swift.min(head + Swift.max(30, run * 0.22), w.length)
+        let path = cablePath(from: Swift.max(w.cableStart, head), to: tail)
+        ctx.saveGState()
+        ctx.translateBy(x: CGFloat(place.left), y: CGFloat(place.top))
+        ctx.scaleBy(x: s, y: s)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.addPath(path)
+        ctx.setStrokeColor(rgbColor(green & 0xFF_FFFF, 110.0 / 255))
+        ctx.setLineWidth(CGFloat(model.cableWidth) * 2.6)
+        ctx.strokePath()
+        ctx.addPath(path)
+        ctx.setStrokeColor(argbColor(dashColor))
+        ctx.setLineWidth(CGFloat(model.cableWidth) * 0.8)
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+
+    /// The lit columns at their light, the pack's bloom and the pulses' comets at the animation's time now.
+    private func drawPulses(_ ctx: CGContext) {
+        let place = placement
+        let s = CGFloat(place.scale)
         let t: Double
         let mode: ChargeWirePulses.Mode
         #if DEBUG
@@ -535,7 +665,6 @@ final class ChargeWireDrawing: ChargeWireCometSink {
         #else
         let frozen: Double? = nil
         #endif
-        if frozen == nil && !running { return }
         if let frozen {
             // A frozen moment: the mode for its power alone, from time 0 (as ChargePictureValidation draws it).
             t = frozen
@@ -553,18 +682,8 @@ final class ChargeWireDrawing: ChargeWireCometSink {
             schedule.state(t, &state)
         }
         let energy = ChargeWirePulses.cells(state, mode, &levels)
-        let screen = ctx.ctm.a > 0 ? max(1, ctx.ctm.a) : UIScreen.main.scale
-        if lit.isEmpty || litScale != screen { bakeLit(scale: screen) }
-        for c in 0..<min(lit.count, levels.count) {
-            let level = levels[c]
-            guard level > 0.004, let strip = lit[c] else { continue }
-            ctx.saveGState()
-            ctx.setAlpha(CGFloat(min(1, level)))
-            ctx.translateBy(x: strip.rect.minX, y: strip.rect.maxY)
-            ctx.scaleBy(x: 1, y: -1)
-            ctx.draw(strip.image, in: CGRect(origin: .zero, size: strip.rect.size))
-            ctx.restoreGState()
-        }
+        let shown = levels
+        drawColumns(ctx) { c in c < shown.count ? shown[c] : 0 }
         ctx.saveGState()
         ctx.translateBy(x: CGFloat(place.left), y: CGFloat(place.top))
         ctx.scaleBy(x: s, y: s)

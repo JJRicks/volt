@@ -11,10 +11,13 @@ import VoltKit
 struct DataChartContext {
     let readings: DataReadings
     let profile: String?
+    /// The simulation's chart shape for its scene (ScooterConnection.simulationHistoryValue).
+    let simulationValue: ((String, Double, Double, Double) -> Double)?
 
     init(_ connection: ScooterConnection?, fallbackProfile: String?) {
         readings = DataReadings(connection)
         profile = connection == nil ? fallbackProfile : readings.profile
+        simulationValue = connection.map { c in { c.simulationHistoryValue($0, $1, $2, $3) } }
     }
 
     /// StatsCharts.label: the short shared name ("(raw)" kept: a chart has no chip).
@@ -270,7 +273,7 @@ struct DataChartCard: View {
         let reading = context.readings[key]
         if context.readings.simulating {
             let span = windowMs == 0 ? StatsChartRules.simulationAllMs : windowMs
-            data.saved = StatsChartRules.simulationHistory(key, base: reading?.number, from: wall - span, to: wall)
+            data.saved = StatsChartRules.simulationHistory(key, base: reading?.number, from: wall - span, to: wall, value: context.simulationValue)
             data.tail.reset()
             data.loaded = true
             return
