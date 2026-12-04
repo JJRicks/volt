@@ -185,10 +185,14 @@ public enum RidingNameGroup {
         return true
     }
     public static func alone(_ fit: Int, _ icon: String?) -> Bool { icons([fit], [icon], [nil]) }
+    /// Never a rung past the last (nor below the first): a fit measured for a longer ladder that a view still holds
+    /// while its names shrink shows the last rung, not an index out of range. Java's Label re-fits inside set(), so it
+    /// never asks with a stale fit; the iPhone's view can for one pass (#782 r1).
     public static func shown(_ fit: Int, rungs: Int, icon: Bool, icons: Bool) -> Int {
         if fit == UNMEASURED { return 0 }
         if icon && (icons || fit < 0) { return ICON }
-        return fit >= 0 ? fit : rungs - 1
+        let last = Swift.max(0, rungs - 1)
+        return fit >= 0 ? Swift.min(fit, last) : last
     }
     public static func offered(_ icon: String?, cueRungs: Int, fit: Int) -> String? { fit >= 0 && fit < cueRungs ? nil : icon }
 }

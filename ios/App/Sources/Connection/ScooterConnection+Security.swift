@@ -210,7 +210,7 @@ extension ScooterConnection {
         switch outcome {
         case .rejected(let feature, _) where ScooterConnection.securityFeatures.contains(feature):
             words = TextCatalog.string("ble_change_rejected")
-        case .notConfirmed(let feature, _) where ScooterConnection.securityFeatures.contains(feature):
+        case .notConfirmed(let feature, _, _) where ScooterConnection.securityFeatures.contains(feature):
             words = recheck == nil ? TextCatalog.string("ble_failed_not_confirmed") : nil
         // Acknowledged but its readback can't be read: not confirmed either (ControlPanel's lock says the same).
         case .acceptedUnreadable(let feature) where ScooterConnection.securityFeatures.contains(feature):

@@ -354,6 +354,30 @@ final class BackupScreensTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: f.folder.path))
     }
 
+    /// Range source (range_source_<id>) goes with the scooter's preferences both ways: Android's backup brings scooter A's
+    /// Learned choice to the iPhone under the id the iPhone reads it by, and an iPhone backup of it restores elsewhere.
+    func testRangeSourceIsBackedUpAndRestored() throws {
+        // A fresh phone (Replace everything by default): nothing of its own to lose.
+        let p = try phone("range-source")
+        let f = flow(p, .restore)
+        try unlock(f)
+        f.next(); f.apply()
+        XCTAssertEqual(f.status, L.backupRestored)
+        let a = try XCTUnwrap(UUID(uuidString: Self.A)).uuidString
+        XCTAssertEqual(p.defaults.string(forKey: RangeSource.key(a)), RangeSource.learned, "Android's backup: A chose Volt's estimate")
+        XCTAssertTrue(RangeSource.learned(profileId: a, stored: p.defaults.string(forKey: RangeSource.key(a))))
+        // Back up from this phone, restore on another: the choice comes back.
+        let b = backUpFlow(p)
+        b.createBackup(password: Self.password, repeated: Self.password)
+        let written = try XCTUnwrap(b.exported)
+        let q = try phone("range-source-other")
+        let g = flow(q, .restore)
+        g.picked(written); g.open(password: Self.password); XCTAssertEqual(g.page, .categories, g.status)
+        g.next(); g.apply()
+        XCTAssertEqual(q.defaults.string(forKey: RangeSource.key(a)), RangeSource.learned)
+        b.requestClose()
+    }
+
     func testBackUpWithNothingChosen() throws {
         let p = try phone("nothing")
         _ = try withScooterC(p)
@@ -433,7 +457,7 @@ final class BackupScreensTests: XCTestCase {
         XCTAssertEqual(f.reviewNotes.filter { n in noAddress.contains { n.hasPrefix($0) } }.count, noAddress.count, "\(f.reviewNotes)")
         let shared = staged.profiles.filter { $0.role == 1 }
         XCTAssertEqual(shared.count, 1)
-        XCTAssertTrue(f.reviewNotes.contains(L.backupSharedUser(shared[0].name)), "\(f.reviewNotes)")
+        XCTAssertFalse(f.reviewNotes.contains { $0.contains(shared[0].name) }, "a shared user's scooter connects as Android's: \(f.reviewNotes)")
     }
 
     /// Every backup and restore runs off the main thread (BackupFlow's worker): staging, planning and applying never touch

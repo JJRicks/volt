@@ -11,6 +11,10 @@ struct DataStorageView: View {
     @State private var storage: TelemetryHistory.Storage?
     @State private var confirmAll: Bool?
     @State private var note: String?
+    /// MoreScreen.refreshHistoryStorage: asked again at most every 10 s while the page shows, so the card follows a
+    /// recording connection (#738 r1 F06), never while an answer is pending.
+    @State private var gate = HistoryRefreshGate(intervalMs: HistoryRefreshGate.storageCardMs)
+    private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
         VoltPage(title: L.dataStorageTitle) {
@@ -30,6 +34,12 @@ struct DataStorageView: View {
             }
         }
         .onAppear(perform: refresh)
+        .onReceive(tick) { _ in refresh() }
+        // Data's page: straight home from here starts Live Stats' clock, as Android's leaving() does for data.storage.
+        .dataAwayClock(model.settings) {
+            DataChoices.expireSection(model.settings, retainActive: true)
+            DataChoices.markActive(model.settings)
+        }
         .alert(L.historyClearTitle, isPresented: Binding(get: { confirmAll != nil }, set: { if !$0 { confirmAll = nil } }), presenting: confirmAll) { all in
             Button(L.cancel, role: .cancel) {}
             Button(L.historyClear, role: .destructive) { clear(all: all) }
@@ -50,7 +60,8 @@ struct DataStorageView: View {
                     Text(L.historyLocalStorage).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
                     Spacer(minLength: 8)
                     Text(storage.map { L.historyUsed(Self.mib($0.bytes, 1), Self.mib($0.limitBytes, 0)) } ?? L.historyChecking)
-                        .font(VoltType.rowTitle.weight(.bold).font)
+                        // MoreScreen: ui.text(…, 17, true).
+                        .font(VoltTypeSpec(.bold, 17, .headline).font)
                         .foregroundStyle(VoltPalette.text)
                         .multilineTextAlignment(.trailing)
                         .accessibilityIdentifier("history-used")
@@ -124,7 +135,10 @@ struct DataStorageView: View {
         String(format: "%.\(digits)f", locale: Locale(identifier: "en_US"), Double(bytes) / 1_048_576.0)
     }
 
-    private func refresh() { model.history.storage { storage = $0 } }
+    private func refresh() {
+        guard gate.ask(nowMs: Int64(ProcessInfo.processInfo.systemUptime * 1000)) else { return }
+        model.history.storage { storage = $0; gate.answered() }
+    }
 
     private func askClear(all: Bool) {
         if !all && model.activeScooter == nil { note = L.historyChooseScooter; return }
@@ -134,6 +148,7 @@ struct DataStorageView: View {
     private func clear(all: Bool) {
         model.clearHistory(all ? nil : model.activeScooter?.id.uuidString) {
             note = L.historyCleared
+            gate.reset()
             refresh()
         }
     }

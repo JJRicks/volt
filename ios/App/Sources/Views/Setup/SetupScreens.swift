@@ -12,7 +12,7 @@ import VoltKit
 
 /// A setup page (Route.setup).
 enum SetupStep: Hashable {
-    case path, qr, identity, newKey, connect, done
+    case path, qr, identity, newKey, ownerFile, connect, done
     /// Find it nearby's sheet as a page (renders only; My scooters opens it as a sheet).
     case find(UUID)
 
@@ -23,6 +23,7 @@ enum SetupStep: Hashable {
         case .qr: return "qr"
         case .identity: return "identity"
         case .newKey: return "new_key"
+        case .ownerFile: return "owner_file"
         case .connect: return "connect"
         case .done: return "done"
         case .find: return "find"
@@ -49,11 +50,34 @@ final class SetupSession: ObservableObject {
     /// another route reuses or releases it (SetupConnectView.reuseOrRelease).
     @Published var createdID: UUID?
     @Published var error: String?
+    /// Setup run again from My scooters' Add a scooter or Settings' checklist (Android's restart: KEY_RERUN): the path
+    /// page says Cancel instead of Skip, and Cancel returns to `returnPath`.
+    @Published var rerun = false
+    var returnPath: [Route] = []
+    /// Import an owner setup file: the picked file once it holds a key (its text in memory only), and whether the last
+    /// pick wasn't an owner file (onboarding_import_not_owner_file).
+    @Published var ownerFile: SetupOwnerFile?
+    @Published var ownerFileFailed = false
+    /// A saved scooter picked for a key update (SetupConnectView.keyUpdate): Try again offers the new key again.
+    var keyUpdatePick: ScanSighting?
+    /// The restored scooter (no key) this setup's made key went to (SetupConnectView.madeForKeyless): Back then Continue
+    /// gives the same key (earlierMadeKey), and picking it again connects it again.
+    var madeKeylessID: UUID?
 
     var made: Bool { madeKey != nil }
 
     /// The key the connect step adds the picked scooter with.
     var key: String? { madeKey ?? SetupFlow.identity(identityText).key }
+
+    /// The key's role: a made key is the owner's; typed or pasted text says (a shared rider's backup is role 1).
+    var role: Int { madeKey != nil ? 0 : SetupFlow.identity(identityText).role }
+    /// The role the rider gave with the key: a backup line's (owner or shared rider), else none (a bare key is the
+    /// owner's, and the saved key typed again keeps its role: AppModel.add).
+    var givenRole: Int? {
+        guard madeKey == nil else { return nil }
+        let identity = SetupFlow.identity(identityText)
+        return identity.status == .backupOwner || identity.status == .backupShared ? identity.role : nil
+    }
 
     func makeKey() { madeKey = NewOwnerKey.generate() }
 
@@ -65,7 +89,22 @@ final class SetupSession: ObservableObject {
 
     func reset() {
         path = .qr; identityText = ""; name = ""; unownedTicked = false; parkedTicked = false
-        madeKey = nil; scooterID = nil; createdID = nil; error = nil
+        madeKey = nil; scooterID = nil; createdID = nil; error = nil; rerun = false; returnPath = []
+        ownerFile = nil; ownerFileFailed = false; keyUpdatePick = nil; madeKeylessID = nil
+    }
+
+    /// Opens the guide on its path page: from Welcome (first run, its stack replaced), or again over the page it was
+    /// opened from (OnboardingScreen.restart), `then` a step after it (Welcome's owner-file link).
+    static func open(router: Router, rerun: Bool, then next: SetupStep? = nil, path: SetupFlow.Path? = nil) {
+        let session = SetupSession.shared
+        let from = rerun ? router.path : []
+        session.reset()
+        session.rerun = rerun
+        session.returnPath = from
+        if let path { session.path = path }
+        var stack = from + [Route.setup(.path)]
+        if let next { stack.append(.setup(next)) }
+        router.path = stack
     }
 
     #if DEBUG
@@ -83,6 +122,7 @@ struct SetupScreen: View {
         case .qr: SetupQRView()
         case .identity: SetupIdentityView()
         case .newKey: SetupNewKeyView()
+        case .ownerFile: SetupOwnerFileView()
         case .connect: SetupConnectView()
         case .done: SetupDoneView()
         case .find(let id): FindNearbySheet(scooterID: id, asPage: true)
@@ -97,36 +137,42 @@ struct SetupPathView: View {
     @ObservedObject private var session = SetupSession.shared
 
     var body: some View {
-        VoltPage(title: SetupText.pathTitle) {
-            ForEach(SetupFlow.paths(), id: \.self) { path in
-                SetupChoiceCard(symbol: Self.symbol(path), title: Self.title(path), detail: Self.detail(path),
-                                selected: session.path == path) { session.path = path }
+        SetupPage(page: .path, title: SetupText.pathTitle) {
+            VStack(spacing: SetupLayout.optionGap) {
+                ForEach(SetupFlow.paths(), id: \.self) { path in
+                    SetupChoiceCard(icon: Self.icon(path), title: Self.title(path), detail: Self.detail(path),
+                                    chip: SetupLayout.recommended(path) ? SetupText.recommended : nil,
+                                    selected: session.path == path) { session.path = path }
+                        .accessibilityIdentifier("setup-path-" + path.rawValue)
+                }
             }
+            .padding(.top, SetupLayout.optionsTop)
         } bottom: {
             Button(SetupText.continueLabel) {
                 // Restore Volt backup: the backup screens' Restore over the app (Android's RESTORE opens BackupActivity).
                 if session.path == .restore { AppSession.current?.askBackup(restore: true); return }
                 router.path.append(.setup(Self.step(session.path)))
             }
-                .buttonStyle(VoltPrimaryButtonStyle())
+                .buttonStyle(SetupPrimaryButtonStyle())
         }
-        .navigationTitle("")
     }
 
     static func step(_ path: SetupFlow.Path) -> SetupStep {
         switch path {
         case .qr: return .qr
         case .newKey: return .newKey
+        case .ownerFile: return .ownerFile
         case .identity, .restore: return .identity
         }
     }
 
-    static func symbol(_ path: SetupFlow.Path) -> String {
+    /// choosePath's icons (Ui.drawSymbol keys); the QR code, an iPhone route, has no Android icon: an SF Symbol.
+    static func icon(_ path: SetupFlow.Path) -> SetupCardIcon {
         switch path {
-        case .qr: return "qrcode.viewfinder"
-        case .newKey: return "plus"
-        case .restore: return "square.and.arrow.down"
-        case .identity: return "keyboard"
+        case .qr: return .symbol("qrcode.viewfinder")
+        case .newKey: return .line("plus")
+        case .restore, .ownerFile: return .line("download")
+        case .identity: return .line("lock")
         }
     }
 
@@ -135,6 +181,7 @@ struct SetupPathView: View {
         case .qr: return SetupText.qrTitle
         case .newKey: return SetupText.newKeyTitle
         case .restore: return SetupText.restoreTitle
+        case .ownerFile: return SetupText.ownerFileTitle
         case .identity: return SetupText.identityTitle
         }
     }
@@ -144,17 +191,24 @@ struct SetupPathView: View {
         case .qr: return SetupText.qrDetail
         case .newKey: return SetupText.newKeyDetail
         case .restore: return SetupText.restoreDetail
+        case .ownerFile: return SetupText.ownerFileDetail
         case .identity: return nil
         }
     }
 }
 
-/// Android's choice card (OnboardingScreen.choiceCard): an icon square, the title and its detail, and a radio ring;
-/// the chosen one tinted with a red outline.
+/// A path card's icon: Android's line icon, or an SF Symbol for the iPhone's own route.
+enum SetupCardIcon {
+    case line(String), symbol(String)
+}
+
+/// Android's path card (OnboardingScreen.option): the 46 dp icon square, the chip (Recommended) over the 16 sp title and
+/// its 12.5 sp detail, and the radio ring; chosen, a fill blended toward the accent and a 1.5 dp accent outline.
 struct SetupChoiceCard: View {
-    let symbol: String
+    let icon: SetupCardIcon
     let title: String
     let detail: String?
+    var chip: String? = nil
     let selected: Bool
     let action: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -162,26 +216,28 @@ struct SetupChoiceCard: View {
     var body: some View {
         Button(action: action) {
             Group {
-                // The largest text sizes: the icon and the ring above the words, so the words get the card's width.
+                // The largest text sizes: the square and the ring above the words, so the words get the card's width.
                 if typeSize.isAccessibilitySize {
                     VStack(alignment: .leading, spacing: 10) {
-                        HStack { VoltIconSquare(symbol: symbol); Spacer(minLength: 0); SetupRadio(on: selected) }
+                        HStack { square; Spacer(minLength: 0); SetupRadio(on: selected) }
                         words
                     }
                 } else {
-                    HStack(spacing: VoltMetrics.rowIconGap) {
-                        VoltIconSquare(symbol: symbol)
+                    HStack(spacing: 0) {
+                        square
                         words
+                            .padding(.leading, SetupLayout.optionWordsLead)
+                            .padding(.trailing, SetupLayout.optionWordsTrail)
                         SetupRadio(on: selected)
                     }
                 }
             }
-            .padding(VoltMetrics.cardPadding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: VoltMetrics.cardRadius, style: .continuous)
-                .fill(selected ? VoltPalette.accent.opacity(0.12) : VoltPalette.surface))
-            .overlay(RoundedRectangle(cornerRadius: VoltMetrics.cardRadius, style: .continuous)
-                .strokeBorder(selected ? VoltPalette.accent : .clear, lineWidth: 2))
+            .padding(SetupLayout.optionPadding)
+            .frame(maxWidth: .infinity, minHeight: SetupLayout.optionMinHeight, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: SetupLayout.optionRadius, style: .continuous)
+                .fill(selected ? SetupColors.chosen : VoltPalette.surface))
+            .overlay(RoundedRectangle(cornerRadius: SetupLayout.optionRadius, style: .continuous)
+                .strokeBorder(selected ? VoltPalette.accent : VoltPalette.surface, lineWidth: SetupLayout.optionStroke))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -189,34 +245,92 @@ struct SetupChoiceCard: View {
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 
+    private var square: some View {
+        SetupIconSquare(icon: icon, side: SetupLayout.optionSquare, glyph: SetupLayout.optionIcon, radius: SetupLayout.optionSquareRadius)
+    }
+
     private var words: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 0) {
+            if let chip {
+                Text(chip)
+                    .font(VoltTypeSpec(.semibold, CGFloat(SetupLayout.chipText), .caption).font)
+                    .foregroundStyle(VoltPalette.accentText)
+                    .padding(.horizontal, SetupLayout.chipPaddingH).padding(.vertical, SetupLayout.chipPaddingV)
+                    .background(Capsule().fill(SetupColors.chip))
+                    .padding(.bottom, SetupLayout.chipBelow)
+            }
             Text(title)
-                .font(VoltType.body.weight(.bold).font)
+                .font(VoltTypeSpec(.bold, CGFloat(SetupLayout.optionTitle), .body).font)
                 .foregroundStyle(VoltPalette.text)
+                .fixedSize(horizontal: false, vertical: true)
             if let detail {
                 Text(detail)
-                    .font(VoltType.rowValue.font)
+                    .font(VoltTypeSpec(.regular, CGFloat(SetupLayout.optionDetail), .subheadline).font)
                     .foregroundStyle(VoltPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, SetupLayout.optionDetailTop)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-struct SetupRadio: View {
-    let on: Bool
-    @ScaledMetric(relativeTo: .body) private var side: CGFloat = 24
+/// An icon on a rounded square: the page colour in dark mode, the raised one in light (option's square, MoreScreen's
+/// RowIcon), the glyph in the accent.
+struct SetupIconSquare: View {
+    let icon: SetupCardIcon
+    let side: CGFloat
+    let glyph: CGFloat
+    let radius: CGFloat
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        ZStack {
-            Circle().strokeBorder(on ? VoltPalette.accent : VoltPalette.outline, lineWidth: 2)
-            if on { Circle().fill(VoltPalette.accent).padding(side * 0.22) }
-            if on { Circle().fill(VoltPalette.surface).padding(side * 0.36) }
+        Group {
+            switch icon {
+            case .line(let key): VoltLineIcon(key: key, size: glyph)
+            case .symbol(let name): Image(systemName: name).font(.system(size: glyph * 0.8))
+            }
         }
+        .foregroundStyle(VoltPalette.accent)
         .frame(width: side, height: side)
+        .background(RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .fill(scheme == .dark ? VoltPalette.background : VoltPalette.raised))
         .accessibilityHidden(true)
     }
+}
+
+/// Android's Radio: a ring 2 dp wide in the outline colour, 6 dp wide in the accent when chosen.
+struct SetupRadio: View {
+    let on: Bool
+
+    var body: some View {
+        Circle()
+            .strokeBorder(on ? VoltPalette.accent : VoltPalette.outline, lineWidth: on ? 6 : 2)
+            .frame(width: SetupLayout.optionRadio, height: SetupLayout.optionRadio)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The setup guide's own colours from Ui's: the chosen card's blend, the chip's tint (the accent at 40 of 255 dark,
+/// 30 light).
+enum SetupColors {
+    static let chosen = Color(UIColor { trait in
+        let dark = trait.userInterfaceStyle == .dark
+        let surface = dark ? VoltPalette.surfaceHex.dark : VoltPalette.surfaceHex.light
+        return UIColor(hex: SetupLayout.blend(surface, dark ? accentDark : accentLight, SetupLayout.optionBlend(dark: dark)))
+    })
+    /// importFile's success card: the surface blended toward Ui's ok (10% dark, 8% light).
+    static let found = Color(UIColor { trait in
+        let dark = trait.userInterfaceStyle == .dark
+        let surface = dark ? VoltPalette.surfaceHex.dark : VoltPalette.surfaceHex.light
+        return UIColor(hex: SetupLayout.blend(surface, dark ? 0x5FCB7E : 0x1E8A47, dark ? 0.10 : 0.08))
+    })
+    static let chip = Color(UIColor { trait in
+        let dark = trait.userInterfaceStyle == .dark
+        return UIColor(hex: dark ? accentDark : accentLight).withAlphaComponent((dark ? 40 : 30) / 255)
+    })
+    /// Ui's accent (VoltPalette.accent's two values).
+    static let accentLight: UInt32 = 0xD3252A, accentDark: UInt32 = 0xE32B2F
 }
 
 // MARK: Enter owner key
@@ -228,7 +342,7 @@ struct SetupIdentityView: View {
 
     var body: some View {
         let state = SetupFlow.identity(session.identityText)
-        VoltPage(title: SetupText.enterTitle, subtitle: SetupText.notPassword) {
+        SetupPage(page: .identity, title: SetupText.enterTitle, subtitle: SetupText.notPassword) {
             ZStack {
                 TextField("", text: $session.identityText, prompt: Text(SetupText.identityHint))
                     .focused($focused)
@@ -244,11 +358,12 @@ struct SetupIdentityView: View {
                     .onTapGesture { focused = true }
                     .accessibilityHidden(true)
             }
+            .padding(.top, 18)
             if let line = Self.status(state.status) {
                 Text(line.text)
                     .font(VoltType.caption.font)
                     .foregroundStyle(line.ok ? VoltPalette.ok : VoltPalette.accentText)
-                    .padding(.horizontal, 4)
+                    .padding(.top, 8)
             }
             SetupNameField(name: $session.name)
         } bottom: {
@@ -257,10 +372,9 @@ struct SetupIdentityView: View {
                 session.scooterID = nil
                 router.path.append(.setup(.connect))
             }
-            .buttonStyle(VoltPrimaryButtonStyle())
+            .buttonStyle(SetupPrimaryButtonStyle())
             .disabled(state.key == nil)
         }
-        .navigationTitle("")
         .onAppear { if RenderMode.isOff { focused = true } }
     }
 
@@ -268,7 +382,7 @@ struct SetupIdentityView: View {
         switch status {
         case .none: return nil
         case .backupOwner: return (SetupText.backupOwner, true)
-        case .sharedUnsupported: return (SetupText.sharedUnsupported, false)
+        case .backupShared: return (SetupText.backupShared, true)
         case .hexOnly: return (SetupText.hexOnly, false)
         }
     }
@@ -328,7 +442,8 @@ struct SetupNameField: View {
                 .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous)
                     .strokeBorder(VoltPalette.outline, lineWidth: 1.5))
         }
-        .padding(.top, 8)
+        // nameInput: the label 20 dp under what's above.
+        .padding(.top, 20)
     }
 }
 
@@ -340,18 +455,18 @@ struct SetupNewKeyView: View {
     @ObservedObject private var session = SetupSession.shared
 
     var body: some View {
-        VoltPage(title: SetupText.newTitle, subtitle: SetupText.newBody) {
+        SetupPage(page: .newKey, title: SetupText.newTitle, subtitle: SetupText.newBody) {
             // Android's two tick cards: the first gates Continue (NewKeyGate), the parked one never does.
-            SetupTick(title: SetupText.newUnowned, detail: SetupText.newUnownedDetail, on: $session.unownedTicked)
-            SetupTick(title: SetupText.parked, detail: SetupText.parkedDetail, on: $session.parkedTicked)
-            Text(SetupText.newNaveeNote)
-                .font(VoltType.caption.font)
-                .foregroundStyle(VoltPalette.muted)
-                .padding(.horizontal, 4)
-            SetupCopyInsteadLink { router.path.append(.setup(.qr)) }
+            VStack(spacing: 10) {
+                SetupTick(title: SetupText.newUnowned, detail: SetupText.newUnownedDetail, on: $session.unownedTicked)
+                SetupTick(title: SetupText.parked, detail: SetupText.parkedDetail, on: $session.parkedTicked)
+            }
+            .padding(.top, 16)
+            SetupFine(text: SetupText.newNaveeNote).padding(.top, 6 - SetupLayout.fineTop + 10)
+            SetupCopyInsteadLink { router.path.append(.setup(.qr)) }.padding(.top, 6)
             SetupNameField(name: $session.name)
             if let error = session.error {
-                Text(error).font(VoltType.body.weight(.semibold).font).foregroundStyle(VoltPalette.accentText)
+                Text(error).font(VoltType.body.weight(.semibold).font).foregroundStyle(VoltPalette.accentText).padding(.top, 10)
             }
         } bottom: {
             Button(SetupText.continueLabel) {
@@ -360,17 +475,17 @@ struct SetupNewKeyView: View {
                 if let made = SetupNewKeyView.earlierMadeKey(model: model, session: session) { session.useMade(made) } else { session.makeKey() }
                 router.path.append(.setup(.connect))
             }
-            .buttonStyle(VoltPrimaryButtonStyle())
+            .buttonStyle(SetupPrimaryButtonStyle())
             .disabled(!NewKeyGate.continueEnabled(storeReady: true, notInNaveeTicked: session.unownedTicked))
         }
-        .navigationTitle("")
     }
 }
 
 extension SetupNewKeyView {
     /// The key this setup made for its scooter that no owner check accepted yet: made again, it is the same key.
     static func earlierMadeKey(model: AppModel, session: SetupSession) -> String? {
-        guard let p = SetupConnectView.unaccepted(session.createdID, model: model) else { return nil }
+        guard let p = SetupConnectView.unaccepted(session.createdID, model: model)
+                ?? session.madeKeylessID.flatMap({ model.store.scooter($0) }) else { return nil }
         let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
         guard records.get(NewOwnerKey.key(p.id.uuidString)) != nil else { return nil }
         return model.keys.keyText(for: p.id)

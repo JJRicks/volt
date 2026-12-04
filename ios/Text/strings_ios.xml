@@ -62,7 +62,6 @@
     <string name="ios_failure_owner_check">The owner check didn\'t finish</string>
     <string name="ios_failure_unrecognised">This scooter\'s serial isn\'t one Volt recognises</string>
     <string name="ios_failure_not_expected">This isn\'t the saved scooter (its serial is different)</string>
-    <string name="ios_failure_firmware">This scooter\'s firmware encrypts its replies, which Volt doesn\'t support yet</string>
     <string name="ios_failure_write">Sending to the scooter failed</string>
     <string name="ios_failure_write_timeout">The scooter stopped answering</string>
     <string name="ios_failure_change_not_confirmed">The scooter didn\'t confirm a change in time</string>
@@ -109,6 +108,10 @@
     <string name="ios_about_bluetooth">Bluetooth</string>
     <string name="ios_about_license_saira">Saira typeface\nCopyright 2020 The Saira Project Authors. SIL Open Font License 1.1; not covered by the app\'s MIT licence.</string>
     <string name="ios_about_license_protocol">Protocol research reference\npepperonas/navee-st3-pro, MIT License.</string>
+    <!-- About & permissions' Notifications row: what Volt's notifications are for on the iPhone (Android's line names the
+         recording notification's Stop, which on the iPhone is the Live Activity, a separate permission). -->
+    <string name="ios_about_notifications_sub">Ride, charging and maintenance alerts</string>
+    <string name="ios_about_license_photos">UT5 MAX, N65i and ST3 Pro photos\n© NAVEE; not covered by app licence.</string>
     <!-- A notification planned for the moment a ride's automatic end falls due while iOS keeps Volt suspended: the ride is
          ended as of then at Volt's next wake. It says only that the ride ended; the notice for the stop replaces it. -->
     <string name="ios_ride_ended_auto_notice">Ride ended automatically</string>
@@ -118,11 +121,8 @@
          Settings app. Shown in the same place and style as "Notifications are off". -->
     <string name="ios_alert_sounds_off">Sounds are off for Volt in Settings</string>
     <string name="ios_alert_background">While a charge alert waits, Volt stays connected in the background for up to 12 hours. The low battery alert needs Volt to be connected already.</string>
-    <string name="ios_schedule_measure_body">Volt didn\'t see this charge begin, so it would plan for a fresh charger, which usually finishes early. Watching the charger for about 10 minutes lets it plan closer to your time, still with the 20-minute buffer. Volt stays connected and shows the result on the Battery &amp; charging page when you open it again.</string>
-    <string name="ios_schedule_measure_body_foreground">Volt didn\'t see this charge begin, so it would plan for a fresh charger, which usually finishes early. Watching the charger for about 10 minutes lets it plan closer to your time, still with the 20-minute buffer. Volt stays connected, even in the background, and shows the result on the Battery &amp; charging page when you open it again.</string>
     <string name="ios_backup_owner_only_review">Scooter access only. This file contains no rides or other app data.</string>
     <string name="ios_backup_no_address">%1$s has no Bluetooth address in this file, so this iPhone can\'t find it yet. It can connect once Find it nearby comes to the iPhone.</string>
-    <string name="ios_backup_shared_user">%1$s is set up as a shared user. This iPhone connects only as the owner for now, so it won\'t connect to this scooter yet.</string>
     <!-- Export ride data on the iPhone (RidesScreen's hint under the formats): one file goes to the share sheet, several
          to a folder the rider picks. Android's words name Android's Save dialog and folder picker. -->
     <string name="ios_rides_export_hint_one">Your iPhone\'s share sheet opens for the file.</string>
@@ -135,7 +135,6 @@
     <string name="ios_setup_qr_denied">Camera access is off for Volt. Turn it on in Settings, or enter the key instead.</string>
     <string name="ios_setup_qr_no_camera">This iPhone has no camera Volt can use. Enter the key instead.</string>
     <string name="ios_setup_qr_not_key">That QR code doesn\'t hold an owner key.</string>
-    <string name="ios_setup_shared_unsupported">Shared-rider keys can\'t be used on iPhone yet. Use the owner\'s key.</string>
     <string name="ios_setup_pick_saved">Already saved. Use it from My scooters.</string>
     <!-- The Security page (Views/Security): Android's English that BleController and ProximityFollowUp write in code, and the
          iPhone's pairing words (iOS lets no app start a Bluetooth pairing or read whether one exists). -->
@@ -156,6 +155,12 @@
     <string name="ios_security_proximity_not_confirmed">Proximity unlock change not confirmed</string>
     <!-- Spoken for the proximity row's PIN chip before the handlebar PIN has been read (or after a refused read): neither on nor off is known. -->
     <string name="ios_security_chip_pin_unread">Handlebar PIN not read yet</string>
+    <!-- A shared rider's key (role 1) for a scooter saved with the owner's key: it never waits to replace the owner's key
+         (no owner-key lockout). %1$s: the scooter's name. -->
+    <string name="ios_add_shared_over_owner">%1$s is saved with the owner\'s key. A shared rider\'s key can\'t replace it. Use the owner\'s key, or back up Volt and forget %1$s first.</string>
     <string name="ios_charge_live_off">Live Activities are off</string>
     <string name="ios_charge_live_perm">Live Activities are off for Volt in Settings, so the live charging card can\'t show.</string>
+    <string name="ios_charge_auto_record_sub">Starts when the connected scooter begins charging. Misses a charge that starts while Volt isn\'t connected.</string>
+    <string name="ios_report_diagnostics_note">Adds a diagnostics file: app, phone and scooter details, Volt\'s settings and last crash, recording counts, recent connection and control events, and the selected scooter\'s charge schedule with times. Never your owner key, PIN, serial, location or names.</string>
+    <string name="ios_recording_auto_background_note" volt:screen="Recording settings" volt:purpose="caption" volt:safety="ride" volt:dnt="Volt|GPS">A ride that starts while Volt is in the background or with the screen locked has no GPS route until you open Volt.</string>
 </resources>

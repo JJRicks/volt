@@ -80,6 +80,7 @@ final class RidingScreenTests: XCTestCase {
         root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
         app = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
                        makeScheduler: { [unowned self] in self.clock }, policyClock: clock, ridesRoot: root)
+        historyOffIfListed(app)
         app.rides.timerTicks = false
         app.makeTransport = { [unowned self] _, _ in
             let t = RidingScooterTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
@@ -109,8 +110,16 @@ final class RidingScreenTests: XCTestCase {
         XCTAssertTrue(m.snapshot.stoppedShown, "the stopped controls show", file: file, line: line)
     }
 
-    private func settle() {
-        for _ in 0..<5 { app.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    /// The rides' work and the learned-range replay done, and their answers delivered on the main thread: riding
+    /// mode asks for Range at this pace's starting point on rides.rangeQueue when it opens, and a slow runner could read
+    /// the chip before that answer landed (#776's CI). As RangeSourceAppTests waits for it. `range: false` while a test
+    /// holds the replay's queue (suspended), which a wait on it would never get past.
+    private func settle(range: Bool = true) {
+        for _ in 0..<5 {
+            app.rides.drain()
+            if range { app.rides.rangeQueue.sync {} }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
     }
 
     private func connect() {
@@ -120,14 +129,38 @@ final class RidingScreenTests: XCTestCase {
         XCTAssertEqual(app.connection?.phase, .ready)
     }
 
+    /// Waits for the ride library's first open, which runs on the rides queue and lands on the main thread: a start
+    /// before it says noStorage. A fixed settle() was too short on GitHub's slower runner (#753's app job, Dec 3).
+    /// Real time only bounds a hang; nothing here is timed.
+    private func awaitLibrary() {
+        let deadline = Date().addingTimeInterval(30)
+        while !app.rides.storageReady && Date() < deadline { app.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertTrue(app.rides.storageReady, "the ride library opened")
+    }
+
     private func open(wall: Int64 = 1_783_000_000_000, zone: TimeZone = TimeZone(identifier: "America/Boise")!) -> RidingModel {
         let m = RidingModel(app: app, clock: clock, settings: settings, phone: owner, wall: { [unowned self] in wall + self.clock.nowMs },
                             zone: { zone })
         m.start()
-        // Range at this pace's learned prior answers from the recorder's queue: let it land before anything is compared.
-        app.rides.drain(); settle()
+        // Range at this pace's learned prior answers from the range replay's own queue (RideController.rangeQueue, #725 r2),
+        // not the recorder's: wait, bounded, until it has landed, so it never lands between a snapshot and the reference
+        // it's compared with (the #760 CI failure: range_at_pace "—" against "0 mi"). The same bounded wait as #753's
+        // awaitLibrary, for the prior.
+        awaitPrior(m)
         return m
     }
+
+    private func awaitPrior(_ m: RidingModel, file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(30)
+        while !m.session.priorSet && Date() < deadline {
+            app.rides.rangeQueue.sync {}
+            app.rides.drain()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertTrue(m.session.priorSet, "the learned prior landed", file: file, line: line)
+        settle()
+    }
+
 
     /// What the formatter gives for this content now, from the model's own session (the reference the view must equal).
     private func expected(_ m: RidingModel, _ content: String) -> RidingShown {
@@ -485,6 +518,7 @@ final class RidingScreenTests: XCTestCase {
         connect()
         let host = hostOnThisApp()
         let m = host.open(app)!
+        awaitLibrary()
         XCTAssertEqual(app.rides.start(), .started)
         settle()
         for i in 0..<60 { transport.ride(speedTenths: 150); clock.advance(1_000); app.rides.tick(); if i % 10 == 0 { settle() } }
@@ -641,13 +675,14 @@ final class RidingScreenTests: XCTestCase {
     /// never held behind a long history, and the main thread never waits on it.
     func testAStartIsNotHeldBehindTheRangeReplay() {
         connect()
+        awaitLibrary()
         app.rides.rangeQueue.suspend()
         let m = RidingModel(app: app, clock: clock, settings: settings, phone: owner)
         m.start()
         XCTAssertFalse(m.session.priorSet, "the replay is held")
         let began = Date()
         XCTAssertEqual(app.rides.start(), .started, "the recorder's queue is free")
-        settle()
+        settle(range: false)
         XCTAssertLessThan(Date().timeIntervalSince(began), 2, "no wait on the replay")
         XCTAssertTrue(app.rides.recording)
         app.rides.rangeQueue.resume()

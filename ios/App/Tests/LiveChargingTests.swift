@@ -124,6 +124,7 @@ final class LiveChargingTests: XCTestCase {
     private func makeModel() {
         model = AppModel(storage: storage, secrets: secrets, settings: settings,
                          makeScheduler: { [unowned self] in self.clock }, policyClock: clock)
+        historyOffIfListed(model)
         model.makeTransport = { [unowned self] id, _ in
             let saved = self.model.store.scooters.first { $0.id == id } ?? self.scooter!
             let t = LiveChargeTransport(scheduler: self.clock, charge: self.charge,
@@ -170,6 +171,16 @@ final class LiveChargingTests: XCTestCase {
         while !reached && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.001)) }
         hub.update()
         live.refresh()
+    }
+
+    /// The ride library's open has answered (its queue, then the main queue): bounded, no fixed sleep. A start before
+    /// that is refused as noStorage (a busy runner reaches it on #758, run 47264241859).
+    private func awaitLibrary() {
+        let deadline = Date().addingTimeInterval(30)
+        while !model.rides.storageReady && Date() < deadline {
+            model.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertTrue(model.rides.storageReady, "the ride library opened")
     }
 
     @discardableResult
@@ -333,6 +344,18 @@ final class LiveChargingTests: XCTestCase {
         XCTAssertNil(settings.string(forKey: PrefsRegistry.App.chargeLiveStopped.name))
     }
 
+    /// A damaged stored Disconnect (a wall time at the far end of the range) is no Stop, and never traps as Volt opens.
+    @MainActor
+    func testADamagedStoredDisconnectIsIgnored() throws {
+        let id = try XCTUnwrap(model.activeScooter?.id.uuidString)
+        settings.set("{\"\(id)\":{\"best\":50,\"wall\":-9223372036854775808},\"other\":{\"best\":50,\"wall\":9223372036854775807}}",
+                     forKey: PrefsRegistry.App.chargeLiveStopped.name)
+        try connect()
+        leave()
+        XCTAssertTrue(hub.hold.active, "no Stop came back: the hold arms")
+        XCTAssertNil(settings.string(forKey: PrefsRegistry.App.chargeLiveStopped.name), "nothing that counts is kept")
+    }
+
     // MARK: the setting, Live Activities off, the lock screen choices
 
     @MainActor
@@ -395,6 +418,7 @@ final class LiveChargingTests: XCTestCase {
         XCTAssertEqual(shown?.kind, LiveActivities.chargeKind)
         model.rides.open()
         run(2_000)
+        awaitLibrary()
         XCTAssertEqual(model.rides.start(), .started)
         drain()
         XCTAssertEqual(shown?.kind, OngoingNotice.Kind.rideActive.rawValue, "the ride wins")

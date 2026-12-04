@@ -80,6 +80,12 @@ public final class ReadPolicy {
         }
     }
 
+    /// The compatibility check had no reply on any attempt: an optional read or probe stops for this session.
+    public func unanswered(_ command: ReadCommand) {
+        let c = ReadPolicy.cls(Int(command.rawValue))
+        if c == .optional || c == .probe { suppressedSet.insert(command) }
+    }
+
     public func allowed(_ command: ReadCommand) -> Bool {
         guard let c = ReadPolicy.cls(Int(command.rawValue)), c != .passive else { return false }
         if isLegacy || c == .core { return true }

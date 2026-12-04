@@ -18,6 +18,15 @@ struct ScootersView: View {
     /// Find at a new address (Views/Setup/FindNearbySheet.swift).
     @State private var finding: FindTarget?
 
+    /// MoreScreen.addScooter: refused while the scooter can't change (a recording); a simulation ends and the connection
+    /// closes, then setup's guide opens on its path page over this one (Cancel comes back here).
+    private func addScooter() {
+        if model.refuseScooterChange() { return }
+        if model.connection?.isSimulated == true { model.exitSimulation() }
+        model.disconnect()
+        SetupSession.open(router: router, rerun: true)
+    }
+
     /// FindNearby.offerRow: a saved scooter with an address and a serial; never while simulating.
     private func findAction(_ id: UUID) -> (() -> Void)? {
         guard let s = model.saved.first(where: { $0.id == id }), model.connection?.isSimulated != true,
@@ -33,7 +42,10 @@ struct ScootersView: View {
 
     var body: some View {
         VoltPage(title: L.scooters) {
-            Button { router.path.append(.add) } label: {
+            // My scooters needs the scooter's service on Android: with Bluetooth refused, the card that asks for it.
+            BluetoothAllowCard(hub: model.bluetooth)
+            // Android's addScooter: setup's guide again from its path page (OnboardingScreen.restart), Cancel back here.
+            Button { addScooter() } label: {
                 // Ui.secondaryButton (MoreScreen.java:914): the 14 sp semibold label centred, an icon square at the start.
                 VoltCard(padding: VoltMetrics.cardPadding - 2, outlined: true) {
                     HStack(spacing: VoltMetrics.rowIconGap) {
@@ -70,17 +82,18 @@ struct ScootersView: View {
             }
 
             // Connection & recording (moved here from App preferences on Android): Telemetry refresh with its value,
-            // Connect automatically, then Stay connected in background with Android's sub-line.
+            // Connect automatically, then Stay connected in background with Android's sub-line; MoreScreen.row's size
+            // and icon tiles (clock, bluetooth, bluetooth).
             SettingsLabel(text: L.connectionSection)
             SettingsGroup {
-                SettingsActionRow(title: L.telemetryRefresh, value: ConnectionSettings.refreshValue(model.refreshMs),
-                                  identifier: "telemetry-refresh") { router.settingsSheet = .telemetryRefresh }
+                SettingsActionRow(title: L.telemetryRefresh, value: ConnectionSettings.refreshValue(model.refreshMs), style: .more,
+                                  icon: "clock", identifier: "telemetry-refresh") { router.settingsSheet = .telemetryRefresh }
                 Divider().overlay(VoltPalette.outline).padding(.leading, 18)
-                SettingsToggleRow(title: L.autoConnect, isOn: Binding(get: { model.autoConnect }, set: { model.autoConnect = $0 }))
+                SettingsToggleRow(title: L.autoConnect, style: .more, icon: "bluetooth",
+                                  isOn: Binding(get: { model.autoConnect }, set: { model.autoConnect = $0 }))
                 Divider().overlay(VoltPalette.outline).padding(.leading, 18)
-                SettingsToggleRow(title: L.backgroundConnection, subtitle: L.backgroundConnectionSub,
+                SettingsToggleRow(title: L.backgroundConnection, subtitle: L.backgroundConnectionSub, style: .more, icon: "bluetooth",
                                   isOn: Binding(get: { model.backgroundConnection }, set: { model.backgroundConnection = $0 }))
-                RideSwitchRows()
             }
         }
         .navigationTitle("")

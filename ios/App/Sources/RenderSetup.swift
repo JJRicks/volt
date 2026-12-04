@@ -22,7 +22,7 @@
 //                                                               stand-in transport): its connection ended by the
 //                                                               background stop (last readings, "Paused in background"),
 //                                                               and connected again with a refused attempt's held note
-//   -voltRender rides-empty | rides-three | rides-recording | rides-loading | home-recording | home-undo
+//   -voltRender rides-empty | rides-three | rides-recording | rides-loading | home-recording | home-undo | home-just-back | home-fade-close | home-fade-ride | home-fade-handoff
 //                                                               the Ride page with no rides, with four synthetic rides
 //                                                               (three shown), while recording, while a slow library loads
 //                                                               (placeholder rows, then the progress line); Home with the
@@ -42,8 +42,8 @@
 //   -theme, -text_scale, -time_format, -app_language          Settings' choices (renders pass -theme system)
 //   -voltRender forget-saved                                  Forget's sheet with a saved backup holding the key
 //   -voltRender backup-<step>                                 Back up & restore at one step (BackupRenders)
-//   -voltRender battery[-idle|-disconnected|-scheduled|-doneby|-doneby-sheet|-measuring|-result]   Battery & charging
-//                                                               (BatteryRenders)
+//   -voltRender battery[-idle|-disconnected|-scheduled|-doneby|-doneby-sheet|-measuring|-result|-invite|-invite-sheet]
+//                                                               Battery & charging (BatteryRenders)
 //   -voltRender home-edit | home-edit-picker | home-due | page@<HubPages id>   Edit Home, its picker, a check due, a page
 //   -dashboardLook volt | ios                                 the dashboard's look (also the DEBUG switch's setting)
 
@@ -72,8 +72,10 @@ struct RenderSetup {
         let settings = UserDefaults(suiteName: "volt-render")!
         settings.removePersistentDomain(forName: "volt-render")
         let options = scene?.options(screen) ?? AreaRegistry.ModelOptions()
+        // Every scene's rides and charges in a temporary root: a scene without its own never opens (or recovers into) the
+        // app's real rides and charge recordings (#730 r2 F01).
         let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
-                             ridesRoot: options.ridesRoot)
+                             ridesRoot: options.ridesRoot ?? RenderSetup.defaultRoot())
         options.prepareModel?(model)
         if scene?.savedScooters == true {
             model.store.put(SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01",
@@ -84,6 +86,14 @@ struct RenderSetup {
             }
         }
         return model
+    }
+
+    /// #738 r2 F01: a render whose scene names no folder of its own (Home's, Settings'...) still keeps its rides, charges
+    /// and readings history out of the install's real ones: a temporary folder, emptied for each render.
+    static func defaultRoot() -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("volt-render-default", isDirectory: true)
+        try? FileManager.default.removeItem(at: root)
+        return root
     }
 
     func prepare(model: AppModel, router: Router) {
@@ -109,6 +119,15 @@ final class RenderSimulatedTransport: ConnectionTransport {
     }
     func attach(_ session: Session) { scooter?.session = session }
     func shutdown() { scooter?.close() }
+    /// A 0x90 status report (SimulationScene.homeReport's layout): battery (%), the scooter's remaining range (km), unlocked.
+    func home(batteryPercent: Int, rangeKm: Int) {
+        var d = [UInt8](repeating: 0, count: 19)
+        d[2] = 3
+        d[3] = UInt8(batteryPercent)
+        d[7] = UInt8(rangeKm)
+        d[8] = 1
+        scooter?.push(0x90, d)
+    }
     /// A 0x92 ride report: speed (0.1 km/h) and odometer (0.1 km).
     func ride(speedTenths: Int, odometerTenths: Int) {
         var d = [UInt8](repeating: 0, count: 19)

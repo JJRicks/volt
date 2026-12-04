@@ -22,15 +22,13 @@ struct ChargeAlertRowsContent: View {
 
     var body: some View {
         if hub.offered {
-            VoltCard(padding: 0) {
-                VStack(spacing: 0) {
-                    row(low: false)
-                    Rectangle().fill(VoltPalette.outline).frame(height: 1)
-                    row(low: true)
-                }
-                .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
-                .padding(.vertical, VoltMetrics.groupCardPaddingVertical)
+            VStack(spacing: 0) {
+                row(low: false)
+                Rectangle().fill(VoltPalette.outline).frame(height: 1)
+                row(low: true)
             }
+            // Their own card, or rows of Battery & charging's CHARGING card (after Charge done by, as Android's).
+            .modifier(BatteryCardPiece())
             #if DEBUG
             .onAppear { if ChargeAlertRenders.opensSheet { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { hub.showSheet() } } }
             #endif
@@ -88,6 +86,9 @@ struct ChargeAlertRowsContent: View {
 
 /// The sheet: both alerts with their levels, then how to alert (Notify me, Alarm sound), saved as each changes.
 struct ChargeAlertSheet: View {
+    /// Under Alarm sound: iOS's Sounds setting for Volt is off while it is chosen (the alarm would be silent).
+    static func alarmNote(_ a: ChargeAlertPolicy.Settings, soundsOff: Bool) -> String? { a.alarm && soundsOff ? L.alertSoundsOff : nil }
+
     @ObservedObject var hub: ChargeAlertHub
     @ObservedObject var notices: Notices
     @Environment(\.dismiss) private var dismiss
@@ -133,6 +134,14 @@ struct ChargeAlertSheet: View {
                         divider
                         toggleRow(symbol: "speaker.wave.2.fill", title: L.alertAlarm, detail: L.alertAlarmDetail, value: nil, on: a.alarm,
                                   id: "charge-alert-alarm") { save(a.delivery(a.notify, !a.alarm)) }
+                    }
+                    // Where Alarm sound is chosen, as the row says it (#751 F09).
+                    if let note = ChargeAlertSheet.alarmNote(a, soundsOff: notices.soundsOff) {
+                        Text(note)
+                            .font(VoltType.caption.font)
+                            .foregroundStyle(VoltPalette.accentText)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("charge-alert-sounds-off")
                     }
                     if (a.charge || a.low) && !a.notify && !a.alarm {
                         Text(L.alertNeedDelivery)

@@ -54,8 +54,10 @@ private final class LevelPhone: RidingPhoneControls, RidingPhoneMemory {
         set { value = newValue; levels.append(newValue) }
     }
     var idle = false, hold = false
+    /// Every keep-awake change, in order.
+    var idles: [Bool] = []
     var savedBrightness: Double?
-    func setIdleTimerDisabled(_ disabled: Bool) { idle = disabled }
+    func setIdleTimerDisabled(_ disabled: Bool) { idle = disabled; idles.append(disabled) }
     func holdOrientation(_ hold: Bool) { self.hold = hold }
 }
 
@@ -107,8 +109,15 @@ final class RidingModeTwoTests: XCTestCase {
         RidingNightArea.reset()
     }
 
+    /// The rides' work and the learned-range replay done, and their answers delivered on the main thread: riding
+    /// mode asks for Range at this pace's starting point on rides.rangeQueue when it opens, and a slow runner could read
+    /// the chip before that answer landed (#776's CI). As RangeSourceAppTests waits for it.
     private func settle() {
-        for _ in 0..<5 { app.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        for _ in 0..<5 {
+            app.rides.drain()
+            app.rides.rangeQueue.sync {}
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
     }
 
     private func connect() {
@@ -915,6 +924,28 @@ final class RidingModeTwoTests: XCTestCase {
         XCTAssertTrue(phone.idle)
         host.riderClosed()
         assertBack("closed again")
+    }
+
+    /// #764 r2 P3: riding mode opened while Volt is away touches nothing on the phone: no brightness or keep-awake set
+    /// and put back in the same turn. It applies both once Volt is in front.
+    func testAnOpenWhileAwayTouchesNothing() {
+        fixed(0.9)
+        connect()
+        let host = RidingHost()
+        host.phone = owner
+        host.makeControls = { nil }
+        phone.levels = []
+        phone.idles = []
+        let m = host.open(app, active: false)!
+        clock.advance(2_000); settle()
+        XCTAssertEqual(phone.levels, [], "no brightness written")
+        XCTAssertFalse(phone.idles.contains(true), "keep-awake never on")
+        XCTAssertNil(phone.savedBrightness, "nothing to restore")
+        m.setForeground(true)
+        XCTAssertTrue(phone.idle, "awake once in front")
+        XCTAssertEqual(phone.brightness, 0.9, accuracy: 0.0001, "riding mode's brightness once in front")
+        host.riderClosed()
+        assertBack("closed")
     }
 
     /// F08: a stopped-only tap whose frame is still queued behind a read when the scooter starts rolling is cancelled:

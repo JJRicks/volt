@@ -201,6 +201,18 @@ final class ControlsParityTests: XCTestCase {
         print("controls parity: \(cases.count) descriptors")
     }
 
+    /// The model line stays in English whatever language is shown (Android's modelLine), for Report an issue (#770 r1 F10).
+    func testTheModelLineIsAlwaysEnglish() {
+        let unknown = DeviceDescriptor.of(serial: nil, advertisedPid: "39991", advertisedWallMs: 1)
+        let unconfirmed = DeviceDescriptor.of(serial: "N3999000US0000001", advertisedPid: nil)
+        TextCatalog.withLanguage("es") {
+            XCTAssertEqual(TextCatalog.string("controls_model_line", "39991"), "Modelo 39991", "the shown language is Spanish")
+            XCTAssertEqual(ModelRegistry.modelLine(unknown), "Model 39991")
+            XCTAssertEqual(ModelRegistry.modelLineWithId(unknown), "Model 39991")
+            XCTAssertEqual(ModelRegistry.modelLine(unconfirmed), "Model 3999 (unconfirmed)")
+        }
+    }
+
     /// Every descriptor × every control: the rule, the guided-test rule, the experimental rule and the Help verify rule.
     func testRules() {
         let rows = Controls.json["rules"] as! [Int]

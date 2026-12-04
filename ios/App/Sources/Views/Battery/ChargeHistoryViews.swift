@@ -116,6 +116,8 @@ extension View {
 /// The card's charges, loaded off the main thread when the page shows, and again when the scooter changes or a
 /// recording is saved or cleared (historyRevision).
 struct ChargeHistoryCardView: View {
+    /// Where the card leads: Charge history, a page of the stack (so SubPageAway's minute counts it).
+    static let opens = Route.batteryHistory
     @ObservedObject var charges: ChargeRecordingController
     let profile: String?
     @State private var loaded: [ChargeHistoryBars.Charge?] = []
@@ -124,7 +126,7 @@ struct ChargeHistoryCardView: View {
 
     var body: some View {
         let line = ChargeHistoryText.cardLine(ChargeHistoryBars.line(failed: failed, loaded), ChargeHistoryBars.last(loaded))
-        NavigationLink { ChargeHistoryPage() } label: {
+        NavigationLink(value: ChargeHistoryCardView.opens) {
             VStack(alignment: .leading, spacing: 10) {
                 ChargeHistoryBarsView(charges: loaded)
                     .frame(height: CGFloat(ChargeHistoryBars.TRACK_DP))
@@ -192,18 +194,39 @@ struct ChargeHistoryBarsView: View {
 
 struct ChargeHistoryPage: View {
     @EnvironmentObject private var model: AppModel
+    /// Opened by the charge invite's Record this charge (ChargeInvite.RECORD_ANCHOR): the page brings its Record this
+    /// charge row on screen and asks its question when a recording can start now, else flashes the row and says why.
+    var recordOnOpen = false
+    static let recordAnchor = "charge-invite-record-this"
 
     var body: some View {
-        VoltPage(title: L.chargeHistoryPageTitle) {
-            ChargeHistoryContent(charges: model.charges, model: model)
+        // The reader wraps the page's scroll view, so the invite's Record this charge can bring its row on screen.
+        ScrollViewReader { scroll in
+            VoltPage(title: L.chargeHistoryPageTitle) {
+                ChargeHistoryContent(charges: model.charges, model: model, recordOnOpen: recordOnOpen, scroll: scroll)
+            }
         }
         .navigationTitle("")
+    }
+
+    /// MoreScreen.openHeld for the invite's anchor: the refusal said now (never an older outcome the status line may
+    /// still hold), and the row's own step (the charger question) only when a recording can start; none while one records.
+    static func recordOnOpen(recording: Bool, unavailable: String?, scooterChosen: Bool) -> (message: String?, ask: Bool) {
+        if recording { return (nil, false) }
+        if let unavailable { return (unavailable, false) }
+        if !scooterChosen { return (L.chooseScooterFirst, false) }
+        return (nil, true)
     }
 }
 
 private struct ChargeHistoryContent: View {
     @ObservedObject var charges: ChargeRecordingController
     let model: AppModel
+    var recordOnOpen = false
+    var scroll: ScrollViewProxy?
+    @State private var recordHandled = false
+    @State private var flashing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var asking = false
     @State private var clearing = false
     @State private var message: String?
@@ -232,6 +255,7 @@ private struct ChargeHistoryContent: View {
             dataGroup(profile)
             if let message { MessageCard(text: message) }
         }
+        .onAppear { if recordOnOpen && !recordHandled { recordHandled = true; DispatchQueue.main.async { openRecord() } } }
         .sheet(isPresented: $asking) { RecordChargeSheet(model: model, charges: charges) }
         .renderOpens(ChargeRenderFlags.list) { ChargeRecordingsView(charges: charges, profile: model.activeScooter?.id.uuidString ?? "") }
         .onAppear { if ChargeRenderFlags.recordSheet { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { asking = true } } }
@@ -255,6 +279,20 @@ private struct ChargeHistoryContent: View {
         return charges.outcomeOverReason(unavailable) ? charges.statusLine() : unavailable!
     }
 
+    /// The invite's Record this charge: the row on screen, then its question or a flash with the reason.
+    private func openRecord() {
+        if reduceMotion { scroll?.scrollTo(ChargeHistoryPage.recordAnchor, anchor: .center) }
+        else { withAnimation(.easeInOut(duration: 0.28)) { scroll?.scrollTo(ChargeHistoryPage.recordAnchor, anchor: .center) } }
+        let next = ChargeHistoryPage.recordOnOpen(recording: charges.recording, unavailable: charges.unavailable(),
+                                                  scooterChosen: model.activeScooter != nil)
+        if let shown = next.message { message = shown }
+        if next.ask { asking = true; return }
+        // HubSearchScreen.flash: the accent glow up and back down over 0.9 s; none with Reduce Motion.
+        guard !reduceMotion else { return }
+        withAnimation(.easeInOut(duration: 0.45)) { flashing = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { withAnimation(.easeInOut(duration: 0.45)) { flashing = false } }
+    }
+
     private var captureGroup: some View {
         let capturing = charges.recording
         let unavailable = charges.unavailable()
@@ -270,12 +308,17 @@ private struct ChargeHistoryContent: View {
             Rectangle().fill(VoltPalette.outline).frame(height: 1)
             AutoRecordRow(charges: charges)
         }
+        .overlay {
+            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(VoltPalette.accent.opacity(70.0 / 255))
+                .opacity(flashing ? 1 : 0).allowsHitTesting(false).accessibilityHidden(true)
+        }
+        .id(ChargeHistoryPage.recordAnchor)
     }
 
     private func dataGroup(_ profile: String?) -> some View {
         let capturing = charges.recording
         return chargeGroupCard {
-            NavigationLink { ChargeRecordingsView(charges: charges, profile: profile ?? "") } label: {
+            NavigationLink(value: Route.chargeRecordings(profile ?? "")) {
                 ChargeSubtitledRow(symbol: "chart.xyaxis.line", title: L.chargeRecordings, sub: L.chargeRecordingsSub, muted: profile == nil)
             }
             .buttonStyle(.plain)
@@ -305,9 +348,11 @@ private struct ChargeHistoryContent: View {
     }
 }
 
-/// Record charges automatically (charge_auto_record), off by default, with its sub-line.
-private struct AutoRecordRow: View {
+/// Record charges automatically (charge_auto_record), off by default, with its sub-line; also in the charge invite's
+/// sheet (ChargeInviteSheet.autoToggle: the same switch and preference).
+struct AutoRecordRow: View {
     @ObservedObject var charges: ChargeRecordingController
+    var identifier = ChargeAutoRecordPolicy.KEY
     @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
         Toggle(isOn: Binding(get: { charges.autoEnabled }, set: { charges.autoEnabled = $0 })) {
@@ -322,7 +367,7 @@ private struct AutoRecordRow: View {
         }
         .tint(VoltPalette.accent)
         .padding(.vertical, VoltMetrics.rowPaddingVertical)
-        .accessibilityIdentifier(ChargeAutoRecordPolicy.KEY)
+        .accessibilityIdentifier(identifier)
     }
 }
 
@@ -361,7 +406,8 @@ private struct LearningStatusCard: View {
     var body: some View {
         let profile = model.activeScooter?.id.uuidString ?? ""
         let c = model.connection
-        let effective: ChargeSessionStore.Charger? = c?.chosenCharger ?? c?.chargeEstimator?.charger(c?.nowMs ?? 0)
+        // effectiveChargeCharger: a running recording's label first, then the setting, then detection.
+        let effective: ChargeSessionStore.Charger? = c?.chargeEstimator?.charger(c?.nowMs ?? 0) ?? c?.chosenCharger
         let qualified = charges.loading ? -1 : effective.flatMap { charges.snapshot?.curve(profile, $0)?.qualifiedSessions } ?? 0
         let scope = qualified < 0 ? "" : effective == nil ? TextCatalog.string("more_dev_not_applied")
             : effective == .stock ? TextCatalog.string("more_dev_stock_charges") : TextCatalog.string("more_dev_fast_charges")
@@ -429,7 +475,7 @@ struct RecordChargeSheet: View {
                 Text(title).font(VoltType.pageTitle.font).foregroundStyle(VoltPalette.text).accessibilityAddTraits(.isHeader)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(L.recordBody).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
-                Picker(L.attachedCharger, selection: $selected) {
+                Picker(L.attachedCharger, selection: $selected.ticking()) {
                     Text(L.stockCharger).tag(Optional(ChargeSessionStore.Charger.stock))
                     Text(L.highSpeedCharger).tag(Optional(ChargeSessionStore.Charger.highSpeed))
                 }
@@ -512,7 +558,7 @@ struct ChargeRecordingsView: View {
                     if list.isEmpty { Text(L.chargeHistoryEmpty).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted) }
                     LazyVStack(spacing: 10) {
                         ForEach(Array(list.prefix(shown).enumerated()), id: \.element.id) { index, session in
-                            NavigationLink { ChargeRecordingDetail(charges: charges, profile: profile, session: session) } label: {
+                            NavigationLink(value: Route.chargeRecording(session)) {
                                 ChargeRow(session: session)
                             }
                             .buttonStyle(.plain)
@@ -607,35 +653,91 @@ struct ChargeRecordingDetail: View {
     }
 }
 
-/// The Panel: Charge readings, the series to show (kept under charge_chart_series), the chart, and the readings at the
-/// cursor with each estimate's provenance.
+/// The Panel: Charge readings with Expand, the series to show (kept under charge_chart_series), the chart, the readings
+/// at the cursor with each estimate's provenance, and the zoom row (−, Fit, +), as ChargeHistoryDialog.Panel. Expand
+/// opens the same panel full screen at this one's span and cursor, and hands them back when it closes.
 struct ChargePanel: View {
     let session: ChargeSessionStore.HistorySession
+    /// The full-screen panel (Panel's `full`): no heading of its own (the cover has it), the chart fills the height.
+    var full = false
     @AppStorage("charge_chart_series") private var chosenRaw = ChargeChartData.defaults().joined(separator: ",")
     @AppStorage(UnitPreferences.temperatureKey) private var temperature = UnitPreferences.temperatureDefault
     @State private var cursor: Int64?
+    /// The visible span (ms from the start): RideChartView's limits (never under a second, never past the charge).
+    @State private var viewport: RideChartViewport?
+    @State private var expanded = false
+    /// The full panel's span and cursor, handed back on close (the expanded dialog's dismiss).
+    var handBack: ((RideChartViewport?, Int64?) -> Void)? = nil
+    var opening: (RideChartViewport?, Int64?)? = nil
 
     var body: some View {
         let data = ChargeChartData.build(session, fahrenheit: temperature == "f")
         let history = ChargeEstimateHistory.build(session, toLimit: false)
         let chosen = Set(chosenRaw.split(separator: ",").map(String.init))
         let shown = data.filter { chosen.contains($0.key) && $0.chart.available }
+        let duration = Double(max(1, data.compactMap { $0.chart.values.last?.time }.max() ?? 1))
+        let span = viewport ?? RideChartViewport(duration: duration)
         VStack(alignment: .leading, spacing: 10) {
-            Text(L.chargeReadings).font(VoltType.readingValue.font).foregroundStyle(VoltPalette.text).accessibilityAddTraits(.isHeader)
+            if !full {
+                HStack(spacing: 8) {
+                    // Panel's heading: 18 sp bold, the Expand icon button beside it.
+                    Text(L.chargeReadings).font(VoltTypeSpec(.bold, 18, .title3).font).foregroundStyle(VoltPalette.text)
+                        .accessibilityAddTraits(.isHeader)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button { expanded = true } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right").voltSymbol(18).foregroundStyle(VoltPalette.text)
+                            .frame(width: 48, height: 48).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(TextCatalog.string("stats_charge_expand"))
+                    .accessibilityIdentifier("charge-history-expand")
+                }
+            }
             SeriesChips(data: data, chosen: chosen) { key, on in
                 var next = chosen
                 if on { next.insert(key) } else { next.remove(key) }
                 chosenRaw = data.map(\.key).filter(next.contains).joined(separator: ",")
             }
             Text(comparisonNote).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
-            ChargeChart(series: shown, cursor: $cursor)
-                .frame(height: 280)
+            ChargeChart(series: shown, cursor: $cursor, from: span.from, to: span.to)
+                .frame(height: full ? 420 : 280)
                 .accessibilityLabel(L.chargeChart)
                 .accessibilityValue(spokenSummary)
+                .accessibilityAction(named: TextCatalog.string("stats_charge_zoom_in")) { zoom(2, span) }
+                .accessibilityAction(named: TextCatalog.string("stats_charge_zoom_out")) { zoom(0.5, span) }
             ReadingsAtCursor(series: shown, history: history, time: cursor ?? shown.first?.chart.values.last?.time ?? 0)
+            // The zoom row: 48 dp buttons sharing the width, 3 dp either side of each (Panel: −, Fit, +).
+            HStack(spacing: 6) {
+                Button("−") { zoom(0.5, span) }.buttonStyle(VoltSecondaryButtonStyle())
+                    .accessibilityLabel(TextCatalog.string("stats_charge_zoom_out")).accessibilityIdentifier("charge-history-zoom-out")
+                Button(TextCatalog.string("stats_charge_fit")) { var v = span; v.reset(); viewport = v }.buttonStyle(VoltSecondaryButtonStyle())
+                    .accessibilityLabel(TextCatalog.string("stats_charge_fit_whole")).accessibilityIdentifier("charge-history-fit")
+                Button("+") { zoom(2, span) }.buttonStyle(VoltSecondaryButtonStyle())
+                    .accessibilityLabel(TextCatalog.string("stats_charge_zoom_in")).accessibilityIdentifier("charge-history-zoom-in")
+            }
+            .padding(.top, 6)
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(VoltPalette.surface))
+        .background(RoundedRectangle(cornerRadius: full ? 0 : 20, style: .continuous).fill(VoltPalette.surface))
+        .onAppear {
+            if let opening { viewport = opening.0; cursor = opening.1 }
+            #if DEBUG
+            if !full && ChargeRenders.opensExpanded { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { expanded = true } }
+            #endif
+        }
+        .onDisappear { handBack?(viewport, cursor) }
+        .fullScreenCover(isPresented: $expanded) {
+            ExpandedChargePanel(session: session, opening: (viewport, cursor)) { v, c in viewport = v; cursor = c }
+        }
+    }
+
+    /// RideChartView.zoomBy: about the cursor where there is one in view, else the middle.
+    private func zoom(_ amount: Double, _ span: RideChartViewport) {
+        var v = span
+        if let cursor, Double(cursor) >= v.from, Double(cursor) <= v.to, v.to > v.from {
+            v.zoom(amount, focus: (Double(cursor) - v.from) / (v.to - v.from))
+        } else { v.zoomBy(amount) }
+        viewport = v
     }
 
     /// Panel.comparisonNote.
@@ -712,9 +814,42 @@ struct ChargeChipFlow: Layout {
 /// axis), elapsed time across, a segment break wherever the recording has a gap (never a line across it), and the
 /// cursor where the rider touches. Each series' axis ends (its scale's bottom and top, with its unit) stand at the
 /// left in its colour.
+/// The expanded chart (ChargeHistoryDialog.expand): Charge readings at 20 sp with Close, then the panel full screen.
+private struct ExpandedChargePanel: View {
+    let session: ChargeSessionStore.HistorySession
+    let opening: (RideChartViewport?, Int64?)
+    let handBack: (RideChartViewport?, Int64?) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text(L.chargeReadings).font(VoltTypeSpec(.bold, 20, .title2).font).foregroundStyle(VoltPalette.text)
+                    .accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button { dismiss() } label: {
+                    VoltLineIcon(key: "close", size: 18).foregroundStyle(VoltPalette.text).frame(width: 48, height: 48).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(TextCatalog.string("stats_charge_close_expanded"))
+                .accessibilityIdentifier("charge-history-fullscreen-close")
+            }
+            .padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 4)
+            ScrollView {
+                ChargePanel(session: session, full: true, handBack: handBack, opening: opening)
+            }
+        }
+        .background(VoltPalette.background.ignoresSafeArea())
+        .accessibilityIdentifier("charge-history-fullscreen")
+    }
+}
+
 private struct ChargeChart: View {
     let series: [ChargeChartData.Series]
     @Binding var cursor: Int64?
+    /// The visible span, ms from the charge's start.
+    var from: Double = 0
+    var to: Double = .infinity
 
     struct Point: Identifiable { let id: String; let key: String; let segment: Int; let t: Double; let y: Double }
 
@@ -742,6 +877,8 @@ private struct ChargeChart: View {
                 }
             }
             .chartYScale(domain: 0...1)
+            .chartXScale(domain: xDomain)
+            .chartPlotStyle { $0.clipped() }
             .chartYAxis(.hidden)
             .chartXAxis {
                 AxisMarks { value in
@@ -755,11 +892,18 @@ private struct ChargeChart: View {
                         .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
                             guard let frame = proxy.plotFrame else { return }
                             let x = drag.location.x - geo[frame].origin.x
-                            if let minutes: Double = proxy.value(atX: x) { cursor = Int64((minutes * 60000).rounded()) }
+                            if let minutes: Double = proxy.value(atX: x) { cursor = ChargeChartMs.whole(minutes * 60000) }
                         })
                 }
             }
         }
+    }
+
+    /// The span in minutes (the chart's x unit); the whole charge until zoomed.
+    private var xDomain: ClosedRange<Double> {
+        let last = series.compactMap { $0.chart.values.last?.time }.max().map { Double($0) } ?? 1
+        let lo = max(0, from) / 60000, hi = min(to, max(last, 1)) / 60000
+        return hi > lo ? lo...hi : lo...(lo + 1.0 / 60)
     }
 
     private func makePoints() -> [Point] {
@@ -780,7 +924,7 @@ private struct ChargeChart: View {
         return index % 3 == 0 ? [] : index % 3 == 1 ? [6, 4] : [2, 3]
     }
     private func axisLabel(_ s: ChargeChartData.Series, _ value: Double) -> String {
-        if s.chart.unit == ChargeChartData.UNIT_TIME { return L.clock(Int64(value.rounded())) }
+        if s.chart.unit == ChargeChartData.UNIT_TIME { return L.clock(ChargeChartMs.whole(value)) }
         let step = s.chart.max / 4 - s.chart.min / 4
         let places = step > 0 ? max(0, min(6, Int(ceil(-log10(step))))) : 0
         return JavaFormat.fixed(value, places) + " " + ChargeStatsUnit.symbol(s.chart.unit)
@@ -818,7 +962,7 @@ private struct ReadingsAtCursor: View {
 
     private func reading(_ s: ChargeChartData.Series, _ value: RideChartData.Value?) -> String {
         guard let value, let v = value.value, v.isFinite else { return "—" }
-        if s.chart.unit == ChargeChartData.UNIT_TIME { return ChargeHistoryText.dateTime(Int64(v.rounded())) }
+        if s.chart.unit == ChargeChartData.UNIT_TIME { return ChargeHistoryText.dateTime(ChargeChartMs.whole(v)) }
         return JavaFormat.fixed(v, abs(v) >= 100 ? 0 : 1) + " " + ChargeStatsUnit.symbol(s.chart.unit)
     }
 
@@ -863,5 +1007,17 @@ enum ChargeStatsUnit {
     static func symbol(_ code: String) -> String {
         guard let key = keys[code], TextCatalog.has(key) else { return code }
         return TextCatalog.string(key)
+    }
+}
+
+/// A chart value as whole milliseconds, as Java's Math.round takes it: NaN is 0 and a value past the range saturates, so
+/// an absurd restored reading never traps (#730 r1 F12).
+enum ChargeChartMs {
+    static func whole(_ x: Double) -> Int64 {
+        if x.isNaN { return 0 }
+        if x >= 9.223372036854775807e18 { return Int64.max }
+        if x <= -9.223372036854775808e18 { return Int64.min }
+        let floor = x.rounded(.down)
+        return Int64(x - floor >= 0.5 ? floor + 1 : floor)
     }
 }

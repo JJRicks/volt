@@ -339,6 +339,31 @@ final class ChargeRecordingController: ObservableObject {
         if !start(label.charger, label: label, detected: f.physicalDetected, f: f) && !recording { latched.insert(profile) }
     }
 
+    /// ScooterService.chargerChoosable: no recording, or an automatic one on `profile` whose label the owner didn't choose.
+    func chargerChoosable(profile: String?) -> Bool {
+        guard let a = active else { return true }
+        return a.profile == profile && ChargeAutoRecordPolicy.choiceAllowed(true, a.labelSource)
+    }
+
+    /// setChargeCharger's recording side, before the setting is saved: refused when the choice isn't open now; an automatic
+    /// recording the owner didn't label takes a family chosen now as its label (CHOSEN), so it's the charger in effect
+    /// from then on and its file learns under it. Automatic (nil) leaves the recording's label as it is.
+    func chooseCharger(_ charger: Store.Charger?, profile: String?) -> Bool {
+        guard chargerChoosable(profile: profile) else { return false }
+        guard recording, let charger else { return true }
+        let done: Bool = queue.sync { (try? recorder?.relabel(charger, .chosen)) ?? false }
+        guard done else { return false }
+        onReferenceReset?()
+        publishActive()
+        return true
+    }
+
+    /// The running recording's label for `profile` while it is the charger in effect (chargerBasis RECORDING), or nil.
+    func estimateLabel(profile: String?) -> ChargeEstimator.Setup.Recording? {
+        guard let a = active, a.profile == profile, ChargeAutoRecordPolicy.countsAsCharger(a.labelSource) else { return nil }
+        return ChargeEstimator.Setup.Recording(charger: a.charger, source: a.labelSource)
+    }
+
     /// finishChargeCapture.
     private func finish(_ reason: Store.Stop) {
         let event: ChargeCapture.Event? = queue.sync { capture?.finish(reason) }

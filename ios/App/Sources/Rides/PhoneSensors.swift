@@ -76,6 +76,8 @@ final class PhoneSensors: ObservableObject, PhoneSensorSink {
     /// What the live card's sensor icons would say (PhoneRideRecorder.statusFlags), refreshed with each flush; Android's
     /// final flags after a stop. Main thread.
     @Published private(set) var flags: Set<PhoneRideRecorderCore.StatusFlag> = [.idle]
+    /// Motion samples came in the last two seconds (the live card's motion icon: green, else orange), with `flags`.
+    @Published private(set) var motionArriving = false
     /// Recording, and the ride's id (main thread).
     @Published private(set) var running = false
     private var mainRideId: String?
@@ -268,7 +270,11 @@ final class PhoneSensors: ObservableObject, PhoneSensorSink {
         guard let core else { return }
         let now = clock.nowMs
         let set = core.statusFlags(nowMono: now)
-        DispatchQueue.main.async { [self] in flags = set }
+        let arriving = core.motionArriving(nowMono: now)
+        DispatchQueue.main.async { [self] in
+            flags = set
+            motionArriving = arriving
+        }
     }
 
     // MARK: the rider's ask (When In Use, from a tap)
@@ -278,6 +284,16 @@ final class PhoneSensors: ObservableObject, PhoneSensorSink {
     func askLocationIfNeeded(_ then: @escaping () -> Void) {
         guard setting(PrefsRegistry.App.phoneGps), hardware.locationUndecided else { then(); return }
         hardware.askLocation { _ in then() }
+    }
+
+    /// About & permissions' Location row: iOS's prompt while iOS has never asked, whatever the GPS route setting (iOS
+    /// lists no Location switch for Volt until it has asked once, and automatic recording never asks). True when it
+    /// asked; `answered` runs after the answer. False: iOS has asked before, and the row opens iOS's Settings instead.
+    @discardableResult
+    func askLocationFromAbout(_ answered: @escaping () -> Void) -> Bool {
+        guard hardware.locationUndecided else { return false }
+        hardware.askLocation { _ in answered() }
+        return true
     }
 }
 

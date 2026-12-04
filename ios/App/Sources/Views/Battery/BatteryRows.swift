@@ -7,6 +7,14 @@ import VoltKit
 
 // MARK: the summary (HubBatterySummary)
 
+extension VoltType {
+    /// HubBatterySummary's level: 48 sp bold, the percent sign at 0.44 of it (SIGN).
+    static let summaryLevel = VoltTypeSpec(.bold, 48, .largeTitle)
+    static let summaryLevelSign = VoltTypeSpec(.bold, (48 * 0.44).rounded(), .title)
+    /// The range line and the right column: 14 sp regular, muted.
+    static let summaryLine = VoltTypeSpec(.regular, 14, .subheadline)
+}
+
 struct BatterySummaryCard: View {
     @ObservedObject var connection: ScooterConnection
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -51,13 +59,16 @@ struct BatterySummaryCard: View {
     private func figures(_ level: Int, _ r: DashboardReadings) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 1) {
-                Text("\(level)").font(VoltType.heroPercent.font).monospacedDigit()
-                Text("%").font(VoltType.heroPercentSign.font)
+                Text("\(level)").font(VoltType.summaryLevel.font).monospacedDigit()
+                Text("%").font(VoltType.summaryLevelSign.font)
             }
-            .foregroundStyle(r.batteryLive ? VoltPalette.text : VoltPalette.stale)
-            if let range = r.range.text, r.range.live {
-                Text(L.batteryLevelRange("\(level)%", range))
-                    .font(VoltType.rangeLine.font)
+            // A last-seen level is drawn muted (HubBatterySummary: soc.live ? text : muted).
+            .foregroundStyle(r.batteryLive ? VoltPalette.text : VoltPalette.muted)
+            // "about 40 mi left", the line Home's battery card draws, beside a live or a last-seen level alike
+            // (HubBatterySummary.java:141-144: shown whenever there is a range).
+            if let line = r.rangeLeftText {
+                Text(line)
+                    .font(VoltType.summaryLine.font)
                     .foregroundStyle(VoltPalette.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -69,17 +80,19 @@ struct BatterySummaryCard: View {
             if let health = health(r) { fact(L.healthCompact, "\(health)%") }
             if r.temperature.live, let t = r.temperature.text { fact(L.packTemperatureCompact, t) }
             if r.batteryLive, let charging = r.charging {
+                // The state line is muted like the rest of the column (HubBatterySummary.java:69).
                 Text(charging ? (limit.map { L.batteryChargingTo("\($0)%") } ?? L.charging) : L.batteryNotCharging)
-                    .font(VoltType.rowValue.font)
-                    .foregroundStyle(charging ? VoltPalette.ok : VoltPalette.muted)
+                    .font(VoltType.summaryLine.font)
+                    .foregroundStyle(VoltPalette.muted)
             }
         }
     }
 
+    /// "Health 97%": the name and the value both muted and regular, 5 dp apart (HubBatterySummary.fact, FACT_GAP_DP).
     private func fact(_ name: String, _ value: String) -> some View {
         HStack(spacing: 5) {
-            Text(name).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
-            Text(value).font(VoltType.rowValue.weight(.semibold).font).foregroundStyle(VoltPalette.text)
+            Text(name).font(VoltType.summaryLine.font).foregroundStyle(VoltPalette.muted)
+            Text(value).font(VoltType.summaryLine.font).foregroundStyle(VoltPalette.muted)
         }
     }
 
@@ -145,12 +158,14 @@ struct ScheduleRow: View {
     let value: String
     let blocked: String?
     let busy: Bool
+    /// The row's sub-line under its name (SettingLine.setSub), or nil.
+    var sub: String? = nil
     let tap: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button(action: tap) {
-            ScheduleRowLayout(symbol: symbol, title: title, muted: blocked != nil) {
+            ScheduleRowLayout(symbol: symbol, title: title, muted: blocked != nil, sub: sub) {
                 if busy { ProgressView().controlSize(.small) }
                 Text(value)
                     .font(VoltType.rowValue.font)
@@ -210,9 +225,11 @@ struct TestRow: View {
             if let phase = v.testPhase { return L.testStatus(phase, leftMs: v.testStartWallMs - hub.nowWall()) }
             return L.lastTestLabel(v.lastTest) ?? ""
         }()
-        ScheduleRow(symbol: "checkmark.seal", title: L.testRow, value: value,
-                    blocked: v?.testPhase == nil ? v?.testBlockedReason.flatMap(ChargeScheduleText.shown) : nil,
-                    busy: v?.testPhase != nil, tap: tap)
+        let blocked = v?.testPhase == nil ? v?.testBlockedReason.flatMap(ChargeScheduleText.shown) : nil
+        // ScheduleTestRow.refresh: a blocked test says why under its name while the scooter is connected.
+        let ready = hub.connection?.phase == .ready
+        ScheduleRow(symbol: "checkmark.seal", title: L.testRow, value: value, blocked: blocked,
+                    busy: v?.testPhase != nil, sub: ready ? blocked : nil, tap: tap)
     }
 }
 
@@ -221,7 +238,20 @@ struct TestRow: View {
 /// only can change it (the simulation's charger is its scene's).
 struct ChargerRow: View {
     @ObservedObject var connection: ScooterConnection
+    @EnvironmentObject private var model: AppModel
     @State private var choosing = false
+
+    /// MainActivity's chargerLine: the family and its detail line. Locked only for a recording label the owner chose
+    /// (chargerChoosable); an automatic recording's detected label reads as detected; "Auto ·" only under a saved Auto.
+    static func shown(effective: ChargeSessionStore.Charger?, basis: ChargeEstimator.Basis, savedAuto: Bool,
+                      locked: Bool) -> (value: String, sub: String?) {
+        let family = effective == .highSpeed ? L.chargerHighSpeed : L.chargerStock
+        let detected = basis == .detected || basis == .recording && !locked
+        let value = effective == nil ? L.chargerAutomatic : detected && savedAuto ? L.chargerAutoFamily(family) : family
+        let sub: String? = basis == .recording && locked ? L.chargerRecordingLabel : detected ? L.chargerDetected
+            : locked ? L.chargerStopRecording : nil
+        return (value, sub)
+    }
 
     static func offered(_ c: ScooterConnection) -> Bool {
         guard let d = c.session?.descriptor else { return false }
@@ -230,24 +260,28 @@ struct ChargerRow: View {
 
     var body: some View {
         let chosen = connection.chosenCharger
-        let effective = chosen ?? connection.chargeEstimator?.charger(connection.nowMs)
-        let family = effective == .highSpeed ? L.chargerHighSpeed : L.chargerStock
-        let detected = chosen == nil && effective != nil
-        let value = effective == nil ? L.chargerAutomatic : detected ? L.chargerAutoFamily(family) : family
-        let editable = !connection.isSimulated && connection.scooterID != nil
+        let now = connection.nowMs
+        // The family estimates use (effectiveChargeCharger: a running recording's label first) and why.
+        let effective = connection.chargeEstimator?.charger(now) ?? chosen
+        let basis: ChargeEstimator.Basis = connection.chargeEstimator?.basis(now) ?? (chosen != nil ? .manual : .unknown)
+        let locked = !model.charges.chargerChoosable(profile: connection.scooterID?.uuidString)
+        let (value, sub) = Self.shown(effective: effective, basis: basis, savedAuto: chosen == nil, locked: locked)
+        let editable = !connection.isSimulated && connection.scooterID != nil && !locked
         Button { if editable { choosing = true } } label: {
             ScheduleRowLayout(symbol: "powerplug", title: L.chargerRow, muted: !editable) {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(value).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
-                    if detected { Text(L.chargerDetected).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted) }
+                    if let sub { Text(sub).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).multilineTextAlignment(.trailing) }
                 }
                 Image(systemName: "chevron.right").voltSymbol(13, weight: .semibold).foregroundStyle(VoltPalette.muted)
                     .accessibilityHidden(true)
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(L.labelValue(L.chargerRow, value))
+        .accessibilityLabel(L.labelValue(L.chargerRow, sub.map { value + ", " + $0 } ?? value))
         .sheet(isPresented: $choosing) { ChargerSheet(connection: connection) }
+        // A recording the owner labels starting while the choice is open: it can't save, so it closes.
+        .onChange(of: locked) { _, now in if now { choosing = false } }
     }
 }
 
@@ -265,7 +299,7 @@ private struct ChargerSheet: View {
                 Picker(L.chargerRow, selection: Binding(get: { chosen?.rawValue ?? "" }, set: { raw in
                     connection.setChosenCharger(ChargeSessionStore.Charger(rawValue: raw))
                     dismiss()
-                })) {
+                }).ticking()) {
                     Text(L.chargerAuto).tag("")
                     Text(L.chargerStock).tag(ChargeSessionStore.Charger.stock.rawValue)
                     Text(L.chargerHighSpeed).tag(ChargeSessionStore.Charger.highSpeed.rawValue)
@@ -290,8 +324,11 @@ struct ScheduleRowLayout<Trailing: View>: View {
     let symbol: String
     let title: String
     let muted: Bool
+    /// SettingLine's sub-line under the name (12 sp muted, 3 dp under it), or nil.
+    var sub: String? = nil
     @ViewBuilder let trailing: Trailing
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.voltBareRows) private var bare
 
     var body: some View {
         Group {
@@ -303,7 +340,8 @@ struct ScheduleRowLayout<Trailing: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 HStack(spacing: VoltMetrics.rowIconGap) {
-                    VoltIconSquare(symbol: symbol)
+                    // Battery & charging's rows have no icon tile (SettingLine.bare): the name starts at the card's padding.
+                    if !bare { VoltIconSquare(symbol: symbol) }
                     name
                     Spacer(minLength: 8)
                     trailing
@@ -318,10 +356,18 @@ struct ScheduleRowLayout<Trailing: View>: View {
     }
 
     private var name: some View {
-        Text(title)
-            .font(VoltType.rowTitle.font)
-            .foregroundStyle(muted ? VoltPalette.muted : VoltPalette.text)
-            .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(VoltType.rowTitle.font)
+                .foregroundStyle(muted ? VoltPalette.muted : VoltPalette.text)
+                .fixedSize(horizontal: false, vertical: true)
+            if let sub {
+                Text(sub)
+                    .font(VoltType.caption.font)
+                    .foregroundStyle(VoltPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
 
@@ -330,7 +376,6 @@ struct ScheduleRowLayout<Trailing: View>: View {
 struct DoneBySheet: View {
     @ObservedObject var hub: ChargeScheduleHub
     let toggle: () -> Void
-    @Environment(\.dismiss) private var dismiss
     @State private var picking: TimePick?
 
     var body: some View {
@@ -339,7 +384,8 @@ struct DoneBySheet: View {
         let on = v?.doneByEnabled ?? false
         let pending = (v?.busy ?? false) || measuring
         let clock = L.clock(ChargeScheduleHub.todayAt(v?.doneByMinuteOfDay ?? 8 * 60, zone: hub.zone()), zone: hub.zone())
-        NavigationStack {
+        // MainActivity.showChargeDoneSheet: sheetContent's title and close, then one group card with the two rows.
+        ControlSheetFrame(title: L.doneBy) {
             VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
                 if let message = hub.pageMessage { MessageCard(text: message) }
                 if measuring, let notices = hub.notices { NotificationsOffLine(notices: notices) }
@@ -367,16 +413,8 @@ struct DoneBySheet: View {
                     .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
                     .padding(.vertical, VoltMetrics.groupCardPaddingVertical)
                 }
-                Spacer(minLength: 0)
             }
-            .padding(.horizontal, VoltMetrics.pageSide)
-            .padding(.top, 8)
-            .background(VoltPalette.background.ignoresSafeArea())
-            .navigationTitle(L.doneBy)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
         .sheet(item: $picking) { pick in
             TimePickerSheet(pick: pick, done: { hour, minute in picking = nil; hub.picked(pick, hour: hour, minute: minute) })
         }

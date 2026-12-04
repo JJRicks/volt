@@ -50,7 +50,7 @@ private struct ChargeLiveRowContent: View {
         let value = on ? L.on : L.off
         let kind = ChargeLiveSub.of(on: on, allowed: hub.allowed, hiddenOnLock: hub.detail == .hidden)
         let sub: String? = kind == .blocked ? L.chargeLiveActivitiesOff : kind == .lockScreen ? L.chargeLiveLockTitle : nil
-        VoltCard(padding: 0) {
+        Group {
             Button { sheet = true } label: {
                 VStack(alignment: .leading, spacing: 0) {
                     ScheduleRowLayout(symbol: "bolt", title: L.chargeLiveRow, muted: false) {
@@ -74,14 +74,14 @@ private struct ChargeLiveRowContent: View {
                 }
             }
             .buttonStyle(.plain)
-            .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
-            .padding(.vertical, VoltMetrics.groupCardPaddingVertical)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(sub.map { L.labelValueDetail(L.chargeLiveRow, value, $0) } ?? L.labelValue(L.chargeLiveRow, value))
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("charge_live_row")
         }
-        .sheet(isPresented: $sheet) { ChargeLiveSheet(hub: hub) }
+        // Its own card, or a row of Battery & charging's CHARGING card.
+        .modifier(BatteryCardPiece())
+        .sheet(isPresented: $sheet) { ChargeLiveSheet(hub: hub).voltPageRows() }
         #if DEBUG
         .onAppear { if ChargeLiveRenders.opensSheet { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { sheet = true } } }
         #endif
@@ -133,7 +133,7 @@ struct ChargeLiveSheet: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .fixedSize(horizontal: false, vertical: true)
                             Button(L.notificationsAllow) {
-                                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                                if let url = URL(string: UIApplication.openSettingsURLString) { SubPageAway.shared.opened(url) }
                             }
                             .font(VoltType.caption.font.weight(.semibold))
                             .foregroundStyle(VoltPalette.accentText)

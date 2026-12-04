@@ -76,7 +76,23 @@ extension L {
     static var recordThisCharge: String { TextCatalog.string("more_dev_record") }
     static var stopChargeRecording: String { TextCatalog.string("more_dev_stop_record") }
     static var autoRecord: String { TextCatalog.string("more_charge_auto_record") }
-    static var autoRecordSub: String { TextCatalog.string("more_charge_auto_record_sub") }
+    // Battery & charging's invite to record charges (ChargeInvite; HubText.chargeInvite*).
+    static var chargeInviteTitle: String { TextCatalog.string("hub_charge_invite_title") }
+    static var chargeInviteBody: String { TextCatalog.string("hub_charge_invite_body") }
+    static var chargeInviteHide: String { TextCatalog.string("hub_charge_invite_hide") }
+    static var chargeInviteIntro: String { TextCatalog.string("hub_charge_invite_intro") }
+    static var notNow: String { TextCatalog.string("main_report_not_now") }
+    /// The sheet's points, in order; the first and last name the controls they point to (HubText.chargeInviteSteps).
+    /// The last names Export charge recordings, the row the iPhone has (its share sheet sends the file), until Email to
+    /// Volt lands on Charge history & recordings; then it names that row, as Android's does.
+    static var chargeInviteSteps: [String] {
+        [TextCatalog.string("hub_charge_invite_step_record", recordThisCharge, autoRecord),
+         TextCatalog.string("hub_charge_invite_step_any"), TextCatalog.string("hub_charge_invite_step_full"),
+         TextCatalog.string("hub_charge_invite_step_nearby"),
+         TextCatalog.string("hub_charge_invite_step_send", chargeHistoryPageTitle, exportCharges)]
+    }
+    /// Android's sub-line without its notifications clause: the iPhone's automatic recording doesn't need them (#730 r1 F06).
+    static var autoRecordSub: String { TextCatalog.string("ios_charge_auto_record_sub") }
     static var chargeRecordings: String { TextCatalog.string("more_dev_recordings") }
     static var chargeRecordingsSub: String { TextCatalog.string("more_dev_recordings_sub") }
     static var exportCharges: String { TextCatalog.string("more_dev_export") }

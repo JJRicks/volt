@@ -65,6 +65,8 @@ final class LiveActivities {
 
     /// iOS ended the activity (eight hours) or the rider dismissed it: it is no longer up, so the next hold starts one.
     func endedOutside(_ key: String) {
+        // The card kept at launch for a watch, dismissed before the watch came back: nothing to take up (#751 F01).
+        if awaitingWatch == key { awaitingWatch = nil; log.append("gone " + key) }
         guard current?.key == key else { return }
         log.append("gone " + key)
         current = nil
@@ -128,6 +130,8 @@ final class LiveActivities {
     /// when the watch can no longer come back or another scooter is chosen.
     private func takeUpWatch(_ key: String) {
         guard key == holdKey() else { awaitingWatch = nil; end(key); return }
+        // Gone already (iOS ended it, or the rider dismissed it): never taken up as a phantom.
+        guard center.running().contains(key) else { awaitingWatch = nil; return }
         if let f = facts() {
             awaitingWatch = nil
             log.append("resume " + key)
@@ -164,6 +168,14 @@ final class LiveActivities {
 
     /// 30 s ahead; for a ride whose link is down with its automatic end planned, that end: the card keeps the ride
     /// (clock, Stop) until then, and then shows it ended, whether or not Volt runs again.
+    /// The button's narrower words on the lock screen, in order (the narrow-label ladder). Only the charge recording's
+    /// "Stop charge recording" has one, "Stop recording" (never a bare "Stop": the card is titled with the charge, so it
+    /// could read as stop charging): with a 12-hour clock it made the card too tall (Dec 3 2026). Every other card fits
+    /// with its full words; a battery watch's "Stop watching" is safety text, never reworded to fit a layout.
+    static func narrowLabels(_ action: OngoingNotice.Action) -> [String]? {
+        action == .stopChargeRecording ? [TextCatalog.string("service_action_stop_recording")] : nil
+    }
+
     static func staleDate(_ s: VoltLiveAttributes.ContentState, _ t: Int64) -> Date {
         let soon = Date(timeIntervalSince1970: Double(t + LiveActivities.staleMs) / 1000)
         guard s.endedTitle != nil, let end = s.plannedEnd else { return soon }
@@ -271,7 +283,13 @@ final class LiveActivities {
         let keeps = f.recording || f.watching
         let staleText: String
         if !f.linked && !keeps { staleText = TextCatalog.string("ble_status_disconnected") }
-        else if keeps && c.kind != .rideActive && c.kind != .watching, let text = c.text { staleText = text }
+        else if c.kind == .watching, let model {
+            // A watch's own words for a reading not vouched for ("Last seen 62% · alert at 80%"), never "now", and not
+            // wrapped in a second last-seen (#751 F02).
+            let alerts = model.chargeAlerts
+            staleText = ChargeAlertPolicy.watchText(alerts.watchPercent.percent, false, alerts.settings.chargeAt)
+        }
+        else if keeps && c.kind != .rideActive, let text = c.text { staleText = text }
         else if let text = c.text {
             staleText = TextCatalog.string("main_status_last_seen", text, heard)
             staleTextShort = TextCatalog.string("main_status_last_seen_short", text, heard)
@@ -298,6 +316,7 @@ final class LiveActivities {
             kind: c.kind.rawValue, symbol: symbol, title: c.title, text: c.text,
             clockStart: c.clockStartWallMs.map { Date(timeIntervalSince1970: Double($0) / 1000) },
             saving: c.progressIndeterminate, reading: reading, action: c.action.rawValue, actionLabel: c.actionLabel,
+            actionLabelNarrow: c.actionLabel == nil ? nil : LiveActivities.narrowLabels(c.action),
             actionAccessibility: c.actionLabel.map { $0 + ", " + c.title },
             staleTitle: c.title, staleText: staleText, staleTextShort: staleTextShort, staleKeeps: keeps, linkDown: !f.linked, plannedEnd: plannedEnd,
             endedTitle: plannedEnd == nil ? nil : L.rideEndedAutoTitle, scooterName: f.scooterName,
@@ -326,7 +345,8 @@ final class LiveActivities {
         let spoken = [title, text, name.isEmpty ? nil : name].compactMap { $0 }.joined(separator: ", ")
         return VoltLiveAttributes.ContentState(
             kind: LiveActivities.chargeKind, symbol: "bolt.fill", title: title, text: text, clockStart: nil, saving: false,
-            reading: shown ? card.bar.shortCritical : nil, action: action, actionLabel: label, actionAccessibility: label + ", " + title,
+            reading: shown ? card.bar.shortCritical : nil, action: action, actionLabel: label,
+            actionLabelNarrow: card.recording ? LiveActivities.narrowLabels(.stopChargeRecording) : nil, actionAccessibility: label + ", " + title,
             staleTitle: staleTitle, staleText: staleText, staleTextShort: nil, staleKeeps: true, linkDown: false, plannedEnd: nil,
             endedTitle: nil, scooterName: name, accessibility: spoken, staleAccessibility: [staleTitle, staleText].joined(separator: ", "),
             spokenBefore: nil, spokenAfter: nil, staleSpokenAfter: nil,
@@ -384,7 +404,10 @@ final class LiveActivities {
         if action == .stopAlertWatch, key == holdKey(), facts()?.watching != true {
             guard model.chargeAlerts.skipSaved() else { return refuse(L.scheduleConnectYourScooter) }
             log.append("skipped " + key)
-            end(key)
+            // As the warm path: the card follows what still holds (a ride being recorded takes it over), else it ends
+            // (#751 F03).
+            if current == nil && awaitingWatch == nil && center.running().contains(key) { awaitingWatch = key }
+            refresh()
             return nil
         }
         guard key == holdKey(), let f = facts() else { return refuse(L.scheduleConnectYourScooter) }

@@ -136,6 +136,17 @@ extension L {
     // MARK: Home's recording moment (RecordingView, HubText)
     static var rideMomentTrip: String { TextCatalog.string("riding_label_trip") }
     static var rideMomentBattery: String { TextCatalog.string("hub_just_back_battery") }
+    /// HubText.recordingRange(full) and recordingSpeed(full): the Range cell's and the ribbon's names, full then short.
+    static var rideMomentRange: [String] { [TextCatalog.string("hub_recording_range"), TextCatalog.string("hub_recording_range_short")] }
+    static var rideMomentSpeed: [String] { [TextCatalog.string("hub_recording_speed"), TextCatalog.string("hub_recording_speed_short")] }
+    /// HubText.recordingSpeedNow: "16.8 mph now".
+    static func rideMomentSpeedNow(_ speed: String) -> String { TextCatalog.string("hub_recording_speed_now", speed) }
+    /// HubText.recordingOpenRiding: the Ride page's own words.
+    static var rideOpenRiding: String { TextCatalog.string("hub_ride_open_riding") }
+    /// HubText.recordingSaved: riding mode's "Ride saved", in place of "Recording" while Home holds the stopped ride.
+    static var rideSaved: String { TextCatalog.string("riding_status_ride_saved") }
+    /// HubText.recordingRangeSpoken: "about 23 mi", the parked card's words for the same figure.
+    static func rideMomentAbout(_ figure: String) -> String { TextCatalog.string("dashboard_about", figure) }
     static var rideScooterOff: String { TextCatalog.string("ble_status_scooter_off") }
     static var rideReconnecting: String { TextCatalog.string("riding_status_reconnecting") }
     static var rideNotConnected: String { TextCatalog.string("riding_status_not_connected_seen_compact") }
@@ -230,6 +241,8 @@ extension L {
         case "elevation": return TextCatalog.string("readings_chart_elevation")
         case "gps_accel": return TextCatalog.string("readings_chart_gps_acceleration")
         case "wh_per_distance": return TextCatalog.string("readings_chart_energy_distance")
+        case "gps_accuracy": return TextCatalog.string("readings_chart_gps_accuracy")
+        case "gps_distance": return TextCatalog.string("readings_chart_gps_distance")
         default: return TextCatalog.string("readings_chart_distance")
         }
     }
@@ -293,4 +306,13 @@ extension L {
     static func switchExperimental(_ title: String) -> String { TextCatalog.string("rides_switch_experimental", title) }
     /// The GPS route row's line while location is refused (the live status's words, rides_sensor_status_no_permission).
     static var locationNotGranted: String { TextCatalog.string("rides_sensor_status_no_permission") }
+    // The live card's Notes (RidesScreen.recordingNotes).
+    static var rideNotes: String { TextCatalog.string("rides_notes") }
+    static var rideNotesSpoken: String { TextCatalog.string("rides_notes_description") }
+    static var rideNotesHint: String { TextCatalog.string("rides_notes_hint") }
+    static var rideNotesSave: String { TextCatalog.string("rides_notes_save") }
+    static func rideNotesTitle(_ name: String) -> String { TextCatalog.string("rides_notes_title", name) }
+    static var rideNotesTitleUnnamed: String { TextCatalog.string("rides_notes_title_unnamed") }
+    static var rideNotesNotSaved: String { TextCatalog.string("rides_toast_notes_not_saved") }
+    static var rideNotesFailed: String { TextCatalog.string("rides_toast_notes_failed") }
 }

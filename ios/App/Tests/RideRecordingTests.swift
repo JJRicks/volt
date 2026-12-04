@@ -98,6 +98,7 @@ final class RideRecordingTests: XCTestCase {
     private func makeModel() -> AppModel {
         let m = AppModel(storage: storage, secrets: secrets, settings: settings,
                          makeScheduler: { [unowned self] in self.clock }, policyClock: clock, ridesRoot: root)
+        historyOffIfListed(m)
         m.rides.timerTicks = false
         m.rides.autoStartPolicy = AutoStartPolicy()
         m.makeTransport = { [unowned self] _, _ in
@@ -165,6 +166,24 @@ final class RideRecordingTests: XCTestCase {
     }
 
     // MARK: a whole ride
+
+    /// The report's ride ages count the ride recording now (RideStore.listCached keeps its live summary with the
+    /// finished ones; #770 r2): with no earlier ride, its newest and oldest ages aren't empty.
+    func testTheReportsRideAgesCountTheRideRecordingNow() throws {
+        model.rides.wallClock = { [unowned self] in 1_791_806_400_000 + self.clock.nowMs }
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 20)
+        let file = try XCTUnwrap(model.diagnosticsFile())
+        let tree = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(file.utf8)) as? [String: Any])
+        let rides = try XCTUnwrap((tree["recordings"] as? [String: Any])?["rides"] as? [String: Any], file)
+        XCTAssertEqual(rides["recording_now"] as? Bool, true)
+        XCTAssertEqual(rides["count"] as? Int, 1)
+        XCTAssertNotNil(rides["newest_age_s"] as? Int, "the recording ride's age")
+        XCTAssertNotNil(rides["oldest_age_s"] as? Int)
+        XCTAssertTrue(rides["last"] is NSNull, "no finished ride yet")
+        XCTAssertEqual(model.rides.stop(), .stopped)
+    }
 
     func testAWholeRideWithAGapLeavesAJournalTheLibraryLists() throws {
         // The journal is also the replay kit's fixture (tests/fixtures/ios-app-ride): a fixed zone in its START row.
@@ -547,6 +566,10 @@ final class RideRecordingTests: XCTestCase {
         XCTAssertLessThanOrEqual(s.endWallMs, base + lastFrame + RideAutoStopPolicy.quietLongMs + 2_000, "as of its deadline")
         XCTAssertGreaterThanOrEqual(s.endWallMs, base + lastFrame + RideAutoStopPolicy.quietLongMs - 2_000)
         XCTAssertLessThan(s.elapsedMs, 60_000 + RideAutoStopPolicy.quietLongMs + 5_000, "the late reading never lengthens it")
+        // #766 r2 F02: Home's hand-off measures from the ride's own end (RideStore.lastStopWallMs), not the wake: long
+        // past, so nothing is held as "Ride saved".
+        XCTAssertEqual(model.rides.lastStopWallMs, s.endWallMs)
+        XCTAssertFalse(model.rides.stopRecent)
     }
 
     // MARK: #721 r1 gates 6 and 7: the planned "Ride ended automatically" and the ride agree

@@ -1,8 +1,8 @@
 // A ride's details (RidesScreen.showDetails: buildOverview, then detailSections), as a page: the date and the name
 // with Rename; the readings chart; Journey and Battery & energy tiles; Electrical energy with its direction chip,
 // rows and split; Measurement quality; the recovered and Saved automatically pills; the note; Export ride data; Delete.
-// A ride with a phone recording adds Phone & route (its fixes, GPS distance, Ascent / descent); the map waits for the
-// maps lane.
+// A ride with a phone recording adds its route map under the heading (RideRouteMap) and Phone & route (its fixes, GPS
+// distance, Ascent / descent).
 
 import SwiftUI
 import VoltKit
@@ -24,6 +24,8 @@ private struct RideDetailContent: View {
     @State private var points: [RideStore.Point]?
     /// The ride's phone recording (GPS, barometer), when it has one.
     @State private var phone: PhoneTrack?
+    /// The phone recording's read has answered (the route map's placeholder until then).
+    @State private var phoneLoaded = false
     @State private var trend: RideController.TrendLoad?
     @State private var renaming = false
     @State private var deleting = false
@@ -48,6 +50,7 @@ private struct RideDetailContent: View {
             }
         }
         .accessibilityIdentifier("ride-detail")
+        .routeMapOutsideTaps()
         .defaultScrollAnchor(renderAnchor ?? (showsTop ? nil : .bottom))
         .onAppear(perform: load)
         .onAppear { if RideExportRender.scene != nil { RideExportRender.seed(id, in: rides); openExport() } }
@@ -105,7 +108,7 @@ private struct RideDetailContent: View {
         reloadSummary()
         guard points == nil, trend == nil else { return }
         trend = rides.loadTrend(id) { loaded in points = loaded ?? []; trend = nil }
-        rides.loadPhoneTrack(id) { phone = $0 }
+        rides.loadPhoneTrack(id) { phone = $0; phoneLoaded = true }
     }
 
     private func reloadSummary() {
@@ -119,6 +122,7 @@ private struct RideDetailContent: View {
         return VoltPage(title: "") {
             if showsTop {
                 heading(s, d)
+                RideRouteMap(id: id, phone: phone, loaded: phoneLoaded, units: units, rides: rides, files: openExport)
                 RideChartPanel(points: points, phone: phone, ride: s, units: units, settings: rides.settings, expand: { expanding = true }, reread: chartClosed)
                 SettingsLabel(text: L.rideJourney)
                 RideStatTiles(tiles: d.journey, reasons: [d.journeyReason, nil, nil, nil], descriptions: [nil, nil, nil, nil]) { rides.notify($0) }
@@ -265,7 +269,8 @@ struct RideStatTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                Image(systemName: Self.symbol(tile.glyph)).voltSymbol(14).foregroundStyle(VoltPalette.muted).accessibilityHidden(true)
+                // RidesScreen.tile: Android's own 16 dp line icon (ui.icon), muted.
+                RideGlyph(key: tile.glyph, size: 16).foregroundStyle(VoltPalette.muted)
                 Text(tile.label).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -284,17 +289,6 @@ struct RideStatTile: View {
             let (number, rest) = RideFormat.numberAndRest(text)
             (Text(number).font(VoltType.readingValue.font).foregroundStyle(VoltPalette.text)
              + Text(rest.isEmpty ? "" : " " + rest).font(VoltType.caption.weight(.medium).font).foregroundStyle(VoltPalette.muted))
-        }
-    }
-
-    static func symbol(_ glyph: String) -> String {
-        switch glyph {
-        case "route": return "point.topleft.down.to.point.bottomright.curvepath"
-        case "hill": return "mountain.2"
-        case "clock": return "clock"
-        case "speed": return "gauge.with.dots.needle.33percent"
-        case "battery": return "battery.75percent"
-        default: return "bolt"
         }
     }
 }
