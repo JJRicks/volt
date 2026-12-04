@@ -15,6 +15,7 @@ controls	ParityExportControls.controls
 controls-ui	ParityExportControlsUi.build
 dashboard	ParityExportDashboard.build
 data-tabs	ParityExportDataTabs.build
+diagnostics	ParityExportDiagnostics.build
 frames	ParityExport.frames
 home	ParityExportHome.build
 maintenance	ParityExportMaintenance.build

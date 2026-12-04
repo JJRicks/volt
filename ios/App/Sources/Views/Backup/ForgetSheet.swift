@@ -22,10 +22,12 @@ struct ForgetSheet: View {
         let pending = model.keysToSaveBeforeForgetting(row.id).filter(\.pending)
         NavigationStack {
             VoltPage(title: L.forgetTitle(row.title)) {
+                // dialogBox's detail and every note (MoreScreen.note): Ui.caption, 12 sp muted, 7 dp above and below.
                 Text(L.forgetBody)
-                    .font(VoltType.body.font)
+                    .font(VoltType.caption.font)
                     .foregroundStyle(VoltPalette.muted)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 7 - VoltMetrics.cardGap / 2)
                 if owner {
                     note(L.forgetOwnerWarning, id: "forget-owner-warning")
                     if saved > 0 {
@@ -84,9 +86,10 @@ struct ForgetSheet: View {
 
     private func note(_ text: String, id: String) -> some View {
         Text(text)
-            .font(VoltType.body.font)
-            .foregroundStyle(VoltPalette.text)
+            .font(VoltType.caption.font)
+            .foregroundStyle(VoltPalette.muted)
             .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 7 - VoltMetrics.cardGap / 2)
             .accessibilityIdentifier(id)
     }
 

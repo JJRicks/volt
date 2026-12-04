@@ -19,6 +19,46 @@ enum SetupText {
     static var continueLabel: String { t("onboarding_continue") }
     static var back: String { t("onboarding_back") }
 
+    static var recommended: String { t("onboarding_path_recommended") }
+    static var ownerFileTitle: String { t("onboarding_path_owner_file") }
+    static var ownerFileDetail: String { t("onboarding_path_owner_file_detail") }
+
+    // The header (header(), Progress) and Skip.
+    static func stepCounter(_ n: Int) -> String { TextCatalog.string("onboarding_step_counter", n) }
+    static func progressStep(_ n: Int) -> String { TextCatalog.string("onboarding_progress_step", n) }
+    static var progressChoose: String { t("onboarding_progress_choose") }
+    static var skip: String { t("onboarding_skip") }
+    static var skipDescription: String { t("onboarding_skip_description") }
+    static var skipTitle: String { t("onboarding_skip_title") }
+    static var skipMessage: String { t("onboarding_skip_message") }
+    static var skipKeepGoing: String { t("onboarding_skip_keep_going") }
+    static var cancelAdding: String { t("onboarding_cancel_adding") }
+
+    // Welcome (welcome(), features(), Hero).
+    static var welcomeTitle: String { t("onboarding_welcome_title") }
+    static var getStarted: String { t("onboarding_welcome_get_started") }
+    static var welcomeRestoreSpoken: String { t("onboarding_welcome_restore_description") }
+    static var haveOwnerFile: String { t("onboarding_welcome_have_owner_file") }
+    static var welcomeTilesSpoken: String { t("onboarding_welcome_tiles_description") }
+    static var hero: String { t("onboarding_hero") }
+    static var heroConnected: String { t("onboarding_hero_connected") }
+    static func heroModelConnected(_ model: String) -> String { TextCatalog.string("onboarding_hero_model_connected", model) }
+
+    // Import your owner file (importFile).
+    static var importTitle: String { t("onboarding_import_title") }
+    static var importPick: String { t("onboarding_import_pick") }
+    static var importNoFile: String { t("onboarding_import_no_file") }
+    static var importNotOwnerFile: String { t("onboarding_import_not_owner_file") }
+    static var importKeepPrivate: String { t("onboarding_import_keep_private") }
+    static var importChoose: String { t("onboarding_import_choose") }
+    static var importChooseDifferent: String { t("onboarding_import_choose_different") }
+    static var importRestoreInstead: String { t("onboarding_import_restore_instead") }
+    static var enterIdentityInstead: String { t("onboarding_import_enter_identity") }
+    static var importFound: String { t("onboarding_import_found") }
+    static func importSummary(_ name: String, _ role: String) -> String { TextCatalog.string("onboarding_import_summary", name, role) }
+    static var roleOwner: String { t("onboarding_role_owner") }
+    static var roleShared: String { t("onboarding_role_shared") }
+
     // The QR code page.
     static var qrBody: String { t("ios_setup_qr_body") }
     static var qrAsk: String { t("ios_setup_qr_ask") }
@@ -77,6 +117,9 @@ enum SetupText {
     static func ready(_ name: String) -> String { TextCatalog.string("onboarding_done_ready", name) }
     static var madeKeyNote: String { t("onboarding_done_new_key_note") }
     static var goHome: String { t("onboarding_done_home") }
+    static var backupVolt: String { t("onboarding_done_backup") }
+    static var backupVoltSpoken: String { t("onboarding_done_backup_description") }
+    static var tryAgain: String { t("common_try_again") }
 
     // The made-key popup (KeyPrompt).
     static var keyTitle: String { t("onboarding_key_title") }
