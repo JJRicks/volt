@@ -8,7 +8,7 @@ import VoltKit
 
 enum WidgetsDockRule {
     /// A row picked in the All sheet: the sheet closes and the page opens on Home's stack, as Android's sheet does.
-    static func openFromAll(_ route: Route, router: Router, close: () -> Void) {
+    @MainActor static func openFromAll(_ route: Route, router: Router, close: () -> Void) {
         close()
         // Search from here is a fresh open: an empty field with the keyboard up (MainActivity.openSearch).
         if route.page == HubPages.search { SearchLanding.shared.startFresh() }
