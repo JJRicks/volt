@@ -97,10 +97,14 @@ public enum DashboardEdits {
 
     // MARK: the edit actions
 
-    /// The palette's Save on a new card: added at the end, settled in place.
+    /// The palette's pick and its Save: the new card starts below everything at the grid's columns, at its default size,
+    /// then joins the dashboard and settles there.
     @discardableResult
     public static func add(_ config: DashboardConfig, _ widget: DashboardConfig.Widget, grid: GridContext, history: DashboardEditHistory) -> Bool {
         guard !config.widgets.contains(where: { $0 === widget }) else { return false }
+        let columns = grid.columns
+        let end = config.widgets.compactMap { config.widgetLayouts($0)[columns] }.map { $0.y + $0.h }.max() ?? 0
+        widget.setLayout(config.expanded, columns, DashboardLayout.Cell(widget.id, 0, end, widget.defaultWidth(columns), widget.defaultHeight()))
         let before = DashboardEditHistory.capture(config)
         config.widgets.append(widget)
         settle(config, grid, widget.id)

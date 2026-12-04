@@ -40,7 +40,7 @@ extension AppModel {
     private static var widgetsKey: UInt8 = 0
 
     private final class WidgetsState {
-        var configs: [String: DashboardConfig] = [:]
+        var editors: [String: WidgetsEditor] = [:]
         let simulationStore = MemoryDashboardStore()
     }
 
@@ -68,18 +68,22 @@ extension AppModel {
 
     /// The dashboard Home shows for a connection: the saved scooter's (by its profile id) or the simulation's, in memory.
     /// Defaults made now get the model's Setting tiles (ModelTiles).
-    func dashboard(for c: ScooterConnection) -> DashboardConfig {
+    func dashboard(for c: ScooterConnection) -> DashboardConfig { widgetsEditor(for: c).config }
+
+    /// The dashboard with its editing session (WidgetsEditor), one per scooter.
+        func widgetsEditor(for c: ScooterConnection) -> WidgetsEditor {
         let profile = c.isSimulated ? "simulation" : (c.scooterID?.uuidString ?? "unconfigured")
-        if let config = widgetsState.configs[profile] { return config }
+        if let editor = widgetsState.editors[profile] { return editor }
         let store: DashboardStore = c.isSimulated ? widgetsState.simulationStore : UserDefaultsDashboardStore(settings)
         let tiles = ModelTiles.settingTiles(homeDescriptor)
         let config = DashboardConfig(store: store, profileId: profile, expanded: false, modelTiles: tiles)
         // A model learned since the defaults were made: Setting tiles still on the release pair become the model's own.
         if config.adaptSettingTiles(tiles, ModelTiles.previousSettingTiles(homeDescriptor)) { config.save() }
-        widgetsState.configs[profile] = config
-        return config
+        let editor = WidgetsEditor(config: config)
+        widgetsState.editors[profile] = editor
+        return editor
     }
 
     /// A restore or Forget changed the stored dashboards: read them again on next use.
-    func forgetDashboards() { widgetsState.configs.removeAll() }
+    func forgetDashboards() { widgetsState.editors.removeAll() }
 }

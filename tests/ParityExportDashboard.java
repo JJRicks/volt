@@ -538,8 +538,16 @@ final class ParityExportDashboard {
                 c.op(line, recorded + " " + bank(config, c.gColumns) + " " + state(c));
                 return true;
             }
-            case "add": { // add <type> <columns> <width> <scale>: the palette's Save on a new card
+            case "add": { // add <type> <columns> <width> <scale>: the palette's pick, then its Save
                 DashboardConfig.Widget widget = new DashboardConfig.Widget(a[1]);
+                // The palette's pick: the new card below everything at the grid's columns, until its Save.
+                int addColumns = Integer.parseInt(a[2]), end = 0;
+                for (DashboardConfig.Widget item : config.widgets) {
+                    DashboardLayout.Cell cell = config.widgetLayouts(item).get(addColumns);
+                    if (cell != null) end = Math.max(end, cell.y + cell.h);
+                }
+                config.widgetLayouts(widget).put(addColumns, new DashboardLayout.Cell(widget.id, 0, end,
+                        widget.defaultWidth(addColumns), widget.defaultHeight()));
                 DashboardEditHistory.Snapshot before = DashboardEditHistory.capture(config);
                 config.widgets.add(widget);
                 settle(config, Integer.parseInt(a[2]), Float.parseFloat(a[3]), Float.parseFloat(a[4]), widget.id);
