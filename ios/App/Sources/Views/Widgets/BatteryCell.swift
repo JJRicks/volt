@@ -150,7 +150,8 @@ struct BatteryCellView: View {
     private func drawText(_ context: inout GraphicsContext, w: CGFloat, h: CGFloat, top: CGFloat, _ p: BatteryCellLook.Paints,
                           _ scale: CGFloat) {
         let level = BatteryCellLook.level(percent)
-        let parts = level.map { BatteryCellLook.percentParts(BatteryCellLook.rounded($0)) } ?? ("", L.noReading, "")
+        let parts: (before: String, amount: String, unit: String) = level.map { BatteryCellLook.percentParts(BatteryCellLook.rounded($0)) }
+            ?? (before: "", amount: L.noReading, unit: "")
         let line = BatteryCellLook.line(charging: charging, detail: detail)
         let pad: CGFloat = 12, available = max(1, w - 2 * pad)
         var amountSize = 34 * scale, unitSize = 17 * scale, lineSize = 12 * scale
