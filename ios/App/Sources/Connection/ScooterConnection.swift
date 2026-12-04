@@ -831,6 +831,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             guard let self, self.deadlineToken == token, self.phase == .checkingOwner, !self.userClosed,
                   let s, s === self.session else { return }
             self.log.info("owner check got no answer in time")
+            // A silent link, as Android's watchdog records it (READ_TIMEOUT): the drop that follows isn't a second event.
+            if !self.transport.isSimulated {
+                self.diagnostic(.READ_TIMEOUT)
+                self.lossRecorded = true
+            }
             self.session = nil
             self.phase = .reconnecting
             s.close() // closes the link; the transport reports the drop (transportLost) and reopens

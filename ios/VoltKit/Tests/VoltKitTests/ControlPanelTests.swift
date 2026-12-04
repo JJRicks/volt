@@ -100,7 +100,7 @@ final class ControlPanelTests: XCTestCase {
         guard case .sent = rig.panel.lock(false) else { return XCTFail("unlock refused") }
         XCTAssertEqual(rig.scene.scooter.changes.count, 1, "written")
         rig.session.linkLost()
-        XCTAssertEqual(rig.forward.outcomes.last, .notConfirmed(feature: "lock", lastRead: nil))
+        XCTAssertEqual(rig.forward.outcomes.last, .notConfirmed(feature: "lock", lastRead: nil, logged: .INTERRUPTED))
         // (Kept while the link is down; the reconnect's new session clears it.)
         let bar = rig.lock
         XCTAssertEqual(bar.note, ControlsText.lockNotConfirmed)
@@ -115,7 +115,7 @@ final class ControlPanelTests: XCTestCase {
         rig.scene.scooter.appliesChanges = false // acknowledged, but the scooter keeps its old value
         guard case .sent = rig.panel.lock(false) else { return XCTFail("unlock refused") }
         rig.run(8)
-        XCTAssertEqual(rig.forward.outcomes.last, .notConfirmed(feature: "lock", lastRead: 1))
+        XCTAssertEqual(rig.forward.outcomes.last, .notConfirmed(feature: "lock", lastRead: 1, logged: .READBACK_OTHER))
         XCTAssertEqual(rig.lock.note, ControlsText.lockNotConfirmed)
     }
 
@@ -171,7 +171,7 @@ final class ControlPanelTests: XCTestCase {
         rig.scene.scooter.appliesChanges = false
         guard case .sent = rig.panel.change("cruise_control", to: 1) else { return XCTFail("cruise refused") }
         rig.run(8)
-        XCTAssertEqual(rig.forward.outcomes.last, .notConfirmed(feature: "cruise_control", lastRead: 0))
+        XCTAssertEqual(rig.forward.outcomes.last, .notConfirmed(feature: "cruise_control", lastRead: 0, logged: .READBACK_OTHER))
         XCTAssertNotEqual(rig.session.state, .ready)
         XCTAssertEqual(rig.panel.shownResult("cruise_control"), .notConfirmed)
         // A reconnect: still said while the new session opens, gone once it reports.

@@ -92,10 +92,16 @@ extension AppModel {
             .chargeSchedule(chargeSchedule.controller.diagnostics())
         var recordings = DiagnosticsBundle.Recordings()
         recordings.nowWallMs = now
-        let root = RideController.applicationSupport()
+        // The folders the recorders use (Application Support, or a test's own root).
+        let root = rides.root
         recordings.rideFolder = root.appendingPathComponent("rides"); recordings.phoneRideFolder = root.appendingPathComponent("phone-rides")
-        recordings.chargeFolder = root.appendingPathComponent("charge-recordings")
-        recordings.rides = rides.history == .loaded ? rides.rides : nil
+        recordings.chargeFolder = charges.root.appendingPathComponent("charge-recordings")
+        // The summaries in memory, the ride recording now first (RideStore.listCached keeps the active ride's live summary
+        // with the finished ones), so the newest age is that ride's.
+        if rides.history == .loaded {
+            let active = rides.active
+            recordings.rides = (active.map { [$0] } ?? []) + rides.rides.filter { $0.id != active?.id }
+        }
         recordings.rideActive = rides.recording
         recordings.chargeActive = charges.recording
         recordings.chargeActiveSamples = Int64(charges.active?.samples ?? -1)

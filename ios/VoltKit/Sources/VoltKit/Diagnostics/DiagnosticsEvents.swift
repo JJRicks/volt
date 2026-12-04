@@ -36,9 +36,10 @@ public extension CommandLog {
         case .acceptedUnreadable(let feature):
             return Command(wallMs: wallMs, kind: .SET, origin: origin, key: feature, value: nil, outcome: .UNCONFIRMED, code: -1, reason: nil,
                            read: nil, elapsedMs: -1)
-        case .notConfirmed(let feature, let lastRead):
-            let read = lastRead.flatMap { loggable(feature, $0) }
-            return Command(wallMs: wallMs, kind: .SET, origin: origin, key: feature, value: nil, outcome: read == nil ? .TIMEOUT : .READBACK_OTHER,
+        case .notConfirmed(let feature, let lastRead, let logged):
+            // The value it last read back goes with "read back another value" only.
+            let read = logged == .READBACK_OTHER ? lastRead.flatMap { loggable(feature, $0) } : nil
+            return Command(wallMs: wallMs, kind: .SET, origin: origin, key: feature, value: nil, outcome: logged,
                            code: -1, reason: nil, read: read, elapsedMs: -1)
         case .cancelled(let feature, let reason):
             if let reason, reason != .none {

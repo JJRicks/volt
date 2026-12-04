@@ -834,13 +834,14 @@ extension ModelRegistry {
         if let series = seriesPhotos[model] { return series }
         return waitingPhotos[model] ?? ""
     }
-    /// The model line as a screen shows it: "UT5 MAX", a known name, "Model 24431", "Model 2443 (unconfirmed)" or "".
+    /// The model line: "UT5 MAX", a known name, "Model 24431", "Model 2443 (unconfirmed)" or "". Always in English,
+    /// whatever language is shown (Android's modelLine): Report an issue and the compatibility reports keep it for support.
     public static func modelLine(_ d: DeviceDescriptor?) -> String {
         guard let d else { return "" }
         if ut5Max(d) { return "UT5 MAX" }
         if let t = knownModel(d) { return t.name }
-        if !d.rulePid.isEmpty { return ControlsText.modelLine(d.rulePid) }
-        return d.serialPid.isEmpty ? "" : ControlsText.modelLineUnconfirmed(d.serialPid)
+        if !d.rulePid.isEmpty { return TextCatalog.render("controls_model_line", language: "en", args: [.text(d.rulePid)]) }
+        return d.serialPid.isEmpty ? "" : TextCatalog.render("controls_model_line_unconfirmed", language: "en", args: [.text(d.serialPid)])
     }
     /// The exact model ID Volt names this scooter by from its known table, or "".
     static func namedPid(_ d: DeviceDescriptor?) -> String { knownModel(d) != nil ? d!.rulePid : "" }

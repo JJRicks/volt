@@ -327,14 +327,20 @@ final class ScooterConnectionTests: XCTestCase {
         let saved = SavedScooter(peripheralID: peripheral, advertisedPid: "25382", serial: testSerial)
         let (c, transport, clock) = connection(saved: saved, candidate: ScooterCandidate(peripheralID: peripheral))
         transport.dropOwnerCheck = true
+        var events: [(ConnectionEventLog.Reason, ConnectionEventLog.Phase)] = []
+        c.onDiagnostic = { reason, _, phase in events.append((reason, phase)) }
         c.start()
         clock.advance(1_000)
         XCTAssertEqual(c.phase, .checkingOwner)
         clock.advance(ScooterConnection.ownerCheckDeadlineMs - 1_000)
         XCTAssertEqual(c.phase, .checkingOwner, "not yet: the deadline runs from the write")
+        XCTAssertTrue(events.isEmpty)
         clock.advance(1_000)
         XCTAssertEqual(c.phase, .checkingOwner, "the retry is checking again")
         XCTAssertGreaterThanOrEqual(transport.opens, 2, "the attempt failed and reconnected")
+        // The report's log names the silence once, in the owner check, never as a Bluetooth drop.
+        XCTAssertEqual(events.map(\.0), [.READ_TIMEOUT])
+        XCTAssertEqual(events.first?.1, .AUTHENTICATING)
         // Once the scooter answers again, the session opens.
         transport.dropOwnerCheck = false
         clock.advance(ScooterConnection.ownerCheckDeadlineMs + 1_000)

@@ -211,7 +211,7 @@ public final class ControlPanel {
         case .clockAccepted: return
         case .rejected(let f, let status): feature = f; result = .rejected(status)
         case .acceptedUnreadable(let f): feature = f; result = .acceptedUnreadable
-        case .notConfirmed(let f, _): feature = f; result = .notConfirmed
+        case .notConfirmed(let f, _, _): feature = f; result = .notConfirmed
         case .cancelled(let f, let reason):
             feature = f
             result = reason.map { .refused(CapabilityResolver.text($0)) } ?? .cancelled
