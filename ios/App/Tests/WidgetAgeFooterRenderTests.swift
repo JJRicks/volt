@@ -1,6 +1,7 @@
-// Renders of the stale-age footer: a saved scooter whose last readings (from its history, three hours old) are shown
-// idle, on a Single reading card and a Readings card at a column's width, and on a Scooter overview (which never
-// carries it). Light and dark. Written only when RENDER_DIR is set (remote-test.sh --renders).
+// Renders of the stale-age footer: a saved scooter whose last readings come from its history, shown idle. The snapshot
+// (the header's "last seen") is three hours old; its temperature was last read five hours ago. The Readings card shows
+// "5 h"; the Single reading card (charge, three hours: the header's own time) and the Scooter overview (never) carry no
+// footer. Light and dark. Written only when RENDER_DIR is set (remote-test.sh --renders).
 
 import SwiftUI
 import UIKit
@@ -34,9 +35,10 @@ final class WidgetAgeFooterRenderTests: XCTestCase {
         model.store.put(scooter)
         let wall = Int64(Date().timeIntervalSince1970 * 1000) - 3 * 3_600_000
         var readings = OrderedMap<HistoryReading>()
-        for (key, number, unit) in [("battery_percent", 64.0, "%"), ("voltage_v", 51.2, "V"), ("temperature_c", 18.0, "°C")] {
+        for (key, number, unit, ago) in [("battery_percent", 64.0, "%", Int64(0)), ("voltage_v", 51.2, "V", 0),
+                                         ("temperature_c", 18.0, "°C", 2 * 3_600_000)] {
             readings.put(key, HistoryReading(key: key, label: key, group: "Battery", value: JavaFormat.fixed(number, 1) + " " + unit,
-                                             unit: unit, number: number, capturedWallMs: wall, live: true))
+                                             unit: unit, number: number, capturedWallMs: wall - ago, live: true))
         }
         model.history.record(scooter.id.uuidString, HistorySnapshot(readings: readings, features: OrderedMap(), capturedWallMs: wall),
                              session: 1, enabled: true)
@@ -50,6 +52,10 @@ final class WidgetAgeFooterRenderTests: XCTestCase {
         let list = DashboardConfig.Widget(id: "r", type: "readings")
         list.keys = ["battery_percent", "voltage_v", "temperature_c"]
         let overview = DashboardConfig.Widget(id: "o", type: "overview")
+        let state = DashboardState(c)
+        XCTAssertEqual(WidgetCard.age(list, c, state)?.shown, TextCatalog.string("dashboard_age_hours", "5"))
+        XCTAssertNil(WidgetCard.age(metric, c, state), "the header's own time")
+        XCTAssertNil(WidgetCard.age(overview, c, state), "the newer cards never carry it")
         for (name, widget, size) in [("metric", metric, CGSize(width: 175, height: 182)), ("readings", list, CGSize(width: 361, height: 246)),
                                      ("overview", overview, CGSize(width: 361, height: 246))] {
             for scheme in [ColorScheme.light, .dark] {
