@@ -30,7 +30,7 @@ enum RidingLaunch {
         if layout.setFrame(frame) { config.save(layout) }
         c.simulationScene?.speedRaw = scene == "moving" ? 290 : 0
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-            let model = host.open(app)
+            let model = host.open(app, active: UIApplication.shared.applicationState == .active)
             if args.string(forKey: "VoltRidingRotate") == "landscape" {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                     guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }

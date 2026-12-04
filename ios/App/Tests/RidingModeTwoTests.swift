@@ -310,11 +310,11 @@ final class RidingModeTwoTests: XCTestCase {
         host.sceneTornDown()
         XCTAssertNil(host.model)
         XCTAssertEqual(RidingOrientation.allowed, .portrait, "no landscape left allowed while no riding mode shows")
-        let again = host.sceneAttached(app)
+        let again = host.sceneAttached(app, active: true)
         XCTAssertNotNil(again, "the new scene shows riding mode again")
         XCTAssertEqual(again?.session.openedMs, opened, "with the kept session")
         host.riderClosed()
-        XCTAssertNil(host.sceneAttached(app), "a later scene opens nothing: no stale resume")
+        XCTAssertNil(host.sceneAttached(app, active: true), "a later scene opens nothing: no stale resume")
         XCTAssertNil(host.model)
     }
 
@@ -796,5 +796,246 @@ final class RidingModeTwoTests: XCTestCase {
         XCTAssertFalse(phone.idle, "the switch off")
         _ = app.rides.stop()
         settle()
+    }
+
+    // MARK: #748 r1 P3s
+
+    /// F01 + F07: the host re-judges Keep screen awake the moment its switch changes and the moment a recording starts,
+    /// ends or is recovered (RideController's active ride), with no other change of the app.
+    func testKeepScreenAwakeFollowsTheSwitchAndTheRecordingAtOnce() {
+        connect()
+        let host = RidingHost()
+        host.phone = owner
+        host.makeControls = { nil }
+        host.watch(app)
+        host.keepAwakeForRecording(app, active: true)
+        XCTAssertFalse(phone.idle, "nothing recording")
+        XCTAssertEqual(app.rides.start(), .started)
+        XCTAssertTrue(phone.idle, "the recording's start, at once")
+        settings.set(false, forKey: KeepScreenOn.SETTING_KEY)
+        settle()
+        XCTAssertFalse(phone.idle, "the switch off, at once (offline too: no connection change needed)")
+        settings.set(true, forKey: KeepScreenOn.SETTING_KEY)
+        settle()
+        XCTAssertTrue(phone.idle, "and on again")
+        settings.set("x", forKey: "unrelated_key")
+        settle()
+        XCTAssertTrue(phone.idle, "another setting changes nothing")
+        _ = app.rides.stop()
+        settle()
+        XCTAssertFalse(phone.idle, "the recording's end")
+        host.keepAwakeForRecording(app, active: false)
+        _ = app.rides.start()
+        settle()
+        XCTAssertFalse(phone.idle, "out of sight: a recording keeps nothing awake")
+        _ = app.rides.stop()
+        settle()
+    }
+
+    /// F05: a scene rebuilt after the link was lost while Volt was away shows Home, as Android's restore does
+    /// (RidingSession.Resume.restoresHome), judged on the host's process-wide link log.
+    func testARebuiltSceneShowsHomeWhenTheLinkWasLostAway() {
+        connect()
+        let host = RidingHost()
+        host.phone = owner
+        host.makeControls = { nil }
+        let m = host.open(app)!
+        clock.advance(2_000); settle()
+        XCTAssertTrue(m.linkLog === host.linkLog, "one log for the process")
+        m.setForeground(false)
+        transport.drop()
+        settle()
+        host.sceneTornDown()
+        XCTAssertNil(host.sceneAttached(app, active: true), "Home, not riding mode")
+        XCTAssertNil(host.model)
+        XCTAssertNil(host.sceneAttached(app, active: true), "and nothing kept")
+        XCTAssertFalse(phone.idle)
+        XCTAssertEqual(phone.brightness, 0.5)
+    }
+
+    /// F06: a rebuilt scene's riding mode takes the scene's state: in front, its keep-awake and brightness apply at once;
+    /// still away, they wait, and the leave it was torn down in still counts on return.
+    func testARebuiltSceneTakesTheScenesState() {
+        fixed(0.9)
+        connect()
+        let host = RidingHost()
+        host.phone = owner
+        host.makeControls = { nil }
+        var m = host.open(app)!
+        clock.advance(2_000); settle()
+        m.setForeground(false)
+        XCTAssertFalse(phone.idle)
+        XCTAssertEqual(phone.brightness, 0.5)
+        host.sceneTornDown()
+        m = host.sceneAttached(app, active: true)!
+        XCTAssertTrue(owner.foreground, "in front again")
+        XCTAssertTrue(phone.idle, "awake at once")
+        XCTAssertEqual(phone.brightness, 0.9, accuracy: 0.0001, "riding mode's brightness at once")
+        // Rebuilt while still away: nothing applies until Volt is in front.
+        m.setForeground(false)
+        host.sceneTornDown()
+        m = host.sceneAttached(app, active: false)!
+        XCTAssertFalse(phone.idle)
+        XCTAssertEqual(phone.brightness, 0.5)
+        m.setForeground(true)
+        XCTAssertTrue(phone.idle)
+        host.riderClosed()
+        assertBack("closed after the rebuilds")
+    }
+
+    /// #764 r1 F01: a rebuild in the background that goes Home (the link lost while away) leaves no background state
+    /// behind: riding mode opened later applies its keep-awake and brightness at once.
+    func testARidingModeAfterADiscardedBackgroundRestoreApplies() {
+        fixed(0.9)
+        connect()
+        let host = RidingHost()
+        host.phone = owner
+        host.makeControls = { nil }
+        let m = host.open(app, active: true)!
+        clock.advance(2_000); settle()
+        m.setForeground(false)
+        transport.drop()
+        settle()
+        host.sceneTornDown()
+        XCTAssertNil(host.sceneAttached(app, active: false), "restored Home in the background")
+        XCTAssertTrue(owner.foreground, "leaving put the phone's state back")
+        for _ in 0..<12 where app.connection?.phase != .ready { clock.advance(250); settle() }
+        let later = host.open(app, active: true)!
+        XCTAssertTrue(phone.idle, "keep-awake applies at once")
+        XCTAssertEqual(phone.brightness, 0.9, accuracy: 0.0001, "and the brightness")
+        later.setForeground(false)
+        XCTAssertFalse(phone.idle)
+        host.riderClosed()
+        assertBack("closed")
+        // Opened while Volt is away: nothing applies until it's in front.
+        let away = host.open(app, active: false)!
+        XCTAssertFalse(phone.idle)
+        XCTAssertEqual(phone.brightness, 0.5)
+        away.setForeground(true)
+        XCTAssertTrue(phone.idle)
+        host.riderClosed()
+        assertBack("closed again")
+    }
+
+    /// F08: a stopped-only tap whose frame is still queued behind a read when the scooter starts rolling is cancelled:
+    /// nothing goes out and the bar goes back with the moving words (holdUnsent).
+    func testAQueuedLockTapStaysHeldToTheStop() throws {
+        connect()
+        let m = open()
+        standStill(m)
+        let c = try XCTUnwrap(app.connection)
+        let wasLocked = c.controls.lock.state == .locked
+        let scooter = try XCTUnwrap(transport.scooter)
+        // A read in flight for a second: the tap's frame queues behind it.
+        scooter.writeDelayMs = 1_000
+        let before = scooter.written.count
+        for _ in 0..<400 where scooter.written.count == before { clock.advance(10) }
+        XCTAssertGreaterThan(scooter.written.count, before, "a read went out")
+        m.lockTap(!wasLocked)
+        XCTAssertEqual(c.session?.pendingChange?.request.feature, "lock", "admitted, queued behind the read")
+        XCTAssertTrue(lockFrames().isEmpty)
+        transport.ride(speedTenths: 120)
+        clock.advance(2_000); settle()
+        XCTAssertTrue(lockFrames().isEmpty, "never sent once rolling")
+        XCTAssertFalse(m.lockQueue.waiting)
+        XCTAssertEqual(m.lockNote, CapabilityResolver.text(.moving))
+        m.close()
+    }
+
+    /// F09: the lock gate asks about the direction tapped (decisionOnceIdle admits the value): with a warning showing,
+    /// an unlock is open and a lock refused.
+    func testTheLockGateAsksForTheDirectionTapped() throws {
+        connect()
+        let m = open()
+        standStill(m)
+        var warning = [UInt8](repeating: 0, count: 9)
+        warning[1] = 5
+        transport.scooter?.push(0x90, warning)
+        clock.advance(100); settle()
+        let s = try XCTUnwrap(app.connection?.session)
+        XCTAssertTrue(s.runtime.warningActive)
+        XCTAssertEqual(m.lockGate(s, target: true).gate, .refuse, "locking with a warning")
+        XCTAssertEqual(m.lockGate(s, target: false).gate, .open, "unlocking is the recovery path")
+        m.close()
+    }
+
+    /// F04: Halo's caption dims by its own reading: the battery's sample, or the speed ring with no live speed.
+    func testTheRingCaptionDimsByItsOwnReading() throws {
+        connect()
+        let m = open()
+        for _ in 0..<3 { transport.ride(speedTenths: 250); clock.advance(1_000); settle() }
+        let now = clock.nowMs
+        let context = RidingShownContext(nowMs: now, units: "mi", tenthsOn: true, simulating: false, temperatureUnit: "c", driveMode: nil, clock: "")
+        var n = RidingSnapshot()
+        n.ringTop = 20
+        m.ring(&n, content: RidingLayout.RING_SPEED, now: now, units: "mi", context: context)
+        XCTAssertNotNil(n.ringCaption, "this ride's max")
+        XCTAssertFalse(n.ringCaptionDim, "a live speed")
+        let battery = try XCTUnwrap(m.session.values.reading(RidingValues.BATTERY_KEY, now))
+        m.ring(&n, content: RidingLayout.BATTERY, now: now, units: "mi", context: context)
+        XCTAssertEqual(n.ringCaptionDim, battery.stale)
+        // A minute on with no reports: the battery's sample is stale, the speed gone.
+        let later = now + 60_000
+        let old = try XCTUnwrap(m.session.values.reading(RidingValues.BATTERY_KEY, later))
+        XCTAssertTrue(old.stale)
+        m.ring(&n, content: RidingLayout.BATTERY, now: later, units: "mi", context: context)
+        XCTAssertTrue(n.ringCaptionDim, "a stale battery dims its caption whatever the speed")
+        m.ring(&n, content: RidingLayout.RING_SPEED, now: later, units: "mi", context: context)
+        XCTAssertTrue(n.ringCaptionDim, "no live speed: the max caption dims")
+        m.close()
+    }
+
+    /// F02 + F03: custom night times are clock times on every day, the two DST days included (22:00 stays 22:00), and the
+    /// wheel follows Volt's 12/24-hour setting, not the phone's.
+    func testNightTimesKeepTheirClockOnDSTDaysAndTheWheelFollowsVolt() {
+        let zone = TimeZone(identifier: "America/Boise")!
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = zone
+        for day in [(2026, 3, 8), (2026, 11, 1), (2026, 12, 3)] {
+            let noon = Date(timeIntervalSince1970: Double(boise(day.0, day.1, day.2, 12, 0)) / 1000)
+            let at = RidingNightTimes.date(minutes: 22 * 60, on: noon, zone: zone)
+            XCTAssertEqual(c.component(.hour, from: at), 22, "\(day)")
+            XCTAssertEqual(c.component(.minute, from: at), 0)
+            XCTAssertEqual(RidingNightTimes.minutes(at, zone: zone), 22 * 60, "Done saves what it shows")
+            XCTAssertEqual(RidingNightTimes.minutes(RidingNightTimes.date(minutes: 6 * 60 + 30, on: noon, zone: zone), zone: zone), 6 * 60 + 30)
+        }
+        // The old way (start of day + minutes) was an hour off on those days.
+        let march = Date(timeIntervalSince1970: Double(boise(2026, 3, 8, 12, 0)) / 1000)
+        XCTAssertEqual(c.component(.hour, from: c.startOfDay(for: march).addingTimeInterval(22 * 3600)), 23)
+        let us = Locale(identifier: "en_US")
+        settings.set("24h", forKey: PrefsRegistry.App.timeFormat.name)
+        XCTAssertEqual(RidingNightTimes.pickerLocale(settings, base: us, phone24Hour: false).hourCycle, .zeroToTwentyThree)
+        settings.set("12h", forKey: PrefsRegistry.App.timeFormat.name)
+        XCTAssertEqual(RidingNightTimes.pickerLocale(settings, base: Locale(identifier: "de_DE"), phone24Hour: true).hourCycle, .oneToTwelve)
+    }
+
+    /// F10: switched off while recording, the pill names it (Scooter off, Off where it doesn't fit) taking turns with the
+    /// time, held on the words with motion off; VoiceOver hears the time and Scooter off.
+    func testAnOffScooterIsNamedWhileRecording() {
+        connect()
+        let m = open()
+        let off = TextCatalog.string("ble_status_scooter_off")
+        var n = RidingSnapshot()
+        m.status(&n, ready: true, linkUp: true, phase: .ready, mode: nil, recordingMs: 65_000, now: 0, wallNow: 0, off: true)
+        XCTAssertEqual(n.pillLook, .RECORDING_PROBLEM)
+        XCTAssertEqual(n.statusRungs, [off, TextCatalog.string("common_off")], "motion off: held on the words")
+        XCTAssertEqual(n.statusSpoken, TextCatalog.string("riding_reading_spoken",
+                                                          TextCatalog.plural("riding_status_recording_spoken_minutes", 1, 1), off))
+        RidingModel.reduceMotionOverride = false
+        m.status(&n, ready: true, linkUp: true, phase: .ready, mode: nil, recordingMs: 65_000, now: 0, wallNow: 0, off: true)
+        XCTAssertEqual(n.statusRungs, [TextCatalog.string("riding_status_recording", RidingShownFormat.clockText(65_000)), RidingShownFormat.clockText(65_000)], "the time's half")
+        m.status(&n, ready: true, linkUp: true, phase: .ready, mode: nil, recordingMs: 65_000, now: RecordingPill.ALTERNATE_MS, wallNow: 0, off: true)
+        XCTAssertEqual(n.statusRungs.first, off, "the words' half")
+        m.status(&n, ready: true, linkUp: true, phase: .ready, mode: nil, recordingMs: 65_000, now: 0, wallNow: 0, off: false)
+        XCTAssertEqual(n.pillLook, .RECORDING)
+        XCTAssertEqual(n.statusRungs.first, TextCatalog.string("riding_status_recording", RidingShownFormat.clockText(65_000)))
+        m.close()
+    }
+
+    /// F12: under an inline alert banner VoiceOver skips only what it covers; Back stays reachable.
+    func testBackStaysReachableBesideAnInlineAlert() {
+        XCTAssertEqual(RidingTopBar.hidden(alertOver: true), [.status, .warning, .tune, .moon])
+        XCTAssertFalse(RidingTopBar.hidden(alertOver: true).contains(.back))
+        XCTAssertTrue(RidingTopBar.hidden(alertOver: false).isEmpty)
     }
 }
