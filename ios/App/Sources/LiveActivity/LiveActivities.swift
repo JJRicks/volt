@@ -60,6 +60,8 @@ final class LiveActivities {
 
     /// iOS ended the activity (eight hours) or the rider dismissed it: it is no longer up, so the next hold starts one.
     func endedOutside(_ key: String) {
+        // The card kept at launch for a watch, dismissed before the watch came back: nothing to take up (#751 F01).
+        if awaitingWatch == key { awaitingWatch = nil; log.append("gone " + key) }
         guard current?.key == key else { return }
         log.append("gone " + key)
         current = nil
@@ -116,6 +118,8 @@ final class LiveActivities {
     /// when the watch can no longer come back or another scooter is chosen.
     private func takeUpWatch(_ key: String) {
         guard key == holdKey() else { awaitingWatch = nil; end(key); return }
+        // Gone already (iOS ended it, or the rider dismissed it): never taken up as a phantom.
+        guard center.running().contains(key) else { awaitingWatch = nil; return }
         if let f = facts() {
             awaitingWatch = nil
             log.append("resume " + key)
@@ -242,7 +246,13 @@ final class LiveActivities {
         let keeps = f.recording || f.watching
         let staleText: String
         if !f.linked && !keeps { staleText = TextCatalog.string("ble_status_disconnected") }
-        else if keeps && c.kind != .rideActive && c.kind != .watching, let text = c.text { staleText = text }
+        else if c.kind == .watching, let model {
+            // A watch's own words for a reading not vouched for ("Last seen 62% · alert at 80%"), never "now", and not
+            // wrapped in a second last-seen (#751 F02).
+            let alerts = model.chargeAlerts
+            staleText = ChargeAlertPolicy.watchText(alerts.watchPercent.percent, false, alerts.settings.chargeAt)
+        }
+        else if keeps && c.kind != .rideActive, let text = c.text { staleText = text }
         else if let text = c.text {
             staleText = TextCatalog.string("main_status_last_seen", text, heard)
             staleTextShort = TextCatalog.string("main_status_last_seen_short", text, heard)
@@ -302,7 +312,10 @@ final class LiveActivities {
         if action == .stopAlertWatch, key == holdKey(), facts()?.watching != true {
             guard model.chargeAlerts.skipSaved() else { return refuse(L.scheduleConnectYourScooter) }
             log.append("skipped " + key)
-            end(key)
+            // As the warm path: the card follows what still holds (a ride being recorded takes it over), else it ends
+            // (#751 F03).
+            if current == nil && awaitingWatch == nil && center.running().contains(key) { awaitingWatch = key }
+            refresh()
             return nil
         }
         guard key == holdKey(), let f = facts() else { return refuse(L.scheduleConnectYourScooter) }
