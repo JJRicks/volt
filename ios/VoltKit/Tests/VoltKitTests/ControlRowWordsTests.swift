@@ -45,4 +45,39 @@ final class ControlRowWordsTests: XCTestCase {
         XCTAssertEqual(ControlRowWords.swatch("Rainbow"), .rainbow)
         XCTAssertEqual(ControlRowWords.swatch("White"), .muted)
     }
+
+    private func row(current: Int?, enabled: Bool = true, note: String? = nil) -> ControlPanel.Row {
+        ControlPanel.Row(key: "line_color", label: "Line lights color", about: "", kind: .choice, unit: "",
+                         options: [ControlPanel.Option(value: 0, label: "Ice blue", english: "Ice blue"),
+                                   ControlPanel.Option(value: 1, label: "Red", english: "Red")],
+                         current: current, currentText: current.map { $0 == 0 ? "Ice blue" : "Red" }, enabled: enabled,
+                         pendingValue: nil, note: note)
+    }
+
+    /// MainActivity.ControlRow.refresh for an inline choice (#807 review): usable, dimmed, tappable and the sub-line.
+    func testInlineLook() {
+        TextCatalog.withLanguage("en") {
+            let live = InlineLook(row(current: 1))
+            XCTAssertEqual(live, InlineLook(usable: true, tappable: true, lineDimmed: false, choicesOpacity: 1, sub: nil))
+            // No value: "Not reported", whatever the note.
+            XCTAssertEqual(InlineLook(row(current: nil, enabled: false, note: "Unconfirmed here")).sub, ControlsText.notReported)
+            // Not usable (busy, discovery, no live value): disabled at half opacity, the note under the name.
+            let busy = InlineLook(row(current: 1, enabled: false, note: "Wait for the current change to finish."))
+            XCTAssertFalse(busy.usable); XCTAssertFalse(busy.tappable); XCTAssertEqual(busy.choicesOpacity, 0.5)
+            XCTAssertEqual(busy.sub, "Wait for the current change to finish.")
+            // Switched off: the line at 45%, the choices still take a tap (it says why).
+            var off = row(current: 1, enabled: false, note: "Turn the scooter on"); off.offWords = "Turn the scooter on"
+            let offLook = InlineLook(off)
+            XCTAssertTrue(offLook.lineDimmed); XCTAssertTrue(offLook.tappable); XCTAssertEqual(offLook.choicesOpacity, 0.5)
+            // Parked-only while riding: the line at 45%, the choices disabled.
+            var parked = row(current: 1, enabled: false); parked.parkedBlocked = true
+            XCTAssertTrue(InlineLook(parked).lineDimmed); XCTAssertFalse(InlineLook(parked).tappable)
+            // A remembered value: said as last known in the sub-line and on the chosen choice.
+            var remembered = row(current: 1, enabled: false); remembered.lastKnown = true
+            XCTAssertEqual(InlineLook(remembered).sub, ControlsText.lastKnownValue("Red"))
+            XCTAssertEqual(InlineLook.spokenValue(remembered, remembered.options[1]), ControlsText.lastKnownValue("Red"))
+            XCTAssertEqual(InlineLook.spokenValue(remembered, remembered.options[0]), "")
+            XCTAssertEqual(InlineLook.spokenValue(row(current: 1), row(current: 1).options[1]), "", "a live value is just selected")
+        }
+    }
 }

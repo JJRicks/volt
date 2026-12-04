@@ -184,9 +184,12 @@ final class ControlsTests: XCTestCase {
         XCTAssertFalse(sent.pending)
         XCTAssertNotNil(sent.sentWallMs, "acknowledged: Sent <time>")
         XCTAssertNil(sent.chip)
-        // While another change waits, the gate refuses a sync (BUSY) and says so; Sent stays cleared until a new answer.
+        // While another change waits, the gate refuses a sync (BUSY) and says so; a refused sync keeps "Sent <time>"
+        // (Android keeps the last acknowledgement until a sync goes out; #807 review).
+        let sentAt = sent.sentWallMs
         guard case .sent = c.change("energy_recovery", to: 60) else { return XCTFail("change refused") }
         if case .sent = c.syncClock() { XCTFail("a second write while one waits") }
+        XCTAssertEqual(c.controls.clock?.sentWallMs, sentAt, "a refused sync keeps Sent")
     }
 
     /// Option names in the shown language and Android's short words on the rows: "Scooter display units" with
@@ -201,6 +204,29 @@ final class ControlsTests: XCTestCase {
             for r in rows where r.key.hasSuffix("_pattern") { XCTAssertEqual(r.rowName, "Pattern") }
             for r in rows where r.key.hasSuffix("_color") && !r.key.hasSuffix("_boost_color") { XCTAssertEqual(r.rowName, "Color") }
             XCTAssertTrue(rows.contains { $0.key.hasSuffix("_pattern") }, "the simulation has pattern rows")
+        }
+    }
+
+    /// What the Line and Star lights rows draw (InlineLook, #807 review): usable while live; while another change waits
+    /// (BUSY) the name is muted, the choices are disabled at half opacity and a tap does nothing, as Android's inline
+    /// ControlRow; a value is never shown without its state.
+    func testInlineLightRowsDrawTheirState() throws {
+        let (c, _) = simulation()
+        let pattern = try XCTUnwrap(c.controls.sections.flatMap(\.rows).first { $0.key.hasSuffix("_pattern") })
+        let live = InlineLook(pattern)
+        XCTAssertTrue(live.usable)
+        XCTAssertTrue(live.tappable)
+        XCTAssertEqual(live.choicesOpacity, 1)
+        XCTAssertFalse(live.lineDimmed)
+        XCTAssertEqual(live.sub, pattern.current == nil ? ControlsText.notReported : pattern.note)
+        guard case .sent = c.change("energy_recovery", to: 60) else { return XCTFail("change refused") }
+        let busyRow = try XCTUnwrap(c.controls.sections.flatMap(\.rows).first { $0.key == pattern.key })
+        let busy = InlineLook(busyRow)
+        XCTAssertFalse(busy.usable, "no row is usable while a change waits")
+        XCTAssertFalse(busy.tappable)
+        XCTAssertEqual(busy.choicesOpacity, 0.5)
+        if let option = busyRow.options.first(where: { $0.value == busyRow.current }) {
+            XCTAssertEqual(InlineLook.spokenValue(busyRow, option), busyRow.lastKnown ? ControlsText.lastKnownValue(option.label) : "")
         }
     }
 

@@ -52,3 +52,39 @@ public enum ControlRowWords {
         return value == 1 ? 6 : value == 2 ? 12 : value == 3 ? 24 : 0
     }
 }
+
+/// What an inline row draws (MainActivity.ControlRow.refresh for an inline choice), worked out once so the views and the
+/// tests read the same thing: the name muted unless usable; the line at 45% when parked-only while riding or switched
+/// off; the choices enabled while usable or switched off (a tap then says why) and at half opacity unless usable; the
+/// sub-line "Not reported" with no value, else the row's note (a refusal, a dropped change's words, "Unconfirmed
+/// here"), with a remembered value said as last known (#807 review).
+public struct InlineLook: Equatable, Sendable {
+    public let usable: Bool
+    public let tappable: Bool
+    public let lineDimmed: Bool
+    public let choicesOpacity: Double
+    public let sub: String?
+
+    init(usable: Bool, tappable: Bool, lineDimmed: Bool, choicesOpacity: Double, sub: String?) {
+        self.usable = usable; self.tappable = tappable; self.lineDimmed = lineDimmed
+        self.choicesOpacity = choicesOpacity; self.sub = sub
+    }
+
+    public init(_ row: ControlPanel.Row) {
+        usable = row.enabled
+        tappable = row.enabled || row.offWords != nil
+        lineDimmed = row.parkedBlocked || row.offWords != nil
+        choicesOpacity = row.enabled ? 1 : 0.5
+        if row.current == nil { sub = ControlsText.notReported }
+        else if row.lastKnown {
+            let name = row.options.first { $0.value == row.current }?.label ?? row.currentText ?? ""
+            sub = ControlsText.joinNote(ControlsText.lastKnownValue(name), note: row.note)
+        } else { sub = row.note }
+    }
+
+    /// VoiceOver's value for one choice: the chosen one is said as last known while it is a remembered value.
+    public static func spokenValue(_ row: ControlPanel.Row, _ option: ControlPanel.Option) -> String {
+        guard option.value == row.current else { return "" }
+        return row.lastKnown ? ControlsText.lastKnownValue(option.label) : ""
+    }
+}

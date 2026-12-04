@@ -312,14 +312,17 @@ public final class ControlPanel {
 
     private func record(_ feature: String, _ request: ChangeRequest?) -> ChangeRequest {
         let request = request ?? .refused(.notConnected, ControlsText.reasonNotConnected)
-        if feature == "clock_sync" { clockAcceptedWallMs = nil }
+        // A sync that goes out replaces "Sent <time>"; a refused one keeps it (Android's commandResults keep the last
+        // acknowledgement until a new result arrives; #807 review).
+        if feature == "clock_sync", case .sent = request { clockAcceptedWallMs = nil }
         switch request {
         case .sent:
             results[feature] = nil
             pendingSince[feature] = session?.runtime.nowMs ?? 0
         case .alreadySet: results[feature] = nil
         case .refused(_, let words), .invalid(let words):
-            results[feature] = (.refused(words), session?.runtime.nowMs ?? 0)
+            // The clock's refusal is said when tapped and leaves its last result ("Sent <time>") in place.
+            if feature != "clock_sync" { results[feature] = (.refused(words), session?.runtime.nowMs ?? 0) }
         }
         return request
     }

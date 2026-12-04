@@ -7,6 +7,45 @@
 import SwiftUI
 import VoltKit
 
+/// An inline row's name, failure pill and spinner, and its sub-line.
+private struct InlineHeading: View {
+    let row: ControlPanel.Row
+    let look: InlineLook
+    var trailing: AnyView? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                Text(row.rowName)
+                    .font(VoltType.rowTitle.font)
+                    .foregroundStyle(look.usable ? VoltPalette.text : VoltPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                InlineStatus(row: row)
+                if let trailing { trailing }
+            }
+            if let sub = look.sub {
+                Text(sub)
+                    .font(VoltType.caption.font)
+                    .foregroundStyle(VoltPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("scooter-inline-sub-" + row.key)
+            }
+        }
+    }
+}
+
+/// The row's change feedback, as ControlRowView's: success on a confirmed change, a warning when a failure pill appears.
+private struct InlineFeedback: ViewModifier {
+    let row: ControlPanel.Row
+    func body(content: Content) -> some View {
+        content
+            .voltSensoryFeedback(.success, trigger: row.confirmations)
+            .voltSensoryFeedback(.warning, trigger: row.chip) { old, new in new != nil && new != old }
+    }
+}
+
 /// A Line or Star lights pattern: its name (no icon square), then the choices.
 struct InlinePatternRow: View {
     let row: ControlPanel.Row
@@ -15,28 +54,25 @@ struct InlinePatternRow: View {
     @State private var asking: ControlAsk?
 
     var body: some View {
+        let look = InlineLook(row)
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Text(row.rowName)
-                    .font(VoltType.rowTitle.font)
-                    .foregroundStyle(row.enabled ? VoltPalette.text : VoltPalette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
-                InlineStatus(row: row)
-            }
-            .padding(.horizontal, 2)
-            .frame(minHeight: 40 - 10, alignment: .leading)
-            .padding(.top, 10)
+            InlineHeading(row: row, look: look)
+                .padding(.horizontal, 2)
+                .frame(minHeight: 40 - 10, alignment: .leading)
+                .padding(.top, 10)
             // Firmware readback owns the selected value, including while a write is pending.
             VoltSegmentedChoices(title: row.label, labels: row.options.map(\.label),
-                                 selected: row.options.firstIndex { $0.value == row.current }) { index in
+                                 selected: row.options.firstIndex { $0.value == row.current },
+                                 values: row.options.map { InlineLook.spokenValue(row, $0) }) { index in
                 InlineChoice.choose(row, row.options[index].value, connection: connection, model: model) { asking = $0 }
             }
+            .disabled(!look.tappable)
+            .opacity(look.choicesOpacity)
             .padding(.top, 6).padding(.bottom, 8)
             .accessibilityIdentifier("scooter-selector-" + row.key)
         }
-        .opacity(row.offWords != nil ? 0.45 : 1)
+        .opacity(look.lineDimmed ? 0.45 : 1)
+        .modifier(InlineFeedback(row: row))
         .controlCaution($asking, connection: connection) { _, request in InlineChoice.say(request, model) }
     }
 }
@@ -50,27 +86,21 @@ struct InlineColorRow: View {
     @State private var asking: ControlAsk?
 
     var body: some View {
+        let look = InlineLook(row)
         let wide = row.options.count > (ScooterCommands.feature(row.key)?.options.count ?? 2)
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Text(row.rowName)
-                    .font(VoltType.rowTitle.font)
-                    .foregroundStyle(row.enabled ? VoltPalette.text : VoltPalette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
-                InlineStatus(row: row)
-                if !wide { swatches(wide: false) }
-            }
-            .padding(.horizontal, 2)
-            .padding(.vertical, VoltMetrics.rowPaddingVertical)
-            .frame(minHeight: VoltMetrics.rowMinHeight)
-            if wide { swatches(wide: true).padding(.bottom, 6) }
+            InlineHeading(row: row, look: look, trailing: wide ? nil : AnyView(swatches(wide: false, look)))
+                .padding(.horizontal, 2)
+                .padding(.vertical, VoltMetrics.rowPaddingVertical)
+                .frame(minHeight: VoltMetrics.rowMinHeight)
+            if wide { swatches(wide: true, look).padding(.bottom, 6) }
         }
-        .opacity(row.offWords != nil ? 0.45 : 1)
+        .opacity(look.lineDimmed ? 0.45 : 1)
+        .modifier(InlineFeedback(row: row))
         .controlCaution($asking, connection: connection) { _, request in InlineChoice.say(request, model) }
     }
 
-    private func swatches(wide: Bool) -> some View {
+    private func swatches(wide: Bool, _ look: InlineLook) -> some View {
         HStack(spacing: 0) {
             ForEach(row.options) { option in
                 Button { InlineChoice.choose(row, option.value, connection: connection, model: model) { asking = $0 } } label: {
@@ -82,10 +112,13 @@ struct InlineColorRow: View {
                 .buttonStyle(.plain)
                 // MainActivity: main_swatch_description ("Color Red"), a radio button that is checked when chosen.
                 .accessibilityLabel(TextCatalog.string("main_swatch_description", row.rowName, option.label))
+                .accessibilityValue(InlineLook.spokenValue(row, option))
                 .accessibilityAddTraits(option.value == row.current ? [.isSelected, .isButton] : .isButton)
                 .accessibilityIdentifier("scooter-swatch-\(row.key)-\(option.value)")
             }
         }
+        .disabled(!look.tappable)
+        .opacity(look.choicesOpacity)
     }
 }
 
@@ -151,6 +184,8 @@ enum InlineChoice {
     static func choose(_ row: ControlPanel.Row, _ value: Int, connection: ScooterConnection, model: AppModel, ask: (ControlAsk) -> Void) {
         if let words = row.offWords { model.rides.notify(words); return }
         guard row.enabled, row.current != value else { return }
+        // SegmentedSelector and the swatches tick on a new choice (Haptics.tick), as the choice sheet did.
+        VoltHaptics.tick()
         ControlTaps.pick(connection, row, value, ask: ask) { say($0, model) }
     }
 
@@ -168,6 +203,8 @@ struct VoltSegmentedChoices: View {
     let labels: [String]
     /// The chosen index, or nil for an unreported value (no choice shown chosen).
     let selected: Int?
+    /// Each choice's VoiceOver value ("" for none): a remembered value is said as last known.
+    var values: [String] = []
     let choose: (Int) -> Void
     @Environment(\.colorScheme) private var scheme
 
@@ -207,6 +244,7 @@ struct VoltSegmentedChoices: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(TextCatalog.string("ui_selector_choice", title, labels[i]))
+        .accessibilityValue(i < values.count ? values[i] : "")
         .accessibilityAddTraits(on ? [.isSelected, .isButton] : .isButton)
     }
 }
