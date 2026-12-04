@@ -291,15 +291,23 @@ struct ChargingHero: View {
     }
 
     /// The pair stays side by side at any text size (ChargingFit.PAIR_DP) unless a caption's longest word couldn't fit
-    /// a paired tile even at its least size (ChargingFit.TILE_LABEL_MIN_SCALE): then the pair stacks rather than break
-    /// a word (#760 r1 F02; never mid-word breaks).
+    /// a paired tile: then the pair stacks rather than break a word (#760 r1 F02; never mid-word breaks). The caption
+    /// never shrinks, so its words are measured at full size, and the time tile's beside its dots (#786 P3).
     private var captionsFitPaired: Bool {
         let inner = (width - VoltMetrics.chargeTileGap) / 2 - 2 * VoltMetrics.chargeTilePaddingHorizontal
         let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
         let size = UIFontMetrics(forTextStyle: .subheadline).scaledValue(for: VoltType.chargeTileLabel.size * VoltTextScale.factor(for: .subheadline),
                                                                          compatibleWith: traits)
-        let words = [ChargingText.chargingPowerCompact] + display.readings.map { $0.labels[2] }
-        return Self.wordsFit(words, width: inner, size: size * CGFloat(ChargingFit.TILE_LABEL_MIN_SCALE))
+        return Self.captionsFit(power: [ChargingText.chargingPowerCompact], time: display.readings.map { $0.labels[2] },
+                                inner: inner, dots: display.two, size: size)
+    }
+
+    /// The dots' room beside the time tile's caption: two 7 pt dots 5 pt apart, 6 pt from the caption.
+    static let dotsRoom: CGFloat = 2 * 7 + 5 + 6
+
+    /// Whether the power tile's and the time tile's captions fit paired tiles `inner` points wide without a word breaking.
+    static func captionsFit(power: [String], time: [String], inner: CGFloat, dots: Bool, size: CGFloat) -> Bool {
+        wordsFit(power, width: inner, size: size) && wordsFit(time, width: inner - (dots ? dotsRoom : 0), size: size)
     }
 
     /// Whether every word of these captions fits `width` points in Saira at `size`.

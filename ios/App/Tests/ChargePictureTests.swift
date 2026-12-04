@@ -194,10 +194,21 @@ final class ChargePictureTests: XCTestCase {
     }
     /// #760 r1 F02: the pair stays side by side unless a caption's longest word can't fit a paired tile at its least size
     /// (then the pair stacks rather than break the word).
-    func testPairedCaptionsNeverBreakAWord() {
+    func testPairedCaptionsNeverBreakAWord() throws {
         XCTAssertTrue(ChargingHero.wordsFit(["Power", "To 80%"], width: 140, size: 12 * 0.85))
         XCTAssertFalse(ChargingHero.wordsFit(["Ladeleistungsanzeige"], width: 60, size: 30 * 0.85), "one long word, large text")
         XCTAssertTrue(ChargingHero.wordsFit(["Time to full"], width: 60, size: 12), "words wrap between them, each fits")
+        // #786 P3: the caption never shrinks, so a word measured at full size decides, and the time tile's caption has
+        // the dots beside it. Widths from the word itself, so the font's metrics don't matter.
+        let font = try XCTUnwrap(UIFont(name: Saira.Weight.regular.rawValue, size: 16), "Saira is bundled")
+        let word = ("Oplaadtijd" as NSString).size(withAttributes: [.font: font]).width
+        XCTAssertFalse(ChargingHero.captionsFit(power: ["Oplaadtijd"], time: [], inner: word * 0.9, dots: false, size: 16),
+                       "a word that fits only at 0.85 stacks the pair")
+        XCTAssertTrue(ChargingHero.captionsFit(power: ["Oplaadtijd"], time: [], inner: word + 1, dots: false, size: 16))
+        XCTAssertTrue(ChargingHero.captionsFit(power: [], time: ["Oplaadtijd"], inner: word + 1, dots: false, size: 16))
+        XCTAssertFalse(ChargingHero.captionsFit(power: [], time: ["Oplaadtijd"], inner: word + 1, dots: true, size: 16),
+                       "beside the dots it doesn't fit")
+        XCTAssertTrue(ChargingHero.captionsFit(power: [], time: ["Oplaadtijd"], inner: word + ChargingHero.dotsRoom + 1, dots: true, size: 16))
     }
 
     /// #760 r2: a large sheet or a full-screen presentation covers Home (the picture rests behind it); a medium sheet or a
