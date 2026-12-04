@@ -23,6 +23,6 @@ extension ControlPanel.Snapshot {
     public func shown(units: String) -> ControlPanel.Snapshot {
         ControlPanel.Snapshot(lock: lock, sections: sections.map {
             ControlPanel.Section(page: $0.page, title: $0.title, rows: $0.rows.map { $0.shown(units: units) })
-        }, live: live)
+        }, live: live, busy: busy)
     }
 }

@@ -33,6 +33,10 @@ struct VoltDashboard: View {
     @EnvironmentObject private var model: AppModel
     @AppStorage(PrefsRegistry.App.homeMomentRecording.name) private var recordingMomentOn = true
     @AppStorage(PrefsRegistry.App.homeMomentCharging.name) private var chargingMomentOn = true
+    @AppStorage(PrefsRegistry.App.homeMomentRide.name) private var rideMomentOn = true
+    @AppStorage(PrefsRegistry.App.homeJustBackDismissed.name) private var dismissedRide = ""
+    /// Which moment shows over refreshes, with the recording moment's hold until Just back finds its ride.
+    @StateObject private var moments = HomeMomentKeeper()
     /// The whole window (system bars included, as Android's Configuration gives it): TopArea's height follows it.
     @State private var window: CGSize = .zero
     /// The charging view's own height (its stand-in's while hidden): the area never cuts it.
@@ -131,16 +135,23 @@ struct VoltDashboard: View {
     /// everything under it never move when charging starts or ends.
     private var topArea: some View {
         // Observes the ride controller itself, so a recovered recording reaches the top area as it starts.
-        RidesObserver(rides: model.rides) { recording in
-            topArea(recording: recording)
+        RidesObserver(rides: model.rides) { _ in
+            // Looks again on the clock too: Just back's hour ends, and the hand-off hold's few seconds.
+            // Every second while held, and from the stop itself (the hold begins inside this draw, after the interval
+            // is chosen), so the hold ends on time.
+            TimelineView(.periodic(from: .now, by: moments.held || model.rides.stopRecent ? 1 : 30)) { context in
+                topArea(now: Int64(context.date.timeIntervalSince1970 * 1000))
+            }
         }
         .id("charging") // renders: -voltScroll charging
     }
 
-    private func topArea(recording: Bool) -> some View {
-        // HomeMoment.choose: charging first (while its switch is on), then the ride being recorded, else the battery card.
-        let moment = HomeMoment.choose(chargingOn: chargingMomentOn, charging: state.charging != nil, recordingOn: recordingMomentOn,
-                                       rideOn: false, recording: recording, lastRideId: nil, lastRideEndWall: 0, dismissedId: nil, now: 0)
+    private func topArea(now: Int64) -> some View {
+        // HomeMoment.choose: charging first (while its switch is on), then the ride being recorded, then Just back, else
+        // the battery card; the recording held a moment after it stops (HomeMomentKeeper).
+        let chosen = moments.next(chargingOn: chargingMomentOn, charging: state.charging != nil, recordingOn: recordingMomentOn,
+                                  rideOn: rideMomentOn, rides: model.rides, dismissed: dismissedRide, now: now)
+        let moment = chosen.moment
         let charging: ChargingDisplay? = moment == .charging ? state.charging : nil
         let fit = parkedFit
         let area = areaHeight(fit)
@@ -148,10 +159,11 @@ struct VoltDashboard: View {
             batteryTile(fit, area: area)
                 .opacity(moment == .parked ? 1 : 0)
                 .accessibilityHidden(moment != .parked)
-            if moment == .recording { HomeRecordingMoment(area: area, textScale: textScale) }
+            if moment == .recording { HomeRecordingMoment(area: area, textScale: textScale, held: moments.held) }
+            if moment == .justBack, let ride = chosen.ride { JustBackMoment(ride: ride, area: area, textScale: textScale) }
             // The charging view's own height, measured on a hidden copy: the area takes at least that.
             ChargingHero(display: charging ?? .layoutStandIn(), preferred: state.chargeTimePreferred, switchTime: {},
-                         below: charging == nil ? nil : AnyView(KeepOnHomeLines(hub: model.keepOn, minutesLeft: connection?.minutesLeft, shown: true)))
+                         below: charging == nil ? nil : AnyView(KeepOnHomeLines(hub: model.keepOn, minutesLeft: connection?.minutesLeft, shown: false)))
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chargingHeight = $0 }
                 .hidden()

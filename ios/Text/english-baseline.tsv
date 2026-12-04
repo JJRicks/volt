@@ -5,6 +5,7 @@ ios/App/Sources/Areas/AreaRegistry.swift	2	precondition messages for a programmi
 ios/App/Sources/Backup/AppBackupHost.swift	2	log message (os Logger interpolation) and an assertion message, not shown
 ios/App/Sources/Backup/BackupFlow.swift	1	iOS's Documents/Inbox folder name (a path), not shown
 ios/App/Sources/Connection/ScooterConnection.swift	11	log messages (os Logger interpolation), not shown; Data › Diagnostics' connection event lines, English data as BleController.event writes them (untranslated on Android too)
+ios/App/Sources/Diagnostics/CrashReporter.swift	1	"Volt+0x": the crash record's own-frame format (CrashRecord.FRAME), data in the report file, not shown
 ios/App/Sources/Rides/RideAutoExportRunner.swift	1	Java's own Unavailable message (RideAutoExportFolder.find), not shown: the row and notice say it
 ios/App/Sources/Strings+DataTabs.swift	3	Data's stored section ids (stats_section) matched to their catalog words, not shown
 ios/App/Sources/Theme.swift	4	font names
@@ -57,6 +58,10 @@ ios/VoltKit/Sources/VoltKit/Dashboard/AndroidJSON.swift	26	org.json's exception 
 ios/VoltKit/Sources/VoltKit/Dashboard/DashboardConfig.swift	48	DashboardConfig's IllegalArgumentException messages and saved English data (default titles), as Android keeps them; titles are shown through DashboardConfig.displayTitle's catalog names
 ios/VoltKit/Sources/VoltKit/Dashboard/DashboardDefaults.swift	13	DefaultDashboard/AllWidgetsDashboard's saved titles and note, English data in Android's saved form (byte-equal parity); shown through displayTitle's catalog names
 ios/VoltKit/Sources/VoltKit/Data/StatsData.swift	6	Data's stored section ids (StatsScreen.SECTIONS) and the unit code "Time" (UnitCode), not shown
+ios/VoltKit/Sources/VoltKit/Diagnostics/ConnectionReport.swift	11	Java's own English: ConnectionReport.java's SAFE activity pattern, subject and email body (hard-coded English on Android too, the report goes to the developer)
+ios/VoltKit/Sources/VoltKit/Diagnostics/CrashRecord.swift	4	crash record file format keys (wall=, version=, exception=, other=), as CrashRecord.java, data
+ios/VoltKit/Sources/VoltKit/Diagnostics/DiagnosticsBundle.swift	24	Telemetry.FIXED_TEXT: Android's fixed reading texts the diagnostics file may carry (DiagnosticsBundle vocabulary), data
+ios/VoltKit/Sources/VoltKit/Diagnostics/IssueReport.swift	17	Java's own English: IssueReport.java and ReportInvite.java email subjects and bodies, hard-coded English on Android too (sent to the developer)
 ios/VoltKit/Sources/VoltKit/Frame.swift	15	protocol error messages
 ios/VoltKit/Sources/VoltKit/History/TelemetryHistory.swift	74	SQL statements (as TelemetryHistory.java) and its English status ids, matched by L.historyStatus to the catalog text, not shown
 ios/VoltKit/Sources/VoltKit/Home/HomeQuickActions.swift	6	Quick access ids ("section:Line lights"): Android's stored ids, never shown

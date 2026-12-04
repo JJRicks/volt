@@ -94,7 +94,8 @@ struct MadeKeyPopup: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(SetupText.keyTitle)
-                        .font(VoltType.pageTitle.font)
+                        // KeyPrompt's heading: 21 sp bold.
+                        .font(VoltTypeSpec(.bold, CGFloat(SetupLayout.keyTitleSize), .title2).font)
                         .foregroundStyle(VoltPalette.text)
                         .accessibilityAddTraits(.isHeader)
                     Text(SetupText.keyBody)

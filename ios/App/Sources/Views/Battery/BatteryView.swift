@@ -241,10 +241,8 @@ private struct PanelSections<Schedule: View>: View {
     @ObservedObject var hub: ChargeScheduleHub
     let testTap: () -> Void
     @ViewBuilder let schedule: Schedule
-    @State private var asking: Caution?
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
 
-    struct Caution: Identifiable { let key: String; let value: Int; let words: String; var id: String { "\(key)=\(value)" } }
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
@@ -255,9 +253,9 @@ private struct PanelSections<Schedule: View>: View {
         let limit = battery.filter { $0.key == "charge_limit" }
         let rest = battery.filter { $0.key != "charge_limit" && $0.key != "range_algorithm" && $0.kind != .topSpeed }
         groupCard {
-            ForEach(limit) { row in ControlRowView(row: row, pick: pick); Rectangle().fill(VoltPalette.outline).frame(height: 1) }
+            ForEach(limit) { row in ControlRowView(row: row, connection: connection); Rectangle().fill(VoltPalette.outline).frame(height: 1) }
             schedule
-            ForEach(rest) { row in Rectangle().fill(VoltPalette.outline).frame(height: 1); ControlRowView(row: row, pick: pick) }
+            ForEach(rest) { row in Rectangle().fill(VoltPalette.outline).frame(height: 1); ControlRowView(row: row, connection: connection) }
         }
         ChargeAlertRows() // battery alerts (ChargeAlertViews.swift): in CHARGING, as Android's Battery group has them
         KeepOnRow() // keep on while charging (KeepOnViews.swift): glued below the alerts, as Android's, above Live charging
@@ -279,24 +277,13 @@ private struct PanelSections<Schedule: View>: View {
                 if hub.testOffered { TestRow(hub: hub, tap: testTap) }
             }
         }
-        Color.clear.frame(height: 0)
-            .confirmationDialog(asking?.words ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
-                                titleVisibility: .visible, presenting: asking) { ask in
-                Button(L.continueWord) { connection.change(ask.key, to: ask.value) }
-                Button(L.cancel, role: .cancel) {}
-            }
     }
 
     @ViewBuilder private func rows(_ list: [ControlPanel.Row]) -> some View {
         ForEach(Array(list.enumerated()), id: \.element.id) { index, row in
             if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
-            ControlRowView(row: row, pick: pick)
+            ControlRowView(row: row, connection: connection)
         }
-    }
-
-    private func pick(_ key: String, _ value: Int) {
-        if let caution = connection.caution(key, value) { asking = Caution(key: key, value: value, words: caution); return }
-        connection.change(key, to: value)
     }
 }
 

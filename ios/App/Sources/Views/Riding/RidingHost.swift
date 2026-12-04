@@ -101,7 +101,8 @@ final class RidingHost: ObservableObject {
         // An alert that fires while riding mode is open goes to its banner (ChargeAlertHub.showInRiding).
         app.chargeAlerts.ridingOpen = { [weak self] in self?.model != nil }
         model = m
-        m.start()
+        // The scene's phase goes in before the phone's changes start (#764 r2).
+        m.start(inFront: active)
         m.setForeground(active)
         return m
     }
@@ -307,19 +308,17 @@ struct RidingModeTile: View {
     @EnvironmentObject private var app: AppModel
     @EnvironmentObject private var host: RidingHost
     var body: some View {
+        // RidesScreen.rideTile on the accent: the speed glyph and "Riding mode" (HubPages.RIDE_RIDING's title) in white.
         // A tap: Volt is in front.
         Button { host.open(app, active: true) } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                Image(systemName: "speedometer").font(.system(size: 26, weight: .semibold))
-                Text(TextCatalog.string("riding_display_section")).font(Saira.font(.semibold, 15, relativeTo: .body))
+            RideTile(glyph: "speed", glyphColor: .white, fill: VoltPalette.accent) {
+                Text(TextCatalog.string("hub_page_ride_riding")).font(VoltType.rideTileName.font).foregroundStyle(.white)
                     .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
-            .padding(14)
-            .background(RoundedRectangle(cornerRadius: 16).fill(VoltPalette.accent))
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("ride-open-riding")
         .accessibilityLabel(TextCatalog.string("hub_ride_open_riding"))
     }
 }
