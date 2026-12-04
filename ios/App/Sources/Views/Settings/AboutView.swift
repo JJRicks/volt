@@ -179,7 +179,7 @@ struct FullNoticesView: View {
                         .foregroundStyle(VoltPalette.muted)
                         .padding(.vertical, 7)
                 }
-                ForEach(files, id: \.name) { file in
+                ForEach(files) { file in
                     Text(file.name)
                         .font(VoltType.body.weight(.bold).font)
                         .foregroundStyle(VoltPalette.text)
@@ -201,13 +201,20 @@ struct FullNoticesView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
+    /// One bundled notice: its shown name and its text.
+    struct Notice: Identifiable {
+        let name: String
+        let text: String
+        var id: String { name }
+    }
+
     /// The bundled .txt notices sorted by file name: the name without ".txt", dashes as spaces, and the trimmed text.
-    static func files(in bundle: Bundle = .main) -> [(name: String, text: String)] {
+    static func files(in bundle: Bundle = .main) -> [Notice] {
         let urls = bundle.urls(forResourcesWithExtension: "txt", subdirectory: nil) ?? []
         return urls.sorted { $0.lastPathComponent < $1.lastPathComponent }.compactMap { url in
             guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
             let name = url.deletingPathExtension().lastPathComponent.replacingOccurrences(of: "-", with: " ")
-            return (name: name, text: text.trimmingCharacters(in: .whitespacesAndNewlines))
+            return Notice(name: name, text: text.trimmingCharacters(in: .whitespacesAndNewlines))
         }
     }
 }

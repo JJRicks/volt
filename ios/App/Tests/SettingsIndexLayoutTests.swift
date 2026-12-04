@@ -14,7 +14,8 @@ import VoltKit
 final class SettingsIndexLayoutTests: XCTestCase {
     /// The height SwiftUI gives a row at a width, at the default text size.
     private func height<V: View>(_ view: V, width: CGFloat) -> CGFloat {
-        let host = UIHostingController(rootView: NavigationStack { view }.environmentObject(Router()))
+        // No NavigationStack around it (a stack takes all the height offered); the row at its own height.
+        let host = UIHostingController(rootView: view.fixedSize(horizontal: false, vertical: true).environmentObject(Router()))
         return host.sizeThatFits(in: CGSize(width: width, height: 1000)).height
     }
 

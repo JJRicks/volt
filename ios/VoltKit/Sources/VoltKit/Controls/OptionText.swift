@@ -55,8 +55,8 @@ public enum OptionText {
         var map: [String: String] = [:]
         for key in optionKeys {
             let english = TextCatalog.render(key, language: "en")
-            precondition(map[english] == nil, "two options read \(english)")
-            map[english] = key
+            // Options.BY_ENGLISH refuses two keys with one English (the parity cases check the keys are Android's).
+            if map[english] == nil { map[english] = key }
         }
         return map
     }()

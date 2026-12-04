@@ -293,7 +293,7 @@ struct ChoiceList: View {
     var body: some View {
         SettingsGroup {
             ForEach(Array(options.enumerated()), id: \.element.1) { index, option in
-                if index > 0 { Rectangle().fill(VoltPalette.raised).frame(height: 1) }
+                if index > 0 { SettingsDivider() }
                 // The caller decides what a tap on the shown choice does.
                 Button { pick(option.1) } label: {
                     ChoiceLine(title: option.0, chosen: option.1 == selected, beta: betas.contains(option.1))
@@ -444,12 +444,14 @@ struct LanguageSheet: View {
                 SettingsLabel(text: L.languageInProgress)
                 SettingsGroup {
                     ForEach(Array(drafts.enumerated()), id: \.element) { k, i in
-                        if k > 0 { Rectangle().fill(VoltPalette.raised).frame(height: 1) }
+                        if k > 0 { SettingsDivider() }
+                        // LanguageSheet.inProgress: as a choice's row (52 dp, 4 dp more in, 8 dp above and below), muted.
                         Text(AppLanguages.endonyms[i])
                             .font(VoltType.body.font)
                             .foregroundStyle(VoltPalette.muted)
+                            .padding(.vertical, 8)
                             .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                            .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+                            .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal + 4)
                             // Not a button, for a tap or VoiceOver: read as text, "Deutsch, in progress".
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(L.languageInProgress(AppLanguages.endonyms[i]))
