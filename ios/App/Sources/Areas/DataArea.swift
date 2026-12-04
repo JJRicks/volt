@@ -25,12 +25,16 @@ final class DataArea: VoltArea {
             : screen.contains("diagnostics") ? "Diagnostics" : "Overview"
         _ = p.set(PrefsRegistry.App.statsSection, section)
         if screen.hasSuffix("-fav") || screen.hasSuffix("-history") {
-            _ = p.set(PrefsRegistry.App.statsFavourites, ["voltage_v", "speed_kmh", "temperature_c"])
+            _ = p.set(PrefsRegistry.App.statsFavourites, ["voltage_v", "speed_kmh", "temperature_c", "driving_mode"])
             _ = p.set(PrefsRegistry.App.statsChartFavourites, ["battery_percent"])
         }
         for group in ["Battery", "Ride"] { if let pref = PrefsRegistry.App.statsChartGroup(group) { _ = p.set(pref, true) } }
-        if screen.contains("readings"), let pref = PrefsRegistry.App.statsGroup("Battery") { _ = p.set(pref, true) }
+        if screen.contains("readings") {
+            for group in ["Battery", "Ride"] { if let pref = PrefsRegistry.App.statsGroup(group) { _ = p.set(pref, true) } }
+        }
         if screen.contains("history") { _ = p.set(PrefsRegistry.App.statsChartWindow, 5) }
+        // Readings searched for the drive mode (its colour cue, Ui.styleDriveMode).
+        _ = p.set(PrefsRegistry.App.statsQuery, screen.hasSuffix("-mode") ? "mode" : "")
     }
 
     /// Made-up history (render and test data only): `days` of readings for one scooter, one snapshot every `step` ms,
@@ -99,7 +103,7 @@ final class DataArea: VoltArea {
         // Data's tabs from the simulation (Android's StatsScreen sections): each tab, Overview with starred readings and
         // charts, and Charts after a month of made-up history for a saved scooter (offline: its last readings come from
         // that history too), in a folder of its own.
-        r.scene(["data-overview", "data-overview-fav", "data-readings", "data-charts", "data-diagnostics"]) { screen, model, router in
+        r.scene(["data-overview", "data-overview-fav", "data-readings", "data-readings-mode", "data-charts", "data-diagnostics"]) { screen, model, router in
             DataArea.choose(screen, model.settings)
             model.startSimulation()
             router.path = [.moreReadings]

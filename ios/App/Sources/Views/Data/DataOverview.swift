@@ -76,7 +76,8 @@ struct OverviewSection: View {
             Button { details = key } label: {
                 FavouriteRow(reading: r, name: OverviewSection.name(r, signed: signed, driveModeProduct: product),
                              spokenName: OverviewSection.name(r, signed: signed, full: true, driveModeProduct: product),
-                             value: OverviewSection.display(r, signed: signed, units: units, temperature: temperature, driveModeProduct: product))
+                             value: OverviewSection.display(r, signed: signed, units: units, temperature: temperature, driveModeProduct: product),
+                             cue: DataDriveMode.cue(r.key, number: r.number, value: r.value, product: product))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -206,6 +207,7 @@ private struct FavouriteRow: View {
     let name: String
     let spokenName: String
     let value: String
+    var cue: DataDriveMode.Cue = .other
 
     var body: some View {
         let fresh = reading.live && reading.value != nil
@@ -213,7 +215,8 @@ private struct FavouriteRow: View {
             : StatsOverview.savedTime(reading.capturedWallMs) { DataTime.recent($0) }
         HStack(spacing: 12) {
             VoltIconSquare(symbol: FavouriteRow.icon(reading.key), tint: fresh ? VoltPalette.accentText : VoltPalette.stale)
-            DataReadingPair(value: value, font: VoltTypeSpec(.bold, 14.5, .body).font, color: fresh ? VoltPalette.text : VoltPalette.muted) {
+            DataReadingPair(value: value, font: VoltTypeSpec(.bold, 14.5, .body).font, color: fresh ? VoltPalette.text : VoltPalette.muted,
+                            cue: cue, live: fresh) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name).font(VoltTypeSpec(.regular, 14.5, .body).font).foregroundStyle(fresh ? VoltPalette.text : VoltPalette.muted)
                     if reading.value != nil && !fresh {
@@ -276,12 +279,20 @@ private struct FavouriteOrderSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.commonDone) { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
-        .onAppear { order = choices.order(HistoryCatalog.metrics.map(\.key)).filter { readings[key($0)] != nil } }
+        // Every favourite, reported now or not (StatsScreen.showFavouriteOrder lists favouriteOrder() whole): a move saves
+        // the whole order, so one without a reading keeps its place (#743 r2 F03).
+        .onAppear { order = choices.order(HistoryCatalog.metrics.map(\.key)) }
     }
 
     private func key(_ id: String) -> String { String(id.split(separator: ":", maxSplits: 1)[1]) }
+    /// StatsScreen.readingLabel, of the catalogue's reading where this connection has none (named by its key only when
+    /// the catalogue doesn't list it).
     private func label(_ id: String) -> String {
-        guard let r = readings[key(id)] else { return key(id) }
+        let k = key(id)
+        if let r = readings[k] { return OverviewSection.name(r, signed: signed, driveModeProduct: driveModeProduct) }
+        guard let m = HistoryCatalog.metrics.first(where: { $0.key == k }) else { return k }
+        let r = HistoryReading(key: m.key, label: m.label, group: m.group, value: nil, unit: HistoryCatalog.unitFor(m.key), number: nil,
+                               capturedWallMs: 0, live: false)
         return OverviewSection.name(r, signed: signed, driveModeProduct: driveModeProduct)
     }
 }
