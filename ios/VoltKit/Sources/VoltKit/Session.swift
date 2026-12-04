@@ -545,12 +545,13 @@ public final class Session {
     @discardableResult
     public func lock(_ locked: Bool) -> ChangeRequest { change("lock", to: locked ? 1 : 0) }
 
-    /// Changes one control to one value, if this model's rules admit it now.
+    /// Changes one control to one value, if this model's rules admit it now. `origin`: the owner's tap (USER), or Keep
+    /// the scooter on while charging (AUTOMATIC_KEEP_ON: MutationGate admits only the lock duration for it).
     @discardableResult
-    public func change(_ feature: String, to value: Int) -> ChangeRequest {
+    public func change(_ feature: String, to value: Int, origin: MutationGate.Origin = .user) -> ChangeRequest {
         let d = descriptor, s = status, rt = runtime
         let current = ScooterCommands.known(feature) ? CapabilityResolver.decide(feature, d, s, rt) : nil
-        switch ControlWriter.admit(feature, value, descriptor: d, status: s, runtime: rt) {
+        switch ControlWriter.admit(feature, value, origin: origin, descriptor: d, status: s, runtime: rt) {
         case .refused(let reason, let words): return .refused(reason, words)
         case .invalid(let words): return .invalid(words)
         case .admitted(let frame):
