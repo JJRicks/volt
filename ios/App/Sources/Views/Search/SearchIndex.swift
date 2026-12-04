@@ -40,6 +40,8 @@ struct PhoneSearchGates: HubSearch.Gates {
         if ControlsPages.never.contains(id) { return id == "lock" || ControlsPages.offered(id, descriptor) }
         // The schedule's rows: Battery & charging draws them from ChargeScheduleHub, not the panel (scheduleOwned).
         if ControlPanel.scheduleOwned.contains(id) || id == "charge_start" { return ControlsPages.rowOffered(id, descriptor) }
+        // Range estimate: Battery & charging always shows its row (RangeEstimateRow, as MainActivity.offered).
+        if id == "range_algorithm" { return true }
         return ordinary.contains(id)
     }
 
