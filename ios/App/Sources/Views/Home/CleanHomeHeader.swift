@@ -63,7 +63,8 @@ struct CleanHomeHeader: View {
         #if DEBUG
         .onAppear {
             // The connection details over Home (renders).
-            if RenderSetup.current?.screen == "home-connection" {
+            // home-connection and P8's home-connection-offline / -refused (ScooterCardsRenders).
+            if RenderSetup.current?.screen.hasPrefix("home-connection") == true {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { showingDetails = true }
             }
         }

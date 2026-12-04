@@ -111,13 +111,19 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// The Security page's latest words (Android's toast after a PIN, pairing or proximity tap, or the session's notice).
     @Published var securityMessage: String?
     /// The Release this scooter in flight: its completion (ScooterConnection+Release.swift).
-    var releaseDone: ((OwnerRelease.Outcome) -> Void)?
+    var releaseDone: ((OwnerRelease.Outcome) -> Void)? {
+        didSet { if (releaseDone == nil) != (oldValue == nil) { onReleaseWaiting?(releaseDone != nil) } }
+    }
+    /// A release began or stopped waiting for the scooter's reply (an automatic start already queued sees it).
+    var onReleaseWaiting: ((Bool) -> Void)?
     /// A release was confirmed: forget this scooter and its key now (the connection has already closed).
     var onReleased: (() -> Void)?
     /// A release went out unconfirmed: hold every automatic reconnect to this scooter (ReleaseHolds).
     var onReleaseHeld: (() -> Void)?
     /// Whether a release of this scooter is held (BleController.releaseHeld): Home's and the page headers' line say so.
     var releaseHeld: () -> Bool = { false }
+    /// The Security page's words, shown app-wide as they arrive (AppModel.wireSecurityNotices).
+    var securityWatch: AnyCancellable?
     /// A proximity change sent on this connection: its frame and when it went out (for a recheck after a drop).
     var proximitySent: (frame: MutationFrame, ms: Int64)?
     /// A proximity change whose link dropped before it was confirmed, judged at the reconnect's first status read.
@@ -133,6 +139,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// The last stop's note for the owner (a refused key, another scooter, no key): it stays, through the automatic
     /// reconnect and a later connection, until the owner dismisses it (dismissNote).
     @Published private(set) var heldNote: String?
+    /// The failure behind the last stop (nil for a stop without one): the connection details' owner-key link
+    /// (MainActivity.showConnectionDetails: OWNER_REJECTED).
+    private(set) var stopFailure: SessionFailure?
     var isSimulated: Bool { transport.isSimulated }
 
     /// Called once per session when it opens (serial read), to update the saved scooter.
@@ -1293,6 +1302,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         s?.close()
         transport.shutdown()
         let note = onStopped?(failure)
+        stopFailure = failure
         heldNote = note ?? why
         phase = .stopped(note ?? why)
     }

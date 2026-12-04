@@ -70,7 +70,6 @@
     <string name="ios_owner_check_challenge">Owner check passed (challenge)</string>
     <string name="ios_owner_check_simple">Owner check passed (simple challenge)</string>
     <string name="ios_owner_check_free">Owner check passed (no challenge)</string>
-    <string name="ios_connection_owner_check">Owner check</string>
     <string name="ios_connection_bluetooth_off_hint">Turn Bluetooth on in Control Center or in Settings › Bluetooth.</string>
     <string name="ios_owner_check_pending">Owner check not done yet</string>
     <string name="ios_lock_switch_locked">Electronic lock, locked</string>
