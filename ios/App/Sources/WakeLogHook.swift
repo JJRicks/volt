@@ -90,11 +90,17 @@ final class WakeLogHook {
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.log.tick() }
     }
 
-    /// The link lines from the connection's phase: connecting, ready, lost (the session's failure, else the phase).
+    /// The link lines from the connection's phase: connecting (a pending connect to the saved scooter's peripheral),
+    /// searching (a scan for it, its peripheral not known yet), ready, lost (the session's failure, else the phase), and
+    /// cancelled (a pending connect or search closed before it was ready, with the close's cause).
     private func follow(_ connection: ScooterConnection?) {
         lastPhase = nil
+        followed = connection
         phaseWatch = connection?.$phase.sink { [weak self] phase in self?.phase(phase) }
     }
+
+    /// The connection whose phases are followed (for a cancel's cause).
+    private weak var followed: ScooterConnection?
 
     func phase(_ new: ScooterConnection.Phase) {
         let old = lastPhase
@@ -104,11 +110,31 @@ final class WakeLogHook {
         case .connecting, .reconnecting:
             if old != .connecting && old != .reconnecting && old != .ready { log.lastFailure = nil; log.link("connecting") }
             if old == .ready { lost(new); log.link("connecting") }
+        case .searching:
+            if old == .ready { lost(new) }
+            log.link("searching")
         case .ready:
             log.lastFailure = nil
             log.link("ready")
+        case .closed:
+            if old == .ready { lost(new) } else if let old, WakeLogHook.attempting(old) { cancelled() }
         default: if old == .ready { lost(new) }
         }
+    }
+
+    /// A connect or search under way, not yet ready: what a close cancels.
+    private static func attempting(_ p: ScooterConnection.Phase) -> Bool {
+        switch p {
+        case .searching, .connecting, .reconnecting, .checkingOwner, .opening, .waitingForBluetooth: return true
+        default: return false
+        }
+    }
+
+    /// The pending connect (or search, or wait for Bluetooth) was cancelled: by the ten-second background stop, the
+    /// off-reconnect hold, the owner, or a replacing connection.
+    private func cancelled() {
+        log.lastFailure = nil
+        log.link("cancelled: " + (followed?.closeCause?.rawValue ?? "closed"))
     }
 
     /// A session about to start: a simulated one is marked; another saved scooter gets an identity line (model, the

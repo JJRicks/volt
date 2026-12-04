@@ -138,12 +138,13 @@ struct SettingsSheetView: View {
         case .appearance: AppearanceSheet()
         case .textSize: TextSizeSheet(stored: Float(textScale))
         case .language: LanguageSheet()
+        case .telemetryRefresh: TelemetryRefreshSheet() // My scooters' Telemetry refresh (ScootersView)
         }
     }
 }
 
 enum SettingsSheet: String, Identifiable {
-    case appearance, textSize, language
+    case appearance, textSize, language, telemetryRefresh
     var id: String { rawValue }
 }
 
