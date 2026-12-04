@@ -95,7 +95,9 @@ final class RidesArea: VoltArea {
             var odometer = 12_340
             let pushes = Timer(timeInterval: 1, repeats: true) { _ in
                 odometer += 1
-                transport?.ride(speedTenths: s == "home-undo" || s == "riding-undo" ? 0 : 184, odometerTenths: odometer)
+                // Home's recording moment: a speed that changes, so its ribbon draws a line (RecordingFit.trace).
+                let speed = s == "home-undo" || s == "riding-undo" ? 0 : s == "home-recording" ? Int(184 + 70 * sin(Double(odometer) / 6)) : 184
+                transport?.ride(speedTenths: speed, odometerTenths: odometer)
                 model.rides.linkChanged()
             }
             RunLoop.main.add(pushes, forMode: .common)

@@ -73,15 +73,17 @@ struct ScootersView: View {
             }
 
             // Connection & recording (moved here from App preferences on Android): Telemetry refresh with its value,
-            // Connect automatically, then Stay connected in background with Android's sub-line.
+            // Connect automatically, then Stay connected in background with Android's sub-line; MoreScreen.row's size
+            // and icon tiles (clock, bluetooth, bluetooth).
             SettingsLabel(text: L.connectionSection)
             SettingsGroup {
-                SettingsActionRow(title: L.telemetryRefresh, value: ConnectionSettings.refreshValue(model.refreshMs),
-                                  identifier: "telemetry-refresh") { router.settingsSheet = .telemetryRefresh }
+                SettingsActionRow(title: L.telemetryRefresh, value: ConnectionSettings.refreshValue(model.refreshMs), style: .more,
+                                  icon: "clock", identifier: "telemetry-refresh") { router.settingsSheet = .telemetryRefresh }
                 Divider().overlay(VoltPalette.outline).padding(.leading, 18)
-                SettingsToggleRow(title: L.autoConnect, isOn: Binding(get: { model.autoConnect }, set: { model.autoConnect = $0 }))
+                SettingsToggleRow(title: L.autoConnect, style: .more, icon: "bluetooth",
+                                  isOn: Binding(get: { model.autoConnect }, set: { model.autoConnect = $0 }))
                 Divider().overlay(VoltPalette.outline).padding(.leading, 18)
-                SettingsToggleRow(title: L.backgroundConnection, subtitle: L.backgroundConnectionSub,
+                SettingsToggleRow(title: L.backgroundConnection, subtitle: L.backgroundConnectionSub, style: .more, icon: "bluetooth",
                                   isOn: Binding(get: { model.backgroundConnection }, set: { model.backgroundConnection = $0 }))
             }
         }
