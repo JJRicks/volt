@@ -177,6 +177,9 @@ final class RideController: ObservableObject {
                 let summary = lib.activeSummary
                 DispatchQueue.main.async { [self] in
                     storageReady = true; storageFailed = false; opening = false
+                    // Link changes before this were left unobserved (linkChanged waits for the library): the link as it is
+                    // now is what the queue reads from here on.
+                    publishLink(facts())
                     active = summary
                     // A failed save there is handled as every failed stop (Retry save), and the ride isn't resumed over
                     // what that save may have written: no record steps until a stop succeeds.
@@ -238,6 +241,9 @@ final class RideController: ObservableObject {
     @discardableResult
     func stop() -> Outcome {
         guard recording else { return .notRecording }
+        // The rider's hold is kept with the scooter the link shows now (keepRiderHold reads linkNow on the queue): a
+        // stop before any link change since the library opened (a recovered ride, the scooter not back yet) still has it.
+        publishLink(facts())
         let now = clock.nowMs, wall = wallClock()
         var failed = false
         // Retry save after a stale recovery's failed save ends the ride where that recovery would have (its last row,
@@ -486,8 +492,10 @@ final class RideController: ObservableObject {
     private struct LinkNow { var simulating = false, ready = false, chargeRecording = false; var profile: String? }
     private var linkSnapshot = LinkNow()
     private let linkLock = NSLock()
+    private var publishes = 0
     private func publishLink(_ f: Facts) {
         linkLock.lock()
+        publishes += 1
         linkSnapshot = LinkNow(simulating: f.simulating, ready: f.ready, chargeRecording: f.chargeRecording, profile: f.profile)
         linkLock.unlock()
     }
@@ -497,6 +505,7 @@ final class RideController: ObservableObject {
     }
     /// Tests: whether a queued automatic start would see a charge recording now.
     var queuedStartSeesChargeRecording: Bool { linkNow().chargeRecording }
+    private var publishCount: Int { linkLock.lock(); defer { linkLock.unlock() }; return publishes }
     private func linkNow() -> LinkNow { linkLock.lock(); defer { linkLock.unlock() }; return linkSnapshot }
 
     /// beginRide + noteRideStart: the ride for the selected scooter, named now.
@@ -586,9 +595,19 @@ final class RideController: ObservableObject {
     private func keepRiderHold() {
         let settings = self.settings
         autoStartPolicy.recordHoldChanged = { [weak self] held in
+            let profile = held ? self?.linkNow().profile : nil
+            self?.noteHold((held ? "held:" + (profile ?? "no-profile") : "released") + " pubs:" + String(self?.publishCount ?? -1))
             if !held { settings.removeObject(forKey: RideController.riderHoldKey) }
-            else if let profile = self?.linkNow().profile { settings.set(profile, forKey: RideController.riderHoldKey) }
+            else if let profile { settings.set(profile, forKey: RideController.riderHoldKey) }
         }
+    }
+    /// The hold's changes as they happened, each with the scooter its key went to and the link looks published so far
+    /// (tests' diagnostics: the last 8).
+    var holdTrace: [String] { holdTraceLock.lock(); defer { holdTraceLock.unlock() }; return trace }
+    private var trace: [String] = []
+    private let holdTraceLock = NSLock()
+    private func noteHold(_ s: String) {
+        holdTraceLock.lock(); trace = Array((trace + [s]).suffix(8)); holdTraceLock.unlock()
     }
     /// A relaunch took back this scooter's connection: a hold the rider set on it holds again.
     func restoreRiderHold(for scooter: String) {
@@ -772,9 +791,12 @@ final class RideController: ObservableObject {
     /// When the last recording stopped (wall ms; -1 for none this run): RideStore.lastStopWallMs, which Home's
     /// recording moment holds its ride by until Just back finds it (HomeMoment.holdRecording).
     private(set) var lastStopWallMs: Int64 = -1
+    /// Whether the last ride stopped was kept: a discarded one (held for Undo) never counts as saved, however soon after
+    /// a saved one's stop it came (#776 r2).
+    private(set) var lastStopKept = false
     /// A kept ride stopped within the hand-off's few seconds (HomeMoment.handoffMs): Home's clock looks every second.
     var stopRecent: Bool {
-        guard lastStopWallMs >= 0 else { return false }
+        guard lastStopKept, lastStopWallMs >= 0 else { return false }
         let (since, overflow) = wallClock().subtractingReportingOverflow(lastStopWallMs)
         return !overflow && since >= 0 && since < HomeMoment.handoffMs
     }
@@ -811,6 +833,7 @@ final class RideController: ObservableObject {
         // RideStore.lastStopWallMs: only a kept ride's stop (a discarded one, held for Undo, leaves it as it was, so
         // nothing reads it as a saved ride), and at the ride's own end: an automatic end that ran while Volt was
         // suspended saved the ride at its deadline, which Home's hand-off measures from (#766 r2 F02).
+        if let outcome { lastStopKept = !outcome.discarded }
         if let outcome, !outcome.discarded {
             lastStopWallMs = libraryStop >= 0 ? libraryStop : wallClock()
             // The hand-off's window ends: Home picks its slower clock again (#766 r2 F03).

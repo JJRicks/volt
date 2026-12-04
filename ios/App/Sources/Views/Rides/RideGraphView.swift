@@ -66,8 +66,20 @@ struct RideChartPanel: View {
                     .accessibilityElement(children: .ignore).accessibilityLabel(L.ridesLoading)
             } else {
                 RideChartChips(series: series, chosen: $chosen, settings: settings, miles: miles)
-                plot(selected, duration: duration)
-                    .frame(height: 280)
+                // RideChartView's layout, inline as in the full chart: each chosen line's own axis column (scrolling
+                // when they won't all fit in a third of the width), then the plot.
+                GeometryReader { geo in
+                    let plotHeight = max(1, geo.size.height - RideChartAxes.above - RideChartAxes.below)
+                    let axesWidth = min(CGFloat(selected.count) * RideChartAxes.column, geo.size.width / 3)
+                    HStack(alignment: .top, spacing: selected.isEmpty ? 0 : 8) {
+                        ScrollView(.horizontal, showsIndicators: false) { RideChartAxes(selected: selected, height: plotHeight) }
+                            .frame(width: axesWidth, height: geo.size.height)
+                        plot(selected, duration: duration)
+                            .frame(height: plotHeight)
+                            .padding(.top, RideChartAxes.above)
+                    }
+                }
+                .frame(height: 280)
                 readout(selected, at: cursor(selected, duration))
                 zoomButtons(duration: duration)
             }
@@ -340,5 +352,53 @@ extension Color {
     /// An Android ARGB colour (0xAARRGGBB).
     init(hex argb: UInt32) {
         self.init(red: Double((argb >> 16) & 255) / 255, green: Double((argb >> 8) & 255) / 255, blue: Double(argb & 255) / 255)
+    }
+}
+
+/// RideChartView's axes, shared by the inline graph and the full chart: each chosen line's own column in its colour, its
+/// unit above, five numbers down its scale (GPS accuracy's whole numbers, its top "≥40" when worse fixes draw at the
+/// edge: RideChartPanel.axisText) and its axis line. (RideChartData.axes merges only lines that share one Range object;
+/// a ride's lines each build their own, so a ride has one column per line.)
+struct RideChartAxes: View {
+    static let column: CGFloat = 52
+    /// The room above the plot (each unit) and below it (the lowest number), never clipped.
+    static let above: CGFloat = 36
+    static let below: CGFloat = 12
+
+    let selected: [RideChartData.Series]
+    let height: CGFloat
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            ForEach(selected, id: \.key) { s in
+                ZStack(alignment: .topTrailing) {
+                    Text(s.unit)
+                    ForEach(0..<5, id: \.self) { tick in
+                        Text(s.available ? RideChartPanel.axisText(s, s.scale.at(1 - Double(tick) / 4)) : "—")
+                            .offset(y: Self.above + height * CGFloat(tick) / 4 - 9)
+                    }
+                }
+                .font(VoltType.caption.font).monospacedDigit().minimumScaleFactor(0.6).lineLimit(1)
+                // The chart's own labels grow to a point, as Android's axis text shrinks to its column: past it they'd
+                // overlap their neighbours (the readout below keeps the rider's full size).
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .foregroundStyle(color(s))
+                .frame(width: Self.column - 6, height: height + Self.above + Self.below, alignment: .topTrailing)
+                .padding(.trailing, 6)
+                // RideChartView's axis line, 3 points past the numbers, down the plot's height.
+                .overlay(alignment: .topTrailing) {
+                    Rectangle().fill(color(s)).frame(width: 1, height: height).padding(.top, Self.above).padding(.trailing, 2.5)
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    /// RideChartView: the series' colour, darkened by a third on a light page so the numbers stay readable.
+    private func color(_ s: RideChartData.Series) -> Color {
+        if scheme == .dark { return Color(hex: s.color) }
+        let r = Double((s.color >> 16) & 0xFF) * 0.65, g = Double((s.color >> 8) & 0xFF) * 0.65, b = Double(s.color & 0xFF) * 0.65
+        return Color(red: r.rounded(.towardZero) / 255, green: g.rounded(.towardZero) / 255, blue: b.rounded(.towardZero) / 255)
     }
 }

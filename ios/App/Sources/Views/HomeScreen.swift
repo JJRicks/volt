@@ -30,9 +30,11 @@ struct EmptyHome: View {
 
 // Settings (HubPages.SETTINGS) is Views/Settings/SettingsView.swift.
 
-/// Settings › Developer options (HubPages.SETTINGS_DEVELOPER): Android's "Simulate scooter as connected" switch.
+/// Settings › Developer options (HubPages.SETTINGS_DEVELOPER): Android's "Simulate scooter as connected" switch and
+/// the simulation's Scene (Parked, Riding, Charging).
 struct DeveloperOptionsView: View {
     @EnvironmentObject private var model: AppModel
+    @State private var choosingScene = false
 
     var body: some View {
         let on = model.connection?.isSimulated == true && model.connection?.phase != .closed
@@ -41,6 +43,11 @@ struct DeveloperOptionsView: View {
                 SettingsToggleRow(title: L.simulateScooter, isOn: Binding(
                     get: { on },
                     set: { if $0 { model.startSimulation(charge: .start) } else { model.exitSimulation() } }))
+                SettingsDivider()
+                // MoreScreen.simulatorRow: Parked while not simulating, and it changes only while simulating.
+                SettingsActionRow(title: L.simulationScene,
+                                  value: L.simulationSceneName(on ? model.connection?.simulatedScene ?? .parked : .parked),
+                                  identifier: "developer-simulation-scene", enabled: on) { choosingScene = true }
             }
             if on {
                 // MoreScreen.developerOptions: the simulation's footnote in Ui's orange.
@@ -52,6 +59,30 @@ struct DeveloperOptionsView: View {
             }
         }
         .navigationTitle("")
+        .sheet(isPresented: $choosingScene) { SimulationSceneSheet() }
+    }
+}
+
+/// Developer options › Scene (MoreScreen.chooseSimulationScene): Parked, Riding or Charging, at once and only while
+/// simulating; nothing is saved. A pick closes it, as Android's single-choice dialog does.
+struct SimulationSceneSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let shown = model.connection?.simulatedScene ?? .parked
+        SettingsSheetFrame(title: L.simulationScene) {
+            ChoiceList(options: SimulationScene.Scene.allCases.map { (L.simulationSceneName($0), $0.rawValue) },
+                       selected: shown.rawValue, identifier: "simulation-scene") { picked in
+                if let scene = SimulationScene.Scene(rawValue: picked), let c = model.connection, c.isSimulated, c.phase != .closed {
+                    c.setSimulatedScene(scene)
+                }
+                dismiss()
+            }
+        } actions: {
+            ToolbarItem(placement: .cancellationAction) { Button(L.close) { dismiss() } }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 

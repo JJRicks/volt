@@ -22,6 +22,9 @@ public final class RouteMapModel {
         public let fitted: Bool
         public let metric: String
         public let selected: Int
+        public init(zoom: Double, centerX: Double, centerY: Double, fitted: Bool, metric: String, selected: Int) {
+            self.zoom = zoom; self.centerX = centerX; self.centerY = centerY; self.fitted = fitted; self.metric = metric; self.selected = selected
+        }
     }
 
     /// The route colourings, as the Route color selector orders them (RidesScreen.ROUTE_METRICS).
@@ -135,6 +138,14 @@ public final class RouteMapModel {
     public func screenX(_ p: PhoneTrack.Point) -> Double { width / 2 + dx(Self.x(p.longitude)) * world() }
     public func screenY(_ p: PhoneTrack.Point) -> Double { height / 2 + (Self.y(p.latitude) - centerY) * world() }
     public func world() -> Double { Self.tile * pow(2, zoom) }
+
+    /// The view's area of the world, as fractions of its width and height (Web Mercator, 0 at the top left): what a
+    /// basemap under the route must show (the iPhone's Apple map, MKMapRect at MKMapSize.world's scale). x may run
+    /// below 0 or past 1 near the 180th meridian, as the route's own x does.
+    public func visibleWorld() -> (x: Double, y: Double, width: Double, height: Double) {
+        let w = world()
+        return (centerX - width / 2 / w, centerY - height / 2 / w, width / w, height / w)
+    }
 
     /// Fits the route when the view has no fit yet (the first draw, a new size, Fit).
     public func fitIfNeeded() { if !fitted { fit() } }

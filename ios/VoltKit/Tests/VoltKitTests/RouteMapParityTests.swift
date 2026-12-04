@@ -1,5 +1,6 @@
 // Replays ios/Parity/route-map-v1.json (tests/ParityExportRouteMap.java): RouteSpeedScale's source, top, per-point speeds
-// and colours, labels and the power ramp's top; RoutePopupPlacement; SelectorWrap. Plain arithmetic only, so every
+// and colours, labels and the power ramp's top; RoutePopupPlacement; SelectorWrap; MapStyle and
+// JustBackBasemap.summary (AppleMaps.summary). Plain arithmetic only, so every
 // value is compared bit for bit.
 import Foundation
 import XCTest
@@ -105,5 +106,32 @@ final class RouteMapParityTests: XCTestCase {
             XCTAssertEqual(SelectorWrap.balancedColumns(count, natural, available, word), int(r[6]), "balanced \(r)")
             XCTAssertEqual(SelectorWrap.rows(count, columns), int(r[7]), "rows \(r)")
         }
+    }
+
+    func testMapStyleMatchesJava() throws {
+        let style = try json()["style"] as! [String: Any]
+        let states = style["states"] as! [[Any]]
+        for r in states {
+            let stored = r[0] as? String, theme = bool(r[1])
+            XCTAssertEqual(MapStyle.dark(stored, darkTheme: theme), bool(r[2]), "dark \(r)")
+            XCTAssertEqual(MapStyle.picked(stored), bool(r[3]), "picked \(r)")
+            XCTAssertEqual(MapStyle.flipped(stored, darkTheme: theme), r[4] as! String, "flipped \(r)")
+        }
+        XCTAssertEqual(states.count, 12)
+        XCTAssertEqual([MapStyle.pick(false), MapStyle.pick(true)], style["pick"] as! [String])
+        for r in style["shown"] as! [[Any]] { XCTAssertEqual(MapStyle.shown(rideMaps: bool(r[0]), card: bool(r[1])), bool(r[2])) }
+        let beside = style["beside"] as! [[Any]]
+        for r in beside {
+            XCTAssertEqual(MapStyle.beside(width: int(r[0]), gap: int(r[1]), inset: int(r[2]), basemap: int(r[3]), style: int(r[4])), bool(r[5]), "beside \(r)")
+        }
+        XCTAssertEqual(beside.count, 300)
+    }
+
+    func testSummaryMatchesJava() throws {
+        let rows = try json()["summary"] as! [[Any]]
+        for r in rows {
+            XCTAssertEqual(AppleMaps.summary(rideMaps: bool(r[0]), card: bool(r[1]), provider: "Apple Maps", off: "Off", home: "Last ride"), r[2] as! String)
+        }
+        XCTAssertEqual(rows.count, 4)
     }
 }

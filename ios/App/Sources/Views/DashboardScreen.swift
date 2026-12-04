@@ -82,6 +82,9 @@ struct DashboardState {
     let held: Bool
     let isSimulated: Bool
     let lastSeen: Date?
+    /// When the battery reading on show was read (DashboardScreen.overviewSpoken's charge.capturedWallMs): this session's
+    /// own reading's time, else the kept level's (ScooterConnection.shownBatteryWallMs); nil without one.
+    let batterySeen: Date?
     let r: DashboardReadings
     /// The lock bar and the Controls page (ControlPanel).
     let controls: ControlPanel.Snapshot
@@ -131,6 +134,9 @@ struct DashboardState {
         default: bluetooth = nil
         }
         lastSeen = c.lastSeen
+        batterySeen = c.shownBatteryWallMs.flatMap { wall in
+            DisplayTime.shows(wall) ? Date(timeIntervalSince1970: Double(wall) / 1000) : nil
+        }
         ownerCheck = L.ownerCheck(c.ownerCheckVariant)
         let rt: CapabilityResolver.Runtime? = c.phase == .ready ? c.session?.runtime : nil
         scooterOff = rt.map { $0.scooterOff && !$0.offWordsSuspended } ?? false
@@ -180,10 +186,11 @@ struct DashboardState {
     }
 
     /// The battery card's one description (DashboardScreen.overviewSpoken): the level or "not reported", the spoken
-    /// slot when there is one, and "last seen" with its time while the level is last known.
+    /// slot when there is one, and "last seen" with the battery reading's own time while the level is last known (#767 r1:
+    /// not the connection's latest report, which a status report alone can make newer).
     var batterySpoken: String {
         let said = rangeSpoken
-        let seen: String? = r.batteryPercent != nil && !r.batteryLive ? lastSeen.map { DashboardState.lastSeenText($0) }.flatMap { $0.isEmpty ? nil : $0 } : nil
+        let seen: String? = r.batteryPercent != nil && !r.batteryLive ? batterySeen.map { DashboardState.lastSeenText($0) }.flatMap { $0.isEmpty ? nil : $0 } : nil
         return DashboardState.overviewSpoken(level: r.batteryPercent, said: said, seen: seen)
     }
 

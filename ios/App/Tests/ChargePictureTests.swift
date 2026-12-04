@@ -119,7 +119,7 @@ final class ChargePictureTests: XCTestCase {
                                 space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
             ctx.translateBy(x: 0, y: CGFloat(h))
             ctx.scaleBy(x: 1, y: -1)
-            drawing.drawLive(ctx)
+            drawing.drawLive(ctx, layerWidth: CGFloat(w))
         }
         return bytes
     }
@@ -153,6 +153,37 @@ final class ChargePictureTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.4)
         let b = frame(drawing)
         XCTAssertNotEqual(a, b, "running, the pulses move")
+    }
+
+    /// Plug in's arrival on the wire picture (ChargeWireView.arrival): resting, the bay lights to its share and a dash
+    /// runs in along the cable, each drawing over the still picture; the cable past the cut-out is hidden from its right
+    /// edge to where it has been drawn in from the screen's edge (all of it at plug 0, none at 1).
+    func testPlugInsArrivalDraws() throws {
+        #if DEBUG
+        ChargePictureTour.seconds = nil
+        #endif
+        let drawing = try wireDrawing()
+        drawing.running = false
+        XCTAssertTrue(frame(drawing).allSatisfy { $0 == 0 }, "at rest, nothing")
+        drawing.arrival = ChargeArrival(plug: 1, charge: nil, fill: 0.5)
+        let lit = frame(drawing)
+        XCTAssertTrue(lit.contains { $0 != 0 }, "the bay lit half way")
+        drawing.arrival = ChargeArrival(plug: 1, charge: nil, fill: 1)
+        XCTAssertGreaterThan(frame(drawing).filter { $0 != 0 }.count, lit.filter { $0 != 0 }.count, "the whole bay lights more")
+        drawing.arrival = ChargeArrival(plug: 1, charge: 0.5, fill: 0)
+        XCTAssertTrue(frame(drawing).contains { $0 != 0 }, "the dash on the cable")
+
+        let place = drawing.placement
+        let cutRight = CGFloat(place.left) + CGFloat(drawing.model.width) * CGFloat(place.scale)
+        drawing.arrival = ChargeArrival(plug: 1, charge: nil, fill: 0)
+        XCTAssertNil(drawing.plugBand(layerWidth: 420), "all of the cable shows")
+        drawing.arrival = ChargeArrival(plug: 0, charge: nil, fill: 0)
+        let none = try XCTUnwrap(drawing.plugBand(layerWidth: 420))
+        XCTAssertEqual(none.lowerBound, cutRight, accuracy: 1e-6)
+        XCTAssertGreaterThanOrEqual(none.upperBound, 420, "hidden to past the layer's edge")
+        drawing.arrival = ChargeArrival(plug: 0.5, charge: nil, fill: 0)
+        let half = try XCTUnwrap(drawing.plugBand(layerWidth: 420))
+        XCTAssertEqual(half.upperBound - cutRight, (none.upperBound - cutRight) / 2, accuracy: 1e-6, "half drawn in from the edge")
     }
 
     /// The pulses and the glow run only while charging shows, motion is allowed and the stage is on screen (#760 F04, F07).

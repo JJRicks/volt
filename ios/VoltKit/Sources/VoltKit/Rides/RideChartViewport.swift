@@ -25,6 +25,16 @@ public struct RideChartViewport: Equatable, Sendable {
             && (a.inspectedTime == b.inspectedTime || (a.inspectedTime.isNaN && b.inspectedTime.isNaN))
     }
 
+    /// RideChartView.set: new data whose timeline ends at `end` (the full ride replacing its preview). A viewport not yet
+    /// sized takes the whole ride; any other keeps its span, held inside the new timeline, so the ride's last samples
+    /// can be panned to (#797 r1). The inspected time stays, held to the ride.
+    public mutating func setDuration(_ end: Double) {
+        let reset = duration <= 1
+        duration = Swift.max(1, end)
+        if reset { from = 0; to = duration } else { clamp() }
+        if inspectedTime.isFinite { inspectedTime = Swift.min(inspectedTime, duration) }
+    }
+
     /// Fit: the whole ride (a double tap, or Fit ride).
     public mutating func reset() { from = 0; to = duration }
 
