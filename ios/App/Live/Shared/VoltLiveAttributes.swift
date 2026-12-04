@@ -25,8 +25,8 @@ struct VoltLiveAttributes: ActivityAttributes {
         /// The one action (OngoingNotice.Action's raw value) and its button words; no button when the label is nil.
         var action: String
         var actionLabel: String?
-        /// The button's narrower words, in order ("Stop recording", then "Stop", for "Stop charge recording"): drawn when
-        /// the full words would make the lock screen card too tall (the narrow-label ladder); nil for none.
+        /// The button's narrower words, in order ("Stop recording" for "Stop charge recording"): drawn when the full words
+        /// would make the lock screen card too tall (the narrow-label ladder); nil for none.
         var actionLabelNarrow: [String]? = nil
         /// What VoiceOver says for the button ("Stop recording, Ride recording is active").
         var actionAccessibility: String?

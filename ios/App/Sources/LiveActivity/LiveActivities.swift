@@ -164,16 +164,12 @@ final class LiveActivities {
 
     /// 30 s ahead; for a ride whose link is down with its automatic end planned, that end: the card keeps the ride
     /// (clock, Stop) until then, and then shows it ended, whether or not Volt runs again.
-    /// The button's narrower words on the lock screen, in order (the narrow-label ladder): a charge recording's card is
-    /// titled with the charge, so its words keep "recording" a rung longer; a ride's and a watch's titles name them.
-    /// nil when the words are already short.
+    /// The button's narrower words on the lock screen, in order (the narrow-label ladder). Only the charge recording's
+    /// "Stop charge recording" has one, "Stop recording" (never a bare "Stop": the card is titled with the charge, so it
+    /// could read as stop charging): with a 12-hour clock it made the card too tall (Dec 3 2026). Every other card fits
+    /// with its full words; a battery watch's "Stop watching" is safety text, never reworded to fit a layout.
     static func narrowLabels(_ action: OngoingNotice.Action) -> [String]? {
-        let stop = TextCatalog.string("service_action_stop")
-        switch action {
-        case .stopChargeRecording: return [TextCatalog.string("service_action_stop_recording"), stop]
-        case .stopRecording, .stopAlertWatch: return [stop]
-        default: return nil
-        }
+        action == .stopChargeRecording ? [TextCatalog.string("service_action_stop_recording")] : nil
     }
 
     static func staleDate(_ s: VoltLiveAttributes.ContentState, _ t: Int64) -> Date {
