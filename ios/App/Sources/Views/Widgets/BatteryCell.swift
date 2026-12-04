@@ -225,7 +225,7 @@ struct BatteryCellView: View {
         if !parts.unit.isEmpty { put(parts.unit, unitSize, bold) }
         if !line.isEmpty {
             let medium = Saira.Weight.medium.rawValue
-            let measure: (String) -> CGFloat = { s in
+            func measure(_ s: String) -> CGFloat {
                 context.resolve(Text(s).font(.custom(medium, fixedSize: lineSize))).measure(in: CGSize(width: 10_000, height: 100)).width
             }
             // The range's rungs, the first that fits; Charging is one rung.
