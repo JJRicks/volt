@@ -2,6 +2,7 @@
 // a simulated scooter, and the popup's shown record. Keys are made up (ProtocolTest's identity, or one Volt made here).
 import XCTest
 import VoltKit
+import UIKit
 @testable import Volt
 
 /// A scooter in range answering as a SimulatedScooter with the given owner key.
@@ -279,6 +280,16 @@ final class SetupScreensTests: XCTestCase {
         clock.advance(3_000)
         XCTAssertEqual(m.connection?.phase, .ready)
         XCTAssertEqual(m.saved.count, 1)
+    }
+
+    /// The edge swipe back comes back on setup pages (iOS turns it off with the bar hidden; a UI test outside the repository
+    /// showed it, and that it works again with SetupSwipeBack), except where Back does more than step back.
+    func testSwipeBackIsOnWhereBackIsAPlainStep() {
+        for page in [SetupLayout.Page.path, .qr, .identity, .newKey, .ownerFile] { XCTAssertTrue(SetupSwipeBack.allowed(page), "\(page)") }
+        XCTAssertFalse(SetupSwipeBack.allowed(.connect), "Back there also ends the attempt")
+        XCTAssertFalse(SetupSwipeBack.allowed(.done), "Android's Back there is Go to Home")
+        let controller = SetupSwipeBack.Controller()
+        XCTAssertFalse(controller.gestureRecognizerShouldBegin(UIScreenEdgePanGestureRecognizer()), "nothing to go back to outside a stack")
     }
 
     /// #756 r1 F02: a saved scooter's key is corrected through the guide, on Add a scooter's pending path. The saved key

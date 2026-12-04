@@ -52,6 +52,52 @@ struct SetupPage<Content: View, Bottom: View>: View {
         .background(VoltPalette.background.ignoresSafeArea())
         // Setup draws Android's own header (none on Welcome and the last page) instead of the bar.
         .toolbar(.hidden, for: .navigationBar)
+        // iOS turns the edge swipe back off with the bar hidden: setup turns it back on where Back is a plain step back.
+        .background(SetupSwipeBack(enabled: SetupSwipeBack.allowed(page)).frame(width: 0, height: 0))
+    }
+}
+
+/// The edge swipe back on setup pages. With the navigation bar hidden, iOS refuses the stack's pop gesture (checked with
+/// a UI test, #756). While a setup page is on screen this hands the gesture a delegate that lets it begin whenever there
+/// is a page to go back to, and gives the stack's own delegate back when the page goes. Not on the connect step (its
+/// Back also ends the attempt: SetupBack.back) nor the last page (Android's Back there is Go to Home).
+struct SetupSwipeBack: UIViewControllerRepresentable {
+    let enabled: Bool
+
+    static func allowed(_ page: SetupLayout.Page) -> Bool { page != .connect && page != .done }
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ controller: Controller, context: Context) { controller.enabled = enabled }
+
+    final class Controller: UIViewController, UIGestureRecognizerDelegate {
+        var enabled = true
+        private weak var stackDelegate: UIGestureRecognizerDelegate?
+        private weak var installedOn: UIGestureRecognizer?
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            guard let pop = navigationController?.interactivePopGestureRecognizer, installedOn == nil else { return }
+            stackDelegate = pop.delegate
+            installedOn = pop
+            pop.delegate = self
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            restore()
+        }
+
+        deinit { MainActor.assumeIsolated { restore() } }
+
+        private func restore() {
+            guard let pop = installedOn else { return }
+            if pop.delegate === self { pop.delegate = stackDelegate }
+            installedOn = nil
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            enabled && (navigationController?.viewControllers.count ?? 0) > 1
+        }
     }
 }
 
