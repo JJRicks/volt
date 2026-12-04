@@ -156,4 +156,6 @@
     <string name="ios_security_proximity_not_confirmed">Proximity unlock change not confirmed</string>
     <!-- Spoken for the proximity row's PIN chip before the handlebar PIN has been read (or after a refused read): neither on nor off is known. -->
     <string name="ios_security_chip_pin_unread">Handlebar PIN not read yet</string>
+    <string name="ios_charge_live_off">Live Activities are off</string>
+    <string name="ios_charge_live_perm">Live Activities are off for Volt in Settings, so the live charging card can\'t show.</string>
 </resources>

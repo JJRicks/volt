@@ -241,6 +241,9 @@ final class RideController: ObservableObject {
         let asStale = staleRetry, announced = staleRetryAnnounced
         let outcome = queue.sync { () -> RideRecorder.StopOutcome? in
             guard let recorder else { return nil }
+            // An automatic end that fell due while Volt was suspended ends the ride at its deadline with its own reason,
+            // as the next wake's tick would have (#739 r1 F01: Stop tapped on a card past its end).
+            if !asStale, let overdue = overdueStop(now: now, wall: wall) { return overdue }
             do {
                 if asStale, let announced {
                     return try recorder.finishAnnouncedEnd(deadlineWallMs: announced.deadline, nowWallMs: Swift.max(wall, announced.deadline),
@@ -368,7 +371,9 @@ final class RideController: ObservableObject {
     private func observe(_ f: Facts, now: Int64) {
         publishLink(f)
         // Off the main thread: a link change never waits for a ride being read.
-        if recording {
+        // A held recovery (its save failed) ends only through Retry save, at its own deadline and reason (#739 r1 F09):
+        // no overdue automatic end and no charge rule runs on it.
+        if recording && !stepsHeld {
             let enabled = autoStopOn
             let wall = wallClock()
             queue.async { [self] in
@@ -386,7 +391,7 @@ final class RideController: ObservableObject {
                 // Android posts the charge end to its handler: it runs on the next turn, with the readings current then.
                 if posted { DispatchQueue.main.async { [weak self] in self?.runChargeEnd() } }
             }
-        } else if !f.simulating {
+        } else if !recording && !f.simulating {
             observeAutoStart(f, now: now)
         }
     }
@@ -673,25 +678,33 @@ final class RideController: ObservableObject {
     /// runs share the one replay. Answered on the main thread; nil when the rides can't be read.
     func learnedRangeEstimate(profile: String, _ done: @escaping (LearnedRangeEstimate.Result?) -> Void) {
         if let cached = rangeCache[profile], cached.generation == rangeGeneration { done(cached.result); return }
-        if rangeWaiting[profile] != nil { rangeWaiting[profile]?.append(done); return }
-        rangeWaiting[profile] = [done]
+        // One replay per scooter at a time; a caller who asks after the rides changed under a running replay waits for
+        // a fresh one, never the out-of-date answer.
+        if rangeWaiting[profile] != nil { rangeWaiting[profile]?.append((rangeGeneration, done)); return }
+        rangeWaiting[profile] = [(rangeGeneration, done)]
         let wall = wallClock(), generation = rangeGeneration
         let directory = root.appendingPathComponent("rides", isDirectory: true)
         let recording = active?.id
+        rangeReplays += 1
         rangeQueue.async { [weak self] in
             let result = try? RideLibrary.learnedRange(directory: directory, excluding: recording, profile: profile, now: wall)
             DispatchQueue.main.async {
                 guard let self else { return }
                 if let result, generation == self.rangeGeneration { self.rangeCache[profile] = (generation, result) }
                 let waiting = self.rangeWaiting.removeValue(forKey: profile) ?? []
-                for answer in waiting { answer(result) }
+                // Those who asked before the rides changed get this replay's answer (as they would have had it in time);
+                // those who joined after ask again, which starts one fresh replay for all of them.
+                for (asked, answer) in waiting where asked <= generation { answer(result) }
+                for (asked, answer) in waiting where asked > generation { self.learnedRangeEstimate(profile: profile, answer) }
             }
         }
     }
     /// Tests: the range replay's queue, to hold it and prove nothing else waits behind it.
     let rangeQueue = DispatchQueue(label: "com.jjricks.volt.rides.range", qos: .utility)
+    /// Tests: how many replays were started.
+    private(set) var rangeReplays = 0
     private var rangeCache: [String: (generation: Int, result: LearnedRangeEstimate.Result)] = [:]
-    private var rangeWaiting: [String: [(LearnedRangeEstimate.Result?) -> Void]] = [:]
+    private var rangeWaiting: [String: [(generation: Int, answer: (LearnedRangeEstimate.Result?) -> Void)]] = [:]
     /// A ride ending (kept, held or removed) makes the cached estimates old (ScooterService's capacityGeneration).
     var rangeGeneration = 0
     /// An automatic end (parked, went quiet, no motion, a charge): the off-reconnect hold reads it (AppModel+OffHold).

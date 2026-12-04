@@ -1453,3 +1453,149 @@ extension RideRecordingTests {
         XCTAssertTrue(lost.staleAccessibility.contains(lost.staleText))
     }
 }
+
+/// #739 r1's P3s (the Live Activity's leftovers): the card's planned end, 'last seen' after a relaunch, and recovery.
+extension RideRecordingTests {
+    /// F09: a recovery held by a failed save isn't ended by the overdue automatic end on a later link change; Retry
+    /// save ends it at the announced deadline.
+    func testAHeldRecoveryEndsOnlyThroughRetrySave() throws {
+        let base: Int64 = 1_800_000_000_000
+        defer { AppModel.makeNoticeCenter = { SystemNoticeCenter() } }
+        let (deadline, center, id) = try countdownOutOfSight(base: base)
+        center.fire(upTo: deadline, zone: .current)
+        clock.advance(deadline - (base + clock.nowMs) + 1_000)
+        let journal = root.appendingPathComponent("rides", isDirectory: true).appendingPathComponent(id + ".csv")
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: journal.path) }
+        let notices = Notices(center: center, defaults: settings)
+        let rideNotices = RideNotices(notices: notices, scope: { [unowned self] in self.scooter.id.uuidString }, visible: { false },
+                                      zone: { .current }, defaults: settings)
+        let rides = RideController(root: root, settings: settings, clock: clock, makeLibrary: { root in
+            let lib = try RideLibrary(directory: root.appendingPathComponent("rides", isDirectory: true),
+                                      heldDirectory: root.appendingPathComponent("rides-held", isDirectory: true))
+            try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: journal.path)
+            return lib
+        })
+        rides.timerTicks = false
+        rides.wallClock = { [unowned self] in base + self.clock.nowMs }
+        rides.announcedEnd = { rideNotices.announcedEnd($0) }
+        // The recorded scooter, its link down: the automatic end's policy can arm for the held ride.
+        let profile = scooter.id.uuidString
+        rides.facts = { var f = RideController.Facts(); f.profile = profile; f.serial = "N2538000US0000001"; return f }
+        var held: Bool?
+        rides.onRecovered = { _, h in held = h }
+        rides.open()
+        spin({ held != nil })
+        XCTAssertEqual(held, true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: journal.path)
+        // Space freed; the link changes twice, six minutes apart (the restart countdown would have run out).
+        rides.linkChanged(); rides.drain(); runMainQueue(until: Date().addingTimeInterval(30))
+        clock.advance(6 * 60_000)
+        rides.linkChanged(); rides.drain(); runMainQueue(until: Date().addingTimeInterval(30))
+        XCTAssertTrue(rides.recording, "still held for Retry save")
+        XCTAssertTrue(rides.staleRetry)
+        XCTAssertEqual(rides.stop(), .stopped)
+        rides.drain()
+        let saved = try XCTUnwrap(try savedRides().first { $0.id == id })
+        XCTAssertGreaterThan(saved.endWallMs, deadline - 2_000, "at the announced deadline")
+        XCTAssertLessThan(saved.endWallMs, deadline + 60_000, "not at the overdue restart countdown")
+    }
+
+    /// F03: after the link drops, heartbeat rows move the journal's end but not the last reading: 'last seen' after a
+    /// relaunch is the last reading.
+    func testLastSeenAfterARelaunchIsTheLastReadingNotAHeartbeat() throws {
+        let base: Int64 = 1_800_000_000_000
+        model.rides.wallClock = { [unowned self] in base + self.clock.nowMs }
+        model.settings.set(false, forKey: RideRecorder.autoStopKey)
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 30)
+        let heard = try XCTUnwrap(model.rides.active).lastReadingWallMs
+        transport.dropWithBluetoothOff()
+        for _ in 0..<240 { clock.advance(1_000); model.rides.tick() }
+        settle()
+        let active = try XCTUnwrap(model.rides.active)
+        XCTAssertGreaterThan(active.endWallMs, heard + 200_000, "heartbeats moved the journal's end")
+        XCTAssertLessThanOrEqual(active.lastReadingWallMs, heard + 2_000, "the last reading stays")
+        let live = LiveActivities(center: FakeLiveActivityCenter(), model: model)
+        XCTAssertEqual(live.lastRideRowWall(), active.lastReadingWallMs)
+    }
+
+    /// F06: a deadline already past (held by a reconnect's carry) isn't drawn as an end; one ahead is, its stale date
+    /// the sooner of 30 s and the end.
+    func testAPastLinkedDeadlineIsNoEnd() throws {
+        let live = LiveActivities(center: FakeLiveActivityCenter(), model: makeModelForLive())
+        let t: Int64 = 1_800_000_000_000
+        live.now = { t }
+        var r = OngoingNotice.Facts()
+        r.recording = true; r.linked = true; r.rideDistanceKm = 4.8; r.rideStartWallMs = t - 720_000; r.scooterName = "UT5 MAX"
+        live.plannedEndWall = { t + 10_000 }
+        let soon = live.state(r)
+        XCTAssertEqual(LiveActivities.staleDate(soon, t), soon.plannedEnd)
+        XCTAssertTrue(soon.ended(true, now: try XCTUnwrap(soon.plannedEnd)))
+        live.plannedEndWall = { t - 1_000 }
+        let held = live.state(r)
+        XCTAssertNil(held.plannedEnd, "a past deadline not acted on is no end")
+        XCTAssertEqual(LiveActivities.staleDate(held, t), Date(timeIntervalSince1970: Double(t + LiveActivities.staleMs) / 1000))
+        XCTAssertFalse(held.ended(true, now: Date(timeIntervalSince1970: Double(t) / 1000 + 3_600)))
+    }
+
+    /// F01 (+F05): a card that went stale before its ride's linked deadline still shows Stop past the end (iOS draws it
+    /// again only at a stale date); a Stop tapped then ends the ride as the overdue countdown would have, at its deadline
+    /// with its own reason, not as the rider's stop at the tap.
+    func testAStopPastAnOverdueCountdownSavesTheAutomaticEnd() throws {
+        let base: Int64 = 1_800_000_000_000
+        defer { AppModel.makeNoticeCenter = { SystemNoticeCenter() } }
+        let center = FakeNoticeCenter()
+        center.permissionNow = .allowed
+        AppModel.makeNoticeCenter = { center }
+        model = makeModel()
+        model.rides.wallClock = { [unowned self] in base + self.clock.nowMs }
+        model.notices.visibleSource = { false }
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        let id = try XCTUnwrap(model.rides.active?.id)
+        ride(seconds: 60)
+        ride(seconds: 9 * 60 + 30, speedTenths: 0)
+        XCTAssertTrue(model.rides.recording)
+        let deadline = try XCTUnwrap(model.notices.rides?.deadlineWall, "the no-motion countdown runs")
+        // Still linked and standing still until ten seconds before the deadline (the scooter's frames recent), then
+        // Volt suspended past it: no tick runs; the Stop's tap is the first thing it does.
+        ride(seconds: Int((deadline - (base + clock.nowMs)) / 1_000) - 10, speedTenths: 0)
+        XCTAssertTrue(model.rides.recording)
+        clock.advance(deadline - (base + clock.nowMs) + 60_000)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        model.rides.drain()
+        let s = try XCTUnwrap(try savedRides().first { $0.id == id })
+        XCTAssertEqual(s.stopReason, RideStore.stopAutoNoMotion, "the countdown's end, not the rider's")
+        XCTAssertLessThanOrEqual(s.endWallMs, deadline + 1_000, "at the deadline, not the tap")
+    }
+
+    /// F04: with the link up, a planned end that moves later reaches the card at once, not at the next 10 s update.
+    @MainActor
+    func testALaterPlannedEndGoesOutAtOnceWithTheLinkUp() throws {
+        defer { AppModel.makeLiveActivityCenter = { SystemLiveActivityCenter() } }
+        let base: Int64 = 1_800_000_000_000
+        let center = FakeLiveActivityCenter()
+        AppModel.makeLiveActivityCenter = { center }
+        model = makeModelForLive()
+        model.rides.wallClock = { [unowned self] in base + self.clock.nowMs }
+        let live = try XCTUnwrap(model.notices.live)
+        live.now = { [unowned self] in base + self.clock.nowMs }
+        live.visible = { true }
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        live.riderStartedRecording()
+        let key = "volt:" + scooter.id.uuidString
+        var deadline: Int64? = base + clock.nowMs + 20_000
+        live.plannedEndWall = { deadline }
+        live.refresh()
+        XCTAssertNotNil(center.up[key]?.state.plannedEnd)
+        let sent = center.updates
+        clock.advance(1_000)
+        deadline = base + clock.nowMs + 600_000
+        live.refresh()
+        XCTAssertEqual(center.updates, sent + 1, "sent at once")
+        XCTAssertEqual(center.up[key]?.state.plannedEnd, Date(timeIntervalSince1970: Double(deadline!) / 1000))
+        XCTAssertEqual(center.up[key]?.stale, Date(timeIntervalSince1970: Double(base + clock.nowMs + LiveActivities.staleMs) / 1000))
+    }
+}

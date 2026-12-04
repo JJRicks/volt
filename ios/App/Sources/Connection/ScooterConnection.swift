@@ -197,6 +197,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
     /// The latest computed charging estimate (its planning minutes and pack model), for the charge schedule's context.
     private(set) var planningEstimate: ChargingEstimate.Result?
+    /// The estimate every screen shows (held at plug-in), for Live charging's card (ScooterService.chargingEstimate).
+    private(set) var shownEstimate: ChargingEstimate.Result?
     /// Hears every finished change of this connection's sessions (the charge schedule's driver).
     var onChangeFinished: ((Session, ChangeOutcome) -> Void)?
     /// Hears each change's frame as it goes out (the charge schedule's `sent`).
@@ -723,6 +725,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private func updateCharging(observe: Bool) {
         guard let telemetry, let estimator = chargeEstimator else {
             planningEstimate = nil
+            shownEstimate = nil
             if charging != nil { charging = nil }
             return
         }
@@ -736,6 +739,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let estimate = estimator.estimate(frame)
         planningEstimate = estimate.computed
         let shown = isSimulated ? estimate.computed : estimate.shown
+        shownEstimate = shown
         // The countdown to a charge alert's level (ScooterService.chargeAlertEstimate): only this estimate's target.
         let alert = chargeAlertLevel?(frame.soc).map { level -> ChargingEstimate.Result? in
             let e = estimator.estimate(frame, target: Double(level), useTarget: true)
