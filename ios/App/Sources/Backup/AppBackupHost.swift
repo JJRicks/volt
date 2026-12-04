@@ -67,7 +67,8 @@ enum AppBackupHost {
             // recorder's queue, and a ride start caught midway has reported itself on the main thread before busy is
             // asked again. A pause on the main thread would miss it, so it's a programming error.
             assert(!Thread.isMainThread, "Back up & restore must run off the main thread")
-            onMain { model?.dropConnection() }
+            // A promotion left open finishes first, so the backup reads each key with its own role (#789 r4).
+            onMain { model?.dropConnection(); model?.finishPromotions() }
             // The phone recorder last: a ride's stop hands it its final batch and STOP, which a backup right after copies.
             if !Thread.isMainThread { model?.rides.drain(); model?.charges.drain(); model?.phone.drain() }
             // The readings history's file is copied or replaced next: closed, its new work held until resume.
