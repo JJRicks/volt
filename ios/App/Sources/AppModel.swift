@@ -74,6 +74,9 @@ final class AppModel: ObservableObject {
     private(set) lazy var notices: Notices = makeNotices() // notifications (Notifications/NoticeWiring.swift)
     private(set) lazy var restoration = RestorationHost(model: self) // Bluetooth state restoration (Connection/Restoration.swift)
     private(set) lazy var releaseHolds = makeReleaseHolds() // unconfirmed releases (Connection/AppModel+Release.swift)
+    /// A charge limit write Home's bar was waiting on when it went away (its value and scooter): the bar watches it again
+    /// when it returns, so a change that didn't hold still says so (Views/Home/ChargeBarViews.swift).
+    var chargeBarWrite: (value: Int, scooter: String)?
     private var refreshTimer: Timer?
     private let log = Logger(subsystem: "com.jjricks.volt", category: "app")
 
