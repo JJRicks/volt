@@ -80,6 +80,7 @@ final class RidingScreenTests: XCTestCase {
         root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
         app = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings,
                        makeScheduler: { [unowned self] in self.clock }, policyClock: clock, ridesRoot: root)
+        historyOffIfListed(app)
         app.rides.timerTicks = false
         app.makeTransport = { [unowned self] _, _ in
             let t = RidingScooterTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))

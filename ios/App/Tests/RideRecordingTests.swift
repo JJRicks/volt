@@ -98,6 +98,7 @@ final class RideRecordingTests: XCTestCase {
     private func makeModel() -> AppModel {
         let m = AppModel(storage: storage, secrets: secrets, settings: settings,
                          makeScheduler: { [unowned self] in self.clock }, policyClock: clock, ridesRoot: root)
+        historyOffIfListed(m)
         m.rides.timerTicks = false
         m.rides.autoStartPolicy = AutoStartPolicy()
         m.makeTransport = { [unowned self] _, _ in

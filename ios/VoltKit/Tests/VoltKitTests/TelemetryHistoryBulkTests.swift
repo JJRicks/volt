@@ -117,5 +117,16 @@ final class TelemetryHistoryBulkTests: XCTestCase {
         try compare(Self.made().map { ($0.snapshot, $0.session, true) }, "one call")
         try compare(Self.made(), "on and off")
     }
+
+    /// recordsOff (tests only): record() and recordAll() keep nothing, not even the latest snapshot.
+    func testRecordsOffKeepsNothing() throws {
+        let h = history("off.db")
+        h.recordsOff = true
+        let made = Self.made().prefix(100)
+        for m in made { h.record("A", m.snapshot, session: m.session, enabled: true) }
+        h.recordAll("A", made.map { ($0.snapshot, $0.session) }, enabled: true)
+        h.drain()
+        XCTAssertEqual(try rows(h).values.map(\.count).reduce(0, +), 0)
+    }
 }
 #endif

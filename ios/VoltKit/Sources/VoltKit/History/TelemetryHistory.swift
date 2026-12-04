@@ -119,6 +119,9 @@ public final class TelemetryHistory {
     /// At most once every five seconds from a real connected session (the caller's rule); the latest snapshot is kept
     /// whether or not history is enabled.
     public func record(_ profile: String?, _ snapshot: Snapshot, session: Int64, enabled: Bool) {
+        #if DEBUG
+        if recordsOff { return }
+        #endif
         guard let profile, !profile.isEmpty else { return }
         task { [self] in
             do {
@@ -179,11 +182,16 @@ public final class TelemetryHistory {
     }
 
     #if DEBUG
+    /// Tests only, set when the model is made and never changed after: record() and recordAll() keep nothing. For app
+    /// tests that drive long simulated time and never read the history (Dec 4 2026: one of them wrote ~600 MB of
+    /// per-record transactions). Never set by the app; false leaves record() exactly as in a release build.
+    public var recordsOff = false
+
     /// Renders and tests only: each (snapshot, session) recorded as record() would record it, in order, the same rows, in a single
     /// transaction (Dec 4 2026: the Data & history renders' 2,000 made-up snapshots, one transaction each, wrote about
     /// 100 KB of journal and pages per snapshot, about 0.6 GB per test run). Never used for real readings.
     public func recordAll(_ profile: String?, _ snapshots: [(snapshot: Snapshot, session: Int64)], enabled: Bool) {
-        guard let profile, !profile.isEmpty, !snapshots.isEmpty else { return }
+        guard !recordsOff, let profile, !profile.isEmpty, !snapshots.isEmpty else { return }
         task { [self] in
             do {
                 let db = try database()
