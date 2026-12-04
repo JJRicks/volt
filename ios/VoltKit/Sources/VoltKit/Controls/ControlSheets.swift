@@ -75,12 +75,14 @@ public struct ChoiceSheetState: Equatable, Sendable {
     }
 
     /// ChoiceSheet.refresh: once the sent change stops waiting, the readback decides: the chosen value closes the sheet,
-    /// anything else is a failure in the row's chip words (Rejected, else Not confirmed).
+    /// anything else is a failure in the row's chip words (Rejected, else Not confirmed), or the gate's words for a
+    /// change it cancelled before sending.
     public mutating func refresh(_ row: ControlPanel.Row) {
         if sent && !row.pending {
             sent = false
             if let target, row.current == target { done = true; return }
-            failure = row.chip == ControlsText.chipRejected ? ControlsText.chipRejected : ControlsText.chipNotConfirmed
+            // A change the gate cancelled while it waited says why (#755 review: the row's words, not a bare Not confirmed).
+            failure = row.dropped ?? (row.chip == ControlsText.chipRejected ? ControlsText.chipRejected : ControlsText.chipNotConfirmed)
             target = nil
         }
     }
