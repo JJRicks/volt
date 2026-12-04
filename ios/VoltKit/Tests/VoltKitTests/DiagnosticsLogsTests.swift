@@ -271,4 +271,25 @@ final class DiagnosticsLogsTests: XCTestCase {
         try Data(count: CrashRecord.MAX_FILE_BYTES + 1).write(to: file)
         XCTAssertNil(CrashRecord.read(file), "too large: not one of ours")
     }
+
+    /// DiagnosticsProvider's snapshots: each write makes its own new file (it used to trap on .atomic with
+    /// .withoutOverwriting, which Foundation doesn't allow together), and only the newest ten, a day at most, stay.
+    func testEachSnapshotIsANewFileAndOldOnesGo() throws {
+        let caches = FileManager.default.temporaryDirectory.appendingPathComponent("snapshots-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: caches) }
+        var files: [URL] = []
+        for i in 0..<12 {
+            let file = try DiagnosticsSnapshots.write("{\"n\": \(i)}\n", in: caches, nowMs: Int64(Date().timeIntervalSince1970 * 1000))
+            XCTAssertEqual(file.lastPathComponent, DiagnosticsSnapshots.NAME)
+            XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "{\"n\": \(i)}\n")
+            XCTAssertFalse(files.contains(file))
+            files.append(file)
+        }
+        let folder = caches.appendingPathComponent(DiagnosticsSnapshots.DIRECTORY)
+        DiagnosticsSnapshots.prune(folder, nowMs: Int64(Date().timeIntervalSince1970 * 1000))
+        XCTAssertLessThanOrEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).count, DiagnosticsSnapshots.KEEP)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: files.last!.path), "the newest stays")
+        DiagnosticsSnapshots.prune(folder, nowMs: Int64(Date().timeIntervalSince1970 * 1000) + DiagnosticsSnapshots.KEEP_MS + 60_000)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).count, 0, "older than a day: gone")
+    }
 }

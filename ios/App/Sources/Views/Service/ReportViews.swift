@@ -90,7 +90,7 @@ struct ReportSheet: View {
                     .padding(.horizontal, 4)
                 VStack(alignment: .leading, spacing: 6) {
                     includeRow
-                    Text(draft.file == nil ? L.reportNoBundle : L.reportDiagnosticsNote)
+                    Text(draft.file == nil ? L.reportNoBundle : L.reportDiagnosticsNoteIos)
                         .font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 4)
@@ -240,16 +240,20 @@ struct ReportShareSheet: UIViewControllerRepresentable {
     let done: (_ completed: Bool) -> Void
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        var items: [Any] = [draft.shareText]
-        if let attachment, let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
-           let file = try? DiagnosticsSnapshots.write(attachment, in: caches, nowMs: Int64(Date().timeIntervalSince1970 * 1000)) {
-            items.append(file)
-        }
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        let items = ReportShareSheet.items(draft, attachment: attachment, caches: caches, nowMs: Int64(Date().timeIntervalSince1970 * 1000))
         let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
         controller.completionWithItemsHandler = { _, completed, _, _ in done(completed) }
         return controller
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+
+    /// What the share sheet gets: the text, then (when included) the file as a fresh snapshot (DiagnosticsSnapshots).
+    static func items(_ draft: ReportDraft, attachment: String?, caches: URL?, nowMs: Int64) -> [Any] {
+        var items: [Any] = [draft.shareText]
+        if let attachment, let caches, let file = try? DiagnosticsSnapshots.write(attachment, in: caches, nowMs: nowMs) { items.append(file) }
+        return items
+    }
 }
 
 extension L {
@@ -262,7 +266,9 @@ extension L {
     static var reportPreview: String { TextCatalog.string("main_report_preview") }
     static var reportPreviewDescription: String { TextCatalog.string("main_report_preview_description") }
     static var reportNoBundle: String { TextCatalog.string("main_report_no_bundle") }
-    static var reportDiagnosticsNote: String { TextCatalog.string("main_report_diagnostics_note") }
+    /// Android's note promises the selected scooter's charging history too, which the iPhone's file doesn't carry yet
+    /// (no charge evidence on the iPhone): this one names only what goes.
+    static var reportDiagnosticsNoteIos: String { TextCatalog.string("ios_report_diagnostics_note") }
     static var reportOpenEmail: String { TextCatalog.string("main_report_open_email") }
     static var reportDiagnosticsTitle: String { TextCatalog.string("main_report_diagnostics_title") }
     static func reportPreviewBody(_ name: String, _ size: String) -> String { TextCatalog.string("main_report_preview_body", name, size) }

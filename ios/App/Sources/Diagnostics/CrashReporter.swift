@@ -55,6 +55,11 @@ enum CrashSignal {
         temp = strdup(path + ".tmp")
         header = Array(version.utf8)
         hadPrevious.initialize(repeating: false, count: 64)
+        // Every static the handler reads is made now: Swift sets a global up on its first use (swift_once), which may
+        // allocate or lock, so none of that may happen inside the handler. backtrace's own first-call setup too.
+        _ = buffer; _ = frames; _ = digits; _ = previous
+        cursor = 0; written = 0
+        _ = backtrace(frames, 1)
         // Volt's own code: the main executable's __TEXT segment.
         if let image = _dyld_get_image_header(0) {
             var size: UInt = 0

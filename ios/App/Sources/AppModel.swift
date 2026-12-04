@@ -81,6 +81,7 @@ final class AppModel: ObservableObject {
         rides.phone = phone
         history = TelemetryHistory(file: (ridesRoot ?? RideController.applicationSupport()).appendingPathComponent("databases/" + TelemetryHistory.NAME))
         let diagnostics = AppModel.diagnosticsFolder(ridesRoot)
+        AppModel.prepareDiagnosticsFolder(diagnostics)
         connectionLog = ConnectionEventLog.open(diagnostics.appendingPathComponent(ConnectionEventLog.FILE_NAME))
         commandLog = CommandLog.open(diagnostics.appendingPathComponent(CommandLog.FILE_NAME))
         store = SavedScooterStore(storage: storage)
