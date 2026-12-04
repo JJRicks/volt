@@ -1109,10 +1109,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             // A session that hasn't read a sign state yet takes the kept one (and the kept current's sign), as a restore
             // does, so a kept unsigned current or power shows its unknown direction (#791 follow-up); the session's own
             // sign state, when it comes, is judged over it as every later reading is.
-            if !powerSign.present {
-                if let state = t.metric("current_sign_state"), let n = state.numericValue, n.isFinite { powerSign.signState(n) }
-                if let current = t.number("current_a"), current.isFinite { powerSign.current(current) }
-            }
+            if !powerSign.present { takeKeptSign(t) }
             refresh()
             return
         }
@@ -1128,14 +1125,25 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let mine = saved()
         driveModeProduct = ModelNames.driveModeLabelProduct(DeviceIdentity(serial: mine?.serial, advertisedPid: mine?.advertisedPid))
         powerSign = PowerSign()
-        if let state = t.metric("current_sign_state"), let n = state.numericValue, n.isFinite { powerSign.signState(n) }
-        if let current = t.number("current_a"), current.isFinite { powerSign.current(current) }
+        takeKeptSign(t)
         switch t.number("lock_status") {
         case 1: panel.restoreLastKnownLock(true)
         case 0: panel.restoreLastKnownLock(false)
         default: break
         }
         refresh()
+    }
+
+    /// PowerSign from kept readings: their sign state, else their current. A kept snapshot doesn't say whether a negative
+    /// current came from the value's own sign bit or from Telemetry still applying an old 0/1 sign after a 254, and
+    /// PowerSign counts only the first kind; so a kept negative is evidence only when nothing kept says a sign state was
+    /// read (#799 r1 P3).
+    private func takeKeptSign(_ t: Telemetry) {
+        if let state = t.metric("current_sign_state"), let n = state.numericValue, n.isFinite {
+            powerSign.signState(n)
+        } else if let current = t.number("current_a"), current.isFinite {
+            powerSign.current(current)
+        }
     }
 
     /// Clear readings history (Android drops the scooter's display cache): the readings kept from before go, and with no
