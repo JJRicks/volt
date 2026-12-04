@@ -32,6 +32,7 @@ final class VoltScaleTests: XCTestCase {
             (VoltType.chargePercent, 60, "ChargingFit.java:70"),
             (VoltType.chargeTileLabel, 12, "DashboardCaption.java:30"),
             (VoltType.chargeTileValue, 21, "ChargingFit.VALUE_SP, DashboardScreen.java:3125"),
+            (VoltType.rideElapsed, 30, "RidesScreen.java:199"),
             (VoltType.speedTitle, 12.5, "MainActivity.java:4845"),
             (VoltType.speedNumber, 42, "MainActivity.java:4847"),
             (VoltType.speedUnit, 14, "MainActivity.java:4848"),

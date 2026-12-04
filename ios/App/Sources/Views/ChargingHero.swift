@@ -20,8 +20,9 @@ struct ChargingHero: View {
     /// The model's photo key (ModelRegistry.photo) and its photo: the charging picture, or the photo, in the stage.
     var photoKey: String? = nil
     var photo: UIImage? = nil
-    /// The screen's width (the wire picture's cable runs off its right edge); 0 when unknown.
-    var screenWidth: CGFloat = 0
+    /// The screen's size (the wire picture's cable runs off its right edge; the picture rests while it's scrolled off
+    /// screen); zero when unknown.
+    var screen: CGSize = .zero
     /// The view is on screen while charging: the picture's pulses and the glow's breathing run.
     var animates: Bool = false
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -37,6 +38,8 @@ struct ChargingHero: View {
     /// The percentage's drawn width, and the stage's left edge on screen (where the cable's run to the edge starts).
     @State private var percentWidth: CGFloat = 0
     @State private var stageLeft: CGFloat = 0
+    /// The stage is on screen (Android's updatePulse: intersectsViewport); scrolled away, the picture and glow rest.
+    @State private var onScreen = true
 
     /// The track's thickness, the tick's reach, and the zone under the percentage: the track, its tick and the photo's gap.
     private static let track = CGFloat(ChargingFit.TRACK_DP), tick = CGFloat(ChargingFit.TICK_DP)
@@ -130,7 +133,7 @@ struct ChargingHero: View {
 
     private func stageView(_ plan: ChargingFit.Plan, _ s: StageLayout) -> some View {
         let dark = scheme == .dark
-        let running = animates && !reduceMotion
+        let running = Self.runs(animates: animates, reduceMotion: reduceMotion, onScreen: onScreen)
         let stageHeight = CGFloat(plan.stageHeight)
         let baseline = s.percentTop + PercentFont.ascender(s.percentSize)
         let left = (width - percentWidth) / 2
@@ -173,7 +176,7 @@ struct ChargingHero: View {
                     .frame(width: width, height: stageHeight + 40)
                 }
                 if let kind = picture, s.box > 0 {
-                    let edge = screenWidth > 0 ? screenWidth - stageLeft : CGFloat.nan
+                    let edge = screen.width > 0 ? screen.width - stageLeft : CGFloat.nan
                     let margin: CGFloat = 24
                     ChargePictureLayer(kind: kind, width: width, floor: s.floor, box: s.box, edge: edge, margin: margin,
                                        watts: display.inputWatts, running: running, dark: dark)
@@ -183,7 +186,20 @@ struct ChargingHero: View {
             }
             .frame(width: width, height: stageHeight, alignment: .topLeading)
         }
-        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { stageLeft = $0 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+            stageLeft = frame.minX
+            onScreen = Self.visible(frame, screen: screen)
+        }
+    }
+
+    /// The picture's pulses and the glow's breathing run while charging shows, motion is allowed (Reduce Motion rests
+    /// them, as Android's animator scale of 0 does) and the stage is on screen (#760 F04, F07).
+    static func runs(animates: Bool, reduceMotion: Bool, onScreen: Bool) -> Bool { animates && !reduceMotion && onScreen }
+
+    /// Whether any of the stage's frame (screen points) is on a screen this size; unknown size: yes.
+    static func visible(_ frame: CGRect, screen: CGSize) -> Bool {
+        guard screen.width > 0, screen.height > 0 else { return true }
+        return frame.intersects(CGRect(origin: .zero, size: screen))
     }
 
     // MARK: pill

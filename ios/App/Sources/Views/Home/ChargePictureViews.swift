@@ -164,6 +164,7 @@ final class ChargePictureUIView: UIView {
                     rest.image = nil
                 }
             }
+            wire.running = running && wire.placement.scale > 0
             live.draw = { [weak wire] ctx in
                 ctx.translateBy(x: 0, y: margin)
                 wire?.drawLive(ctx)
@@ -202,32 +203,45 @@ final class ChargePictureUIView: UIView {
     private var folded: FoldedKey?
 }
 
-/// The layer redrawn each frame while the picture runs (CADisplayLink), or once for a frozen render.
+/// The layer redrawn each frame while the picture runs (CADisplayLink), or once for a frozen render. The link runs only
+/// while it's wanted and the view is in a window: leaving the window invalidates it (#760 F05), and its target is a weak
+/// proxy, so a view dropped by a rebuild is never kept alive by its link.
 final class ChargeLiveView: UIView {
     var draw: ((CGContext) -> Void)?
     private var link: CADisplayLink?
+    private var wanted = false
 
     func run(_ on: Bool) {
+        wanted = on
         #if DEBUG
-        if ChargePictureTour.seconds != nil { link?.invalidate(); link = nil; setNeedsDisplay(); return }
+        if ChargePictureTour.seconds != nil { wanted = false; update(); setNeedsDisplay(); return }
         #endif
-        if on == (link != nil) { if !on { setNeedsDisplay() }; return }
-        if on {
-            let link = CADisplayLink(target: self, selector: #selector(tick))
+        update()
+        // Stopped: one more draw clears the moving layer, leaving the still picture.
+        if !on { setNeedsDisplay() }
+    }
+
+    /// Whether a link runs now (for tests).
+    var linked: Bool { link != nil }
+
+    private func update() {
+        let should = wanted && window != nil
+        if should == (link != nil) { return }
+        if should {
+            let link = CADisplayLink(target: LinkTarget(self), selector: #selector(LinkTarget.tick))
             link.add(to: .main, forMode: .common)
             self.link = link
         } else {
             link?.invalidate()
             link = nil
-            setNeedsDisplay()
         }
     }
 
-    @objc private func tick() { setNeedsDisplay() }
+    fileprivate func tick() { setNeedsDisplay() }
 
-    override func willMove(toWindow newWindow: UIWindow?) {
-        super.willMove(toWindow: newWindow)
-        link?.isPaused = newWindow == nil
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        update()
     }
 
     override func draw(_ rect: CGRect) {
@@ -236,6 +250,12 @@ final class ChargeLiveView: UIView {
     }
 
     deinit { link?.invalidate() }
+
+    private final class LinkTarget: NSObject {
+        weak var view: ChargeLiveView?
+        init(_ view: ChargeLiveView) { self.view = view }
+        @objc func tick() { view?.tick() }
+    }
 }
 
 // MARK: - The wire picture (ChargeWireView)
@@ -249,6 +269,9 @@ final class ChargeWireDrawing: ChargeWireCometSink {
     private var wire: ChargeWire
     private(set) var placement: ChargeWireModels.Placement
     var watts: Double?
+    /// The pulses run (charging on screen, motion allowed). At rest the live layer draws nothing: the still picture
+    /// (ChargeWireView.drawLive), and a later start begins the animation afresh (ChargeWireView.start).
+    var running = false { didSet { if !running { started = false } } }
     private var width: CGFloat = -1, floor: CGFloat = -1, box: CGFloat = -1, edge: CGFloat = .nan
     /// The cable's fade along x in cut-out pixels (both infinite: it runs off the edge).
     private var fadeStart = Double.infinity, fadeEnd = Double.infinity
@@ -512,6 +535,7 @@ final class ChargeWireDrawing: ChargeWireCometSink {
         #else
         let frozen: Double? = nil
         #endif
+        if frozen == nil && !running { return }
         if let frozen {
             // A frozen moment: the mode for its power alone, from time 0 (as ChargePictureValidation draws it).
             t = frozen

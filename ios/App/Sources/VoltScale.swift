@@ -96,6 +96,8 @@ enum VoltType {
     static let chargePercentSign = VoltTypeSpec(.bold, 24, .title)
     /// A charging tile's name (DashboardCaption, DashboardCaption.java:30).
     static let chargeTileLabel = VoltTypeSpec(.regular, 12, .subheadline)
+    /// The live ride card's elapsed clock (RidesScreen.java:199).
+    static let rideElapsed = VoltTypeSpec(.bold, 30, .title)
     /// A charging tile's value: Clean's cap (ChargingFit.VALUE_SP, DashboardScreen.java:3125-3128).
     static let chargeTileValue = VoltTypeSpec(.bold, 21, .title)
     /// A charging tile's value while it waits ("Measuring…"): the same step down as before (22 of 30).

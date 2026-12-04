@@ -109,4 +109,87 @@ final class ChargePictureTests: XCTestCase {
         XCTAssertEqual(photo.alpha(nil), 1)
         XCTAssertEqual(photo.alpha(1.6), 0.72, accuracy: 1e-6)
     }
+    /// A frame of the wire picture's moving layer, drawn into a bitmap (RGBA bytes).
+    private func frame(_ drawing: ChargeWireDrawing) -> [UInt8] {
+        let w = 420, h = 300
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        bytes.withUnsafeMutableBytes { buffer in
+            let ctx = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.translateBy(x: 0, y: CGFloat(h))
+            ctx.scaleBy(x: 1, y: -1)
+            drawing.drawLive(ctx)
+        }
+        return bytes
+    }
+
+    private func wireDrawing() throws -> ChargeWireDrawing {
+        let m = ChargeWireModels.UT5_MAX
+        let cut = try XCTUnwrap(ChargePictureAsset.image(m.key + "_charge", m.width, m.height))
+        let drawing = ChargeWireDrawing(model: m, cut: cut, dark: true)
+        _ = drawing.place(width: 358, floor: 220, box: 160, edge: .nan)
+        return drawing
+    }
+
+    /// #760 F04: with Reduce Motion (the picture not running) the moving layer draws nothing, whatever the power or the
+    /// time: the still picture, as ChargeWireView.drawLive draws it at rest. Running, the pulses move.
+    func testReduceMotionDrawsTheStillPicture() throws {
+        #if DEBUG
+        ChargePictureTour.seconds = nil
+        ChargePictureTour.watts = nil
+        #endif
+        let drawing = try wireDrawing()
+        drawing.running = false
+        drawing.watts = 60
+        let first = frame(drawing)
+        Thread.sleep(forTimeInterval: 0.4)
+        drawing.watts = 400
+        let second = frame(drawing)
+        XCTAssertEqual(first, second, "the same frame at another power and time")
+        XCTAssertTrue(first.allSatisfy { $0 == 0 }, "nothing moving over the baked picture")
+        drawing.running = true
+        let a = frame(drawing)
+        Thread.sleep(forTimeInterval: 0.4)
+        let b = frame(drawing)
+        XCTAssertNotEqual(a, b, "running, the pulses move")
+    }
+
+    /// The pulses and the glow run only while charging shows, motion is allowed and the stage is on screen (#760 F04, F07).
+    func testThePictureRunsOnlyOnScreenWithMotion() {
+        XCTAssertTrue(ChargingHero.runs(animates: true, reduceMotion: false, onScreen: true))
+        XCTAssertFalse(ChargingHero.runs(animates: true, reduceMotion: true, onScreen: true), "Reduce Motion rests it")
+        XCTAssertFalse(ChargingHero.runs(animates: true, reduceMotion: false, onScreen: false), "scrolled away, it rests")
+        XCTAssertFalse(ChargingHero.runs(animates: false, reduceMotion: false, onScreen: true), "not charging on screen")
+        let screen = CGSize(width: 390, height: 844)
+        XCTAssertTrue(ChargingHero.visible(CGRect(x: 16, y: 300, width: 358, height: 200), screen: screen))
+        XCTAssertTrue(ChargingHero.visible(CGRect(x: 16, y: -150, width: 358, height: 200), screen: screen), "partly scrolled up: still on screen")
+        XCTAssertFalse(ChargingHero.visible(CGRect(x: 16, y: -260, width: 358, height: 200), screen: screen), "scrolled past")
+        XCTAssertTrue(ChargingHero.visible(CGRect(x: 16, y: -260, width: 358, height: 200), screen: .zero), "an unknown screen counts as on")
+    }
+
+    /// #760 F05: the display link runs only while wanted and in a window; leaving the window invalidates it, and its
+    /// weak target never keeps a dropped view alive.
+    func testTheDisplayLinkLeavesWithItsWindow() {
+        let view = ChargeLiveView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        view.run(true)
+        XCTAssertFalse(view.linked, "no window: no link")
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+        window.addSubview(view)
+        XCTAssertTrue(view.linked)
+        view.removeFromSuperview()
+        XCTAssertFalse(view.linked, "out of the window: invalidated")
+        window.addSubview(view)
+        XCTAssertTrue(view.linked, "back in the window while still wanted")
+        view.run(false)
+        XCTAssertFalse(view.linked)
+        weak var dropped: ChargeLiveView?
+        autoreleasepool {
+            let other = ChargeLiveView(frame: .zero)
+            window.addSubview(other)
+            other.run(true)
+            dropped = other
+            other.removeFromSuperview()
+        }
+        XCTAssertNil(dropped, "a dropped view goes, link and all")
+    }
 }
