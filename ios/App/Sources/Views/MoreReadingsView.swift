@@ -35,7 +35,8 @@ struct ReadingsSection: View {
 
     var body: some View {
         let groups = connection.readings.groups
-        let shown = groups.map { g in (name: g.name, metrics: g.metrics.filter { choices.pinned.map { p in $0.key == p } ?? matches($0) }) }
+        let pinned = choices.pinned
+        let shown = groups.map { g in (name: g.name, metrics: g.metrics.filter { m in pinned.map { m.key == $0 } ?? matches(m) }) }
         let count = shown.reduce(0) { $0 + $1.metrics.count }
         VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
             // A pinned reading's name stands in the field until the owner types there (StatsScreen.pinned).
