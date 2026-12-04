@@ -33,6 +33,8 @@ extension AppModel {
     /// Starts the check on the connected scooter; the words to show when it can't start, or nil once it runs.
     func startCompatibilityCheck() -> String? {
         guard let c = connection else { return TextCatalog.string("ble_connect_first") }
+        // Until the ride library has opened (and resumed any ride it recovers), a ride may still be about to record.
+        if rides.awaitingLibrary && !c.isSimulated { return L.serviceStarting }
         return c.startCheck(recording: checkBlockedByRecording)
     }
 
@@ -48,7 +50,7 @@ extension AppModel {
     var compatibilityCheckAllowed: Bool {
         guard let c = connection, c.phase == .ready, !c.checking else { return false }
         if c.isSimulated { return true }
-        return !checkBlockedByRecording && c.session?.pendingChange == nil
+        return !checkBlockedByRecording && !rides.awaitingLibrary && c.session?.pendingChange == nil
     }
 
     /// The Model ID Volt should offer to check now, or nil (MainActivity.maybeInviteReport, given a settled connection):
