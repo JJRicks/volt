@@ -70,13 +70,13 @@ final class RidesArea: VoltArea {
             router.path = [.ride, .recording]
         }
         r.scene(where: { ($0.hasPrefix("rides-") && $0 != "rides-all") || $0 == "home-recording" || $0 == "home-undo" || $0 == "riding-undo"
-                         || $0 == "phone-sensors-recording" || $0 == "home-just-back" },
+                         || $0 == "phone-sensors-recording" || $0 == "home-just-back" || $0.hasPrefix("home-fade-") },
                 savedScooters: true, options: { screen in
             try? FileManager.default.removeItem(at: ridesRoot)
             return AreaRegistry.ModelOptions(ridesRoot: ridesRoot) { model in
                 if screen == "rides-three" || screen == "rides-loading" { RenderRides.seed(ridesRoot) }
                 // Home's Just back: the newest ride ended 12 minutes ago, with its phone journal's route.
-                if screen == "home-just-back" {
+                if screen == "home-just-back" || screen == "home-fade-close" || screen == "home-fade-ride" {
                     RenderRides.seedHistory(ridesRoot, newestAgoMs: 26 * 60_000)
                     RenderPhoneHardware.seedPhoneRide(ridesRoot)
                 }
@@ -101,8 +101,8 @@ final class RidesArea: VoltArea {
             let pushes = Timer(timeInterval: 1, repeats: true) { _ in
                 odometer += 1
                 // Home's recording moment: a speed that changes, so its ribbon draws a line (RecordingFit.trace).
-                let speed = s == "home-undo" || s == "riding-undo" || s == "home-just-back" ? 0
-                    : s == "home-recording" ? Int(184 + 70 * sin(Double(odometer) / 6)) : 184
+                let parked = s == "home-undo" || s == "riding-undo" || s == "home-just-back" || s == "home-fade-close" || s == "home-fade-ride"
+                let speed = parked ? 0 : s == "home-recording" ? Int(184 + 70 * sin(Double(odometer) / 6)) : 184
                 transport?.ride(speedTenths: speed, odometerTenths: odometer)
                 model.rides.linkChanged()
             }
@@ -112,6 +112,13 @@ final class RidesArea: VoltArea {
             // riding-undo: the too-short ride's Undo bar over riding mode, at the top (ShortRideUndoBar's atTop).
             if s == "riding-undo" { at(2) { RidingHost.shared.open(model) } }
             if s.hasSuffix("-undo") { at(3) { model.rides.stop() } }
+            // Home's crossfades (held part way by -voltFadeAt): Just back closed by its X, a ride starting over it, and the
+            // recording handing off to its ride's Just back.
+            if s == "home-fade-close" {
+                at(6) { UserDefaults.standard.set(model.rides.rides.first?.id ?? "", forKey: PrefsRegistry.App.homeJustBackDismissed.name) }
+            }
+            if s == "home-fade-ride" || s == "home-fade-handoff" { at(s == "home-fade-ride" ? 6 : 1.5) { model.rides.start() } }
+            if s == "home-fade-handoff" { at(26) { model.rides.stop() } }
         }
         #endif
     }

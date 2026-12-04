@@ -28,7 +28,7 @@ struct RangeEstimateRow: View {
         .buttonStyle(.plain)
         .accessibilityLabel(L.rangeRowDescription(value))
         .accessibilityIdentifier("scooter-range-estimate")
-        .sheet(isPresented: $choosing) { RangeSourceSheetView() }
+        .sheet(isPresented: $choosing) { RangeSourceSheetView().voltPageRows() }
         #if DEBUG
         .background { if RangeSourceRenders.scrollsToRow { RenderScrollIntoSight() } }
         .onAppear { if RangeSourceRenders.opensSheet { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { choosing = true } } }

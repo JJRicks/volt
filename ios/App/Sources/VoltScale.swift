@@ -37,6 +37,8 @@ enum VoltType {
     static let rowTitle = VoltTypeSpec(.medium, 15, .body)
     /// A row's value beside its name ("Low", "2 s": Ui.java:670).
     static let rowValue = VoltTypeSpec(.regular, 14, .subheadline)
+    /// Battery & charging's charge limit value (ControlsScreen.emphasizeLimit: the row value, semibold).
+    static let limitValue = VoltTypeSpec(.semibold, 14, .subheadline)
     /// Ui.caption (Ui.java:215): muted detail lines, notes, status lines.
     static let caption = VoltTypeSpec(.regular, 12, .footnote)
     /// Ui.sectionLabel (Ui.java:290): small capitals, tracked (VoltType.sectionTracking).
@@ -50,6 +52,10 @@ enum VoltType {
     static let tag = VoltTypeSpec(.semibold, 11, .caption)
     /// The red Simulation · Exit banner (MainActivity.java:814).
     static let banner = VoltTypeSpec(.bold, 12, .headline)
+    /// Battery & charging's charge invite card: its title (14 sp semibold) and second line (12.5 sp caption)
+    /// (MainActivity.chargeInviteBanner).
+    static let inviteTitle = VoltTypeSpec(.semibold, 14, .subheadline)
+    static let inviteBody = VoltTypeSpec(.regular, 12.5, .footnote)
 
     // Home (DashboardScreen.java).
     /// The status line above the name (DashboardScreen.java:687).

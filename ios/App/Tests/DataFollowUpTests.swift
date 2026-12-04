@@ -166,4 +166,42 @@ final class DataFollowUpTests: XCTestCase {
         for cue in [DataDriveMode.Cue.sport, .eco, .walk] { XCTAssertEqual(DataDriveMode.color(cue, live: false), VoltPalette.muted) }
         XCTAssertNil(DataDriveMode.color(.other, live: true))
     }
+
+    /// #779 r1 F04/F11: kept readings keep their own times through a restore and the next session's adopt; one the new
+    /// session doesn't report still reads its own "Last seen", not one shared time.
+    func testKeptReadingsKeepTheirOwnTimesThroughASession() throws {
+        let snapshot: Int64 = 1_764_800_000_000, older: Int64 = 1_764_790_000_000
+        model.showIdle(scooter.id)
+        let idle = try XCTUnwrap(model.connection)
+        idle.restore(LastKnownReadings(capturedWallMs: snapshot, entries: [
+            .init(key: "battery_percent", value: "41 %", number: 41, sourceCmd: 0x72, capturedWallMs: snapshot),
+            .init(key: "voltage_v", value: "50.1 V", number: 50.1, sourceCmd: 0x72, capturedWallMs: older)]))
+        let volts = try XCTUnwrap(idle.readings.groups.flatMap(\.metrics).first { $0.key == "voltage_v" })
+        XCTAssertEqual(idle.readingWallMs(volts), older, "its own time, not the snapshot's")
+        XCTAssertEqual(DataReadings(idle)["voltage_v"]?.capturedWallMs, older)
+        model.dropConnection()
+
+        _ = model.connect(scooter.id)
+        run(5_000)
+        let c = try XCTUnwrap(model.connection)
+        XCTAssertEqual(c.phase, .ready)
+        let unreported = try XCTUnwrap(c.diagnosticMetrics.first { $0.value == nil && HistoryCatalog.metric($0.key) != nil }?.key)
+        c.restore(LastKnownReadings(capturedWallMs: snapshot, entries: [
+            .init(key: unreported, value: "42", number: 42, sourceCmd: 0x70, capturedWallMs: older)]))
+        let shown = try XCTUnwrap(c.readings.groups.flatMap(\.metrics).first { $0.key == unreported })
+        XCTAssertEqual(c.readingWallMs(shown), older, "a late kept reading keeps its own time under the session")
+    }
+
+    /// #779 r1 F07: Data & history is Data's own page; an absence judged there (Volt back in front after ten seconds)
+    /// resets the stored section, and Data shows it on return.
+    func testDataShowsASectionResetWhileOnDataAndHistory() {
+        let choices = DataChoices(settings: settings)
+        choices.section = "Charts"
+        DataChoices.markAway(settings, nowMs: 1_000, boot: 7)
+        DataChoices.expireSection(settings, retainActive: true, nowMs: 20_000, boot: 7)
+        DataChoices.markActive(settings)
+        XCTAssertEqual(choices.section, "Charts", "Data's page isn't showing yet")
+        choices.returned(nowMs: 21_000, boot: 7)
+        XCTAssertEqual(choices.section, "Overview", "back on Data: the reset section")
+    }
 }
