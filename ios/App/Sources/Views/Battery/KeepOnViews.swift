@@ -98,11 +98,6 @@ private struct EstimateTipLines: View {
     @ObservedObject var charges: ChargeRecordingController
     let minutesLeft: Double?
     let shown: Bool
-    @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var router: Router
-    @State private var sheet: EstimateTipSheet?
-    @State private var after: EstimateTipAfter?
-    @State private var asking = false
     /// The suggestion is inside the scroll view's visible bounds (at least half of it).
     @State private var inView = false
     @State private var showing: ChargeEstimateTip.Tip?
@@ -112,7 +107,7 @@ private struct EstimateTipLines: View {
         VStack(spacing: 0) {
             if let back { KeepOnLine(set: KeepOnCharging.hours(KeepOnCharging.raisedValue), back: back).transition(.opacity) }
             if let tip = showing {
-                Button { open(tip) } label: {
+                Button { tips.open(tip) } label: {
                     // The narrow-label ladder: the full words where they fit, else the short ones.
                     ViewThatFits(in: .horizontal) {
                         tipLabel(tip, EstimateTipText.words(tip)).fixedSize()
@@ -147,22 +142,10 @@ private struct EstimateTipLines: View {
         .onReceive(tips.objectWillChange) { DispatchQueue.main.async { refresh() } }
         #if DEBUG
         .onAppear {
-            if shown && KeepOnRenders.showsTip { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { sheet = .keepOn } }
-            if shown && KeepOnRenders.opensEstimateTip { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if let showing { open(showing) } } }
+            if shown && KeepOnRenders.showsTip { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { tips.sheet = .keepOn } }
+            if shown && KeepOnRenders.opensEstimateTip { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if let showing { tips.open(showing) } } }
         }
         #endif
-        .sheet(item: $sheet, onDismiss: finish) { which in
-            switch which {
-            case .keepOn:
-                KeepOnTipSheet(hours: hub.lockHours, turnOn: { hub.tipAnswered(turnOn: true) }, notNow: { hub.tipAnswered(turnOn: false) })
-            case .record:
-                RecordTipSheet(charges: charges, close: { after = $0; sheet = nil })
-            case let .charger(family, files, offered):
-                ChargerTipSheet(family: family, files: files, action: { chargerAction(family, files, offered) },
-                                close: { after = $0; sheet = nil })
-            }
-        }
-        .sheet(isPresented: $asking) { RecordChargeSheet(model: model, charges: charges) }
     }
 
     /// DashboardScreen.ChargingHero.showTip: Keep the scooter on's suggestion, else the charger tip, else the record tip.
@@ -174,46 +157,6 @@ private struct EstimateTipLines: View {
         if next != showing { showing = next }
     }
 
-    /// DashboardScreen.openTip: the sheet for this tip. The charger tip shows only for a charger Volt can name: a run that
-    /// lapsed just before the tap opens nothing (the next look takes the tip away).
-    private func open(_ tip: ChargeEstimateTip.Tip) {
-        guard sheet == nil else { return }
-        switch tip {
-        case .keepOn: sheet = .keepOn
-        case .noRecordings: sheet = .record
-        case .otherCharger:
-            guard let family = tips.chargerFamily() else { refresh(); return }
-            let files = tips.chargerFiles()
-            sheet = .charger(family, files: files, offered: files ? charges.active?.startedMono : nil)
-        }
-    }
-
-    /// DashboardScreen.chargerTipAction: the main button, as the sheet offered it when it opened. Nil closes the sheet;
-    /// words stay on it (why nothing happened).
-    private func chargerAction(_ family: ChargeSessionStore.Charger, _ files: Bool, _ offered: Int64?) -> String? {
-        let profile = model.activeScooter?.id.uuidString
-        if files || tips.chargerFiles() {
-            // Save this recording: the one offered, even if the run has lapsed since; never starts one.
-            return charges.fileAs(family, profile: profile, offered: files ? offered : nil) ? nil : L.chargerTipNotSaved
-        }
-        if charges.recording { return nil }
-        if let unavailable = charges.unavailable() { return unavailable }
-        _ = charges.start(charger: family)
-        return nil
-    }
-
-    /// After the sheet has gone: the charger question, the page, or the tip hidden for good (then gone with motion).
-    private func finish() {
-        guard let next = after else { refresh(); return }
-        after = nil
-        switch next {
-        case .record: asking = true
-        case .history: router.path.append(Route.batteryHistory)
-        case let .hide(tip): tips.hide(tip)
-        }
-        refresh()
-    }
-
     private func tipLabel(_ tip: ChargeEstimateTip.Tip, _ words: String) -> some View {
         Label { Text(words) } icon: { Image(systemName: EstimateTipText.symbol(tip)) }
             .font(VoltType.caption.font.weight(.semibold))
@@ -221,6 +164,68 @@ private struct EstimateTipLines: View {
             .padding(.vertical, 6)
             .padding(.horizontal, 10)
             .contentShape(Rectangle())
+    }
+}
+
+/// Home's host for the tips' sheets (Android keeps them as Home's dialog): on Home itself, so a sheet stays open when its
+/// tip goes (a recording starting, the charging view's rows changing) or the charging view is rebuilt.
+struct EstimateTipSheetHost: ViewModifier {
+    @EnvironmentObject private var model: AppModel
+
+    func body(content: Content) -> some View {
+        content.modifier(EstimateTipSheets(tips: model.estimateTips, hub: model.keepOn, charges: model.charges, model: model))
+    }
+}
+
+private struct EstimateTipSheets: ViewModifier {
+    @ObservedObject var tips: EstimateTips
+    @ObservedObject var hub: KeepOnHub
+    @ObservedObject var charges: ChargeRecordingController
+    let model: AppModel
+    @EnvironmentObject private var router: Router
+    @State private var asking = false
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $tips.sheet, onDismiss: finish) { which in
+                switch which {
+                case .keepOn:
+                    KeepOnTipSheet(hours: hub.lockHours, turnOn: { hub.tipAnswered(turnOn: true) }, notNow: { hub.tipAnswered(turnOn: false) })
+                case .record:
+                    RecordTipSheet(charges: charges, close: { tips.after = $0; tips.sheet = nil })
+                case let .charger(family, files, offered):
+                    ChargerTipSheet(family: family, files: files, action: { chargerAction(family, files, offered) },
+                                    close: { tips.after = $0; tips.sheet = nil })
+                }
+            }
+            // Record this charge's question over Home; a refused or failed start is said on Home (Android's toast).
+            .sheet(isPresented: $asking) { RecordChargeSheet(model: model, charges: charges, refused: { model.rides.notify($0) }) }
+    }
+
+    /// DashboardScreen.chargerTipAction: the main button, as the sheet offered it when it opened. Nil closes the sheet
+    /// (what went wrong said on Home, as Android's toast); words stay on it (why it can't record now).
+    private func chargerAction(_ family: ChargeSessionStore.Charger, _ files: Bool, _ offered: Int64?) -> String? {
+        let profile = model.activeScooter?.id.uuidString
+        if files || tips.chargerFiles() {
+            // Save this recording: the one offered, even if the run has lapsed since; never starts one.
+            if !charges.fileAs(family, profile: profile, offered: files ? offered : nil) { model.rides.notify(L.chargerTipNotSaved) }
+            return nil
+        }
+        if charges.recording { return nil }
+        if let unavailable = charges.unavailable() { return unavailable }
+        if !charges.start(charger: family) { model.rides.notify(charges.statusText) }
+        return nil
+    }
+
+    /// After the sheet has gone: the charger question, the page, or the tip hidden for good (then gone with motion).
+    private func finish() {
+        guard let next = tips.after else { return }
+        tips.after = nil
+        switch next {
+        case .record: asking = true
+        case .history: router.path.append(Route.batteryHistory)
+        case let .hide(tip): tips.hide(tip)
+        }
     }
 }
 

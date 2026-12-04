@@ -522,8 +522,10 @@ final class ChargeRecordingController: ObservableObject {
 
     /// Export charge recordings (exportChargeRecordings): this scooter's journals as Android's JSON, in a temporary file
     /// the completion hands to the share sheet and must remove. Nil to the completion with the reason as the status.
+    /// `prepare` (Email to Volt's rename and compression) runs off the main thread before the completion, with the export
+    /// still in progress, so no second export can clear the folder under it; nil from it is a failed export.
     @discardableResult
-    func export(profile: String?, completion: @escaping (URL?) -> Void) -> Bool {
+    func export(profile: String?, prepare: ((URL) -> URL?)? = nil, completion: @escaping (URL?) -> Void) -> Bool {
         guard storageReady, !recording, !exporting, let profile, !profile.isEmpty else { return false }
         exporting = true
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("charge-exports", isDirectory: true)
@@ -544,11 +546,19 @@ final class ChargeRecordingController: ObservableObject {
                 if let file { try? FileManager.default.removeItem(at: file) }
                 file = nil; refusal = L.chargeExportFailed
             }
-            DispatchQueue.main.async {
-                guard let self else { if let file { try? FileManager.default.removeItem(at: file) }; return }
-                self.exporting = false
-                if let refusal { self.setStatus(refusal) }
-                completion(file)
+            let finish = { (file: URL?, refusal: String?) in
+                DispatchQueue.main.async {
+                    guard let self else { Self.removeExport(file); return }
+                    self.exporting = false
+                    if let refusal { self.setStatus(refusal) }
+                    completion(file)
+                }
+            }
+            guard let prepare, let written = file else { finish(file, refusal); return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let ready = prepare(written)
+                if ready == nil { Self.removeExport(written) }
+                finish(ready, ready == nil ? L.chargeExportFailed : nil)
             }
         }
         return true

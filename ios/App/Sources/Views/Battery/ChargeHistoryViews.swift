@@ -481,6 +481,8 @@ struct ChargeShareSheet: UIViewControllerRepresentable {
 struct RecordChargeSheet: View {
     let model: AppModel
     @ObservedObject var charges: ChargeRecordingController
+    /// Where a refused or failed start is said when the page's status line isn't on screen (Home's question).
+    var refused: ((String) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     /// Only an explicit preference is pre-selected: an Automatic guess never becomes a label in one tap.
     @State private var selected: ChargeSessionStore.Charger?
@@ -548,7 +550,7 @@ struct RecordChargeSheet: View {
         dismiss()
         // An open question never starts another scooter's recording.
         guard let opened = profileAtOpen, opened == model.activeScooter?.id.uuidString else { return }
-        charges.start(charger: selected)
+        if !charges.start(charger: selected) { refused?(charges.statusText) }
     }
 }
 

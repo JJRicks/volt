@@ -41,6 +41,36 @@ final class EstimateTipTests: XCTestCase {
         XCTAssertFalse(L.chargerTipText.isEmpty || L.chargerTipNotSaved.isEmpty)
     }
 
+    // MARK: the charger tip's freshness (#817 r1 F01)
+
+    /// At a 10 s battery poll the tip holds between frames: charging and the battery's temperature count for their display
+    /// freshness (15 s, Android's liveCharge), not the recorder's 5 s; once the poll stops it goes.
+    func testTheChargerTipHoldsBetweenTenSecondBatteryPolls() {
+        typealias Store = ChargeSessionStore
+        func frame(_ at: Int64, temperature: Double = 25) -> Store.Frame {
+            Store.Frame(wall: 1_800_000_000_000 + at, mono: at, state: Store.Value(1, mono: at, source: 0x90),
+                        soc: Store.Value(60, mono: at, source: 0x90), voltage: Store.Value(50.4, mono: at, source: 0x90),
+                        current: Store.Value(-6.2, mono: at, source: 0x90), temperature: Store.Value(temperature, mono: at, source: 0x90))
+        }
+        func shows(_ f: Store.Frame, _ now: Int64) -> Bool {
+            EstimateTips.shows(f, now: now, sustained: true, family: .highSpeed, recording: false, source: nil, slowed: false)
+        }
+        let poll: Int64 = 1_000_000
+        for after in stride(from: Int64(0), through: 9_000, by: 1_000) {
+            XCTAssertTrue(shows(frame(poll), poll + after), "\(after) ms after a frame, before the next poll")
+        }
+        XCTAssertFalse(Store.fresh(frame(poll).state, poll + 9_000), "the recorder's own window would have dropped it")
+        XCTAssertTrue(shows(frame(poll), poll + 15_000))
+        XCTAssertFalse(shows(frame(poll), poll + 15_001), "no frame for longer than the display keeps it: gone")
+        // The temperature counts by the same window: too hot for a high-speed charge to learn, 9 s after the frame.
+        XCTAssertFalse(shows(frame(poll, temperature: 45), poll + 9_000))
+        // Never ahead of now, never without a value.
+        XCTAssertFalse(EstimateTips.live(Store.Value(1, mono: poll + 1, source: 0x90), "charging_state", poll))
+        XCTAssertFalse(EstimateTips.live(Store.Value(nil, mono: poll, source: 0x90), "charging_state", poll))
+        XCTAssertFalse(EstimateTips.shows(frame(poll), now: poll, sustained: false, family: .highSpeed, recording: false, source: nil,
+                                          slowed: false), "no sustained run: no tip")
+    }
+
     // MARK: Email to Volt
 
     func testTheEmailsWords() {

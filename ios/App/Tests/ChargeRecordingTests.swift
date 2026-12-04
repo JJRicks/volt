@@ -435,6 +435,34 @@ final class ChargeRecordingTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), Data(try library.exportJson(scooter.id.uuidString).json.utf8))
         ChargeRecordingController.removeExport(file)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        // Email to Volt: prepared (renamed, compressed when large) while the export still counts as running, so a second
+        // export can't clear the folder under it (#817 r1).
+        let started = DispatchSemaphore(value: 0), gate = DispatchSemaphore(value: 0)
+        var prepared: URL?
+        let ready = expectation(description: "prepared")
+        XCTAssertTrue(charges.export(profile: scooter.id.uuidString, prepare: { started.signal(); gate.wait(); return ChargeEmail.prepare($0) }) {
+            prepared = $0; ready.fulfill()
+        })
+        XCTAssertEqual(started.wait(timeout: .now() + 60), .success)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertTrue(charges.exporting, "still exporting while it is prepared")
+        XCTAssertFalse(charges.export(profile: scooter.id.uuidString) { _ in XCTFail("refused while the email is prepared") })
+        gate.signal()
+        wait(for: [ready], timeout: 60)
+        XCTAssertFalse(charges.exporting)
+        let mailed = try XCTUnwrap(prepared)
+        XCTAssertEqual(mailed.lastPathComponent, ChargeSend.NAME)
+        XCTAssertEqual(try Data(contentsOf: mailed), Data(try library.exportJson(scooter.id.uuidString).json.utf8))
+        ChargeRecordingController.removeExport(mailed)
+        // Preparing failed: nothing is handed on, nothing is left, and the reason is the status.
+        var failed: URL?? = .none
+        let refused = expectation(description: "prepare failed")
+        var written: URL?
+        XCTAssertTrue(charges.export(profile: scooter.id.uuidString, prepare: { written = $0; return nil }) { failed = .some($0); refused.fulfill() })
+        wait(for: [refused], timeout: 60)
+        XCTAssertEqual(failed, .some(nil))
+        XCTAssertEqual(charges.statusText, L.chargeExportFailed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(written).deletingLastPathComponent().path))
         // Clear: the recordings and what they taught go; the estimate's setup learns nothing from them any more.
         let cleared = expectation(description: "clear")
         XCTAssertTrue(charges.clear(profile: scooter.id.uuidString) { cleared.fulfill() })

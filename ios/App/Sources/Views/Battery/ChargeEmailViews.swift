@@ -38,7 +38,7 @@ struct ChargeEmail: Identifiable {
         ModelRegistry.modelLineWithId(simulated ? nil : descriptor)
     }
 
-    /// An export made ready to attach, off the main thread: renamed to the attachment's own name, then compressed when it
+    /// An export made ready to attach, off the main thread (ChargeRecordingController.export's prepare): renamed to the attachment's own name, then compressed when it
     /// is over 25 MB (ChargeSend.prepare). Nil when it couldn't be prepared (nothing it made is left).
     static func prepare(_ export: URL) -> URL? {
         let named = export.deletingLastPathComponent().appendingPathComponent(ChargeSend.NAME)
@@ -105,6 +105,9 @@ struct ChargeSendCard: View {
     let say: (String) -> Void
     @State private var mail: ChargeEmail?
     @State private var share: ChargeEmail?
+    /// Whether the page is still on screen when the export is ready (a reference: the completion outlives this view).
+    @State private var page = PageLife()
+    final class PageLife { var gone = false }
 
     var body: some View {
         let profile = model.activeScooter?.id.uuidString
@@ -125,6 +128,8 @@ struct ChargeSendCard: View {
                 .padding(.horizontal, 4)
                 .accessibilityIdentifier("charge-send-note")
         }
+        .onAppear { page.gone = false }
+        .onDisappear { page.gone = true }
         .sheet(item: $mail, onDismiss: { ChargeRecordingController.removeExport(mail?.file) }) { email in
             ChargeMailDraft(email: email) { sent in finished(email, sent); mail = nil }.ignoresSafeArea()
         }
@@ -140,16 +145,14 @@ struct ChargeSendCard: View {
         let line = ChargeEmail.modelLine(model.connection?.session?.descriptor ?? model.homeDescriptor,
                                          simulated: model.connection?.isSimulated == true)
         let version = AppModel.appVersion
-        let started = charges.export(profile: profile) { file in
-            guard let file else { say(charges.statusText); return }
-            DispatchQueue.global(qos: .userInitiated).async {
-                let ready = ChargeEmail.prepare(file)
-                DispatchQueue.main.async {
-                    guard let ready else { ChargeRecordingController.removeExport(file); say(L.chargeExportFailed); return }
-                    let email = ChargeEmail(file: ready, version: version, model: line)
-                    if MFMailComposeViewController.canSendMail() { mail = email } else { share = email }
-                }
-            }
+        let page = self.page
+        // Prepared (renamed, compressed over 25 MB) while the export still counts as running (#817 r1).
+        let started = charges.export(profile: profile, prepare: ChargeEmail.prepare) { ready in
+            // The page went while it was prepared: nothing opens, and the file goes (#817 r1).
+            if page.gone { ChargeRecordingController.removeExport(ready); return }
+            guard let ready else { say(charges.statusText); return }
+            let email = ChargeEmail(file: ready, version: version, model: line)
+            if MFMailComposeViewController.canSendMail() { mail = email } else { share = email }
         }
         if !started && charges.recording { say(L.chargeSendBusy) }
     }

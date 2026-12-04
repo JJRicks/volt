@@ -19,18 +19,22 @@ final class EstimateTips: ObservableObject {
     @Published private(set) var counted: (profile: String, revision: Int, saved: Bool?)?
     private var counting: (profile: String, revision: Int)?
     /// Renders and tests (ScooterService.chargerTipForTest): the charger tip as if a far-off run named this charger (the
-    /// simulation never runs the rule), and as if an automatic recording guessing the charger were running.
+    /// simulation never runs the rule), and as if an automatic recording guessing the charger were running (KeepOnArea's
+    /// estimate-tip scenes).
     var chargerForTest: Store.Charger?
     var filesForTest = false
 
-    init(model: AppModel) {
-        self.model = model
-        #if DEBUG
-        // Renders: -voltChargerTip STOCK|HIGH_SPEED shows the charger tip on the simulation; -voltChargerTipFiles YES as
-        // if an automatic recording guessing the charger were running.
-        chargerForTest = UserDefaults.standard.string(forKey: "voltChargerTip").flatMap(Store.Charger.init(rawValue:))
-        filesForTest = UserDefaults.standard.bool(forKey: "voltChargerTipFiles")
-        #endif
+    /// The tip sheet open on Home and what follows it once it has gone (EstimateTipSheetHost presents them).
+    @Published var sheet: EstimateTipSheet?
+    var after: EstimateTipAfter?
+
+    init(model: AppModel) { self.model = model }
+
+    /// Android's liveCharge: a battery reading counts while younger than its display freshness window
+    /// (TelemetryHistory.freshnessMs, 15 s for the battery's), so a 10 s poll never blinks the tip between frames.
+    static func live(_ value: Store.Value?, _ key: String, _ now: Int64) -> Bool {
+        guard let value, let v = value.value, v.isFinite, value.mono > 0, now >= value.mono else { return false }
+        return now - value.mono <= HistoryCatalog.freshnessMs(key)
     }
 
     // MARK: the charger tip's run (ScooterService.updateChargerDetection's chargerHint.observe)
@@ -40,10 +44,12 @@ final class EstimateTips: ObservableObject {
     func observe(_ f: ChargeRecordingController.Facts) {
         guard let profile = f.profile, !f.simulating else { hint.reset(); return }
         guard let frame = f.frame else { hint.disconnected(); return }
+        // Only the active scooter's own ready link, with a live charging state (updateChargerDetection's early returns).
         let now = f.mono
-        // The battery's readings from one frame (voltage and current read together), fresh.
-        let paired = Store.fresh(frame.soc, now) && Store.fresh(frame.voltage, now) && Store.fresh(frame.current, now)
-            && frame.voltage?.mono == frame.current?.mono
+        guard f.linkedToActive, Self.live(frame.state, "charging_state", now) else { return }
+        // The battery's readings from one frame (voltage and current read together), live.
+        let paired = Self.live(frame.soc, "battery_percent", now) && Self.live(frame.voltage, "voltage_v", now)
+            && Self.live(frame.current, "current_a", now) && frame.voltage?.mono == frame.current?.mono
         let curves = model?.charges.snapshot?.curves
         hint.observe(profile: profile, charging: frame.state?.value == 1, soc: paired ? frame.soc?.value : nil,
                      volts: paired ? frame.voltage?.value : nil, amps: paired ? frame.current?.value : nil,
@@ -64,16 +70,21 @@ final class EstimateTips: ObservableObject {
         // Held while the charges' answer is refreshed (a recording just stopped): no tip flashes in and out.
         if model.charges.loading { return false }
         let now = self.now
-        let f = model.chargeFacts()
-        guard let frame = f.frame else { return false }
-        let charging = Store.fresh(frame.state, now) && frame.state?.value == 1
-        let batteryC = Store.fresh(frame.temperature, now) ? frame.temperature?.value : nil
         let recording = model.charges.recording
         let a = model.charges.active
         let source = recording && a?.profile == profile && a?.automatic == true ? a?.labelSource : nil
         let slowed = model.connection?.chargeEstimator?.slowdownState(now).slowed ?? false
-        return RecordChargerHint.show(charging, hint.sustained(profile, now), recording, source, hint.otherFamily(profile, now), slowed,
-                                      Store.learnsAtTemperature(.highSpeed, batteryC))
+        return Self.shows(model.chargeFacts().frame, now: now, sustained: hint.sustained(profile, now), family: hint.otherFamily(profile, now),
+                          recording: recording, source: source, slowed: slowed)
+    }
+
+    /// RecordChargerHint.show on this frame: charging and the battery's temperature by their display freshness (liveCharge).
+    static func shows(_ frame: Store.Frame?, now: Int64, sustained: Bool, family: Store.Charger?, recording: Bool,
+                      source: Store.LabelSource?, slowed: Bool) -> Bool {
+        guard let frame else { return false }
+        let charging = live(frame.state, "charging_state", now) && frame.state?.value == 1
+        let batteryC = live(frame.temperature, "temperature_c", now) ? frame.temperature?.value : nil
+        return RecordChargerHint.show(charging, sustained, recording, source, family, slowed, Store.learnsAtTemperature(.highSpeed, batteryC))
     }
 
     /// The charger the charger tip suggests (ScooterService.chargerTipFamily), or nil.
@@ -126,6 +137,20 @@ final class EstimateTips: ObservableObject {
         var next = ChargeEstimateTip.choose(true, recordingsSaved(), model.charges.recording, stored)
         next = ChargeEstimateTip.withCharger(next, true, chargerShows(), stored)
         return ChargeEstimateTip.withKeepOn(next, true, keepOn)
+    }
+
+    /// DashboardScreen.openTip: the sheet for this tip. The charger tip opens only for a charger Volt can name (a run that
+    /// lapsed just before the tap opens nothing; the next look takes the tip away), with what it offers fixed now (#577 F03).
+    func open(_ tip: ChargeEstimateTip.Tip) {
+        guard sheet == nil else { return }
+        switch tip {
+        case .keepOn: sheet = .keepOn
+        case .noRecordings: sheet = .record
+        case .otherCharger:
+            guard let family = chargerFamily() else { objectWillChange.send(); return }
+            let files = chargerFiles()
+            sheet = .charger(family, files: files, offered: files ? model?.charges.active?.startedMono : nil)
+        }
     }
 
     /// Hide this tip: stored for good.

@@ -154,7 +154,9 @@ final class UsableEnergyTests: XCTestCase {
         _ = model.startSimulation()
         clock.advance(3_000)
         model.rides.rangeQueue.resume()
-        settle()
+        // Waits on the answer itself, bounded (a slow runner answers after a fixed settle).
+        let end = Date().addingTimeInterval(60)
+        while answer() == nil && Date() < end { settle() }
         XCTAssertEqual(answer()?.unavailableReason, "Sample data")
     }
 
