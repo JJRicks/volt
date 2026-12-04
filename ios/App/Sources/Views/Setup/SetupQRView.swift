@@ -51,7 +51,8 @@ struct SetupQRView: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        VoltPage(title: SetupText.qrTitle, subtitle: SetupText.qrBody) {
+        SetupPage(page: .qr, title: SetupText.qrTitle, subtitle: SetupText.qrBody) {
+            Group {
             switch camera {
             case .scanning:
                 SetupQRCamera { text in found(text) }
@@ -67,28 +68,29 @@ struct SetupQRView: View {
             case .noCamera:
                 SetupQRNote(symbol: "exclamationmark.triangle", text: SetupText.qrNoCamera)
             }
+            }
+            .padding(.top, 18)
             if let error = session.error {
-                Text(error).font(VoltType.body.weight(.semibold).font).foregroundStyle(VoltPalette.accentText)
+                Text(error).font(VoltType.body.weight(.semibold).font).foregroundStyle(VoltPalette.accentText).padding(.top, 10)
             }
             Button(SetupText.enterInstead) { router.path.append(.setup(.identity)) }
                 .font(VoltType.body.weight(.semibold).font)
                 .foregroundStyle(VoltPalette.accentText)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .padding(.horizontal, 4)
+                .padding(.top, 10)
         } bottom: {
             switch camera {
             case .ask:
-                Button(SetupText.qrAllow, action: ask).buttonStyle(VoltPrimaryButtonStyle())
+                Button(SetupText.qrAllow, action: ask).buttonStyle(SetupPrimaryButtonStyle())
             case .denied:
                 Button(SetupText.openAppSettings) {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 }
-                .buttonStyle(VoltPrimaryButtonStyle())
+                .buttonStyle(SetupPrimaryButtonStyle())
             case .noCamera, .scanning:
                 EmptyView()
             }
         }
-        .navigationTitle("")
         .onAppear {
             session.error = nil
             #if DEBUG

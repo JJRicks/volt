@@ -628,7 +628,7 @@ final class ChargeAlertTests: XCTestCase {
     /// The saved watch start and its charge's start level, if any.
     private var savedWatch: (since: Int64, start: Int)? { ChargeAlertHub.savedWatch(settings.string(forKey: ChargeAlertHub.watchKey(scope))) }
 
-    private func relaunchMidCharge(session: Bool = true, watchSinceWall: Int64? = nil, watchStart: Int = 76) {
+    private func relaunchMidCharge(session: Bool = true, watchSinceWall: Int64? = nil, watchStart: Int = 76, legacyWatch: Int64? = nil) {
         model.connection?.close()
         drainMain()
         let wall = wallBase + clock.nowMs
@@ -636,6 +636,8 @@ final class ChargeAlertTests: XCTestCase {
         if session { settings.set("session=1;start=76;best=76;fired=0;seen=\(wall);low=0", forKey: "charge_alert_state_" + scope) }
         else { settings.removeObject(forKey: "charge_alert_state_" + scope) }
         if let watchSinceWall { settings.set("\(watchSinceWall);\(watchStart)", forKey: ChargeAlertHub.watchKey(scope)) }
+        // An earlier build's form: the start alone, as a number.
+        if let legacyWatch { settings.set(legacyWatch, forKey: ChargeAlertHub.watchKey(scope)) }
         makeModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend())
         model.store.put(scooter)
         try? model.keys.save(SimulationScene.ownerKey, for: scooter.id)
@@ -903,6 +905,44 @@ final class ChargeAlertTests: XCTestCase {
         XCTAssertEqual(model.connection?.phase, .ready)
         XCTAssertTrue(hub.watching)
         XCTAssertNil(center.delivered[pausedId], "taken back with the link")
+    }
+
+    // MARK: #753's follow-ups
+
+    func testAnOldBuildsWatchStartIsKept() throws {
+        // r1 F02: an earlier build saved the start as a bare number; it's read as the charge in progress's, then saved in
+        // today's form.
+        charge = SimulationScene.Charge(startPercent: 76, limit: 100)
+        let since = wallBase + clock.nowMs - ChargeAlertPolicy.HOLD_MS + 90_000
+        relaunchMidCharge(legacyWatch: since)
+        XCTAssertTrue(settings.object(forKey: ChargeAlertHub.watchKey(scope)) is NSNumber)
+        try connect()
+        XCTAssertTrue(hub.watching)
+        XCTAssertEqual(savedWatch?.since, since, "the old start kept")
+        XCTAssertEqual(savedWatch?.start, 76, "now saved with its charge")
+        run(120_000)
+        XCTAssertFalse(hub.watching, "12 hours from the old start")
+        XCTAssertNil(ChargeAlertHub.savedWatch("x", legacyStart: 76))
+        XCTAssertNil(ChargeAlertHub.savedWatch(NSNumber(value: since), legacyStart: nil), "no charge saved: nothing to belong to")
+        XCTAssertNil(ChargeAlertHub.savedWatch(NSNumber(value: true), legacyStart: 76))
+        XCTAssertEqual(ChargeAlertHub.savedWatch("\(since)", legacyStart: 76)?.since, since)
+    }
+
+    func testATimeLimitInTheReconnectWindowStaysPosted() throws {
+        // r1 F03: the time-limit notice shares the paused notice's id; the paused plan's withdraw mustn't take it back.
+        charge = SimulationScene.Charge(startPercent: 76, limit: 100)
+        relaunchMidCharge(watchSinceWall: wallBase + clock.nowMs - ChargeAlertPolicy.HOLD_MS + 30_000)
+        try connect()
+        XCTAssertTrue(hub.watching)
+        transport.unreachable = true
+        transport.drop()
+        run(1_000)
+        XCTAssertNotNil(center.pending[pausedId], "the paused notice planned for the reconnect window's end")
+        run(40_000)
+        XCTAssertFalse(hub.watching, "the 12 hours ran out inside the window")
+        let ended = try XCTUnwrap(center.delivered[pausedId], "the time-limit notice stays")
+        XCTAssertEqual(ended.title, ChargeAlertPolicy.alertTitle(.timeLimit, 0))
+        XCTAssertNil(center.pending[pausedId], "the planned paused notice gone")
     }
 
     func testAnAlertKeptForTheNextVisitSurvivesARelaunch() throws {
