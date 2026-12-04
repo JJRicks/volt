@@ -143,6 +143,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private let keyUnreadable: () -> Bool
     /// The link is ready and the owner check waits for the key to become readable (keyBecameReadable).
     private(set) var waitingForKey = false
+    /// The saved scooter's role, read when the owner check goes out (BleController: Protocol.auth(identity, 1,
+    /// profile.role)): a shared rider's key checks in as role 1. The owner's by default (the simulation, tests).
+    var roleFor: () -> OwnerRole = { .owner }
     private let saved: () -> SavedScooter?
     private let allSaved: () -> [SavedScooter]
     private let addPick: UUID?
@@ -429,7 +432,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             return stop(L.noKey)
         }
         waitingForKey = false
-        let s = Session(owner: owner, expectedSerial: saved()?.serial, advertisedPid: liveModelId(),
+        let s = Session(owner: owner, role: roleFor(), expectedSerial: saved()?.serial, advertisedPid: liveModelId(),
                         link: transport.link, scheduler: scheduler)
         s.delegate = self
         s.batteryReadIntervalMs = batteryReadIntervalMs

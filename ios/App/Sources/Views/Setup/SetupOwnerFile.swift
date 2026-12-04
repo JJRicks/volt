@@ -75,7 +75,6 @@ struct SetupOwnerFileView: View {
         SetupFoundCard(summary: Self.summary(file)).padding(.top, 18)
         // A re-picked file that failed keeps this one; say so here too.
         if session.ownerFileFailed { SetupFine(text: SetupText.importNotOwnerFile, color: VoltPalette.accentText) }
-        if file.role == 1 { SetupFine(text: SetupText.sharedUnsupported, color: VoltPalette.accentText) }
         SetupNameField(name: $session.name)
         SetupFine(text: SetupText.importKeepPrivate)
     }
