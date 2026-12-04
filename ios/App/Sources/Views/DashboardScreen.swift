@@ -238,6 +238,8 @@ struct DashboardContent: View {
     @EnvironmentObject private var router: Router
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
     @AppStorage(UnitPreferences.temperatureKey) private var temperature = UnitPreferences.temperatureDefault
+    /// Home's Find it nearby (entry A): the scooter whose find sheet is open.
+    @State private var findingHome: FindTarget?
 
     var body: some View {
         let state = DashboardState(connection, units: units, temperature: temperature)
@@ -254,12 +256,31 @@ struct DashboardContent: View {
                               connection: connection, allowBluetooth: openSettings,
                               widgets: model.widgetsHome ? model.dashboard(for: connection) : nil,
                               widgetActions: widgetActions(state, rides),
-                              openRide: { RidingHost.shared.open(model) }) // DashboardScreen host::openRiding: riding mode
+                              openRide: { RidingHost.shared.open(model) }, // DashboardScreen host::openRiding: riding mode
+                              findNearby: findCard(recording: rides.recording))
             }
         case .ios: IOSDashboard(state: state, retry: retry, dismissNote: { connection.dismissNote() })
         }
         }
         // The connection's haptics are Android's connection cues (ConnectionCues, at the app's root).
+        .sheet(item: $findingHome, onDismiss: { if model.connection?.findPick != nil { router.path = [] } }) { target in
+            FindNearbySheet(scooterID: target.id).environmentObject(model).environmentObject(model.bluetooth)
+        }
+    }
+
+    /// DashboardScreen.refresh's Find it nearby card: shown while Home offers it (AppModel.homeFindOffered), with the
+    /// scooter's name in its words. `recording` is read here so a ride starting redraws it away.
+    private func findCard(recording: Bool) -> (text: String, find: () -> Void)? {
+        guard !recording, model.homeFindOffered(), let s = model.activeScooter else { return nil }
+        return (L.findNearbyText(model.displayName(s)), homeFind)
+    }
+
+    /// MainActivity.findNearby(home: true): refused while the scooter can't change; a stale card (the scooter answered,
+    /// a recording began) just redraws; otherwise the find sheet for the active scooter.
+    private func homeFind() {
+        if model.refuseScooterChange() { return }
+        guard model.homeFindOffered(), let s = model.activeScooter else { return }
+        findingHome = FindTarget(id: s.id)
     }
 
     /// What Widgets Home's cards do (DashboardScreen's Actions): the lock, Connect and Cancel as the lock bar does them,

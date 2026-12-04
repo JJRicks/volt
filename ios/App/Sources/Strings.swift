@@ -18,6 +18,9 @@ enum L {
     static var trySimulationHint: String { TextCatalog.string("ios_simulation_try_hint") }
     static var forget: String { TextCatalog.string("more_scooters_forget_action") }
     static func forgetTitle(_ name: String) -> String { TextCatalog.string("more_scooters_forget_title", name) }
+    /// Home's Find it nearby card (DashboardScreen.newFindCard): its button and its words.
+    static var findNearbyButton: String { TextCatalog.string("dashboard_find_nearby") }
+    static func findNearbyText(_ name: String) -> String { TextCatalog.string("dashboard_find_nearby_text", name) }
     static var forgetThis: String { TextCatalog.string("more_scooters_forget") }
     static var forgetMessage: String { TextCatalog.string("ios_scooters_forget_message") }
     static var forgetSaveKeyTitle: String { TextCatalog.string("ios_scooters_forget_save_key_title") }

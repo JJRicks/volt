@@ -539,12 +539,13 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         if findPick != nil && !opened { return stop(findUnchecked) }
         // Held after a ride ended with the scooter off, out of sight: no reconnect until the rider connects or Volt opens.
         if lossRecorded { lossRecorded = false } else { diagnostic(reason) }
-        // The attempt this link was (Find it nearby's tally): ended with this reason; the next follows Android's delay.
+        // The attempt this link was (Find it nearby's tally): ended with this reason.
         endAttempt(reason)
         guard mayReconnect() else { close(.offHold); return }
         phase = .reconnecting
-        // A pending connect: CoreBluetooth keeps it until the scooter is back, in the background too.
+        // A pending connect: CoreBluetooth keeps it until the scooter is back, in the background too. It is the next attempt.
         transport.open()
+        beginAttempt()
     }
 
     func transportUnavailable(_ why: BluetoothAvailability) {
@@ -887,7 +888,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// Android's connect timeout (BleController.connect): an attempt whose link isn't up 18 s after it began has failed.
     /// CoreBluetooth's connect never times out and is kept pending (it is how the iPhone reconnects in the background), so
     /// the iPhone doesn't restart it: it marks the attempt as Android would have ended it, logs CONNECT_TIMEOUT, and
-    /// begins the next one after Android's retry delay.
+    /// begins the next one after Android's retry delay (Android reconnects after that delay). A link that ended (a failed
+    /// connect, a drop) reconnects at once, and that reconnect is the next attempt.
     static let attemptTimeoutMs: Int64 = 18_000
     /// BleController's reconnect delay after a failed attempt: 1 s, doubling to 60 s.
     static func retryDelayMs(_ retries: Int) -> Int64 { min(60_000, Int64(1_000) << Int64(min(6, retries))) }
@@ -932,24 +934,24 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             guard let self, self.attemptOpen, self.attemptToken == token, ScooterConnection.trying(self.phase) else { return }
             self.diagnostic(.CONNECT_TIMEOUT)
             self.endAttempt(.CONNECT_TIMEOUT)
+            let delay = ScooterConnection.retryDelayMs(self.attemptRetries)
+            self.attemptRetries += 1
+            let next = self.attemptToken
+            self.scheduler.after(delay) { [weak self] in
+                guard let self, self.attemptToken == next else { return }
+                self.beginAttempt()
+            }
         }
     }
 
-    /// The open attempt ended without the scooter: told once (a later report for the same attempt isn't another), then
-    /// the next begins after the retry delay while Volt is still trying.
+    /// The open attempt ended without the scooter: told once (a later report for the same attempt isn't another). The
+    /// address is the saved one the attempt was at; a find's pick has none, so it never counts.
     private func endAttempt(_ reason: ConnectionEventLog.Reason) {
         guard attemptOpen else { return }
         attemptOpen = false
         attemptToken += 1
         let address = findPick == nil ? saved()?.hardwareAddress : nil
         onAttempt?(.failed(FindNearby.Reason(rawValue: reason.rawValue) ?? .other, neverConnected: !linkCameUp, address: address))
-        let delay = ScooterConnection.retryDelayMs(attemptRetries)
-        attemptRetries += 1
-        let token = attemptToken
-        scheduler.after(delay) { [weak self] in
-            guard let self, self.attemptToken == token else { return }
-            self.beginAttempt()
-        }
     }
 
     #if DEBUG

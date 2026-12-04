@@ -9,13 +9,17 @@ extension AppModel {
     /// Feeds the tally from this scooter's connection: each attempt, each failed one (with the saved address it is
     /// compared to) and each connection that reached ready.
     func wireFindTally(_ c: ScooterConnection, _ id: UUID) {
-        let profile = id.uuidString, store = self.store
+        let profile = id.uuidString
+        // BleController.findNearbyOffered's timeouts.active: another scooter's connection starts the tally again.
+        changeTally { $0.active(profile) }
         c.onAttempt = { [weak self] attempt in
-            self?.changeTally { t in
+            guard let self else { return }
+            let savedMac = self.saved.first { $0.id == id }?.hardwareAddress
+            self.changeTally { t in
                 switch attempt {
                 case .began: t.attempt(profile)
                 case .failed(let reason, let neverConnected, let address):
-                    t.failed(profile, attemptMac: address, savedMac: store.scooter(id)?.hardwareAddress, reason: reason, neverConnected: neverConnected)
+                    t.failed(profile, attemptMac: address, savedMac: savedMac, reason: reason, neverConnected: neverConnected)
                 case .ready: t.connected()
                 }
             }
