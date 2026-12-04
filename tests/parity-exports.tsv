@@ -6,6 +6,7 @@ app	ParityExportApp.app
 backup	ParityExportBackup.build
 backup-planner	ParityExportBackupPlanner.build
 backup-restore	ParityExportBackupPlan.build
+capacity	ParityExportCapacity.build
 charge-recorder	ParityExportChargeRecorder.build
 charge-schedule	ParityExportChargeSchedule.build
 charging	ParityExportCharging.build

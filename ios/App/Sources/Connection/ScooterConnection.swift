@@ -898,9 +898,16 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         return ChargeSessionStore.Charger(rawValue: raw)
     }
 
+    /// The running charge recording's label for this scooter, when it counts as the charger in effect (AppModel sets it;
+    /// ScooterService.chargerBasis RECORDING). Read at every estimate pass.
+    var chargeRecordingLabel: () -> ChargeEstimator.Setup.Recording? = { nil }
+    /// The recording's side of a charger choice (ScooterService.setChargeCharger: refused while a recording the owner
+    /// labelled runs; an automatic one they didn't label takes the choice as its label). AppModel sets it.
+    var chargerChoice: (ChargeSessionStore.Charger?) -> Bool = { _ in true }
+
     /// The owner's choice (nil: Automatic), kept for this scooter; the estimator takes it at once (its reference gate resets).
     func setChosenCharger(_ charger: ChargeSessionStore.Charger?) {
-        guard let id = scooterID, let pref = PrefsRegistry.App.chargeCharger(id.uuidString) else { return }
+        guard let id = scooterID, let pref = PrefsRegistry.App.chargeCharger(id.uuidString), chargerChoice(charger) else { return }
         prefs.set(pref, charger?.rawValue ?? "")
         if let estimator = chargeEstimator { estimator.setup.chosenCharger = charger }
         objectWillChange.send()
@@ -915,7 +922,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let setup = ChargeEstimator.Setup(profile: chargeProfile, serial: s.serial ?? "",
                                           referenceProduct: ModelRegistry.chargeReferenceProduct(d), finishProduct: ModelRegistry.chargeFinishProduct(d),
                                           chosenCharger: isSimulated ? SimulationScene.charger : chosenCharger)
-        return learnedSetup(setup)
+        var made = learnedSetup(setup)
+        made.recording = isSimulated ? nil : chargeRecordingLabel()
+        return made
     }
 
     /// One pass of Android's order: the frame through the charge observers (observe: a new reading arrived, or the link
@@ -930,6 +939,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         }
         let linkUp = phase == .ready
         let now = scheduler.nowMs
+        // A recording starting, relabelled or ending changes the charger in effect (chargerBasis).
+        let label = isSimulated ? nil : chargeRecordingLabel()
+        if estimator.setup.recording != label { estimator.setup.recording = label }
         let frame = ChargeFrames.frame(telemetry, nowMs: now, linkUp: linkUp)
         // As updateChargerDetection: readings are observed only while the session is open; the drop itself once.
         if (observe && linkUp) || (chargeLinked && !linkUp) { estimator.observe(frame); onChargeFrame?(frame) }
