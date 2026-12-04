@@ -63,6 +63,7 @@ public final class SimulatedScooter: ScooterLink {
         case .change(let change):
             changes.append(change)
             guard acknowledgesChanges else { return }
+            if let refusesChanges, change.cmd != 0x50 { reply(change.cmd, [UInt8(refusesChanges)]); return }
             if security(change) { return }
             reply(change.cmd, [0])
             if appliesChanges { apply(change.bytes) }
@@ -114,6 +115,8 @@ public final class SimulatedScooter: ScooterLink {
     /// A scooter that ignores writes (no acknowledgement), or acknowledges them and keeps its old value.
     public var acknowledgesChanges = true
     public var appliesChanges = true
+    /// A scooter that answers every write (but a release) with this error status and applies nothing: a refused change.
+    public var refusesChanges: Int?
 
     /// Applies a write to the status reply as a UT5 MAX keeps it: the catalogue control with this opcode and selector.
     private func apply(_ frame: [UInt8]) {

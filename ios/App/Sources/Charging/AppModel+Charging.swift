@@ -95,7 +95,7 @@ extension AppModel {
         controller.onRecordingChanged = { [weak self] in self?.objectWillChange.send(); self?.applyWorkPolicy() }
         controller.onSnapshot = { [weak self] _ in self?.syncLearned() }
         controller.onReferenceReset = { [weak self] in self?.connection?.chargeEstimator?.resetReference() }
-        rides.chargeGate = { [weak self] in self?.chargeRideGate() }
+        rides.chargeGate = { [weak self] in self?.releaseRideGate() ?? self?.chargeRideGate() }
         return controller
     }
 

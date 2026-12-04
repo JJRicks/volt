@@ -103,6 +103,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     var onReleased: (() -> Void)?
     /// A release went out unconfirmed: hold every automatic reconnect to this scooter (ReleaseHolds).
     var onReleaseHeld: (() -> Void)?
+    /// Whether a release of this scooter is held (BleController.releaseHeld): Home's and the page headers' line say so.
+    var releaseHeld: () -> Bool = { false }
     /// A proximity change sent on this connection: its frame and when it went out (for a recheck after a drop).
     var proximitySent: (frame: MutationFrame, ms: Int64)?
     /// A proximity change whose link dropped before it was confirmed, judged at the reconnect's first status read.
@@ -503,6 +505,9 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         identifying = false
         keepLastKnown(force: true)
         session?.linkLost()
+        // The session's end may have closed this connection (a release that went out unconfirmed is held): it stays
+        // closed, so the held sheet's Reconnect starts it again.
+        if userClosed { return }
         session = nil
         phase = .waitingForBluetooth(why)
     }
@@ -603,6 +608,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         if case .release(let result, let sentMs) = outcome { return releaseEnded(s, result, sentMs: sentMs) }
         if case .notConfirmed("proximity_key", _) = outcome { proximityDropped(s) }
         if case .confirmed("proximity_key", _) = outcome { proximitySent = nil }
+        securityChangeEnded(outcome)
         // The panel's session, even when this connection already let it go (a change ends with its session).
         guard s === panel.session else { return }
         panel.finished(outcome, session: s)

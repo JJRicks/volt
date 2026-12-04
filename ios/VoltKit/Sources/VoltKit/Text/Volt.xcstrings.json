@@ -1681,6 +1681,7 @@
 "ios_scooters_none":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"No scooters yet."}}}},
 "ios_scooters_none_hint":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Add your scooter with its owner key, or try Volt without one."}}}},
 "ios_scooters_yours":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Your scooters"}}}},
+"ios_security_chip_pin_unread":{"comment":"Spoken for the proximity row's PIN chip before the handlebar PIN has been read (or after a refused read): neither on nor off is known.","extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Handlebar PIN not read yet"}}}},
 "ios_security_pair_body":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"iOS pairs an iPhone with a Bluetooth device only through its own prompt, when the device asks for it. Volt can't start a pairing or see whether one exists, so it can't turn proximity unlock on from this iPhone. Turning it off works."}}}},
 "ios_security_pair_simulation":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Bluetooth pairing is unavailable in simulation. No scooter command was sent."}}}},
 "ios_security_pair_title":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Pairing on iPhone"}}}},

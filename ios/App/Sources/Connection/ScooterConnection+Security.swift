@@ -200,6 +200,31 @@ extension ScooterConnection {
         publishControls()
     }
 
+    /// A PIN or proximity change that didn't go through, in Android's words on the Security page: the scooter refused it
+    /// (BleController's "Change rejected"), it wasn't confirmed (the failed link's "Change not confirmed"; a proximity
+    /// change being rechecked after its drop speaks for itself), or it was dropped before it was sent (the gate's reason,
+    /// else "Cancelled before sending"). The session has already forgotten the PIN state after a refused PIN write or
+    /// its own end, so the page shows the PIN as not read rather than as it was.
+    func securityChangeEnded(_ outcome: ChangeOutcome) {
+        let words: String?
+        switch outcome {
+        case .rejected(let feature, _) where ScooterConnection.securityFeatures.contains(feature):
+            words = TextCatalog.string("ble_change_rejected")
+        case .notConfirmed(let feature, _) where ScooterConnection.securityFeatures.contains(feature):
+            words = recheck == nil ? TextCatalog.string("ble_failed_not_confirmed") : nil
+        case .cancelled(let feature, let reason) where ScooterConnection.securityFeatures.contains(feature):
+            words = reason.map(CapabilityResolver.text) ?? TextCatalog.string("ble_result_cancelled")
+        default:
+            words = nil
+        }
+        guard let words else { return }
+        securityMessage = words
+        publishControls()
+    }
+
+    /// The Security page's two features (MutationGate.feature for the PIN and proximity kinds).
+    static let securityFeatures: Set<String> = ["pin", ProximityFollowUp.KEY]
+
     /// The reconnect's first status read confirms the dropped change, or not.
     func confirmRecheck(_ s: Session) {
         guard let r = recheck else { return }

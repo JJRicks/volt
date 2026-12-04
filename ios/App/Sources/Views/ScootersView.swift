@@ -79,7 +79,8 @@ struct ScootersView: View {
                             },
                             forget: { forgetting = row },
                             find: findAction(row.id),
-                            release: { startRelease(row) })
+                            release: { startRelease(row) },
+                            held: model.releaseHeld(row.id))
             }
 
             // Connection & recording (moved here from App preferences on Android): Telemetry refresh with its value,
@@ -212,6 +213,8 @@ struct ScooterCard: View {
     var find: (() -> Void)? = nil
     /// Release this scooter (OwnerRelease.offered: every iPhone profile is its owner's), above Forget as on Android.
     var release: (() -> Void)? = nil
+    /// A release of this scooter is held: its status says so while it isn't linked (MoreScreen: bleReleaseHeld).
+    var held = false
     @ScaledMetric(relativeTo: .title3) private var pictureWidth: CGFloat = VoltMetrics.scooterPictureWidth
     @ScaledMetric(relativeTo: .title3) private var pictureHeight: CGFloat = VoltMetrics.scooterPictureHeight
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -288,7 +291,7 @@ struct ScooterCard: View {
         HStack(spacing: 6) {
             Circle().fill(row.live ? VoltPalette.ok : VoltPalette.muted.opacity(0.6)).frame(width: 8, height: 8)
                 .accessibilityHidden(true)
-            Text(row.status)
+            Text(held && !linked ? SecurityText.heldLine : row.status)
                 .font(VoltType.caption.font)
                 .foregroundStyle(VoltPalette.muted)
         }

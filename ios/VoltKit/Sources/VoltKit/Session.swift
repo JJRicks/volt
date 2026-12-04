@@ -622,7 +622,12 @@ public final class Session {
         // Release this scooter's reply ends it here (BleController.releaseReply).
         if pending.frame.request.kind == .release && pending.sent && f.cmd == pending.frame.cmd { releaseReply(f.error); return }
         if pending.sent && f.cmd == pending.frame.cmd {
-            if f.error != 0 { finishChange(.rejected(feature: pending.frame.request.feature, status: f.error)); return }
+            if f.error != 0 {
+                // A refused PIN write may have left the PIN as it was or not: its state is unknown until read again.
+                if pending.frame.request.feature == "pin" { clearPin() }
+                finishChange(.rejected(feature: pending.frame.request.feature, status: f.error))
+                return
+            }
             if pending.frame.request.kind == .clock { finishChange(.clockAccepted); return }
             if !pending.ack {
                 pending.ack = true

@@ -54,6 +54,8 @@ enum SecurityText {
     static var chipPinOffValue: String { TextCatalog.string("more_chip_pin_off_value") }
     static var chipPinOn: String { TextCatalog.string("more_chip_pin_on") }
     static var chipPinOff: String { TextCatalog.string("more_chip_pin_off") }
+    /// The PIN chip spoken before the PIN is read (Android says "PIN not enabled" then; the iPhone says what it knows).
+    static var chipPinUnread: String { TextCatalog.string("ios_security_chip_pin_unread") }
     static var chipPairedValue: String { TextCatalog.string("more_chip_paired_value") }
     static var chipNotPairedValue: String { TextCatalog.string("more_chip_not_paired_value") }
     static var chipPaired: String { TextCatalog.string("more_chip_paired") }
@@ -98,5 +100,6 @@ enum SecurityText {
     static var heldReconnectNote: String { TextCatalog.string("more_scooters_release_held_reconnect_note") }
     static var heldRemove: String { TextCatalog.string("more_scooters_release_held_remove") }
     static var heldLine: String { TextCatalog.string("ble_release_held") }
+    static var heldShort: String { TextCatalog.string("ble_release_held_short") }
     static var releasing: String { TextCatalog.string("ble_status_releasing") }
 }

@@ -65,6 +65,7 @@ extension AppModel {
     func wireRelease(_ c: ScooterConnection, _ id: UUID) {
         c.onReleased = { [weak self] in self?.forgetReleased(id) }
         c.onReleaseHeld = { [weak self] in self?.releaseHolds.ended(id.uuidString, releaseSent: true); self?.objectWillChange.send() }
+        c.releaseHeld = { [weak self] in self?.releaseHeld(id) ?? false }
         // No automatic reconnect reaches a held scooter (BleController.heldBack, retries).
         let earlier = c.mayReconnect
         c.mayReconnect = { [weak self] in !(self?.releaseHolds.held(id.uuidString) ?? false) && earlier() }
@@ -80,6 +81,12 @@ extension AppModel {
         odometerCarry.forget(id.uuidString, serial: store.scooter(id)?.serial)
         store.remove(id)
         releaseHolds.prune(store.scooters.map(\.id.uuidString))
+    }
+
+    /// A ride can't start while Release waits for the scooter's reply: a release that works ends the link and removes
+    /// the scooter, so the ride would end with it.
+    func releaseRideGate() -> String? {
+        connection?.releaseDone != nil ? TextCatalog.string("ble_wait_current_change") : nil
     }
 
     /// This scooter's release went out unconfirmed: no connection reaches it until the owner chooses.

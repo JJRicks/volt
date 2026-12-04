@@ -271,7 +271,7 @@ private struct ProximityRow: View {
 
     @ViewBuilder private var chips: some View {
         SecurityChip(text: state.pinOn ? SecurityText.chipPinOnValue : SecurityText.chipPinOffValue, filled: state.pinOn,
-                     spoken: state.pinOn ? SecurityText.chipPinOn : SecurityText.chipPinOff)
+                     spoken: state.pinOn ? SecurityText.chipPinOn : state.pin?.status == 0 ? SecurityText.chipPinOff : SecurityText.chipPinUnread)
         // iOS never says whether this iPhone is paired: the chip says so rather than "not paired".
         SecurityChip(text: state.paired ? SecurityText.chipPairedValue : SecurityText.unknownPairingChip, filled: state.paired,
                      spoken: state.paired ? SecurityText.chipPaired : SecurityText.unknownPairingChip)

@@ -155,4 +155,6 @@
     <string name="ios_security_proximity_confirmed_on">Proximity unlock on, confirmed.</string>
     <string name="ios_security_proximity_confirmed_off">Proximity unlock off, confirmed.</string>
     <string name="ios_security_proximity_not_confirmed">Proximity unlock change not confirmed</string>
+    <!-- Spoken for the proximity row's PIN chip before the handlebar PIN has been read (or after a refused read): neither on nor off is known. -->
+    <string name="ios_security_chip_pin_unread">Handlebar PIN not read yet</string>
 </resources>
