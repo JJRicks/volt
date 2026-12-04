@@ -137,7 +137,8 @@ final class SecuritySessionTests: XCTestCase {
         scooter.pinReply = [0, 1, 1, 1, 1, 1]
         guard case .sent = session.setPin("4821") else { return XCTFail("set refused") }
         clock.advance(Session.changeTimeoutMs + 100)
-        XCTAssertEqual(recorder.outcomes, [.notConfirmed(feature: "pin", lastRead: nil)])
+        // #783: the scooter acknowledged it, so the command log says UNCONFIRMED (CommandLog.expired).
+        XCTAssertEqual(recorder.outcomes, [.notConfirmed(feature: "pin", lastRead: nil, logged: .UNCONFIRMED)])
         XCTAssertEqual(session.state, .failed(.changeNotConfirmed))
         XCTAssertFalse(recorder.notices.contains(t("ble_pin_confirmed")))
     }
