@@ -411,3 +411,19 @@ public final class RouteMapModel {
         claimsTouch = false
     }
 }
+
+extension PhoneTrack.Point {
+    /// A route point made without a phone journal: the app's tests draw synthetic routes with it. Times are the ride's
+    /// elapsed milliseconds; what isn't given wasn't measured.
+    public init(elapsedMs: Int64, latitude: Double, longitude: Double, accuracyM: Double = 3, segment: Int = 0, gapBefore: Bool = false,
+                speedMps: Double? = nil, relativeAltitudeM: Double? = nil, gradePercent: Double? = nil,
+                gpsAccelerationMps2: Double? = nil, scooterAccelerationMps2: Double? = nil, powerW: Double? = nil,
+                batteryPercent: Double? = nil, scooterSpeedKmh: Double? = nil) {
+        self.init(monoMs: elapsedMs, wallMs: elapsedMs, elapsedMs: elapsedMs, latitude: latitude, longitude: longitude,
+                  accuracyM: accuracyM, segment: segment, gapBefore: gapBefore, speedMps: speedMps,
+                  speedAccuracyMps: nil, altitudeM: nil, verticalAccuracyM: nil, relativeAltitudeM: relativeAltitudeM,
+                  gradePercent: gradePercent, gpsAccelerationMps2: gpsAccelerationMps2, scooterAccelerationMps2: scooterAccelerationMps2,
+                  powerW: powerW, batteryPercent: batteryPercent, scooterSpeedKmh: scooterSpeedKmh, elevationSource: "",
+                  distanceSoFarMeters: 0)
+    }
+}
