@@ -24,6 +24,12 @@ final class AppModel: ObservableObject {
     /// The readings history (Android's TelemetryHistory): Application Support/databases/telemetry-history.db, the file a
     /// backup carries (AppBackupStorage.database). Display data only.
     let history: TelemetryHistory
+    /// The report diagnostics' always-on logs (Android's files/connection-events.bin and command-events.bin, never in
+    /// a backup): Application Support/diagnostics/. AppModel+Diagnostics feeds them.
+    let connectionLog: ConnectionEventLog
+    let commandLog: CommandLog
+    /// This app session's attempts on the scooter connected last (ConnectionReport.Journal), for lane P8's offer.
+    let connectJournal = ConnectionReport.Journal()
     /// What feeds it from the connection (ScooterService.observeTelemetry and persistHistory); "history_enabled" (Data &
     /// history's switch, default on) decides the timelines, never the latest snapshot.
     private(set) lazy var historyObserver: HistoryObserver = { [settings, history] in
@@ -69,6 +75,9 @@ final class AppModel: ObservableObject {
          makeScheduler: @escaping () -> SessionScheduler = { DispatchSessionScheduler() },
          policyClock: SessionScheduler? = nil, ridesRoot: URL? = nil, phoneHardware: PhoneSensorHardware? = nil) {
         self.settings = settings
+        // A fresh start of Volt opens Data on Overview unless it left Data under ten seconds ago (MainActivity.onCreate's
+        // expireStatsSection(saved != null): the iPhone never restores a page stack).
+        DataChoices.expireSection(settings, retainActive: false)
         maintenance = MaintenanceBook(storage: UserDefaultsMaintenanceStorage(settings))
         self.policyClock = policyClock ?? DispatchSessionScheduler()
         rides = RideController(root: ridesRoot ?? RideController.applicationSupport(), settings: settings, clock: self.policyClock)
@@ -76,6 +85,10 @@ final class AppModel: ObservableObject {
                              hardware: phoneHardware ?? DevicePhoneSensors(clock: self.policyClock))
         rides.phone = phone
         history = TelemetryHistory(file: (ridesRoot ?? RideController.applicationSupport()).appendingPathComponent("databases/" + TelemetryHistory.NAME))
+        let diagnostics = AppModel.diagnosticsFolder(ridesRoot)
+        AppModel.prepareDiagnosticsFolder(diagnostics)
+        connectionLog = ConnectionEventLog.open(diagnostics.appendingPathComponent(ConnectionEventLog.FILE_NAME))
+        commandLog = CommandLog.open(diagnostics.appendingPathComponent(CommandLog.FILE_NAME))
         store = SavedScooterStore(storage: storage)
         keys = OwnerKeyStore(backend: secrets)
         self.bluetooth = bluetooth
@@ -118,6 +131,9 @@ final class AppModel: ObservableObject {
         case pendingKeyNotSaved
         /// Adding would change the active scooter while that isn't allowed (scooterChangeUnavailable's words).
         case changeUnavailable(String)
+        /// A shared rider's key for a scooter saved with the owner's key: it would replace the owner's key once the
+        /// scooter accepts it as a shared rider's, which never proves the owner's key is gone (no owner-key lockout).
+        case sharedOverOwner(String)
     }
 
     /// The new key already waiting for this scooter's owner check that adding `keyText` would replace or drop, so Add
@@ -134,33 +150,59 @@ final class AppModel: ObservableObject {
     /// owner check, so a mistyped key never replaces the one that works. A key already waiting is replaced or dropped
     /// only once the owner confirms they've saved it (pendingKeyAtRisk); otherwise this throws pendingKeyNotSaved.
     @discardableResult
-    func add(_ sighting: ScanSighting, keyText: String, name: String, pendingKeySaved: Bool = false, id: UUID? = nil) throws -> SavedScooter {
+    /// `role`: the key's role when the rider gave one (a backup line's); nil for a bare key, which is the owner's,
+    /// except the saved key typed again, which keeps its saved role (and a waiting key typed again, its own).
+    func add(_ sighting: ScanSighting, keyText: String, name: String, pendingKeySaved: Bool = false, id: UUID? = nil,
+             role: Int? = nil) throws -> SavedScooter {
         // MoreScreen.canChangeScooter first: nothing is saved and the active scooter stays while a ride records.
         if let why = scooterChangeUnavailable() { throw AddError.changeUnavailable(why) }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let added = try addScooter(sighting, keyText: keyText, trimmedName: trimmedName, pendingKeySaved: pendingKeySaved, id: id)
+        let added = try addScooter(sighting, keyText: keyText, trimmedName: trimmedName, pendingKeySaved: pendingKeySaved, id: id,
+                                   given: role.map { $0 == 1 ? 1 : 0 })
         // Android's ScooterProfiles.create selects the new profile: it becomes the one Home shows.
         select(added.id)
         return added
     }
 
-    private func addScooter(_ sighting: ScanSighting, keyText: String, trimmedName: String, pendingKeySaved: Bool, id: UUID?) throws -> SavedScooter {
+    /// The key's role (0 the owner's, 1 a shared rider's) always goes with the key: a new scooter is saved with it; on a
+    /// saved scooter a new key waits with its own role (AppBackupStorage.pendingRole), the owner check sends that role,
+    /// and the profile takes it only when the key passes. A shared rider's key never waits to replace an owner's key.
+    private func addScooter(_ sighting: ScanSighting, keyText: String, trimmedName: String, pendingKeySaved: Bool, id: UUID?,
+                            given: Int?) throws -> SavedScooter {
         if let existing = ScooterMatcher.match(sighting.candidate, among: store.scooters)?.scooter {
+            let typedKey = OwnerKeyText.normalize(keyText)
+            let role = given ?? (typedKey != nil && keys.keyText(for: existing.id) == typedKey
+                ? AppBackupStorage.profileRole(defaults: settings, existing.id)
+                : typedKey != nil && keys.pendingKeyText(for: existing.id) == typedKey
+                    ? AppBackupStorage.pendingRole(defaults: settings, existing.id) : 0)
+            if role == 1, keys.hasKey(for: existing.id), AppBackupStorage.profileRole(defaults: settings, existing.id) == 0 {
+                throw AddError.sharedOverOwner(TextCatalog.string("ios_add_shared_over_owner", displayName(existing)))
+            }
             if pendingKeyAtRisk(sighting, keyText: keyText) != nil,
                !ForgetGate.mayForget(hasKey: true, ownerConfirmedSaved: pendingKeySaved) {
                 throw AddError.pendingKeyNotSaved
             }
             let typed = OwnerKeyText.normalize(keyText)
+            let savedRole = AppBackupStorage.profileRole(defaults: settings, existing.id)
             if !keys.hasKey(for: existing.id) {
                 // No saved key (none yet, or a Forget interrupted with only a pending key left): the typed key becomes
-                // the saved one, and a pending key goes (shown and confirmed above when it differs).
+                // the saved one, with its role, and a pending key goes (shown and confirmed above when it differs).
                 try keys.save(keyText, for: existing.id)
                 keys.discardPending(for: existing.id)
+                AppBackupStorage.setPendingRole(defaults: settings, existing.id, role: nil)
+                AppBackupStorage.setProfileRole(defaults: settings, existing.id, role: role)
             } else if typed != nil, keys.pendingKeyText(for: existing.id) == typed {
-                // The same new key again: it keeps waiting for the owner check.
-            } else if keys.hasKey(for: existing.id) {
-                if keys.keyText(for: existing.id) == typed { keys.discardPending(for: existing.id) }
-                else { try keys.savePending(keyText, for: existing.id) }
+                // The same new key again: it keeps waiting for the owner check, now in the role it was given.
+                AppBackupStorage.setPendingRole(defaults: settings, existing.id, role: role)
+            } else if keys.keyText(for: existing.id) == typed, role == savedRole {
+                // The saved key in its own role: nothing waits.
+                keys.discardPending(for: existing.id)
+                AppBackupStorage.setPendingRole(defaults: settings, existing.id, role: nil)
+            } else {
+                // A new key, or the saved key in the other role (an owner's key typed for a shared rider's record):
+                // it waits for the owner check with its role; the saved key and role stay until it passes.
+                try keys.savePending(keyText, for: existing.id)
+                AppBackupStorage.setPendingRole(defaults: settings, existing.id, role: role)
             }
             store.record(existing.id, peripheralID: sighting.id, address: sighting.address, advertisedPid: sighting.advertisedPid)
             if !trimmedName.isEmpty, var s = store.scooter(existing.id) {
@@ -173,6 +215,8 @@ final class AppModel: ObservableObject {
         let scooter = SavedScooter(id: id ?? UUID(), name: trimmedName, peripheralID: sighting.id, hardwareAddress: sighting.address?.text,
                                    advertisedPid: sighting.advertisedPid ?? "")
         try keys.save(keyText, for: scooter.id)
+        // A shared rider's key is saved as role 1 (ScooterProfiles.create(name, identity, role)), before any connection.
+        AppBackupStorage.setNewProfileRole(defaults: settings, scooter.id, role: given ?? 0)
         store.put(scooter)
         return scooter
     }
@@ -267,25 +311,49 @@ final class AppModel: ObservableObject {
                                   keyFor: { keys.keyForOwnerCheck(id) },
                                   keyUnreadable: { keys.keyStateForOwnerCheck(id) == .unreadable }, addPick: addPick, findPick: findAt)
         c.madeKeys = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))) // setup screens: the made-key tie
+        // The role of the key being offered (BleController.authenticate's Protocol.auth(identity, 1, role)): a new key
+        // waiting for its check goes with its own role, else the profile's (ScooterProfiles.Profile.role).
+        c.roleFor = {
+            let role = keys.hasPending(for: id) ? AppBackupStorage.pendingRole(defaults: settings, id)
+                : AppBackupStorage.profileRole(defaults: settings, id)
+            return role == 1 ? .sharedUser : .owner
+        }
         // Setup's recovery never removes or strips a scooter whose key passed an owner check (SetupAcceptance).
-        c.onOwnerAccepted = { SetupAcceptance.record(id, settings: settings) }
+        c.onOwnerAccepted = {
+            SetupAcceptance.record(id, settings: settings)
+            // A made key given to a restored profile may have its popup now (MadeKeyPromptHost.newKey).
+            if !keys.hasPending(for: id) { MadeKeyPromptHost.accepted(id, settings: settings) }
+        }
+        // The key offered is a pending one (a key update), never the profile's made key: a refusal or a tie is about
+        // the made key only (#756 r3).
+        c.offeringPending = { keys.hasPending(for: id) }
         c.onFindRefused = { serial, candidate in
             FindNearbyModel.otherSaved(id, serial: serial, candidate: candidate, store: store)
                 .map { TextCatalog.string("ble_failed_other_saved", AppModel.displayName($0)) }
         }
         c.onOpened = { [weak c] serial, candidate, pid in
             SetupAcceptance.record(id, settings: settings)
-            // The owner check passed: a new key from Add becomes the saved one.
-            keys.promotePending(for: id)
-            // A profile restored as a shared user's is its owner's from here (Replace everything then guards its key).
-            AppBackupStorage.ownerKeyAccepted(defaults: settings, id)
+            // The owner check passed: a new key from Add becomes the saved one, and its role the profile's. The role is
+            // written first, while the waiting key still decides what is sent (roleFor), so a stop between the two never
+            // leaves the new key under the old role; a promotion that didn't happen puts the old role back. A promoted
+            // key is never one Volt made, so a made-key record the profile held goes with the key it replaced (#785).
+            if keys.hasPending(for: id) {
+                let before = AppBackupStorage.profileRole(defaults: settings, id)
+                AppBackupStorage.setProfileRole(defaults: settings, id, role: AppBackupStorage.pendingRole(defaults: settings, id))
+                keys.promotePending(for: id)
+                if keys.hasPending(for: id) { AppBackupStorage.setProfileRole(defaults: settings, id, role: before) }
+                else {
+                    AppBackupStorage.setPendingRole(defaults: settings, id, role: nil)
+                    MadeKeyPromptHost.retired(id, settings: settings)
+                }
+            }
             store.record(id, peripheralID: candidate?.peripheralID, address: candidate?.hardwareAddress, advertisedPid: pid, serial: serial)
             // Find it nearby: the saved serial answered at the new address, which replaces the old (Views/Setup).
             if c?.findPick != nil { FindNearbyModel.saveFound(id, serial: serial, candidate: candidate, store: store) }
         }
         // Home's last-known readings (Android's TelemetryHistory "latest"): kept per scooter, shown after a restart.
         let lastKnown = LastKnownStore(defaults: settings)
-        if let kept = lastKnown.load(id) { c.restore(kept) }
+        if let kept = lastKnown.load(id) { c.restore(kept) } else { seedFromHistory(c, id) }
         c.onLastKnown = { lastKnown.save($0, for: id) }
         // The readings history (Android's TelemetryHistory, fed as ScooterService.observeTelemetry feeds it).
         let observer = historyObserver
@@ -297,6 +365,7 @@ final class AppModel: ObservableObject {
         wireOdometerCarry(c, id)
         wireLearnedRange(c, id)
         wireIdentify(c) // Connection/AppModel+Identify.swift
+        wireDiagnostics(c, id) // Diagnostics/AppModel+Diagnostics.swift
         // Telemetry refresh, read at every poll tick (BleController.pollTick): BleController's recording flag is
         // isRecording() || isChargeRecording() || holding() (ScooterService.bleVisibility's argument).
         c.batteryReadIntervalMs = { [weak self] in
@@ -308,10 +377,21 @@ final class AppModel: ObservableObject {
             // A new key is dropped only when the scooter refused it; any other stop (another scooter, unsupported
             // firmware...) keeps it for the next attempt and shows the real failure. The saved key was never touched.
             guard case .ownerRejected = failure, keys.hasPending(for: id) else { return nil }
+            AppBackupStorage.setPendingRole(defaults: settings, id, role: nil)
             keys.discardPending(for: id)
             return keys.hasKey(for: id) ? L.keptPreviousKey : nil
         }
         return c
+    }
+
+    /// #738 r1 F02: no readings kept on this phone (a restored backup, cleared settings): Home's last readings come from
+    /// the history's latest snapshot, as Android's display cache loads it (ScooterService.ensureDisplayCache). It arrives
+    /// from the history's worker; a session that has reported by then keeps its own (restore() takes none over it).
+    private func seedFromHistory(_ c: ScooterConnection, _ id: UUID) {
+        history.load(id.uuidString) { [weak c] snapshot in
+            guard let c, let kept = LastKnownReadings(history: snapshot) else { return }
+            c.restore(kept)
+        }
     }
 
     @discardableResult
@@ -327,6 +407,7 @@ final class AppModel: ObservableObject {
         // The simulated ride counts on the active scooter's simulation scope, in memory only (Android's maintenanceScope).
         let scope = MaintenanceBook.scope(active: activeScooter?.id, simulating: true)
         c.onOdometer = { [weak maintenance] km, bits in maintenance?.observe(scope, km: km, bits: bits) }
+        wireDiagnostics(c, nil)
         use(c)
         c.start()
         // The queued auto start reads the link as last published: publish the simulation now.
@@ -673,7 +754,8 @@ final class AppModel: ObservableObject {
     // MARK: the scooter list
 
     func rows() -> [ScooterRow] {
-        ScooterRow.rows(saved: saved, name: displayName, active: connection.flatMap { c in c.scooterID.map { ($0, c.phase) } })
+        ScooterRow.rows(saved: saved, name: displayName, active: connection.flatMap { c in c.scooterID.map { ($0, c.phase) } },
+                        shared: { [settings] in AppBackupStorage.profileRole(defaults: settings, $0.id) == 1 })
     }
 }
 
@@ -685,12 +767,13 @@ struct ScooterRow: Identifiable, Equatable {
     let status: String
     let live: Bool
 
+    /// `shared`: a shared rider's scooter (role 1), whose model line ends " · Shared rider" (MoreScreen's card).
     static func rows(saved: [SavedScooter], name: (SavedScooter) -> String,
-                     active: (id: UUID, phase: ScooterConnection.Phase)?) -> [ScooterRow] {
+                     active: (id: UUID, phase: ScooterConnection.Phase)?, shared: (SavedScooter) -> Bool = { _ in false }) -> [ScooterRow] {
         saved.map { s in
             let phase = active?.id == s.id ? active!.phase : nil
-            let model = s.modelName
-            return ScooterRow(id: s.id, title: name(s), model: model.isEmpty ? L.unknownModel : model,
+            let model = (s.modelName.isEmpty ? L.unknownModel : s.modelName) + (shared(s) ? TextCatalog.string("more_scooters_shared_suffix") : "")
+            return ScooterRow(id: s.id, title: name(s), model: model,
                               status: phase.map(ScooterRow.status) ?? L.notConnected, live: phase == .ready)
         }
     }

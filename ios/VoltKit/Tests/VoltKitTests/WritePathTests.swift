@@ -180,7 +180,7 @@ final class WritePathTests: XCTestCase {
         let (session, scooter, recorder, clock) = open(configure: { $0.appliesChanges = false })
         guard case .sent = session.lock(false) else { return XCTFail("unlock refused") }
         clock.advance(Session.changeTimeoutMs + 100)
-        XCTAssertEqual(recorder.outcomes, [.notConfirmed(feature: "lock", lastRead: 1)])
+        XCTAssertEqual(recorder.outcomes, [.notConfirmed(feature: "lock", lastRead: 1, logged: .READBACK_OTHER)])
         XCTAssertEqual(session.state, .failed(.changeNotConfirmed))
         XCTAssertEqual(scooter.changes.count, 1)
     }

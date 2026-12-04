@@ -9,6 +9,9 @@ struct VoltApp: App {
     @UIApplicationDelegateAdaptor(VoltAppDelegate.self) private var appDelegate
 
     init() {
+        // The next crash's note for a report's diagnostics file (CrashRecord.install; not under test, where XCTest's own
+        // handlers stay).
+        if NSClassFromString("XCTestCase") == nil { CrashReporter.install(file: AppModel.crashFile, appVersion: AppModel.appVersion) }
         // Before anything opens a store or reads a setting, a scooter, a ride or a recording (AppBackupHost).
         AppBackupHost.launch()
         // Made now, not when SwiftUI first reads it (StateObject's wrappedValue is an autoclosure): the model, and with it
@@ -102,10 +105,15 @@ struct RootView: View {
 
     var body: some View {
         AreaRegistry.shared.wrapRoot(AnyView(
-            NavigationStack(path: $router.path) {
-                HomeScreen()
-                    .navigationDestination(for: Route.self) { AreaRegistry.shared.view(for: $0) }
+            VStack(spacing: 0) {
+                // The simulation's band above every page (MainActivity's shell), outside the pages' scroll.
+                if model.connection?.isSimulated == true { SimulationBand(exit: { model.exitSimulation() }) }
+                NavigationStack(path: $router.path) {
+                    HomeScreen()
+                        .navigationDestination(for: Route.self) { AreaRegistry.shared.view(for: $0) }
+                }
             }
+            .background(VoltPalette.background.ignoresSafeArea())
             .modifier(AppSettingsRoot())
         ))
         .environmentObject(router)

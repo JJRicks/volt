@@ -97,8 +97,10 @@ public enum ChangeOutcome: Equatable, Sendable {
     case rejected(feature: String, status: Int)
     /// Acknowledged, but the firmware doesn't report the field, so it can't be read back.
     case acceptedUnreadable(feature: String)
-    /// Not confirmed in time (the readback showed another value, or nothing came).
-    case notConfirmed(feature: String, lastRead: Int?)
+    /// Not confirmed in time (the readback showed another value, or nothing came), or the session ended after it was
+    /// sent. `logged` is how the command log records it (CommandLog.expired or closed: no acknowledgement is a timeout or
+    /// an interruption; an acknowledged one is unconfirmed unless its readback showed another value).
+    case notConfirmed(feature: String, lastRead: Int?, logged: CommandLog.Outcome = .TIMEOUT)
     /// Dropped before it was sent: the gate refused it on a re-check, or the session ended.
     case cancelled(feature: String, reason: CapabilityResolver.Reason?)
 }
@@ -532,7 +534,7 @@ public final class Session {
 
     /// The control's value by its newest report: for the lock, the newer of the status read (0x70) and the scooter's
     /// push (0x90), as Telemetry and the lock bar keep it, so a change is never called already set from an older one.
-    func lastReported(_ feature: String, _ decision: CapabilityResolver.Decision) -> Int? {
+    public func lastReported(_ feature: String, _ decision: CapabilityResolver.Decision) -> Int? {
         if feature == "lock", let metric = telemetry.metric("lock_status"), metric.updatedMs >= 0,
            statusFrame == nil || metric.updatedMs >= statusMs, let value = metric.numericValue, value == 0 || value == 1 {
             return Int(value)
@@ -667,7 +669,8 @@ public final class Session {
         let feature = pending.frame.request.feature
         let missing = feature == "clock_sync" || statusFrame == nil || ScooterCommands.find(feature).payloadOffset >= statusFrame!.data.count - 1
         let outcome: ChangeOutcome = pending.ack && missing ? .acceptedUnreadable(feature: feature)
-            : .notConfirmed(feature: feature, lastRead: pending.lastRead)
+            : .notConfirmed(feature: feature, lastRead: pending.lastRead,
+                            logged: CommandLog.expired(ack: pending.ack, readable: !missing, lastRead: pending.lastRead, target: pending.frame.target))
         // Terminal first, then the outcome, so nothing started from the callback reaches the scooter.
         mutation = nil
         fail(.changeNotConfirmed)
@@ -711,6 +714,13 @@ public final class Session {
     public func readStatusNow() {
         guard authenticated, !state.isTerminal else { return }
         send(.read(.vehicle))
+    }
+
+    /// Data's Diagnostics Refresh (BleController.refresh(true)): this session's whole read bundle again (ReadPolicy's
+    /// afterAuth). Reads only.
+    public func readBundleNow() {
+        guard authenticated, !state.isTerminal else { return }
+        for cmd in currentPolicy().afterAuth() { send(.read(cmd)) }
     }
 
     private func pollTick(byReply: Bool = false) {
@@ -828,7 +838,8 @@ public final class Session {
     /// BleController's RESULT_NOT_CONFIRMED); only one that never went out is cancelled.
     private static func ended(_ pending: Pending) -> ChangeOutcome {
         let feature = pending.frame.request.feature
-        return pending.sent ? .notConfirmed(feature: feature, lastRead: pending.lastRead) : .cancelled(feature: feature, reason: nil)
+        return pending.sent ? .notConfirmed(feature: feature, lastRead: pending.lastRead, logged: CommandLog.closed(sent: true, ack: pending.ack))
+            : .cancelled(feature: feature, reason: nil)
     }
 
     private func setState(_ next: SessionState) {

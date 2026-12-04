@@ -335,9 +335,12 @@ final class RidingModel: ObservableObject {
 
     // MARK: life
 
-    /// Riding mode is on screen: the phone's changes start and the refreshes run.
-    func start() {
+    /// Riding mode is on screen: the phone's changes start and the refreshes run. `inFront`: whether Volt is in front
+    /// now, given to the phone before it enters, so an open while Volt is away changes nothing until it's back (never a
+    /// brightness or keep-awake set and put back in the same turn).
+    func start(inFront: Bool = true) {
         guard !closed else { return }
+        phone.setForeground(inFront)
         phone.enter()
         brightness.start(clock.nowMs)
         refresh()

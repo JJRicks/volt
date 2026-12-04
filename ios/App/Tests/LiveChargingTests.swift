@@ -124,6 +124,7 @@ final class LiveChargingTests: XCTestCase {
     private func makeModel() {
         model = AppModel(storage: storage, secrets: secrets, settings: settings,
                          makeScheduler: { [unowned self] in self.clock }, policyClock: clock)
+        historyOffIfListed(model)
         model.makeTransport = { [unowned self] id, _ in
             let saved = self.model.store.scooters.first { $0.id == id } ?? self.scooter!
             let t = LiveChargeTransport(scheduler: self.clock, charge: self.charge,

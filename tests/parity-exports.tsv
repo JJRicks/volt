@@ -14,6 +14,8 @@ charging-views	ParityExportChargingViews.build
 connection	ParityExportConnection.connection
 controls	ParityExportControls.controls
 controls-ui	ParityExportControlsUi.build
+data-tabs	ParityExportDataTabs.build
+diagnostics	ParityExportDiagnostics.build
 frames	ParityExport.frames
 home	ParityExportHome.build
 maintenance	ParityExportMaintenance.build
@@ -26,6 +28,7 @@ readings	ParityExport.readings
 ride-export	ParityExportRideExport.build
 ride-history	ParityExportRideHistory.build
 rides	ParityExportRides.rides
+rides-list	ParityExportRideList.build
 rides-recorder	ParityExportRideRecorder.build
 rides-summary	ParityExportRideSummary.build
 riding	ParityExportRiding.build

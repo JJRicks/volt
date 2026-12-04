@@ -23,6 +23,15 @@ struct ScootersView: View {
         router.path = []
     }
 
+    /// MoreScreen.addScooter: refused while the scooter can't change (a recording); a simulation ends and the connection
+    /// closes, then setup's guide opens on its path page over this one (Cancel comes back here).
+    private func addScooter() {
+        if model.refuseScooterChange() { return }
+        if model.connection?.isSimulated == true { model.exitSimulation() }
+        model.disconnect()
+        SetupSession.open(router: router, rerun: true)
+    }
+
     /// FindNearby.offerRow: a saved scooter with an address and a serial; never while simulating.
     private func findAction(_ id: UUID) -> (() -> Void)? {
         guard let s = model.saved.first(where: { $0.id == id }), model.connection?.isSimulated != true,
@@ -32,7 +41,10 @@ struct ScootersView: View {
 
     var body: some View {
         VoltPage(title: L.scooters) {
-            Button { router.path.append(.add) } label: {
+            // My scooters needs the scooter's service on Android: with Bluetooth refused, the card that asks for it.
+            BluetoothAllowCard(hub: model.bluetooth)
+            // Android's addScooter: setup's guide again from its path page (OnboardingScreen.restart), Cancel back here.
+            Button { addScooter() } label: {
                 // Ui.secondaryButton (MoreScreen.java:914): the 14 sp semibold label centred, an icon square at the start.
                 VoltCard(padding: VoltMetrics.cardPadding - 2, outlined: true) {
                     HStack(spacing: VoltMetrics.rowIconGap) {
@@ -85,7 +97,6 @@ struct ScootersView: View {
                 Divider().overlay(VoltPalette.outline).padding(.leading, 18)
                 SettingsToggleRow(title: L.backgroundConnection, subtitle: L.backgroundConnectionSub, style: .more, icon: "bluetooth",
                                   isOn: Binding(get: { model.backgroundConnection }, set: { model.backgroundConnection = $0 }))
-                RideSwitchRows()
             }
         }
         .navigationTitle("")

@@ -25,7 +25,7 @@ final class ChargingFollowupsTests: XCTestCase {
     }
 
     func testARenderSceneWithoutItsOwnRootGetsATemporaryOne() {
-        let root = RenderSetup.scratchRoot()
+        let root = RenderSetup.defaultRoot()
         XCTAssertTrue(root.path.hasPrefix(FileManager.default.temporaryDirectory.path))
         XCTAssertNotEqual(root.standardizedFileURL, RideController.applicationSupport().standardizedFileURL)
     }

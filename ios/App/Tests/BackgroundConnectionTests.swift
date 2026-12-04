@@ -73,6 +73,7 @@ final class BackgroundConnectionTests: XCTestCase {
     private func makeModel() -> AppModel {
         let m = AppModel(storage: storage, secrets: secrets, settings: settings,
                          makeScheduler: { [unowned self] in self.clock }, policyClock: clock)
+        historyOffIfListed(m)
         m.makeTransport = { [unowned self] _, _ in
             let t = SimScooterTransport(scheduler: self.clock, candidate: ScooterCandidate(peripheralID: self.scooter.peripheralID!))
             self.transport = t
@@ -323,6 +324,7 @@ final class BackgroundConnectionTests: XCTestCase {
         let state = DashboardState(try XCTUnwrap(model.connection))
         XCTAssertEqual(state.stoppedReason, L.notThisScooter)
         XCTAssertNil(state.heldNote)
+        XCTAssertEqual(state.homeNote?.text, L.notThisScooter, "Home says why it stopped (#767 r1 F02)")
     }
 
     // MARK: the readings history (Android's TelemetryHistory, fed as ScooterService.observeTelemetry feeds it)
