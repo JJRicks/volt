@@ -37,7 +37,9 @@ private struct MomentContent: View {
                 Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
                 if width > 0 {
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                    // Ticks on the recording's second (RecordingFit.untilNextSecond: its start, plus the slack).
+                    let tick = Date(timeIntervalSince1970: Double(ride.startWallMs + RecordingFit.TICK_SLACK_MS) / 1000)
+                    TimelineView(.periodic(from: tick, by: 1)) { context in
                         moment(ride, nowWall: Int64(context.date.timeIntervalSince1970 * 1000))
                     }
                 }

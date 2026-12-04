@@ -264,8 +264,9 @@ struct RecordingStats: View {
                 let name = names[i][max(0, RecordingFit.rung(words, Float(column - pad)))]
                 let reading = readings[i]
                 let shown = primary && reading.shorter != nil ? reading.shorter : reading.value
-                HStack(spacing: 0) {
-                    if i > 0 { Rectangle().fill(hairline).frame(width: 1).padding(.trailing, 12) }
+                // The hairline runs the row's height; every column's words start at its top (RecordingView.Stats).
+                HStack(alignment: .top, spacing: 0) {
+                    if i > 0 { Rectangle().fill(hairline).frame(width: 1).frame(maxHeight: .infinity).padding(.trailing, 12) }
                     VStack(alignment: .leading, spacing: 0) {
                         Text(name).font(Saira.fixed(.regular, labelSize)).foregroundStyle(VoltPalette.muted)
                             .lineLimit(1).truncationMode(.tail).frame(height: labelBox)
@@ -274,10 +275,11 @@ struct RecordingStats: View {
                     }
                     Spacer(minLength: 0)
                 }
-                .frame(width: max(0, column), alignment: .leading)
+                .frame(width: max(0, column), alignment: .topLeading)
+                .frame(maxHeight: .infinity, alignment: .top)
             }
         }
-        .frame(width: width, alignment: .leading)
+        .frame(width: width, alignment: .topLeading)
     }
 
     private func value(_ v: RideFormatted?, live: Bool, size: CGFloat) -> Text {
@@ -317,10 +319,12 @@ struct RecordingRibbon: View {
             ZStack(alignment: .top) {
                 Canvas { context, canvas in draw(&context, canvas, labelBottom: labelBottom) }
                 HStack(alignment: .top) {
-                    Text(label).font(Saira.fixed(.regular, size)).foregroundStyle(VoltPalette.muted).lineLimit(1)
+                    Text(label).font(Saira.fixed(.regular, size)).foregroundStyle(VoltPalette.muted).lineLimit(1).truncationMode(.tail)
                     Spacer(minLength: 12)
                     if let speedNow {
+                        // Whole, as Android's: the label takes its short rung for it.
                         Text(speedNow).font(Saira.fixed(.semibold, size)).monospacedDigit().foregroundStyle(VoltPalette.text).lineLimit(1)
+                            .fixedSize()
                     }
                 }
                 .padding(.horizontal, side)
