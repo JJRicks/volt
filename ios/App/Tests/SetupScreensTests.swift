@@ -527,4 +527,151 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertEqual(c.phase, .stopped(TextCatalog.string("ble_failed_find_unchecked", "Commuter")))
         XCTAssertEqual(transport()?.written, 0)
     }
+
+    // MARK: Use your NAVEE account number (synthetic numbers only)
+
+    /// Runs what the app queued on the main queue, so no scripted clock moves ahead of it.
+    private func drainMain() {
+        var done = false
+        DispatchQueue.main.async { done = true }
+        let end = Date().addingTimeInterval(30)
+        while !done && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    }
+
+    private func accountTransport(_ m: AppModel, owner: String) {
+        m.makeTransport = { [sighting] _, scheduler in
+            SetupTransport(scheduler: scheduler as! ManualScheduler, owner: owner, peripheral: sighting.id, address: sighting.address)
+        }
+    }
+
+    /// The route reaches the connect step with the derived key: saved as a typed key is (no made-key record, no popup),
+    /// with the account_id route word, and the scooter holding that key accepts it. The number is kept nowhere.
+    func testAccountNumberReachesTheConnectStepWithItsKey() {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let session = SetupSession()
+        session.identityText = "8600 1234 5678"
+        session.makeKey()
+        let key = AccountNumberKey.key("12 345 678").key!
+        XCTAssertEqual(key, "880000BC614E")
+        session.useAccount(key)
+        XCTAssertTrue(session.fromAccount)
+        XCTAssertFalse(session.made, "the account's key replaces a made one")
+        XCTAssertEqual(session.key, key, "and wins over typed text")
+        accountTransport(m, owner: key)
+        let scooter = SetupConnectView.add(sighting, model: m, session: session)!
+        XCTAssertEqual(m.keys.keyText(for: scooter.id), key)
+        let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings)))
+        XCTAssertNil(records.get(NewOwnerKey.key(scooter.id.uuidString)), "not a made key")
+        drainMain()
+        clock.advance(3_000)
+        drainMain()
+        XCTAssertEqual(m.connection?.phase, .ready)
+        let accepted = m.store.scooter(scooter.id)!
+        XCTAssertEqual(accepted.serial, "N2538000US0000001")
+        XCTAssertFalse(MadeKeyPromptHost.due(accepted, key: key, settings: settings), "no made-key popup")
+        // The route word, as a backup carries it; the number itself appears nowhere in the settings.
+        let extras = (settings.dictionary(forKey: AppBackupStorage.EXTRAS) as? [String: String]) ?? [:]
+        XCTAssertTrue((extras[scooter.id.uuidString] ?? "").contains("\"key_route\":\"account_id\""))
+        let everything = "\(settings.dictionaryRepresentation())"
+        XCTAssertFalse(everything.contains("12345678") || everything.contains("12 345 678"), "the account number is never stored")
+    }
+
+    /// A wrong number is refused by the scooter (which keeps its owner): the account route's words say so.
+    func testAWrongAccountNumberIsRefusedWithItsWords() {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let session = SetupSession()
+        session.useAccount(AccountNumberKey.key("12345679").key!)
+        accountTransport(m, owner: AccountNumberKey.key("12345678").key!)
+        _ = SetupConnectView.add(sighting, model: m, session: session)!
+        drainMain()
+        clock.advance(3_000)
+        drainMain()
+        guard case .stopped(let why)? = m.connection?.phase else { return XCTFail("stopped") }
+        XCTAssertEqual(why, L.failure(.ownerRejected(1)))
+        XCTAssertEqual(SetupConnectProgress.stoppedText(why, made: false, fromAccount: true), SetupText.accountRefused)
+        XCTAssertEqual(SetupConnectProgress.stoppedText(why, made: true, fromAccount: false), SetupText.newRefused)
+        XCTAssertEqual(SetupConnectProgress.stoppedText(why, made: false, fromAccount: false), why)
+        XCTAssertEqual(SetupConnectProgress.stoppedText("other", made: false, fromAccount: true), "other")
+    }
+
+    /// The derived key equals the one Volt holds for the picked scooter: say so and connect it, saving nothing new.
+    func testAccountKeyVoltAlreadyHasForThatScooter() {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let key = AccountNumberKey.key("12345678").key!
+        let saved = SavedScooter(name: "Commuter", peripheralID: sighting.id, hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+        m.store.put(saved)
+        try! m.keys.save(key, for: saved.id)
+        let session = SetupSession()
+        session.useAccount(key)
+        accountTransport(m, owner: key)
+        let picked = SetupConnectView.add(sighting, model: m, session: session)
+        XCTAssertEqual(picked?.id, saved.id)
+        XCTAssertEqual(session.notice, SetupText.accountAlready("Commuter"))
+        XCTAssertEqual(session.notice, "Volt already has this key for Commuter.")
+        XCTAssertNil(session.error)
+        XCTAssertEqual(session.scooterID, saved.id)
+        XCTAssertNil(session.createdID, "nothing was created")
+        XCTAssertEqual(m.store.scooters.count, 1, "no duplicate")
+        XCTAssertNil(m.keys.pendingKeyText(for: saved.id))
+        let extras = (settings.dictionary(forKey: AppBackupStorage.EXTRAS) as? [String: String]) ?? [:]
+        XCTAssertNil(extras[saved.id.uuidString], "the saved scooter's route is left as it was")
+        drainMain()
+        clock.advance(3_000)
+        drainMain()
+        XCTAssertEqual(m.connection?.scooterID, saved.id)
+        XCTAssertEqual(m.connection?.phase, .ready)
+    }
+
+    /// A saved scooter with a different key: refused with words, nothing saved or replaced, nothing sent. The typed route
+    /// still can't pick a saved scooter at all.
+    func testAccountKeyDifferentFromTheSavedOne() {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let saved = SavedScooter(name: "Commuter", peripheralID: sighting.id, hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+        m.store.put(saved)
+        try! m.keys.save("860012345678", for: saved.id)
+        let session = SetupSession()
+        session.useAccount(AccountNumberKey.key("12345678").key!)
+        XCTAssertTrue(SetupConnectView.savedElsewhere(sighting, model: m, session: session))
+        XCTAssertNil(SetupConnectView.add(sighting, model: m, session: session))
+        XCTAssertEqual(session.error, SetupText.accountOtherKey("Commuter"))
+        XCTAssertNil(session.notice)
+        XCTAssertNil(session.scooterID)
+        XCTAssertEqual(m.keys.keyText(for: saved.id), "860012345678")
+        XCTAssertNil(m.keys.pendingKeyText(for: saved.id), "no pending key either")
+        XCTAssertEqual(m.store.scooters.count, 1)
+        XCTAssertNil(m.connection)
+        session.useTyped()
+        session.identityText = "880000BC614E"
+        XCTAssertNil(SetupConnectView.add(sighting, model: m, session: session))
+        XCTAssertEqual(session.error, SetupText.pickSaved)
+    }
+
+    /// The page's refusal line and the session's route switches.
+    func testAccountPageRefusalsAndRouteSwitches() {
+        XCTAssertNil(SetupAccountNumberView.shownRefusal("", AccountNumberKey.key("")), "nothing while empty")
+        XCTAssertEqual(SetupAccountNumberView.shownRefusal("  ", AccountNumberKey.key("  ")), "Enter your account number.")
+        XCTAssertEqual(SetupAccountNumberView.shownRefusal("12.5", AccountNumberKey.key("12.5")), "Only the digits 0–9.")
+        XCTAssertEqual(SetupAccountNumberView.shownRefusal("0", AccountNumberKey.key("0")), "0 isn't an account number.")
+        XCTAssertEqual(SetupAccountNumberView.shownRefusal("281474976710656", AccountNumberKey.key("281474976710656")),
+                       "That number is too long for an account number.")
+        XCTAssertNil(SetupAccountNumberView.shownRefusal("12345678", AccountNumberKey.key("12345678")))
+        let session = SetupSession()
+        session.useAccount("880000BC614E")
+        session.useTyped()
+        XCTAssertFalse(session.fromAccount)
+        session.useAccount("880000BC614E")
+        session.makeKey()
+        XCTAssertFalse(session.fromAccount)
+        XCTAssertTrue(session.made)
+        session.useAccount("880000BC614E")
+        session.notice = "x"
+        session.reset()
+        XCTAssertFalse(session.fromAccount)
+        XCTAssertNil(session.notice)
+        XCTAssertEqual(SetupStep.accountNumber.id, "account_number")
+    }
 }

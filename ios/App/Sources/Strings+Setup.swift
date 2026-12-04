@@ -71,6 +71,17 @@ enum SetupText {
     static func rowNotYet(_ row: String) -> String { TextCatalog.string("onboarding_connect_row_not_yet", row) }
     static var pickSaved: String { t("ios_setup_pick_saved") }
 
+    // Use your NAVEE account number (iPhone only: SetupAccountNumber.swift).
+    static var accountTitle: String { t("ios_setup_account_title") }
+    static var accountBody: String { t("ios_setup_account_body") }
+    static var accountHow: String { t("ios_setup_account_how") }
+    static var accountGuide: String { t("ios_setup_account_guide") }
+    static var accountPrivacy: String { t("ios_setup_account_privacy") }
+    static var accountLabel: String { t("ios_setup_account_label") }
+    static var accountRefused: String { t("ios_setup_account_refused") }
+    static func accountAlready(_ name: String) -> String { TextCatalog.string("ios_setup_account_already", name) }
+    static func accountOtherKey(_ name: String) -> String { TextCatalog.string("ios_setup_account_other_key", name) }
+
     // Done.
     static var doneTitle: String { t("onboarding_done_title") }
     static var readyDefault: String { t("onboarding_done_ready_default") }

@@ -160,7 +160,7 @@ final class AccountNumberKeyTests: XCTestCase {
         let element = try a.profileItems()
         let parsed = try BackupJson.elements(element, BackupProfiles.MAX_DEPTH).map { try BackupJson.parse($0, BackupProfiles.MAX_DEPTH) }
         guard case let .object(o)? = parsed.first else { return XCTFail("one profile") }
-        XCTAssertTrue(BackupJson.validModelEvidence(o))
+        XCTAssertTrue(BackupProfiles.validModelEvidence(o))
 
         // Restored on another iPhone, the word stays for its next backup.
         let (b, _) = try phone("b")

@@ -37,10 +37,14 @@ struct SetupConnectView: View {
 
     var body: some View {
         VoltPage(title: SetupText.connectTitle) {
+            if let notice = session.notice {
+                Text(notice).font(VoltType.body.weight(.semibold).font).foregroundStyle(VoltPalette.text)
+            }
             if session.scooterID == nil {
                 SetupScanList(pick: pick)
             } else if let connection {
-                SetupConnectProgress(connection: connection, made: session.made, retry: retry, otherWay: otherWay) {
+                SetupConnectProgress(connection: connection, made: session.made, fromAccount: session.fromAccount,
+                                     retry: retry, otherWay: otherWay) {
                     // Ready: on to You're connected, once.
                     if router.path.last != .setup(.done) { router.path.append(.setup(.done)) }
                 }
@@ -67,11 +71,26 @@ struct SetupConnectView: View {
     static func add(_ s: ScanSighting, model: AppModel, session: SetupSession) -> SavedScooter? {
         guard let key = session.key else { return nil }
         session.error = nil
+        session.notice = nil
         if let why = model.scooterChangeUnavailable() { session.error = why; return nil }
         if let reused = reuseOrRelease(s, key: key, model: model, session: session) {
+            if session.fromAccount { AppBackupStorage.keyRouteSaved(defaults: model.settings, reused.id, route: KeyRoute.ACCOUNT_ID) }
             session.scooterID = reused.id
             model.connect(reused.id, addPick: s.id, fresh: true)
             return reused
+        }
+        // The account number's key for a scooter already saved: the same key connects that scooter, saving nothing;
+        // a different one is refused with words. Nothing is added or replaced either way.
+        if session.fromAccount, let saved = savedOther(s, model: model, session: session) {
+            let name = model.displayName(saved)
+            guard model.keys.keyText(for: saved.id) == OwnerKeyText.normalize(key) else {
+                session.error = SetupText.accountOtherKey(name)
+                return nil
+            }
+            session.notice = SetupText.accountAlready(name)
+            session.scooterID = saved.id
+            model.connect(saved.id, addPick: s.id, fresh: true)
+            return saved
         }
         // Setup never adds a key to a scooter someone already saved (the list greys those out).
         guard !savedElsewhere(s, model: model, session: session) else {
@@ -90,10 +109,18 @@ struct SetupConnectView: View {
             session.error = L.saveFailed
             return nil
         }
+        // How the key reached Volt (KeyRoute), for backups: only the account number route saves one on the iPhone so far.
+        if session.fromAccount { AppBackupStorage.keyRouteSaved(defaults: model.settings, scooter.id, route: KeyRoute.ACCOUNT_ID) }
         session.createdID = scooter.id
         session.scooterID = scooter.id
         model.connect(scooter.id, addPick: s.id, fresh: true)
         return scooter
+    }
+
+    /// The saved scooter other than this setup's own unaccepted one that this sighting is, if any.
+    static func savedOther(_ s: ScanSighting, model: AppModel, session: SetupSession) -> SavedScooter? {
+        let own = unaccepted(session.createdID, model: model)?.id
+        return model.saved.first { $0.id != own && ScooterMatcher.match(s.candidate, among: [$0]) != nil }
     }
 
     /// A scooter another saved profile claims (setup never adds a key to it). This setup's own scooter that no owner
@@ -153,6 +180,7 @@ struct SetupConnectView: View {
     private func otherWay() {
         model.disconnect()
         session.scooterID = nil
+        session.notice = nil
         router.path = [.setup(.path)]
     }
 }
@@ -183,10 +211,12 @@ struct SetupScanList: View {
             }
             ForEach(hub.sightings) { s in
                 let saved = SetupConnectView.savedElsewhere(s, model: model, session: session)
+                // The account number route may pick a saved scooter: the pick says whether Volt has this key for it.
+                let blocked = saved && !session.fromAccount
                 Button { pick(s) } label: { SightingCard(sighting: s, saved: saved) }
                     .buttonStyle(.plain)
-                    .disabled(saved)
-                    .accessibilityHint(saved ? SetupText.pickSaved : "")
+                    .disabled(blocked)
+                    .accessibilityHint(blocked ? SetupText.pickSaved : "")
             }
         }
     }
@@ -209,6 +239,7 @@ struct SetupNotice: View {
 struct SetupConnectProgress: View {
     @ObservedObject var connection: ScooterConnection
     let made: Bool
+    var fromAccount = false
     let retry: () -> Void
     let otherWay: () -> Void
     let ready: () -> Void
@@ -235,7 +266,7 @@ struct SetupConnectProgress: View {
         }
         .background(RoundedRectangle(cornerRadius: VoltMetrics.cardRadius, style: .continuous).fill(VoltPalette.surface))
         if case .stopped(let why) = state {
-            Text(made && why == L.failure(.ownerRejected(1)) ? SetupText.newRefused : why)
+            Text(Self.stoppedText(why, made: made, fromAccount: fromAccount))
                 .font(VoltType.body.weight(.semibold).font)
                 .foregroundStyle(VoltPalette.accentText)
             Button(SetupText.connect, action: retry).buttonStyle(VoltPrimaryButtonStyle())
@@ -244,6 +275,14 @@ struct SetupConnectProgress: View {
                 .foregroundStyle(VoltPalette.accentText)
                 .frame(maxWidth: .infinity, minHeight: 44)
         }
+    }
+
+    /// The stop's words: a refused made key says the scooter has an owner; a refused key from an account number says
+    /// nothing changed on the scooter and to check the number; anything else as the connection says it.
+    static func stoppedText(_ why: String, made: Bool, fromAccount: Bool) -> String {
+        guard why == L.failure(.ownerRejected(1)) else { return why }
+        if made { return SetupText.newRefused }
+        return fromAccount ? SetupText.accountRefused : why
     }
 
     /// A stopped connection leaves the row it stopped at not done (no spinner).

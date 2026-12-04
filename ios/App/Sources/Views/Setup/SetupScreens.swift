@@ -13,6 +13,8 @@ import VoltKit
 /// A setup page (Route.setup).
 enum SetupStep: Hashable {
     case path, qr, identity, newKey, connect, done
+    /// Use your NAVEE account number (iPhone only): the key from the rider's own account number (AccountNumberKey).
+    case accountNumber
     /// Find it nearby's sheet as a page (renders only; My scooters opens it as a sheet).
     case find(UUID)
 
@@ -25,6 +27,7 @@ enum SetupStep: Hashable {
         case .newKey: return "new_key"
         case .connect: return "connect"
         case .done: return "done"
+        case .accountNumber: return "account_number"
         case .find: return "find"
         }
     }
@@ -43,6 +46,11 @@ final class SetupSession: ObservableObject {
     @Published var unownedTicked = false
     @Published var parkedTicked = false
     @Published private(set) var madeKey: String?
+    /// The key made from the rider's account number (Use your NAVEE account number). The number itself is never kept:
+    /// only this key, in memory until the connect step saves it (as a typed key is).
+    @Published private(set) var accountKey: String?
+    /// The connect step's note once a scooter was picked ("Volt already has this key for …").
+    @Published var notice: String?
     /// The saved scooter the connect step is connecting, once a scooter was picked.
     @Published var scooterID: UUID?
     /// The scooter this setup created (Android's KEY_CREATED): until an owner check accepts its key, a corrected key or
@@ -51,21 +59,26 @@ final class SetupSession: ObservableObject {
     @Published var error: String?
 
     var made: Bool { madeKey != nil }
+    /// The key comes from the account number route (the NAVEE app's own key: no made-key record, no popup).
+    var fromAccount: Bool { madeKey == nil && accountKey != nil }
 
     /// The key the connect step adds the picked scooter with.
-    var key: String? { madeKey ?? SetupFlow.identity(identityText).key }
+    var key: String? { madeKey ?? accountKey ?? SetupFlow.identity(identityText).key }
 
-    func makeKey() { madeKey = NewOwnerKey.generate() }
+    func makeKey() { madeKey = NewOwnerKey.generate(); accountKey = nil }
 
     /// Make a new owner key again in the same setup: the key this setup made already (Android's generatedProfile).
-    func useMade(_ key: String) { madeKey = key }
+    func useMade(_ key: String) { madeKey = key; accountKey = nil }
 
     /// A typed or scanned key replaces a made one that no scooter was offered yet.
-    func useTyped() { madeKey = nil }
+    func useTyped() { madeKey = nil; accountKey = nil }
+
+    /// The key from the account number replaces a made or typed one.
+    func useAccount(_ key: String) { madeKey = nil; accountKey = key }
 
     func reset() {
         path = .qr; identityText = ""; name = ""; unownedTicked = false; parkedTicked = false
-        madeKey = nil; scooterID = nil; createdID = nil; error = nil
+        madeKey = nil; accountKey = nil; notice = nil; scooterID = nil; createdID = nil; error = nil
     }
 
     #if DEBUG
@@ -85,6 +98,7 @@ struct SetupScreen: View {
         case .newKey: SetupNewKeyView()
         case .connect: SetupConnectView()
         case .done: SetupDoneView()
+        case .accountNumber: SetupAccountNumberView()
         case .find(let id): FindNearbySheet(scooterID: id, asPage: true)
         }
     }
@@ -251,6 +265,8 @@ struct SetupIdentityView: View {
                     .padding(.horizontal, 4)
             }
             SetupNameField(name: $session.name)
+            // iPhone only: the key from the rider's own NAVEE account number.
+            SetupTextLink(text: SetupText.accountTitle) { router.path.append(.setup(.accountNumber)) }
         } bottom: {
             Button(SetupText.saveContinue) {
                 session.useTyped()
