@@ -75,8 +75,11 @@ final class WidgetChartRenderTests: XCTestCase {
                                  session: 1, enabled: true)
         }
         model.history.drain()
+        model.select(scooter.id)
         model.showIdle(scooter.id)
-        return try XCTUnwrap(model.connection)
+        let c = try XCTUnwrap(model.connection)
+        XCTAssertEqual(c.scooterID, scooter.id)
+        return c
     }
 
     @MainActor
@@ -87,8 +90,11 @@ final class WidgetChartRenderTests: XCTestCase {
         scenes.append(("empty", {
             let scooter = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:02", advertisedPid: "25382")
             self.model.store.put(scooter)
+            self.model.select(scooter.id)
             self.model.showIdle(scooter.id)
-            return (try XCTUnwrap(self.model.connection), "battery_percent")
+            let c = try XCTUnwrap(self.model.connection)
+            XCTAssertEqual(c.scooterID, scooter.id, "the scooter with no history, not the first one")
+            return (c, "battery_percent")
         }))
         scenes.append(("sim", {
             let c = self.model.startSimulation(charge: SimulationScene.Charge(startPercent: 78, limit: 100))
