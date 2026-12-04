@@ -4,14 +4,13 @@ import XCTest
 @testable import VoltKit
 
 final class AppleMapsTests: XCTestCase {
-    let androidKeys = ["map_basemap_enabled", "map_basemap_explained", "map_tile_url", "map_tile_attribution", "map_tile_attribution_url"]
+    let androidKeys = ["map_basemap_enabled", "map_basemap_explained", "map_tile_url", "map_tile_attribution", "map_tile_attribution_url",
+                       "just_back_basemap"]
 
     func testOnlyWithTheSwitchAndTheConsent() {
         XCTAssertFalse(AppleMaps.rideMapsOn(enabled: true, explained: false))
         XCTAssertFalse(AppleMaps.rideMapsOn(enabled: false, explained: true))
         XCTAssertTrue(AppleMaps.rideMapsOn(enabled: true, explained: true))
-        XCTAssertFalse(AppleMaps.cardOn(card: true, explained: false))
-        XCTAssertTrue(AppleMaps.cardOn(card: true, explained: true))
         XCTAssertEqual(AppleMaps.turnOn(explained: false), .ask)
         XCTAssertEqual(AppleMaps.turnOn(explained: true), .on)
         XCTAssertEqual(AppleMaps.choice(rideMapsOn: false), 0)
@@ -60,8 +59,18 @@ final class AppleMapsTests: XCTestCase {
         let maps = AppleMapSettings(storage)
         XCTAssertFalse(maps.rideMapsOn)
         XCTAssertEqual(maps.setRideMaps(true), .ask, "Android's consent named another provider")
-        _ = storage.set(.boolean(true), "app_settings", AppleMaps.cardKey)
-        XCTAssertFalse(maps.cardOn, "the shared card switch waits for Apple's consent too")
+    }
+
+    func testDiagnosticsNameTheIPhonesKeysOnlyWhenSet() {
+        let android = DiagnosticsSettings.section(["map_basemap_enabled": true], profileId: nil)
+        guard case let .map(app)? = android["app"] else { return XCTFail("no app section") }
+        XCTAssertNil(app[AppleMaps.enabledKey], "a phone that never changed them: Android's file")
+        XCTAssertEqual(app["map_basemap_enabled"], .bool(true))
+        let iphone = DiagnosticsSettings.section([AppleMaps.enabledKey: true, AppleMaps.explainedKey: false], profileId: nil)
+        guard case let .map(mine)? = iphone["app"] else { return XCTFail("no app section") }
+        XCTAssertEqual(mine[AppleMaps.enabledKey], .bool(true))
+        XCTAssertEqual(mine[AppleMaps.explainedKey], .bool(false))
+        XCTAssertEqual(Array(mine.keys.suffix(2)), DiagnosticsSettings.IPHONE_KEYS, "after Android's")
     }
 }
 
@@ -130,4 +139,44 @@ extension AppBackupStoresTests {
         XCTAssertFalse(maps.rideMapsOn)
         XCTAssertNil(UserDefaultsPrefStorage(p.defaults).value("app_settings", AppleMaps.enabledKey, as: .boolean))
     }
+
+    /// #800 r1: the restore review's "Online map: on" follows what the restore turns on for this iPhone. Android's
+    /// complete backup has its tiles on: no line, and the iPhone's map stays off.
+    func testAnAndroidBackupWithTilesOnSaysNoOnlineMap() throws {
+        let p = try phone("maps-line-android")
+        let prepared = try staged(p)
+        let app = prepared.preferences["app_settings"]
+        XCTAssert(app?["map_basemap_enabled"] == .boolean(true) || app?["just_back_basemap"] == .boolean(true), "the golden has Android's tiles on")
+        let plan = try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: false, chosen: try suggested(p, prepared))
+        XCTAssertFalse(plan.lines.contains(onlineMap), "\(plan.lines)")
+        try AppBackup.apply(p.storage, plan)
+        XCTAssertFalse(AppleMapSettings(UserDefaultsPrefStorage(p.defaults)).rideMapsOn)
+    }
+
+    /// And an iPhone backup with Apple's map on (Android's switches off) says so, with Preferences ticked.
+    func testAnIPhoneBackupWithTheMapOnSaysOnlineMapOn() throws {
+        try XCTSkipUnless(hasBackupCrypto, "The Linux test build has no backup encryption")
+        for on in [false, true] {
+            let p = try phone("maps-line-\(on)")
+            let prepared = try staged(p)
+            try AppBackup.apply(p.storage, try AppBackup.plan(p.storage, prepared, BackupArchive.CATEGORIES, replace: false, chosen: try suggested(p, prepared)))
+            let s = UserDefaultsPrefStorage(p.defaults)
+            _ = s.set(.boolean(false), "app_settings", "map_basemap_enabled")
+            _ = s.set(.boolean(false), "app_settings", "just_back_basemap")
+            _ = s.set(.boolean(on), "app_settings", AppleMaps.enabledKey)
+            _ = s.set(.boolean(true), "app_settings", AppleMaps.explainedKey)
+            let file = scratch.appendingPathComponent("maps-line-\(on).voltbackup")
+            try AppBackup.write(p.storage, to: file, password: "a long backup password", categories: BackupArchive.CATEGORIES,
+                                now: Date(timeIntervalSince1970: 1_800_000_000))
+            let q = try phone("maps-line-copy-\(on)")
+            let again = try AppBackup.stage(q.storage, file: file, password: "a long backup password")
+            let plan = try AppBackup.plan(q.storage, again, BackupArchive.CATEGORIES, replace: false, chosen: try suggested(q, again))
+            XCTAssertEqual(plan.lines.contains(onlineMap), on, "map \(on): \(plan.lines)")
+            let without = try AppBackup.plan(q.storage, again, BackupArchive.CATEGORIES.filter { $0 != "preferences" }, replace: false,
+                                             chosen: try suggested(q, again))
+            XCTAssertFalse(without.lines.contains(onlineMap), "Preferences not ticked: nothing turns on")
+        }
+    }
+
+    var onlineMap: String { TextCatalog.withLanguage("en") { TextCatalog.string("backup_engine_plan_online_map") } }
 }

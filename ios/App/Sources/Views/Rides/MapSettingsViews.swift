@@ -3,7 +3,8 @@
 // settings (Online map [Off, Apple Maps] and Dark map; Android's custom provider editor and map storage rows have no
 // MapKit meaning and aren't shown), and the Map settings rows of Recording settings and About › Your data with their
 // summary. Everything reads and writes through VoltKit's AppleMapSettings: the iPhone's own two keys, the shared style.
-// The Just back card's switch (Map on Home's last ride) comes with the card's map.
+// The Just back card's switch (Map on Home's last ride) comes with the card's map, under its own iPhone key; Android's
+// just_back_basemap is never read here.
 
 import SwiftUI
 import VoltKit
@@ -12,7 +13,6 @@ import VoltKit
 final class MapSettingsModel: ObservableObject {
     let settings: AppleMapSettings
     @Published private(set) var rideMapsOn = false
-    @Published private(set) var cardOn = false
     @Published private(set) var style: String?
     private var observer: NSObjectProtocol?
 
@@ -27,9 +27,8 @@ final class MapSettingsModel: ObservableObject {
     deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
 
     func refresh() {
-        let on = settings.rideMapsOn, card = settings.cardOn, style = settings.style
+        let on = settings.rideMapsOn, style = settings.style
         if on != rideMapsOn { rideMapsOn = on }
-        if card != cardOn { cardOn = card }
         if style != self.style { self.style = style }
     }
 
@@ -46,9 +45,13 @@ final class MapSettingsModel: ObservableObject {
 
     func setDark(_ dark: Bool) { settings.setDark(dark); refresh() }
 
-    /// JustBackBasemap.summary for the Map settings rows: Off, Apple Maps, or Apple Maps · Last ride.
+    /// Whether Map settings shows Dark map (MapStyle.shown): while the ride maps' online map is on.
+    var darkMapShown: Bool { MapStyle.shown(rideMaps: rideMapsOn, card: false) }
+
+    /// JustBackBasemap.summary for the Map settings rows: Off or Apple Maps (Apple Maps · Last ride comes with the card).
     var summary: String {
-        AppleMaps.summary(rideMaps: rideMapsOn, card: cardOn, provider: AppleMaps.providerName, off: L.off, home: L.mapsLastRide)
+        // No Home map on the iPhone yet: the ride maps' switch alone (Android's card switch is Android's).
+        AppleMaps.summary(rideMaps: rideMapsOn, card: false, provider: AppleMaps.providerName, off: L.off, home: L.mapsLastRide)
     }
 }
 
@@ -193,7 +196,7 @@ struct MapSettingsSheet: View {
                 VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
                     UnitsField(title: L.mapsOnlineMap, options: options, selection: choice)
                         .accessibilityIdentifier("map-settings-provider")
-                    if MapStyle.shown(rideMaps: maps.rideMapsOn, card: maps.cardOn) {
+                    if maps.darkMapShown {
                         SettingsGroup {
                             SettingsToggleRow(title: L.mapsDarkMap, isOn: Binding(get: { maps.dark(scheme) }, set: { maps.setDark($0) }))
                         }
