@@ -36,6 +36,7 @@ final class WritePathTests: XCTestCase {
         for frame in scooter.written {
             switch frame.kind {
             case .read, .ownerCheck, .challengeReply: continue
+            case .pinRead: XCTFail("no PIN read in these flows")
             case .change(let change):
                 XCTAssertEqual(frame.bytes, change.bytes)
                 XCTAssertNotNil(WriteOpcode(rawValue: change.cmd))

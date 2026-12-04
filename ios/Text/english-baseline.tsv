@@ -57,7 +57,7 @@ ios/VoltKit/Sources/VoltKit/Controls/ModelRules.swift	125	model names and option
 ios/VoltKit/Sources/VoltKit/Controls/ScooterCommands.swift	59	option labels: English data, as ScooterCommands in Java
 ios/VoltKit/Sources/VoltKit/Controls/ScooterModels.swift	41	model names: data
 ios/VoltKit/Sources/VoltKit/Controls/SimulatorModels.swift	5	Simulation scene names (DEBUG-only screens use them); data, as SimulatorModels in Java
-ios/VoltKit/Sources/VoltKit/Controls/WireCommands.swift	4	precondition messages
+ios/VoltKit/Sources/VoltKit/Controls/WireCommands.swift	3	precondition messages
 ios/VoltKit/Sources/VoltKit/Crypto.swift	3	error messages
 ios/VoltKit/Sources/VoltKit/Dashboard/AndroidJSON.swift	26	org.json's exception messages, kept for parity with Android's JSONException texts; never shown
 ios/VoltKit/Sources/VoltKit/Dashboard/DashboardConfig.swift	48	DashboardConfig's IllegalArgumentException messages and saved English data (default titles), as Android keeps them; titles are shown through DashboardConfig.displayTitle's catalog names
