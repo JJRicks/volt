@@ -29,6 +29,9 @@ struct SetupConnectView: View {
     @EnvironmentObject private var hub: BluetoothHub
     @EnvironmentObject private var router: Router
     @ObservedObject private var session = SetupSession.shared
+    /// A saved scooter's key update that would replace a key still waiting for its owner check: shown first
+    /// (KeySaveSheet.replacePending), as Add a scooter's key form did.
+    @State private var pendingAtRisk: (sighting: ScanSighting, key: String)?
 
     private var connection: ScooterConnection? {
         guard let id = session.scooterID, let c = model.connection, c.scooterID == id else { return nil }
@@ -53,10 +56,25 @@ struct SetupConnectView: View {
             }
             .onAppear { if RenderMode.isOff, session.scooterID == nil { hub.startScan() } }
             .onDisappear { if RenderMode.isOff { hub.stopScan() } }
+            .sheet(isPresented: Binding(get: { pendingAtRisk != nil }, set: { if !$0 { pendingAtRisk = nil } })) {
+                if let risk = pendingAtRisk {
+                    KeySaveSheet.replacePending(risk.key) { confirmed in
+                        guard SetupConnectView.add(risk.sighting, model: model, session: session, pendingKeySaved: confirmed) != nil
+                        else { return false }
+                        hub.stopScan()
+                        return true
+                    }
+                }
+            }
         }
     }
 
     private func pick(_ s: ScanSighting) {
+        if let key = session.key, !session.made, SetupConnectView.savedElsewhere(s, model: model, session: session),
+           let pending = model.pendingKeyAtRisk(s, keyText: key) {
+            pendingAtRisk = (s, pending)
+            return
+        }
         guard SetupConnectView.add(s, model: model, session: session) != nil else { return }
         hub.stopScan()
     }
@@ -66,19 +84,20 @@ struct SetupConnectView: View {
     /// earlier scooter that no owner check accepted is reused for the same key, else released (releaseCreated). Nil,
     /// with the words in session.error, when nothing was saved.
     @discardableResult
-    static func add(_ s: ScanSighting, model: AppModel, session: SetupSession) -> SavedScooter? {
+    static func add(_ s: ScanSighting, model: AppModel, session: SetupSession, pendingKeySaved: Bool = false) -> SavedScooter? {
         guard let key = session.key else { return nil }
         session.error = nil
         if let why = model.scooterChangeUnavailable() { session.error = why; return nil }
+        // A scooter already saved: a key Volt made never goes to it (it has an owner); a typed, scanned or file key
+        // updates its key through Add a scooter's pending path (keyUpdate).
+        if savedElsewhere(s, model: model, session: session) {
+            guard !session.made else { session.error = SetupText.pickSaved; return nil }
+            return keyUpdate(s, key: key, model: model, session: session, pendingKeySaved: pendingKeySaved)
+        }
         if let reused = reuseOrRelease(s, key: key, model: model, session: session) {
             session.scooterID = reused.id
             model.connect(reused.id, addPick: s.id, fresh: true)
             return reused
-        }
-        // Setup never adds a key to a scooter someone already saved (the list greys those out).
-        guard !savedElsewhere(s, model: model, session: session) else {
-            session.error = SetupText.pickSaved
-            return nil
         }
         let id = UUID()
         let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
@@ -98,8 +117,32 @@ struct SetupConnectView: View {
         return scooter
     }
 
-    /// A scooter another saved profile claims (setup never adds a key to it). This setup's own scooter that no owner
-    /// check accepted isn't one: it can be picked again, with a corrected key or after another route.
+    /// The key update for a saved scooter (iPhone only: Android's setup refuses a saved scooter, "already saved as",
+    /// and has no way to change a saved profile's key short of Forget). Add a scooter's pending path (AppModel.add): the
+    /// saved key stays until the scooter accepts the new one in the owner check, a refused one leaves it
+    /// (keptPreviousKey), and a key already waiting is replaced only once the owner confirmed it saved (pendingKeyAtRisk,
+    /// shown by the view first). The saved scooter is never this setup's created one, so nothing ever releases it.
+    static func keyUpdate(_ s: ScanSighting, key: String, model: AppModel, session: SetupSession, pendingKeySaved: Bool) -> SavedScooter? {
+        release(model: model, session: session)
+        do {
+            let scooter = try model.add(s, keyText: key, name: session.name, pendingKeySaved: pendingKeySaved)
+            session.scooterID = scooter.id
+            model.connect(scooter.id, addPick: s.id, fresh: true)
+            return scooter
+        } catch AppModel.AddError.pendingKeyNotSaved {
+            return nil
+        } catch AppModel.AddError.changeUnavailable(let why) {
+            session.error = why
+            return nil
+        } catch {
+            session.error = L.saveFailed
+            return nil
+        }
+    }
+
+    /// A scooter another saved profile claims: setup gives it no new scooter entry (keyUpdate, or refused for a made
+    /// key). This setup's own scooter that no owner check accepted isn't one: it can be picked again, with a corrected
+    /// key or after another route.
     static func savedElsewhere(_ s: ScanSighting, model: AppModel, session: SetupSession) -> Bool {
         let own = unaccepted(session.createdID, model: model)?.id
         return FindNearbyModel.claimed(s.candidate, by: model.saved.filter { $0.id != own })
@@ -129,6 +172,16 @@ struct SetupConnectView: View {
             model.store.put(p)
             return p
         }
+        release(model: model, session: session)
+        return nil
+    }
+
+    /// releaseCreated: this setup's scooter that no owner check accepted goes, profile and key, unless it holds a made
+    /// key that went to a scooter (kept, no longer claiming any scooter by address).
+    static func release(model: AppModel, session: SetupSession) {
+        guard let created = unaccepted(session.createdID, model: model) else { return }
+        if model.connection?.scooterID == created.id { model.dropConnection() }
+        var p = created
         let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
         let record = records.get(NewOwnerKey.key(created.id.uuidString))
         let removable = record == nil || NewOwnerKey.removable(offered: NewOwnerKey.offered(record), accepted: false)
@@ -142,7 +195,6 @@ struct SetupConnectView: View {
             model.store.put(p)
         }
         session.createdID = nil
-        return nil
     }
 
     private func retry() {
@@ -155,11 +207,13 @@ struct SetupConnectView: View {
     private func otherWay() {
         model.disconnect()
         session.scooterID = nil
-        router.path = [.setup(.path)]
+        // Back from the path page still returns where setup was opened (My scooters, Settings), as Cancel does.
+        router.path = session.returnPath + [.setup(.path)]
     }
 }
 
-/// The scan's scooters, closest first, as Add a scooter lists them; a scooter already saved can't be picked here.
+/// The scan's scooters, closest first, as Add a scooter lists them. A scooter already saved can be picked for a key
+/// update (SetupConnectView.keyUpdate), never with a key Volt made.
 struct SetupScanList: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var hub: BluetoothHub
@@ -187,8 +241,8 @@ struct SetupScanList: View {
                 let saved = SetupConnectView.savedElsewhere(s, model: model, session: session)
                 Button { pick(s) } label: { SightingCard(sighting: s, saved: saved) }
                     .buttonStyle(.plain)
-                    .disabled(saved)
-                    .accessibilityHint(saved ? SetupText.pickSaved : "")
+                    .disabled(saved && session.made)
+                    .accessibilityHint(saved && session.made ? SetupText.pickSaved : "")
             }
         }
     }
@@ -360,10 +414,10 @@ struct SetupDoneView: View {
             if place == .content {
                 backup.padding(.top, SetupLayout.backupGroupTop).padding(.bottom, SetupLayout.backupBelow)
             }
-            // Android's Home style choice (homeStyleChoice) comes here once the iPhone has the Widgets style (PHASE39).
-        } bottom: {
             if place == .footer {
-                // A key Volt made exists only on this phone: why the backup matters, then Back up Volt, both pinned.
+                // A key Volt made exists only on this phone: why the backup matters. Android pins it in the footer
+                // above Back up Volt; here it ends the scrolling content, so at the largest text sizes it can always
+                // be scrolled into view while Back up Volt and Go to Home stay pinned.
                 Text(SetupText.madeKeyNote)
                     .font(VoltTypeSpec(.regular, CGFloat(SetupLayout.madeNoteSize), .subheadline).font)
                     .lineSpacing(2)
@@ -371,8 +425,13 @@ struct SetupDoneView: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, SetupLayout.madeNoteTop).padding(.bottom, SetupLayout.madeNoteBelow)
-                backup.padding(.bottom, SetupLayout.backupBelow)
+                    .padding(.top, SetupLayout.madeNoteTop)
+                    .accessibilityIdentifier("setup-made-key-note")
+            }
+            // Android's Home style choice (homeStyleChoice) comes here once the iPhone has the Widgets style (PHASE39).
+        } bottom: {
+            if place == .footer {
+                backup.padding(.top, SetupLayout.madeNoteBelow).padding(.bottom, SetupLayout.backupBelow)
             }
             Button(SetupText.goHome) { SetupBack.finish(router: router, session: session) }
                 .buttonStyle(SetupPrimaryButtonStyle())

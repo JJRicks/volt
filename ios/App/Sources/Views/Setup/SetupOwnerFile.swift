@@ -152,7 +152,8 @@ struct SetupFoundCard: View {
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(SetupColors.found))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(VoltPalette.ok.opacity((dark ? 90 : 110) / 255), lineWidth: 1))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(SetupText.importFoundSpoken(summary))
+        // The visible words, not Android's "…stored privately on this phone": the iPhone keeps the file's text in
+        // memory until a scooter is picked (SetupOwnerFile), so nothing is stored yet.
+        .accessibilityElement(children: .combine)
     }
 }

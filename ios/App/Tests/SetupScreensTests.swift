@@ -2,6 +2,7 @@
 // a simulated scooter, and the popup's shown record. Keys are made up (ProtocolTest's identity, or one Volt made here).
 import XCTest
 import VoltKit
+import SwiftUI
 @testable import Volt
 
 /// A scooter in range answering as a SimulatedScooter with the given owner key.
@@ -281,6 +282,132 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertEqual(m.saved.count, 1)
     }
 
+    /// Setup hides the navigation bar (SetupPage draws Android's header): iOS's edge swipe back must still be offered on
+    /// a pushed setup page. The pop gesture's own delegate answers, as UIKit asks it when a swipe starts; at the stack's
+    /// root it says no, so the probe tells the two apart.
+    func testSwipeBackStaysOnSetupPagesWithTheBarHidden() throws {
+        final class Stack: ObservableObject { @Published var path: [Int] = [] }
+        func swipeOffered(pushed: Bool) throws -> Bool {
+            let stack = Stack()
+            let m = model(ManualScheduler())
+            struct Host: View {
+                @ObservedObject var stack: Stack
+                var body: some View {
+                    NavigationStack(path: $stack.path) {
+                        Text("root").navigationDestination(for: Int.self) { _ in
+                            SetupPage(page: .path, title: "x") { Text("a") } bottom: { EmptyView() }
+                        }
+                    }
+                }
+            }
+            let host = UIHostingController(rootView: Host(stack: stack).environmentObject(m).environmentObject(Router()))
+            // A window in the test host's scene, so SwiftUI lays the stack out as on screen.
+            let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+            let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+            window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            if pushed { stack.path = [1] }
+            RunLoop.main.run(until: Date().addingTimeInterval(1.0))
+            // SwiftUI's stack keeps its UINavigationController among the hosting controller's children or behind its
+            // views: look in both.
+            func nav(_ vc: UIViewController) -> UINavigationController? {
+                if let n = vc as? UINavigationController { return n }
+                if let n = vc.navigationController { return n }
+                for c in vc.children { if let n = nav(c) { return n } }
+                return nil
+            }
+            func nav(in view: UIView) -> UINavigationController? {
+                if let vc = view.next as? UIViewController, let n = nav(vc) { return n }
+                for v in view.subviews { if let n = nav(in: v) { return n } }
+                return nil
+            }
+            func tree(_ vc: UIViewController, _ depth: Int = 0) -> String {
+                String(repeating: " ", count: depth) + "\(type(of: vc))\n" + vc.children.map { tree($0, depth + 1) }.joined()
+            }
+            let n = try XCTUnwrap(nav(host) ?? nav(in: window), "scene \(scene != nil); \(tree(host))")
+            XCTAssertEqual(n.viewControllers.count, pushed ? 2 : 1)
+            if pushed { XCTAssertTrue(n.isNavigationBarHidden, "the bar is hidden on a setup page") }
+            let pop = try XCTUnwrap(n.interactivePopGestureRecognizer)
+            return pop.isEnabled && (pop.delegate?.gestureRecognizerShouldBegin?(pop) ?? true)
+        }
+        XCTAssertTrue(try swipeOffered(pushed: true), "swipe back on a setup page")
+        XCTAssertFalse(try swipeOffered(pushed: false), "nothing to swipe back to at the root")
+    }
+
+    /// #756 r1 F02: a saved scooter's key is corrected through the guide, on Add a scooter's pending path. The saved key
+    /// stays until the scooter accepts the new one; no second entry; maintenance and the rest stay with the scooter.
+    func testTheGuideUpdatesASavedScootersKeyOnlyOnceTheScooterAcceptsIt() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let saved = try m.add(sighting, keyText: "ABCDEF012345", name: "Commuter") // mistyped when it was saved
+        let session = SetupSession()
+        session.identityText = "8600 1234 5678"
+        m.makeTransport = { [sighting] _, scheduler in
+            SetupTransport(scheduler: scheduler as! ManualScheduler, owner: "860012345678", peripheral: sighting.id, address: sighting.address)
+        }
+        XCTAssertTrue(SetupConnectView.savedElsewhere(sighting, model: m, session: session))
+        let picked = try XCTUnwrap(SetupConnectView.add(sighting, model: m, session: session))
+        XCTAssertEqual(picked.id, saved.id, "the saved scooter, not a new entry")
+        XCTAssertNil(session.createdID, "never this setup's own: nothing releases it")
+        XCTAssertEqual(m.keys.keyText(for: saved.id), "ABCDEF012345", "the saved key stays until the owner check passes")
+        XCTAssertEqual(m.keys.pendingKeyText(for: saved.id), "860012345678")
+        clock.advance(3_000)
+        XCTAssertEqual(m.connection?.phase, .ready)
+        XCTAssertEqual(m.keys.keyText(for: saved.id), "860012345678")
+        XCTAssertFalse(m.keys.hasPending(for: saved.id))
+        XCTAssertEqual(m.saved.map(\.id), [saved.id])
+        XCTAssertEqual(m.saved.first?.name, "Commuter")
+    }
+
+    /// A refused key update leaves the saved key (keptPreviousKey); a key Volt made never goes to a saved scooter.
+    func testARefusedKeyUpdateKeepsTheSavedKeyAndAMadeKeyIsRefused() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let saved = try m.add(sighting, keyText: "860012345678", name: "")
+        let session = SetupSession()
+        session.identityText = "1111 2222 3333"
+        m.makeTransport = { [sighting] _, scheduler in
+            SetupTransport(scheduler: scheduler as! ManualScheduler, owner: "860012345678", peripheral: sighting.id, address: sighting.address)
+        }
+        _ = try XCTUnwrap(SetupConnectView.add(sighting, model: m, session: session))
+        clock.advance(3_000)
+        XCTAssertEqual(m.connection?.phase, .stopped(L.keptPreviousKey))
+        XCTAssertEqual(m.keys.keyText(for: saved.id), "860012345678")
+        XCTAssertFalse(m.keys.hasPending(for: saved.id))
+        let made = SetupSession()
+        made.unownedTicked = true
+        made.makeKey()
+        XCTAssertNil(SetupConnectView.add(sighting, model: m, session: made))
+        XCTAssertEqual(made.error, SetupText.pickSaved)
+        XCTAssertEqual(m.keys.keyText(for: saved.id), "860012345678")
+        XCTAssertEqual(m.saved.count, 1)
+    }
+
+    /// A key still waiting for its owner check is replaced only once the owner confirmed it saved (KeySaveSheet).
+    func testAKeyUpdateNeverReplacesAWaitingKeyUnconfirmed() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let saved = try m.add(sighting, keyText: "860012345678", name: "")
+        _ = try m.add(sighting, keyText: "ABCDEF012345", name: "") // waiting: the owner left before the check
+        let session = SetupSession()
+        session.identityText = "1111 2222 3333"
+        m.makeTransport = { [sighting] _, scheduler in
+            SetupTransport(scheduler: scheduler as! ManualScheduler, owner: "111122223333", peripheral: sighting.id, address: sighting.address)
+        }
+        XCTAssertEqual(m.pendingKeyAtRisk(sighting, keyText: session.key!), "ABCDEF012345", "the view shows it first")
+        XCTAssertNil(SetupConnectView.add(sighting, model: m, session: session))
+        XCTAssertEqual(m.keys.pendingKeyText(for: saved.id), "ABCDEF012345")
+        _ = try XCTUnwrap(SetupConnectView.add(sighting, model: m, session: session, pendingKeySaved: true))
+        XCTAssertEqual(m.keys.pendingKeyText(for: saved.id), "111122223333")
+        XCTAssertEqual(m.keys.keyText(for: saved.id), "860012345678")
+        clock.advance(3_000)
+        XCTAssertEqual(m.connection?.phase, .ready)
+        XCTAssertEqual(m.keys.keyText(for: saved.id), "111122223333")
+    }
+
     /// A made key is refused (the scooter has an owner); Set up another way, the key copied from the NAVEE app: the
     /// scooter isn't greyed out, the copied key connects as a new entry, and the made key stays saved without an
     /// address (it was offered, so it may be on a scooter: no lockout). Making a key again gives the same key.
@@ -368,9 +495,15 @@ final class SetupScreensTests: XCTestCase {
         session.identityText = "8600 1234 5678"
         session.useTyped()
         session.scooterID = nil
-        XCTAssertNil(SetupConnectView.add(sighting, model: m, session: session))
+        // The entry is the scooter's now (accepted): the typed key goes on the pending path (keyUpdate), the scooter
+        // refuses it, and the made key stays saved.
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, first.id)
+        XCTAssertEqual(m.keys.pendingKeyText(for: first.id), "860012345678")
+        clock.advance(3_000)
+        XCTAssertEqual(m.connection?.phase, .stopped(L.keptPreviousKey))
         let kept = m.store.scooter(first.id)!
         XCTAssertEqual(m.keys.keyText(for: first.id), made)
+        XCTAssertFalse(m.keys.hasPending(for: first.id))
         XCTAssertEqual(kept.peripheralID, sighting.id)
         XCTAssertEqual(kept.hardwareAddress, sighting.address?.text)
         _ = m.connect(first.id, fresh: true)

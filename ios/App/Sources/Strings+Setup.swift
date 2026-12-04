@@ -55,7 +55,6 @@ enum SetupText {
     static var importRestoreInstead: String { t("onboarding_import_restore_instead") }
     static var enterIdentityInstead: String { t("onboarding_import_enter_identity") }
     static var importFound: String { t("onboarding_import_found") }
-    static func importFoundSpoken(_ detail: String) -> String { TextCatalog.string("onboarding_import_found_description", detail) }
     static func importSummary(_ name: String, _ role: String) -> String { TextCatalog.string("onboarding_import_summary", name, role) }
     static var roleOwner: String { t("onboarding_role_owner") }
     static var roleShared: String { t("onboarding_role_shared") }

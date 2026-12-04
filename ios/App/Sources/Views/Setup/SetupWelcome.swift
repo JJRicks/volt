@@ -56,10 +56,13 @@ struct SetupWelcomeTiles: View {
                 VStack(spacing: SetupLayout.tileLabelTop) {
                     VoltLineIcon(key: tile.icon, size: SetupLayout.tileIcon)
                         .foregroundStyle(VoltPalette.accent)
-                    // The narrow label ladder (fitTileLabel): the full word while it fits, else its short rung.
+                    // The narrow label ladder (fitTileLabel): the full word while it fits, else its short rung, else the
+                    // icon alone (the row is read as one item, so no word is lost); never a word cut mid-way. The
+                    // last rung keeps the label's height so the four tiles stay level.
                     ViewThatFits(in: .horizontal) {
                         Text(TextCatalog.string(tile.key)).lineLimit(1)
                         Text(TextCatalog.string(tile.short)).lineLimit(1)
+                        Text(TextCatalog.string(tile.short)).lineLimit(1).hidden().frame(width: 0)
                     }
                     .font(VoltTypeSpec(.regular, CGFloat(SetupLayout.tileLabel), .subheadline).font)
                     .foregroundStyle(VoltPalette.muted)
