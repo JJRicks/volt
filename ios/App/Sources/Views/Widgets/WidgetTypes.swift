@@ -40,6 +40,7 @@ struct OverviewWidget: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(readings.label(key) + ", " + value.spoken)
+                        .widgetTooltip(readings.label(key))
                     }
                 }
                 .padding(.top, 12)
@@ -103,6 +104,7 @@ struct ReadingTilesWidget: View {
                 .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(VoltPalette.surface))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(readings.label(key) + ", " + value.spoken)
+                .widgetTooltip(readings.label(key))
             }
         }
     }
@@ -536,6 +538,7 @@ struct ScooterWidget: View {
                     }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(readings.label(key) + ", " + value.spoken)
+                    .widgetTooltip(readings.label(key))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
