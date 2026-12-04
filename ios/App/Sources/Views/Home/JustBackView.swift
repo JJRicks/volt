@@ -60,6 +60,8 @@ struct JustBackMoment: View {
     @AppStorage(PrefsRegistry.App.homeJustBackDismissed.name) private var dismissed = ""
     @State private var width: CGFloat = 0
     @State private var route: [Float]? = nil
+    /// The route's map area (RouteThumb's), for the card's map.
+    @State private var routeArea: [Double]? = nil
     @State private var routeRide: String? = nil
 
     var body: some View {
@@ -70,6 +72,7 @@ struct JustBackMoment: View {
                 TimelineView(.everyMinute) { context in
                     JustBackBody(ride: ride, area: area, width: width, textScale: textScale, units: units,
                                  now: Int64(context.date.timeIntervalSince1970 * 1000), route: routeRide == ride.id ? route : nil,
+                                 routeArea: routeRide == ride.id ? routeArea : nil, defaults: model.settings,
                                  open: { router.path.append(.rideDetail(ride.id)) }, close: { dismissed = ride.id })
                 }
             }
@@ -83,11 +86,14 @@ struct JustBackMoment: View {
         let url = model.rides.phoneDirectory.appendingPathComponent(id + "-phone.csv")
         // After any phone recorder still finishing that ride has written its last batch (the ride page's loader too).
         let phone = model.rides.phone
-        let outline = await Task.detached(priority: .utility) { () -> [Float]? in
+        let read = await Task.detached(priority: .utility) { () -> ([Float], [Double]?) in
             phone?.drain()
-            return RouteThumb.read(url)
+            var area: [Double]?
+            let outline = RouteThumb.read(url, area: &area)
+            return (outline, area)
         }.value
-        route = outline
+        route = read.0
+        routeArea = read.1
         routeRide = id
     }
 }
@@ -100,9 +106,16 @@ struct JustBackBody: View {
     let units: String
     let now: Int64
     let route: [Float]?
+    var routeArea: [Double]? = nil
+    var defaults: UserDefaults = .standard
     let open: () -> Void
     let close: () -> Void
     @Environment(\.colorScheme) private var scheme
+    /// Apple's logo and Legal link on the card's map, in the card's points: a tap there is theirs, not the card's.
+    @State private var mapCredit: [CGRect] = []
+    @State private var routeOrigin: CGPoint = .zero
+
+    static let space = "home-just-back"
 
     private var s: CGFloat { CGFloat(textScale.isFinite && textScale > 0 ? textScale : 1) }
     private static let em = CGFloat(RecordingFit.LINE_EM)
@@ -141,8 +154,10 @@ struct JustBackBody: View {
             distanceText(distance, top: distanceTop, floor: distanceFloor, box: CGFloat(split[0]))
                 .frame(width: width, height: CGFloat(split[0]))
             if split[1] > 0 {
-                JustBackRoute(route: route, panel: scheme == .dark ? VoltPalette.surface : VoltPalette.raised, dark: scheme == .dark)
+                JustBackRoute(route: route, area: routeArea, panel: scheme == .dark ? VoltPalette.surface : VoltPalette.raised,
+                              dark: scheme == .dark, defaults: defaults, keepClear: { mapCredit = $0 })
                     .frame(width: width, height: CGFloat(split[1]))
+                    .onGeometryChange(for: CGPoint.self) { $0.frame(in: .named(JustBackBody.space)).origin } action: { routeOrigin = $0 }
                     .padding(.top, CGFloat(split[2]))
             }
             tiles.padding(.top, CGFloat(JustBackFit.TILES_GAP_DP))
@@ -150,7 +165,11 @@ struct JustBackBody: View {
         }
         .frame(width: width, height: area, alignment: .top)
         .contentShape(Rectangle())
-        .onTapGesture(perform: open)
+        .coordinateSpace(name: JustBackBody.space)
+        .gesture(SpatialTapGesture(coordinateSpace: .named(JustBackBody.space)).onEnded { tap in
+            let onCredit = mapCredit.contains { $0.offsetBy(dx: routeOrigin.x, dy: routeOrigin.y).contains(tap.location) }
+            if !onCredit { open() }
+        })
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home-just-back")
         .overlay {
@@ -390,63 +409,3 @@ struct JustBackTiles: View {
     }
 }
 
-/// The route panel (JustBackView.RouteView, its plain panel): the card colour with a faint dot grid every 14, 12 in from
-/// the edges; the route's outline fitted inside an inset of up to 18, a 4 pt accent line with round joins, a green start
-/// dot and a white end dot (the text colour on the light panel), each ringed in the panel's colour; with no route, the
-/// route icon. Decorative for VoiceOver.
-struct JustBackRoute: View {
-    let route: [Float]?
-    let panel: Color
-    let dark: Bool
-    private static let gridStep: CGFloat = 14, gridInset: CGFloat = 12, ring: CGFloat = 7
-
-    var body: some View {
-        Canvas { context, size in
-            guard size.height >= CGFloat(JustBackFit.MIN_ROUTE_DP) else { return }
-            context.fill(Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 20, style: .circular), with: .color(panel))
-            var grid = Path()
-            let dot: CGFloat = 1
-            var y = JustBackRoute.gridInset
-            while y <= size.height - JustBackRoute.gridInset + 0.5 {
-                var x = JustBackRoute.gridInset
-                while x <= size.width - JustBackRoute.gridInset + 0.5 {
-                    grid.addEllipse(in: CGRect(x: x - dot, y: y - dot, width: 2 * dot, height: 2 * dot))
-                    x += JustBackRoute.gridStep
-                }
-                y += JustBackRoute.gridStep
-            }
-            context.fill(grid, with: .color(VoltPalette.muted.opacity(70.0 / 255)))
-            guard let route, route.count >= 4 else { return }
-            let inset = min(18, size.height / 5)
-            let w = size.width - 2 * inset, h = size.height - 2 * inset
-            guard w > 0, h > 0 else { return }
-            let rw = CGFloat(route[0]), rh = CGFloat(route[1])
-            var scale = min(w / max(1e-4, rw), h / max(1e-4, rh))
-            if rw < 1e-4 && rh < 1e-4 { scale = 0 }
-            let ox = inset + (w - rw * scale) / 2, oy = inset + (h - rh * scale) / 2
-            let start = CGPoint(x: ox + CGFloat(route[2]) * scale, y: oy + CGFloat(route[3]) * scale)
-            let end = CGPoint(x: ox + CGFloat(route[route.count - 2]) * scale, y: oy + CGFloat(route[route.count - 1]) * scale)
-            if route.count > 4 && scale > 0 {
-                var line = Path()
-                line.move(to: start)
-                var i = 4
-                while i + 1 < route.count { line.addLine(to: CGPoint(x: ox + CGFloat(route[i]) * scale, y: oy + CGFloat(route[i + 1]) * scale)); i += 2 }
-                context.stroke(line, with: .color(VoltPalette.accent), style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
-            }
-            let together = hypot(end.x - start.x, end.y - start.y) < 10
-            func disc(_ c: CGPoint, _ r: CGFloat, _ color: Color) {
-                context.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(color))
-            }
-            disc(start, JustBackRoute.ring, panel)
-            disc(end, JustBackRoute.ring, panel)
-            disc(end, 5, dark ? .white : VoltPalette.text)
-            disc(start, together ? 3 : 5, VoltPalette.ok)
-        }
-        .overlay {
-            if route?.count ?? 0 < 4 {
-                VoltLineIcon(key: "route", size: 22).foregroundStyle(VoltPalette.muted.opacity(140.0 / 255))
-            }
-        }
-        .accessibilityHidden(true)
-    }
-}

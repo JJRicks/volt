@@ -5,10 +5,14 @@
 // keeps clear of them (draws around them, lets their touches through), as Android's attribution chip sits over the
 // route. Its loading failures become Android's status line words.
 //
-// The only file that uses MapKit (RouteMapAppTests checks): nothing here is made before the rider agrees, and
-// RouteMapStack drops the map from the view tree when the online map turns off.
+// The Just back card's map (JustBackMapLayer) is the same still MKMapView under the card's route outline, set to the
+// area the outline is drawn over (JustBackBasemap.visible), shown once MapKit has drawn it.
+//
+// The only file that uses MapKit (RouteBasemapAppTests checks): nothing here is made before the rider agrees, and
+// RouteMapStack and the card drop the map from the view tree when their switch turns off.
 
 import MapKit
+import SwiftUI
 import UIKit
 import VoltKit
 
@@ -85,6 +89,8 @@ final class RouteBasemap: NSObject, MKMapViewDelegate {
     #endif
     let view = MKMapView(frame: .zero)
     var status: ((String) -> Void)?
+    /// Whether MapKit has drawn the map (the card fades it in only then, as Android's tiles on arrival).
+    var rendered: ((Bool) -> Void)?
 
     override init() {
         super.init()
@@ -145,6 +151,7 @@ final class RouteBasemap: NSObject, MKMapViewDelegate {
 
     func mapViewWillStartLoadingMap(_ mapView: MKMapView) { status?("") }
     func mapViewDidFinishLoadingMap(_ mapView: MKMapView) { status?("") }
+    func mapViewDidFinishRenderingMap(_ mapView: MKMapView, fullyRendered: Bool) { if fullyRendered { rendered?(true) } }
     func mapViewDidFailLoadingMap(_ mapView: MKMapView, withError error: Error) {
         status?(Self.offline(error) ? L.mapsTilesOffline : L.mapsTilesUnavailable)
     }
@@ -161,3 +168,77 @@ final class RouteBasemap: NSObject, MKMapViewDelegate {
         return false
     }
 }
+
+// MARK: - The Just back card's map
+
+/// The card's map, filling its route panel: Apple's logo and Legal link inside the margins, clear of the basemap switch's
+/// corner. Reports where they are (the card's route keeps clear of them, a tap there isn't the card's) and when the map
+/// is drawn.
+struct JustBackMapLayer: UIViewRepresentable {
+    /// The area to show (JustBackBasemap.visible), as fractions of the world.
+    let area: (x: Double, y: Double, width: Double, height: Double)
+    let dark: Bool
+    /// Whether the switch's corner is on the right (left to right) or the left.
+    let switchOnRight: Bool
+    let attribution: ([CGRect]) -> Void
+    let rendered: () -> Void
+
+    func makeUIView(context: Context) -> JustBackMapHost { JustBackMapHost() }
+
+    func updateUIView(_ host: JustBackMapHost, context: Context) {
+        host.area = area
+        host.switchOnRight = switchOnRight
+        host.basemap.view.overrideUserInterfaceStyle = dark ? .dark : .light
+        host.reportAttribution = attribution
+        host.basemap.rendered = { done in if done { DispatchQueue.main.async { rendered() } } }
+        host.setNeedsLayout()
+    }
+
+    static func dismantleUIView(_ host: JustBackMapHost, coordinator: ()) {
+        host.basemap.view.delegate = nil
+        host.basemap.rendered = nil
+    }
+}
+
+final class JustBackMapHost: UIView {
+    let basemap = RouteBasemap()
+    var area: (x: Double, y: Double, width: Double, height: Double) = (0, 0, 0, 0)
+    var switchOnRight = true
+    var reportAttribution: (([CGRect]) -> Void)?
+    private var reported: [CGRect] = []
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        addSubview(basemap.view)
+        clipsToBounds = true
+        layer.cornerRadius = 20
+        layer.cornerCurve = .circular
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    #if DEBUG
+    /// Tests: where Apple's map puts a place, in the panel's points.
+    func mapPoint(latitude: Double, longitude: Double) -> CGPoint {
+        basemap.view.convert(CLLocationCoordinate2D(latitude: latitude, longitude: longitude), toPointTo: self)
+    }
+    var attributionFound: [CGRect] { reported }
+    #endif
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        basemap.view.frame = bounds
+        // The switch's 48 pt target takes one bottom corner; Apple's logo and Legal link keep to the other.
+        let side: CGFloat = 48 + 6
+        basemap.view.layoutMargins = UIEdgeInsets(top: 6, left: switchOnRight ? 8 : side, bottom: 6, right: switchOnRight ? side : 8)
+        basemap.view.layoutIfNeeded()
+        if area.width > 0 { basemap.show(area) }
+        let found = basemap.attribution(in: self)
+        if found != reported {
+            reported = found
+            let report = reportAttribution
+            DispatchQueue.main.async { report?(found) }
+        }
+    }
+}
+
