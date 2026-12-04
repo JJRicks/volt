@@ -44,6 +44,8 @@ struct KeepOnRowContent: View {
             }
             // Its own card, or a row of Battery & charging's CHARGING card (glued under Low battery alert).
             .modifier(BatteryCardPiece())
+            // A search result for the row lands here (Android's keep_on_charging_row tag).
+            .searchAnchor(HubSearchTables.rowKeepOn)
         }
     }
 }

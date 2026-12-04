@@ -459,7 +459,8 @@ public final class DashboardConfig {
         for (int i = 0; i < Math.min(32, a.length()); i++) {
             JSONObject o = a.getJSONObject(i);
             String type = o.getString("type"), id = o.getString("id");
-            if (!Arrays.asList(TYPES).contains(type) || id.length() > 80 || !seen.add(id))
+            // A blank id would fail the layout and empty the whole grid: that one widget is left out.
+            if (!Arrays.asList(TYPES).contains(type) || id.length() > 80 || id.trim().isEmpty() || !seen.add(id))
                 continue;
             Widget w = new Widget(id, type);
             w.title = o.optString("title", w.title);

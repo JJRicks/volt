@@ -71,6 +71,7 @@ struct IssueReportsView: View {
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity)
             .accessibilityIdentifier("more-report-issue")
+            .searchAnchor(HubSearchTables.settingReportIssue)
         }
     }
 }

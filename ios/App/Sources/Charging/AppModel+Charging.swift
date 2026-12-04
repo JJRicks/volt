@@ -101,6 +101,8 @@ extension AppModel {
         controller.onSnapshot = { [weak self] _ in self?.syncLearned() }
         controller.onReferenceReset = { [weak self] in self?.connection?.chargeEstimator?.resetReference() }
         rides.chargeGate = { [weak self] in self?.releaseRideGate() ?? self?.chargeRideGate() }
+        rides.releaseWaiting = { [weak self] in self?.releaseWaiting ?? false }
+        controller.releaseWaiting = { [weak self] in self?.releaseWaiting ?? false }
         return controller
     }
 

@@ -26,6 +26,8 @@ enum VoltPalette {
     static let accent = dynamic(0xD3252A, 0xE32B2F)
     static let accentText = dynamic(0xD3252A, 0xFF8A8C)
     static let ok = dynamic(0x1E8A47, 0x5FCB7E)
+    /// Ui.danger: an error line (the connection details' stop reason).
+    static let danger = dynamic(0xC21F2E, 0xFF6B6E)
     static let outline = dynamic(0xDADAD5, 0x3A3B37)
     static let track = dynamic(0xE2E2DD, 0x2E2F2C)
     /// Secondary text that is no longer current (a stale range line, once it is large text): fainter than muted (about

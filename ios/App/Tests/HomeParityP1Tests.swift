@@ -24,14 +24,14 @@ final class HomeParityP1Tests: XCTestCase {
     // MARK: header (CleanHeaderFit, CleanHomeScreen.round)
 
     /// The header's numbers: the status band's 8 above the text, the 48 name row, 4 under; 40 discs in 48 targets with an
-    /// 18 icon; one button beside the name until Search exists (Android's one-button header).
+    /// 18 icon; Search and Settings beside the name (Android's phone header).
     func testHeaderNumbers() {
         XCTAssertEqual(CleanHeaderFit.topDp, 8)
         XCTAssertEqual(CleanHeaderFit.bottomDp, 4)
         XCTAssertEqual(CleanHeaderFit.targetDp, 48)
         XCTAssertEqual(CleanHeaderFit.discDp, 40)
         XCTAssertEqual(CleanHeaderButton.iconPt, 18)
-        XCTAssertEqual(CleanHomeHeader.buttons, 1)
+        XCTAssertEqual(CleanHomeHeader.buttons, 2)
         // ~80 at 1x: a 20 pt status line.
         XCTAssertEqual(CleanHeaderFit.heightDp(20, 30), 80)
     }
@@ -48,7 +48,7 @@ final class HomeParityP1Tests: XCTestCase {
         let longer = "Weekday commuter scooter"
         // Room for 92% of its full width: it fits one line at 0.9 of its size.
         let room = (width(longer) * 0.92).rounded(.down)
-        let fit = CleanHomeHeader.fit(longer, rowWidth: room + CGFloat(CleanHeaderFit.buttonsDp(1)), font: font)
+        let fit = CleanHomeHeader.fit(longer, rowWidth: room + CGFloat(CleanHeaderFit.buttonsDp(1)), font: font, buttons: 1)
         XCTAssertEqual(fit.lines, 1)
         XCTAssertEqual(fit.scale, 0.9, accuracy: 0.0001)
         // Far too long for one line even at 16/23: two lines.

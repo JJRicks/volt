@@ -108,14 +108,16 @@ private struct BatteryContent: View {
     @ViewBuilder private var scheduleRows: some View {
         let v = hub.view
         if hub.doneByOffered || connection?.session == nil {
-            ScheduleToggleRow(hub: hub, tap: toggleManual)
+            ScheduleToggleRow(hub: hub, tap: toggleManual).searchAnchor("timed_charging")
             divider
             ScheduleRow(symbol: "calendar.badge.clock", title: L.chargeStartShort, value: startValue(v),
                         blocked: v == nil ? L.scheduleConnectYourScooter : v!.manualTimeBlockedReason.flatMap(ChargeScheduleText.shown),
                         busy: false, tap: pickStart)
+                .searchAnchor("charge_start")
             divider
             ScheduleRow(symbol: "clock", title: L.doneBy, value: doneByValue(v), blocked: nil, busy: false,
                         tap: { if connection == nil { hub.message = L.scheduleSelectScooter } else { doneBySheet = true } })
+                .searchAnchor(HubSearchTables.rowChargeDoneBy)
         }
     }
 

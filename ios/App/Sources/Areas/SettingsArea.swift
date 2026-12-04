@@ -57,7 +57,11 @@ final class SettingsArea: VoltArea {
             router.path = [.add, .addKey(s.id)]
         }
         r.scene(["units"]) { _, _, router in router.path = [.settings, .units] }
-        r.scene(["scooters"], savedScooters: true) { _, _, router in router.path = [.settings, .scooters] }
+        r.scene(["scooters"], savedScooters: true) { _, model, router in
+            ScooterCardsRenders.seed(model)
+            router.path = [.settings, .scooters]
+        }
+        ScooterCardsRenders.register(r)
         r.scene(["telemetry-refresh"], savedScooters: true) { _, _, router in
             router.path = [.settings, .scooters]
             router.settingsSheet = .telemetryRefresh

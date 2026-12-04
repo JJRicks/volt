@@ -7,7 +7,10 @@ public enum KeyRoute {
     public static let MADE = "made", TYPED = "typed", SHIZUKU = "shizuku", CHROME_USB = "chrome_usb"
     public static let DESKTOP_HELPER = "desktop_helper", HELPER_FILE = "helper_file", SETUP_FILE = "setup_file"
     public static let UNKNOWN = "unknown"
-    public static let ROUTES = [MADE, TYPED, SHIZUKU, CHROME_USB, DESKTOP_HELPER, HELPER_FILE, SETUP_FILE, UNKNOWN]
+    /// iPhone only: the key made from the NAVEE account's number (AccountNumberKey). Android's KeyRoute doesn't list it;
+    /// Android keeps it through a profile and a backup as any newer Volt's word (kept, SHAPE) and reports it as unknown.
+    public static let ACCOUNT_ID = "account_id"
+    public static let ROUTES = [MADE, TYPED, SHIZUKU, CHROME_USB, DESKTOP_HELPER, HELPER_FILE, SETUP_FILE, UNKNOWN, ACCOUNT_ID]
 
     /// A made key's state (madeKey).
     public static let MADE_NONE = "none", MADE_NOT_OFFERED = "not_offered", MADE_TIED = "offered_tied"

@@ -255,8 +255,16 @@ struct ShortcutsWidget: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
+    /// A toggle shortcut's state (QuickAccessGrid.refresh): on while its control is live and switched on; nil for the rest.
+    private func switchedOn(_ entry: QuickAccessActions.Entry) -> Bool? {
+        guard let row = CleanHomeQuickLogic.row(connection, entry.featureKey), row.kind == .toggle else { return nil }
+        let live = connection.controls.live && !row.lastKnown
+        return live && row.current != nil && row.current == row.onValue
+    }
+
     private func cell(_ entry: QuickAccessActions.Entry, iconsOnly: Bool, stacked: Bool) -> some View {
-        Button { actions.quick(entry.id) } label: {
+        let on = switchedOn(entry)
+        return Button { actions.quick(entry.id) } label: {
             Group {
                 if iconsOnly {
                     WidgetGlyph(key: entry.icon, size: 20).foregroundStyle(VoltPalette.accentText)
@@ -274,11 +282,14 @@ struct ShortcutsWidget: View {
             }
             .padding(6)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(VoltPalette.raised))
+            // Switched on: an accent wash and edge (QuickAccessGrid.updateBackground's selected cell).
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(on == true ? VoltPalette.accent.opacity(35 / 255) : VoltPalette.raised))
+            .overlay { if on == true { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(VoltPalette.accent.opacity(100 / 255), lineWidth: 1) } }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(entry.label)
+        .accessibilityValue(on.map { $0 ? L.on : L.off } ?? "")
     }
 
     /// The name's ladder: the full name, the short one, the short one on two lines (between words).
@@ -592,7 +603,10 @@ struct ChargingWidget: View {
             Text(value ?? L.noReading).font(VoltTypeSpec(.bold, 19, .title2).font).foregroundStyle(VoltPalette.text).lineLimit(1).minimumScaleFactor(0.6)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        // The name is read with its value (the label alone is hidden from VoiceOver).
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(name)
+        .accessibilityValue(value ?? L.noReading)
     }
 }
 

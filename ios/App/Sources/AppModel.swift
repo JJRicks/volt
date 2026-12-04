@@ -76,6 +76,9 @@ final class AppModel: ObservableObject {
          makeScheduler: @escaping () -> SessionScheduler = { DispatchSessionScheduler() },
          policyClock: SessionScheduler? = nil, ridesRoot: URL? = nil, phoneHardware: PhoneSensorHardware? = nil) {
         self.settings = settings
+        // Home style's seed (HomeStyleChoice.seed): a new installation stores Clean, unchosen, origin install.
+        for (key, value) in HomeStyleChoice.seed(storedStyle: settings.string(forKey: HomeStyleChoice.key),
+                                                 storedOrigin: settings.string(forKey: HomeStyleChoice.originKey)) { settings.set(value, forKey: key) }
         // A fresh start of Volt opens Data on Overview unless it left Data under ten seconds ago (MainActivity.onCreate's
         // expireStatsSection(saved != null): the iPhone never restores a page stack).
         DataChoices.expireSection(settings, retainActive: false)
@@ -319,6 +322,7 @@ final class AppModel: ObservableObject {
                                   keyFor: { keys.keyForOwnerCheck(id) },
                                   keyUnreadable: { keys.keyStateForOwnerCheck(id) == .unreadable }, addPick: addPick, findPick: findAt)
         c.madeKeys = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(settings))) // setup screens: the made-key tie
+        c.accountKeys = AccountKeyOffers.Records(settings) // and an account number's key (#773)
         // The role of the key being offered (BleController.authenticate's Protocol.auth(identity, 1, role)): a new key
         // waiting for its check goes with its own role, else the profile's (ScooterProfiles.Profile.role).
         c.roleFor = {
@@ -346,6 +350,7 @@ final class AppModel: ObservableObject {
             // leaves the new key under the old role; a promotion that didn't happen puts the old role back. A promoted
             // key is never one Volt made, so a made-key record the profile held goes with the key it replaced (#785).
             if keys.hasPending(for: id) {
+                let promoting = keys.pendingKeyText(for: id)
                 let before = AppBackupStorage.profileRole(defaults: settings, id)
                 AppBackupStorage.setProfileRole(defaults: settings, id, role: AppBackupStorage.pendingRole(defaults: settings, id))
                 keys.promotePending(for: id)
@@ -353,6 +358,8 @@ final class AppModel: ObservableObject {
                 else {
                     AppBackupStorage.setPendingRole(defaults: settings, id, role: nil)
                     MadeKeyPromptHost.retired(id, settings: settings)
+                    // An account number's key gets its route word now that it's the saved key (AccountKeyOffers.pendingRoute).
+                    if let promoting { AccountKeyOffers.promoted(defaults: settings, id, key: promoting) }
                 }
             }
             store.record(id, peripheralID: candidate?.peripheralID, address: candidate?.hardwareAddress, advertisedPid: pid, serial: serial)
@@ -361,7 +368,13 @@ final class AppModel: ObservableObject {
         }
         // Home's last-known readings (Android's TelemetryHistory "latest"): kept per scooter, shown after a restart.
         let lastKnown = LastKnownStore(defaults: settings)
-        c.onLastKnown = { lastKnown.save($0, for: id) }
+        // While the scooter's own readings arrive (connected, never a simulation), its profile's lastConnected is kept
+        // current, as BleController saves it (My scooters' "Last connected", carried by backups).
+        let defaults = settings
+        c.onLastKnown = { snapshot in
+            lastKnown.save(snapshot, for: id)
+            AppBackupStorage.markConnected(defaults: defaults, id, nowMs: snapshot.capturedWallMs)
+        }
         // The readings history (Android's TelemetryHistory, fed as ScooterService.observeTelemetry feeds it).
         let observer = historyObserver
         c.onHistory = { metrics, linkUp, mono in

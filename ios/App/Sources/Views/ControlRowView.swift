@@ -83,6 +83,8 @@ struct ControlRowView: View {
             // The confirmation counter, as the lock bar's: success says nothing on the row (Android's resultChip).
             .voltSensoryFeedback(.success, trigger: row.confirmations)
             .voltSensoryFeedback(.warning, trigger: row.chip) { old, new in new != nil && new != old }
+            // A search result for this control lands here (its feature key, Android's row tag).
+            .searchAnchor(row.key)
             .controlCaution($asking, connection: connection) { _, request in say(request) }
             #if DEBUG
             .onAppear {
