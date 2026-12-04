@@ -1130,6 +1130,8 @@ public final class ScooterService extends Service {
     }
     private void finishChargeCapture(ChargeSessionStore.Stop reason){
         if(!isChargeRecording())return;
+        // Completed at the target while charging still reads on: keep-on waits for the off reading before Volt stops.
+        if(reason==ChargeSessionStore.Stop.COMPLETE)keepOnRecordingCompleted();
         boolean recovering=chargeRecovery!=null&&chargeRecovery.recovering();
         chargeEndingMono=0;chargeRecovery=null;
         ble.recordDiagnostic(reason==ChargeSessionStore.Stop.RECOVERY_TIMEOUT?ConnectionEventLog.Reason.CHARGE_RECOVERY_TIMEOUT
@@ -1576,6 +1578,8 @@ public final class ScooterService extends Service {
     /** The one-time suggestion is on screen in this run, for this scope's charge (KeepOnCharging.tipMayShow). */
     private boolean keepOnTipShowing;
     private String keepOnTipScope="";
+    /** The connection the suggestion was shown on: a new connection is a new charge for it (KeepOnCharging.tipStillShowing). */
+    private int keepOnTipConnection;
     /** The notes live in app_settings (KeepOnCharging.RESTORE_PREFIX and the profile id), never backed up. */
     private KeepOnCharging keepOn(){
         if(keepOn==null)keepOn=new KeepOnCharging(new KeepOnCharging.Store(){
@@ -1664,6 +1668,12 @@ public final class ScooterService extends Service {
         handler.removeCallbacks(backgroundStop);handler.postDelayed(backgroundStop,1000);
         return true;
     }
+    /** A charge recording completed: KeepOnCharging.recordingCompleted, with the fresh charging, level and limit. */
+    private void keepOnRecordingCompleted(){
+        if(destroyed||dataMaintenance||settings==null||profiles==null||ble==null)return;
+        String scope=keepOnScope();
+        if(!scope.isEmpty())keepOn().recordingCompleted(scope,keepOnCharging(),keepOnPercent(),keepOnLimit(),SystemClock.elapsedRealtime());
+    }
     /** After a complete charge, sleep waits for the connected scooter's restore (KeepOnCharging.holdsSleep). */
     private boolean keepOnHoldsSleep(){
         if(destroyed||settings==null||profiles==null||ble==null)return false;
@@ -1700,6 +1710,10 @@ public final class ScooterService extends Service {
                 int connection=f.connection;
                 ble.setKeepOn(step.target,confirmed->{keepOnLog(keepOn().restored(confirmed,connection,SystemClock.elapsedRealtime(),System.currentTimeMillis()));changed();});
             }
+            // The suggestion shown for a charge that's over (or on another connection) is forgotten: a later charge asks suggest() again.
+            if(keepOnTipShowing&&!KeepOnCharging.tipStillShowing(keepOnTipScope,keepOnTipConnection,f.profile,f.connection,keepOn().chargeEnded(keepOnTipScope,SystemClock.elapsedRealtime())))keepOnTipShowing=false;
+            // The hold's end moved (the off reading after a recording completed still charging): a waiting stop waits for it.
+            if(keepOnDeferredUntil!=0&&backgroundDeadlineMs==keepOnDeferredUntil&&keepOnHoldEnd()>keepOnDeferredUntil)keepOnDefersStop();
         }finally{keepOnStepping=false;}
     }
     /** The event log's line for what keep-on did (Service › Diagnostics: connection events). */
@@ -1741,6 +1755,7 @@ public final class ScooterService extends Service {
     public void keepOnTipOnScreen(){
         if(destroyed||settings==null||keepOnTipShowing)return;
         keepOnTipShowing=true;keepOnTipScope=keepOnScope();
+        keepOnTipConnection=ble==null?0:ble.connectionGeneration();
         if(settings.getString(KeepOnCharging.TIP_KEY,null)==null)settings.edit().putString(KeepOnCharging.TIP_KEY,KeepOnCharging.TIP_SHOWN).commit();
     }
     /** The suggestion answered (its sheet's Turn on, or Not now): never again. Turn on flips the switch, which acts on this charge. */
@@ -3517,7 +3532,7 @@ public final class ScooterService extends Service {
             };
 
     private void addTrend(ArrayDeque<Ui.Point> values,String key,long now){for(Telemetry.Metric m:ble.telemetry.metrics())if(m.key.equals(key)&&m.numericValue!=null&&m.updatedMs>=0&&now>=m.updatedMs&&now-m.updatedMs<2500){if(values.isEmpty()||values.peekLast().millis<m.updatedMs)values.add(new Ui.Point(m.updatedMs,m.numericValue));break;}while(!values.isEmpty()&&now-values.peek().millis>120000)values.remove();while(values.size()>240)values.remove();}
-    private void changed(){if(destroyed)return;if(simulating())ble.setSimulationFastCharger(chargeCharger()==ChargeSessionStore.Charger.HIGH_SPEED);observeLink();if(chargeScheduleController!=null){chargeScheduleController.observe();noticeMissedStart();retireStartSentNotice();}observeEvidence();updateChargerDetection();updateChargeAlerts();observeKeepOn();updateChargeLive();if(!canRetainStockReference())chargeReferenceGate.reset();updateChargeCapture(SystemClock.elapsedRealtime(),System.currentTimeMillis());observeChargeEndsRide(SystemClock.elapsedRealtime());observeAutoCharge(SystemClock.elapsedRealtime());observeRideAutoStop(SystemClock.elapsedRealtime());observeAutoStart(SystemClock.elapsedRealtime());if(workPolicyAfterAutoStart){workPolicyAfterAutoStart=false;applyWorkPolicy(false);}observeTelemetry();observeMaintenance();followRangeMode();for(Runnable r:new ArrayList<>(listeners))r.run();}
+    private void changed(){if(destroyed)return;if(simulating())ble.setSimulationFastCharger(chargeCharger()==ChargeSessionStore.Charger.HIGH_SPEED);observeLink();if(chargeScheduleController!=null){chargeScheduleController.observe();noticeMissedStart();retireStartSentNotice();}observeEvidence();updateChargerDetection();observeKeepOn();updateChargeAlerts();updateChargeLive();if(!canRetainStockReference())chargeReferenceGate.reset();updateChargeCapture(SystemClock.elapsedRealtime(),System.currentTimeMillis());observeChargeEndsRide(SystemClock.elapsedRealtime());observeAutoCharge(SystemClock.elapsedRealtime());observeRideAutoStop(SystemClock.elapsedRealtime());observeAutoStart(SystemClock.elapsedRealtime());if(workPolicyAfterAutoStart){workPolicyAfterAutoStart=false;applyWorkPolicy(false);}observeTelemetry();observeMaintenance();followRangeMode();for(Runnable r:new ArrayList<>(listeners))r.run();}
     public boolean followsRidingMode() {
         return settings.getBoolean("range_follow_mode_" + activeProfileId(), true);
     }

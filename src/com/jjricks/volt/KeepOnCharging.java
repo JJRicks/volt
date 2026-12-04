@@ -87,9 +87,13 @@ final class KeepOnCharging {
         final Phase phase;
         final int rider, set, failures;
         final long wall, seen, off;
+        /** A done note that only records when this scooter's charge ended (wall time), for {@link #REARM_MS} after it; 0 otherwise. */
+        final long ended;
         Note(Phase phase, int rider, int set, long wall, int failures, long seen) { this(phase, rider, set, wall, failures, seen, 0); }
-        Note(Phase phase, int rider, int set, long wall, int failures, long seen, long off) {
+        Note(Phase phase, int rider, int set, long wall, int failures, long seen, long off) { this(phase, rider, set, wall, failures, seen, off, 0); }
+        Note(Phase phase, int rider, int set, long wall, int failures, long seen, long off, long ended) {
             this.phase = phase; this.rider = rider; this.set = set; this.wall = wall; this.failures = failures; this.seen = seen; this.off = off;
+            this.ended = ended;
         }
         Note phase(Phase next) { return new Note(next, rider, set, wall, failures, seen, off); }
         Note failed() { return new Note(phase, rider, set, wall, failures + 1, seen, off); }
@@ -106,6 +110,7 @@ final class KeepOnCharging {
             out.add("failures" + failures);
             out.add("seen" + seen);
             if (off > 0) out.add("off" + off);
+            if (ended > 0) out.add("ended" + ended);
             return out;
         }
 
@@ -114,7 +119,7 @@ final class KeepOnCharging {
             if (fields == null || fields.isEmpty()) return null;
             Phase phase = null;
             Integer rider = null, set = null, failures = null;
-            Long wall = null, seen = null, off = null;
+            Long wall = null, seen = null, off = null, ended = null;
             try {
                 for (String field : fields) {
                     if (field == null) continue;
@@ -125,6 +130,7 @@ final class KeepOnCharging {
                     else if (field.startsWith("failures")) failures = Integer.parseInt(field.substring(8));
                     else if (field.startsWith("seen")) seen = Long.parseLong(field.substring(4));
                     else if (field.startsWith("off")) off = Long.parseLong(field.substring(3));
+                    else if (field.startsWith("ended")) ended = Long.parseLong(field.substring(5));
                 }
             } catch (RuntimeException unreadable) {
                 return null;
@@ -133,7 +139,7 @@ final class KeepOnCharging {
             // A note with values the lock duration doesn't have would restore something no rider chose.
             if (phase != Phase.DONE && (!lockValue(rider) || set != RAISED || rider == set)) return null;
             return new Note(phase, rider, set, wall, failures == null ? 0 : Math.max(0, failures), seen == null ? wall : seen,
-                    off == null ? 0 : Math.max(0, off));
+                    off == null ? 0 : Math.max(0, off), ended == null || phase != Phase.DONE ? 0 : Math.max(0, ended));
         }
     }
 
@@ -180,6 +186,11 @@ final class KeepOnCharging {
      * target (mono, for {@link #holdsSleep}), a failed restore's connection.
      */
     private final Map<String, Long> offSince = new HashMap<>(), endedAt = new HashMap<>(), finishedAt = new HashMap<>();
+    /**
+     * Per profile: when a charge recording completed at its target while charging still read on (mono, {@link
+     * #recordingCompleted}): sleep waits up to {@link #SLEEP_HOLD_MS} for the off reading that ends the charge.
+     */
+    private final Map<String, Long> awaitOff = new HashMap<>();
     private final Map<String, Integer> failedOn = new HashMap<>();
     /** Profiles seen charging since their last charge ended: only such an end starts the {@link #REARM_MS} wait. */
     private final Set<String> chargingSeen = new java.util.HashSet<>();
@@ -254,14 +265,41 @@ final class KeepOnCharging {
         return stored == null || TIP_SHOWN.equals(stored) && showingNow;
     }
 
+    /**
+     * Whether the suggestion shown for one charge (its scope, on its connection) still belongs to the charge now: the
+     * same scope on the same connection, and that charge not over (chargeEnded). Otherwise the service forgets it was
+     * showing, so a later charge goes through {@link #suggest} again.
+     */
+    static boolean tipStillShowing(String tipScope, int tipConnection, String scope, int connection, boolean chargeEnded) {
+        return tipScope != null && !tipScope.isEmpty() && tipScope.equals(scope) && tipConnection == connection && !chargeEnded;
+    }
+
+    /**
+     * Whether the suggestion counts as on screen (its once-ever "shown"): laid out, shown and with room (shown), and part
+     * of it inside the visible window (partVisible, View.getGlobalVisibleRect) with a positive visible height. Scrolled
+     * out of view, it hasn't been seen.
+     */
+    static boolean tipOnScreen(boolean shown, boolean partVisible, int visibleHeight) {
+        return shown && partVisible && visibleHeight > 0;
+    }
+
+    /** Whether this scooter's charge is over by the end rule ({@link #step}): charging off at the target, or off for {@link #END_MS}. */
+    boolean chargeEnded(String profile, long mono) {
+        Long since = profile == null ? null : offSince.get(profile);
+        return since != null && (finishedAt.containsKey(profile) || mono - since >= END_MS);
+    }
+
     /** The rider's value while this scooter's raise is the pending restore (the charging card's line), else null. */
     Integer riderValue(String profile) {
         Note note = read(profile);
         return note != null && note.phase == Phase.RAISED ? note.rider : null;
     }
 
-    /** The note for a scooter (tests, diagnostics), or null. */
-    Note note(String profile) { return read(profile); }
+    /** The note for a scooter's charge (tests, diagnostics), or null; a charge's end note ({@link #lastEnd}) is none. */
+    Note note(String profile) { Note note = read(profile); return note == null || note.ended > 0 ? null : note; }
+
+    /** When this scooter's last charge ended (wall time) while that still counts ({@link #REARM_MS}), else 0. */
+    long lastEnd(String profile) { Note note = read(profile); return note == null ? 0 : note.ended; }
 
     /** A write of ours is still waiting for its outcome. */
     boolean writing() { return flight != Action.NONE; }
@@ -288,8 +326,28 @@ final class KeepOnCharging {
 
     /** When this scooter's sleep hold ends (mono): {@link #SLEEP_HOLD_MS} after its charge read complete; 0 for none. */
     long holdEnd(String profile) {
-        Long at = profile == null ? null : finishedAt.get(profile);
+        Long at = holdFrom(profile);
         return at == null ? 0 : at + SLEEP_HOLD_MS;
+    }
+
+    /** When the hold began: the charge read complete, else a recording completed at the target still charging; the later. */
+    private Long holdFrom(String profile) {
+        Long done = profile == null ? null : finishedAt.get(profile), wait = profile == null ? null : awaitOff.get(profile);
+        if (done == null) return wait;
+        if (wait == null) return done;
+        return Math.max(done, wait);
+    }
+
+    /**
+     * A charge recording completed at its target (percent at or over {@link ChargeLiveHold#finishAt}) while charging still
+     * reads on: with this scooter's raise the pending restore, sleep waits up to {@link #SLEEP_HOLD_MS} for the off reading
+     * that ends the charge ({@link #holdsSleep}), so the restore can go before Volt stops. Nothing else changes.
+     */
+    void recordingCompleted(String profile, Boolean charging, Integer percent, Integer limit, long mono) {
+        if (profile == null || profile.isEmpty() || !Boolean.TRUE.equals(charging) || percent == null || percent < ChargeLiveHold.finishAt(limit)) return;
+        Note note = read(profile);
+        if (note == null || note.phase != Phase.RAISED || awaitOff.containsKey(profile)) return;
+        awaitOff.put(profile, mono);
     }
 
     /**
@@ -299,7 +357,7 @@ final class KeepOnCharging {
      */
     boolean holdsSleep(String profile, int connection, long mono) {
         if (profile == null || profile.isEmpty()) return false;
-        Long at = finishedAt.get(profile);
+        Long at = holdFrom(profile);
         if (at == null || mono < at || mono - at >= SLEEP_HOLD_MS) return false;
         if (flight == Action.RESTORE && profile.equals(flightProfile)) return true;
         Integer failed = failedOn.get(profile);
@@ -317,6 +375,12 @@ final class KeepOnCharging {
         String profile = f.profile;
         Note note = read(profile);
         if (note != null && note.phase == Phase.DONE && wall - note.seen > STALE_MS) { write(profile, null); note = null; }
+        // The last charge's end, kept across a restart: within REARM_MS a charge that starts again is the same charge.
+        if (note != null && note.ended > 0) {
+            if (wall < note.ended || wall - note.ended >= REARM_MS) write(profile, null);
+            else if (!endedAt.containsKey(profile)) endedAt.put(profile, mono - (wall - note.ended));
+            note = null;
+        }
         boolean ended = false;
         if (Boolean.TRUE.equals(f.charging)) {
             offSince.remove(profile);
@@ -332,6 +396,7 @@ final class KeepOnCharging {
             }
             if (note != null && note.off == 0) { note = note.off(wall); write(profile, note); }
             if (f.finished && !finishedAt.containsKey(profile)) finishedAt.put(profile, mono);
+            if (ended) awaitOff.remove(profile);
             ended = f.finished || mono - since >= END_MS;
         }
         Event event = Event.NONE;
@@ -351,8 +416,8 @@ final class KeepOnCharging {
             return new Step(Action.RESTORE, note.rider, event);
         }
         if (ended) {
-            if (note != null) write(profile, null);
-            if (chargingSeen.remove(profile)) endedAt.put(profile, mono);
+            if (chargingSeen.remove(profile)) { endedAt.put(profile, mono); write(profile, endedNote(wall)); }
+            else if (note != null) write(profile, null);
             return Step.log(event);
         }
         if (note == null && Boolean.TRUE.equals(f.charging) && f.enabled && f.confirmed && f.writable && Boolean.TRUE.equals(f.locked)
@@ -406,6 +471,8 @@ final class KeepOnCharging {
     void riderChanged(String profile, Boolean charging, long wall) {
         if (profile == null || profile.isEmpty()) return;
         Note note = read(profile);
+        // A charge's end note is no charge to settle.
+        if (note != null && note.ended > 0) note = null;
         if (note == null && !Boolean.TRUE.equals(charging)) return;
         write(profile, note == null ? new Note(Phase.DONE, 0, 0, wall, 0, wall) : done(note, wall));
     }
@@ -415,7 +482,7 @@ final class KeepOnCharging {
         if (profile == null) return;
         if (profile.equals(flightProfile)) clearFlight();
         write(profile, null);
-        offSince.remove(profile); endedAt.remove(profile); finishedAt.remove(profile); failedOn.remove(profile); chargingSeen.remove(profile);
+        offSince.remove(profile); endedAt.remove(profile); finishedAt.remove(profile); awaitOff.remove(profile); failedOn.remove(profile); chargingSeen.remove(profile);
     }
 
     /**
@@ -431,9 +498,12 @@ final class KeepOnCharging {
 
     private void finish(String profile, Note note, boolean ended, long wall, long mono) {
         failedOn.remove(profile);
-        if (ended) { write(profile, null); endedAt.put(profile, mono); chargingSeen.remove(profile); }
+        if (ended) { write(profile, endedNote(wall)); endedAt.put(profile, mono); chargingSeen.remove(profile); }
         else write(profile, done(note, wall));
     }
+
+    /** The note a charge's end leaves: when it ended, so a restart within {@link #REARM_MS} still knows the same charge. */
+    private static Note endedNote(long wall) { return new Note(Phase.DONE, 0, 0, wall, 0, wall, 0, wall); }
 
     private static Note done(Note note, long wall) { return new Note(Phase.DONE, note.rider, note.set, note.wall, note.failures, wall, note.off); }
 
