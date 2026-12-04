@@ -58,6 +58,8 @@ final class SetupSession: ObservableObject {
     /// pick wasn't an owner file (onboarding_import_not_owner_file).
     @Published var ownerFile: SetupOwnerFile?
     @Published var ownerFileFailed = false
+    /// A saved scooter picked for a key update (SetupConnectView.keyUpdate): Try again offers the new key again.
+    var keyUpdatePick: ScanSighting?
 
     var made: Bool { madeKey != nil }
 
@@ -75,7 +77,7 @@ final class SetupSession: ObservableObject {
     func reset() {
         path = .qr; identityText = ""; name = ""; unownedTicked = false; parkedTicked = false
         madeKey = nil; scooterID = nil; createdID = nil; error = nil; rerun = false; returnPath = []
-        ownerFile = nil; ownerFileFailed = false
+        ownerFile = nil; ownerFileFailed = false; keyUpdatePick = nil
     }
 
     /// Opens the guide on its path page: from Welcome (first run, its stack replaced), or again over the page it was

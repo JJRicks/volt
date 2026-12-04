@@ -90,9 +90,21 @@ struct SetupConnectView: View {
         if let why = model.scooterChangeUnavailable() { session.error = why; return nil }
         // A scooter already saved: a key Volt made never goes to it (it has an owner); a typed, scanned or file key
         // updates its key through Add a scooter's pending path (keyUpdate).
+        session.keyUpdatePick = nil
         if savedElsewhere(s, model: model, session: session) {
-            guard !session.made else { session.error = SetupText.pickSaved; return nil }
+            if session.made {
+                // A saved scooter with no key yet (a restored profile still to set up) may take a made key.
+                guard let keyless = keylessClaimant(s, model: model, session: session) else { session.error = SetupText.pickSaved; return nil }
+                return madeForKeyless(s, keyless, key: key, model: model, session: session)
+            }
             return keyUpdate(s, key: key, model: model, session: session, pendingKeySaved: pendingKeySaved)
+        }
+        // A made key tied to the scooter it was offered (its reply may have been lost) goes to no other: refused here,
+        // before its profile is pointed anywhere (BleController.mayOffer's ELSEWHERE, said before the pick changes
+        // anything), so the first scooter stays matched.
+        if tiedElsewhere(s, model: model, session: session) {
+            session.error = TextCatalog.string("ble_failed_new_key_elsewhere")
+            return nil
         }
         if let reused = reuseOrRelease(s, key: key, model: model, session: session) {
             session.scooterID = reused.id
@@ -127,6 +139,7 @@ struct SetupConnectView: View {
         do {
             let scooter = try model.add(s, keyText: key, name: session.name, pendingKeySaved: pendingKeySaved)
             session.scooterID = scooter.id
+            session.keyUpdatePick = s
             model.connect(scooter.id, addPick: s.id, fresh: true)
             return scooter
         } catch AppModel.AddError.pendingKeyNotSaved {
@@ -138,6 +151,46 @@ struct SetupConnectView: View {
             session.error = L.saveFailed
             return nil
         }
+    }
+
+    /// The saved scooter claiming this pick when it has no owner key yet (none saved, none waiting): a restored profile
+    /// still to set up, which a made key may go to.
+    static func keylessClaimant(_ s: ScanSighting, model: AppModel, session: SetupSession) -> SavedScooter? {
+        let own = unaccepted(session.createdID, model: model)?.id
+        guard let p = ScooterMatcher.match(s.candidate, among: model.store.scooters.filter { $0.id != own })?.scooter,
+              !model.keys.hasKey(for: p.id), !model.keys.hasPending(for: p.id) else { return nil }
+        return p
+    }
+
+    /// A made key for a saved scooter with no key: its record first, under that profile (NewOwnerKey.recordNew), then the
+    /// key, then the connection, which ties the key before the owner check. The profile is never setup's to release.
+    static func madeForKeyless(_ s: ScanSighting, _ p: SavedScooter, key: String, model: AppModel, session: SetupSession) -> SavedScooter? {
+        release(model: model, session: session)
+        let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
+        guard NewOwnerKey.recordNew(records, profileId: p.id.uuidString) else { session.error = SetupText.newSaveFailed; return nil }
+        do {
+            let scooter = try model.add(s, keyText: key, name: session.name)
+            session.scooterID = scooter.id
+            model.connect(scooter.id, addPick: s.id, fresh: true)
+            return scooter
+        } catch AppModel.AddError.changeUnavailable(let why) {
+            if !model.keys.hasKey(for: p.id) { _ = try? records.write(NewOwnerKey.key(p.id.uuidString), nil) }
+            session.error = why
+            return nil
+        } catch {
+            if !model.keys.hasKey(for: p.id) { _ = try? records.write(NewOwnerKey.key(p.id.uuidString), nil) }
+            session.error = L.saveFailed
+            return nil
+        }
+    }
+
+    /// This setup's made key is tied to another scooter than the pick (offered there; the reply may have been lost).
+    static func tiedElsewhere(_ s: ScanSighting, model: AppModel, session: SetupSession) -> Bool {
+        guard session.made, let created = unaccepted(session.createdID, model: model) else { return false }
+        let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
+        let tie = NewOwnerKey.tie(records.get(NewOwnerKey.key(created.id.uuidString)))
+        let address = s.address?.text ?? NewOwnerKey.peripheralAddress(s.id.uuidString)
+        return !tie.isEmpty && !FindNearby.sameAddress(tie, address)
     }
 
     /// A scooter another saved profile claims: setup gives it no new scooter entry (keyUpdate, or refused for a made
@@ -177,7 +230,9 @@ struct SetupConnectView: View {
     }
 
     /// releaseCreated: this setup's scooter that no owner check accepted goes, profile and key, unless it holds a made
-    /// key that went to a scooter (kept, no longer claiming any scooter by address).
+    /// key that went to a scooter. Then it stays: still tied to the scooter it was offered (the reply may have been
+    /// lost, so that scooter may hold it), whole, identifiers and all, so Volt can still find it; untied (every scooter
+    /// it went to refused it), it keeps the key but no longer claims the scan's scooter.
     static func release(model: AppModel, session: SetupSession) {
         guard let created = unaccepted(session.createdID, model: model) else { return }
         if model.connection?.scooterID == created.id { model.dropConnection() }
@@ -189,7 +244,7 @@ struct SetupConnectView: View {
             try? model.keys.remove(for: created.id)
             model.store.remove(created.id)
             _ = try? records.write(NewOwnerKey.key(created.id.uuidString), nil)
-        } else {
+        } else if NewOwnerKey.tie(record).isEmpty {
             p.peripheralID = nil
             p.hardwareAddress = nil
             model.store.put(p)
@@ -197,8 +252,14 @@ struct SetupConnectView: View {
         session.createdID = nil
     }
 
-    private func retry() {
+    private func retry() { Self.tryAgain(model: model, session: session) }
+
+    /// Try again: the same scooter; after a refused key update, with the new key again (the refusal kept the saved one,
+    /// which stays saved until the new one passes).
+    static func tryAgain(model: AppModel, session: SetupSession) {
         guard let id = session.scooterID else { return }
+        if let pick = session.keyUpdatePick, let key = session.key, model.keys.keyText(for: id) != key, !model.keys.hasPending(for: id),
+           keyUpdate(pick, key: key, model: model, session: session, pendingKeySaved: false) != nil { return }
         model.connect(id, fresh: true)
     }
 
@@ -241,8 +302,8 @@ struct SetupScanList: View {
                 let saved = SetupConnectView.savedElsewhere(s, model: model, session: session)
                 Button { pick(s) } label: { SightingCard(sighting: s, saved: saved) }
                     .buttonStyle(.plain)
-                    .disabled(saved && session.made)
-                    .accessibilityHint(saved && session.made ? SetupText.pickSaved : "")
+                    .disabled(saved && session.made && SetupConnectView.keylessClaimant(s, model: model, session: session) == nil)
+                    .accessibilityHint(saved && session.made && SetupConnectView.keylessClaimant(s, model: model, session: session) == nil ? SetupText.pickSaved : "")
             }
         }
     }
