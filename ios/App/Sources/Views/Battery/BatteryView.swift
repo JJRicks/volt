@@ -4,7 +4,7 @@
 // the switch and the finish time), each drawn from ChargeScheduleController's view, so a switch shows the controller's
 // side, never a tap's guess. Battery modes and Estimates & charger follow as sections (one card per Android sub-page,
 // as the Controls page does). The HISTORY card (ChargeHistoryViews) opens Charge history & recordings. Not on iPhone
-// yet, so not shown: Live charging, charge alerts, usable energy (work/ios-port/battery-page-STATE.md).
+// yet, so not shown: usable energy (work/ios-port/battery-page-STATE.md).
 
 import SwiftUI
 import VoltKit
@@ -67,7 +67,11 @@ private struct BatteryContent: View {
                     .foregroundStyle(VoltPalette.muted)
                 groupCard { scheduleRows }
                 ChargeAlertRows() // battery alerts (ChargeAlertViews.swift): in CHARGING, as Android's Battery group has them
+                KeepOnRow() // keep on while charging (KeepOnViews.swift): glued below the alerts, as Android's, above Live charging
+                ChargeLiveRow() // Live charging (ChargeLiveViews.swift): every model, under the alerts, as Android's
                 BatteryHistory(model: model)
+                // ControlsPages' card under HISTORY: Range estimate, always shown (MainActivity.offered), opening the Range source sheet.
+                groupCard { RangeEstimateRow() }
             }
         }
         .onAppear {
@@ -247,15 +251,21 @@ private struct PanelSections<Schedule: View>: View {
         let snapshot = connection.controls.shown(units: units)
         let battery = snapshot.sections.first { $0.page == ControlsPages.battery }?.rows ?? []
         let modes = snapshot.sections.first { $0.page == ControlsPages.batteryModes }?.rows ?? []
-        let limit = battery.filter { $0.key == "charge_limit" }, rest = battery.filter { $0.key != "charge_limit" && $0.kind != .topSpeed }
+        // Range estimate isn't the scooter's range mode here: it's Volt's Range source choice, in the card under HISTORY.
+        let limit = battery.filter { $0.key == "charge_limit" }
+        let rest = battery.filter { $0.key != "charge_limit" && $0.key != "range_algorithm" && $0.kind != .topSpeed }
         groupCard {
             ForEach(limit) { row in ControlRowView(row: row, pick: pick); Rectangle().fill(VoltPalette.outline).frame(height: 1) }
             schedule
             ForEach(rest) { row in Rectangle().fill(VoltPalette.outline).frame(height: 1); ControlRowView(row: row, pick: pick) }
         }
         ChargeAlertRows() // battery alerts (ChargeAlertViews.swift): in CHARGING, as Android's Battery group has them
+        KeepOnRow() // keep on while charging (KeepOnViews.swift): glued below the alerts, as Android's, above Live charging
+        ChargeLiveRow() // Live charging (ChargeLiveViews.swift): every model, under the alerts, as Android's
         // The Layout Plan's HISTORY card stands alone between the CHARGING rows and the rest.
         BatteryHistory(model: model)
+        // ControlsPages' card under HISTORY: Range estimate, always shown (MainActivity.offered), opening the Range source sheet.
+        groupCard { RangeEstimateRow() }
         if !modes.isEmpty {
             VoltSectionLabel(text: L.batteryModesTitle)
             groupCard { rows(modes) }

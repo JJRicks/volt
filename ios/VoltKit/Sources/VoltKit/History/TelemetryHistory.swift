@@ -60,7 +60,17 @@ public final class TelemetryHistory {
         self.now = now
         self.reply = reply
         worker = DispatchQueue(label: "telemetry-history")
+        // A history closed on this file may still have work queued (AppSession.restart replaces the model at once): this
+        // one runs nothing until that work and its close have run, as Android's next service starts only after
+        // closeAndAwait. Otherwise an old write could land after this one's clear or its newer rows.
+        Self.handOverLock.lock(); let before = Self.closing[Self.key(file)]; Self.handOverLock.unlock()
+        if let before { worker.async { before.sync {} } }
     }
+
+    /// The last history closed on each file (by path), whose queue a new history on that file waits for.
+    private static let handOverLock = NSLock()
+    private static var closing: [String: DispatchQueue] = [:]
+    private static func key(_ file: URL) -> String { file.standardizedFileURL.path }
 
     // MARK: the worker
 
@@ -422,14 +432,20 @@ public final class TelemetryHistory {
     /// A backup or restore is about to copy or replace the file (ScooterService.prepareDataMaintenance closes it): what
     /// was accepted runs, the connection closes, and new work waits until resumeAfterBackup. The snapshots this
     /// instance remembered are dropped, so a restored file's are read afresh.
+    ///
+    /// The queue is held inside the same block that closes the connection, so nothing queued behind the close can run
+    /// before the resume (Android's closeAndAwait stops taking work before its close runs). Holding it after the block
+    /// returned left a gap: a write queued meanwhile reopened the file and wrote into it while a backup copied it.
     public func pauseForBackup() {
         lock.lock()
         if suspended || closed { lock.unlock(); return }
         suspended = true
         lock.unlock()
-        worker.sync { db?.close(); db = nil; previous.removeAll() }
-        worker.suspend()
+        worker.sync { db?.close(); db = nil; previous.removeAll(); worker.suspend() }
+        afterPauseClosed?()
     }
+    /// Tests: runs on the pausing thread as soon as pauseForBackup's close has returned.
+    var afterPauseClosed: (() -> Void)?
 
     public func resumeAfterBackup() {
         lock.lock()
@@ -441,13 +457,21 @@ public final class TelemetryHistory {
 
     // MARK: closing
 
+    /// Accepts no more work; what was accepted runs, then the connection closes. A pause is lifted, so its held work
+    /// runs and the close is reached (a history on the same file opened later waits for both).
     public func close() {
         lock.lock()
         if closed { lock.unlock(); return }
         closed = true
+        let held = suspended
+        suspended = false
         lock.unlock()
         worker.async { [self] in db?.close(); db = nil }
+        Self.handOverLock.lock(); Self.closing[Self.key(file)] = worker; Self.handOverLock.unlock()
+        if held { worker.resume() }
     }
+
+    public var isClosed: Bool { lock.lock(); defer { lock.unlock() }; return closed }
 
     /// Drains accepted reads and writes and closes SQLite before a backup copies or a restore replaces the file. Off the
     /// main thread only.
