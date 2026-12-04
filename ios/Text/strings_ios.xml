@@ -196,6 +196,9 @@
     <!-- The restore's notice in the one-time What's new sheet: home_whats_new_background for the iPhone, which gets the
          route once Volt is opened (ios_recording_auto_background_note). -->
     <string name="ios_whats_new_background" volt:screen="One-time What's new sheet after an update" volt:purpose="message" volt:safety="ride" volt:dnt="Volt|GPS">Volt now starts recording in the background only if you turn it on. A ride that starts while Volt is in the background or with the screen locked has no GPS route until you open Volt.</string>
+    <!-- Couldn't connect's privacy line (Android's main_report_failure_privacy, which names the Android version): what the
+         connection details email lists from an iPhone. -->
+    <string name="ios_report_failure_privacy" volt:screen="Report sheets" volt:purpose="explanation" volt:safety="privacy" volt:dnt="iOS|iPhone|MAC|PIN">It lists each connection step and error code, the scooter\'s model ID, and your iOS version and iPhone model. No serial, MAC, owner key, PIN or names.</string>
     <!-- VoiceOver: added to a chart line's spoken value when its scale is clipped (GPS accuracy; its axis mark reads
          "≥40"). %1$s: the scale's top with its unit, "40 ft". -->
     <string name="ios_chart_scale_clipped_spoken" volt:screen="Ride details" volt:purpose="accessibility">the scale stops at %1$s; higher readings are drawn at its top</string>
