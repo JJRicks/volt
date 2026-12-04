@@ -129,6 +129,8 @@ public final class ControlPanel {
         /// A failed change's small red pill on the row's line (Android's resultChip: "Rejected" or "Not confirmed"), nil
         /// while it waits, after a success, and once a status came RESULT_CHIP_MS after it.
         public var chip: String? = nil
+        /// The words of this row's change that the gate cancelled while it waited (Result.dropped), while it shows.
+        public var dropped: String? = nil
         /// The waiting change has gone a second unconfirmed (PendingControl): the spinner takes the control's slot. Inside
         /// the first second a switch shows the asked side and nothing else changes.
         public var waiting: Bool = false
@@ -245,7 +247,7 @@ public final class ControlPanel {
         case .clockAccepted: return
         case .rejected(let f, let status): feature = f; result = .rejected(status)
         case .acceptedUnreadable(let f): feature = f; result = .acceptedUnreadable
-        case .notConfirmed(let f, _): feature = f; result = .notConfirmed
+        case .notConfirmed(let f, _, _): feature = f; result = .notConfirmed
         case .cancelled(let f, let reason):
             feature = f
             result = reason.map { .dropped(CapabilityResolver.text($0)) } ?? .cancelled
@@ -285,7 +287,12 @@ public final class ControlPanel {
         let status: StatusFields
         let runtime: CapabilityResolver.Runtime
         init(_ s: Session) { descriptor = s.descriptor; status = s.status; runtime = s.runtime }
-        func decision(_ feature: String) -> CapabilityResolver.Decision { CapabilityResolver.decide(feature, descriptor, status, runtime) }
+        func decision(_ feature: String) -> CapabilityResolver.Decision {
+            // A running compatibility check refuses every change but the lock (Session.runtime(for:)).
+            var rt = runtime
+            if feature == "lock" { rt.discovery = false }
+            return CapabilityResolver.decide(feature, descriptor, status, rt)
+        }
     }
 
     /// The note to show for a result now, by Android's resultChip rule: nothing for a success; a failure or refusal
@@ -450,6 +457,7 @@ public final class ControlPanel {
         row.confirmations = rowConfirmations[f.key] ?? 0
         row.detail = ControlPanel.rowDetail(f.key)
         row.chip = kind == .topSpeed ? nil : chip
+        row.dropped = dropped
         row.parkedBlocked = parkedBlocked
         row.offWords = offWords
         row.sliderSheet = kind == .slider && (decision.variant?.values.isEmpty ?? true)
