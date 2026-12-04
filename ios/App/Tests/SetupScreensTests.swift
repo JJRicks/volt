@@ -254,7 +254,7 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertEqual(m.connection?.phase, .ready)
         XCTAssertEqual(ownerChecks(transport()).first?.bytes, OutboundFrame.ownerCheck(OwnerIdentity(hex: "860012345678")!, role: .owner).bytes)
         XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, scooter.id), 0)
-        XCTAssertNil((settings.dictionary(forKey: AppBackupStorage.EXTRAS) as? [String: String])?[scooter.id.uuidString])
+        XCTAssertNil((settings.dictionary(forKey: "volt.backup.profileExtras.v1") as? [String: String])?[scooter.id.uuidString])
     }
 
     /// A refused shared key, then the same key as the owner's: saveIdentity reuses its created profile only for the same
@@ -285,7 +285,7 @@ final class SetupScreensTests: XCTestCase {
         let clock = ManualScheduler()
         let m = model(clock)
         let saved = try m.add(sighting, keyText: "860012345678", name: "")
-        settings.set([saved.id.uuidString: "{\"role\":1,\"last_connected\":0}"], forKey: AppBackupStorage.EXTRAS)
+        settings.set([saved.id.uuidString: "{\"role\":1,\"last_connected\":0}"], forKey: "volt.backup.profileExtras.v1")
         let transport = setupTransport(m, owner: "860012345678")
         m.connect(saved.id, fresh: true)
         clock.advance(3_000)
