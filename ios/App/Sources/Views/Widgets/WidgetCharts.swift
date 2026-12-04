@@ -75,9 +75,13 @@ struct WidgetChartWidget: View {
             if widget.type == "health" { WidgetHealthTop(readings: readings, context: context) }
             DataChartCanvas(series: series, color: ink, empty: empty, loading: loading, height: height, name: rungs.first)
                 .frame(height: height)
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { WidgetChartWidget.laidOut[widget.id] = $0 }
             if widget.type != "health" { WidgetLabel(rungs: rungs, glyph: WidgetReadings.glyph(key)) }
         }
     }
+
+    /// Each chart's laid-out size by widget id, for the tests (as SettingTile.drawn).
+    nonisolated(unsafe) static var laidOut: [String: CGSize] = [:]
 
     /// DashboardScreen's chart heights: Live trend and History chart 140 dp, Reported health 190.
     static func chartHeight(_ type: String) -> CGFloat { type == "health" ? 190 : 140 }

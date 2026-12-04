@@ -1,8 +1,8 @@
 // Home's chart widgets (Live trend, History chart, Reported health) drawn INSIDE WidgetCard at the grid's real cell
 // sizes (a column of a 393 pt phone, full width and half, the default and the minimum rows), in a window so the card's
-// scrolling body draws as on Home: with saved points, with none, and in the simulation (#819 r1 F01). Every card must
-// draw something in its chart band (a blank band was the bug); PNGs, light and dark at the default and the largest
-// text size, are written only when RENDER_DIR is set (TEST_RUNNER_RENDER_DIR; remote-test.sh --renders).
+// scrolling body lays out as on Home: with saved points, with none, and in the simulation (#819 r1 F01). Every chart
+// must get Android's height there, room for its plot (a 60 pt chart with no plot was the bug); PNGs, light and dark at
+// the default and the largest text size, are written only when RENDER_DIR is set (remote-test.sh --renders).
 
 import SwiftUI
 import UIKit
@@ -99,7 +99,7 @@ final class WidgetChartRenderTests: XCTestCase {
             self.clock.advance(3_000)
             return (c, "power_w")
         }))
-        // Without RENDER_DIR, only light at the default size (the band check); with it, dark and the largest text too.
+        // Without RENDER_DIR, only light at the default size (the layout check); with it, dark and the largest text too.
         let sizes: [(String, DynamicTypeSize)] = dir == nil ? [("default", .large)] : [("default", .large), ("ax5", .accessibility5)]
         let schemes: [ColorScheme] = dir == nil ? [.light] : [.light, .dark]
         for (scene, make) in scenes {
@@ -109,13 +109,14 @@ final class WidgetChartRenderTests: XCTestCase {
                     let scale = WidgetsGrid.textScale(type)
                     for (cellName, size) in cells(widget, textScale: scale) {
                         for scheme in schemes {
-                            let image = render(widget, c, size: size, type: type, scheme: scheme)
                             let name = "widget-chart-\(scene)-\(widget.type)-\(cellName)-\(scheme == .dark ? "dark" : "light")-\(tag)"
-                            if tag == "default" {
-                                XCTAssertGreaterThan(WidgetChartRenderTests.inked(image, from: 46, to: 46 + 100), 150,
-                                                     "\(name): the chart band is blank")
-                            }
-                            if let dir {
+                            WidgetChartWidget.laidOut = [:]
+                            let image = render(widget, c, size: size, type: type, scheme: scheme, draw: dir != nil)
+                            // The chart gets its own height in the card's scrolling body, so its plot is drawn (F01).
+                            let laid = try XCTUnwrap(WidgetChartWidget.laidOut[widget.id], "\(name): no chart laid out")
+                            XCTAssertEqual(laid.height, WidgetChartWidget.chartHeight(widget.type), accuracy: 0.5, name)
+                            XCTAssertTrue(DataChartCanvas.PlotFrame(size: laid).valid, "\(name): the plot has no room")
+                            if let dir, let image {
                                 try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
                             }
                         }
@@ -129,7 +130,7 @@ final class WidgetChartRenderTests: XCTestCase {
     /// The card at its cell's size in a window (the card's ScrollView draws only there), after the history answers.
     @MainActor
     private func render(_ widget: DashboardConfig.Widget, _ c: ScooterConnection, size: CGSize, type: DynamicTypeSize,
-                        scheme: ColorScheme) -> UIImage {
+                        scheme: ColorScheme, draw: Bool) -> UIImage? {
         let card = WidgetCard(widget: widget, state: DashboardState(c), connection: c, actions: WidgetActions(), size: size)
             .frame(width: size.width, height: size.height)
             .background(scheme == .dark ? Color(white: 0.07) : Color(white: 0.95))
@@ -146,32 +147,16 @@ final class WidgetChartRenderTests: XCTestCase {
         host.view.layoutIfNeeded()
         let end = Date().addingTimeInterval(0.5)
         while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 2
-        let image = UIGraphicsImageRenderer(bounds: host.view.bounds, format: format).image { _ in
-            host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        var image: UIImage?
+        if draw {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 2
+            image = UIGraphicsImageRenderer(bounds: host.view.bounds, format: format).image { _ in
+                host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+            }
         }
         window.isHidden = true
         window.rootViewController = nil
         return image
-    }
-
-    /// Pixels (at the image's scale) in the band between two heights (pt) that differ from the card's own surface,
-    /// read at the band's left inside the card's padding.
-    static func inked(_ image: UIImage, from top: CGFloat, to bottom: CGFloat) -> Int {
-        guard let cg = image.cgImage, let data = cg.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return 0 }
-        let perRow = cg.bytesPerRow, perPixel = cg.bitsPerPixel / 8, scale = image.scale
-        let y0 = Int(top * scale), y1 = min(cg.height, Int(bottom * scale))
-        guard y0 < y1, perPixel >= 3 else { return 0 }
-        let base = y0 * perRow + Int(6 * scale) * perPixel
-        let surface = (0..<3).map { Int(bytes[base + $0]) }
-        var count = 0
-        for y in y0..<y1 {
-            for x in Int(14 * scale)..<(cg.width - Int(14 * scale)) {
-                let i = y * perRow + x * perPixel
-                if (0..<3).contains(where: { abs(Int(bytes[i + $0]) - surface[$0]) > 24 }) { count += 1 }
-            }
-        }
-        return count
     }
 }
