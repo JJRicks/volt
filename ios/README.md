@@ -203,12 +203,16 @@ and refuses every such frame.
   its exceptions: setup and Add a scooter, anything Volt presents over its window (Android's own dialogs), a ride's
   details (a dialog on Android, a page here), and a page that just opened another app. A restart always opens Home:
   the iPhone keeps no page stack across launches. The clock lives with the process, so Android's boot count isn't kept.
-- **What's new shows only the installed version's notes**, from `ios/RELEASE-NOTES.md` (bundled whole). Android's sheet
-  also offers Clean Home (the iPhone has Clean only) and the background-recording notice. That notice is for an update
-  from a Volt without the switch, which no iPhone install is; a restore's notice, now that Recording settings has the
-  switch, is a follow-up. Android's sheet also links to the release page, which the iPhone app doesn't have yet, so a cut list doesn't say
-  "The release page has them all". It shows once after an update to a version with notes, never on a first install.
-  No version has notes yet, so it doesn't show.
+- **What's new shows the installed version's notes and a restore's background-recording notice.**
+  - The notes come from `ios/RELEASE-NOTES.md`, bundled whole.
+  - Android's sheet also offers Clean Home, which doesn't apply (the iPhone has Clean only).
+  - Android shows the notice after an update from a Volt without the background switch. No iPhone install is one, so
+    the iPhone shows it only after a restore, as Android also does: a backup made before the switch, with Record rides
+    automatically on.
+  - Android's sheet also links to the release page, which the iPhone app doesn't have yet, so a cut list doesn't say
+    "The release page has them all".
+  - The notes show once after an update to a version with notes, never on a first install. No version has notes yet,
+    so they don't show.
 
 ## The app (`App/`)
 

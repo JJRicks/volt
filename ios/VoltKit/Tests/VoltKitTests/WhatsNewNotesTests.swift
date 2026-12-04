@@ -104,4 +104,13 @@ final class WhatsNewNotesTests: XCTestCase {
         XCTAssertEqual(PhoneWhatsNew.step(seen: "garbled", installed: "0.3.0", notes: notes), .record("0.3.0"), "an unreadable record: as a first install")
         XCTAssertEqual(PhoneWhatsNew.step(seen: "0.2.0", installed: "unknown", notes: nil), .none, "no version installed: nothing")
     }
+
+    /// HomeStyle.whatsNewBackgroundNotice with a restore's mark, and whatsNewSettled for a sheet due only for it.
+    func testARestoresNoticeShowsOnlyWhileRecordRidesAutomaticallyIsOn() {
+        XCTAssertEqual(PhoneWhatsNew.notice(restored: true, autoRecordOn: true), .show)
+        XCTAssertEqual(PhoneWhatsNew.notice(restored: true, autoRecordOn: false), .settle, "nothing to tell: cleared unseen")
+        XCTAssertEqual(PhoneWhatsNew.notice(restored: false, autoRecordOn: true), .none, "no restore, no notice")
+        XCTAssertEqual(PhoneWhatsNew.notice(restored: false, autoRecordOn: false), .none)
+        XCTAssertEqual(PhoneWhatsNew.restoredNoticeKey, "home_whats_new_restored_notice", "Android's key, which BackupPlanner writes")
+    }
 }
