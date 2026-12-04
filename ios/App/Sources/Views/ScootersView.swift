@@ -42,7 +42,7 @@ struct ScootersView: View {
     var body: some View {
         VoltPage(title: L.scooters) {
             // My scooters needs the scooter's service on Android: with Bluetooth refused, the card that asks for it.
-            BluetoothAllowCard()
+            BluetoothAllowCard(hub: model.bluetooth)
             // Android's addScooter: setup's guide again from its path page (OnboardingScreen.restart), Cancel back here.
             Button { addScooter() } label: {
                 // Ui.secondaryButton (MoreScreen.java:914): the 14 sp semibold label centred, an icon square at the start.

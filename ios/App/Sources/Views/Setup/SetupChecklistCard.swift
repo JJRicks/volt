@@ -34,7 +34,8 @@ enum SetupChecklist {
 struct SetupChecklistCard: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var router: Router
-    @EnvironmentObject private var hub: BluetoothHub
+    /// The model's hub (not an environment object: Settings is drawn without one in places, e.g. tests).
+    @ObservedObject var hub: BluetoothHub
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -132,7 +133,7 @@ struct SettingsChecklistRow: View {
 /// wrapped to its words, over "Needed to connect"; centred in a card 18/22/18/18 dp in, 12 dp from the top. Shown only
 /// once iOS says Bluetooth was refused; its button opens Volt's page in the Settings app (iOS asks only once).
 struct BluetoothAllowCard: View {
-    @EnvironmentObject private var hub: BluetoothHub
+    @ObservedObject var hub: BluetoothHub
     @Environment(\.openURL) private var openURL
 
     var body: some View {
