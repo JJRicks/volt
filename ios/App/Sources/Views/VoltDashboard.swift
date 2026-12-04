@@ -129,7 +129,7 @@ struct VoltDashboard: View {
             batteryTile(fit, area: area)
                 .opacity(moment == .parked ? 1 : 0)
                 .accessibilityHidden(moment != .parked)
-            if moment == .recording { HomeRecordingMoment(area: area) }
+            if moment == .recording { HomeRecordingMoment(area: area, textScale: textScale) }
             // The charging view's own height, measured on a hidden copy: the area takes at least that.
             ChargingHero(display: charging ?? .layoutStandIn(), preferred: state.chargeTimePreferred, switchTime: {},
                          below: charging == nil ? nil : AnyView(KeepOnHomeLines(hub: model.keepOn, minutesLeft: connection?.minutesLeft, shown: true)))
