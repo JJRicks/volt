@@ -140,38 +140,94 @@ struct RidingTopBar: View {
     var body: some View {
         let hidden = RidingTopBar.hidden(alertOver: alertOver)
         HStack(spacing: 10) {
-            RidingDisc(symbol: "chevron.left", spoken: TextCatalog.string("riding_back"), action: leave)
+            RidingDisc(glyph: .back, spoken: TextCatalog.string("riding_back"), action: leave)
                 .accessibilityHidden(hidden.contains(.back))
             RidingStatusPill(snapshot: s).padding(.leading, 2)
                 .accessibilityHidden(hidden.contains(.status))
             if let code = s.warning { RidingWarningChip(code: code).accessibilityHidden(hidden.contains(.warning)) }
             if s.stoppedShown {
-                RidingDisc(symbol: "slider.horizontal.3", spoken: TextCatalog.string("riding_layout_choose"), action: openEditor)
+                RidingDisc(glyph: .tune, spoken: TextCatalog.string("riding_layout_choose"), action: openEditor)
                     .accessibilityHidden(hidden.contains(.tune))
                     .transition(.scale.combined(with: .opacity))
             }
-            RidingDisc(symbol: s.night ? "moon.fill" : "moon", spoken: s.nightSpoken, action: { model.toggleNight() })
+            RidingDisc(glyph: .moon(filled: s.night), spoken: s.nightSpoken, action: { model.toggleNight() })
                 .accessibilityHidden(hidden.contains(.moon))
         }
         .animation(RidingModel.reduceMotion() ? nil : .easeInOut(duration: 0.25), value: s.stoppedShown)
     }
 }
 
-/// A 56 pt round control on the raised colour (Android's disc()).
+/// A 56 pt round control (Android's disc()): the surface colour in dark, raised in light, with its line glyph in the
+/// text colour.
 struct RidingDisc: View {
-    let symbol: String
+    let glyph: RidingDiscGlyph
     let spoken: String
     let action: () -> Void
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
+        let fill = scheme == .dark ? VoltPalette.surface : VoltPalette.raised
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 22, weight: .semibold))
+            glyph.view(knockout: fill)
                 .foregroundStyle(VoltPalette.text)
                 .frame(width: RidingMetrics.touch, height: RidingMetrics.touch)
-                .background(Circle().fill(VoltPalette.raised))
+                .background(Circle().fill(fill))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(spoken)
+    }
+}
+
+/// The discs' glyphs as Android draws them: back (Ui's chevron, 26 dp), tune (Ui's three sliders, 24 dp), the moon
+/// (RidingNight.Moon, 26 dp: a 9-unit disc less a 7.5-unit bite, outlined at 1.8, filled while night vision is on) and
+/// the brightness slider's bold − and + (RidingDisplay.Sign, 24 dp, 3.5 dp round strokes 3 dp in).
+enum RidingDiscGlyph: Equatable {
+    case back, tune, moon(filled: Bool), sign(plus: Bool)
+
+    var size: CGFloat {
+        switch self {
+        case .back, .moon: return 26
+        case .tune, .sign: return 24
+        }
+    }
+
+    @ViewBuilder func view(knockout: Color) -> some View {
+        switch self {
+        case .back:
+            VoltLineIcon(key: "back", size: size)
+        default:
+            Canvas { context, canvas in draw(&context, side: min(canvas.width, canvas.height), knockout: knockout) }
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func draw(_ context: inout GraphicsContext, side: CGFloat, knockout: Color) {
+        switch self {
+        case .back:
+            break
+        case .sign(let plus):
+            var p = Path()
+            p.move(to: CGPoint(x: 3, y: side / 2)); p.addLine(to: CGPoint(x: side - 3, y: side / 2))
+            if plus { p.move(to: CGPoint(x: side / 2, y: 3)); p.addLine(to: CGPoint(x: side / 2, y: side - 3)) }
+            context.stroke(p, with: .foreground, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+        case .tune:
+            context.scaleBy(x: side / 24, y: side / 24)
+            let line = StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)
+            for i in 0..<3 {
+                let y = 5 + CGFloat(i) * 7, x: CGFloat = i == 1 ? 15 : 8
+                var rail = Path(); rail.move(to: CGPoint(x: 3, y: y)); rail.addLine(to: CGPoint(x: 21, y: y))
+                context.stroke(rail, with: .foreground, style: line)
+                context.fill(Path(ellipseIn: CGRect(x: x - 3, y: y - 3, width: 6, height: 6)), with: .color(knockout))
+                context.stroke(Path(ellipseIn: CGRect(x: x - 2.5, y: y - 2.5, width: 5, height: 5)), with: .foreground, style: line)
+            }
+        case .moon(let filled):
+            context.scaleBy(x: side / 24, y: side / 24)
+            let disc = Path(ellipseIn: CGRect(x: 3, y: 3, width: 18, height: 18))
+            let bite = Path(ellipseIn: CGRect(x: 9, y: 1, width: 15, height: 15))
+            let moon = disc.subtracting(bite)
+            if filled { context.fill(moon, with: .foreground) }
+            else { context.stroke(moon, with: .foreground, style: StrokeStyle(lineWidth: 1.8, lineJoin: .round)) }
+        }
     }
 }
 
@@ -309,7 +365,7 @@ struct RidingBrightnessSlider: View {
     @ObservedObject var model: RidingModel
     var body: some View {
         HStack(spacing: 10) {
-            RidingDisc(symbol: "minus", spoken: TextCatalog.string("riding_brightness_dimmer"), action: { model.brightnessStep(-1) })
+            RidingDisc(glyph: .sign(plus: false), spoken: TextCatalog.string("riding_brightness_dimmer"), action: { model.brightnessStep(-1) })
             GeometryReader { g in
                 let share = CGFloat(max(0, model.snapshot.notch)) / CGFloat(BrightnessCurve.NOTCHES)
                 ZStack(alignment: .leading) {
@@ -320,7 +376,7 @@ struct RidingBrightnessSlider: View {
                 .frame(maxHeight: .infinity)
             }
             .accessibilityHidden(true)
-            RidingDisc(symbol: "plus", spoken: TextCatalog.string("riding_brightness_brighter"), action: { model.brightnessStep(1) })
+            RidingDisc(glyph: .sign(plus: true), spoken: TextCatalog.string("riding_brightness_brighter"), action: { model.brightnessStep(1) })
         }
         .frame(height: RidingMetrics.touch)
         .padding(.top, 8)

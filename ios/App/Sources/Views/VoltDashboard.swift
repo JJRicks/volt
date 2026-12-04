@@ -130,7 +130,7 @@ struct VoltDashboard: View {
             batteryTile(fit, area: area)
                 .opacity(moment == .parked ? 1 : 0)
                 .accessibilityHidden(moment != .parked)
-            if moment == .recording { HomeRecordingMoment(area: area) }
+            if moment == .recording { HomeRecordingMoment(area: area, textScale: textScale) }
             // The charging view's own height, measured on a hidden copy: the area takes at least that.
             // Without the keep-on lines: they show only where the area has room for them (ChargingHero.fitted).
             ChargingHero(display: charging ?? .layoutStandIn(), preferred: state.chargeTimePreferred, switchTime: {})

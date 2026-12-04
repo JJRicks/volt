@@ -4,9 +4,13 @@ file	count	why
 ios/App/Sources/Areas/AreaRegistry.swift	2	precondition messages for a programming error (two areas claiming one page), never shown
 ios/App/Sources/Backup/AppBackupHost.swift	2	log message (os Logger interpolation) and an assertion message, not shown
 ios/App/Sources/Backup/BackupFlow.swift	1	iOS's Documents/Inbox folder name (a path), not shown
-ios/App/Sources/Connection/ScooterConnection.swift	2	log messages (os Logger interpolation), not shown
+ios/App/Sources/Connection/ScooterConnection.swift	11	log messages (os Logger interpolation), not shown; Data › Diagnostics' connection event lines, English data as BleController.event writes them (untranslated on Android too)
 ios/App/Sources/Rides/RideAutoExportRunner.swift	1	Java's own Unavailable message (RideAutoExportFolder.find), not shown: the row and notice say it
+ios/App/Sources/Strings+DataTabs.swift	3	Data's stored section ids (stats_section) matched to their catalog words, not shown
 ios/App/Sources/Theme.swift	4	font names
+ios/App/Sources/Views/Data/DataChartCanvas.swift	5	date patterns (Ui's CHART_* patterns), not shown
+ios/App/Sources/Views/Data/DataOverview.swift	1	Data's stored section id (stats_section), not shown
+ios/App/Sources/Views/Data/DataPage.swift	3	Data's stored section ids (stats_section), not shown
 ios/App/Sources/Views/Home/CleanHomeQuick.swift	3	Quick access ids ("section:Line lights"): Android's stored ids, never shown
 ios/VoltKit/Sources/VoltKit/App/DashboardReadings.swift	1	Telemetry group id compared, not shown
 ios/VoltKit/Sources/VoltKit/App/HardwareAddress.swift	1	debug description
@@ -49,6 +53,7 @@ ios/VoltKit/Sources/VoltKit/Controls/ScooterModels.swift	41	model names: data
 ios/VoltKit/Sources/VoltKit/Controls/SimulatorModels.swift	5	Simulation scene names (DEBUG-only screens use them); data, as SimulatorModels in Java
 ios/VoltKit/Sources/VoltKit/Controls/WireCommands.swift	4	precondition messages
 ios/VoltKit/Sources/VoltKit/Crypto.swift	3	error messages
+ios/VoltKit/Sources/VoltKit/Data/StatsData.swift	6	Data's stored section ids (StatsScreen.SECTIONS) and the unit code "Time" (UnitCode), not shown
 ios/VoltKit/Sources/VoltKit/Frame.swift	15	protocol error messages
 ios/VoltKit/Sources/VoltKit/History/TelemetryHistory.swift	74	SQL statements (as TelemetryHistory.java) and its English status ids, matched by L.historyStatus to the catalog text, not shown
 ios/VoltKit/Sources/VoltKit/Home/HomeQuickActions.swift	6	Quick access ids ("section:Line lights"): Android's stored ids, never shown

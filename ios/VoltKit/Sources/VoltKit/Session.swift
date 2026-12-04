@@ -532,7 +532,7 @@ public final class Session {
 
     /// The control's value by its newest report: for the lock, the newer of the status read (0x70) and the scooter's
     /// push (0x90), as Telemetry and the lock bar keep it, so a change is never called already set from an older one.
-    func lastReported(_ feature: String, _ decision: CapabilityResolver.Decision) -> Int? {
+    public func lastReported(_ feature: String, _ decision: CapabilityResolver.Decision) -> Int? {
         if feature == "lock", let metric = telemetry.metric("lock_status"), metric.updatedMs >= 0,
            statusFrame == nil || metric.updatedMs >= statusMs, let value = metric.numericValue, value == 0 || value == 1 {
             return Int(value)
@@ -711,6 +711,13 @@ public final class Session {
     public func readStatusNow() {
         guard authenticated, !state.isTerminal else { return }
         send(.read(.vehicle))
+    }
+
+    /// Data's Diagnostics Refresh (BleController.refresh(true)): this session's whole read bundle again (ReadPolicy's
+    /// afterAuth). Reads only.
+    public func readBundleNow() {
+        guard authenticated, !state.isTerminal else { return }
+        for cmd in currentPolicy().afterAuth() { send(.read(cmd)) }
     }
 
     private func pollTick(byReply: Bool = false) {

@@ -31,6 +31,8 @@ public struct RideFormatted: Equatable, Sendable, CustomStringConvertible {
     static func number(_ digits: String) -> RideFormatted { RideFormatted(text: digits, numberRanges: [0, digits.utf16.count], unitRanges: []) }
     static func unit(_ symbol: String) -> RideFormatted { RideFormatted(text: symbol, numberRanges: [], unitRanges: [0, symbol.utf16.count]) }
     static func plain(_ text: String) -> RideFormatted { RideFormatted(text: text, numberRanges: [], unitRanges: []) }
+    /// A value shown whole, with no unit to set apart ("73%": Fmt.percent's sign is part of its template).
+    public static func whole(_ text: String) -> RideFormatted { plain(text) }
 
     /// Fmt.compose: a template's %N$s filled with structured parts, keeping every part's ranges; %% is a percent sign.
     static func compose(_ template: String, _ parts: RideFormatted...) -> RideFormatted {
@@ -105,4 +107,13 @@ public enum RangeFigure {
 
     /// The first unit alone, where both units do not fit.
     public static func primary(_ km: Double, units: String) -> RideFormatted { of(km, units: units == "dual" ? "mi" : units) }
+
+    /// HubText.recordingRangeValue: the figure marked as an estimate as riding mode's range chips mark one (riding_approx):
+    /// "≈ 23 mi", "≈ 23 mi / 37 km" with both units.
+    public static func approx(_ km: Double, units: String) -> RideFormatted { .compose(TextCatalog.template("riding_approx"), of(km, units: units)) }
+
+    /// HubText.recordingRangeShort: the first unit alone ("≈ 23 mi").
+    public static func approxPrimary(_ km: Double, units: String) -> RideFormatted {
+        .compose(TextCatalog.template("riding_approx"), primary(km, units: units))
+    }
 }

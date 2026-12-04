@@ -129,8 +129,14 @@ final class ControlPanelTests: XCTestCase {
         XCTAssertEqual(cruise.confirmations, 0)
         guard case .sent = rig.panel.change("cruise_control", to: 1) else { return XCTFail("cruise refused") }
         XCTAssertEqual(rig.row("cruise_control")?.pendingValue, 1)
-        XCTAssertEqual(rig.row("cruise_control")?.note, ControlsText.confirming)
-        XCTAssertEqual(rig.row("energy_recovery")?.enabled, false, "one change at a time")
+        XCTAssertNil(rig.row("cruise_control")?.note, "rows never say Confirming… (Android: TalkBack only)")
+        XCTAssertEqual(rig.row("cruise_control")?.waiting, false, "nothing new for the first second (PendingControl)")
+        // Android: BleController.runtime sets busy while a change waits, so every row's decision is BUSY and no row is
+        // usable (its name muted, its control disabled) until the readback; no row says why (rowRefusal skips BUSY).
+        XCTAssertEqual(rig.row("energy_recovery")?.enabled, false, "one change at a time (the decision is BUSY)")
+        XCTAssertNil(rig.row("energy_recovery")?.note)
+        XCTAssertEqual(rig.panel.change("energy_recovery", to: 60), .refused(.busy, ControlsText.reasonBusy), "one change at a time: the gate")
+        XCTAssertEqual(ControlPanel.tapWords(.refused(.busy, ControlsText.reasonBusy)), "Wait for the current change to finish.")
         rig.run(1)
         let done = rig.row("cruise_control")!
         XCTAssertEqual(done.current, 1)
@@ -154,15 +160,22 @@ final class ControlPanelTests: XCTestCase {
         rig.scene.speedRaw = 150
         rig.run(1)
         let cruise = rig.row("cruise_control")!
-        XCTAssertTrue(cruise.enabled, "tappable: the tap explains (Android's parked-only rows)")
+        // Android's parked-only row while riding: greyed (45%), not usable, and a tap says "Stop to change" (the screen
+        // sends nothing); its sub-line says nothing (controlNote leaves a parked refusal to the tap).
+        XCTAssertTrue(cruise.parkedBlocked)
+        XCTAssertFalse(cruise.enabled)
+        XCTAssertTrue(cruise.tappable, "the tap explains")
+        XCTAssertNil(cruise.note)
+        XCTAssertNil(cruise.chip)
+        XCTAssertEqual(ControlsText.stopToChange, "Stop to change")
+        // The gate refuses it anyway if a change got that far.
         XCTAssertEqual(rig.panel.change("cruise_control", to: 1), .refused(.moving, ControlsText.reasonMoving))
-        XCTAssertEqual(rig.row("cruise_control")?.note, ControlsText.reasonMoving)
+        XCTAssertNil(rig.row("cruise_control")?.chip, "a refusal is said when tapped, never a failure pill")
         XCTAssertTrue(rig.scene.scooter.changes.isEmpty)
-        // The refusal drops once a status arrives more than RESULT_CHIP_MS after it (Android's resultChip).
+        rig.scene.speedRaw = 0
         rig.run(2)
-        XCTAssertEqual(rig.row("cruise_control")?.note, ControlsText.reasonMoving, "still within 4 s")
-        rig.run(4)
-        XCTAssertNil(rig.row("cruise_control")?.note)
+        XCTAssertFalse(rig.row("cruise_control")!.parkedBlocked)
+        XCTAssertTrue(rig.row("cruise_control")!.enabled)
     }
 
     func testResultNotesFollowAndroidsChipRule() {
@@ -189,16 +202,26 @@ final class ControlPanelTests: XCTestCase {
         XCTAssertNil(rig.panel.shownResult("cruise_control"), "gone on the new session's status RESULT_CHIP_MS after it")
     }
 
-    func testARowKeepsItsDescriptionBesideItsNote() {
+    /// MainActivity.rowDetail and explanation: rows show their name only, except Parking assist and Low Battery Mode;
+    /// Lock duration's lock-out warning is its sheet's explanation, the only one.
+    func testRowsShowAndroidsSubLinesOnly() {
         let rig = open()
         let expiry = rig.row("lock_expiry")!
         XCTAssertEqual(expiry.about, "Stays locked when off; know PIN.")
-        rig.scene.speedRaw = 150
-        rig.run(1)
-        _ = rig.panel.change("lock_expiry", to: expiry.options.first { $0.value != expiry.current }!.value)
-        let refused = rig.row("lock_expiry")!
-        XCTAssertNotNil(refused.note)
-        XCTAssertEqual(refused.about, "Stays locked when off; know PIN.", "the PIN warning stays")
+        XCTAssertEqual(expiry.explanation, "Stays locked when off; know PIN.", "the PIN warning stays, in the sheet")
+        XCTAssertNil(expiry.detail)
+        for row in rig.panel.snapshot().sections.flatMap(\.rows) where row.key != "lock_expiry" {
+            XCTAssertNil(row.explanation, row.key)
+        }
+        for row in rig.panel.snapshot().sections.flatMap(\.rows) {
+            switch row.key {
+            case "parking_assist": XCTAssertEqual(row.detail, "Boost + full throttle uphill in Sport")
+            case "low_power": XCTAssertEqual(row.detail, "Limits speed below 20%")
+            default: XCTAssertNil(row.detail, row.key)
+            }
+        }
+        XCTAssertEqual(ControlsText.joinNote("Limits speed below 20%", note: nil), "Limits speed below 20%")
+        XCTAssertEqual(ControlsText.joinNote(nil, note: "Unconfirmed here"), "Unconfirmed here")
     }
 
     func testScheduledChargingIsNeverOffered() throws {
