@@ -1,7 +1,8 @@
 // Renders of the stale-age footer: a saved scooter whose last readings come from its history, shown idle. The snapshot
-// (the header's "last seen") is three hours old; its temperature was last read five hours ago. The Readings card shows
-// "5 h"; the Single reading card (charge, three hours: the header's own time) and the Scooter overview (never) carry no
-// footer. Light and dark. Written only when RENDER_DIR is set (remote-test.sh --renders).
+// (the header's "last seen") is three hours old; its temperature was last read five hours ago. The Readings card and a
+// Battery card showing the temperature say "5 h"; the Single reading card (charge, three hours: the header's own time)
+// and the Scooter overview (never) carry no footer. Light and dark. Written only when RENDER_DIR is set
+// (remote-test.sh --renders).
 
 import SwiftUI
 import UIKit
@@ -52,12 +53,16 @@ final class WidgetAgeFooterRenderTests: XCTestCase {
         let list = DashboardConfig.Widget(id: "r", type: "readings")
         list.keys = ["battery_percent", "voltage_v", "temperature_c"]
         let overview = DashboardConfig.Widget(id: "o", type: "overview")
+        let battery = DashboardConfig.Widget(id: "b", type: "battery")
+        battery.keys = ["voltage_v", "temperature_c"]
         let state = DashboardState(c)
+        XCTAssertEqual(WidgetCard.age(battery, c, state)?.shown, TextCatalog.string("dashboard_age_hours", "5"))
         XCTAssertEqual(WidgetCard.age(list, c, state)?.shown, TextCatalog.string("dashboard_age_hours", "5"))
         XCTAssertNil(WidgetCard.age(metric, c, state), "the header's own time")
         XCTAssertNil(WidgetCard.age(overview, c, state), "the newer cards never carry it")
         for (name, widget, size) in [("metric", metric, CGSize(width: 175, height: 182)), ("readings", list, CGSize(width: 361, height: 246)),
-                                     ("overview", overview, CGSize(width: 361, height: 246))] {
+                                     ("overview", overview, CGSize(width: 361, height: 246)),
+                                     ("battery", battery, CGSize(width: 361, height: 246))] {
             for scheme in [ColorScheme.light, .dark] {
                 let image = render(widget, c, size: size, scheme: scheme)
                 try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: dir)
