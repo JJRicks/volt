@@ -2,6 +2,7 @@
 // Home finds the ride just saved, then Just back for it; closed by its X until the next ride; gone after an hour or with
 // its switch off; the tiles' words. A simulated scooter on a ManualScheduler, the wall clock scripted. Synthetic only.
 
+import Combine
 import XCTest
 import VoltKit
 @testable import Volt
@@ -151,8 +152,16 @@ final class JustBackTests: XCTestCase {
         XCTAssertNotEqual(model.rides.undoOffer?.rideId, kept, "kept: no Undo for it")
         XCTAssertEqual(model.rides.lastStopWallMs, wall)
         XCTAssertTrue(model.rides.stopRecent)
-        clock.advance(HomeMoment.handoffMs)
+        // #766 r2 F03: the window's end publishes, so Home picks its slower clock again.
+        var published = 0
+        let watch = model.rides.objectWillChange.sink { _ in published += 1 }
+        clock.advance(HomeMoment.handoffMs - 100)
+        XCTAssertTrue(model.rides.stopRecent)
+        XCTAssertEqual(published, 0)
+        clock.advance(200)
         XCTAssertFalse(model.rides.stopRecent)
+        XCTAssertGreaterThanOrEqual(published, 1, "the window's end redraws Home")
+        watch.cancel()
         settle()
     }
 

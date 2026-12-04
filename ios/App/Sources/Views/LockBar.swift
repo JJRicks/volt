@@ -21,6 +21,8 @@ struct LockBarView: View {
     /// Clean Home's bar (MainActivity.LockControl's compact switch): its height, its 20 pt corners, the state word, the
     /// arrow beside the thumb and Android's padlock glyph (HomeLockBarFit, LockThumbInk).
     var compact = false
+    /// The state word inside the full switch; Widgets' lock card (DashboardScreen "lock") shows it as its heading instead.
+    var wordInside = true
     /// Android's knob: the bar's 58 dp less 5 dp each side (MainActivity.java:2410).
     @ScaledMetric(relativeTo: .title3) private var scaledKnob: CGFloat = VoltMetrics.lockBarHeight - 2 * VoltMetrics.lockKnobInset
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -77,7 +79,7 @@ struct LockBarView: View {
                     Capsule().fill(trackFill)
                     Capsule().strokeBorder(bar.state == .unlocked && !bar.pending ? VoltPalette.accent.opacity(0.45) : VoltPalette.outline,
                                            lineWidth: 1)
-                    stateWord(geometry: geometry, width: CGFloat(width))
+                    if wordInside { stateWord(geometry: geometry, width: CGFloat(width)) }
                     knobView
                         .frame(width: CGFloat(geometry.radius * 2), height: CGFloat(geometry.radius * 2))
                         .position(x: CGFloat(geometry.centerFor(position)), y: proxy.size.height / 2)

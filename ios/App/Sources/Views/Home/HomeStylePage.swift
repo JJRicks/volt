@@ -1,8 +1,6 @@
-// Settings › Home style (HomeStyleScreen): Clean Home's own choices. The iPhone has Clean only, so the Widgets / Clean
-// picker isn't here; the card has Quick actions (Edit Home), Overview readings (the battery card's two, one row opening
-// their sheet: HomeReadingsSheet) and the moments' three switches, in the order the moments come (charging, recording,
-// the last ride).
-
+// Settings › Home style (HomeStyleScreen): the Clean / Widgets choice (HomeStylePicker), then Clean Home's own choices:
+// Quick actions (Edit Home), Overview readings (the battery card's two, one row opening their sheet: HomeReadingsSheet)
+// and the moments' three switches, in the order the moments come (charging, recording, the last ride).
 import SwiftUI
 import VoltKit
 
@@ -18,6 +16,7 @@ struct HomeStylePage: View {
 
     var body: some View {
         VoltPage(title: TextCatalog.string("home_style_title")) {
+            HomeStylePicker(widgets: model.widgetsHome) { model.setWidgetsHome($0) }
             SettingsGroup {
                 // With no scooter saved there is nowhere to keep the four or the two (HomeStyleScreen's quickNames and
                 // readings are null then): only the moments' switches show.
@@ -54,7 +53,27 @@ struct HomeStylePage: View {
     }
 
     /// HomeStyleScreen: the Quick actions and Overview readings rows only with a scooter saved (an active profile).
-    static func showsScooterRows(_ model: AppModel) -> Bool { model.activeScooter != nil }
+    /// A running simulation keeps its own four and two in memory, so they show then too.
+    static func showsScooterRows(_ model: AppModel) -> Bool {
+        model.activeScooter != nil || model.homeConnection?.isSimulated == true
+    }
+
+    /// DashboardScreen.readingChooser's odometerCarry: while a carry-over exists, the way to its explanation and Remove
+    /// below the Overview readings ("Odometer carried over" over what is carried), offered whichever two Home shows,
+    /// so it's never stranded when the odometer isn't one of them. Nil without a carry-over.
+    static func carryLine(_ record: OdometerCarry?, odometer: (Double) -> String) -> (title: String, includes: String)? {
+        guard let record, let last = record.last, record.carriedKm > 0 else { return nil }
+        let carried = odometer(record.carriedKm), day = OdometerCarrySheet.date(last.wall)
+        let includes = record.carries.count == 1 ? TextCatalog.string("dashboard_odometer_carry_includes", carried, day)
+            : TextCatalog.string("dashboard_odometer_carry_includes_many", carried, day)
+        return (TextCatalog.string("dashboard_odometer_carry_title"), includes)
+    }
+
+    /// An odometer distance as Home writes one, in the unit settings.
+    static func odometerText(_ km: Double) -> String {
+        ReadingText.dashboard(key: "odometer_km", number: km, units: UnitPreferences.units(), temperature: UnitPreferences.temperature())
+            ?? JavaFormat.fixed(km, 1)
+    }
 
     private var quickNames: String {
         model.homeQuickIDs().compactMap { HomeQuickActions.entry($0).map(EditHomeSheet.fullName) }.joined(separator: ", ")
@@ -66,5 +85,52 @@ struct HomeStylePage: View {
         if key == HomeReadings.odometer { return L.odometer }
         let metric = Telemetry().metrics.first { $0.key == key }
         return ScooterReadingLabels.label(key, fallback: metric?.label ?? key)
+    }
+}
+
+/// HomeStylePicker: Clean and Widgets side by side (stacked where they don't fit), each card its name with the radio at
+/// its right, the chosen one outlined in red; under them the chosen style's line and that switching keeps the widget
+/// layout. A pick is stored at once as the owner's choice. (Android's cards also hold a drawing of each Home.)
+struct HomeStylePicker: View {
+    let widgets: Bool
+    let pick: (Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 10) { card(false); card(true) }
+                VStack(spacing: 10) { card(false); card(true) }
+            }
+            Text(TextCatalog.string(widgets ? "home_style_widgets_sub" : "home_style_clean_sub") + " " + TextCatalog.string("home_style_keeps_layout"))
+                .font(VoltTypeSpec(.regular, 13.5, .footnote).font)
+                .foregroundStyle(VoltPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 2)
+        }
+        .padding(.bottom, 12 - VoltMetrics.cardGap)
+    }
+
+    private func card(_ isWidgets: Bool) -> some View {
+        let selected = isWidgets == widgets
+        let name = TextCatalog.string(isWidgets ? "home_style_widgets" : "home_style_clean")
+        return Button { if !selected { pick(isWidgets) } } label: {
+            HStack(spacing: 8) {
+                Text(name).font(VoltTypeSpec(.semibold, 15.5, .body).font).foregroundStyle(VoltPalette.text)
+                    .lineLimit(1).fixedSize()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                    .font(.system(size: 18)).foregroundStyle(selected ? VoltPalette.accent : VoltPalette.muted)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(VoltPalette.surface))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(selected ? VoltPalette.accent : VoltPalette.outline, lineWidth: selected ? 2 : 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+        .accessibilityValue(TextCatalog.string(isWidgets ? "home_style_widgets_sub" : "home_style_clean_sub"))
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityIdentifier(isWidgets ? "home-style-widgets" : "home-style-clean")
     }
 }

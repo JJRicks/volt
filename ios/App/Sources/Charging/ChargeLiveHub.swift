@@ -281,7 +281,11 @@ final class ChargeLiveHub: ObservableObject {
             for (id, value) in stored {
                 guard let stop = value as? [String: Any], let wall = (stop["wall"] as? NSNumber)?.int64Value else { continue }
                 let best = (stop["best"] as? NSNumber)?.intValue ?? -1
-                hold.restoreStopped(id, best: best, ageMs: nowWall - wall, nowMono: nowMono)
+                // A damaged wall time far from now never traps at launch: Java's subtraction wraps to an age
+                // restoreStopped refuses, so an overflow is no Stop here either.
+                let (age, overflow) = nowWall.subtractingReportingOverflow(wall)
+                if overflow { continue }
+                hold.restoreStopped(id, best: best, ageMs: age, nowMono: nowMono)
             }
         }
         saveStopped()
