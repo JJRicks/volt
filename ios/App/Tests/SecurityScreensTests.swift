@@ -491,10 +491,12 @@ extension SecurityScreensTests {
         model.release(scooter.id) { _ in }
         clock.advance(50)
         XCTAssertTrue(model.rides.releaseWaiting(), "automatic ride starts see it (observeAutoStart's canStart)")
+        XCTAssertTrue(model.rides.queuedStartSeesReleaseWaiting, "and one already queued sees it when it runs (#761 r1 F02)")
         XCTAssertTrue(model.charges.releaseWaiting())
         XCTAssertEqual(model.charges.unavailable(), t("ble_wait_current_change"))
         clock.advance(Session.changeTimeoutMs + 200); flushMain()
         XCTAssertFalse(model.rides.releaseWaiting())
+        XCTAssertFalse(model.rides.queuedStartSeesReleaseWaiting)
         XCTAssertNotEqual(model.charges.unavailable(), t("ble_wait_current_change"))
     }
 
@@ -506,5 +508,27 @@ extension SecurityScreensTests {
         clock.advance(200)
         XCTAssertEqual(model.rides.message?.text, t("ble_change_rejected"))
         XCTAssertEqual(model.rides.message?.long, true)
+    }
+
+    /// #761 r1 F01: an outcome that arrives while a sheet is up waits for it to close, since the message line draws under
+    /// sheets and clears after 3.5 s.
+    @MainActor
+    func testASecurityOutcomeWaitsForAnOpenSheet() throws {
+        let held = HeldSecurityNotice.shared
+        var sheet = true
+        held.presenting = { sheet }
+        held.poll = 0.05
+        defer { held.presenting = { SubPageAway.shared.presenting() }; held.poll = 0.5 }
+        let c = try pinRead()
+        transport.scooter.refusesChanges = 3
+        XCTAssertNil(c.setPin("4821"))
+        clock.advance(200)
+        XCTAssertEqual(held.held, t("ble_change_rejected"), "held while the sheet is up")
+        XCTAssertNotEqual(model.rides.message?.text, t("ble_change_rejected"), "not drawn under it")
+        sheet = false
+        let end = Date().addingTimeInterval(3)
+        while model.rides.message?.text != t("ble_change_rejected") && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        XCTAssertEqual(model.rides.message?.text, t("ble_change_rejected"), "shown once the sheet closes")
+        XCTAssertNil(held.held)
     }
 }

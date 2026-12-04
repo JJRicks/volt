@@ -361,7 +361,13 @@ final class AppModel: ObservableObject {
         }
         // Home's last-known readings (Android's TelemetryHistory "latest"): kept per scooter, shown after a restart.
         let lastKnown = LastKnownStore(defaults: settings)
-        c.onLastKnown = { lastKnown.save($0, for: id) }
+        // While the scooter's own readings arrive (connected, never a simulation), its profile's lastConnected is kept
+        // current, as BleController saves it (My scooters' "Last connected", carried by backups).
+        let defaults = settings
+        c.onLastKnown = { snapshot in
+            lastKnown.save(snapshot, for: id)
+            AppBackupStorage.markConnected(defaults: defaults, id, nowMs: snapshot.capturedWallMs)
+        }
         // The readings history (Android's TelemetryHistory, fed as ScooterService.observeTelemetry feeds it).
         let observer = historyObserver
         c.onHistory = { metrics, linkUp, mono in

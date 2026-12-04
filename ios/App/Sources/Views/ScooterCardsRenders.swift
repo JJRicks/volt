@@ -32,7 +32,8 @@ enum ScooterCardsRenders {
         }
     }
 
-    /// Last-known readings for both saved scooters: the first 5 minutes ago, the other 3 days ago.
+    /// Both saved scooters' last connection (the profile's lastConnected) and last-known readings: the first 5 minutes
+    /// ago, the other 3 days ago.
     static func seed(_ model: AppModel) {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         let store = LastKnownStore(defaults: model.settings)
@@ -40,6 +41,7 @@ enum ScooterCardsRenders {
             let ago: Int64 = i == 0 ? 5 * 60_000 : 3 * 86_400_000
             let battery = LastKnownReadings.Entry(key: "battery_percent", value: "67", number: 67, sourceCmd: 0x92)
             store.save(LastKnownReadings(capturedWallMs: now - ago, entries: [battery]), for: s.id)
+            AppBackupStorage.markConnected(defaults: model.settings, s.id, nowMs: now - ago)
         }
     }
 

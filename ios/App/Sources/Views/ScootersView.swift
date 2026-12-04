@@ -69,17 +69,22 @@ struct ScootersView: View {
                     .padding(.vertical, 8)
             }
             let unavailable = model.scooterChangeUnavailable() != nil
-            ForEach(rows) { row in
-                if let state = model.cardState(row.id) {
-                    ScooterCard(row: row, state: state, photo: model.store.scooter(row.id).flatMap(ScooterCard.photo),
-                                blocked: unavailable,
-                                connect: { model.connectScooterInPlace(row.id) },
-                                use: { model.useScooter(row.id) },
-                                forget: { forgetting = row },
-                                find: findAction(row.id),
-                                release: { startRelease(row) })
+            // "Last connected …" ages while the page is open, as Android's page refreshes every second (automaticRefresh).
+            if !rows.isEmpty { TimelineView(.periodic(from: .now, by: 1)) { context in
+                VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
+                    ForEach(rows) { row in
+                        if let state = model.cardState(row.id, now: context.date) {
+                            ScooterCard(row: row, state: state, photo: model.store.scooter(row.id).flatMap(ScooterCard.photo),
+                                        blocked: unavailable,
+                                        connect: { model.connectScooterInPlace(row.id) },
+                                        use: { model.useScooter(row.id) },
+                                        forget: { forgetting = row },
+                                        find: findAction(row.id),
+                                        release: { startRelease(row) })
+                        }
+                    }
                 }
-            }
+            } }
 
             // Connection & recording (moved here from App preferences on Android): Telemetry refresh with its value,
             // Connect automatically, then Stay connected in background with Android's sub-line; MoreScreen.row's size

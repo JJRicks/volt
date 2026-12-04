@@ -110,7 +110,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     /// The Security page's latest words (Android's toast after a PIN, pairing or proximity tap, or the session's notice).
     @Published var securityMessage: String?
     /// The Release this scooter in flight: its completion (ScooterConnection+Release.swift).
-    var releaseDone: ((OwnerRelease.Outcome) -> Void)?
+    var releaseDone: ((OwnerRelease.Outcome) -> Void)? {
+        didSet { if (releaseDone == nil) != (oldValue == nil) { onReleaseWaiting?(releaseDone != nil) } }
+    }
+    /// A release began or stopped waiting for the scooter's reply (an automatic start already queued sees it).
+    var onReleaseWaiting: ((Bool) -> Void)?
     /// A release was confirmed: forget this scooter and its key now (the connection has already closed).
     var onReleased: (() -> Void)?
     /// A release went out unconfirmed: hold every automatic reconnect to this scooter (ReleaseHolds).

@@ -476,6 +476,8 @@ final class RideController: ObservableObject {
             var checked = look
             let link = linkNow()
             if link.simulating || !link.ready || link.profile != look.profile { checked.canStart = false; checked.simulating = link.simulating }
+            // A Release sent since this look was queued holds the start too (#761 r1 F02).
+            if link.releaseWaiting { checked.canStart = false }
             // A charge recording started (or ended) since this look was queued counts as it is now (#730 r2 F04).
             checked.chargeRecording = link.chargeRecording
             guard recorder?.observeAutoStart(checked, monoMs: now, wallMs: wall, label: { label }, timeZone: zone) != nil else { return }
@@ -485,20 +487,27 @@ final class RideController: ObservableObject {
 
     /// The link's state as the main thread last saw it (simulating, ready, the selected scooter, a charge recording),
     /// read on the queue.
-    private struct LinkNow { var simulating = false, ready = false, chargeRecording = false; var profile: String? }
+    private struct LinkNow { var simulating = false, ready = false, chargeRecording = false, releaseWaiting = false; var profile: String? }
     private var linkSnapshot = LinkNow()
     private let linkLock = NSLock()
     private func publishLink(_ f: Facts) {
         linkLock.lock()
-        linkSnapshot = LinkNow(simulating: f.simulating, ready: f.ready, chargeRecording: f.chargeRecording, profile: f.profile)
+        linkSnapshot = LinkNow(simulating: f.simulating, ready: f.ready, chargeRecording: f.chargeRecording, releaseWaiting: releaseWaiting(),
+                               profile: f.profile)
         linkLock.unlock()
     }
     /// A charge recording started or ended (AppModel+Charging): an automatic start already queued sees it.
     func chargeRecordingChanged(_ recording: Bool) {
         linkLock.lock(); linkSnapshot.chargeRecording = recording; linkLock.unlock()
     }
+    /// A Release began or stopped waiting for the scooter's reply (AppModel+Release): an automatic start already queued sees it.
+    func releaseWaitingChanged(_ waiting: Bool) {
+        linkLock.lock(); linkSnapshot.releaseWaiting = waiting; linkLock.unlock()
+    }
     /// Tests: whether a queued automatic start would see a charge recording now.
     var queuedStartSeesChargeRecording: Bool { linkNow().chargeRecording }
+    /// Tests: whether a queued automatic start would see a waiting Release now.
+    var queuedStartSeesReleaseWaiting: Bool { linkNow().releaseWaiting }
     private func linkNow() -> LinkNow { linkLock.lock(); defer { linkLock.unlock() }; return linkSnapshot }
 
     /// beginRide + noteRideStart: the ride for the selected scooter, named now.

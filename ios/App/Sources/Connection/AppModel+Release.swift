@@ -67,6 +67,7 @@ extension AppModel {
         c.onReleased = { [weak self] in self?.forgetReleased(id) }
         c.onReleaseHeld = { [weak self] in self?.releaseHolds.ended(id.uuidString, releaseSent: true); self?.objectWillChange.send() }
         c.releaseHeld = { [weak self] in self?.releaseHeld(id) ?? false }
+        c.onReleaseWaiting = { [weak self] waiting in self?.rides.releaseWaitingChanged(waiting) }
         wireSecurityNotices(c)
         // No automatic reconnect reaches a held scooter (BleController.heldBack, retries).
         let earlier = c.mayReconnect
@@ -86,11 +87,12 @@ extension AppModel {
     }
 
     /// Every Security message (a PIN or proximity outcome, a refusal, Release's words) goes to the app's message line as
-    /// it arrives, as Android's toast does, so one that lands after the rider left the Security page is still seen.
+    /// it arrives, as Android's toast does, so one that lands after the rider left the Security page is still seen. The
+    /// line draws under a sheet, so one that arrives while a sheet is up waits for it to close (HeldSecurityNotice).
     func wireSecurityNotices(_ c: ScooterConnection) {
         c.securityWatch = c.$securityMessage.compactMap { $0 }.sink { [weak self] text in
             guard let rides = self?.rides else { return }
-            SecuritySection.announce(text, rides)
+            HeldSecurityNotice.shared.show(text) { SecuritySection.announce($0, rides) }
         }
     }
 
@@ -125,5 +127,33 @@ extension AppModel {
         releaseHolds.end(id.uuidString)
         objectWillChange.send()
         if activeScooter?.id == id { connect(id) }
+    }
+}
+
+/// A Security outcome that arrives while a sheet is up waits until none is (#761 r1 F01): the app's message line draws
+/// under presented sheets and clears after 3.5 s, so it would go unseen. The newest one waiting is the one shown.
+@MainActor
+final class HeldSecurityNotice {
+    static let shared = HeldSecurityNotice()
+    /// Whether Volt presents a sheet over its window now (SubPageAway's own-dialog check).
+    var presenting: @MainActor () -> Bool = { SubPageAway.shared.presenting() }
+    /// How often a held notice looks again.
+    var poll: TimeInterval = 0.5
+    private(set) var held: String?
+
+    func show(_ text: String, _ deliver: @escaping (String) -> Void) {
+        guard presenting() else { held = nil; deliver(text); return }
+        let waiting = held != nil
+        held = text
+        if !waiting { wait(deliver) }
+    }
+
+    private func wait(_ deliver: @escaping (String) -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + poll) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let text = self.held else { return }
+                if self.presenting() { self.wait(deliver) } else { self.held = nil; deliver(text) }
+            }
+        }
     }
 }

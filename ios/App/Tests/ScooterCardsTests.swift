@@ -86,9 +86,9 @@ final class ScooterCardsTests: XCTestCase {
     }
 
     private func card(selected: Bool, _ phase: ScooterConnection.Phase?, held: Bool = false, model name: String = "UT5 MAX",
-                      last: Int64? = nil) -> ScooterCardState {
-        ScooterCardState.make(selected: selected, phase: phase, held: held, modelName: name, lastConnectedMs: last, nowMs: now,
-                              zone: utc, locale: en)
+                      shared: Bool = false, last: Int64? = nil) -> ScooterCardState {
+        ScooterCardState.make(selected: selected, phase: phase, held: held, modelName: name, shared: shared, lastConnectedMs: last,
+                              nowMs: now, zone: utc, locale: en)
     }
 
     // MARK: refreshProfiles
@@ -111,13 +111,76 @@ final class ScooterCardsTests: XCTestCase {
         }
     }
 
-    func testOfflineIsOneWordWhateverStoppedTheLink() {
-        for phase: ScooterConnection.Phase? in [nil, .idle, .closed, .stopped("Owner identity rejected")] {
+    func testOfflineWhenTheLinkIsDown() {
+        for phase: ScooterConnection.Phase? in [nil, .idle, .closed] {
             let c = card(selected: true, phase, last: now - 5 * 60_000)
             XCTAssertEqual(c.status, TextCatalog.string("more_scooters_offline"))
             XCTAssertEqual(c.action, TextCatalog.string("more_connect"))
             XCTAssertEqual(c.lastConnected, TextCatalog.string("more_scooters_last_connected", "5 minutes ago"))
         }
+    }
+
+    /// #761 r1 F04: Bluetooth off, refused or missing isn't Connecting… with Cancel; the card keeps Connect and says why,
+    /// and a stop says its reason (a refused key), in the earlier card's words.
+    func testBluetoothOffAndAStopSayWhyAndKeepConnect() {
+        let reasons: [(ScooterConnection.Phase, String)] = [(.waitingForBluetooth(.off), L.bluetoothOff),
+                                                            (.waitingForBluetooth(.unauthorized), L.bluetoothDenied),
+                                                            (.waitingForBluetooth(.unsupported), L.bluetoothUnsupported),
+                                                            (.stopped("Owner identity rejected"), "Owner identity rejected")]
+        for (phase, words) in reasons {
+            let c = card(selected: true, phase)
+            XCTAssertEqual(c.status, words, "\(phase)")
+            XCTAssertEqual(c.action, TextCatalog.string("more_connect"), "\(phase)")
+            XCTAssertFalse(ScooterCardState.connecting(phase), "\(phase)")
+        }
+        XCTAssertEqual(card(selected: false, .waitingForBluetooth(.off)).status, TextCatalog.string("more_scooters_offline"),
+                       "another card says nothing of the current one's link")
+        XCTAssertEqual(card(selected: true, .waitingForBluetooth(.off), held: true).status, TextCatalog.string("ble_release_held"),
+                       "a held release says so first")
+    }
+
+    /// #761 r1 F05: a shared rider's key ends the card's model line with " · Shared rider", as MoreScreen's card does.
+    func testASharedRidersCardSaysSo() {
+        let suffix = TextCatalog.string("more_scooters_shared_suffix")
+        XCTAssertEqual(card(selected: false, nil, shared: true).model, "UT5 MAX" + suffix)
+        XCTAssertEqual(card(selected: false, nil, model: "", shared: true).model, TextCatalog.string("more_scooters_model_unknown") + suffix)
+        XCTAssertEqual(card(selected: false, nil).model, "UT5 MAX", "an owner's: no suffix")
+        // The card the page draws reads the profile's role.
+        AppBackupStorage.setNewProfileRole(defaults: settings, second.id, role: 1)
+        XCTAssertTrue(try XCTUnwrap(model.cardState(second.id)).model.hasSuffix(suffix))
+        XCTAssertFalse(try XCTUnwrap(model.cardState(first.id)).model.hasSuffix(suffix))
+    }
+
+    /// #761 r1 F08: Last connected is the profile's lastConnected, kept current while the scooter's readings arrive, and
+    /// Clear history leaves it.
+    func testLastConnectedIsTheProfilesAndClearHistoryKeepsIt() throws {
+        XCTAssertNil(try XCTUnwrap(model.cardState(first.id)).lastConnected, "never connected")
+        model.connectScooterInPlace(first.id)
+        clock.advance(3_000)
+        XCTAssertEqual(model.connection?.phase, .ready)
+        let end = Date().addingTimeInterval(10)
+        while AppBackupStorage.profileLastConnected(defaults: settings, first.id) == 0 && Date() < end {
+            clock.advance(1_000); RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertGreaterThan(AppBackupStorage.profileLastConnected(defaults: settings, first.id), 0, "the readings mark it")
+        model.disconnect()
+        XCTAssertNotNil(try XCTUnwrap(model.cardState(first.id)).lastConnected)
+        let cleared = expectation(description: "cleared")
+        model.clearHistory(nil) { cleared.fulfill() }
+        wait(for: [cleared], timeout: 10)
+        XCTAssertNotNil(try XCTUnwrap(model.cardState(first.id)).lastConnected, "Clear history leaves the profile's value")
+    }
+
+    /// A Connect tap with Bluetooth off says so and leaves the card as it is (Android's Bluetooth notice).
+    func testConnectWithBluetoothOffSaysSoAndStays() throws {
+        model.connectScooterInPlace(first.id)
+        let c = try XCTUnwrap(model.connection)
+        c.transportUnavailable(.off)
+        XCTAssertEqual(c.phase, .waitingForBluetooth(.off))
+        XCTAssertEqual(model.cardState(first.id)?.action, TextCatalog.string("more_connect"))
+        model.connectScooterInPlace(first.id)
+        XCTAssertEqual(c.phase, .waitingForBluetooth(.off), "not cancelled")
+        XCTAssertEqual(model.rides.message?.text, L.bluetoothOff)
     }
 
     func testOtherCardsHaveNoStateLineUnlessAReleaseHoldsThem() {
@@ -153,6 +216,22 @@ final class ScooterCardsTests: XCTestCase {
         XCTAssertEqual(span(6 * day), "6 days ago")
         XCTAssertEqual(span(8 * day), "Nov 25, 2026")
         XCTAssertEqual(span(-5 * minute), "0 minutes ago", "a time ahead of now reads as now")
+    }
+
+    /// #761 r1 F06: zero takes its own plural form, as Android's ICU writes it (never the form for 2).
+    func testZeroMinutesTakesZerosPluralForm() {
+        func zero(_ id: String) -> String {
+            ScooterCardState.relative(wallMs: now - 10_000, nowMs: now, zone: utc, locale: Locale(identifier: id))
+        }
+        XCTAssertEqual(ScooterCardState.zeroLike(Locale(identifier: "pl_PL")), 5)
+        XCTAssertEqual(ScooterCardState.zeroLike(Locale(identifier: "fr_FR")), 1)
+        XCTAssertEqual(ScooterCardState.zeroLike(Locale(identifier: "pt_BR")), 1)
+        XCTAssertEqual(ScooterCardState.zeroLike(Locale(identifier: "pt_PT")), 2)
+        XCTAssertEqual(ScooterCardState.zeroLike(Locale(identifier: "de_DE")), 2)
+        XCTAssertTrue(zero("pl_PL").contains("0 minut") && !zero("pl_PL").contains("minuty"), zero("pl_PL"))
+        XCTAssertTrue(zero("fr_FR").contains("0 minute") && !zero("fr_FR").contains("minutes"), zero("fr_FR"))
+        XCTAssertTrue(zero("de_DE").contains("0 Minuten"), zero("de_DE"))
+        XCTAssertFalse(zero("pl_PL").contains("w ciągu") || zero("en_US").hasPrefix("in "), "always in the past")
     }
 
     // MARK: connectScooter, useScooter

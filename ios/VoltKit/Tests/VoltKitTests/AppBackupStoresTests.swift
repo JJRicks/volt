@@ -416,6 +416,29 @@ final class AppBackupStoresTests: XCTestCase {
         XCTAssertFalse(parsed[0].extras.contains("role"), "nothing invented for the old profile")
     }
 
+    /// My scooters' "Last connected" is the profile's lastConnected (MoreScreen.refreshProfiles): a restore brings it with
+    /// the kept fields, a connection keeps it current at most once a minute, and the role beside it stays (#761 r1 F08).
+    func testLastConnectedIsTheProfilesAndAConnectionKeepsItCurrent() throws {
+        let restored = UUID(uuidString: "C0000000-0000-4000-8000-0000000000B1")!, never = UUID(uuidString: "C0000000-0000-4000-8000-0000000000B2")!
+        let items = "[{\"id\":\"\(restored.uuidString)\",\"name\":\"A\",\"identity\":\"860012345678\",\"role\":1,\"mac\":\"\",\"serial\":\"\",\"lastConnected\":1800000000000}," +
+            "{\"id\":\"\(never.uuidString)\",\"name\":\"B\",\"identity\":\"860012345678\",\"mac\":\"\",\"serial\":\"\",\"lastConnected\":0}]"
+        let parsed = try AppBackupStorage.parseItems(.string(items))
+        let suite = "volt-last-connected-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(Dictionary(uniqueKeysWithValues: parsed.map { ($0.id.uppercased(), $0.extras) }), forKey: AppBackupStorage.EXTRAS)
+        XCTAssertEqual(AppBackupStorage.profileLastConnected(defaults: defaults, restored), 1_800_000_000_000, "the restore's value")
+        XCTAssertEqual(AppBackupStorage.profileLastConnected(defaults: defaults, never), 0, "never connected")
+        XCTAssertEqual(AppBackupStorage.profileLastConnected(defaults: defaults, UUID()), 0, "no kept fields")
+        AppBackupStorage.markConnected(defaults: defaults, never, nowMs: 1_800_000_100_000)
+        XCTAssertEqual(AppBackupStorage.profileLastConnected(defaults: defaults, never), 1_800_000_100_000, "a first connection: at once")
+        AppBackupStorage.markConnected(defaults: defaults, restored, nowMs: 1_800_000_030_000)
+        XCTAssertEqual(AppBackupStorage.profileLastConnected(defaults: defaults, restored), 1_800_000_000_000, "within a minute: unchanged")
+        AppBackupStorage.markConnected(defaults: defaults, restored, nowMs: 1_800_000_061_000)
+        XCTAssertEqual(AppBackupStorage.profileLastConnected(defaults: defaults, restored), 1_800_000_061_000, "after a minute: now")
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: defaults, restored), 1, "the role beside it stays")
+    }
+
     /// Profiles kept without a role (as an old backup restores them) and a shared one, through a backup, a Replace
     /// everything on another phone and the backup that phone writes next: 0 and 1 as Android reads them, never flipped.
     /// Needs backup encryption (the Mac).

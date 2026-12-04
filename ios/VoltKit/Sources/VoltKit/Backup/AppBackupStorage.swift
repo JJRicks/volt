@@ -320,6 +320,28 @@ public final class AppBackupStorage: BackupRestoreStorage {
         return role == 1 ? 1 : 0
     }
 
+    /// ScooterProfiles.Profile.lastConnected (wall ms, 0 for never): kept with Android's other profile fields (EXTRAS),
+    /// so a restore brings it and every backup writes it back, and Clear history leaves it (My scooters' "Last connected").
+    public static func profileLastConnected(defaults: UserDefaults, _ id: UUID) -> Int64 {
+        let extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
+        guard let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case let .object(more) = parsed,
+              let ms = more["lastConnected"]?.number, ms > 0 else { return 0 }
+        return Int64(ms)
+    }
+
+    /// BleController's ready path: while connected, the profile's lastConnected is now, written at most once a minute
+    /// (or when it was never set), as Android saves the profile.
+    public static func markConnected(defaults: UserDefaults, _ id: UUID, nowMs: Int64) {
+        let last = profileLastConnected(defaults: defaults, id)
+        guard last == 0 || nowMs - last > 60_000 || nowMs < last else { return }
+        var extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
+        var more = OrderedMap<BackupJsonValue>()
+        if let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case let .object(kept) = parsed { more = kept }
+        more.put("lastConnected", .long(nowMs))
+        extras[id.uuidString] = MaintenanceJson.write(.object(more))
+        defaults.set(extras, forKey: EXTRAS)
+    }
+
     /// A scooter setup just saved with a shared rider's key (ScooterProfiles.create's role). Only for a new scooter's
     /// record: nothing turns an owner's scooter into a shared rider's.
     public static func setNewProfileRole(defaults: UserDefaults, _ id: UUID, role: Int) {
