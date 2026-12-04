@@ -206,7 +206,7 @@ public final class DashboardConfig {
     let store: DashboardStore
     let storageKey: String, slotKeyPrefix: String, emptyExampleKey: String
     public let expanded: Bool
-    public private(set) var widgets: [Widget] = []
+    public internal(set) var widgets: [Widget] = []
     var modelTiles: [String]
     /// New widgets' random ids (UUID.randomUUID) and the example's (DashboardExampleIds.create).
     let newId: () -> String
