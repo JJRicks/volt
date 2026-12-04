@@ -1,11 +1,12 @@
 // Battery & charging (Android's HubPages.BATTERY: HubBatterySummary over ControlsScreen's battery spec), reached from
-// Home. The summary card (level, range, health, pack temperature, charging, the bar with the limit tick), then the
-// CHARGING card: the charge limit, Scheduled charging and its start time, and Charge done by (one row; its sheet holds
-// the switch and the finish time), each drawn from ChargeScheduleController's view, so a switch shows the controller's
-// side, never a tap's guess. Battery modes and Estimates & charger follow as sections (one card per Android sub-page,
-// as the Controls page does). The HISTORY card (ChargeHistoryViews) opens Charge history & recordings. Above CHARGING,
-// the invite to record charges (ChargeInviteViews) until it's hidden or answered. Not on iPhone
-// yet, so not shown: usable energy (work/ios-port/battery-page-STATE.md).
+// Home. The summary card (level, range, health, pack temperature, charging, the bar with the limit tick), the "Last seen
+// (disconnected)" banner with Connect while the scooter isn't connected, and the invite to record charges
+// (ChargeInviteViews) until it's hidden or answered. Then ControlsPages.cards' order: the CHARGING card (the charge limit,
+// Scheduled charging and its start time, Charge done by, the battery alerts, Keep on while charging, Live charging), the
+// HISTORY card (ChargeHistoryViews), and Range estimate with the links to Battery modes, Estimates & charger and Charge
+// history & recordings, pages of their own (BatteryPageParts). The schedule's rows are drawn from
+// ChargeScheduleController's view, so a switch shows the controller's side, never a tap's guess. The page's rows have no
+// icon tiles (ControlsPages.iconTiles). Not on iPhone yet, so not shown: the Usable ride energy row.
 
 import SwiftUI
 import VoltKit
@@ -63,9 +64,15 @@ private struct BatteryContent: View {
             if let connection {
                 PanelSections(connection: connection, hub: hub, schedule: { scheduleRows })
             } else {
-                groupCard { scheduleRows; ChargingTail() }
+                ChargingCard(limit: [], rest: [], connection: nil, scheduleShown: BatteryContent.scheduleShown(hub, nil),
+                             alerts: model.chargeAlerts, keepOn: model.keepOn) { scheduleRows }
                 BatteryHistory(model: model)
-                groupCard { RangeEstimateRow(); BatteryLinkCardTail(links: BatteryLinks.shown(modes: false, estimates: false)) }
+                groupCard {
+                    RangeEstimateRow()
+                    Rectangle().fill(VoltPalette.outline).frame(height: 1)
+                    UsableEnergyRow()
+                    BatteryLinkCardTail(links: BatteryLinks.shown(modes: false, estimates: false))
+                }
             }
         }
         // Android's Battery & charging rows have no icon tiles (ControlsPages.iconTiles); sheets opened here keep theirs.
@@ -103,6 +110,12 @@ private struct BatteryContent: View {
     }
 
     // MARK: the schedule's rows
+
+    /// The schedule's three rows show on a model that takes Charge done by, and with no scooter connected (scheduleRows'
+    /// own condition, which the CHARGING card's rules follow).
+    static func scheduleShown(_ hub: ChargeScheduleHub, _ connection: ScooterConnection?) -> Bool {
+        hub.doneByOffered || connection?.session == nil
+    }
 
     @ViewBuilder private var scheduleRows: some View {
         let v = hub.view
@@ -229,32 +242,57 @@ private struct PanelSections<Schedule: View>: View {
         // Range estimate isn't the scooter's range mode here: it's Volt's Range source choice, in the card under HISTORY.
         let limit = battery.filter { $0.key == "charge_limit" }
         let rest = battery.filter { $0.key != "charge_limit" && $0.key != "range_algorithm" && $0.kind != .topSpeed }
-        groupCard {
-            ForEach(limit) { row in ControlRowView(row: row, connection: connection); Rectangle().fill(VoltPalette.outline).frame(height: 1) }
-            schedule
-            ForEach(rest) { row in Rectangle().fill(VoltPalette.outline).frame(height: 1); ControlRowView(row: row, connection: connection) }
-            ChargingTail()
-        }
+        ChargingCard(limit: limit, rest: rest, connection: connection, scheduleShown: BatteryContent.scheduleShown(hub, connection),
+                     alerts: model.chargeAlerts, keepOn: model.keepOn) { schedule }
         // The Layout Plan's HISTORY card stands alone between the CHARGING rows and the rest.
         BatteryHistory(model: model)
         // ControlsPages' card under HISTORY: Range estimate, always shown (MainActivity.offered), opening the Range source
-        // sheet; then the sub-pages' links.
+        // sheet; Usable ride energy; then the sub-pages' links.
         groupCard {
             RangeEstimateRow()
+            // Usable ride energy (ControlsPages.USABLE_ENERGY), after Range estimate: it opens Estimates & charger.
+            Rectangle().fill(VoltPalette.outline).frame(height: 1)
+            UsableEnergyRow()
             BatteryLinkCardTail(links: BatteryLinks.shown(modes: !modes.isEmpty,
                                                           estimates: ChargerRow.offered(connection) || hub.testOffered))
         }
     }
 }
 
-/// The CHARGING card's rows after the schedule's (ControlsPages' battery spec): the battery alerts, Keep on while
-/// charging glued under Low battery alert, then Live charging, each after a rule.
-private struct ChargingTail: View {
+/// The CHARGING card (ControlsPages' battery spec): the charge limit, the schedule's rows, any other battery rows, the
+/// battery alerts, Keep on while charging glued under Low battery alert, then Live charging. A rule goes between the
+/// pieces that show (ControlsScreen.place), never before the first.
+struct ChargingCard<Schedule: View>: View {
+    let limit: [ControlPanel.Row]
+    let rest: [ControlPanel.Row]
+    let connection: ScooterConnection?
+    let scheduleShown: Bool
+    @ObservedObject var alerts: ChargeAlertHub
+    @ObservedObject var keepOn: KeepOnHub
+    @ViewBuilder let schedule: Schedule
+
+    enum Piece: Hashable { case row(String), schedule, alerts, keepOn, live }
+
+    static func pieces(limit: [String], rest: [String], schedule: Bool, alerts: Bool, keepOn: Bool) -> [Piece] {
+        limit.map(Piece.row) + (schedule ? [.schedule] : []) + rest.map(Piece.row)
+            + (alerts ? [.alerts] : []) + (keepOn ? [.keepOn] : []) + [.live]
+    }
+
     var body: some View {
-        Group {
-            ChargeAlertRows() // battery alerts (ChargeAlertViews.swift)
-            KeepOnRow() // keep on while charging (KeepOnViews.swift): models with a confirmed lock duration
-            ChargeLiveRow() // Live charging (ChargeLiveViews.swift): every model
+        let rows = Dictionary((limit + rest).map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        let pieces = Self.pieces(limit: limit.map(\.key), rest: rest.map(\.key), schedule: scheduleShown,
+                                 alerts: alerts.offered, keepOn: keepOn.offered)
+        groupCard {
+            ForEach(Array(pieces.enumerated()), id: \.element) { index, piece in
+                if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
+                switch piece {
+                case .row(let key): if let row = rows[key], let connection { ControlRowView(row: row, connection: connection) }
+                case .schedule: schedule
+                case .alerts: ChargeAlertRows() // battery alerts (ChargeAlertViews.swift)
+                case .keepOn: KeepOnRow() // keep on while charging (KeepOnViews.swift): models with a confirmed lock duration
+                case .live: ChargeLiveRow() // Live charging (ChargeLiveViews.swift): every model
+                }
+            }
         }
         .environment(\.voltInCard, true)
     }
@@ -285,6 +323,8 @@ private struct BatteryHistory: View {
     let model: AppModel
     var body: some View {
         VoltSectionLabel(text: L.historyLabel)
+        // The page it opens (Charge history & recordings) keeps its rows' icon tiles: Battery & charging's bare rows stop here.
         ChargeHistoryCardView(charges: model.charges, profile: model.activeScooter?.id.uuidString)
+            .voltPageRows()
     }
 }

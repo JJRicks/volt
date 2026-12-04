@@ -34,6 +34,9 @@ struct VoltDashboard: View {
     var openRide: (() -> Void)? = nil
     /// Settings › Home style (the Layout sheet's first row).
     var openHomeStyle: () -> Void = {}
+    /// Home's Find it nearby card (DashboardScreen.newFindCard): its words and the button's action, while Home offers it
+    /// (AppModel.homeFindOffered); nil hides it.
+    var findNearby: (text: String, find: () -> Void)? = nil
     /// Widgets Home is being edited: the status line, the gear and RIDE step aside for Undo, Redo and Done.
     private var editing: Bool { widgets?.editing ?? false }
     @State private var showingDetails = false
@@ -45,6 +48,9 @@ struct VoltDashboard: View {
     @AppStorage(PrefsRegistry.App.homeJustBackDismissed.name) private var dismissedRide = ""
     /// Which moment shows over refreshes, with the recording moment's hold until Just back finds its ride.
     @StateObject private var moments = HomeMomentKeeper()
+    /// Widgets Home's charging takeover (WidgetsTakeoverKeeper) and the charging view's measured height while it opens.
+    @StateObject private var takeover = WidgetsTakeoverKeeper()
+    @State private var takeoverHeight: CGFloat = 0
     /// Counts crossfade ends: each redraws the top area once the fade is over.
     @State private var fadeEnded = 0
     /// The whole window (system bars included, as Android's Configuration gives it): TopArea's height follows it.
@@ -81,10 +87,11 @@ struct VoltDashboard: View {
                     // Add widget and Layout under the header while editing (DashboardScreen's tools row).
                     if widgets.editing { WidgetsEditTools(editor: widgets, openHomeStyle: openHomeStyle) }
                     if let note = state.homeNote { noteTile(note.text, dismissable: note.dismissable) }
-                    // Widgets' charging view sits above the grid while charging (DashboardScreen's ChargingHero.refresh).
-                    if let charging = state.charging {
-                        ChargingHero(display: charging, preferred: state.chargeTimePreferred, switchTime: switchChargeTime)
-                    }
+                    // Not while editing (DashboardScreen.refresh: find = !editing && ...).
+                    if let findNearby, !editing { FindNearbyCard(text: findNearby.text, find: findNearby.find) }
+                    // Widgets' charging view sits above the grid while charging (DashboardScreen's ChargingHero.refresh),
+                    // opening and closing as its takeover (widgetsHero).
+                    widgetsHero
                     WidgetsGrid(editor: widgets, state: state, connection: connection, actions: widgetActions)
                         .padding(.top, 12 - VoltMetrics.cardGap)
                 } else {
@@ -93,8 +100,10 @@ struct VoltDashboard: View {
                     // Clean Home has no status card (CleanHomeScreen): connecting shows on the status line with its spinner,
                     // and Bluetooth off or a stopped connection's reason in the connection's details, which the line opens.
                     if let note = state.homeNote { noteTile(note.text, dismissable: note.dismissable) }
+                    // Find it nearby, under the header (CleanHomeScreen: the card above the top area).
+                    if let findNearby { FindNearbyCard(text: findNearby.text, find: findNearby.find) }
                     // The top area sits right under the header (CleanHeaderFit.BOTTOM_DP is its only gap).
-                    topArea.padding(.top, state.homeNote == nil ? -VoltMetrics.cardGap : 0)
+                    topArea.padding(.top, state.homeNote == nil && findNearby == nil ? -VoltMetrics.cardGap : 0)
                     LockBarView(bar: state.lockBar, connect: state.canConnect ? retry : nil, connectTitle: state.connectTitle, toggle: lock,
                                 cancel: state.busy && !state.isSimulated ? cancel : nil, compact: true)
                         .id(VoltDashboard.lockBarID)
@@ -253,6 +262,43 @@ struct VoltDashboard: View {
         .frame(minHeight: area, alignment: .top)
     }
 
+    /// Widgets Home's charging view above the grid: it opens when charging is freshly reported and closes when it isn't
+    /// (ChargeTransition's WidgetsParts), with Keep the scooter on's line and the estimate tip under its readings.
+    private var widgetsHero: some View {
+        let charging = state.charging
+        if let charging { takeover.lastCharging = charging }
+        _ = fadeEnded
+        let scooter = (state.isSimulated ? "simulation:" : "") + (model.activeScooter?.id.uuidString ?? "")
+        let changing = takeover.show(charging != nil, nowMs: frameClock(), motion: !reduceMotion, scooter: scooter,
+                                     level: (charging ?? takeover.lastCharging)?.level)
+        return TimelineView(.animation(paused: !changing)) { _ in widgetsHero(at: frameClock()) }
+            .onChange(of: takeover.busyUntilMs) { _, until in
+                let left = Double(until - VoltDashboard.steadyMs()) / 1000 + 0.02
+                guard left > 0 else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + left) { fadeEnded &+= 1 }
+            }
+    }
+
+    @ViewBuilder
+    private func widgetsHero(at nowMs: Int64) -> some View {
+        let parts = takeover.run.widgetsParts(nowMs, level: (state.charging ?? takeover.lastCharging)?.level)
+        let moving = takeover.run.moving(nowMs)
+        if let shown = state.charging ?? (moving ? takeover.lastCharging : nil) {
+            let whole = moving ? parts?.whole ?? 1 : 1
+            ChargingHero(display: shown, preferred: state.chargeTimePreferred, switchTime: switchChargeTime,
+                         look: WidgetsTakeoverKeeper.look(parts), below: keepOnLines(shown))
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { takeoverHeight = $0 }
+                .opacity(whole)
+                .offset(y: -16 * (1 - whole))
+                .frame(height: moving ? takeoverHeight * (parts?.height ?? 1) : nil, alignment: .top)
+                .clipped()
+                // Opening or closing it takes no touches; closing, VoiceOver skips it (ChargeTransition.quiet).
+                .allowsHitTesting(!moving)
+                .accessibilityHidden(moving && !takeover.run.arriving)
+        }
+    }
+
     /// The moment changes' clock: ms on the steady clock (never the wall clock, which can be set back: #776 r2).
     static func steadyMs() -> Int64 { Int64((CACurrentMediaTime() * 1000).rounded(.down)) }
 
@@ -267,6 +313,10 @@ struct VoltDashboard: View {
         if let held = UserDefaults.standard.string(forKey: "voltPlugAt").flatMap(Double.init), moments.plug.active,
            !moments.plug.arriving || !UserDefaults.standard.bool(forKey: "voltPlugLeaving") {
             return moments.plug.startMs + Int64(held * Double(moments.plug.durationMs))
+        }
+        if let held = UserDefaults.standard.string(forKey: "voltPlugAt").flatMap(Double.init), takeover.run.active,
+           !takeover.run.arriving || !UserDefaults.standard.bool(forKey: "voltPlugLeaving") {
+            return takeover.run.startMs + Int64(held * Double(takeover.run.durationMs))
         }
         #endif
         return VoltDashboard.steadyMs()
@@ -867,4 +917,46 @@ struct HomeBatteryBar: View {
         .frame(height: VoltMetrics.batteryBar)
         .accessibilityHidden(true)
     }
+}
+
+/// Home's Find it nearby card (DashboardScreen.newFindCard): the orange Bluetooth icon beside "<name> isn't answering…",
+/// then the full-width Find it nearby button with its search icon, on the surface with an outline (18 corners, 16 by 14
+/// padding). It comes and goes with a fade (Motion.reveal) while what sits below glides.
+struct FindNearbyCard: View {
+    let text: String
+    let find: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 12) {
+                VoltLineIcon(key: "bluetooth", size: 18)
+                    .foregroundStyle(RidingColors.orange)
+                    .frame(width: 18, height: 18)
+                    .accessibilityHidden(true)
+                Text(text)
+                    .font(VoltType.rowValue.font)
+                    .foregroundStyle(VoltPalette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Button(action: find) {
+                HStack(spacing: 8) {
+                    VoltLineIcon(key: "search", size: 16).accessibilityHidden(true)
+                    Text(L.findNearbyButton)
+                }
+            }
+            .buttonStyle(VoltSecondaryButtonStyle())
+            .accessibilityIdentifier(FindNearbyCard.buttonID)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(VoltPalette.surface))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(FindNearbyCard.cardID)
+        .transition(.opacity)
+    }
+
+    /// DashboardScreen.FIND_CARD and FIND_BUTTON.
+    static let cardID = "home_find_nearby", buttonID = "home_find_nearby_button"
 }

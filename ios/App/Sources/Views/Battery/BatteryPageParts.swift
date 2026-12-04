@@ -18,7 +18,7 @@ extension EnvironmentValues {
         get { self[BareRowsKey.self] }
         set { self[BareRowsKey.self] = newValue }
     }
-    /// A row group that would draw its own card is inside another card instead: it starts with a rule.
+    /// A row group that would draw its own card is inside another card instead (the card draws the rules).
     var voltInCard: Bool {
         get { self[InCardKey.self] }
         set { self[InCardKey.self] = newValue }
@@ -30,17 +30,14 @@ extension View {
     func voltPageRows() -> some View { environment(\.voltBareRows, false).environment(\.voltInCard, false) }
 }
 
-/// A row group's own card (Ui.groupCard: 12 dp sides, 2 dp above and below), or, inside another card, a full-width rule
-/// before it.
+/// A row group's own card (Ui.groupCard: 12 dp sides, 2 dp above and below), or, inside another card, just its rows
+/// (the card puts the rules between the pieces it shows).
 struct BatteryCardPiece: ViewModifier {
     @Environment(\.voltInCard) private var inCard
 
     func body(content: Content) -> some View {
         if inCard {
-            VStack(spacing: 0) {
-                Rectangle().fill(VoltPalette.outline).frame(height: 1)
-                content
-            }
+            content
         } else {
             VoltCard(padding: 0) {
                 content
@@ -87,7 +84,7 @@ enum BatteryLinks {
 // MARK: Estimates & charger
 
 /// HubPages.BATTERY_ESTIMATES: ControlsScreen over its spec (the charger row, then the schedule test), under the Last
-/// seen banner.
+/// seen banner, then Usable ride energy's panel (UsableEnergyViews.swift).
 struct BatteryEstimatesView: View {
     @EnvironmentObject private var model: AppModel
 
@@ -117,6 +114,8 @@ private struct BatteryEstimatesContent: View {
             if let connection {
                 EstimatesCard(connection: connection, hub: hub, testTap: { asking = ScheduleTestAsk.tap(hub, connection) })
             }
+            // Usable ride energy under the rows (UsableEnergyPanel), with or without a connection.
+            UsableEnergyPanel().padding(.top, -VoltMetrics.cardGap)
         }
         .onAppear { onPage = true; hub.tick(); clearLater() }
         .onDisappear { onPage = false; seenRun += 1 }
