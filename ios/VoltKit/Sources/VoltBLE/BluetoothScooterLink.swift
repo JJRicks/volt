@@ -268,7 +268,6 @@ extension BluetoothScooterLink: CBPeripheralDelegate {
         onWriteFinished?(true)
     }
 }
-#endif
 
 /// How a link ended, in Android's GATT terms (OwnerRelease.afterDrop): CoreBluetooth's peripheralDisconnected with no
 /// close of ours is the scooter ending it (native, Android's 19); a connection timeout is a lost link (8); our own close
@@ -291,3 +290,4 @@ public struct LinkDrop: Equatable, Sendable {
         return LinkDrop(native: false, code: -1, adapterOn: adapterOn, atMs: atMs)
     }
 }
+#endif
