@@ -244,6 +244,8 @@ on:
       - 'src/com/jjricks/volt/SettingsChange.java'
       - 'src/com/jjricks/volt/SettingsRows.java'
       - 'src/com/jjricks/volt/SimulatorModels.java'
+      - 'src/com/jjricks/volt/StatsFavouriteOrder.java'
+      - 'src/com/jjricks/volt/StatsLabels.java'
       - 'src/com/jjricks/volt/StatusFields.java'
       - 'src/com/jjricks/volt/SunTimes.java'
       - 'src/com/jjricks/volt/Telemetry.java'
