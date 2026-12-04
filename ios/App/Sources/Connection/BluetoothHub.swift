@@ -39,6 +39,11 @@ final class BluetoothHub: ObservableObject {
     /// iOS relaunched Volt and restored these peripherals (their per-app identifiers), and which of them were still
     /// connected (not a pending connect): AppModel decides.
     var onRestored: ((_ restored: [UUID], _ linked: Set<UUID>) -> Void)?
+    /// AppModel: whether a peripheral, or the address its packet carries, belongs to a saved scooter (Android's
+    /// hardwareMatch): its packets reach the app whatever they carry.
+    var isSaved: ((UUID, HardwareAddress?) -> Bool)?
+    /// The scan running reports every packet (Identify's), until the search ends.
+    private(set) var everyPacket = false
     #if DEBUG
     /// Every central this process made: one at most (tests and the relaunch proofs check it).
     private(set) static var centralsMade = 0
@@ -63,6 +68,10 @@ final class BluetoothHub: ObservableObject {
         l.onBluetoothReady = { [weak self] in self?.bluetoothReady() }
         l.onBluetoothUnavailable = { [weak self] error in self?.bluetoothUnavailable(error) }
         l.onSighting = { [weak self] s in self?.sighted(s) }
+        l.isKnown = { [weak self] id, manufacturer in
+            let address = manufacturer.flatMap { AdvertisedIdentity.hardwareAddress(manufacturerData: $0) }.flatMap { HardwareAddress(bytes: $0) }
+            return self?.isSaved?(id, address) ?? false
+        }
         l.onConnected = { [weak self] in self?.active?.connected() }
         l.onReady = { [weak self] in self?.active?.ready() }
         l.onReceive = { [weak self] bytes in self?.active?.events?.transportReceived(bytes) }
@@ -106,11 +115,19 @@ final class BluetoothHub: ObservableObject {
 
     func detach(_ transport: BluetoothTransport) { if active === transport { active = nil } }
 
-    func searchForActive() {
-        if availability == .ready { link?.startScan() }
+    /// - Parameter everyPacket: Identify's search, which needs every packet (bounded by its timeout).
+    func searchForActive(everyPacket: Bool = false) {
+        self.everyPacket = everyPacket
+        if availability == .ready { link?.startScan(everyPacket: everyPacket) }
     }
 
-    func stopSearchUnlessScanning() { if !scanWanted { link?.stopScan() } }
+    func stopSearchUnlessScanning() {
+        let wasEveryPacket = everyPacket
+        everyPacket = false
+        if !scanWanted { link?.stopScan() }
+        // Add's scan goes on, one report per peripheral again.
+        else if wasEveryPacket { link?.startScan() }
+    }
 
     /// A restored peripheral that isn't the active scooter's: its connection is cancelled, nothing sent.
     func release(_ id: UUID) {
@@ -259,7 +276,7 @@ final class BluetoothTransport: ConnectionTransport {
         needsModelId = true
         isSearching = true
         events?.transportSearching()
-        hub.searchForActive()
+        hub.searchForActive(everyPacket: true)
     }
 
     /// The find is over: the next open goes to the saved scooter (its identifier, or a scan for it), never the pick.

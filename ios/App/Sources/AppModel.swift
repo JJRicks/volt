@@ -80,6 +80,7 @@ final class AppModel: ObservableObject {
         self.makeScheduler = makeScheduler
         saved = store.scooters
         store.onChange = { [weak self] in self?.saved = self?.store.scooters ?? [] }
+        bluetooth.isSaved = { [store] id, address in AppModel.savedMatch(id, address, among: store.scooters) } // AppModel+Identify
         rides.facts = { [weak self] in self?.rideFacts() ?? RideController.Facts() }
         rides.onRecordingChanged = { [weak self] in self?.objectWillChange.send(); self?.applyWorkPolicy() }
         rides.onChargeEndHoldEnded = { [weak self] in self?.applyWorkPolicy() }
