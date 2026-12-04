@@ -62,7 +62,7 @@ private struct ControlsList: View {
                 TopSpeedCard(row: row, live: snapshot.live, units: units, connection: connection)
             }
             let shown = Set(snapshot.sections.flatMap { s in s.rows.map(\.key) })
-            ForEach(Array(ControlsView.cards(page, rows: rows, shown: shown).enumerated()), id: \.offset) { _, card in
+            ForEach(Array(ControlsView.cards(page, rows: rows, shown: shown, clock: snapshot.clock).enumerated()), id: \.offset) { _, card in
                 ControlsCard(card: card, connection: connection)
             }
         }
@@ -99,8 +99,16 @@ private struct ControlsCard: View {
 
     @ViewBuilder private func itemView(_ item: ControlsView.Item) -> some View {
         switch item {
-        case .row(let row): ControlRowView(row: row, connection: connection)
+        case .row(let row):
+            if ControlRowWords.inline(row.key, choice: row.kind == .choice) {
+                if row.key.hasSuffix("_pattern") { InlinePatternRow(row: row, connection: connection) }
+                else { InlineColorRow(row: row, connection: connection) }
+            } else {
+                ControlRowView(row: row, connection: connection)
+            }
         case .link(let page): SettingsLinkRow(title: HubPages.title(page) ?? page, route: Route(page))
+        case .headlight: HeadlightInfoRow()
+        case .clock(let clock): ClockSyncRow(clock: clock, connection: connection)
         }
     }
 }
@@ -148,19 +156,28 @@ extension ControlsView {
     enum Item {
         case row(ControlPanel.Row)
         case link(String)
+        /// Lights & sound's read-only Headlight row.
+        case headlight
+        /// Lights & sound's Scooter clock row.
+        case clock(ControlPanel.ClockRow)
     }
 
     /// The page's cards (ControlsPages.cards) with what this model shows: its rows (the top speed card is drawn on its
     /// own above them) and the links to sub-pages that have rows (ControlsPages.linkShown). Empty cards are left out.
-    static func cards(_ page: String, rows: [ControlPanel.Row], shown: Set<String>) -> [[Item]] {
+    static func cards(_ page: String, rows: [ControlPanel.Row], shown: Set<String>, clock: ControlPanel.ClockRow? = nil) -> [[Item]] {
         let byKey = Dictionary(rows.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
         let links = Set(subPages(page, shown: shown))
         return ControlsPages.cards(ControlsPages.spec(page)).compactMap { ids in
-            let items: [Item] = ids.compactMap { id in
+            var items: [Item] = ids.compactMap { id in
                 if let target = ControlsPages.linkTarget(id) { return links.contains(target) ? .link(target) : nil }
+                // MainActivity: the clock row while the model offers clock_sync; the Headlight row heads Lights' rows.
+                if id == ControlsPages.clockSync { return clock.flatMap { $0.offered ? .clock($0) : nil } }
+                if id == ControlsPages.headlightInfo { return .headlight }
                 guard let row = byKey[id], row.kind != .topSpeed else { return nil }
                 return .row(row)
             }
+            // The Headlight row only heads a card that has something else in it.
+            if items.count == 1, case .headlight = items[0] { items = [] }
             return items.isEmpty ? nil : items
         }
     }

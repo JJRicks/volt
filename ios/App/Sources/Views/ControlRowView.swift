@@ -119,7 +119,7 @@ struct ControlRowView: View {
     /// own text, as TalkBack reads the row's sub TextView.
     private var words: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(row.label)
+            Text(row.rowName)
                 .font(VoltType.rowTitle.font)
                 // Android greys the name of a row it can't change now (usable is false).
                 .foregroundStyle(nameMuted ? VoltPalette.muted : VoltPalette.text)
@@ -175,12 +175,12 @@ struct ControlRowView: View {
         case .toggle:
             if row.waiting {
                 ProgressView().controlSize(.small).tint(VoltPalette.accent).frame(width: 20, height: 20)
-                    .accessibilityLabel(row.label).accessibilityValue(spokenState)
+                    .accessibilityLabel(row.rowName).accessibilityValue(spokenState)
             } else {
                 // The asked side while the change waits; the readback decides after. A switch with no reported value is
                 // drawn off and can't be flipped; a parked-only one while riding is disabled (toggle.setEnabled(usable)),
                 // and the row's line still says to stop.
-                Toggle(row.label, isOn: Binding(get: { shownOn }, set: { flip($0) }))
+                Toggle(row.rowName, isOn: Binding(get: { shownOn }, set: { flip($0) }))
                     .labelsHidden()
                     .tint(VoltPalette.accent)
                     .disabled(!row.tappable || row.parkedBlocked || row.current == nil && !row.pending)
@@ -198,7 +198,7 @@ struct ControlRowView: View {
             }
             .buttonStyle(.plain)
             .disabled(!row.tappable)
-            .accessibilityLabel(row.label)
+            .accessibilityLabel(row.rowName)
             .accessibilityValue(spokenState)
         }
     }

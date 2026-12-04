@@ -225,8 +225,9 @@ struct RideSwitchRows: View {
 
     var body: some View {
         Divider().overlay(VoltPalette.outline).padding(.leading, 18)
-        SettingsToggleRow(title: L.rideAutoStop, subtitle: L.rideAutoStopSub, isOn: $autoStop)
+        // MoreScreen: both switches carry the walk icon's 34 dp tile, as the rows above them do.
+        SettingsToggleRow(title: L.rideAutoStop, subtitle: L.rideAutoStopSub, style: .more, icon: "walk", isOn: $autoStop)
         Divider().overlay(VoltPalette.outline).padding(.leading, 18)
-        SettingsToggleRow(title: L.rideAutoRecord, subtitle: L.rideAutoRecordSub, isOn: $autoRecord)
+        SettingsToggleRow(title: L.rideAutoRecord, subtitle: L.rideAutoRecordSub, style: .more, icon: "walk", isOn: $autoRecord)
     }
 }

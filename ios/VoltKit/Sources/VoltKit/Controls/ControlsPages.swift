@@ -15,7 +15,8 @@ public enum ControlsPages {
 
     // Hand-built row ids (ScooterMenuLayout, ControlsPages).
     public static let chargeLive = "charge_live", chargeDone = "charge_done", chargeHistory = "charge_history", usableEnergy = "usable_energy"
-    static let headlightInfo = "headlight_info", clockSync = "clock_sync", scheduleTest = "schedule_test", charger = "charger"
+    public static let headlightInfo = "headlight_info", clockSync = "clock_sync"
+    static let scheduleTest = "schedule_test", charger = "charger"
     static let chargeAlert = "charge_alert", lowAlert = "low_alert"
 
     public static let link = "link:"
