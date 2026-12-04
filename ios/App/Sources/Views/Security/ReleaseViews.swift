@@ -108,6 +108,7 @@ struct ReleaseHeldSheet: View {
     let reconnect: () -> Void
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let name = model.rows().first { $0.id == id }?.title ?? ""
@@ -120,10 +121,10 @@ struct ReleaseHeldSheet: View {
                     .accessibilityIdentifier("release-held-body")
             } bottom: {
                 VStack(spacing: 10) {
-                    Button { dismiss(); remove() } label: { Label(SecurityText.heldRemove, systemImage: "trash") }
+                    Button { dismiss(); remove() } label: { label(SecurityText.heldRemove, "trash") }
                         .buttonStyle(VoltPrimaryButtonStyle())
                         .accessibilityIdentifier("release-held-remove")
-                    Button { dismiss(); reconnect() } label: { Label(SecurityText.heldReconnect, systemImage: "antenna.radiowaves.left.and.right") }
+                    Button { dismiss(); reconnect() } label: { label(SecurityText.heldReconnect, "antenna.radiowaves.left.and.right") }
                         .buttonStyle(VoltSecondaryButtonStyle())
                         .accessibilityIdentifier("release-held-reconnect")
                     Text(SecurityText.heldReconnectNote)
@@ -134,6 +135,11 @@ struct ReleaseHeldSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+    }
+
+    /// The narrow-label ladder: at the largest text sizes the words keep the room and the icon goes.
+    @ViewBuilder private func label(_ title: String, _ icon: String) -> some View {
+        if typeSize.isAccessibilitySize { Text(title) } else { Label(title, systemImage: icon) }
     }
 }

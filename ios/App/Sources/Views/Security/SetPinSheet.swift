@@ -153,6 +153,7 @@ private struct Shake: GeometryEffect {
 /// Android draws the model's handlebar above the steps; the iPhone has no drawing yet (the steps carry it).
 struct PinGuideSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
         NavigationStack {
             VoltPage(title: SecurityText.guideRow) {
@@ -184,7 +185,7 @@ struct PinGuideSheet: View {
                     .buttonStyle(VoltPrimaryButtonStyle())
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
     }
 }
 

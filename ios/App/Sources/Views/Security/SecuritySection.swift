@@ -3,18 +3,17 @@
 // change PIN), Proximity unlock (Pair this phone, the Proximity unlock switch with its PIN and pairing chips), the
 // test-while-parked footnote, and Unlock without phone. Steps 1-3 are numbered on the rows, green once done, red for the
 // next. Every tap goes through ScooterConnection's security functions (the session's gate); a refusal or a change under
-// way shows Android's words for a few seconds, as its toast does.
+// way shows Android's words in the app's message line over the page (RideOverlay, Android's toast).
 
 import SwiftUI
 import VoltKit
 
 struct SecuritySection: View {
     @ObservedObject var connection: ScooterConnection
+    @EnvironmentObject private var model: AppModel
     @State private var settingPin = false
     @State private var guide = false
     @State private var pairInfo = false
-    @State private var shownMessage: String?
-    @State private var messageRun = 0
 
     var body: some View {
         let st = connection.security
@@ -50,9 +49,6 @@ struct SecuritySection: View {
             SettingsGroup {
                 SecurityActionRow(symbol: "info.circle", title: SecurityText.guideRow, enabled: true, identifier: "security-guide") { guide = true }
             }
-            if let shownMessage {
-                SecurityMessage(text: shownMessage)
-            }
         }
         .onChange(of: connection.securityMessage) { _, text in if let text { say(text) } }
         #if DEBUG
@@ -71,32 +67,16 @@ struct SecuritySection: View {
                message: { Text(SecurityText.pairBody) })
     }
 
-    /// Android's toast: the words for about four seconds; a newer one replaces them.
+    /// Android's toast: the app's message line over the page (seen wherever the page is scrolled); a newer one replaces it.
     private func say(_ text: String) {
-        shownMessage = text
         connection.securityMessage = nil
-        messageRun += 1
-        let run = messageRun
+        model.rides.notifyLong(text)
         #if DEBUG
-        if SecurityRenders.keepsMessage { return }
+        // Renders: the words stay up until the screenshot.
+        if SecurityRenders.keepsMessage {
+            for i in 1...6 { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5 * Double(i)) { model.rides.notifyLong(text) } }
+        }
         #endif
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if run == messageRun { shownMessage = nil } }
-    }
-}
-
-/// The toast's line: Android's dark rounded bar with its words, announced to VoiceOver.
-struct SecurityMessage: View {
-    let text: String
-    var body: some View {
-        Text(text)
-            .font(VoltType.body.font)
-            .foregroundStyle(VoltPalette.text)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 16).padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(VoltPalette.raised))
-            .accessibilityIdentifier("security-message")
-            .onAppear { UIAccessibility.post(notification: .announcement, argument: text) }
     }
 }
 
