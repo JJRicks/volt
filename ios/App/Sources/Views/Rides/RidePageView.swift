@@ -87,11 +87,14 @@ private struct RidePageBody: View {
             // RideTotalsView: gone until the rides are read, and while there are no saved rides.
             if rides.history == .loaded && !rides.rides.isEmpty { RideTotalsTiles(totals: rides.totals(), units: units) }
             RecentRidesSection(rides: rides, units: units)
-            // HubPages.RIDE's settings link (Riding settings waits for riding mode), and RidesScreen's Ride backups (its
+            // HubPages.RIDE's two settings links (Recording settings, Riding mode), and RidesScreen's Ride backups (its
             // one home, the Ride page: Back up & restore with Rides chosen).
             SettingsGroup {
                 SettingsLinkRow(title: L.recordingSettings, route: .recording)
                     .accessibilityIdentifier("ride-recording-settings")
+                SettingsDivider()
+                SettingsLinkRow(title: TextCatalog.string("hub_page_ride_riding"), route: .ridingSettings)
+                    .accessibilityIdentifier("ride-riding-settings")
                 SettingsDivider()
                 SettingsActionRow(title: L.ridesBackups, identifier: "ride-backups-menu") { AppSession.current?.askBackup(preselect: "rides") }
             }

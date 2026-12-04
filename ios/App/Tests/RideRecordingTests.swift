@@ -125,17 +125,20 @@ final class RideRecordingTests: XCTestCase {
 
     /// Runs the main thread until a block posted to the main queue now has run: every block posted before it has run
     /// too (the main queue is first in, first out). The deadline is only a ceiling against a hang.
+    /// Every wait in this class that polls a condition runs the main run loop once per turn (run(mode:before:), which
+    /// returns as soon as it has handled something), never for a fixed slice (run(until:) always runs the whole slice):
+    /// the condition is checked as soon as it can hold (Dec 3 2026).
     private func runMainQueue(until end: Date) {
         var reached = false
         DispatchQueue.main.async { reached = true }
-        while !reached && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        while !reached && Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
     }
 
     /// Runs the main thread until `until` holds, without waiting on the rides queue (which a test may hold at a read).
     /// Real time is only a generous upper bound here: every timing rule is asserted on the injected clock.
     private func spin(_ until: () -> Bool, timeout: TimeInterval = 30) {
         let end = Date().addingTimeInterval(timeout)
-        while !until() && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        while !until() && Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
     }
 
     private func openAndConnect() throws {
@@ -297,6 +300,10 @@ final class RideRecordingTests: XCTestCase {
         XCTAssertFalse(model.rides.recording)
         XCTAssertEqual(try XCTUnwrap(try savedRides().first).stopReason, RideStore.stopCharging)
         XCTAssertTrue(model.workReasons.holding || model.charges.recording, "chargeEndHolds (or the charge recording it waits for)")
+        let kept = (settings.object(forKey: RideController.chargeEndKeepKey) as? NSNumber)?.int64Value
+        let wall = model.rides.wallClock()
+        XCTAssertTrue((wall + RideController.chargeEndKeepMs - 2_000...wall + RideController.chargeEndKeepMs).contains(kept ?? 0),
+                      "the hold's end kept for a relaunch (#742 F04)")
         XCTAssertEqual(c.phase, .ready, "the link stays after the ride's stop")
         clock.advance(59_000)
         settle()
@@ -322,7 +329,7 @@ final class RideRecordingTests: XCTestCase {
         let relaunched = makeModel()
         relaunched.rides.open()
         let end = Date().addingTimeInterval(30)
-        while !relaunched.rides.storageReady && Date() < end { relaunched.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        while !relaunched.rides.storageReady && Date() < end { relaunched.rides.drain(); RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
         XCTAssertEqual(relaunched.rides.active?.id, id, "the unfinished ride records again, as Android's RideStore recovers it")
         XCTAssertEqual(relaunched.rides.active?.recovered, true)
         XCTAssertTrue(relaunched.workReasons.recording)
@@ -488,7 +495,7 @@ final class RideRecordingTests: XCTestCase {
         let failing = RideController(root: root, settings: settings, clock: clock, makeLibrary: { _ in throw RideLibraryError.cannotList })
         failing.open()
         let end = Date().addingTimeInterval(30)
-        while !failing.storageFailed && Date() < end { failing.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        while !failing.storageFailed && Date() < end { failing.drain(); RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
         XCTAssertTrue(failing.storageFailed)
         XCTAssertEqual(failing.history, .unreadable)
         XCTAssertEqual(failing.start(), .noStorage)
@@ -570,7 +577,7 @@ final class RideRecordingTests: XCTestCase {
         relaunched.rides.wallClock = { [unowned self] in base + self.clock.nowMs }
         relaunched.rides.open()
         let end = Date().addingTimeInterval(30)
-        while !relaunched.rides.storageReady && Date() < end { relaunched.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        while !relaunched.rides.storageReady && Date() < end { relaunched.rides.drain(); RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
         relaunched.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         return relaunched
     }
@@ -669,7 +676,7 @@ final class RideRecordingTests: XCTestCase {
             waiterSawReady = nil
             rides.open { waiterSawReady = rides.storageReady }
             let end = Date().addingTimeInterval(30)
-            while held == nil && Date() < end { rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            while held == nil && Date() < end { rides.drain(); RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
             return (rides, held)
         }
         let first = reopen(failing: true)
@@ -822,7 +829,7 @@ final class RideRecordingTests: XCTestCase {
         let failing = RideController(root: root, settings: settings, clock: clock, makeLibrary: { _ in throw RideLibraryError.cannotList })
         failing.open()
         let end = Date().addingTimeInterval(30)
-        while !failing.storageFailed && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        while !failing.storageFailed && Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
         XCTAssertTrue(failing.awaitingLibrary, "no open has succeeded")
     }
 
@@ -856,7 +863,7 @@ final class RideRecordingTests: XCTestCase {
         again.rides.wallClock = { [unowned self] in base + self.clock.nowMs }
         again.rides.open()
         let end = Date().addingTimeInterval(30)
-        while !again.rides.storageReady && Date() < end { again.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        while !again.rides.storageReady && Date() < end { again.rides.drain(); RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
         XCTAssertEqual(again.rides.active?.id, id, "a recent last row resumes, as Android")
     }
 
@@ -874,7 +881,7 @@ final class RideRecordingTests: XCTestCase {
         later.rides.open()
         let end = Date().addingTimeInterval(30)
         while !(later.rides.storageReady && later.rides.history == .loaded && later.rides.rides.count == 1) && Date() < end {
-            later.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            later.rides.drain(); RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
         }
         XCTAssertNil(later.rides.active, "not resumed")
         XCTAssertFalse(later.rides.recording)
@@ -929,7 +936,7 @@ final class RideRecordingTests: XCTestCase {
         later.rides.open()
         let end = Date().addingTimeInterval(30)
         while !(later.rides.storageReady && later.rides.history == .loaded) && Date() < end {
-            later.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            later.rides.drain(); RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
         }
         return later
     }
@@ -980,7 +987,7 @@ final class RideRecordingTests: XCTestCase {
         later.rides.open()
         let end = Date().addingTimeInterval(30)
         while !(later.rides.storageReady && later.rides.history == .loaded) && Date() < end {
-            later.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            later.rides.drain(); RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
         }
         XCTAssertNil(later.rides.active)
     }
@@ -1044,7 +1051,7 @@ final class RideRecordingTests: XCTestCase {
         later.wallClock = { [unowned self] in base + self.clock.nowMs + 3 * 3_600_000 }
         later.open()
         let end = Date().addingTimeInterval(30)
-        while !later.storageReady && Date() < end { later.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        while !later.storageReady && Date() < end { later.drain(); RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
         XCTAssertEqual(later.pause, .saveFailed, "Retry save")
         XCTAssertTrue(later.recording)
         XCTAssertTrue(later.staleRetry)
@@ -1118,7 +1125,7 @@ extension RideRecordingTests {
             clock.advance(1_000)
             model.rides.tick()
             model.rides.drain()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.001))
+            runMainQueue(until: Date().addingTimeInterval(30))
             live.refresh()
         }
         settle()
@@ -1140,7 +1147,7 @@ extension RideRecordingTests {
         let heardAt = base + clock.nowMs
         let updatesBeforeDrop = center.updates
         transport.dropWithBluetoothOff()
-        for _ in 0..<60 { clock.advance(1_000); model.rides.tick(); model.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.001)); live.refresh() }
+        for _ in 0..<60 { clock.advance(1_000); model.rides.tick(); model.rides.drain(); runMainQueue(until: Date().addingTimeInterval(30)); live.refresh() }
         settle()
         XCTAssertTrue(model.rides.recording, "the ride goes on")
         XCTAssertGreaterThanOrEqual(center.updates - updatesBeforeDrop, 1, "the drop itself, at once")
@@ -1239,7 +1246,7 @@ extension RideRecordingTests {
         let relaunched = liveModel(center, base: base)
         relaunched.rides.open()
         let end = Date().addingTimeInterval(30)
-        while !relaunched.rides.storageReady && Date() < end { relaunched.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        while !relaunched.rides.storageReady && Date() < end { relaunched.rides.drain(); RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         XCTAssertTrue(relaunched.rides.recording)
         XCTAssertEqual(center.starts, 1)
@@ -1293,7 +1300,7 @@ extension RideRecordingTests {
         var answer: String??
         Task { @MainActor in answer = .some(await live.run(action: OngoingNotice.Action.stopRecording.rawValue, key: key)) }
         let end = Date().addingTimeInterval(30)
-        while answer == nil && Date() < end { cold.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        while answer == nil && Date() < end { cold.rides.drain(); RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
         XCTAssertEqual(answer, .some(nil), "not refused")
         XCTAssertFalse(cold.rides.recording, "stopped")
         cold.rides.drain()

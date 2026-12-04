@@ -6,7 +6,7 @@
 // iPhone: turning GPS route on asks for location (When In Use) when it was never asked, from that tap; while location
 // isn't allowed (refused, or never asked: auto-record has no tap to ask from) the row says so in the live status's words
 // (Location permission not granted) instead of its caption.
-// Above it, Android's first card (MoreScreen.recording): End rides automatically, Record rides automatically and Start
+// Above it, Android's first card (MoreScreen.recording): Keep screen awake (PHASE38), End rides automatically, Record rides automatically and Start
 // recording in the background (moved here from My scooters' Connection & recording, as on Android). Left out: Android's
 // Battery use row (Android's battery optimisation, no iPhone equivalent) and its Map row (the iPhone has no basemap
 // yet), and ride auto-export's card.
@@ -26,19 +26,24 @@ struct RecordingSettingsView: View {
     }
 }
 
-/// MoreScreen.recording's first card (preference-recording-options): End rides automatically (ride_auto_stop, on by
-/// default), Record rides automatically (auto_record_rides, off; turning it on asks for location first, as
+/// MoreScreen.recording's first card (preference-recording-options): Keep screen awake (keep_screen_awake, on by default:
+/// the screen kept on while a ride records and Volt is in front, RidingHost.keepAwakeForRecording), End rides
+/// automatically (ride_auto_stop, on by default), Record rides automatically (auto_record_rides, off; turning it on asks for location first, as
 /// offerRideLocation, and either answer turns it on), and Start recording in the background (auto_record_background,
 /// off; it counts only while Record rides automatically is on, so it waits greyed and drawn off until then, keeping its
 /// stored value: AutoStartPolicy.backgroundSwitchDrawnOn).
 struct RecordingOptionsCard: View {
     let model: AppModel
+    @AppStorage(KeepScreenOn.SETTING_KEY) private var keepAwake = true
     @AppStorage(PrefsRegistry.App.rideAutoStop.name) private var autoStop = PrefsRegistry.App.rideAutoStop.defaultValue ?? true
     @AppStorage(PrefsRegistry.App.autoRecordRides.name) private var autoRecord = PrefsRegistry.App.autoRecordRides.defaultValue ?? false
     @AppStorage(PrefsRegistry.App.autoRecordBackground.name) private var background = PrefsRegistry.App.autoRecordBackground.defaultValue ?? false
 
     var body: some View {
         SettingsGroup {
+            SettingsToggleRow(title: TextCatalog.string("more_prefs_awake"), subtitle: TextCatalog.string("more_prefs_awake_sub"), isOn: $keepAwake)
+                .accessibilityIdentifier("preference-keep-screen-awake")
+            SettingsDivider()
             SettingsToggleRow(title: L.rideAutoStop, subtitle: L.rideAutoStopSub, isOn: $autoStop)
                 .accessibilityIdentifier("setting-ride-auto-stop")
             SettingsDivider()
