@@ -71,8 +71,14 @@ struct SetupConnectView: View {
     }
 
     private func pick(_ s: ScanSighting) {
+        // A shared rider's key for an owner's scooter is refused first, never behind the replace-waiting-key sheet.
+        if session.key != nil, !session.made, SetupConnectView.savedElsewhere(s, model: model, session: session),
+           let why = model.sharedOverOwner(s, role: session.givenRole) {
+            session.error = why
+            return
+        }
         if let key = session.key, !session.made, SetupConnectView.savedElsewhere(s, model: model, session: session),
-           let pending = model.pendingKeyAtRisk(s, keyText: key) {
+           let pending = model.pendingKeyAtRisk(s, keyText: key, role: session.givenRole) {
             pendingAtRisk = (s, pending)
             return
         }
@@ -99,7 +105,7 @@ struct SetupConnectView: View {
         if let why = model.scooterChangeUnavailable() { session.error = why; return nil }
         // A scooter already saved: a key Volt made never goes to it (it has an owner); a typed, scanned or file key
         // updates its key through Add a scooter's pending path (keyUpdate).
-        session.keyUpdatePick = nil
+        session.keyUpdatePick = nil; session.keyUpdateRole = nil
         // A made key tied to the scooter it was offered (its reply may have been lost) goes to no other, a restored
         // scooter included: refused here, before its profile is pointed anywhere (BleController.mayOffer's ELSEWHERE,
         // said before the pick changes anything), so the first scooter stays matched and no two scooters get it.
@@ -110,6 +116,12 @@ struct SetupConnectView: View {
         // The same for an account number's key tied to the scooter it went to (AccountKeyOffers), on any route.
         if accountTiedElsewhere(s, key: key, model: model, session: session) {
             session.error = TextCatalog.string("ble_failed_new_key_elsewhere")
+            return nil
+        }
+        // The made key couldn't be taken back (the Keychain refused the delete): the restored profile keeps it, in the
+        // owner's role, and the pick saves nothing (#789 r2).
+        guard releaseMadeKeyless(s, model: model, session: session) else {
+            session.error = SetupText.newSaveFailed
             return nil
         }
         if case .handled(let scooter) = toSaved(s, key: key, model: model, session: session, pendingKeySaved: pendingKeySaved) { return scooter }
@@ -168,8 +180,10 @@ struct SetupConnectView: View {
             return .handled(accountPick(s, pick, key: key, model: model, session: session, pendingKeySaved: pendingKeySaved))
         }
         guard session.made else { return .handled(keyUpdate(s, key: key, model: model, session: session, pendingKeySaved: pendingKeySaved)) }
+        // Not while another key waits for it (#785 r1): the owner check would offer that one, not the made key.
         if let id = session.madeKeylessID, let p = model.store.scooter(id), model.keys.keyText(for: id) == key,
-           ScooterMatcher.match(s.candidate, among: [p]) != nil {
+           !model.keys.hasPending(for: id), ScooterMatcher.match(s.candidate, among: [p]) != nil {
+            release(model: model, session: session)
             session.scooterID = id
             model.connect(id, addPick: s.id, fresh: true)
             return .handled(p)
@@ -184,14 +198,18 @@ struct SetupConnectView: View {
     /// saved key stays until the scooter accepts the new one in the owner check, a refused one leaves it
     /// (keptPreviousKey), and a key already waiting is replaced only once the owner confirmed it saved (pendingKeyAtRisk,
     /// shown by the view first). The saved scooter is never this setup's created one, so nothing ever releases it.
-    static func keyUpdate(_ s: ScanSighting, key: String, model: AppModel, session: SetupSession, pendingKeySaved: Bool) -> SavedScooter? {
+    static func keyUpdate(_ s: ScanSighting, key: String, model: AppModel, session: SetupSession, pendingKeySaved: Bool,
+                          role: Int? = nil) -> SavedScooter? {
         release(model: model, session: session)
         do {
             // The key waits with the role the rider gave (a backup line's), else the owner's or, typed again, its own
             // (AppModel.add); a shared rider's key never waits to replace an owner's (sharedOverOwner).
-            let scooter = try model.add(s, keyText: key, name: session.name, pendingKeySaved: pendingKeySaved, role: session.givenRole)
+            let scooter = try model.add(s, keyText: key, name: session.name, pendingKeySaved: pendingKeySaved, role: role ?? session.givenRole)
             session.scooterID = scooter.id
             session.keyUpdatePick = s
+            // The role this attempt went with (the one AppModel.add chose for bare bytes too): Try again repeats it.
+            session.keyUpdateRole = model.keys.hasPending(for: scooter.id) ? AppBackupStorage.pendingRole(defaults: model.settings, scooter.id)
+                : AppBackupStorage.profileRole(defaults: model.settings, scooter.id)
             model.connect(scooter.id, addPick: s.id, fresh: true)
             return scooter
         } catch AppModel.AddError.pendingKeyNotSaved {
@@ -233,9 +251,12 @@ struct SetupConnectView: View {
         // The profile may have held a made key before (its popup shown, its acceptance or serial kept from then): this
         // key's popup is due only once the scooter accepts this key (MadeKeyPromptHost.due).
         MadeKeyPromptHost.newKey(p.id, settings: model.settings)
+        let priorRole = AppBackupStorage.profileRole(defaults: model.settings, p.id)
         do {
-            let scooter = try model.add(s, keyText: key, name: session.name)
+            // A key Volt made is always the owner's, whatever role the restored profile kept.
+            let scooter = try model.add(s, keyText: key, name: session.name, role: 0)
             session.madeKeylessID = scooter.id
+            session.madeKeylessPriorRole = priorRole
             session.scooterID = scooter.id
             model.connect(scooter.id, addPick: s.id, fresh: true)
             return scooter
@@ -251,12 +272,42 @@ struct SetupConnectView: View {
     }
 
     /// This setup's made key is tied to another scooter than the pick (offered there; the reply may have been lost).
+    /// Both profiles that may hold this setup's made key count (#785 r1): the scooter it created, and the restored scooter
+    /// it gave the key to (madeKeylessID), which earlierMadeKey reuses the key for.
     static func tiedElsewhere(_ s: ScanSighting, model: AppModel, session: SetupSession) -> Bool {
-        guard session.made, let created = unaccepted(session.createdID, model: model) else { return false }
+        guard session.made, let key = session.key else { return false }
         let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
-        let tie = NewOwnerKey.tie(records.get(NewOwnerKey.key(created.id.uuidString)))
         let address = s.address?.text ?? NewOwnerKey.peripheralAddress(s.id.uuidString)
-        return !tie.isEmpty && !FindNearby.sameAddress(tie, address)
+        let holders = [unaccepted(session.createdID, model: model)?.id, session.madeKeylessID].compactMap { $0 }
+        return holders.contains { id in
+            guard model.keys.keyText(for: id) == key else { return false }
+            let tie = NewOwnerKey.tie(records.get(NewOwnerKey.key(id.uuidString)))
+            return !tie.isEmpty && !FindNearby.sameAddress(tie, address)
+        }
+    }
+
+    /// The restored scooter this setup gave its made key to, when the pick is another scooter: a key never offered goes
+    /// back (the profile is keyless again, as before), so no two scooters get one made key; an offered one stays (the
+    /// scooter may hold it; tiedElsewhere refuses while it is tied). False only when the key couldn't be deleted: then
+    /// nothing changed (the key, its record and the owner's role all stay), and the pick goes no further.
+    @discardableResult
+    static func releaseMadeKeyless(_ s: ScanSighting, model: AppModel, session: SetupSession) -> Bool {
+        guard session.made, let id = session.madeKeylessID, let p = model.store.scooter(id),
+              ScooterMatcher.match(s.candidate, among: [p]) == nil, model.keys.keyText(for: id) == session.key,
+              !model.keys.hasPending(for: id) else { return true }
+        let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
+        let record = records.get(NewOwnerKey.key(id.uuidString))
+        guard NewOwnerKey.removable(offered: NewOwnerKey.offered(record), accepted: SetupAcceptance.accepted(id, settings: model.settings))
+        else { return true }
+        if model.connection?.scooterID == id { model.dropConnection() }
+        // The role goes back only once the key is gone: a made owner key is never left labelled shared (#789 r2).
+        do { try model.keys.remove(for: id) } catch { return false }
+        _ = try? records.write(NewOwnerKey.key(id.uuidString), nil)
+        MadeKeyPromptHost.accepted(id, settings: model.settings)
+        // The profile is as it was before the made key: keyless, in the role it was restored with (#789 r1).
+        AppBackupStorage.setProfileRole(defaults: model.settings, id, role: session.madeKeylessPriorRole)
+        session.madeKeylessID = nil
+        return true
     }
 
     /// A scooter another saved profile claims: setup gives it no new scooter entry (keyUpdate, or refused for a made
@@ -351,8 +402,13 @@ struct SetupConnectView: View {
     /// which stays saved until the new one passes).
     static func tryAgain(model: AppModel, session: SetupSession) {
         guard let id = session.scooterID else { return }
-        if let pick = session.keyUpdatePick, let key = session.key, model.keys.keyText(for: id) != key, !model.keys.hasPending(for: id),
-           keyUpdate(pick, key: key, model: model, session: session, pendingKeySaved: false) != nil { return }
+        // The update is the key and its role, as the first attempt sent them: either one not yet the saved one is offered
+        // again (#777 r3, #789 r1).
+        let role = session.keyUpdateRole
+        let roleChange = role.map { $0 != AppBackupStorage.profileRole(defaults: model.settings, id) } ?? false
+        if let pick = session.keyUpdatePick, let key = session.key, model.keys.keyText(for: id) != key || roleChange,
+           !model.keys.hasPending(for: id),
+           keyUpdate(pick, key: key, model: model, session: session, pendingKeySaved: false, role: role) != nil { return }
         model.connect(id, fresh: true)
     }
 
