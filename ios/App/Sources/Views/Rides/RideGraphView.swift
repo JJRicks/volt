@@ -125,6 +125,18 @@ struct RideChartPanel: View {
                 if selected.isEmpty {
                     Text(L.chartChooseReadings).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
                 }
+                // GPS accuracy's clipped top: a few fixes worse than the scale draw at its top edge, and the top reads "≥40 ft"
+                // as RideChartView's top axis mark does (#797 r1; this graph has no axis columns of its own).
+                if let accuracy = selected.first(where: { $0.key == GpsAccuracy.key }), let mark = Self.clippedTopMark(accuracy) {
+                    Text(mark)
+                        .font(VoltType.caption.font)
+                        .foregroundStyle(Color(hex: accuracy.color))
+                        .padding(.horizontal, 4)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(VoltPalette.surface.opacity(0.85)))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .padding(.top, 2)
+                        .accessibilityHidden(true)
+                }
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { g in
@@ -254,6 +266,13 @@ struct RideChartPanel: View {
         let places = s.unit == "mph" || s.unit == "km/h" ? 1 : 2
         let raw = abs(v) < pow(10, -Double(places)) / 2 ? 0 : v
         return TextCatalog.string("fmt_quantity", JavaFormat.fixed(raw, places), s.unit)
+    }
+
+    /// The inline graph's top mark for a series whose values run past its scale ("≥40 ft"), else nil: GPS accuracy only,
+    /// the one line whose scale stops short of its worst values (GpsAccuracy.scale).
+    static func clippedTopMark(_ s: RideChartData.Series) -> String? {
+        guard s.key == GpsAccuracy.key, s.clipsAbove else { return nil }
+        return TextCatalog.string("fmt_quantity", axisText(s, s.scale.max), s.unit)
     }
 
     /// RideChartView's axis mark: GPS accuracy's whole numbers ("≥40" on top when worse fixes draw at the edge), else

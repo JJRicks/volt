@@ -141,7 +141,8 @@ struct RideChartFullView: View {
         load = rides.loadFullChart(id, miles: miles, inferRegen: ride.unsignedCurrent, ride: ride) { loaded, leftOut in
             load = nil
             phoneLeftOut = leftOut
-            if let loaded { full = loaded; anchor() } else { failed = true }
+            // The full ride can run past its preview's last point: the timeline takes its whole length (RideChartView.set).
+            if let loaded { full = loaded; viewport.setDuration(duration); anchor() } else { failed = true }
         }
     }
 
