@@ -71,8 +71,17 @@ final class ChargeAlertTests: XCTestCase {
     private var scooter: SavedScooter!
     private var center: FakeNoticeCenter!
     private var transports: [AlertSceneTransport] = []
-    /// The scene's charge: from 76% (a few minutes below 80%); the long test charges from 31%.
-    private var charge = SimulationScene.Charge(startPercent: 76, limit: 100)
+    /// The scene's charge rises ChargeAlertTests.pace times faster than the real charger (about 1% in 4 s instead of
+    /// 200 s): every simulated second runs the whole reading pipeline, so the class steps as few of them as it can. Times
+    /// the alerts themselves count (the alarm's minute and repeats, the three minutes off the charger, the reconnect
+    /// window) are unchanged.
+    static let pace = 50.0
+    /// A charge from `percent`, at the class's pace, up to 100%.
+    private static func charging(from percent: Double) -> SimulationScene.Charge {
+        SimulationScene.Charge(startPercent: percent, limit: 100, pace: pace)
+    }
+    /// The scene's charge: from 76% (a few percent below 80%); the long test charges from 31%.
+    private var charge = ChargeAlertTests.charging(from: 76)
     private var pid = "24182" // GT3 Max: no charge limit of its own
     private var inSight = false
     /// Whether a transport made from now on starts on the charger.
@@ -129,10 +138,19 @@ final class ChargeAlertTests: XCTestCase {
     private func run(_ ms: Int64, step: Int64 = 1_000) {
         var left = ms
         while left > 0 {
+            drainMain()
             clock.advance(step); left -= step
-            RunLoop.main.run(until: Date().addingTimeInterval(0.0005))
+            drainMain()
             hub.update()
         }
+    }
+
+    /// Runs what is queued on the main queue now (the hub's and the connection's `DispatchQueue.main.async` work, and
+    /// whatever that queues in turn) without waiting on the wall clock: a run loop pass with no timeout returns at once
+    /// when nothing is ready.
+    private func drainMain() {
+        var passes = 0
+        while passes < 100, CFRunLoopRunInMode(.defaultMode, 0, true) == .handledSource { passes += 1 }
     }
 
     @discardableResult
@@ -146,11 +164,12 @@ final class ChargeAlertTests: XCTestCase {
 
     private var percent: Int { transport.scene.batteryPercent }
 
-    /// Runs until the scene's battery reaches the level (or the time runs out), ten simulated seconds at a time: the
-    /// scene charges about 1% in 200 s, so stopping at the alert's level leaves its alarm's minute running.
-    private func charge(to level: Int, limitS: Int = 20_000) {
+    /// Runs until the scene's battery reaches the level (or the time runs out), a simulated second at a time: the scene
+    /// charges about 1% in 4 s, so it stops on the level's first reading, and an alert there has its alarm's minute
+    /// still to run.
+    private func charge(to level: Int, limitS: Int = 3_000) {
         var s = 0
-        while percent < level && s < limitS { run(10_000); s += 10 }
+        while percent < level && s < limitS { run(1_000); s += 1 }
     }
 
     private func alertsOn(notify: Bool = true, alarm: Bool = false, chargeAt: Int = 80, low: Bool = false) {
@@ -212,6 +231,8 @@ final class ChargeAlertTests: XCTestCase {
     }
 
     func testHomeCountsDownToTheAlertLevel() throws {
+        // The real charger's pace: a few minutes from 76% to the level, as Home counts them down.
+        charge = SimulationScene.Charge(startPercent: 76, limit: 100)
         alertsOn(chargeAt: 80)
         let c = try connect()
         run(30_000)
@@ -302,7 +323,7 @@ final class ChargeAlertTests: XCTestCase {
     // MARK: the charge alert out of sight
 
     func testChargeAlertAt80From31OutOfSightOnce() throws {
-        charge = SimulationScene.Charge(startPercent: 31, limit: 100)
+        charge = ChargeAlertTests.charging(from: 31)
         alertsOn()
         try connect()
         XCTAssertTrue(hub.watching, "a charge alert is armed for this charge")
@@ -326,7 +347,7 @@ final class ChargeAlertTests: XCTestCase {
         try connect()
         charge(to: 78)
         // The scooter keeps charging while the link is down: the reading after the reconnect is past the level.
-        charge = SimulationScene.Charge(startPercent: 84, limit: 100)
+        charge = ChargeAlertTests.charging(from: 84)
         transport.charge = charge
         transport.drop()
         XCTAssertNil(center.delivered[alertId])
@@ -344,13 +365,13 @@ final class ChargeAlertTests: XCTestCase {
         try connect()
         charge(to: 78)
         transport.pluggedIn = false
-        run(10 * 60_000)
+        run(ChargeAlertPolicy.STOP_MS + 60_000)
         XCTAssertNil(center.delivered[alertId])
         XCTAssertFalse(hub.watching, "charging seen off for more than three minutes ends the charge")
     }
 
     func testAChargeFirstSeenAboveTheLevelNeverAlerts() throws {
-        charge = SimulationScene.Charge(startPercent: 85, limit: 100)
+        charge = ChargeAlertTests.charging(from: 85)
         alertsOn()
         try connect()
         run(60_000)
@@ -384,7 +405,7 @@ final class ChargeAlertTests: XCTestCase {
         let adds = center.adds
         // Volt ends (iOS ends it out of sight) and is opened again on the same charge.
         model.connection?.close()
-        charge = SimulationScene.Charge(startPercent: 83, limit: 100)
+        charge = ChargeAlertTests.charging(from: 83)
         makeModel(storage: storage, secrets: secrets)
         try connect()
         run(60_000)
@@ -397,7 +418,7 @@ final class ChargeAlertTests: XCTestCase {
     private func reconnect(at percent: Double, pluggedIn: Bool) throws {
         model.connection?.close()
         run(2_000)
-        charge = SimulationScene.Charge(startPercent: percent, limit: 100)
+        charge = ChargeAlertTests.charging(from: percent)
         plugged = pluggedIn
         if let t = transports.last { t.charge = charge; t.pluggedIn = pluggedIn }
         _ = model.connect(scooter.id)
@@ -470,7 +491,7 @@ final class ChargeAlertTests: XCTestCase {
         XCTAssertEqual(center.delivered[alertId]?.sound, false, "Stop keeps the Notify me notice, silent")
         // Another charge, then the swipe: gone, kept or not.
         model.connection?.close(); run(4 * 60_000)
-        charge = SimulationScene.Charge(startPercent: 76, limit: 100); transport.charge = charge
+        charge = ChargeAlertTests.charging(from: 76); transport.charge = charge
         try connect()
         charge(to: 80)
         XCTAssertTrue(hub.sounding)

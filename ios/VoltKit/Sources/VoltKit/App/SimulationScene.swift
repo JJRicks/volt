@@ -18,7 +18,12 @@ public final class SimulationScene {
         public var startPercent: Double
         /// The scooter's charge limit (status byte 31): charging stops there.
         public var limit: Int
-        public init(startPercent: Double = 74.2, limit: Int = 80) { self.startPercent = startPercent; self.limit = limit }
+        /// How many times faster than the real charger the battery rises each simulated second (1, the default, is the
+        /// charger's real shape). Tests that charge across many percent use more, so they step fewer simulated seconds.
+        public var pace: Double
+        public init(startPercent: Double = 74.2, limit: Int = 80, pace: Double = 1) {
+            self.startPercent = startPercent; self.limit = limit; self.pace = pace
+        }
     }
 
     public let scooter: SimulatedScooter
@@ -96,7 +101,8 @@ public final class SimulationScene {
     public func step() {
         tick += 1
         if charging {
-            let step = battery < 99 ? chargeAmps / (Self.ratedAh * 3600) * 100 : 1 / Self.FINISH_SECONDS
+            let real: Double = battery < 99 ? chargeAmps / (Self.ratedAh * 3600) * 100 : 1 / Self.FINISH_SECONDS
+            let step: Double = real * charge.pace
             battery = min(Double(limit), battery < 99 ? min(99, battery + step) : battery + step)
         }
         refreshReplies()
