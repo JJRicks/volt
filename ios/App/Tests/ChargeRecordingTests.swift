@@ -111,6 +111,7 @@ final class ChargeRecordingTests: XCTestCase {
     private func makeModel() -> AppModel {
         let m = AppModel(storage: storage, secrets: secrets, settings: settings,
                          makeScheduler: { [unowned self] in self.clock }, policyClock: clock, ridesRoot: root)
+        historyOffIfListed(m)
         m.makeTransport = { [unowned self] id, _ in
             let saved = self.model?.store.scooters.first { $0.id == id } ?? self.scooter!
             let t = ChargingTransport(scheduler: self.clock, charge: self.charge, candidate: ScooterCandidate(peripheralID: saved.peripheralID!))

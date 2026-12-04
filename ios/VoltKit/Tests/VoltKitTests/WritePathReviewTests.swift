@@ -83,7 +83,7 @@ final class WritePathReviewTests: XCTestCase {
         clock.advance(50)
         XCTAssertEqual(scooter.changes.count, 1)
         session.linkLost()
-        XCTAssertEqual(recorder.outcomes, [.notConfirmed(feature: "lock", lastRead: nil)])
+        XCTAssertEqual(recorder.outcomes, [.notConfirmed(feature: "lock", lastRead: nil, logged: .INTERRUPTED)])
     }
 
     func testAWrittenChangeEndingWithCloseIsNotConfirmed() {
@@ -92,7 +92,45 @@ final class WritePathReviewTests: XCTestCase {
         clock.advance(50)
         XCTAssertEqual(scooter.changes.count, 1)
         session.close()
-        XCTAssertEqual(recorder.outcomes, [.notConfirmed(feature: "lock", lastRead: nil)])
+        XCTAssertEqual(recorder.outcomes, [.notConfirmed(feature: "lock", lastRead: nil, logged: .INTERRUPTED)])
+    }
+
+    /// The command log keeps Android's rules (CommandLog.expired and closed): an acknowledged change with no readback is
+    /// unconfirmed, never a timeout; one never acknowledged times out, or is interrupted when the session ends first.
+    func testTheCommandLogTellsAnAcknowledgedChangeFromAnUnansweredOne() throws {
+        func logged(_ outcome: ChangeOutcome) -> CommandLog.Outcome? { CommandLog.command(for: outcome, wallMs: 1)?.outcome }
+        // Acknowledged, then nothing more from the scooter: no readback in the window.
+        var (session, scooter, recorder, clock) = open()
+        guard case .sent = session.lock(false) else { return XCTFail("unlock refused") }
+        clock.advance(100)
+        scooter.silent = true
+        clock.advance(Session.changeTimeoutMs)
+        XCTAssertEqual(recorder.outcomes, [.notConfirmed(feature: "lock", lastRead: nil, logged: .UNCONFIRMED)])
+        XCTAssertEqual(logged(try XCTUnwrap(recorder.outcomes.first)), .UNCONFIRMED)
+        // Acknowledged, then the link ends before the readback.
+        (session, scooter, recorder, clock) = open()
+        _ = session.lock(false)
+        clock.advance(100)
+        session.linkLost()
+        XCTAssertEqual(recorder.outcomes, [.notConfirmed(feature: "lock", lastRead: nil, logged: .UNCONFIRMED)])
+        // Never acknowledged: a timeout in the window, an interruption when the link ends first.
+        (session, scooter, recorder, clock) = open(configure: { $0.acknowledgesChanges = false })
+        _ = session.lock(false)
+        clock.advance(Session.changeTimeoutMs + 100)
+        XCTAssertEqual(recorder.outcomes, [.notConfirmed(feature: "lock", lastRead: nil, logged: .TIMEOUT)])
+        XCTAssertEqual(logged(try XCTUnwrap(recorder.outcomes.first)), .TIMEOUT)
+        (session, scooter, recorder, clock) = open(configure: { $0.acknowledgesChanges = false })
+        _ = session.lock(false)
+        clock.advance(50)
+        session.linkLost()
+        XCTAssertEqual(logged(try XCTUnwrap(recorder.outcomes.first)), .INTERRUPTED)
+        // Read back as another value: that value goes in the log.
+        (session, scooter, recorder, clock) = open(configure: { $0.appliesChanges = false })
+        _ = session.lock(false)
+        clock.advance(Session.changeTimeoutMs + 500)
+        let command = try XCTUnwrap(CommandLog.command(for: try XCTUnwrap(recorder.outcomes.first), wallMs: 1))
+        XCTAssertEqual(command.outcome, .READBACK_OTHER)
+        XCTAssertNotNil(command.read)
     }
 
     func testAChangeThatNeverWentOutIsCancelled() {
@@ -117,7 +155,7 @@ final class WritePathReviewTests: XCTestCase {
         _ = session.lock(false)
         clock.advance(Session.changeTimeoutMs + 500)
         XCTAssertEqual(session.state, .failed(.changeNotConfirmed))
-        XCTAssertEqual(recorder.outcomes, [.notConfirmed(feature: "lock", lastRead: 1)])
+        XCTAssertEqual(recorder.outcomes, [.notConfirmed(feature: "lock", lastRead: 1, logged: .READBACK_OTHER)])
         XCTAssertEqual(recorder.requestsFromCallback.count, 1)
         guard case .refused = recorder.requestsFromCallback[0] else { return XCTFail("a change was admitted during teardown") }
         XCTAssertEqual(scooter.changes.count, 1)

@@ -105,10 +105,15 @@ struct RootView: View {
 
     var body: some View {
         AreaRegistry.shared.wrapRoot(AnyView(
-            NavigationStack(path: $router.path) {
-                HomeScreen()
-                    .navigationDestination(for: Route.self) { AreaRegistry.shared.view(for: $0) }
+            VStack(spacing: 0) {
+                // The simulation's band above every page (MainActivity's shell), outside the pages' scroll.
+                if model.connection?.isSimulated == true { SimulationBand(exit: { model.exitSimulation() }) }
+                NavigationStack(path: $router.path) {
+                    HomeScreen()
+                        .navigationDestination(for: Route.self) { AreaRegistry.shared.view(for: $0) }
+                }
             }
+            .background(VoltPalette.background.ignoresSafeArea())
             .modifier(AppSettingsRoot())
         ))
         .environmentObject(router)

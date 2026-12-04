@@ -25,8 +25,8 @@ public enum SetupFlow {
         case none
         /// A private backup's text was recognised (OnboardingScreen: onboarding_identity_backup_owner).
         case backupOwner
-        /// A shared rider's key: Android takes it (role 1); the iPhone's owner check has no role yet, so it refuses.
-        case sharedUnsupported
+        /// A private backup's text for a shared rider (onboarding_identity_backup_shared): taken as role 1.
+        case backupShared
         /// Not a key (onboarding_identity_hex_only).
         case hexOnly
     }
@@ -39,6 +39,9 @@ public enum SetupFlow {
         public let status: Status
         /// The key Save and continue keeps (twelve upper-case hex digits), or nil when Save is off.
         public let key: String?
+        /// Its role (OwnerIdentityParser's): 0 the owner, 1 a shared rider, saved with the scooter and sent at the owner
+        /// check (Protocol.auth's role), as Android's ScooterProfiles.create(name, identity, role).
+        public let role: Int
     }
 
     /// enterIdentity's update(): Save works once the text parses; a recognised backup says so; anything else that
@@ -47,10 +50,9 @@ public enum SetupFlow {
         let step = OwnerIdentityParser.identityStep(raw)
         let parsed = step.parsed
         var status = Status.none
-        if let parsed, !step.typing { status = parsed.role == 1 ? .sharedUnsupported : .backupOwner }
+        if let parsed, !step.typing { status = parsed.role == 1 ? .backupShared : .backupOwner }
         else if !step.typing && !JavaChars.trim(JavaChars.units(raw)[...]).isEmpty { status = .hexOnly }
-        let usable = parsed != nil && parsed!.role == 0 ? parsed!.identity : nil
-        return Identity(display: step.display, invalid: step.invalid, status: status, key: usable)
+        return Identity(display: step.display, invalid: step.invalid, status: status, key: parsed?.identity, role: parsed?.role ?? 0)
     }
 
     /// A QR code's text, read by the camera: it goes into the identity step exactly as typed or pasted text does,

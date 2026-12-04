@@ -2,8 +2,7 @@
 // ride records, the Record ride tile (RideRecordTile), Connect to record while the scooter isn't ready, the totals
 // (RideTotalsView), and the three most recent rides, with Android's placeholder rows while they load.
 //
-// Left out until the iPhone has it: the live card's chart (Power, Speed, Voltage, Battery). Ride backups opens Back up
-// & restore with Rides chosen (BackupFlow).
+// Ride backups opens Back up & restore with Rides chosen (BackupFlow).
 
 import SwiftUI
 import VoltKit
@@ -83,7 +82,7 @@ private struct RidePageBody: View {
     var body: some View {
         VoltPage(title: L.ridePage, page: HubPages.ride) {
             if let active = rides.active {
-                LiveRideCard(ride: active, latest: rides.latestPoint, error: L.ridePaused(rides.pause, full: true) ?? rides.recordingError, units: units,
+                LiveRideCard(ride: active, latest: rides.latestPoint, trend: rides.liveTrend, error: L.ridePaused(rides.pause, full: true) ?? rides.recordingError, units: units,
                              disconnected: !linkUp, phone: model.phone, end: { rides.stop() },
                              reconnect: { if let id = model.activeScooter?.id { model.connect(id) } },
                              openNotes: { ride in notesFor = NotesTarget(ride: ride) })
@@ -210,11 +209,12 @@ enum RideColors {
 
 /// The live recording card (RidesScreen's activeCard): the recording dot and "Recording · name" in the danger colour, the
 /// time, distance, power now, energy and the battery's change (with its battery glyph), the phone-sensor icons, the gap
-/// and recovered chips and the coverage, the error line, Reconnect, and Notes beside End.
+/// and recovered chips and the coverage, the error line, the live chart, Reconnect, and Notes beside End.
 struct LiveRideCard: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let ride: RideStore.Summary
     let latest: RideStore.Point?
+    var trend: [RideStore.Point] = []
     let error: String?
     let units: String
     let disconnected: Bool
@@ -276,6 +276,8 @@ struct LiveRideCard: View {
                 Text(error).font(VoltType.caption.font).foregroundStyle(RidingColors.danger)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            // The chosen reading's chart (the chips, then 180 dp of chart).
+            RideLiveChartView(trend: trend, units: units)
             if disconnected {
                 Button(action: reconnect) { RideIconLabel(title: L.rideReconnect, glyph: "bluetooth") }
                     .buttonStyle(VoltSecondaryButtonStyle())
@@ -385,7 +387,7 @@ struct RideTotalsTiles: View {
     /// Nil before the width is known (the first pass): the widest rung.
     private func chosen() -> RideTotalsLadder.Choice? {
         guard width > 0 else { return nil }
-        let caption = VoltType.caption.uiFont(typeSize), big = VoltType.tileValue.uiFont(typeSize)
+        let caption = VoltType.caption.uiFont(typeSize), big = VoltType.tileValue.uiFont(typeSize), small = Self.unitSpec.uiFont(typeSize)
         return RideTotalsLadder.choose(dual: units == "dual") { index in
             let rung = RideTotalsLadder.rungs[index]
             let columns = CGFloat(rung[RideTotalsLadder.columns])
@@ -393,19 +395,19 @@ struct RideTotalsTiles: View {
             let look = Look(short: rung[RideTotalsLadder.shortLabels] == 1, twoLines: rung[RideTotalsLadder.twoLines] == 1,
                             stacked: rung[RideTotalsLadder.stacked] == 1, wrap: false)
             return (0..<RideTotals.periods).allSatisfy { i in
-                content(i, look, caption: caption, big: big) + 2 * Self.pad <= column
+                content(i, look, caption: caption, big: big, small: small) + 2 * Self.pad <= column
             }
         }
     }
 
     /// RideTotalsView.Tiles.fits: the widest line of one tile at a rung.
-    private func content(_ i: Int, _ look: Look, caption: UIFont, big: UIFont) -> CGFloat {
+    private func content(_ i: Int, _ look: Look, caption: UIFont, big: UIFont, small: UIFont) -> CGFloat {
         let p = totals?[i]
         var widest = Self.measure(L.rideTotalsLabel(i, short: look.short), caption)
         if look.stacked {
-            widest = max(widest, Self.measure(value(p, units: "mi"), big), Self.measure(metric(p) ?? "", big))
+            widest = max(widest, Self.measureValue(p, units: "mi", big, small), Self.measureMetric(p, big, small))
         } else {
-            widest = max(widest, Self.measure(value(p, units: units), big))
+            widest = max(widest, Self.measureValue(p, units: units, big, small))
         }
         widest = max(widest, Self.measure(detail(p, twoLines: look.twoLines), caption))
         if look.twoLines, let p, p.rides > 0 { widest = max(widest, Self.measure(L.rideTime(p.elapsedMs), caption)) }
@@ -416,16 +418,61 @@ struct RideTotalsTiles: View {
         ceil((text as NSString).size(withAttributes: [.font: font]).width)
     }
 
+    /// RideTotalsView.styled: the text outside the numbers (the unit, the space before it, the partial mark) at 11.5 in
+    /// the value's weight and muted, the numbers in the value's size and colour. Same text style as the value, so both
+    /// grow together, as Android's two sp sizes do.
+    static let unitSpec = VoltTypeSpec(VoltType.tileValue.weight, CGFloat(RideTotals.unitTextSp), VoltType.tileValue.style)
+
+    /// The distance as a tile shows it: styled, or the plain dash (loading, unmeasured).
+    private static func shown(_ p: RideTotals.Period?, units: String) -> RideFormatted? { p.flatMap { RideTotals.shownDistance($0, units: units) } }
+
+    private static func measureValue(_ p: RideTotals.Period?, units: String, _ big: UIFont, _ small: UIFont) -> CGFloat {
+        guard let f = shown(p, units: units) else { return measure(p == nil ? L.noReading : L.rideTotalsDistanceNone, big) }
+        return measureStyled(f, big, small)
+    }
+
+    private static func measureMetric(_ p: RideTotals.Period?, _ big: UIFont, _ small: UIFont) -> CGFloat {
+        guard let p, RideTotals.distance(p) != .UNMEASURED, let f = shown(p, units: "km") else { return 0 }
+        return measureStyled(f, big, small)
+    }
+
+    private static func measureStyled(_ f: RideFormatted, _ big: UIFont, _ small: UIFont) -> CGFloat {
+        let text = NSMutableAttributedString(string: f.text, attributes: [.font: big])
+        for span in f.outsideNumbers { text.addAttribute(.font, value: small, range: NSRange(location: span.lowerBound, length: span.count)) }
+        return ceil(text.size().width)
+    }
+
+    private static func styled(_ f: RideFormatted) -> AttributedString {
+        var text = AttributedString(f.text)
+        text.font = VoltType.tileValue.font
+        text.foregroundColor = VoltPalette.text
+        let utf16 = f.text.utf16
+        for span in f.outsideNumbers {
+            guard let from = utf16.index(utf16.startIndex, offsetBy: span.lowerBound, limitedBy: utf16.endIndex),
+                  let to = utf16.index(utf16.startIndex, offsetBy: span.upperBound, limitedBy: utf16.endIndex),
+                  let lower = AttributedString.Index(from, within: text), let upper = AttributedString.Index(to, within: text) else { continue }
+            text[lower..<upper].font = unitSpec.font
+            text[lower..<upper].foregroundColor = VoltPalette.muted
+        }
+        return text
+    }
+
+    /// A tile's distance line: styled, or the dash in the value's size.
+    private func valueText(_ p: RideTotals.Period?, units: String) -> Text {
+        if let f = Self.shown(p, units: units) { return Text(Self.styled(f)) }
+        return Text(p == nil ? L.noReading : L.rideTotalsDistanceNone).font(VoltType.tileValue.font).foregroundColor(VoltPalette.text)
+    }
+
     private func tile(_ i: Int, _ look: Look, column: CGFloat?) -> some View {
         let p = totals?[i]
         let lines: Int? = look.wrap ? nil : 1
         return VStack(alignment: .leading, spacing: 0) {
             Text(L.rideTotalsLabel(i, short: look.short)).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
                 .lineLimit(lines)
-            Text(value(p, units: look.stacked ? "mi" : units)).font(VoltType.tileValue.font).foregroundStyle(VoltPalette.text)
+            valueText(p, units: look.stacked ? "mi" : units)
                 .lineLimit(lines).padding(.top, 6)
-            if look.stacked, let km = metric(p) {
-                Text(km).font(VoltType.tileValue.font).foregroundStyle(VoltPalette.text).lineLimit(lines).padding(.top, 2)
+            if look.stacked, let p, RideTotals.distance(p) != .UNMEASURED {
+                valueText(p, units: "km").lineLimit(lines).padding(.top, 2)
             }
             Text(detail(p, twoLines: look.twoLines)).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
                 .lineLimit(lines).padding(.top, 5)
@@ -441,24 +488,6 @@ struct RideTotalsTiles: View {
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(VoltPalette.surface))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken(p, L.rideTotalsLabel(i)))
-    }
-
-    /// The kilometres line of a stacked tile; nil for an unmeasured period (its one dash stands alone).
-    private func metric(_ p: RideTotals.Period?) -> String? {
-        guard let p else { return nil }
-        switch RideTotals.distance(p) {
-        case .NO_RIDES, .UNMEASURED: return nil
-        default: return value(p, units: "km")
-        }
-    }
-
-    private func value(_ p: RideTotals.Period?, units: String) -> String {
-        guard let p else { return L.noReading }
-        switch RideTotals.distance(p) {
-        case .NO_RIDES, .UNMEASURED: return L.rideTotalsDistanceNone
-        case .PARTIAL: return L.rideTotalsDistancePartial(RideText.distance(p.km, units: units, decimals: 1).text)
-        case .MEASURED: return RideText.distance(p.km, units: units, decimals: 1).text
-        }
     }
 
     /// RideTotalsView.detailText: "2 rides · 36m", or the count alone with the time on its own line (TWO_LINES).
@@ -538,7 +567,7 @@ struct RecentRidesSection: View {
         switch rides.history {
         case .loading: return ""
         case .unreadable: return L.ridesUnreadable
-        case .loaded: return L.ridesCount(saved)
+        case .loaded: return RideHistoryText.historyCount(saved, storedBytes: rides.storedBytes)
         }
     }
 }

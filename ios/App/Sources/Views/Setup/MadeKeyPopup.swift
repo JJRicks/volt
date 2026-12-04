@@ -62,10 +62,40 @@ struct MadeKeyPromptHost: ViewModifier {
     }
 
     static func due(_ s: SavedScooter, key: String, settings: UserDefaults) -> Bool {
+        // A made key given to a restored profile: not before the scooter accepted it (its kept serial says nothing).
+        if (settings.stringArray(forKey: awaitingKey) ?? []).contains(s.id.uuidString) { return false }
         let prefs = Prefs(UserDefaultsPrefStorage(settings))
         let record = NewOwnerKey.PrefRecords(prefs).get(NewOwnerKey.key(s.id.uuidString))
         return SetupFlow.madeKeyDue(record: record, profileId: s.id.uuidString, key: key, savedAddress: s.hardwareAddress,
                                     serial: s.serial, shownFor: prefs.get(PrefsRegistry.Onboarding.madeKeyShown))
+    }
+
+    /// The made keys given to restored profiles that no owner check accepted yet (madeForKeyless).
+    static let awaitingKey = "setup_made_key_awaiting"
+
+    /// A new made key under an existing profile: its shown marker from an earlier key goes, and its popup waits for the
+    /// scooter to accept it (accepted).
+    static func newKey(_ id: UUID, settings: UserDefaults) {
+        let prefs = Prefs(UserDefaultsPrefStorage(settings))
+        if prefs.get(PrefsRegistry.Onboarding.madeKeyShown) == id.uuidString { prefs.set(PrefsRegistry.Onboarding.madeKeyShown, nil) }
+        var ids = settings.stringArray(forKey: awaitingKey) ?? []
+        if !ids.contains(id.uuidString) { ids.append(id.uuidString); settings.set(ids, forKey: awaitingKey) }
+    }
+
+    /// The owner check passed: a made key waiting for it may have its popup.
+    static func accepted(_ id: UUID, settings: UserDefaults) {
+        guard var ids = settings.stringArray(forKey: awaitingKey), let i = ids.firstIndex(of: id.uuidString) else { return }
+        ids.remove(at: i)
+        settings.set(ids, forKey: awaitingKey)
+    }
+
+    /// A key that isn't Volt's made key replaced the profile's (a pending key passed): its made-key record and shown
+    /// marker go, so no write-down popup ever shows for an imported or typed key.
+    static func retired(_ id: UUID, settings: UserDefaults) {
+        let prefs = Prefs(UserDefaultsPrefStorage(settings))
+        _ = try? NewOwnerKey.PrefRecords(prefs).write(NewOwnerKey.key(id.uuidString), nil)
+        if prefs.get(PrefsRegistry.Onboarding.madeKeyShown) == id.uuidString { prefs.set(PrefsRegistry.Onboarding.madeKeyShown, nil) }
+        accepted(id, settings: settings)
     }
 
     static func recordShown(_ id: UUID, settings: UserDefaults) {

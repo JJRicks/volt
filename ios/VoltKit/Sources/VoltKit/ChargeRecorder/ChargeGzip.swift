@@ -60,6 +60,63 @@ enum ChargeGzip {
         return Data(plain)
     }
 
+    /// The first `count` bytes of a saved journal's plain text, read and inflated only as far as they need (Java's
+    /// ChargeSessionStore.open read into a short buffer): a few kilobytes of the file, whatever its length. Nil when the
+    /// file can't be read, its gzip header or deflate stream is bad, or it ends before `count` bytes of a compressed text
+    /// (Java's EOFException); a plain file shorter than `count` is all of it.
+    static func head(_ url: URL, count: Int) -> [UInt8]? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let first = try? handle.read(upToCount: 10 + MAX_COMMENT + 1 + 4096) ?? Data() else { return nil }
+        if !compressed(first) { return Array(first.prefix(count)) }
+        let bytes = [UInt8](first)
+        guard bytes.count >= 10, bytes[2] == 8 else { return nil }
+        let flags = bytes[3]
+        if flags & 0xe0 != 0 { return nil }
+        var index = 10
+        if flags & 0x04 != 0 { // FEXTRA
+            guard index + 2 <= bytes.count else { return nil }
+            index += 2 + Int(bytes[index]) | Int(bytes[index + 1]) << 8
+        }
+        for flag in [UInt8(0x08), 0x10] where flags & flag != 0 { // FNAME, FCOMMENT
+            while index < bytes.count && bytes[index] != 0 { index += 1 }
+            index += 1
+        }
+        if flags & 0x02 != 0 { index += 2 } // FHCRC
+        guard index <= bytes.count else { return nil }
+        var stream = z_stream()
+        guard inflateInit2_(&stream, -15, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { return nil }
+        defer { inflateEnd(&stream) }
+        var pending = Array(bytes[index...])
+        var output: [UInt8] = []
+        while output.count < count {
+            if pending.isEmpty {
+                guard let more = try? handle.read(upToCount: 4096), !more.isEmpty else { return nil }
+                pending = [UInt8](more)
+            }
+            var out = [UInt8](repeating: 0, count: count - output.count)
+            var consumed = 0, produced = 0
+            let status = pending.withUnsafeMutableBufferPointer { input in
+                out.withUnsafeMutableBufferPointer { o -> Int32 in
+                    stream.next_in = input.baseAddress
+                    stream.avail_in = uInt(input.count)
+                    stream.next_out = o.baseAddress
+                    stream.avail_out = uInt(o.count)
+                    let status = zlib.inflate(&stream, Z_NO_FLUSH)
+                    consumed = input.count - Int(stream.avail_in)
+                    produced = o.count - Int(stream.avail_out)
+                    return status
+                }
+            }
+            output.append(contentsOf: out[0..<produced])
+            pending.removeFirst(consumed)
+            if status == Z_STREAM_END { break }
+            if status != Z_OK && status != Z_BUF_ERROR { return nil }
+            if consumed == 0 && produced == 0 && !pending.isEmpty { return nil }
+        }
+        return output
+    }
+
     /// A gzip file whose header holds the comment; any gzip reader reads it.
     static func write(_ plain: Data, comment: String) -> Data? {
         guard let text = comment.data(using: .isoLatin1), text.count < MAX_COMMENT else { return nil }

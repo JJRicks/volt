@@ -71,7 +71,8 @@ extension AppModel {
 
     /// ScooterService.diagnosticsBundle: the file a report email attaches, or nil when it would carry a private value
     /// (or can't be built). Main thread; it reads only what is in memory and the small log and crash files.
-    func diagnosticsFile() -> String? {
+    /// report: the compatibility report this file goes with (its email), else the connection's last finished check.
+    func diagnosticsFile(report: CompatibilityReport? = nil) -> String? {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         let c = connection
         let simulated = c?.isSimulated == true && c?.phase != .closed
@@ -83,7 +84,7 @@ extension AppModel {
         bundle.app(versionCode: AppModel.buildNumber, installer: AppModel.installSource).phoneState(diagnosticsDevice())
         bundle.settings(settings.dictionaryRepresentation(), profileId: selected?.id.uuidString)
             .scooterSetup(diagnosticsSetup())
-            .report(nil)
+            .report((report ?? c?.compatibilityReport())?.tree)
             .connections(events, loaded: connectionLog.loaded, healthy: connectionLog.storageHealthy)
             .commands(commandLog.snapshot(), loaded: commandLog.loaded, healthy: commandLog.storageHealthy)
             .readings(live?.metrics ?? [], nowElapsedMs: live?.nowMs ?? 0)
@@ -92,10 +93,16 @@ extension AppModel {
             .chargeSchedule(chargeSchedule.controller.diagnostics())
         var recordings = DiagnosticsBundle.Recordings()
         recordings.nowWallMs = now
-        let root = RideController.applicationSupport()
+        // The folders the recorders use (Application Support, or a test's own root).
+        let root = rides.root
         recordings.rideFolder = root.appendingPathComponent("rides"); recordings.phoneRideFolder = root.appendingPathComponent("phone-rides")
-        recordings.chargeFolder = root.appendingPathComponent("charge-recordings")
-        recordings.rides = rides.history == .loaded ? rides.rides : nil
+        recordings.chargeFolder = charges.root.appendingPathComponent("charge-recordings")
+        // The summaries in memory, the ride recording now first (RideStore.listCached keeps the active ride's live summary
+        // with the finished ones), so the newest age is that ride's.
+        if rides.history == .loaded {
+            let active = rides.active
+            recordings.rides = (active.map { [$0] } ?? []) + rides.rides.filter { $0.id != active?.id }
+        }
         recordings.rideActive = rides.recording
         recordings.chargeActive = charges.recording
         recordings.chargeActiveSamples = Int64(charges.active?.samples ?? -1)
