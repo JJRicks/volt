@@ -171,6 +171,12 @@ public final class Telemetry {
     /// Each read's last response status (-1: a reply without one), in first-seen order.
     public var statuses: [(cmd: Int, status: Int)] { statusOrder.map { ($0, responseStatuses[$0]!) } }
 
+    /// Telemetry.frames with Telemetry.statuses (Data's Diagnostics): each read's last payload, status byte first, in
+    /// first-seen order. Only read commands are ever kept (accept), never credentials or PIN.
+    public var diagnosticFrames: [StatsDiagnostics.Frame] {
+        statusOrder.compactMap { cmd in rawFrames[cmd].map { StatsDiagnostics.Frame(cmd: cmd, status: responseStatuses[cmd], bytes: $0) } }
+    }
+
     /// Whether the connected model's settings byte 1 is its acceleration setting (ModelRegistry.settingsByteIsAcceleration).
     public func setSettingsByteIsAcceleration(_ acceleration: Bool) { settingsByteIsAcceleration = acceleration }
 

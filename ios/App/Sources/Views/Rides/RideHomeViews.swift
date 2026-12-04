@@ -4,153 +4,148 @@
 import SwiftUI
 import VoltKit
 
-/// While a ride records (and the charging view isn't up, which wins: HomeMoment.choose), Home's top shows it: the dot
-/// and "Recording" with "Started 9:24 AM" (or the link's problem in orange), the recording's time in large figures,
-/// then Trip and Battery. A tap opens the Ride page, where End is: the moment adds no way to end a ride (RecordingView).
-/// Its speed ribbon, the range cell and Open riding mode wait for riding mode (ride-screens-STATE.md).
+/// While a ride records (and the charging view isn't up, which wins: HomeMoment.choose), Home's top shows it
+/// (RecordingView): the dot and "Recording" with "Started 9:24 AM" (or the link's problem in orange), the recording's
+/// time in large figures, this ride's speed so far, Trip, Battery and Range, and Open riding mode, sized by
+/// RecordingFit.layout to fill the top area. A tap opens the Ride page, where End is: the moment adds no way to end a ride.
 struct HomeRecordingMoment: View {
-    /// The top area's height: the moment fills it, its spare room shared between its gaps (RecordingFit.spread).
+    /// The top area's height: the moment fills it (RecordingFit.layout).
     var area: CGFloat = 0
+    /// Volt's text size times the system's (TopArea's text scale).
+    var textScale: Float = 1
     @EnvironmentObject private var model: AppModel
-    var body: some View { MomentContent(rides: model.rides, model: model, area: area) }
+    var body: some View { MomentContent(rides: model.rides, model: model, area: area, textScale: textScale) }
 }
 
 private struct MomentContent: View {
     @ObservedObject var rides: RideController
     let model: AppModel
     let area: CGFloat
-    /// The moment's own height without the spread (its parts and their usual gaps).
-    @State private var natural: CGFloat = 0
+    let textScale: Float
+    @EnvironmentObject private var router: Router
+    @State private var width: CGFloat = 0
+    /// The recording's own points (RideStore.trend), read every RIBBON_EVERY_MS while the moment shows, and when.
+    @State private var points: [RideStore.Point]? = nil
+    @State private var pointsRide: String? = nil
+    @State private var readWall: Int64 = 0
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
     @AppStorage(PrefsRegistry.App.homeMomentRecording.name) private var momentOn = true
 
     var body: some View {
         if momentOn, let ride = rides.active {
-            NavigationLink(value: Route.ride) {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    moment(ride, nowWall: Int64(context.date.timeIntervalSince1970 * 1000))
+            ZStack(alignment: .topLeading) {
+                Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                if width > 0 {
+                    // Ticks on the recording's second (RecordingFit.untilNextSecond: its start, plus the slack).
+                    let tick = Date(timeIntervalSince1970: Double(ride.startWallMs + RecordingFit.TICK_SLACK_MS) / 1000)
+                    TimelineView(.periodic(from: tick, by: 1)) { context in
+                        moment(ride, nowWall: Int64(context.date.timeIntervalSince1970 * 1000))
+                    }
                 }
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("home-recording")
+            .frame(height: area, alignment: .top)
+            .task(id: ride.id) { await follow(ride.id) }
+        }
+    }
+
+    /// Reads the ribbon's points now and every RIBBON_EVERY_MS while the moment shows (RecordingView.setTrend).
+    private func follow(_ id: String) async {
+        while !Task.isCancelled {
+            let load = rides.loadTrend(id) { loaded in
+                points = loaded
+                pointsRide = id
+                readWall = Int64(Date().timeIntervalSince1970 * 1000)
+            }
+            try? await Task.sleep(nanoseconds: UInt64(RecordingFit.RIBBON_EVERY_MS) * 1_000_000)
+            if Task.isCancelled { load.cancel() }
         }
     }
 
     private func moment(_ ride: RideStore.Summary, nowWall: Int64) -> some View {
+        let m = RecordingMomentFacts(model: model, ride: ride, nowWall: nowWall, units: units)
+        let ribbonWidth = Float(width) - Float(RecordingFit.RIBBON_END_DP)
+        let trace = pointsRide == ride.id ? RecordingFit.trace(points, startWallMs: ride.startWallMs, nowWallMs: max(readWall, ride.startWallMs),
+                                                              columns: RecordingFit.columns(widthDp: ribbonWidth)) : nil
+        return RecordingMomentBody(ride: ride, area: area, width: width, textScale: textScale, nowWall: nowWall, problem: m.problem,
+                                   problemShort: m.problemShort, started: m.started, look: m.look, readings: m.readings,
+                                   names: RecordingMomentFacts.names, speedNow: m.speedNow, trace: trace, spoken: m.spoken,
+                                   openRide: { router.path.append(.ride) },
+                                   openRiding: { RidingHost.shared.open(model) })
+    }
+}
+
+/// What the recording moment shows now (RecordingView.bind): the look, the head row's words, the three readings, the
+/// speed now and the description, from the recording, the link and the parked card's readings.
+struct RecordingMomentFacts {
+    /// The readings' and the ribbon's names, each full then short: Trip, Battery, Range, the ribbon's label.
+    static var names: [[String]] { [[L.rideMomentTrip], [L.rideMomentBattery], L.rideMomentRange, L.rideMomentSpeed] }
+
+    let look: RecordingPill.Look
+    let problem: String?
+    let problemShort: String?
+    let started: String
+    let readings: [RecordingReading]
+    let speedNow: String?
+    let spoken: String
+
+    init(model: AppModel, ride: RideStore.Summary, nowWall: Int64, units: String) {
+        let rides = model.rides
         let f = model.rideFacts()
+        let link = RecordingMomentFacts.link(f, model.connection?.phase)
+        let off = f.link.switchedOff
         // HubText.recordingPaused before a link problem: while saving is paused, that matters most.
         let paused: String? = L.ridePaused(rides.pause, full: true)
         let pausedShort: String? = L.ridePaused(rides.pause, full: false)
-        let problem: String? = paused ?? linkProblem(f)
-        let problemShort: String? = pausedShort ?? problem
-        let elapsed = max(ride.elapsedMs, nowWall - ride.startWallMs)
-        let trip = ride.distanceKm.map { RideText.distance($0, units: units).text } ?? L.noReading
+        let elapsed = RecordingFit.elapsedMs(ride, nowWall)
+        look = RecordingFit.look(elapsed, link, off: off, paused: paused != nil)
+        let linkWords: String? = off ? L.rideScooterOff : link == .RECONNECTING ? L.rideReconnecting : link == .NOT_CONNECTED ? L.rideNotConnected : nil
+        problem = paused ?? (look == .RECORDING_PROBLEM ? linkWords : nil)
+        problemShort = pausedShort ?? (off && problem != nil ? L.off : problem)
+        started = L.rideStarted(RideFormat.timeOfDay(ride.startWallMs, use24: RideFormat.uses24Hour()))
         let readings = model.connection?.readings
-        let battery = readings?.batteryPercent.map { L.percentText(String($0)) } ?? L.noReading
-        let batteryLive = readings?.batteryLive ?? false
-        let started = L.rideStarted(RideFormat.timeOfDay(ride.startWallMs, use24: RideFormat.uses24Hour()))
-        // RecordingFit.layout's end: the room the area has under the moment is shared between that room and the gaps
-        // between its parts (here the head, the time and the readings: two gaps, no ribbon or button yet), so it never
-        // ends in one blank band.
-        let room = Int((area - natural).rounded(.down))
-        let fit = RecordingFit.spread(bottom: max(0, room), ribbon: 0, gaps: 2)
-        let each = CGFloat(fit.spread)
-        return VStack(alignment: .leading, spacing: 8) {
-            // RecordingFit.headLadder: whole; the short words; then "Recording" dropped (a problem or pause keeps its words
-            // beside the dot), never cut.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    dot(problem)
-                    label
-                    Spacer(minLength: 8)
-                    side(problem ?? started, problem: problem != nil)
-                }
-                if let problemShort {
-                    HStack(spacing: 8) {
-                        dot(problem)
-                        label
-                        Spacer(minLength: 8)
-                        side(problemShort, problem: true)
-                    }
-                }
-                HStack(spacing: 8) {
-                    dot(problem)
-                    if let problemShort { side(problemShort, problem: true) } else { label }
-                    Spacer(minLength: 0)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) { dot(problem); label }
-                    if let problemShort {
-                        Text(problemShort).font(VoltType.caption.font).foregroundStyle(RideColors.orange)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-            Text(RideFormat.clock(elapsed))
-                .font(VoltType.heroPercent.font).monospacedDigit().foregroundStyle(VoltPalette.text)
-                .lineLimit(1).minimumScaleFactor(0.6)
-                .padding(.top, each)
-            VStack(alignment: .leading, spacing: 8) {
-                Divider()
-                HStack(alignment: .top) {
-                    cell(L.rideMomentTrip, trip, live: f.link.recordsReadings)
-                    cell(L.rideMomentBattery, battery, live: batteryLive)
-                }
-                Divider()
-            }
-            .padding(.top, each)
-        }
-        .padding(.vertical, 6)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height - 2 * each } action: { natural = $0 }
-        .padding(.bottom, CGFloat(max(0, fit.bottom)))
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L.rideMomentSpoken(elapsed, problem: problem,
-                                               readings: [(L.rideMomentTrip, trip == L.noReading ? "" : trip),
-                                                          (L.rideMomentBattery, spokenBattery(battery, live: batteryLive))]))
+        let usable = { (km: Double?) -> Double? in km.flatMap { $0.isFinite ? $0 : nil } }
+        // Trip as the saved ride and Just back show it (one decimal); Battery and Range as the parked card does.
+        let km = usable(ride.distanceKm)
+        let trip = RecordingReading(value: km.map { RideText.distance($0, units: units, decimals: 1) },
+                                    shorter: km.flatMap { units == "dual" ? RideText.distance($0, units: "mi", decimals: 1) : nil }, live: true)
+        let level = readings?.batteryPercent.map { max(0, min(100, $0)) }
+        let battery = RecordingReading(value: level.map { RideFormatted.whole(L.percentText(String($0))) }, shorter: nil,
+                                       live: readings?.batteryLive ?? false)
+        let rangeKm = usable(readings?.range.raw)
+        let range = RecordingReading(value: rangeKm.map { RangeFigure.approx($0, units: units) },
+                                     shorter: rangeKm.flatMap { units == "dual" ? RangeFigure.approxPrimary($0, units: units) : nil },
+                                     live: readings?.range.live ?? false)
+        self.readings = [trip, battery, range]
+        // The speed now beside the ribbon's label, in the first unit: only a reading riding mode would still show.
+        let ageMs = rides.clock.nowMs - f.speedMs
+        let speedKmh = readings?.speed.raw
+        let shown = speedKmh != nil && f.speedMs > 0 && RecordingFit.speedNowShown(
+            live: readings?.speed.live ?? false, capturedWallMs: nowWall - ageMs, wallNowMs: nowWall,
+            linkGood: link == .CONNECTED && !off, paused: paused != nil)
+        speedNow = shown ? speedKmh.map { L.rideMomentSpeedNow(RideText.speed($0, units: units == "dual" ? "mi" : units).text) } : nil
+        let rangeSpoken = rangeKm.map { L.rideMomentAbout(RangeFigure.of($0, units: units).text) }
+        spoken = L.rideMomentSpoken(elapsed, problem: problem, readings: [
+            (L.rideMomentTrip, trip.value?.text ?? ""),
+            (L.rideMomentBattery, RecordingMomentFacts.stale(battery.value?.text, live: battery.live)),
+            (L.rideMomentRange[0], RecordingMomentFacts.stale(rangeSpoken, live: range.live))])
     }
 
-    /// A dimmed (last known) level says so, as Home's battery card does (L.staleAccessibility).
-    private func spokenBattery(_ battery: String, live: Bool) -> String {
-        guard battery != L.noReading else { return "" }
+    /// A dimmed (last known) reading says so, as Home's battery card does (L.staleAccessibility).
+    private static func stale(_ value: String?, live: Bool) -> String {
+        guard let value, !value.isEmpty else { return "" }
         let stale: String = L.staleAccessibility(live: live, hasValue: true)
-        return stale.isEmpty ? battery : TextCatalog.string("riding_reading_spoken", battery, stale)
+        return stale.isEmpty ? value : TextCatalog.string("riding_reading_spoken", value, stale)
     }
 
-    private func dot(_ problem: String?) -> some View {
-        Circle().strokeBorder(VoltPalette.accent, lineWidth: problem == nil ? 0 : 2)
-            .background(Circle().fill(problem == nil ? VoltPalette.accent : .clear))
-            .frame(width: 12, height: 12)
-    }
-    private var label: some View {
-        Text(L.rideRecordingState).font(VoltType.cardHeading.font).foregroundStyle(VoltPalette.accentText)
-            .lineLimit(1).fixedSize()
-    }
-    private func side(_ text: String, problem: Bool) -> some View {
-        Text(text).font(VoltType.caption.font)
-            .foregroundStyle(problem ? RideColors.orange : VoltPalette.muted).lineLimit(1)
-    }
-
-    /// HubText.recordingProblem: the scooter off, reconnecting, or not connected; nil while the link is up.
-    private func linkProblem(_ f: RideController.Facts) -> String? {
-        if f.link.switchedOff { return L.rideScooterOff }
-        if f.link.connected { return nil }
-        guard let phase = model.connection?.phase else { return L.rideNotConnected }
+    /// RidingFocus.Link for the moment: connected, reconnecting, or not connected.
+    static func link(_ f: RideController.Facts, _ phase: ScooterConnection.Phase?) -> RidingFocus.Link {
+        if f.link.connected { return .CONNECTED }
+        guard let phase else { return .NOT_CONNECTED }
         switch phase {
-        case .searching, .connecting, .reconnecting, .checkingOwner, .opening: return L.rideReconnecting
-        default: return L.rideNotConnected
+        case .searching, .connecting, .reconnecting, .checkingOwner, .opening: return .RECONNECTING
+        default: return .NOT_CONNECTED
         }
-    }
-
-    // RecordingView's Battery is the scooter's level now (battery_percent), taken with its live flag from the same
-    // DashboardReadings Home's battery card shows: the last level stays (dimmed) through a link loss.
-
-    private func cell(_ name: String, _ value: String, live: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(name).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
-            Text(value).font(VoltType.tileValue.font).foregroundStyle(live ? VoltPalette.text : VoltPalette.stale).lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

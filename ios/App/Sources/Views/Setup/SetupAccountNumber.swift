@@ -230,20 +230,26 @@ enum AccountKeyPick {
 
 extension SetupConnectView {
     /// Setup's pick, on the account number route, of a scooter Volt already has saved (AccountKeyPick): the same key
-    /// says so and connects it; a different accepted key is refused with words; an unfinished one takes the key the
-    /// pending way. Nil, with the words in session.error, when nothing connects.
-    static func accountPick(_ s: ScanSighting, _ pick: AccountKeyPick, key: String, model: AppModel, session: SetupSession) -> SavedScooter? {
-        let name = model.displayName(pick.scooter)
-        let own = unaccepted(session.createdID, model: model)?.id
-        switch AccountKeyPick.add(s, key: key, name: session.name, model: model, excluding: own) {
-        case .success(let scooter):
-            if case .same = pick { session.notice = SetupText.accountAlready(name) }
-            session.scooterID = scooter.id
-            model.connect(scooter.id, addPick: s.id, fresh: true)
-            return scooter
-        case .failure(let why):
-            session.error = why.text
+    /// says so and connects it; a different accepted key is refused with words; one that never passed (or none) takes
+    /// the key through keyUpdate's pending way (#756: this setup's own scooter released, Try again offers the key
+    /// again, a key already waiting replaced only once the owner confirmed it saved). Nil, with the words in
+    /// session.error, when nothing connects.
+    static func accountPick(_ s: ScanSighting, _ pick: AccountKeyPick, key: String, model: AppModel, session: SetupSession,
+                            pendingKeySaved: Bool) -> SavedScooter? {
+        switch pick {
+        case .same(let saved):
+            release(model: model, session: session)
+            session.notice = SetupText.accountAlready(model.displayName(saved))
+            session.scooterID = saved.id
+            model.connect(saved.id, addPick: s.id, fresh: true)
+            return saved
+        case .different(let saved):
+            session.error = SetupText.accountOtherKey(model.displayName(saved))
             return nil
+        case .unfinished:
+            guard let scooter = keyUpdate(s, key: key, model: model, session: session, pendingKeySaved: pendingKeySaved) else { return nil }
+            AppBackupStorage.keyRouteSaved(defaults: model.settings, scooter.id, route: KeyRoute.ACCOUNT_ID)
+            return scooter
         }
     }
 }

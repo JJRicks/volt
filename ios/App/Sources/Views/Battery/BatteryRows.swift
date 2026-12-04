@@ -265,7 +265,7 @@ private struct ChargerSheet: View {
                 Picker(L.chargerRow, selection: Binding(get: { chosen?.rawValue ?? "" }, set: { raw in
                     connection.setChosenCharger(ChargeSessionStore.Charger(rawValue: raw))
                     dismiss()
-                })) {
+                }).ticking()) {
                     Text(L.chargerAuto).tag("")
                     Text(L.chargerStock).tag(ChargeSessionStore.Charger.stock.rawValue)
                     Text(L.chargerHighSpeed).tag(ChargeSessionStore.Charger.highSpeed.rawValue)

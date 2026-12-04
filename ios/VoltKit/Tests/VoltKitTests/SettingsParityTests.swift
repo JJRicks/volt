@@ -85,10 +85,13 @@ final class SettingsParityTests: XCTestCase {
             }
             XCTAssertEqual(AppLanguages.choices(statuses), p["choices"] as? [Int], name)
             XCTAssertEqual(AppLanguages.inProgress(statuses), p["inProgress"] as? [Int], name)
+            XCTAssertEqual(AppLanguages.offered(statuses), p["offered"] as? Bool, name)
         }
         // Today's iPhone: English is the one finished language; the other ten are In progress.
         XCTAssertEqual(AppLanguages.choices(AppLanguages.iosStatuses()), [0])
         XCTAssertEqual(AppLanguages.inProgress(AppLanguages.iosStatuses()).count, 10)
+        // English only today: no Language row on the iPhone (LanguageSheet.offered).
+        XCTAssertFalse(AppLanguages.offered())
     }
 
     func testLanguageValues() throws {

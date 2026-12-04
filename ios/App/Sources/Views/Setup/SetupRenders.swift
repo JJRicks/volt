@@ -9,6 +9,10 @@
 //   setup-done | setup-done-made                            You're connected (a typed key, a made key)
 //   setup-key                                               the made-key popup counting down (-voltMadeKeySaved YES: after a save)
 //   setup-find                                              Find it nearby's list (-voltFindConfirm YES: the confirmation)
+//   setup-path-rerun                                        the path page opened again from My scooters (Cancel)
+//   setup-owner-file | setup-owner-file-found               Import your owner file: none chosen, a made-up file picked
+//   setup-connect-cancelled                                 Find your scooter after Cancel (Try again)
+//   setup-settings-checklist | setup-bluetooth-refused      Settings with no scooter (the checklist), and with Bluetooth refused
 //   setup-account | setup-account-invalid                   Use your NAVEE account number: a synthetic number, a refused one
 //   setup-account-already | setup-account-other | setup-account-refused
 //                                                           Find your scooter after it: the key Volt has, a different saved
@@ -70,6 +74,7 @@ enum SetupRenders {
             let s = SavedScooter(name: "Commuter", peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01",
                                  advertisedPid: "25382", serial: "N2538000US0000001")
             model.store.put(s)
+            try? model.keys.save(made ? madeKey : demo, for: s.id)
             if made { session.renderMade(madeKey) }
             session.scooterID = s.id
             // The popup is the setup-key render's: here it was shown already.
@@ -86,6 +91,29 @@ enum SetupRenders {
             model.store.put(s)
             model.select(s.id)
             router.path = [.setup(.done)]
+        case "setup-path-rerun":
+            router.path = [.settings, .scooters]
+            SetupSession.open(router: router, rerun: true)
+        case "setup-owner-file", "setup-owner-file-found":
+            SetupSession.open(router: router, rerun: false, then: .ownerFile, path: .ownerFile)
+            if screen == "setup-owner-file-found", let file = SetupOwnerFile.read(Data(ownerFileText.utf8)) {
+                SetupOwnerFileView.take(file, session: session)
+            }
+        case "setup-connect-cancelled":
+            session.identityText = demo
+            let s = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:01", advertisedPid: "25382")
+            model.store.put(s)
+            try? model.keys.save(demo, for: s.id)
+            model.makeTransport = { _, _ -> ConnectionTransport in SetupStalledTransport() }
+            session.scooterID = s.id
+            model.connect(s.id)
+            model.disconnect()
+            router.path = [.setup(.path), .setup(.identity), .setup(.connect)]
+        case "setup-settings-checklist":
+            router.path = [.settings]
+        case "setup-bluetooth-refused":
+            model.bluetooth.showAvailability(.unauthorized)
+            router.path = [.settings]
         case "setup-find":
             // A saved scooter whose address changed: its old address isn't heard; the UT5 MAX nearby can be it, the
             // other two models are hidden and counted.
@@ -130,6 +158,12 @@ enum SetupRenders {
             router.path = [.add, .addKey(picked.id), .addAccount(picked.id)]
         default: break
         }
+    }
+
+    /// An owner setup file (ScooterProfiles.privateBackup's format), made up around the demo key.
+    static var ownerFileText: String {
+        "{\"format\": \"navee-offline-owner-v1\", \"name\": \"Commuter\", \"owner_" + "identity\": \""
+            + RenderSetup.demoKey.replacingOccurrences(of: " ", with: "") + "\", \"role\": 0}"
     }
 
     /// A private backup's text, made up around the demo key (OwnerIdentityParser's capture fields).

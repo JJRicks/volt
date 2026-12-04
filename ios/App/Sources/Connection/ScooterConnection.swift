@@ -80,8 +80,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             // Readings are live only while the session is open: leaving .ready dims them at once.
             if phase == .ready || oldValue == .ready { refresh() }
             if phase == .checkingOwner { armOwnerCheckDeadline() }
+            if let line = ScooterConnection.eventLine(phase) { noteEvent(line) } // Data › Diagnostics' events
         }
     }
+    /// BleController's event list (Data › Diagnostics' Recent connection events): memory only, the last 180.
+    @Published private(set) var events = DiagnosticsEventLog()
     @Published private(set) var readings = DashboardReadings.empty
     /// When the scooter last sent anything this app saw (wall clock), for "last seen".
     @Published private(set) var lastSeen: Date?
@@ -148,7 +151,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private var opened = false
     /// The last session's readings, kept after it ends so they stay on screen (dimmed) while reconnecting.
     private var telemetry: Telemetry?
-    private var driveModeProduct = 0
+    private(set) var driveModeProduct = 0
     private var powerSign = PowerSign()
     private var deadlineToken = 0
     /// Every lock and control change goes through here, to Session.lock and Session.change (the gate and readback).
@@ -179,6 +182,14 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     var onChangeFinished: ((Session, ChangeOutcome) -> Void)?
     /// Hears each change's frame as it goes out (the charge schedule's `sent`).
     var onChangeSent: ((Session, MutationFrame) -> Void)?
+    /// Keep the scooter on while charging hears every finished change too (its own writes' outcomes; KeepOnHub).
+    var onKeepOnFinished: ((Session, ChangeOutcome) -> Void)?
+    /// Told the feature of every change the owner makes that the gate admits, sent or already set (BleController's
+    /// onUserChange): Keep the scooter on lets the rider's own lock duration win.
+    var onRiderChange: ((String) -> Void)?
+    /// The charging view's time left (to the limit when there is one, else to 100%), in minutes: Home's keep-on
+    /// suggestion compares the lock duration with it (DashboardScreen's minutesLeft).
+    private(set) var minutesLeft: Double?
     /// The session clock (readings' updatedMs and the estimator use it).
     var nowMs: Int64 { scheduler.nowMs }
     /// The model facts the charging view needs, from the open session's descriptor.
@@ -586,6 +597,55 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     func sessionEvent(_ s: Session, _ text: String) {
         log.info("\(text, privacy: .public)")
+        noteEvent(text)
+    }
+
+    // MARK: Data › Diagnostics
+
+    func noteEvent(_ text: String) { events.add(text, wallMs: Int64(Date().timeIntervalSince1970 * 1000)) }
+
+    /// A phase's event line, in BleController's English (its events aren't translated either).
+    static func eventLine(_ phase: Phase) -> String? {
+        switch phase {
+        case .idle: return nil
+        case .waitingForBluetooth: return "Waiting for Bluetooth"
+        case .searching: return "Searching"
+        case .connecting: return "Connecting"
+        case .checkingOwner: return "Checking the owner key"
+        case .opening: return "Owner authenticated locally"
+        case .ready: return "Connected"
+        case .reconnecting: return "Reconnecting"
+        case .stopped: return "Stopped"
+        case .closed: return "Disconnected"
+        }
+    }
+
+    /// The last payload of each read (Telemetry.frames), status byte first; sensitive commands are never kept.
+    var diagnosticFrames: [StatsDiagnostics.Frame] { telemetry?.diagnosticFrames ?? [] }
+    /// Every reading of this connection's telemetry, for Export's fields.
+    var diagnosticMetrics: [Metric] { telemetry?.metrics ?? [] }
+
+    /// When each read last answered (its response_xx reading's session time), for the Refresh's wait.
+    var diagnosticAnswers: [String: Int64] {
+        var out: [String: Int64] = [:]
+        for m in telemetry?.metrics ?? [] where m.key.hasPrefix("response_") { out[m.key] = m.updatedMs }
+        return out
+    }
+
+    /// The session clock (SessionScheduler.nowMs).
+    var sessionNowMs: Int64 { scheduler.nowMs }
+    /// The session clock when lastSeen was taken: with it, each live reading's wall time is fixed (Data's charts add a
+    /// live point once, by its own time).
+    private(set) var lastSeenSessionMs: Int64 = 0
+
+    /// Diagnostics' Refresh (BleController.refresh(true)): the whole read bundle again. The asked time, or nil when
+    /// nothing was sent (no open session).
+    @discardableResult
+    func refreshDiagnostics() -> Int64? {
+        guard phase == .ready, let session else { return nil }
+        session.readBundleNow()
+        catchUp()
+        return scheduler.nowMs
     }
 
     func sessionChangeSent(_ s: Session, _ frame: MutationFrame) { onChangeSent?(s, frame) }
@@ -593,6 +653,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     func sessionChangeFinished(_ s: Session, _ outcome: ChangeOutcome) {
         // The charge schedule's writes (ChargeScheduleHub) hear every outcome first; they match their own session.
         onChangeFinished?(s, outcome)
+        onKeepOnFinished?(s, outcome)
         // The panel's session, even when this connection already let it go (a change ends with its session).
         guard s === panel.session else { return }
         panel.finished(outcome, session: s)
@@ -610,11 +671,20 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         return request
     }
 
-    /// One control to one value the Controls page offers: Session.change, through the gate.
+    /// One control to one value the Controls page offers: Session.change, through the gate. `origin`: the owner's
+    /// (USER), or Keep the scooter on while charging's (AUTOMATIC_KEEP_ON, the lock duration only: BleController.setKeepOn).
     @discardableResult
-    func change(_ feature: String, to value: Int) -> ChangeRequest {
-        let request = panel.change(feature, to: value)
+    func change(_ feature: String, to value: Int, origin: MutationGate.Origin = .user) -> ChangeRequest {
+        let request = panel.change(feature, to: value, origin: origin)
+        if origin == .user { switch request { case .sent, .alreadySet: onRiderChange?(feature); default: break } }
         publishControls()
+        if case .sent = request {
+            // PendingControl: the row's spinner is due a second after the tap (and its backstop after LIMIT_MS), whether
+            // or not a frame arrives then; a look on the session's clock, so tests move it with their scheduler.
+            for delay in [PendingControl.delayMs, PendingControl.limitMs] {
+                scheduler.after(delay) { [weak self] in self?.publishControls() }
+            }
+        }
         catchUp()
         return request
     }
@@ -690,6 +760,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private func updateCharging(observe: Bool) {
         guard let telemetry, let estimator = chargeEstimator else {
             planningEstimate = nil
+            minutesLeft = nil
             shownEstimate = nil
             if charging != nil { charging = nil }
             return
@@ -704,6 +775,8 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let estimate = estimator.estimate(frame)
         planningEstimate = estimate.computed
         let shown = isSimulated ? estimate.computed : estimate.shown
+        let hasLimit = shown?.targetPercent.map { $0 < 100 } ?? false
+        minutesLeft = hasLimit ? shown?.remainingMinutesToLimit : shown?.remainingMinutesToFull
         shownEstimate = shown
         // The countdown to a charge alert's level (ScooterService.chargeAlertEstimate): only this estimate's target.
         let alert = chargeAlertLevel?(frame.soc).map { level -> ChargingEstimate.Result? in
@@ -744,6 +817,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         if let state = s.telemetry.metric("current_sign_state"), let n = state.numericValue, n.isFinite { powerSign.signState(n) }
         if let current = s.telemetry.number("current_a"), current.isFinite { powerSign.current(current) }
         lastSeen = Date()
+        lastSeenSessionMs = scheduler.nowMs
         if s.powerJudged { powerJudged = true }
         if s.power.lastPush > 0, s.power.lastPush != lastPushSeen { lastPushSeen = s.power.lastPush; onPush?() }
         keepLastKnown(force: false)
