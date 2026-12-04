@@ -14,6 +14,9 @@ struct RideGlyph: View {
     static let local: Set<String> = ["record", "stop", "note", "compare", "pin", "layers", "motion", "map", "fit", "center", "minus",
                                      "plus", "wave"]
 
+    /// Whether a key is drawn as Android draws it (RidesScreen's own set or Ui's), not VoltLineIcon's circle stand-in.
+    static func draws(_ key: String) -> Bool { local.contains(key) || VoltLineIcon.drawn.contains(key) }
+
     var body: some View {
         if RideGlyph.local.contains(key) {
             Canvas { context, canvas in RideGlyph.draw(key, in: &context, side: min(canvas.width, canvas.height)) }
@@ -137,6 +140,12 @@ struct RideSensorIconsView: View {
         case .dim: return RidingColors.dim
         }
     }
+}
+
+/// The ride the Notes sheet was opened for (recordingNotes keeps the summary it opened with).
+struct NotesTarget: Identifiable {
+    let ride: RideStore.Summary
+    var id: String { ride.id }
 }
 
 /// RidesScreen.recordingNotes: "Notes for <name>", the notes box (3 to 8 lines, the hint "Mode, route, load…") and Cancel

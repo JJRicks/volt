@@ -172,6 +172,22 @@ final class RideHistoryTests: XCTestCase {
         XCTAssertEqual(rides.active?.label, "Live one")
     }
 
+    /// #768 F04: every ride-details tile glyph (the journey and energy tiles, and Phone & route's GPS distance and
+    /// Ascent / descent) is one Android draws, never the circle stand-in.
+    func testEveryRideDetailsTileGlyphIsDrawn() throws {
+        try seed(1)
+        open()
+        let ride = try XCTUnwrap(rides.rides.first)
+        var keys: [String] = []
+        for units in ["mi", "km", "dual"] {
+            let d = RideHistoryText.details(ride, units: units, temperature: "c")
+            keys += (d.journey + d.energyTiles).map(\.glyph)
+        }
+        keys += PhoneRouteText.glyphs
+        XCTAssertTrue(keys.contains("hill"))
+        for key in Set(keys) { XCTAssertTrue(RideGlyph.draws(key), "\(key) falls back to a circle") }
+    }
+
     /// The live card's Notes (recordingNotes): Save writes the recording's notes and the card's summary shows them; a
     /// ride that is no longer the recording gets "Ride ended · notes not saved" and nothing is written.
     func testNotesSaveOnlyWhileTheSameRideRecords() throws {

@@ -78,6 +78,7 @@ private struct RidePageBody: View {
     let ready: Bool
     let simulating: Bool
     let linkUp: Bool
+    @State private var notesFor: NotesTarget?
 
     var body: some View {
         VoltPage(title: L.ridePage, page: HubPages.ride) {
@@ -85,7 +86,7 @@ private struct RidePageBody: View {
                 LiveRideCard(ride: active, latest: rides.latestPoint, error: L.ridePaused(rides.pause, full: true) ?? rides.recordingError, units: units,
                              disconnected: !linkUp, phone: model.phone, end: { rides.stop() },
                              reconnect: { if let id = model.activeScooter?.id { model.connect(id) } },
-                             saveNotes: { ride, text in RidePageContent.saveNotes(rides, ride, text) })
+                             openNotes: { ride in notesFor = NotesTarget(ride: ride) })
             }
             // The two equal tiles, 8 dp apart, as tall as the taller one.
             HStack(alignment: .top, spacing: 8) {
@@ -115,6 +116,11 @@ private struct RidePageBody: View {
         }
         .navigationTitle("")
         .onAppear { rides.open() }
+        // On the page, not the card: a ride that ends while the sheet is open (a charger plugged in) keeps the draft, and
+        // Save then says "Ride ended · notes not saved", as Android's dialog does.
+        .sheet(item: $notesFor) { target in
+            RideNotesSheet(ride: target.ride) { text in RidePageContent.saveNotes(rides, target.ride, text) }
+        }
     }
 
     private func tapRecord() { RidePageContent.recordTapped(model) }
@@ -215,21 +221,11 @@ struct LiveRideCard: View {
     var phone: PhoneSensors?
     let end: () -> Void
     let reconnect: () -> Void
-    var saveNotes: (RideStore.Summary, String) -> Void = { _, _ in }
-    @State private var notesFor: NotesTarget?
-
-    /// The ride the Notes sheet was opened for (recordingNotes keeps the summary it opened with).
-    struct NotesTarget: Identifiable {
-        let ride: RideStore.Summary
-        var id: String { ride.id }
-    }
+    var openNotes: (RideStore.Summary) -> Void = { _ in }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             card(nowWall: Int64(context.date.timeIntervalSince1970 * 1000))
-        }
-        .sheet(item: $notesFor) { target in
-            RideNotesSheet(ride: target.ride) { text in saveNotes(target.ride, text) }
         }
     }
 
@@ -299,7 +295,7 @@ struct LiveRideCard: View {
     }
 
     private var notesButton: some View {
-        Button { notesFor = NotesTarget(ride: ride) } label: {
+        Button { openNotes(ride) } label: {
             RideIconLabel(title: L.rideNotes, glyph: "note").lineLimit(1)
         }
         .buttonStyle(VoltSecondaryButtonStyle())

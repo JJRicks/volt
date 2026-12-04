@@ -11,6 +11,9 @@ public enum PhoneRouteText {
         public let tiles: [RideHistoryText.Tile]
     }
 
+    /// The two tiles' glyphs (RidesScreen.phoneRide): GPS distance's route and Ascent / descent's hill.
+    public static let glyphs = ["route", "hill"]
+
     public static func section(_ track: PhoneTrack, units: String) -> Section {
         let count = track.locationCount, dropped = track.rejectedLocationCount + track.rejectedElevationCount
         var caption = count == 0 ? TextCatalog.string("rides_gps_no_fixes")
@@ -19,8 +22,8 @@ public enum PhoneRouteText {
         let distance = RideHistoryText.distance(track.distanceMeters.map { $0 / 1000 }, units: units)
         let climb = (track.ascentMeters == nil ? "" : "≈") + height(track.ascentMeters, units: units) + " / " + height(track.descentMeters, units: units)
         return Section(title: TextCatalog.string("rides_phone_route"), caption: caption,
-                       tiles: [RideHistoryText.Tile(glyph: "route", label: TextCatalog.string("rides_tile_gps_distance"), value: distance),
-                               RideHistoryText.Tile(glyph: "hill", label: TextCatalog.string("rides_tile_ascent_descent"), value: climb)])
+                       tiles: [RideHistoryText.Tile(glyph: glyphs[0], label: TextCatalog.string("rides_tile_gps_distance"), value: distance),
+                               RideHistoryText.Tile(glyph: glyphs[1], label: TextCatalog.string("rides_tile_ascent_descent"), value: climb)])
     }
 
     /// RidesScreen.height: metres (km), feet (mi), or both (dual); "—" when unknown.
