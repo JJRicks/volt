@@ -291,6 +291,7 @@ final class AppModel: ObservableObject {
         c.onOdometer = { [weak maintenance] km, bits in maintenance?.observe(id.uuidString, km: km, bits: bits) }
         wireOffHold(c, id)
         wireOdometerCarry(c, id)
+        wireLearnedRange(c, id)
         wireIdentify(c) // Connection/AppModel+Identify.swift
         // Telemetry refresh, read at every poll tick (BleController.pollTick): BleController's recording flag is
         // isRecording() || isChargeRecording() || holding() (ScooterService.bleVisibility's argument).
