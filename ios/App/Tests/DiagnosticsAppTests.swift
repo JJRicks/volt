@@ -112,6 +112,23 @@ final class DiagnosticsAppTests: XCTestCase {
         XCTAssertNotNil(issue.file)
     }
 
+    /// A simulation that ended still names its model on Home: Report an issue marks that model as simulated, never as
+    /// the rider's scooter (#770 r1 F09).
+    func testAnEndedSimulationIsReportedAsSimulated() throws {
+        let c = model.startSimulation()
+        clock.advance(3_000); flushMain()
+        XCTAssertEqual(c.phase, .ready)
+        XCTAssertTrue(ReportDraft.issue(model).body.contains(" (simulated)"))
+        c.close()
+        XCTAssertEqual(c.phase, .closed)
+        let body = ReportDraft.issue(model).body
+        XCTAssertTrue(body.contains(" (simulated)"), body)
+        // Back on the saved scooter: its own model, unmarked.
+        model.exitSimulation()
+        flushMain(); clock.advance(3_000); flushMain()
+        XCTAssertFalse(ReportDraft.issue(model).body.contains("(simulated)"))
+    }
+
     /// Where Mail can't send, the share sheet gets the text and the file: a new snapshot each time (this write trapped
     /// before #770 r1's fix, so the fallback crashed whenever diagnostics were included).
     func testTheShareFallbackCarriesTheFile() throws {

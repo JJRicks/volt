@@ -34,8 +34,9 @@ struct ReportDraft: Identifiable, Hashable {
     /// Report an issue (IssueReport): Volt's and iOS's versions, the iPhone model and the selected scooter's model line.
     static func issue(_ model: AppModel) -> ReportDraft {
         let version = AppModel.appVersion
-        let c = model.connection
-        let simulated = c?.isSimulated == true && c?.phase != .closed
+        // The model line and its "(simulated)" mark come from the same connection: a simulation that ended still
+        // names its model on Home, so the report says it was simulated (Android's descriptor.simulated).
+        let simulated = model.homeConnection?.isSimulated == true
         let line = ModelRegistry.modelLineWithId(model.homeDescriptor)
         let body = IssueReport.body(appVersion: version, iosVersion: AppModel.iosVersion, phone: AppModel.phoneModel, scooterModel: line,
                                     simulated: simulated)
