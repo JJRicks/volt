@@ -92,7 +92,8 @@ extension AppModel {
     func wireSecurityNotices(_ c: ScooterConnection) {
         c.securityWatch = c.$securityMessage.compactMap { $0 }.sink { [weak self] text in
             guard let rides = self?.rides else { return }
-            HeldSecurityNotice.shared.show(text) { SecuritySection.announce($0, rides) }
+            // The connection publishes on the main thread (its words come from its own main-thread work).
+            MainActor.assumeIsolated { HeldSecurityNotice.shared.show(text) { SecuritySection.announce($0, rides) } }
         }
     }
 
