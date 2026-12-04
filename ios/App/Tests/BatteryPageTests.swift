@@ -139,6 +139,22 @@ final class BatteryPageTests: XCTestCase {
         XCTAssertEqual(ChargePanel.stepped(span, at: 50_000, forward: false, [a])?.inspectedTime, 1_000)
     }
 
+    /// Panel.onMeasure: the readings take the tallest cell the chosen lines can show, at least 120 dp, at most a quarter of
+    /// the room (half stays for the plot); the controls at most 150 dp or a quarter. Fixed for the lines, so the plot
+    /// never changes height as the cursor moves (#803 round 2).
+    func testTheExpandedReadingsKeepTheirHeight() {
+        XCTAssertEqual(ChargePanel.fullRoom(780), 702)
+        XCTAssertEqual(ChargePanel.readingsHeight(tallest: 90, fullHeight: 780), 120, "never under 120")
+        XCTAssertEqual(ChargePanel.readingsHeight(tallest: 160, fullHeight: 780), 160, "a wrapped estimate detail")
+        XCTAssertEqual(ChargePanel.readingsHeight(tallest: 400, fullHeight: 780), 176, "never over a quarter (large text)")
+        XCTAssertEqual(ChargePanel.readingsHeight(tallest: 160, fullHeight: 520), 111, "a short screen: the quarter wins")
+        XCTAssertEqual(ChargePanel.controlsHeight(780), 150)
+        XCTAssertEqual(ChargePanel.controlsHeight(520), 111)
+        let room = ChargePanel.fullRoom(520)
+        XCTAssertLessThanOrEqual(ChargePanel.readingsHeight(tallest: 999, fullHeight: 520) + ChargePanel.controlsHeight(520), room / 2 + 1,
+                                 "half the room stays for the plot")
+    }
+
     /// Panel's full: at least 520 dp, else the room there is (a phone on its side scrolls).
     func testTheExpandedChartUsesTheRoomThereIs() {
         XCTAssertEqual(ChargePanel.fullHeight(available: 780), 780)

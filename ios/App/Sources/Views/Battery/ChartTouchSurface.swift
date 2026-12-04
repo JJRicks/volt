@@ -3,7 +3,11 @@
 // axis, pans the span; two fingers pan, and pinch to zoom about their middle; a double tap fits the whole charge; a
 // mostly vertical one-finger drag is left to the page's scroll view. UIKit's recognizers, because SwiftUI's gestures
 // can't follow two fingers' middle on iOS 17. The chart's own recognizers work together; none of them runs alongside
-// the page's scrolling (Android's requestDisallowInterceptTouchEvent on down).
+// the page's scrolling (Android's requestDisallowInterceptTouchEvent on down), except the landing press, which only
+// reads where a finger came down.
+// The page's pan isn't made to wait for the two-finger recognizers: they stay possible while one finger is down, so a
+// one-finger vertical drag that starts on the chart could then never scroll the page. A staggered two-finger start that
+// begins as a vertical drag can still scroll it.
 
 import SwiftUI
 import UIKit
@@ -24,9 +28,13 @@ struct ChartTouchSurface: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UIView {
         let c = context.coordinator
-        let view = TouchView()
+        let view = UIView()
         view.backgroundColor = .clear
-        view.landed = { [weak c] point, taps in c?.landed(point, taps: taps) }
+        // A press of no duration: begins the moment a finger lands (Android's ACTION_DOWN), even inside the page's scroll
+        // view, which holds back touchesBegan for a moment.
+        let land = UILongPressGestureRecognizer(target: c, action: #selector(Coordinator.land(_:)))
+        land.minimumPressDuration = 0; land.cancelsTouchesInView = false; land.delaysTouchesBegan = false; land.delegate = c
+        c.landing = land
         let one = UIPanGestureRecognizer(target: c, action: #selector(Coordinator.one(_:)))
         one.minimumNumberOfTouches = 1; one.maximumNumberOfTouches = 1; one.delegate = c
         let two = UIPanGestureRecognizer(target: c, action: #selector(Coordinator.two(_:)))
@@ -35,25 +43,19 @@ struct ChartTouchSurface: UIViewRepresentable {
         pinch.delegate = c
         let double = UITapGestureRecognizer(target: c, action: #selector(Coordinator.double(_:)))
         double.numberOfTapsRequired = 2; double.delegate = c
-        for g in [one, two, pinch, double] as [UIGestureRecognizer] { view.addGestureRecognizer(g) }
+        for g in [land, one, two, pinch, double] as [UIGestureRecognizer] { view.addGestureRecognizer(g) }
         c.single = one
         return view
     }
 
     func updateUIView(_ view: UIView, context: Context) { context.coordinator.parent = self }
 
-    /// Says where a finger lands (and its tap count), as Android's ACTION_DOWN inspects at once.
-    final class TouchView: UIView {
-        var landed: ((CGPoint, Int) -> Void)?
-        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-            super.touchesBegan(touches, with: event)
-            if event?.allTouches?.count == 1, let touch = touches.first { landed?(touch.location(in: self), touch.tapCount) }
-        }
-    }
-
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var parent: ChartTouchSurface
         weak var single: UIPanGestureRecognizer?
+        weak var landing: UILongPressGestureRecognizer?
+        /// The landing touch's tap count (a double tap's second landing fits instead of inspecting).
+        private var taps = 1
         private var panningTime = false
         private var lastX: CGFloat = 0
         private var lastMiddle: CGFloat = 0
@@ -111,6 +113,15 @@ struct ChartTouchSurface: UIViewRepresentable {
 
         static func inspectsOnLanding(_ p: CGPoint, taps: Int, plot: CGRect) -> Bool { taps < 2 && !pansTime(startY: p.y, plot: plot) }
 
+        @objc func land(_ g: UILongPressGestureRecognizer) {
+            if g.state == .began, g.numberOfTouches == 1 { landed(g.location(in: g.view), taps: taps) }
+        }
+
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            if g === landing { taps = touch.tapCount }
+            return true
+        }
+
         @objc func double(_ g: UITapGestureRecognizer) { if g.state == .ended { parent.fit() } }
 
         /// A single-finger drag starts only when it's more sideways than up or down, so the page still scrolls.
@@ -123,7 +134,9 @@ struct ChartTouchSurface: UIViewRepresentable {
         /// Two fingers pan and pinch together; nothing of the chart's runs alongside another view's recognizer (the page's
         /// scrolling), so a pinch never also scrolls the page.
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-            Self.together(g, other, single: single)
+            // The landing press only reads where a finger came down: it never holds anything else back.
+            if g === landing || other === landing { return true }
+            return Self.together(g, other, single: single)
         }
 
         static func together(_ g: UIGestureRecognizer, _ other: UIGestureRecognizer, single: UIGestureRecognizer?) -> Bool {

@@ -667,6 +667,10 @@ struct ChargePanel: View {
     /// The full panel's span and cursor, handed back on close (the expanded dialog's dismiss).
     var handBack: ((RideChartViewport?, Int64?) -> Void)? = nil
     var opening: (RideChartViewport?, Int64?)? = nil
+    /// The full panel's height (Panel.onMeasure's): its controls and readings take shares of it.
+    var fullHeight: CGFloat = 0
+    /// The tallest cell the readings can show for the chosen lines (Panel.tallestCell), measured once per lines and width.
+    @State private var tallestCell: CGFloat = 0
 
     var body: some View {
         let data = ChargeChartData.build(session, fahrenheit: temperature == "f")
@@ -695,7 +699,7 @@ struct ChargePanel: View {
             // readings 104 dp.
             Group {
                 if full {
-                    ScrollView { controls(data, chosen) }.frame(height: 112)
+                    ScrollView { controls(data, chosen) }.frame(height: ChargePanel.controlsHeight(fullHeight))
                 } else {
                     controls(data, chosen)
                 }
@@ -723,9 +727,17 @@ struct ChargePanel: View {
                     }
                 }
             // Full screen: at least Panel's 104 dp, growing with the text so it never runs under the zoom row.
-            ReadingsAtCursor(series: shown, history: history, time: cursor ?? shown.first?.chart.values.last?.time ?? 0)
-                .frame(minHeight: full ? 104 : nil, alignment: .top)
-                .fixedSize(horizontal: false, vertical: full)
+            // Full screen (Panel.onMeasure): the readings scroll in what the tallest cell the chosen lines can show needs,
+            // at least 120 dp and at most a quarter, so the plot keeps its height as the cursor moves.
+            if full {
+                ScrollView {
+                    ReadingsAtCursor(series: shown, history: history, time: cursor ?? shown.first?.chart.values.last?.time ?? 0,
+                                     tallest: { tallestCell = $0 })
+                }
+                .frame(height: ChargePanel.readingsHeight(tallest: tallestCell, fullHeight: fullHeight))
+            } else {
+                ReadingsAtCursor(series: shown, history: history, time: cursor ?? shown.first?.chart.values.last?.time ?? 0)
+            }
             // The zoom row: 48 dp buttons sharing the width, 3 dp either side of each (Panel: −, Fit, +).
             HStack(spacing: 6) {
                 Button("−") { zoom(0.5, span) }.buttonStyle(VoltSecondaryButtonStyle())
@@ -777,6 +789,10 @@ struct ChargePanel: View {
         guard let next = ChargePanel.stepped(span, at: at, forward: forward, charts) else { return }
         viewport = next
         cursor = Int64(next.inspectedTime)
+        // As Android's description and TYPE_VIEW_SELECTED: the sample's time and the chosen lines' values.
+        let chosenNow = Set(chosenRaw.split(separator: ",").map(String.init))
+        let shown = ChargeChartData.build(session, fahrenheit: temperature == "f").filter { chosenNow.contains($0.key) && $0.chart.available }
+        UIAccessibility.post(notification: .announcement, argument: ReadingsAtCursor.spoken(shown, time: Int64(next.inspectedTime)))
     }
 
     /// The span after a step from `at` (nil: none to step to), its inspectedTime the sample's.
@@ -784,6 +800,15 @@ struct ChargePanel: View {
         var v = span
         v.inspectedTime = at.map(Double.init) ?? .nan
         return v.step(forward: forward, charts) ? v : nil
+    }
+
+    /// Panel.onMeasure's room: the height less the padding and the zoom row's 54 dp.
+    static func fullRoom(_ fullHeight: CGFloat) -> CGFloat { max(0, fullHeight - 24 - 54) }
+    /// The controls' scroll: at most 150 dp, at most a quarter of the room.
+    static func controlsHeight(_ fullHeight: CGFloat) -> CGFloat { min(150, (fullRoom(fullHeight) * 0.25).rounded()) }
+    /// The readings' scroll: the tallest cell, at least 120 dp, at most a quarter of the room (half stays for the plot).
+    static func readingsHeight(tallest: CGFloat, fullHeight: CGFloat) -> CGFloat {
+        min(max(120, tallest), (fullRoom(fullHeight) * 0.25).rounded())
     }
 
     /// The full-screen panel's height: the room there is, never under Panel's 520 dp minimum.
@@ -912,8 +937,9 @@ private struct ExpandedChargePanel: View {
             // fixed parts leave; shorter screens (a phone on its side) scroll.
             GeometryReader { geo in
                 ScrollView {
-                    ChargePanel(session: session, full: true, handBack: handBack, opening: opening)
-                        .frame(height: ChargePanel.fullHeight(available: geo.size.height))
+                    let height = ChargePanel.fullHeight(available: geo.size.height)
+                    ChargePanel(session: session, full: true, handBack: handBack, opening: opening, fullHeight: height)
+                        .frame(height: height)
                 }
             }
         }
@@ -1020,31 +1046,75 @@ private struct ReadingsAtCursor: View {
     let series: [ChargeChartData.Series]
     let history: [ChargeEstimateHistory.Point]
     let time: Int64
+    /// Told the tallest cell the chosen lines can show (Panel.tallestCell); nil where nothing asks.
+    var tallest: ((CGFloat) -> Void)? = nil
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 0) {
                 ForEach(series, id: \.key) { s in
                     let value = s.chart.sampleAt(Double(time))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(chargeSeriesMark(s.chart.index) + s.legend).font(VoltType.caption.font).foregroundStyle(VoltPalette.text).lineLimit(1)
-                        Text(reading(s, value)).font(VoltType.readingValue.font).foregroundStyle(VoltPalette.text).lineLimit(1)
-                        Text(value?.value == nil ? "—" : TextCatalog.string("stats_charge_sample_at", RideFormat.clock(value!.time)))
-                            .font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).lineLimit(1)
-                        if let value, s.key.hasPrefix("estimated_") || s.key.hasPrefix("limit_"), let e = estimate(at: value.time) {
-                            Text(provenance(e, limit: s.key.hasPrefix("limit_"))).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
-                                .frame(maxWidth: 260, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-                        }
+                    let detail: String? = value.flatMap { v in
+                        guard s.key.hasPrefix("estimated_") || s.key.hasPrefix("limit_"), let e = estimate(at: v.time) else { return nil }
+                        return provenance(e, limit: s.key.hasPrefix("limit_"))
                     }
-                    .frame(minWidth: 124, alignment: .leading)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .accessibilityElement(children: .combine)
+                    cell(mark: chargeSeriesMark(s.chart.index) + s.legend, reading: Self.reading(s, value),
+                         stamp: value?.value == nil ? "—" : TextCatalog.string("stats_charge_sample_at", RideFormat.clock(value!.time)), detail: detail)
+                        .accessibilityElement(children: .combine)
                 }
+            }
+        }
+        // The tallest cell, measured from the chosen lines' every possible detail (never the cells under the cursor), so
+        // the row's height changes only with the lines or the text size.
+        .background(alignment: .topLeading) {
+            if let tallest {
+                ZStack(alignment: .topLeading) {
+                    ForEach(Array(probeDetails.enumerated()), id: \.offset) { _, detail in
+                        cell(mark: series.first?.legend ?? "—", reading: "—", stamp: "—", detail: detail)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .hidden()
+                .accessibilityHidden(true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tallest($0) }
             }
         }
     }
 
-    private func reading(_ s: ChargeChartData.Series, _ value: RideChartData.Value?) -> String {
+    private func cell(mark: String, reading: String, stamp: String, detail: String?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(mark).font(VoltType.caption.font).foregroundStyle(VoltPalette.text).lineLimit(1)
+            Text(reading).font(VoltType.readingValue.font).foregroundStyle(VoltPalette.text).lineLimit(1)
+            Text(stamp).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).lineLimit(1)
+            if let detail {
+                Text(detail).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                    .frame(maxWidth: 260, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(minWidth: 124, alignment: .leading)
+        .padding(.horizontal, 10).padding(.vertical, 6)
+    }
+
+    /// Every detail the chosen estimate lines can show (each distinct saved estimate once), and none (the plain cell).
+    private var probeDetails: [String?] {
+        var out: [String?] = [nil], seen = Set<String>()
+        for s in series where s.key.hasPrefix("estimated_") || s.key.hasPrefix("limit_") {
+            for point in history {
+                guard let e = point.estimate else { continue }
+                let text = provenance(e, limit: s.key.hasPrefix("limit_"))
+                if seen.insert(text).inserted { out.append(text) }
+            }
+        }
+        return out
+    }
+
+    /// What VoiceOver says after stepping to a sample: its time, then each chosen line's value there.
+    static func spoken(_ series: [ChargeChartData.Series], time: Int64) -> String {
+        let values = series.map { s in L.labelValue(s.legend, reading(s, s.chart.sampleAt(Double(time)))) }
+        return ([TextCatalog.string("stats_charge_sample_at", RideFormat.clock(time))] + values).joined(separator: ", ")
+    }
+
+    private static func reading(_ s: ChargeChartData.Series, _ value: RideChartData.Value?) -> String {
         guard let value, let v = value.value, v.isFinite else { return "—" }
         if s.chart.unit == ChargeChartData.UNIT_TIME { return ChargeHistoryText.dateTime(ChargeChartMs.whole(v)) }
         return JavaFormat.fixed(v, abs(v) >= 100 ? 0 : 1) + " " + ChargeStatsUnit.symbol(s.chart.unit)
