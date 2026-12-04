@@ -237,8 +237,10 @@ struct RidingScreenCover: View {
     var body: some View {
         RidingView(model: model, leave: leave)
             // The ride messages and the too-short ride's Undo bar over riding mode, as Android's maybeShowUndoBar puts
-            // them over it (the cover would otherwise hide RootView's own).
-            .overlay(alignment: .bottom) { RideOverlay().padding(.bottom, 8) }
+            // them over it (the cover would otherwise hide RootView's own): the messages at the foot, the Undo bar at the
+            // top under the status bar (ShortRideUndoBar's atTop in riding mode).
+            .overlay(alignment: .bottom) { RideOverlay(parts: .messages).padding(.bottom, 8) }
+            .overlay(alignment: .top) { RideOverlay(parts: .undoAtTop) }
             .statusBarHidden(RidingBars.hidesStatusBar(hideStatusBar))
             .persistentSystemOverlays(.hidden)
     }

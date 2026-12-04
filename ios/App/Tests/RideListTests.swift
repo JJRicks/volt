@@ -146,4 +146,10 @@ final class RideListTests: XCTestCase {
         model.rides.loadThumbnails([id])
         XCTAssertEqual(model.rides.thumbnails[id], route)
     }
+
+    /// ShortRideUndoBar's sizes: at most 560 wide, 12 from the window's edge (the foot, or the status bar in riding
+    /// mode), 16 of travel.
+    func testUndoBarSizesAreAndroids() {
+        XCTAssertEqual([ShortRideUndoLayout.maxWidth, ShortRideUndoLayout.margin, ShortRideUndoLayout.travel], [560, 12, 16])
+    }
 }

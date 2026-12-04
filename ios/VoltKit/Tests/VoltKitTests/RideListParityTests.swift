@@ -120,4 +120,26 @@ final class RideListLogicTests: XCTestCase {
         XCTAssertEqual(RouteThumbnail.bytes(folder.appendingPathComponent("l0/f")), 100)
         XCTAssertEqual(RouteThumbnail.bytes(folder.appendingPathComponent("nothing")), 0)
     }
+
+    /// RideTotalsView.styled: everything outside the numbers (the space, the unit, the partial mark) takes 11.5 and the
+    /// muted colour; show() dashes only an unmeasured period (no rides reads "0.0 mi").
+    func testTotalsDistanceSpansAreAndroids() {
+        XCTAssertEqual(RideTotals.unitTextSp, 11.5)
+        var p = RideTotals.Period()
+        p.rides = 2; p.measured = 2; p.km = 19.79
+        let miles = RideTotals.shownDistance(p, units: "mi")!
+        XCTAssertEqual(miles.text, "12.3 mi")
+        XCTAssertEqual(miles.outsideNumbers, [4..<7])
+        let dual = RideTotals.shownDistance(p, units: "dual")!
+        XCTAssertEqual(dual.text, "12.3 mi / 19.8 km")
+        XCTAssertEqual(dual.outsideNumbers, [4..<10, 14..<17])
+        p.measured = 1
+        let partial = RideTotals.shownDistance(p, units: "km")!
+        XCTAssertEqual(partial.text, "≥19.8 km")
+        XCTAssertEqual(partial.outsideNumbers, [0..<1, 5..<8])
+        p.measured = 0
+        XCTAssertNil(RideTotals.shownDistance(p, units: "mi"), "unmeasured: the dash")
+        let none = RideTotals.shownDistance(RideTotals.Period(), units: "mi")!
+        XCTAssertEqual(none.text, "0.0 mi", "no rides: Android leaves the distance")
+    }
 }

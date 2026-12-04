@@ -114,10 +114,8 @@ public enum RouteThumbnail {
     static func javaDouble(_ field: Substring) -> Double? {
         var text = field.trimmingCharacters(in: CharacterSet(charactersIn: Unicode.Scalar(0)...Unicode.Scalar(32)))
         if let last = text.last, "dDfF".contains(last), text.count > 1 { text.removeLast() }
-        // Swift also reads "inf" and "nan" in any case; Java reads only "Infinity" and "NaN".
-        if text.lowercased().hasPrefix("inf") || text.lowercased().hasPrefix("+inf") || text.lowercased().hasPrefix("-inf") {
-            guard text.hasSuffix("Infinity") else { return nil }
-        }
+        // Swift also reads "inf" and "nan" spelled other ways than Java's "Infinity" and "NaN"; either way the value
+        // fails readThumb's range checks, as Java's does.
         return Double(text)
     }
 

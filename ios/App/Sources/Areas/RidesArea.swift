@@ -69,7 +69,8 @@ final class RidesArea: VoltArea {
             model.rides.open()
             router.path = [.ride, .recording]
         }
-        r.scene(where: { ($0.hasPrefix("rides-") && $0 != "rides-all") || $0 == "home-recording" || $0 == "home-undo" || $0 == "phone-sensors-recording" },
+        r.scene(where: { ($0.hasPrefix("rides-") && $0 != "rides-all") || $0 == "home-recording" || $0 == "home-undo" || $0 == "riding-undo"
+                         || $0 == "phone-sensors-recording" },
                 savedScooters: true, options: { screen in
             try? FileManager.default.removeItem(at: ridesRoot)
             return AreaRegistry.ModelOptions(ridesRoot: ridesRoot) { model in
@@ -94,13 +95,15 @@ final class RidesArea: VoltArea {
             var odometer = 12_340
             let pushes = Timer(timeInterval: 1, repeats: true) { _ in
                 odometer += 1
-                transport?.ride(speedTenths: s == "home-undo" ? 0 : 184, odometerTenths: odometer)
+                transport?.ride(speedTenths: s == "home-undo" || s == "riding-undo" ? 0 : 184, odometerTenths: odometer)
                 model.rides.linkChanged()
             }
             RunLoop.main.add(pushes, forMode: .common)
             func at(_ seconds: Double, _ work: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work) }
-            if s.hasPrefix("rides-recording") || s == "home-recording" || s == "home-undo" || s == "phone-sensors-recording" { at(1.5) { model.rides.start() } }
-            if s == "home-undo" { at(3) { model.rides.stop() } }
+            if s.hasPrefix("rides-recording") || s == "home-recording" || s.hasSuffix("-undo") || s == "phone-sensors-recording" { at(1.5) { model.rides.start() } }
+            // riding-undo: the too-short ride's Undo bar over riding mode, at the top (ShortRideUndoBar's atTop).
+            if s == "riding-undo" { at(2) { RidingHost.shared.open(model) } }
+            if s.hasSuffix("-undo") { at(3) { model.rides.stop() } }
         }
         #endif
     }
