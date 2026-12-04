@@ -372,6 +372,37 @@ public final class AppBackupStorage: BackupRestoreStorage {
         if roles.isEmpty { defaults.removeObject(forKey: PENDING_ROLES) } else { defaults.set(roles, forKey: PENDING_ROLES) }
     }
 
+    /// The promotion of a waiting key, journalled with its role (#777 r3): written before the key is promoted and
+    /// cleared after the profile took the role, so a stop between the two is finished at the next launch
+    /// (finishPromotions) and the old key is never labelled with the new key's role.
+    public static let PROMOTING = "volt.app.promotingKeyRole.v1"
+
+    public static func setPromoting(defaults: UserDefaults, _ id: UUID, role: Int?) {
+        var roles = (defaults.dictionary(forKey: PROMOTING) as? [String: Int]) ?? [:]
+        roles[id.uuidString] = role
+        if roles.isEmpty { defaults.removeObject(forKey: PROMOTING) } else { defaults.set(roles, forKey: PROMOTING) }
+    }
+
+    /// At launch: a promotion a stop interrupted. Its key is no longer waiting: it was promoted, so the profile takes
+    /// the journalled role. Still waiting: it never was, and nothing changes.
+    public static func finishPromotions(defaults: UserDefaults, hasPending: (UUID) -> Bool) {
+        let roles = (defaults.dictionary(forKey: PROMOTING) as? [String: Int]) ?? [:]
+        for (key, role) in roles {
+            guard let id = UUID(uuidString: key) else { setPromotingRaw(defaults, key); continue }
+            if !hasPending(id) {
+                setProfileRole(defaults: defaults, id, role: role)
+                setPendingRole(defaults: defaults, id, role: nil)
+            }
+            setPromoting(defaults: defaults, id, role: nil)
+        }
+    }
+
+    private static func setPromotingRaw(_ defaults: UserDefaults, _ key: String) {
+        var roles = (defaults.dictionary(forKey: PROMOTING) as? [String: Int]) ?? [:]
+        roles[key] = nil
+        if roles.isEmpty { defaults.removeObject(forKey: PROMOTING) } else { defaults.set(roles, forKey: PROMOTING) }
+    }
+
     /// The rider typed a name for this scooter: a name_default flag kept from a restore no longer applies.
     public static func nameTyped(defaults: UserDefaults, _ id: UUID) {
         var extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]

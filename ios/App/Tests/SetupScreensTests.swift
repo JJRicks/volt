@@ -572,10 +572,12 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, shared.id), 1)
         _ = try m.add(sighting, keyText: "860012345678", name: "")
         XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, shared.id), 0)
-        // The waiting key typed again keeps its own role; given with a role, it takes that one.
+        // The waiting key typed again keeps its own role; given in another role, that is a change to the waiting key,
+        // made only once the owner confirmed it saved (#777 r3).
         _ = try m.add(sighting, keyText: "860012345678", name: "")
         XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, shared.id), 0)
-        _ = try m.add(sighting, keyText: "860012345678", name: "", role: 1)
+        XCTAssertThrowsError(try m.add(sighting, keyText: "860012345678", name: "", role: 1))
+        _ = try m.add(sighting, keyText: "860012345678", name: "", pendingKeySaved: true, role: 1)
         XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, shared.id), 1)
     }
 
@@ -759,6 +761,91 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertNil(SetupConnectView.keylessClaimant(sighting, model: m, session: other))
         XCTAssertNil(SetupConnectView.add(sighting, model: m, session: other))
         XCTAssertEqual(other.error, SetupText.pickSaved)
+    }
+
+    // MARK: - #777 r3 follow-ups: the key and its role, together
+
+    /// F1: a restored shared rider's profile with no key takes a bare key in its own role (1), and checks in as 1.
+    func testARestoredKeylessSharedRiderKeepsItsRoleForABareKey() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let restored = SavedScooter(name: "Spare", peripheralID: sighting.id, hardwareAddress: sighting.address?.text, advertisedPid: "25382")
+        m.store.put(restored)
+        settings.set([restored.id.uuidString: "{\"role\":1}"], forKey: "volt.backup.profileExtras.v1")
+        let session = SetupSession()
+        session.identityText = "8600 1234 5678"
+        XCTAssertNil(session.givenRole)
+        let transport = setupTransport(m, owner: "860012345678")
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, restored.id)
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, restored.id), 1)
+        clock.advance(3_000)
+        XCTAssertEqual(m.connection?.phase, .ready)
+        XCTAssertEqual(ownerChecks(transport()).first?.bytes[6], 1)
+    }
+
+    /// F2: a waiting owner's key with the saved shared key's bytes keeps its role when the bytes are typed bare again,
+    /// and the same bytes given in the other role count as a change (shown first).
+    func testAWaitingKeysRoleIsKeptAndProtected() throws {
+        let m = model(ManualScheduler())
+        let s = try m.add(sighting, keyText: "860012345678", name: "", role: 1)
+        _ = try m.add(sighting, keyText: "860012345678", name: "", role: 0)
+        XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, s.id), 0)
+        _ = try m.add(sighting, keyText: "8600 1234 5678", name: "")
+        XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, s.id), 0, "a bare key keeps the waiting key's role")
+        XCTAssertNil(m.pendingKeyAtRisk(sighting, keyText: "860012345678"))
+        XCTAssertEqual(m.pendingKeyAtRisk(sighting, keyText: "860012345678", role: 1), "860012345678", "the other role is a change")
+        XCTAssertThrowsError(try m.add(sighting, keyText: "860012345678", name: "", role: 1)) {
+            XCTAssertEqual($0 as? AppModel.AddError, .pendingKeyNotSaved)
+        }
+        XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, s.id), 0)
+    }
+
+    /// F3: a promotion a stop interrupted is finished at launch: promoted, the profile takes the journalled role; not
+    /// promoted, nothing changes. Either way the journal goes.
+    func testAnInterruptedPromotionIsFinishedAtLaunch() throws {
+        let m = model(ManualScheduler())
+        let promoted = try m.add(sighting, keyText: "860012345678", name: "", role: 1)
+        let waiting = try m.add(sightingB, keyText: "ABCDEF012345", name: "", role: 1)
+        try m.keys.savePending("111122223333", for: waiting.id)
+        AppBackupStorage.setPendingRole(defaults: settings, waiting.id, role: 0)
+        AppBackupStorage.setPromoting(defaults: settings, promoted.id, role: 0) // its key passed, then Volt stopped
+        AppBackupStorage.setPromoting(defaults: settings, waiting.id, role: 0)  // stopped before the promotion
+        AppBackupStorage.finishPromotions(defaults: settings, hasPending: { m.keys.hasPending(for: $0) })
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, promoted.id), 0)
+        XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, waiting.id), 1, "never promoted: unchanged")
+        XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, waiting.id), 0)
+        XCTAssertNil(settings.object(forKey: AppBackupStorage.PROMOTING))
+    }
+
+    /// F6: a shared rider's line for an owner's scooter with a key waiting is refused with its own words first.
+    func testASharedLineForAnOwnersScooterIsRefusedBeforeTheWaitingKeySheet() throws {
+        let m = model(ManualScheduler())
+        let owner = try m.add(sighting, keyText: "860012345678", name: "Commuter")
+        _ = try m.add(sighting, keyText: "ABCDEF012345", name: "")
+        XCTAssertNotNil(m.pendingKeyAtRisk(sighting, keyText: "111122223333", role: 1))
+        XCTAssertEqual(m.sharedOverOwner(sighting, role: 1), TextCatalog.string("ios_add_shared_over_owner", "Commuter"))
+        XCTAssertNil(m.sharedOverOwner(sighting, role: nil))
+        XCTAssertEqual(m.keys.pendingKeyText(for: owner.id), "ABCDEF012345")
+    }
+
+    /// F7: the same bytes as the saved shared key, imported as the owner's and refused: Try again offers the owner's
+    /// role again (the key and its role together), never the shared one.
+    func testTryAgainAfterARefusedRoleChangeOffersTheNewRole() throws {
+        let clock = ManualScheduler()
+        let m = model(clock)
+        let s = try m.add(sighting, keyText: "860012345678", name: "", role: 1)
+        let session = SetupSession()
+        session.identityText = "{\"identity\": \"860012345678\", \"role\": 0}"
+        XCTAssertEqual(session.givenRole, 0)
+        _ = setupTransport(m, owner: "111122223333") // refuses
+        XCTAssertEqual(SetupConnectView.add(sighting, model: m, session: session)?.id, s.id)
+        XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, s.id), 0)
+        clock.advance(3_000)
+        XCTAssertEqual(m.connection?.phase, .stopped(L.keptPreviousKey))
+        XCTAssertFalse(m.keys.hasPending(for: s.id))
+        SetupConnectView.tryAgain(model: m, session: session)
+        XCTAssertEqual(m.keys.pendingKeyText(for: s.id), "860012345678")
+        XCTAssertEqual(AppBackupStorage.pendingRole(defaults: settings, s.id), 0, "the owner's role offered again")
     }
 
     /// Advance until the owner check passed (the session is opening: serial and status not read yet), then drop the link.

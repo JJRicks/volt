@@ -70,8 +70,14 @@ struct SetupConnectView: View {
     }
 
     private func pick(_ s: ScanSighting) {
+        // A shared rider's key for an owner's scooter is refused first, never behind the replace-waiting-key sheet.
+        if session.key != nil, !session.made, SetupConnectView.savedElsewhere(s, model: model, session: session),
+           let why = model.sharedOverOwner(s, role: session.givenRole) {
+            session.error = why
+            return
+        }
         if let key = session.key, !session.made, SetupConnectView.savedElsewhere(s, model: model, session: session),
-           let pending = model.pendingKeyAtRisk(s, keyText: key) {
+           let pending = model.pendingKeyAtRisk(s, keyText: key, role: session.givenRole) {
             pendingAtRisk = (s, pending)
             return
         }
@@ -174,7 +180,8 @@ struct SetupConnectView: View {
         let records = NewOwnerKey.PrefRecords(Prefs(UserDefaultsPrefStorage(model.settings)))
         guard NewOwnerKey.recordNew(records, profileId: p.id.uuidString) else { session.error = SetupText.newSaveFailed; return nil }
         do {
-            let scooter = try model.add(s, keyText: key, name: session.name)
+            // A key Volt made is always the owner's, whatever role the restored profile kept.
+            let scooter = try model.add(s, keyText: key, name: session.name, role: 0)
             session.scooterID = scooter.id
             model.connect(scooter.id, addPick: s.id, fresh: true)
             return scooter
@@ -265,7 +272,10 @@ struct SetupConnectView: View {
     /// which stays saved until the new one passes).
     static func tryAgain(model: AppModel, session: SetupSession) {
         guard let id = session.scooterID else { return }
-        if let pick = session.keyUpdatePick, let key = session.key, model.keys.keyText(for: id) != key, !model.keys.hasPending(for: id),
+        // The update is the key and its role: either one not yet the saved one is offered again (#777 r3).
+        let roleChange = session.givenRole.map { $0 != AppBackupStorage.profileRole(defaults: model.settings, id) } ?? false
+        if let pick = session.keyUpdatePick, let key = session.key, model.keys.keyText(for: id) != key || roleChange,
+           !model.keys.hasPending(for: id),
            keyUpdate(pick, key: key, model: model, session: session, pendingKeySaved: false) != nil { return }
         model.connect(id, fresh: true)
     }
