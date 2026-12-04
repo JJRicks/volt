@@ -704,7 +704,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     @discardableResult
     func change(_ feature: String, to value: Int, origin: MutationGate.Origin = .user) -> ChangeRequest {
         let request = panel.change(feature, to: value, origin: origin)
-        logRefusal(request, feature, value)
+        logRefusal(request, feature, value, origin: origin)
         if origin == .user { switch request { case .sent, .alreadySet: onRiderChange?(feature); default: break } }
         publishControls()
         catchUp()
@@ -1012,9 +1012,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
 
     /// A change the gate refused before sending: its command event (BleController logs Volt's refusals too).
-    private func logRefusal(_ request: ChangeRequest, _ feature: String, _ value: Int) {
+    /// `origin`: whose change it was (the owner's, or Keep the scooter on's AUTOMATIC_KEEP_ON), as the log keeps it.
+    private func logRefusal(_ request: ChangeRequest, _ feature: String, _ value: Int, origin: MutationGate.Origin = .user) {
         guard case .refused(let reason, _) = request else { return }
-        onCommand?(session, nil, CommandLog.refused(feature, value: value, reason: reason, wallMs: Int64(Date().timeIntervalSince1970 * 1000)))
+        onCommand?(session, nil, CommandLog.refused(feature, value: value, reason: reason, wallMs: Int64(Date().timeIntervalSince1970 * 1000),
+                                                    origin: origin))
     }
 
     private func catchUp() { (scheduler as? CatchUpScheduler)?.runDue() }
