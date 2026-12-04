@@ -38,16 +38,14 @@ struct RideChartFullView: View {
     private var miles: Bool { units != "km" }
     /// The preview's series: the ride's preview points and its phone recording's preview, until the full load answers.
     private var previewSeries: [RideChartData.Series] {
-        RideChartFullView.previewSeries(preview, phone: phone, miles: miles, inferRegen: ride.unsignedCurrent)
+        RideChartFullView.previewSeries(preview, phone: phone, miles: miles, inferRegen: ride.unsignedCurrent, ride: ride)
     }
-    static func previewSeries(_ preview: [RideStore.Point], phone: PhoneTrack?, miles: Bool, inferRegen: Bool) -> [RideChartData.Series] {
-        RideChartData.build(preview, phone: phone, miles: miles, inferRegen: inferRegen)
+    static func previewSeries(_ preview: [RideStore.Point], phone: PhoneTrack?, miles: Bool, inferRegen: Bool,
+                              ride: RideStore.Summary? = nil) -> [RideChartData.Series] {
+        RideChartData.forRide(preview, phone: phone, miles: miles, inferRegen: inferRegen, ride: ride)
     }
     /// Every series the chart offers (the chips).
-    private var offered: [RideChartData.Series] {
-        let all = full ?? previewSeries
-        return all.filter { RideChartPanel.shownKeys.contains($0.key) }
-    }
+    private var offered: [RideChartData.Series] { full ?? previewSeries }
     private var series: [RideChartData.Series] { offered.filter { chosen.contains($0.key) && $0.available } }
     private var duration: Double {
         let all = full ?? previewSeries
@@ -140,7 +138,7 @@ struct RideChartFullView: View {
         guard full == nil else { return }
         failed = false
         load?.cancel()
-        load = rides.loadFullChart(id, miles: miles, inferRegen: ride.unsignedCurrent) { loaded, leftOut in
+        load = rides.loadFullChart(id, miles: miles, inferRegen: ride.unsignedCurrent, ride: ride) { loaded, leftOut in
             load = nil
             phoneLeftOut = leftOut
             if let loaded { full = loaded; anchor() } else { failed = true }
@@ -176,7 +174,7 @@ struct RideChartFullView: View {
                 ZStack(alignment: .topTrailing) {
                     Text(s.unit)
                     ForEach(0..<5, id: \.self) { tick in
-                        Text(s.available ? RideChartLabels.axisNumber(unit: s.unit, s.scale.at(1 - Double(tick) / 4)) : "—")
+                        Text(s.available ? RideChartPanel.axisText(s, s.scale.at(1 - Double(tick) / 4)) : "—")
                             .offset(y: Self.axisAbove + height * CGFloat(tick) / 4 - 9)
                     }
                 }

@@ -304,7 +304,7 @@ struct DashboardContent: View {
 
     /// Allow Bluetooth: iOS asks only once, so the route is the Settings app's page for Volt.
     private func openSettings() {
-        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+        if let url = URL(string: UIApplication.openSettingsURLString) { SubPageAway.shared.opened(url) }
     }
 }
 

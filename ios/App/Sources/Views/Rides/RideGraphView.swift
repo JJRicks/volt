@@ -39,18 +39,17 @@ struct RideChartPanel: View {
     }
     /// The legend name, with Android's direction note when inferred braking is plotted (Series.notedLabel).
     static func notedLabel(_ s: RideChartData.Series) -> String {
-        let label = L.chartLabel(s.key)
+        let label = L.chartLabel(s.label)
         return s.directionInferred ? label + " · " + TextCatalog.string("rides_direction_chip_unconfirmed") : label
     }
 
-    /// The series this chart offers: build()'s eight (GPS accuracy and the distance line aren't on the iPhone yet).
-    static let shownKeys: Set<String> = Set(RideChartData.keys)
 
     var body: some View {
         let miles = units != "km"
         // An unsigned-current ride (the GT3 Max) plots inferred braking below zero, and Power says its direction is unconfirmed.
         let series: [RideChartData.Series] = points.map {
-            RideChartData.build($0, phone: phone, miles: miles, inferRegen: ride.unsignedCurrent).filter { Self.shownKeys.contains($0.key) }
+            // RidesScreen.java:1289: forRide, build()'s eight then GPS accuracy and the distance line (off unless chosen).
+            RideChartData.forRide($0, phone: phone, miles: miles, inferRegen: ride.unsignedCurrent, ride: ride)
         } ?? []
         let selected = series.filter { chosen.contains($0.key) && $0.available }
         let duration = max(1, Double(series.map(\.endTime).max() ?? 1))
@@ -250,9 +249,17 @@ struct RideChartPanel: View {
     /// RideChartView.sampleValue: one decimal for a speed, two otherwise, with the unit; "—" for no sample.
     static func sampleValue(_ s: RideChartData.Series, _ value: RideChartData.Value?) -> String {
         guard let v = value?.value, v.isFinite else { return "—" }
+        // GPS accuracy reads "±12 ft": whole numbers, lower is better.
+        if s.key == GpsAccuracy.key { return GpsAccuracy.sampleText(v, unit: s.unit) }
         let places = s.unit == "mph" || s.unit == "km/h" ? 1 : 2
         let raw = abs(v) < pow(10, -Double(places)) / 2 ? 0 : v
         return TextCatalog.string("fmt_quantity", JavaFormat.fixed(raw, places), s.unit)
+    }
+
+    /// RideChartView's axis mark: GPS accuracy's whole numbers ("≥40" on top when worse fixes draw at the edge), else
+    /// RideChartLabels.axisNumber.
+    static func axisText(_ s: RideChartData.Series, _ value: Double) -> String {
+        s.key == GpsAccuracy.key ? GpsAccuracy.axisText(s, value) : RideChartLabels.axisNumber(unit: s.unit, value)
     }
 
     /// RideChartView.sampleTime: "m:ss.mmm" from the ride's start.

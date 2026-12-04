@@ -2,6 +2,7 @@
 # Swift file. Counts may only go down. Columns: file, count, why it is still there.
 file	count	why
 ios/App/Sources/Areas/AreaRegistry.swift	2	precondition messages for a programming error (two areas claiming one page), never shown
+ios/App/Sources/Areas/WhatsNewArea.swift	2	the code face's font names (Menlo-Regular, Menlo-Bold), never shown
 ios/App/Sources/Backup/AppBackupHost.swift	2	log message (os Logger interpolation) and an assertion message, not shown
 ios/App/Sources/Backup/BackupFlow.swift	1	iOS's Documents/Inbox folder name (a path), not shown
 ios/App/Sources/Charging/UsableEnergyHub.swift	4	usable ride energy unavailable reasons: English data in ScooterService.requestCapacityEstimate too; move with Android

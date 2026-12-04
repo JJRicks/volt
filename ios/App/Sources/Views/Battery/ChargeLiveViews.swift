@@ -135,7 +135,7 @@ struct ChargeLiveSheet: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .fixedSize(horizontal: false, vertical: true)
                             Button(L.notificationsAllow) {
-                                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                                if let url = URL(string: UIApplication.openSettingsURLString) { SubPageAway.shared.opened(url) }
                             }
                             .font(VoltType.caption.font.weight(.semibold))
                             .foregroundStyle(VoltPalette.accentText)

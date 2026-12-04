@@ -53,6 +53,8 @@ private struct BatteryContent: View {
             if let connection { BatterySummaryCard(connection: connection) }
             // HubBatterySummary over ControlsScreen: its "Last seen (disconnected)" banner with Connect under the summary.
             LastSeenBannerHost(page: HubPages.battery)
+            // Then ControlsScreen's "Limited controls on this model" banner, after its Last seen banner.
+            if let connection { LimitedModelNotice(connection: connection) }
             if let message = hub.pageMessage { MessageCard(text: message) }
             if hub.measuring, let notices = hub.notices { NotificationsOffLine(notices: notices) }
             // The invite to record charges (ChargeInviteViews.swift): under the status banners, above CHARGING.

@@ -7,6 +7,37 @@ import VoltKit
 extension Route {
     /// Battery & charging (HubPages.BATTERY).
     static let battery = Route(HubPages.battery)
+    /// Charge history & recordings (HubPages.BATTERY_HISTORY), a sub-page of Battery & charging.
+    static let batteryHistory = Route(HubPages.batteryHistory)
+    /// The recordings list and one recording's details: Android's ChargeHistoryDialog (a dialog over Charge history,
+    /// so leaving over them keeps the page, as SubPageAway's own dialogs do).
+    static let chargeRecordingsPage = "battery.history.recordings", chargeRecordingPage = "battery.history.recordings.detail"
+    static func chargeRecordings(_ profile: String) -> Route { Route(chargeRecordingsPage, item: profile) }
+    static func chargeRecording(_ session: ChargeSessionStore.HistorySession) -> Route {
+        ChargeRecordingRoutes.sessions[session.id] = session
+        return Route(chargeRecordingPage, item: session.id)
+    }
+}
+
+/// The recordings a details route was opened with, by id (a route carries the id only).
+enum ChargeRecordingRoutes {
+    nonisolated(unsafe) static var sessions: [String: ChargeSessionStore.HistorySession] = [:]
+}
+
+private struct ChargeRecordingsRoute: View {
+    let profile: String
+    @EnvironmentObject private var model: AppModel
+    var body: some View { ChargeRecordingsView(charges: model.charges, profile: profile) }
+}
+
+private struct ChargeRecordingRoute: View {
+    let id: String
+    @EnvironmentObject private var model: AppModel
+    var body: some View {
+        if let session = ChargeRecordingRoutes.sessions[id] {
+            ChargeRecordingDetail(charges: model.charges, profile: session.profile, session: session)
+        }
+    }
 }
 
 final class BatteryArea: VoltArea {
@@ -17,6 +48,8 @@ final class BatteryArea: VoltArea {
         r.page(HubPages.batteryModes) { _ in ControlsView(page: HubPages.batteryModes) }
         r.page(HubPages.batteryEstimates) { _ in BatteryEstimatesView() }
         r.page(HubPages.batteryHistory) { _ in ChargeHistoryPage() }
+        r.page(Route.chargeRecordingsPage) { route in ChargeRecordingsRoute(profile: route.item ?? "") }
+        r.page(Route.chargeRecordingPage) { route in ChargeRecordingRoute(id: route.item ?? "") }
         r.subject(HubPages.battery, opens: .battery, summary: { $0.batterySummary() })
         // A missed scheduled start, on whichever page Volt is showing (MainActivity.maybeShowMissedStart).
         r.root { content in MissedStartRoot(content: content) }

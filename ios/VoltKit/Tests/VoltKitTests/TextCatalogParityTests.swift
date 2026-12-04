@@ -1,5 +1,5 @@
 // The text catalog against Volt's Java (ios/Parity/text-v1.json, tests/ParityExportText.java): every formatted key and
-// plural in every language gives Java's text, and every plain key's text matches by a SHA-256 per language.
+// plural in every language gives Java's text, and every plain key's text in every language matches by a SHA-256 per key.
 #if canImport(CryptoKit)
 import CryptoKit
 #endif
@@ -31,15 +31,44 @@ final class TextCatalogParityTests: XCTestCase {
         XCTAssertEqual(failures, 0)
         XCTAssertGreaterThan(checked, 20_000)
 
-        let plain = json["plain"] as! [String: [String: Any]]
-        for lang in languages {
-            let keys = TextCatalog.keys.filter { !TextCatalog.isPlural($0) && !(withCases[lang]?.contains($0) ?? false) }
+        let plain = try XCTUnwrap(json["plainKeys"] as? [String: String], "text-v1.json has no plainKeys (an old file: run tests/parity-export.sh)")
+        XCTAssertEqual(Self.plainMismatches(plain, languages: languages, withCases: withCases), [])
+        XCTAssertGreaterThan(plain.count, 3_000)
+    }
+
+    /// The plain keys (neither plural nor a case in any language) against Java's: each key's SHA-256 over
+    /// "<lang>\t<text>\n" in the file's language order. A key Java has and the catalog lacks is "missing <key>", one the
+    /// catalog has and Java lacks "extra <key>", and a key whose text differs names the key with its text per language.
+    static func plainMismatches(_ plain: [String: String], languages: [String], withCases: [String: Set<String>]) -> [String] {
+        let keys = TextCatalog.keys.filter { key in !TextCatalog.isPlural(key) && !languages.contains { withCases[$0]?.contains(key) ?? false } }
+        var problems: [String] = []
+        for key in Set(plain.keys).subtracting(keys).sorted() { problems.append("missing \(key)") }
+        for key in Set(keys).subtracting(plain.keys).sorted() { problems.append("extra \(key)") }
+        for key in keys.sorted() {
+            guard let want = plain[key] else { continue }
             var lines = ""
-            for key in keys { lines += key + "\t" + TextCatalog.render(key, language: lang) + "\n" }
-            let digest = SHA256.hash(data: Data(lines.utf8)).map { String(format: "%02x", $0) }.joined()
-            XCTAssertEqual(keys.count, plain[lang]?["count"] as? Int, "\(lang): plain keys")
-            XCTAssertEqual(digest, plain[lang]?["sha256"] as? String, "\(lang): plain keys' text")
+            for lang in languages { lines += lang + "\t" + TextCatalog.render(key, language: lang) + "\n" }
+            if SHA256.hash(data: Data(lines.utf8)).map({ String(format: "%02x", $0) }).joined() != want {
+                problems.append("text \(key): " + languages.map { "\($0)=\(TextCatalog.render(key, language: $0).debugDescription)" }.joined(separator: " "))
+            }
         }
+        return Array(problems.prefix(20)) + (problems.count > 20 ? ["... \(problems.count - 20) more"] : [])
+    }
+
+    /// The per-key check names what differs: a key whose text changed, a key the catalog lost, a key Java doesn't have.
+    func testPlainMismatchesNameTheKey() throws {
+        let json = try Parity.load("text-v1.json")
+        let languages = json["languages"] as! [String]
+        var withCases: [String: Set<String>] = [:]
+        for item in json["cases"] as! [[String: Any]] { withCases[item["lang"] as! String, default: []].insert(item["key"] as! String) }
+        let plain = json["plainKeys"] as! [String: String]
+        let key = try XCTUnwrap(plain.keys.sorted().first { $0.hasPrefix("common_") } ?? plain.keys.sorted().first)
+        var changed = plain; changed[key] = String(repeating: "0", count: 64)
+        XCTAssertEqual(Self.plainMismatches(changed, languages: languages, withCases: withCases).map { String($0.prefix(5 + key.count)) }, ["text \(key)"])
+        var lost = plain; lost["volt_test_no_such_key"] = plain[key]
+        XCTAssertEqual(Self.plainMismatches(lost, languages: languages, withCases: withCases), ["missing volt_test_no_such_key"])
+        var extra = plain; extra[key] = nil
+        XCTAssertEqual(Self.plainMismatches(extra, languages: languages, withCases: withCases), ["extra \(key)"])
     }
 
     func testReadingLabelsMatchJava() throws {
