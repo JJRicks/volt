@@ -63,7 +63,7 @@ ios/VoltKit/Sources/VoltKit/Dashboard/AndroidJSON.swift	26	org.json's exception 
 ios/VoltKit/Sources/VoltKit/Dashboard/DashboardConfig.swift	48	DashboardConfig's IllegalArgumentException messages and saved English data (default titles), as Android keeps them; titles are shown through DashboardConfig.displayTitle's catalog names
 ios/VoltKit/Sources/VoltKit/Dashboard/DashboardDefaults.swift	13	DefaultDashboard/AllWidgetsDashboard's saved titles and note, English data in Android's saved form (byte-equal parity); shown through displayTitle's catalog names
 ios/VoltKit/Sources/VoltKit/Data/StatsData.swift	6	Data's stored section ids (StatsScreen.SECTIONS) and the unit code "Time" (UnitCode), not shown
-ios/VoltKit/Sources/VoltKit/Diagnostics/ConnectionReport.swift	11	Java's own English: ConnectionReport.java's SAFE activity pattern, subject and email body (hard-coded English on Android too, the report goes to the developer)
+ios/VoltKit/Sources/VoltKit/Diagnostics/ConnectionReport.swift	12	Java's own English: ConnectionReport.java's SAFE activity pattern, subject and email body (hard-coded English on Android too, the report goes to the developer); its Bluetooth MTU activity line
 ios/VoltKit/Sources/VoltKit/Diagnostics/CrashRecord.swift	4	crash record file format keys (wall=, version=, exception=, other=), as CrashRecord.java, data
 ios/VoltKit/Sources/VoltKit/Diagnostics/DiagnosticsBundle.swift	24	Telemetry.FIXED_TEXT: Android's fixed reading texts the diagnostics file may carry (DiagnosticsBundle vocabulary), data
 ios/VoltKit/Sources/VoltKit/Diagnostics/IssueReport.swift	17	Java's own English: IssueReport.java and ReportInvite.java email subjects and bodies, hard-coded English on Android too (sent to the developer)
@@ -92,7 +92,7 @@ ios/VoltKit/Sources/VoltKit/Rides/RideNames.swift	1	"Mode " before a raw drive-m
 ios/VoltKit/Sources/VoltKit/Rides/RideRecorder.swift	3	journal gap reasons: file data, as ScooterService.java writes them
 ios/VoltKit/Sources/VoltKit/Rides/RideStore.swift	7	ride summary notes: English in Java too (RideStore); move with Android
 ios/VoltKit/Sources/VoltKit/Rides/RideText.swift	1	Java number spellings (Infinity)
-ios/VoltKit/Sources/VoltKit/Session.swift	11	session event log lines (diagnostics); the app shows its own L text
+ios/VoltKit/Sources/VoltKit/Session.swift	13	session event log lines (diagnostics); the app shows its own L text; the Couldn't connect report's Send and Receive activity lines (BleController.event's English, never shown, untranslated on Android too)
 ios/VoltKit/Sources/VoltKit/Settings/AppSettingsRules.swift	11	language endonyms: data, as the generated AppLanguages.ENDONYMS (l10n/lang/*.tsv), each in its own language; DisplayTime.recent's fixed English "dd MMM" pattern, as in Java
 ios/VoltKit/Sources/VoltKit/Telemetry.swift	128	Telemetry catalogue: English ids and data, as Telemetry.java; display names come from ScooterReadingLabels; JavaFormat.fixed's "Infinity" is Java's String.format text
 ios/VoltKit/Sources/VoltKit/Text/TextCatalog.swift	2	assertion messages

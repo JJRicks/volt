@@ -465,7 +465,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         linkCameUp = true
         guard let mtu = transport.mtu else { return }
         reportMtu = mtu
-        if first { activity("Bluetooth MTU \(mtu)") }
+        if first { activity(ConnectionReport.mtuLine(mtu)) }
     }
 
     func transportReady() {
