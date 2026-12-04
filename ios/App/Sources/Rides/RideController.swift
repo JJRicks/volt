@@ -31,6 +31,8 @@ final class RideController: ObservableObject {
     var recording: Bool { active != nil }
     /// The latest preview point's power, for the live card (RidesScreen.refreshActive's trend's last point).
     @Published private(set) var latestPoint: RideStore.Point?
+    /// The recording's preview points (RideStore.trend, up to 600), for the live card's chart (refreshActive's trend).
+    @Published private(set) var liveTrend: [RideStore.Point] = []
     /// Saving paused (a write failed): the live card's error line and End's Retry save (ScooterService.recordingError),
     /// and why (RecordingFit.Pause), for Home's head row.
     @Published private(set) var recordingError: String?
@@ -643,7 +645,8 @@ final class RideController: ObservableObject {
                 holdBackground(counting)
                 onCountdown?(deadlineWall, countdownReason)
                 active = state.0
-                latestPoint = state.1
+                latestPoint = state.1.last
+                liveTrend = state.1
             }
         }
     }
@@ -722,10 +725,10 @@ final class RideController: ObservableObject {
         }
     }
 
-    /// Queue-only: the recording's summary and its latest preview point.
-    private func activeState() -> (RideStore.Summary?, RideStore.Point?) {
-        guard let library, let summary = library.activeSummary else { return (nil, nil) }
-        return (summary, (try? library.trend(summary.id))?.last)
+    /// Queue-only: the recording's summary and its preview points (the latest last).
+    private func activeState() -> (RideStore.Summary?, [RideStore.Point]) {
+        guard let library, let summary = library.activeSummary else { return (nil, []) }
+        return (summary, (try? library.trend(summary.id)) ?? [])
     }
     /// Counts starts and stops, so a step queued before one never redraws the card after it.
     private var rideEpoch = 0
@@ -736,7 +739,8 @@ final class RideController: ObservableObject {
     private func refreshActive() {
         let state = queue.sync { activeState() }
         active = state.0
-        latestPoint = state.1
+        latestPoint = state.1.last
+        liveTrend = state.1
     }
 
     /// After any stop (the rider's, auto-stop, a charge's end, a stale recovery): the live card goes, a short ride
@@ -751,7 +755,7 @@ final class RideController: ObservableObject {
         lastTickMs = -1
         recordingError = nil
         pause = .none
-        active = nil; latestPoint = nil
+        active = nil; latestPoint = nil; liveTrend = []
         let held = queue.sync { () -> RideHold? in queueError = nil; lastLink = nil; return library?.hold }
         rangeGeneration += 1
         // stopPhoneRecording, then discardPhoneRide for a ride too short to keep: its phone files join it for Undo.
