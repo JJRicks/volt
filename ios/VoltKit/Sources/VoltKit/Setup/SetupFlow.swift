@@ -55,6 +55,40 @@ public enum SetupFlow {
         return Identity(display: step.display, invalid: step.invalid, status: status, key: parsed?.identity, role: parsed?.role ?? 0)
     }
 
+    /// iPhone only: what the key field (SetupKeyField) keeps of one keystroke or paste. Android lets any character in and then draws
+    /// the boxes empty, in the refusal colour, until the text is a key again. Behind boxes that draw nothing, the
+    /// iPhone's hidden field showed no sign of the typing, so a rider who typed a wrong letter couldn't see or fix it
+    /// (the owner's hardware test, Dec 4). So a key being typed never takes a character that would spoil it.
+    public enum Edit: Equatable, Sendable {
+        /// Keep the change: still a key being typed, a paste (a backup's text), or a deletion.
+        case take
+        /// Undo one typed character that would spoil the key: `hexOnly` for a character that isn't 0–9, A–F or a
+        /// separator (the field says "Only 0–9 and A–F."); otherwise a thirteenth digit, refused without a word.
+        case refuse(hexOnly: Bool)
+        /// One character deleted from text the boxes don't show as typed (a paste that isn't a key, or a backup's
+        /// text): the rest goes too, since the rider can't see what is left.
+        case clear
+    }
+
+    public static func edit(from old: String, to new: String) -> Edit {
+        let a = JavaChars.units(old), b = JavaChars.units(new)
+        let wasTyping = OwnerIdentityParser.identityStep(old).typing
+        if b.count == a.count + 1, let c = inserted(a, b) {
+            guard wasTyping, !OwnerIdentityParser.identityStep(new).typing else { return .take }
+            let separator = JavaChars.isSpace(c) || c == 0x3A || c == 0x2D
+            return .refuse(hexOnly: !(JavaChars.isHex(c) || separator))
+        }
+        if !wasTyping, a.count == b.count + 1, inserted(b, a) != nil { return .clear }
+        return .take
+    }
+
+    /// The one unit `longer` has that `shorter` lacks, when `longer` is `shorter` with one unit put in; else nil.
+    private static func inserted(_ shorter: [UInt16], _ longer: [UInt16]) -> UInt16? {
+        var i = 0
+        while i < shorter.count && shorter[i] == longer[i] { i += 1 }
+        return shorter[i...] == longer[(i + 1)...] ? longer[i] : nil
+    }
+
     /// A QR code's text, read by the camera: it goes into the identity step exactly as typed or pasted text does,
     /// when that step would take it; else nil (the scanner says it isn't a key and keeps looking).
     public static func qrText(_ text: String) -> String? {

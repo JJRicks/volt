@@ -11,12 +11,18 @@
 //
 // Each change is one progress p, 0 (parked at rest) to 1 (charging at rest), running evenly in time; every part eases
 // within its own share of p (CleanParts). Pure: the view gives it the times (ms on a steady clock) and reads the parts.
+//
+// Widgets Home's takeover (WIDGETS_IN_MS 600, WIDGETS_OUT_MS 300) is the same kind of change for the charging view above
+// the grid: it opens (its height, on the even curve), fades in and drops 16 pt into place, then its stage, percentage,
+// glow, pill and readings arrive in their own shares (WidgetsParts); closing plays it back.
 
 import Foundation
 
 public enum ChargeTransition {
     /// Clean's whole arrival and leaving (each scaled by how far is left to go).
     public static let IN_MS: Int64 = 560, OUT_MS: Int64 = 360
+    /// Widgets' takeover opening and closing (ChargingHero.showAnimated).
+    public static let WIDGETS_IN_MS: Int64 = 600, WIDGETS_OUT_MS: Int64 = 300
     /// The bay's light handing over to the charge pulse after an arrival (fadeFill).
     public static let FILL_FADE_MS: Int64 = 700
 
@@ -125,6 +131,47 @@ public enum ChargeTransition {
         return out
     }
 
+    /// Widgets' takeover at progress p (styleWidgets): its height share, its own fade and drop, then its parts.
+    public struct WidgetsParts: Equatable, Sendable {
+        /// The share of the takeover's height shown (widgetsHeight).
+        public var height: Double = 1
+        /// The whole view's opacity; it sits 16 pt above its place by (1 - whole).
+        public var whole: Double = 1
+        /// The stage (picture, percentage and charge bar together), the percentage within it, the floor glow and track.
+        public var stage: Double = 1
+        public var percent: Double = 1
+        public var glow: Double = 1
+        /// The pill (rising 8 pt) and the readings (rising 12 pt).
+        public var line: Double = 1
+        public var rows: Double = 1
+        public var plug: Double = 1
+        public var charge: Double?
+        public var fill: Double = 0
+        public var holdPulse = false
+        public init() {}
+        public static let rest = WidgetsParts()
+    }
+
+    /// The takeover's height share at p: it opens first, then its parts arrive, on the even curve both ways.
+    public static func widgetsHeight(_ p: Double) -> Double { fade(seg(p, 0, 0.45)) }
+
+    public static func widgets(_ p: Double, into: Bool, level: Double?, fill: Fill) -> WidgetsParts {
+        var out = WidgetsParts()
+        out.height = widgetsHeight(p)
+        out.whole = fade(seg(p, 0, 0.35))
+        out.stage = fade(seg(p, 0.18, 0.5))
+        out.percent = fade(seg(p, 0.35, 0.65))
+        out.glow = fade(seg(p, 0.4, 0.8))
+        out.line = fade(seg(p, 0.3, 0.6))
+        out.rows = fade(seg(p, 0.55, 0.9))
+        let plugFrom = 0.45, plugTo = 0.72
+        out.plug = ease(seg(p, plugFrom, plugTo))
+        let charge = into && p < 1 ? seg(p, plugFrom + 0.18, plugTo + 0.14) : .nan
+        out.charge = charge > 0 && charge < 1 ? charge : nil
+        out.fill = fill.at(p, into: into, level: level)
+        return out
+    }
+
     /// One top area's change over time (ChargeTransition.Clean's change, run and settle).
     public struct Run: Equatable, Sendable {
         /// A change was started and not settled since (it may have reached its end: then it rests, or fades the bay's light).
@@ -175,7 +222,8 @@ public enum ChargeTransition {
 
         /// Plays a change toward charging (true) or parked from where the area is: a change under way turns back from
         /// its progress, one at rest starts from the other end.
-        public mutating func change(toCharging: Bool, nowMs: Int64, level: Double?) {
+        public mutating func change(toCharging: Bool, nowMs: Int64, level: Double?, inMs: Int64 = ChargeTransition.IN_MS,
+                                    outMs: Int64 = ChargeTransition.OUT_MS) {
             let lit = litNow(nowMs, level: level)
             let p = moving(nowMs) ? progress(nowMs) : (toCharging ? 0 : 1)
             let target: Double = toCharging ? 1 : 0
@@ -183,7 +231,7 @@ public enum ChargeTransition {
             from = p
             to = target
             startMs = nowMs
-            durationMs = max(1, Int64((Double(toCharging ? ChargeTransition.IN_MS : ChargeTransition.OUT_MS) * abs(target - p)).rounded()))
+            durationMs = max(1, Int64((Double(toCharging ? inMs : outMs) * abs(target - p)).rounded()))
             self.level = level
             active = true
         }
@@ -204,6 +252,20 @@ public enum ChargeTransition {
             }
             guard let fade = bayFade(nowMs) else { return nil }
             var out = CleanParts.charging
+            out.fill = fade
+            return out
+        }
+
+        /// Widgets' takeover at nowMs, or nil at rest (WidgetsParts; a change made with the WIDGETS_ durations).
+        public func widgetsParts(_ nowMs: Int64, level: Double?) -> WidgetsParts? {
+            guard active else { return nil }
+            if moving(nowMs) {
+                var out = ChargeTransition.widgets(progress(nowMs), into: arriving, level: level, fill: fill)
+                out.holdPulse = arriving || from < 1
+                return out
+            }
+            guard let fade = bayFade(nowMs) else { return nil }
+            var out = WidgetsParts.rest
             out.fill = fade
             return out
         }

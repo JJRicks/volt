@@ -74,6 +74,51 @@ final class HomeMomentKeeper: ObservableObject {
     }
 }
 
+/// Widgets Home's charging takeover over time (DashboardScreen.ChargingHero.showAnimated on Widgets): it opens when
+/// charging is freshly reported and closes when it isn't, for the same scooter, with animations on; never on Home's first
+/// show. A reversal turns back from where it is. The charging view's last content stays while it closes.
+final class WidgetsTakeoverKeeper: ObservableObject {
+    private(set) var run = ChargeTransition.Run()
+    private var shown: Bool?
+    private var scooter: String?
+    /// What the charging view showed last: drawn while the takeover closes.
+    var lastCharging: ChargingDisplay?
+
+    /// Charging shows now (or not); returns whether the takeover is still changing on screen.
+    @discardableResult
+    func show(_ charging: Bool, nowMs: Int64, motion: Bool, scooter: String?, level: Double?) -> Bool {
+        if let shown, shown != charging {
+            if motion && scooter == self.scooter {
+                run.change(toCharging: charging, nowMs: nowMs, level: level,
+                           inMs: ChargeTransition.WIDGETS_IN_MS, outMs: ChargeTransition.WIDGETS_OUT_MS)
+            } else {
+                run.settle()
+            }
+        }
+        if !motion || scooter != self.scooter { run.settle() }
+        shown = charging
+        self.scooter = scooter
+        return run.animating(nowMs)
+    }
+
+    /// When the change (with the bay's light after an arrival) is over; Home draws once more then.
+    var busyUntilMs: Int64 { run.active ? run.endMs : 0 }
+
+    /// The charging view's look at these parts (styleWidgets): the stage carries the percentage, both on their shares.
+    static func look(_ parts: ChargeTransition.WidgetsParts?) -> PlugIn.Look {
+        guard let parts else { return .rest }
+        var look = PlugIn.Look()
+        look.images = parts.stage
+        look.percent = parts.stage * parts.percent
+        look.glow = parts.glow
+        look.line = parts.line
+        look.rows = parts.rows
+        look.arrival = ChargeArrival(plug: parts.plug, charge: parts.charge, fill: parts.fill)
+        look.holdPulse = parts.holdPulse
+        return look
+    }
+}
+
 /// The moment itself, filling an area `area` high at `textScale`.
 struct JustBackMoment: View {
     let ride: RideStore.Summary

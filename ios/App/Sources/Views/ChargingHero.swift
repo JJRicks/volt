@@ -155,10 +155,13 @@ struct ChargingHero: View {
     /// The view at its natural height (the percentage at full size, the readings' gap closed): Home's least top area.
     private var natural: some View {
         VStack(spacing: 0) {
-            pill
+            // Widgets' takeover (ChargeTransition.WidgetsParts): the pill and the readings rise in on their shares.
+            pill.opacity(look.line).offset(y: look.lineOffset)
             Color.clear.frame(height: CGFloat(ChargingFit.LINE_GAP_DP + PercentFont.height(percentFull)) + Self.under
                               + CGFloat(ChargingFit.READINGS_GAP_MIN_DP))
-            tiles
+            tiles.opacity(look.rows).offset(y: look.rowsOffset)
+            // Widgets: Keep the scooter on's line and the estimate tip under the readings (Clean's measuring copy has none).
+            if let below { below(look.rows > 0).opacity(look.rows).offset(y: look.rowsOffset) }
         }
         .fixedSize(horizontal: false, vertical: true)
     }

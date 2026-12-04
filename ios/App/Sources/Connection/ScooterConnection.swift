@@ -37,11 +37,14 @@ protocol ConnectionTransport: AnyObject {
     var advertisedMarker: Int { get }
     /// Find it nearby ended: forget the confirmed target; unless it was found (now the saved scooter), its peripheral too.
     func endFind(found: Bool)
+    /// The last link's negotiated ATT MTU, nil before any link came up (the simulation has none).
+    var mtu: Int? { get }
     /// How the link last ended (Release's quick-drop rule), nil when the transport can't say.
     var lastDrop: LinkDrop? { get }
 }
 
 extension ConnectionTransport {
+    var mtu: Int? { nil }
     func endFind(found: Bool) {}
     var lastDrop: LinkDrop? { nil }
     func identify() { open() }
@@ -59,11 +62,17 @@ protocol TransportEvents: AnyObject {
     /// The link ended for this reason (the report diagnostics' connection event); a transport that can't tell calls
     /// transportLost(), a drop.
     func transportLost(_ reason: ConnectionEventLog.Reason)
+    /// The same, with the platform's error code (the connection log's status_code), -1 without one.
+    func transportLost(_ reason: ConnectionEventLog.Reason, code: Int)
     func transportUnavailable(_ why: BluetoothAvailability)
+    /// The link is up at the address tried (didConnect, Android's STATE_CONNECTED), before it is ready.
+    func transportLinked()
 }
 
 extension TransportEvents {
     func transportLost(_ reason: ConnectionEventLog.Reason) { transportLost() }
+    func transportLost(_ reason: ConnectionEventLog.Reason, code: Int) { transportLost(reason) }
+    func transportLinked() {}
 }
 
 enum BluetoothAvailability: Equatable { case unknown, ready, off, unauthorized, unsupported }
@@ -97,6 +106,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             // Readings are live only while the session is open: leaving .ready dims them at once.
             if phase == .ready || oldValue == .ready { refresh() }
             if phase == .checkingOwner { armOwnerCheckDeadline() }
+            attemptPhase(from: oldValue)
             if let line = ScooterConnection.eventLine(phase) { noteEvent(line) } // Data › Diagnostics' events
         }
     }
@@ -443,6 +453,7 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     func transportSearching() { if !userClosed, !isStopped { phase = .searching } }
 
     func transportConnecting() {
+        linkIsUp = false
         guard !userClosed, !isStopped else { return }
         lossRecorded = false
         diagnostic(.CONNECT_ATTEMPT)
@@ -454,8 +465,32 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     static var debugSessionStarted: ((Session, ScooterConnection) -> Void)?
     #endif
 
+    func transportLinked() {
+        guard !userClosed, !isStopped else { return }
+        linkUp()
+    }
+
+    /// The link came up at the address tried (Android's STATE_CONNECTED, mtuRequested): a loss now isn't a failed attempt,
+    /// and the attempt's 18 s window is over. Its negotiated MTU goes in the report's activity (BleController's
+    /// "Bluetooth MTU" line) once per link.
+    private func linkUp() {
+        let first = !linkIsUp
+        linkCameUp = true
+        linkIsUp = true
+        guard let mtu = transport.mtu else { return }
+        onLinkMtu?(mtu)
+        if first { activity(ConnectionReport.mtuLine(mtu)) }
+    }
+    /// The link is up now (from didConnect until it ends): an attempt that begins over it (a window opened during the
+    /// retry delay) starts with the link already up (#809 r2).
+    private var linkIsUp = false
+    /// Each link's negotiated MTU, for the Couldn't connect report (kept with the scooter's journal, so a fresh
+    /// connection from Try again doesn't lose it).
+    var onLinkMtu: ((Int) -> Void)?
+
     func transportReady() {
         guard !userClosed, !isStopped else { return }
+        linkUp()
         // The key boundary.
         if !transport.isSimulated {
             guard let candidate = transport.candidate else { return stop(L.notThisScooter) }
@@ -578,14 +613,25 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         lossReason = reason
         transportLost()
     }
+    func transportLost(_ reason: ConnectionEventLog.Reason, code: Int) {
+        lossCode = code
+        transportLost(reason)
+    }
+    /// The platform's error code for that ending (status_code), -1 without one.
+    private var lossCode = -1
     /// The reason the transport gave for the link ending now, else a drop.
     private var lossReason: ConnectionEventLog.Reason?
     /// The session's failure already recorded this ending, so the link's loss that follows isn't a second one.
     private var lossRecorded = false
 
     func transportLost() {
-        let reason = lossReason ?? .NATIVE_DISCONNECT
+        let reason = lossReason ?? .NATIVE_DISCONNECT, code = lossCode
         lossReason = nil
+        lossCode = -1
+        linkIsUp = false
+        // The attempt this link was (Find it nearby's tally) ends with this reason before anything below changes the
+        // phase: the session's end can move it to reconnecting, which begins the next attempt (#809 r1 F04).
+        endAttempt(reason)
         waitingForKey = false
         keepLastKnown(force: true)
         session?.linkLost()
@@ -594,14 +640,16 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         // A find's link ended before its serial was compared: never retried at that address.
         if findPick != nil && !opened { return stop(findUnchecked) }
         // Held after a ride ended with the scooter off, out of sight: no reconnect until the rider connects or Volt opens.
-        if lossRecorded { lossRecorded = false } else { diagnostic(reason) }
+        if lossRecorded { lossRecorded = false } else { diagnostic(reason, code) }
         guard mayReconnect() else { close(.offHold); return }
         phase = .reconnecting
-        // A pending connect: CoreBluetooth keeps it until the scooter is back, in the background too.
+        // A pending connect: CoreBluetooth keeps it until the scooter is back, in the background too. It is the next attempt.
         transport.open()
+        beginAttempt()
     }
 
     func transportUnavailable(_ why: BluetoothAvailability) {
+        linkIsUp = false
         guard !userClosed, !isStopped else { return }
         // Bluetooth went off or was refused: the find is dropped (Android's findAt with connect() refusing first), so the
         // connection that comes back with Bluetooth goes to the saved scooter. Identify ends too (Android refuses it
@@ -706,6 +754,11 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         publishReadings(s)
     }
 
+    func sessionActivity(_ s: Session, _ text: String) {
+        guard s === session else { return }
+        activity(text)
+    }
+
     func sessionEvent(_ s: Session, _ text: String) {
         log.info("\(text, privacy: .public)")
         noteEvent(text)
@@ -713,7 +766,29 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     // MARK: Data › Diagnostics
 
-    func noteEvent(_ text: String) { events.add(text, wallMs: Int64(Date().timeIntervalSince1970 * 1000)) }
+    func noteEvent(_ text: String) {
+        let before = events.lines.count, last = events.lines.last
+        events.add(text, wallMs: Int64(Date().timeIntervalSince1970 * 1000))
+        // The line as kept ("HH:mm:ss  text"), for the Couldn't connect report's journal (BleController.event's activity).
+        if let line = events.lines.last, events.lines.count != before || line != last { onActivityLine?(line) }
+    }
+    /// The Couldn't connect report's activity (BleController.event's lines, "HH:mm:ss  text"): each kept Data ›
+    /// Diagnostics event line, and the link's MTU and the session's sends and receives, which go only here (they would
+    /// crowd Diagnostics' events). AppModel+Diagnostics gives them to ConnectionReport.Journal, whose SAFE filter decides
+    /// what an email shares.
+    var onActivityLine: ((String) -> Void)?
+    private func activity(_ text: String) {
+        onActivityLine?(DiagnosticsEventLog.line(text, wallMs: Int64(Date().timeIntervalSince1970 * 1000)))
+    }
+
+
+
+    /// The Model ID the Couldn't connect report names (BleController.advertisedModelId): the one advertised for this
+    /// scooter, else the saved one.
+    var reportModelId: String {
+        let advertised = transport.isSimulated ? nil : transport.advertisedPid
+        return (advertised ?? "").isEmpty ? saved()?.advertisedPid ?? "" : advertised!
+    }
 
     /// A phase's event line, in BleController's English (its events aren't translated either).
     static func eventLine(_ phase: Phase) -> String? {
@@ -847,6 +922,23 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         return request
     }
 
+    /// The Scooter clock row's Sync (MainActivity: ble.syncClock()): the phone's time and zone now, through the session's
+    /// gated clock write, the same one Scheduled charging sends first (ControlPanel.syncClock).
+    @discardableResult
+    func syncClock(now: Date = Date(), zone: TimeZone = .current) -> ChangeRequest {
+        let request = panel.syncClock(unixSeconds: Int64(now.timeIntervalSince1970), tzOffsetSeconds: zone.secondsFromGMT(for: now))
+        // A refused sync is logged as every refused change is (the diagnostics' REFUSED entry, #807 review).
+        logRefusal(request, "clock_sync", 0)
+        publishControls()
+        if case .sent = request {
+            for delay in [PendingControl.delayMs, PendingControl.limitMs] {
+                scheduler.after(delay) { [weak self] in self?.publishControls() }
+            }
+        }
+        catchUp()
+        return request
+    }
+
     /// The confirmation to ask before this change (official-mapped models only), or nil.
     func caution(_ feature: String, _ value: Int) -> String? { panel.caution(feature, value) }
 
@@ -965,6 +1057,93 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         default:
             break
         }
+    }
+
+    // MARK: attempts (Find it nearby's tally: FindNearby.Timeouts, kept by AppModel)
+
+    /// An attempt at this scooter as Find it nearby's tally hears it (BleController.findAttempt, failed and the first
+    /// ready): one began, one ended without the scooter (why, whether the link ever came up, and the address tried:
+    /// nil for a find's pick, which never counts), or the connection reached ready.
+    enum Attempt: Equatable {
+        case began
+        case failed(FindNearby.Reason, neverConnected: Bool, address: String?)
+        case ready
+    }
+    var onAttempt: ((Attempt) -> Void)?
+
+    /// Android's connect timeout (BleController.connect :741): an attempt that isn't ready 18 s after it began has failed
+    /// (linkUp() :204 needs READY and the owner check passed, so a link that came up but never got that far fails too).
+    /// CoreBluetooth's connect never times out and is kept pending (it is how the iPhone reconnects in the background), so
+    /// the iPhone doesn't restart it: it marks the attempt as Android would have ended it, logs CONNECT_TIMEOUT, and
+    /// begins the next one after Android's retry delay (Android reconnects after that delay). A link that ended (a failed
+    /// connect, a drop) reconnects at once, and that reconnect is the next attempt. Each attempt is recorded once: the
+    /// owner-check deadline ends a silent link's attempt the same way, whichever comes first.
+    static let attemptTimeoutMs: Int64 = 18_000
+    /// BleController's reconnect delay after a failed attempt: 1 s, doubling to 60 s.
+    static func retryDelayMs(_ retries: Int) -> Int64 { min(60_000, Int64(1_000) << Int64(min(6, retries))) }
+
+    private var attemptOpen = false
+    private var attemptToken = 0
+    private var attemptRetries = 0
+    private var linkCameUp = false
+
+    /// Volt is trying to reach the scooter (searching, connecting, or the link up and not yet ready).
+    static func trying(_ p: Phase) -> Bool {
+        switch p {
+        case .searching, .connecting, .reconnecting, .checkingOwner, .opening: return true
+        default: return false
+        }
+    }
+
+    /// Each phase change: a trying spell begins an attempt; ready ends it (the tally starts again); anything else (a stop,
+    /// a close, a pause, Bluetooth off) ends it without a failure, as Android never counts those.
+    private func attemptPhase(from old: Phase) {
+        if phase == .ready {
+            attemptOpen = false
+            attemptToken += 1
+            attemptRetries = 0
+            if !transport.isSimulated { onAttempt?(.ready) }
+        } else if ScooterConnection.trying(phase) {
+            if !ScooterConnection.trying(old) { attemptRetries = 0; beginAttempt() }
+        } else {
+            attemptOpen = false
+            attemptToken += 1
+        }
+    }
+
+    private func beginAttempt() {
+        guard !transport.isSimulated, !attemptOpen, !userClosed, !isStopped, ScooterConnection.trying(phase) else { return }
+        attemptOpen = true
+        linkCameUp = linkIsUp
+        attemptToken += 1
+        let token = attemptToken
+        onAttempt?(.began)
+        scheduler.after(ScooterConnection.attemptTimeoutMs) { [weak self] in
+            guard let self, self.attemptOpen, self.attemptToken == token, ScooterConnection.trying(self.phase) else { return }
+            self.diagnostic(.CONNECT_TIMEOUT)
+            self.endAttempt(.CONNECT_TIMEOUT)
+            // A link that is up (not ready yet) ends on its own, at the owner-check deadline or a drop; its reconnect
+            // begins the next attempt, so no second window opens over the same link, and its drop isn't recorded as a
+            // second failure of this attempt (#809 r2).
+            if self.linkCameUp { self.lossRecorded = true; return }
+            let delay = ScooterConnection.retryDelayMs(self.attemptRetries)
+            self.attemptRetries += 1
+            let next = self.attemptToken
+            self.scheduler.after(delay) { [weak self] in
+                guard let self, self.attemptToken == next else { return }
+                self.beginAttempt()
+            }
+        }
+    }
+
+    /// The open attempt ended without the scooter: told once (a later report for the same attempt isn't another). The
+    /// address is the saved one the attempt was at; a find's pick has none, so it never counts.
+    private func endAttempt(_ reason: ConnectionEventLog.Reason) {
+        guard attemptOpen else { return }
+        attemptOpen = false
+        attemptToken += 1
+        let address = findPick == nil ? saved()?.hardwareAddress : nil
+        onAttempt?(.failed(FindNearby.Reason(rawValue: reason.rawValue) ?? .other, neverConnected: !linkCameUp, address: address))
     }
 
     #if DEBUG
@@ -1188,10 +1367,15 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             guard let self, self.deadlineToken == token, self.phase == .checkingOwner, !self.userClosed,
                   let s, s === self.session else { return }
             self.log.info("owner check got no answer in time")
-            // An owner check that went unanswered, as Android ends one after its rounds (AUTHENTICATION_FAILED, which the
-            // connection report counts as a failed attempt): the drop that follows isn't a second event.
+            // A silent owner check: Android has no deadline of its own for it. Its 18 s connect timer (BleController :741)
+            // fails the attempt as CONNECT_TIMEOUT, because linkUp() (:204) needs READY and the owner check passed; the
+            // connection report and Find it nearby both count that. Recorded once per attempt (the 18 s window may have
+            // ended it first); the drop that follows isn't a second event.
             if !self.transport.isSimulated {
-                self.diagnostic(.AUTHENTICATION_FAILED)
+                if self.attemptOpen {
+                    self.diagnostic(.CONNECT_TIMEOUT)
+                    self.endAttempt(.CONNECT_TIMEOUT)
+                }
                 self.lossRecorded = true
             }
             self.session = nil
@@ -1264,9 +1448,13 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         }
     }
 
+    /// How many times this scooter's readings history was cleared: Home's charts drop their points with it.
+    @Published private(set) var historyClears = 0
+
     /// Clear readings history (Android drops the scooter's display cache): the readings kept from before go, and with no
     /// link up so do the last session's, so Home shows none until the scooter reports again.
     func historyCleared() {
+        historyClears += 1
         keptTelemetry = nil
         keptWallMs = nil
         keptWallByKey = [:]

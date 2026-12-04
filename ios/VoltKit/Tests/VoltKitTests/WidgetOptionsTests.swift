@@ -141,5 +141,21 @@ final class WidgetOptionsTests: XCTestCase {
         DashboardRestoreUndo.moveAlong(config, before: before)
         XCTAssertTrue(DashboardRestoreUndo.resume(DashboardConfig(store: store, profileId: "p2"), editing: true, history: try DashboardEditHistory()))
     }
+
+    /// #813 r3: Setting tiles adapted to the model after a restore (reconcileModelTiles) keep the pending Undo.
+    func testRestoreUndoFollowsAdaptedSettingTiles() throws {
+        let store = MemoryDashboardStore()
+        let config = DashboardConfig(store: store, profileId: "p3")
+        config.widgets.removeLast()
+        config.save()
+        let custom = config.widgetsJson()
+        XCTAssertTrue(DashboardEdits.restoreDefaults(config, history: try DashboardEditHistory()))
+        DashboardRestoreUndo.remember(config, previousWidgets: custom, columns: -1)
+        let model = Array(ModelTiles.defaultTiles.reversed())
+        XCTAssertNotEqual(model, ModelTiles.defaultTiles)
+        XCTAssertTrue(config.adaptSettingTiles(model))
+        DashboardRestoreUndo.saveMovingAlong(config)
+        XCTAssertTrue(DashboardRestoreUndo.resume(DashboardConfig(store: store, profileId: "p3"), editing: true, history: try DashboardEditHistory()))
+    }
 }
 

@@ -11,6 +11,7 @@
 
 import Combine
 import Foundation
+import UIKit
 import VoltKit
 
 extension AppModel {
@@ -51,7 +52,12 @@ extension AppModel {
     func release(_ id: UUID, done: @escaping (OwnerRelease.Outcome) -> Void) {
         if let why = releaseRefusal(id) { connection?.securityMessage = why; DispatchQueue.main.async { done(.NOT_SENT) }; return }
         guard releaseKeySafe(id), let c = connection else { DispatchQueue.main.async { done(.NOT_SENT) }; return }
-        c.releaseOwner(done: done)
+        c.releaseOwner { outcome in
+            // The outcome is known (its own alert, or the held sheet): a "Releasing…" still waiting behind a sheet would
+            // only arrive stale, after the answer.
+            MainActor.assumeIsolated { HeldSecurityNotice.shared.withdraw(SecurityText.releasing) }
+            done(outcome)
+        }
     }
 
     /// MoreScreen.releaseEnded's words for an outcome (the held sheet speaks for NOT_CONFIRMED).
@@ -95,8 +101,9 @@ extension AppModel {
         c.securityWatch = c.$securityMessage.compactMap { $0 }.sink { [weak self] text in
             // The connection publishes on the main thread (its words come from its own main-thread work).
             MainActor.assumeIsolated {
-                // "Releasing…" is the Release sheet's own progress: never held for later (#761 r2 F03).
-                HeldSecurityNotice.shared.show(text, hold: text != SecurityText.releasing) { [weak self] words in
+                // "Releasing…" arrives while the Release sheet is still closing (one tap closes it and sends), so it waits
+                // like every outcome; Release's outcome withdraws it if it comes first (#761 r3).
+                HeldSecurityNotice.shared.show(text) { [weak self] words in
                     // The ride controller is found when the words are shown: a backup's restart may have replaced the
                     // model meanwhile (#761 r2 F01).
                     guard let rides = AppModel.live(self)?.rides else { return }
@@ -150,25 +157,45 @@ extension AppModel {
 }
 
 /// A Security outcome that arrives while a sheet is up waits until none is (#761 r1 F01): the app's message line draws
-/// under presented sheets and clears after 3.5 s, so it would go unseen. The newest one waiting is the one shown.
+/// under presented sheets and clears after 3.5 s, so it would go unseen. The newest one waiting is the one shown, so
+/// Release's outcome withdraws a "Releasing…" still waiting behind the closing Release sheet.
 @MainActor
 final class HeldSecurityNotice {
     static let shared = HeldSecurityNotice()
-    /// Whether Volt presents a sheet over its window now (SubPageAway's own-dialog check). Riding mode isn't one: it has
-    /// its own message line (#761 r2 F02).
-    var presenting: @MainActor () -> Bool = { SubPageAway.shared.presenting() && RidingHost.shared.model == nil }
+    /// Whether a sheet is up over what shows the message line: over the app, or over riding mode's cover, which has its
+    /// own line (#761 r2 F02) but not under a sheet presented over it, such as its editor (#761 r3).
+    static let defaultPresenting: @MainActor () -> Bool = { HeldSecurityNotice.sheetUp(ridingCover: RidingHost.shared.model != nil) }
+    var presenting: @MainActor () -> Bool = HeldSecurityNotice.defaultPresenting
     /// How often a held notice looks again.
     var poll: TimeInterval = 0.5
     private(set) var held: String?
 
-    /// `hold`: false for words that mean nothing later (Release's progress): under a sheet they're dropped, and they
-    /// replace nothing already held.
-    func show(_ text: String, hold: Bool = true, _ deliver: @escaping (String) -> Void) {
+    func show(_ text: String, _ deliver: @escaping (String) -> Void) {
         guard presenting() else { held = nil; deliver(text); return }
-        guard hold else { return }
         let waiting = held != nil
         held = text
         if !waiting { wait(deliver) }
+    }
+
+    /// Drops `text` if it is the one waiting (a progress line whose outcome has come).
+    func withdraw(_ text: String) { if held == text { held = nil } }
+
+    /// The deepest stack of view controllers presented over any of Volt's windows, against what counts as a sheet: any
+    /// at all, or with riding mode up, one more than its full-screen cover.
+    static func sheetUp(ridingCover: Bool) -> Bool {
+        let depth = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).map { window in
+            presentedDepth(window.rootViewController?.presentedViewController)
+        }.max() ?? 0
+        return HeldSecurityNotice.sheetUp(depth: depth, ridingCover: ridingCover)
+    }
+
+    static func sheetUp(depth: Int, ridingCover: Bool) -> Bool { depth > (ridingCover ? 1 : 0) }
+
+    static func presentedDepth(_ first: UIViewController?) -> Int {
+        var depth = 0
+        var next = first
+        while let shown = next { depth += 1; next = shown.presentedViewController }
+        return depth
     }
 
     private func wait(_ deliver: @escaping (String) -> Void) {
