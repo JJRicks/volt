@@ -186,17 +186,20 @@ final class RideListTests: XCTestCase {
         XCTAssertEqual(RideChartPanel.axisText(accuracy, 20), "20")
     }
 
-    /// #797 r1: the inline graph shows GPS accuracy's clipped top ("≥40 ft") only when worse fixes draw at the top edge.
-    func testTheInlineGraphMarksAClippedAccuracyTop() {
+    /// #797 r1: the inline graph has RideChartView's axis columns, so GPS accuracy's top tick reads "≥40" only when
+    /// worse fixes draw at the top edge (the same text the full chart's column draws).
+    func testTheInlineAxisMarksAClippedAccuracyTop() {
         func accuracy(_ values: [Double]) -> RideChartData.Series {
             RideChartData.Series(key: GpsAccuracy.key, unit: "ft", color: GpsAccuracy.color, index: GpsAccuracy.chartIndex,
                                  values: values.enumerated().map { RideChartData.Value(time: Int64($0.offset) * 1000, value: $0.element, segment: 0) },
                                  scale: ChartScale.Range(0, 40))
         }
-        XCTAssertEqual(RideChartPanel.clippedTopMark(accuracy([12, 95])), "≥40 ft")
-        XCTAssertNil(RideChartPanel.clippedTopMark(accuracy([12, 30])), "nothing past the top")
+        func top(_ s: RideChartData.Series) -> String { RideChartPanel.axisText(s, s.scale.at(1)) }
+        XCTAssertEqual(top(accuracy([12, 95])), "≥40")
+        XCTAssertEqual(top(accuracy([12, 30])), "40", "nothing past the top")
         let speed = RideChartData.Series(key: "gps_speed", unit: "mph", color: 0, index: 2, values: [RideChartData.Value(time: 0, value: 95, segment: 0)],
                                          scale: ChartScale.Range(0, 40))
-        XCTAssertNil(RideChartPanel.clippedTopMark(speed), "accuracy only")
+        XCTAssertFalse(top(speed).hasPrefix("≥"), "accuracy only")
+        XCTAssertEqual(RideChartAxes.column, 52, "RideChartView's column width")
     }
 }
