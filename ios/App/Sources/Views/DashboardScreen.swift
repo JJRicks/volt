@@ -296,6 +296,7 @@ struct DashboardContent: View {
                       cancel: { model.disconnect() }, dismissNote: { connection.dismissNote() },
                       openScooters: { router.path = [.settings, .scooters] },
                       openSettings: { router.path = [.settings] },
+                      openSearch: { SearchLanding.shared.startFresh(); router.path = [.search] },
                       quickActions: AnyView(CleanHomeQuick(connection: connection, rides: model.rides, schedule: model.chargeSchedule)),
                       connection: connection, allowBluetooth: openSettings,
                       widgets: editor,
@@ -314,9 +315,8 @@ struct DashboardContent: View {
         a.connectTitle = state.connectTitle
         a.cancel = state.busy && !state.isSimulated ? { model.disconnect() } : nil
         let open: (String) -> Void = { page in
-            // The iPhone has no Search page yet: "Search settings" (the Controls shortcut) opens Settings instead.
-            if page == HubPages.search, !AreaRegistry.shared.hasPage(page) { router.path = [.settings]; return }
             guard let shown = CleanHomeQuickLogic.target(page) else { return }
+            if shown == HubPages.search { SearchLanding.shared.startFresh() }
             router.path = HubPages.path(shown).dropFirst().filter { AreaRegistry.shared.hasPage($0) }.map { Route($0) }
         }
         a.quick = { id in

@@ -89,7 +89,7 @@ final class ConnectReportTests: XCTestCase {
     /// that connected in this session (the journal stops at AUTHENTICATED_READY).
     func testNotAfterASuccess() {
         let known = scooter(serial: SimulationScene.serial)
-        AppBackupStorage.setLastConnected(defaults: settings, known.id, wallMs: now - 86_400_000)
+        AppBackupStorage.markConnected(defaults: settings, known.id, nowMs: now - 86_400_000)
         fail(known, for: 2_000)
         XCTAssertNil(model.connectReportScooter(nowMs: now), "it connected before")
 
@@ -103,7 +103,7 @@ final class ConnectReportTests: XCTestCase {
         model.connect(fresh.id)
         settle(3_000)
         XCTAssertEqual(model.connection?.phase, .ready)
-        XCTAssertGreaterThan(AppBackupStorage.lastConnected(defaults: settings, fresh.id), 0, "reaching it records lastConnected")
+        XCTAssertGreaterThan(AppBackupStorage.profileLastConnected(defaults: settings, fresh.id), 0, "reaching it records lastConnected")
         XCTAssertNil(model.connectReportScooter(nowMs: now), "connected: no offer")
     }
 

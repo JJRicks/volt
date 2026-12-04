@@ -70,7 +70,6 @@
     <string name="ios_owner_check_challenge">Owner check passed (challenge)</string>
     <string name="ios_owner_check_simple">Owner check passed (simple challenge)</string>
     <string name="ios_owner_check_free">Owner check passed (no challenge)</string>
-    <string name="ios_connection_owner_check">Owner check</string>
     <string name="ios_connection_bluetooth_off_hint">Turn Bluetooth on in Control Center or in Settings › Bluetooth.</string>
     <string name="ios_owner_check_pending">Owner check not done yet</string>
     <string name="ios_lock_switch_locked">Electronic lock, locked</string>
@@ -197,4 +196,7 @@
     <!-- Couldn't connect's privacy line (Android's main_report_failure_privacy, which names the Android version): what the
          connection details email lists from an iPhone. -->
     <string name="ios_report_failure_privacy" volt:screen="Report sheets" volt:purpose="explanation" volt:safety="privacy" volt:dnt="iOS|iPhone|MAC|PIN">It lists each connection step and error code, the scooter\'s model ID, and your iOS version and iPhone model. No serial, MAC, owner key, PIN or names.</string>
+    <!-- VoiceOver: added to a chart line's spoken value when its scale is clipped (GPS accuracy; its axis mark reads
+         "≥40"). %1$s: the scale's top with its unit, "40 ft". -->
+    <string name="ios_chart_scale_clipped_spoken" volt:screen="Ride details" volt:purpose="accessibility">the scale stops at %1$s; higher readings are drawn at its top</string>
 </resources>

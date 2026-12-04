@@ -17,6 +17,9 @@ final class DataChoices: ObservableObject {
     @Published var chartQuery: String { didSet { if chartQuery != oldValue { _ = prefs.set(PrefsRegistry.App.statsChartQuery, chartQuery) } } }
     @Published var query: String { didSet { if query != oldValue { _ = prefs.set(PrefsRegistry.App.statsQuery, query) } } }
     @Published private(set) var openGroups: Set<String> = []
+    /// StatsScreen.pinned: a reading Hub search opened. Readings shows that row alone, with its name in the field, until
+    /// the owner types there; nothing about it is saved, so the owner's own search (stats_query) stays as it was.
+    @Published var pinned: String?
 
     init(settings: UserDefaults) {
         self.settings = settings
@@ -191,7 +194,11 @@ struct MoreReadingsView: View {
         let choices = holder.choices ?? makeChoices()
         DataPageBody(choices: choices, connection: model.connection, storedSize: storedSize,
                      exitSimulation: { model.exitSimulation(); router.path = [] })
-            .onAppear { refreshSize(); choices.returned() }
+            .onAppear {
+                refreshSize(); choices.returned()
+                // A reading search opened: Readings with that row alone (StatsScreen.pinned).
+                if let key = SearchLanding.shared.takeReading() { choices.section = StatsKeys.sections[1]; choices.pinned = key }
+            }
             .onReceive(tick) { _ in refreshSize() }
             // MainActivity.leaving: a page of Data's own (Data & history) keeps the clock off; any other starts it.
             .dataAwayClock(model.settings) { choices.returned() }

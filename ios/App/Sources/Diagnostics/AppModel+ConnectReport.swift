@@ -24,7 +24,7 @@ extension AppModel {
         guard let c = connection, !c.isSimulated, AppModel.disconnected(c.phase), let s = activeScooter, c.scooterID == s.id,
               keys.hasKey(for: s.id), !AppModel.connectOffered.contains(s.id.uuidString) else { return nil }
         let profile = s.id.uuidString
-        guard ConnectionReport.due(neverConnected: AppBackupStorage.lastConnected(defaults: settings, s.id) == 0, connectJournal.records(profile),
+        guard ConnectionReport.due(neverConnected: AppBackupStorage.profileLastConnected(defaults: settings, s.id) == 0, connectJournal.records(profile),
                                    stored: settings.string(forKey: ConnectionReport.PREFIX + profile), nowMs: nowMs) else { return nil }
         return s
     }

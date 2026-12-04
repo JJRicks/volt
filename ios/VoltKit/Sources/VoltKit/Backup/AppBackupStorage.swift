@@ -320,25 +320,32 @@ public final class AppBackupStorage: BackupRestoreStorage {
         return role == 1 ? 1 : 0
     }
 
-    /// When Volt last reached this scooter (wall ms; ScooterProfiles.Profile.lastConnected), 0 for never. Kept with
-    /// Android's other profile fields (EXTRAS), so a backup carries it both ways as Android's profile does.
-    public static func lastConnected(defaults: UserDefaults, _ id: UUID) -> Int64 {
+    /// ScooterProfiles.Profile.lastConnected (wall ms, 0 for never): kept with Android's other profile fields (EXTRAS),
+    /// so a restore brings it and every backup writes it back, and Clear history leaves it (My scooters' "Last connected").
+    public static func profileLastConnected(defaults: UserDefaults, _ id: UUID) -> Int64 {
         let extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
         guard let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case let .object(more) = parsed,
-              let value = more["lastConnected"] else { return 0 }
-        switch value {
-        case let .long(v): return v
-        case let .double(v): return v.isFinite ? Int64(clamping: Int64(exactly: v.rounded(.towardZero)) ?? 0) : 0
-        default: return 0
-        }
+              let ms = more["lastConnected"]?.number else { return 0 }
+        return lastConnectedMs(ms)
     }
 
-    /// The scooter was reached now (BleController.remember: profile.lastConnected = now).
-    public static func setLastConnected(defaults: UserDefaults, _ id: UUID, wallMs: Int64) {
+    /// A kept lastConnected as wall ms, as Android's optLong reads it (a fraction dropped); anything that isn't a time
+    /// a phone could have written (not finite, not positive, or past Int64) reads as never, so a restored 1e20 can't
+    /// trap (#761 r2 F01).
+    static func lastConnectedMs(_ value: Double) -> Int64 {
+        guard value.isFinite, value >= 1, value < 9_223_372_036_854_775_807 else { return 0 }
+        return Int64(exactly: value.rounded(.towardZero)) ?? 0
+    }
+
+    /// BleController's ready path: while connected, the profile's lastConnected is now, written at most once a minute
+    /// (or when it was never set), as Android saves the profile.
+    public static func markConnected(defaults: UserDefaults, _ id: UUID, nowMs: Int64) {
+        let last = profileLastConnected(defaults: defaults, id)
+        guard last == 0 || nowMs - last > 60_000 || nowMs < last else { return }
         var extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
         var more = OrderedMap<BackupJsonValue>()
         if let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case let .object(kept) = parsed { more = kept }
-        more.put("lastConnected", .long(wallMs))
+        more.put("lastConnected", .long(nowMs))
         extras[id.uuidString] = MaintenanceJson.write(.object(more))
         defaults.set(extras, forKey: EXTRAS)
     }

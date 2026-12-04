@@ -366,16 +366,23 @@ final class AppModel: ObservableObject {
                 }
             }
             store.record(id, peripheralID: candidate?.peripheralID, address: candidate?.hardwareAddress, advertisedPid: pid, serial: serial)
-            // Reached (BleController.remember: profile.lastConnected), which the Couldn't connect report reads.
+            // Reached (BleController's ready path: profile.lastConnected), which the Couldn't connect report reads, at once
+            // rather than with the first readings.
             if c?.isSimulated != true {
-                AppBackupStorage.setLastConnected(defaults: settings, id, wallMs: Int64(Date().timeIntervalSince1970 * 1000))
+                AppBackupStorage.markConnected(defaults: settings, id, nowMs: Int64(Date().timeIntervalSince1970 * 1000))
             }
             // Find it nearby: the saved serial answered at the new address, which replaces the old (Views/Setup).
             if c?.findPick != nil { FindNearbyModel.saveFound(id, serial: serial, candidate: candidate, store: store) }
         }
         // Home's last-known readings (Android's TelemetryHistory "latest"): kept per scooter, shown after a restart.
         let lastKnown = LastKnownStore(defaults: settings)
-        c.onLastKnown = { lastKnown.save($0, for: id) }
+        // While the scooter's own readings arrive (connected, never a simulation), its profile's lastConnected is kept
+        // current, as BleController saves it (My scooters' "Last connected", carried by backups).
+        let defaults = settings
+        c.onLastKnown = { snapshot in
+            lastKnown.save(snapshot, for: id)
+            AppBackupStorage.markConnected(defaults: defaults, id, nowMs: snapshot.capturedWallMs)
+        }
         // The readings history (Android's TelemetryHistory, fed as ScooterService.observeTelemetry feeds it).
         let observer = historyObserver
         c.onHistory = { metrics, linkUp, mono in

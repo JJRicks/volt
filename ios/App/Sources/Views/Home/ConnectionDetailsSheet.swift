@@ -1,7 +1,8 @@
 // The connection's details, from a tap on Home's status line (MainActivity.showConnectionDetails, census conn-line):
-// the state with its mark, what to do while the scooter is off, when it last connected, the stop's reason, the owner
-// check the link passed (the words Home's line no longer carries), and the main action (Disconnect, Connect, Allow
-// Bluetooth, Add scooter) beside Close.
+// the state with its mark, what to do while the scooter is off, when it last connected (date and time), the stop's
+// reason in red with "Check owner setup" after a refused owner key, and the main action (Disconnect, Connect, Allow
+// Bluetooth, Add scooter) beside Close, as the dialog's two text buttons: the main action in red unless the link is
+// active, Close in the text colour.
 
 import SwiftUI
 import VoltKit
@@ -51,17 +52,24 @@ struct ConnectionDetailsSheet: View {
                         Text(TextCatalog.string("ble_scooter_off_detail")).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
                             .padding(.top, 4).padding(.bottom, 6)
                     }
-                    if let seen = state.lastSeen.map({ DashboardState.lastSeenText($0) }), !seen.isEmpty {
+                    if let seen = state.lastSeen.map(ConnectionDetailsSheet.lastConnected), !seen.isEmpty {
                         row(TextCatalog.string("main_connection_last_connected")) { value(seen) }
                     }
-                    if link == .ready && !connection.isSimulated {
-                        // The iPhone's addition: the owner check this link passed (Home's line said it before).
-                        row(TextCatalog.string("ios_connection_owner_check")) { value(state.ownerCheck) }
-                    }
                     if !ConnectionDetails.active(link), let reason = state.stoppedReason {
-                        Text(reason).font(VoltType.body.font).foregroundStyle(VoltPalette.accentText)
+                        Text(reason).font(VoltType.body.font).foregroundStyle(VoltPalette.danger)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 10).padding(.bottom, 2)
+                        if ConnectionDetailsSheet.ownerRefused(connection) {
+                            // OWNER_REJECTED: the owner-key link to My scooters.
+                            Button(TextCatalog.string("main_connection_check_owner")) {
+                                dismiss()
+                                router.path = [.settings, .scooters]
+                            }
+                            .font(VoltType.body.weight(.bold).font)
+                            .foregroundStyle(VoltPalette.accentText)
+                            .frame(minHeight: 48)
+                            .accessibilityIdentifier("connection-check-owner")
+                        }
                     }
                 }
                 .padding(.horizontal, 24)
@@ -94,22 +102,43 @@ struct ConnectionDetailsSheet: View {
         .presentationDetents([.medium, .large])
     }
 
+    /// The dialog's negative button (styleDialog's primary when the link isn't active: red text; else the text colour).
     private func mainButton(_ action: ConnectionDetails.Action, link: ConnectionDetails.Link, full: Bool) -> some View {
         Button { perform(action) } label: {
             Text(ConnectionDetails.title(action)).lineLimit(1).fixedSize(horizontal: !full, vertical: false)
-                .frame(maxWidth: full ? .infinity : nil)
+                .frame(maxWidth: full ? .infinity : nil, minHeight: 48)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.bordered)
-        .tint(ConnectionDetails.active(link) ? VoltPalette.text : VoltPalette.accent)
+        .buttonStyle(.plain)
+        .foregroundStyle(ConnectionDetailsSheet.mainFilled(link) ? VoltPalette.accentText : VoltPalette.text)
+        .accessibilityIdentifier("connection-main")
     }
 
+    /// The dialog's positive button, Close: never the primary, so the text colour.
     private func closeButton(full: Bool) -> some View {
         Button { dismiss() } label: {
             Text(TextCatalog.string("common_close")).lineLimit(1).fixedSize(horizontal: !full, vertical: false)
-                .frame(maxWidth: full ? .infinity : nil)
+                .frame(maxWidth: full ? .infinity : nil, minHeight: 48)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.borderedProminent)
-        .tint(VoltPalette.accent)
+        .buttonStyle(.plain)
+        .foregroundStyle(VoltPalette.text)
+    }
+
+    /// styleDialog(controlDialog, active ? 0 : BUTTON_NEGATIVE): the main action is the dialog's primary (red) only when
+    /// the link isn't active.
+    static func mainFilled(_ link: ConnectionDetails.Link) -> Bool { !ConnectionDetails.active(link) }
+
+    /// DisplayTime.dateTime, as MainActivity's Last connected row: "Dec 2, 2026 · 3:05 PM" in Settings' time format.
+    static func lastConnected(_ date: Date) -> String {
+        guard let wall = DisplayTime.wallMs(date), DisplayTime.shows(wall) else { return "" }
+        return DisplayTime.dateTime(wallMs: wall, use24Hour: AppSettingsState.use24Hour, locale: AppSettingsState.displayLocale)
+    }
+
+    /// The stop was the scooter refusing the owner key (BleController.OWNER_REJECTED): "Check owner setup" follows.
+    static func ownerRefused(_ c: ScooterConnection) -> Bool {
+        guard case .stopped = c.phase, case .ownerRejected? = c.stopFailure else { return false }
+        return true
     }
 
     private func perform(_ action: ConnectionDetails.Action) {

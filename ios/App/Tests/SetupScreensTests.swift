@@ -450,10 +450,10 @@ final class SetupScreensTests: XCTestCase {
         XCTAssertEqual(m.connection?.phase, .ready)
         XCTAssertEqual(ownerChecks(transport()).first?.bytes, OutboundFrame.ownerCheck(OwnerIdentity(hex: "860012345678")!, role: .owner).bytes)
         XCTAssertEqual(AppBackupStorage.profileRole(defaults: settings, scooter.id), 0)
-        // No role written at all; the profile's other field, lastConnected (#809 r1 F07), is set on reaching the scooter.
-        let extras = (settings.dictionary(forKey: "volt.backup.profileExtras.v1") as? [String: String])?[scooter.id.uuidString] ?? "{}"
-        XCTAssertFalse(extras.contains("\"role\""), extras)
-        XCTAssertGreaterThan(AppBackupStorage.lastConnected(defaults: settings, scooter.id), 0)
+        // No role field (the profile's lastConnected is there once connected, #761 r1 F08).
+        let kept = (settings.dictionary(forKey: "volt.backup.profileExtras.v1") as? [String: String])?[scooter.id.uuidString]
+        XCTAssertFalse(kept?.contains("\"role\"") ?? false, kept ?? "")
+        XCTAssertGreaterThan(AppBackupStorage.profileLastConnected(defaults: settings, scooter.id), 0, "reaching it marks it (#809 r1 F07)")
     }
 
     /// A refused shared key, then the same key as the owner's: saveIdentity reuses its created profile only for the same
