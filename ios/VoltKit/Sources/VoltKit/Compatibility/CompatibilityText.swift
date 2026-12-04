@@ -76,6 +76,10 @@ public enum CompatibilityText {
         d.available ? TextCatalog.string("compat_control_available", evidence(d.evidence))
             : TextCatalog.string("compat_control_unavailable", CapabilityResolver.text(d.reason), evidence(d.evidence))
     }
+    /// A series heading in "Which scooter is this?": NAVEE's series name and its description in the shown language.
+    public static func seriesHeading(_ s: ScooterModels.Series) -> String {
+        TextCatalog.string("ui_model_series", s.name, ControlsText.seriesAbout[s.name] ?? s.about)
+    }
     /// The running check's progress line: "Reading 3 of 9…", then "Listening for reports…".
     public static func progress(_ check: DiscoveryCoordinator) -> String {
         let total = DiscoveryCoordinator.ORDER.count, done = check.resolved

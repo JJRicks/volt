@@ -95,6 +95,16 @@ final class SessionDiscoveryTests: XCTestCase {
         XCTAssertEqual(session.startDiscovery(), .notReady)
     }
 
+    /// Identify model is refused while a check runs (BleController.identifyModel's "Stop the check first"), after a
+    /// recording and a change in flight, as Android orders them.
+    func testIdentifyModelWaitsForTheCheck() {
+        XCTAssertEqual(IdentifyModel.refusal(simulating: false, recording: false, changing: false, checking: true, configured: true, known: true), .checking)
+        XCTAssertEqual(IdentifyModel.refusal(simulating: false, recording: false, changing: true, checking: true, configured: true, known: true), .changeInProgress)
+        XCTAssertEqual(IdentifyModel.refusal(simulating: false, recording: true, changing: false, checking: true, configured: true, known: true), .recording)
+        XCTAssertNil(IdentifyModel.refusal(simulating: false, recording: false, changing: false, checking: false, configured: true, known: true))
+        XCTAssertEqual(IdentifyModel.Refusal.checking.words, TextCatalog.string("ble_stop_check_first"))
+    }
+
     /// A replay of another model's answers (an N65i-like scooter): a ten-byte settings read, a rejected fault history,
     /// an empty ride history and a riding report while the check runs.
     func testAReplayedOemScooter() throws {

@@ -15,6 +15,8 @@ struct ReportDraft: Identifiable, Hashable {
     let body: String
     /// The diagnostics file (DiagnosticsBundle.json), or nil when it couldn't be prepared or would carry a private value.
     let file: String?
+    /// Runs once the owner sent it (Mail says sent, or the share sheet completed): a compatibility report's "sent".
+    var sent: (() -> Void)?
 
     static let to = ReportInvite.ADDRESS
 
@@ -111,9 +113,11 @@ struct ReportSheet: View {
         .onAppear { if RenderSetup.current?.screen == "report-preview" { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { previewing = true } } }
         #endif
         .sheet(item: $mail) { d in
-            MailDraft(draft: d, attachment: d.attachment(include: include)) { sent in mail = nil; if sent { dismiss() } }.ignoresSafeArea()
+            MailDraft(draft: d, attachment: d.attachment(include: include)) { sent in mail = nil; if sent { d.sent?(); dismiss() } }.ignoresSafeArea()
         }
-        .sheet(item: $share) { d in ReportShareSheet(draft: d, attachment: d.attachment(include: include)) { share = nil; dismiss() } }
+        .sheet(item: $share) { d in
+            ReportShareSheet(draft: d, attachment: d.attachment(include: include)) { completed in share = nil; if completed { d.sent?() }; dismiss() }
+        }
         .alert(refusal ?? "", isPresented: Binding(get: { refusal != nil }, set: { if !$0 { refusal = nil } })) { Button(L.close, role: .cancel) {} }
     }
 
@@ -233,7 +237,7 @@ struct MailDraft: UIViewControllerRepresentable {
 struct ReportShareSheet: UIViewControllerRepresentable {
     let draft: ReportDraft
     let attachment: String?
-    let done: () -> Void
+    let done: (_ completed: Bool) -> Void
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
         var items: [Any] = [draft.shareText]
@@ -242,7 +246,7 @@ struct ReportShareSheet: UIViewControllerRepresentable {
             items.append(file)
         }
         let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
-        controller.completionWithItemsHandler = { _, _, _, _ in done() }
+        controller.completionWithItemsHandler = { _, completed, _, _ in done(completed) }
         return controller
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}

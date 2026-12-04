@@ -30,8 +30,28 @@ final class ServiceArea: VoltArea {
         r.root { content in MaintenanceRootSheet(content: content) }
         r.page(Route.reports.page) { _ in IssueReportsView() }
         r.root { content in ReportRootSheet(content: content) }
+        r.page(Route.compatibility.page) { _ in CompatibilityView() }
+        r.root { content in CompatRootSheet(content: content) }
         r.subject(HubPages.service, opens: .service, summary: { $0.serviceSummary() }, dot: { $0.serviceDue() })
         #if DEBUG
+        r.scene(where: { $0.hasPrefix("compat") }) { s, model, router in
+            // Compatibility test: "compat-page" not connected, "compat-results" (and "compat-preview") after a check on the
+            // simulated scooter, "compat-invite" and "compat-picker" Help support your model's sheet (synthetic Model ID).
+            router.path = [.service, .compatibility]
+            if s == "compat-invite" || s == "compat-picker" {
+                router.compatFlow = CompatFlow(model: "39991", scooter: nil, invite: s == "compat-invite", finished: nil)
+            }
+            guard s == "compat-results" || s == "compat-preview" else { return }
+            let c = model.startSimulation()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                // Every read answers (the simulated scooter leaves four silent), so the check ends after its 10 s window.
+                if let scooter = c.simulationScene?.scooter {
+                    scooter.replies[.history] = [0, 0, 0]; scooter.replies[.faults] = [3]
+                    scooter.replies[.drive] = [0, 1, 2, 3, 4]; scooter.replies[.batterySerial] = [0] + Array(repeating: 0x30, count: 12)
+                }
+                _ = model.startCompatibilityCheck()
+            }
+        }
         r.scene(where: { $0.hasPrefix("report") }, savedScooters: true) { s, model, router in
             // Issue reports, the email sheet ("report-sheet") and its preview ("report-preview").
             router.path = [.service, .reports]

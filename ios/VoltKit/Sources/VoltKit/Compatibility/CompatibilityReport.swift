@@ -6,7 +6,7 @@
 // carry an empty test list; the whitelist still checks both tables in an imported report, as Android's does.
 import Foundation
 
-public final class CompatibilityReport {
+public final class CompatibilityReport: Identifiable {
     public static let FORMAT = "volt-compat-report-v1"
     /// Steps whose step_values entry is set: a rejection's code, or the 0x70 value a readback showed.
     static let VALUED_OUTCOMES: Set<String> = ["rejected", "readback_unchanged", "readback_different"]
