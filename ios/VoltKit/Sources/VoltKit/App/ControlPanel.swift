@@ -73,7 +73,9 @@ public final class ControlPanel {
             }
         }
         /// VoiceOver's hint: what a double-tap does (Lock or Unlock), or nil when it does nothing.
-        public var accessibilityHint: String? { actionWord }
+        /// VoiceOver's hint: what a tap does, never while a change waits (a held tap included: the bar then says Updating
+        /// and a double tap takes the held tap back, as Android's switch keeps its confirmed state for TalkBack).
+        public var accessibilityHint: String? { pending ? nil : actionWord }
     }
 
     public struct Option: Equatable, Sendable, Identifiable {
@@ -263,8 +265,19 @@ public final class ControlPanel {
 
     public func snapshot() -> Snapshot {
         guard let session else { return Snapshot(lock: lockBar(nil), sections: [], live: false) }
-        return Snapshot(lock: lockBar(session), sections: sections(session), live: session.state == .ready,
+        return Snapshot(lock: lockBar(session), sections: sections(session, Inputs(session)), live: session.state == .ready,
                         busy: session.pendingChange != nil)
+    }
+
+    /// What every row's decision is made from (Session.decision's arguments), read once per snapshot: nothing a row
+    /// does changes them, and the connection rebuilds the snapshot on every reading (Dec 3 2026: reading them again for
+    /// each row was most of the panel's time).
+    struct Inputs {
+        let descriptor: DeviceDescriptor
+        let status: StatusFields
+        let runtime: CapabilityResolver.Runtime
+        init(_ s: Session) { descriptor = s.descriptor; status = s.status; runtime = s.runtime }
+        func decision(_ feature: String) -> CapabilityResolver.Decision { CapabilityResolver.decide(feature, descriptor, status, runtime) }
     }
 
     /// The note to show for a result now, by Android's resultChip rule: nothing for a success; a failure or refusal
@@ -348,15 +361,15 @@ public final class ControlPanel {
         return pages
     }
 
-    private func sections(_ s: Session) -> [Section] {
+    private func sections(_ s: Session, _ inputs: Inputs) -> [Section] {
         var out: [Section] = []
-        for plan in pageLayout(s.descriptor) {
+        for plan in pageLayout(inputs.descriptor) {
             var rows: [Row] = []
             for item in plan.rows {
                 guard let f = ScooterCommands.feature(item.key) else { continue }
                 switch item.placement {
-                case .topSpeed: rows.append(row(f, s, kind: .topSpeed))
-                case .ordinary: rows.append(row(f, s, kind: nil))
+                case .topSpeed: rows.append(row(f, s, inputs, kind: .topSpeed))
+                case .ordinary: rows.append(row(f, s, inputs, kind: nil))
                 case .experimental: rows.append(experimentalRow(f, s))
                 }
             }
@@ -386,8 +399,8 @@ public final class ControlPanel {
         return ControlPanel.offered(s.decision(feature))
     }
 
-    private func row(_ f: ScooterCommands.Feature, _ s: Session, kind forced: Row.Kind?) -> Row {
-        let decision = s.decision(f.key)
+    private func row(_ f: ScooterCommands.Feature, _ s: Session, _ inputs: Inputs, kind forced: Row.Kind?) -> Row {
+        let decision = inputs.decision(f.key)
         let values = ControlPanel.offered(decision)
         let options = values.map { Option(value: $0, label: decision.label($0)) }
         let kind: Row.Kind = forced ?? {
@@ -413,7 +426,7 @@ public final class ControlPanel {
         let parkedBlocked = available && decision.parkedOnly
         let offWords: String? = available && !decision.available && !decision.parkedOnly ? decision.reasonText : nil
         let enabled = available && !parkedBlocked && offWords == nil
-        let unconfirmed = live && ModelRegistry.unconfirmed(s.descriptor, f.key)
+        let unconfirmed = live && ModelRegistry.unconfirmed(inputs.descriptor, f.key)
         let chip = pending == nil ? chipWords(f.key) : nil
         // The top speed card's status line: the failure, else "Unconfirmed here" (TopSpeedCard.refresh); a row's sub-line
         // is controlNote's (the resolver's refusal unless parked, else "Unconfirmed here").

@@ -30,6 +30,39 @@ final class LiveActivityRenderTests: XCTestCase {
         out.append(("lost-ride", live.state(f { $0.linked = false; $0.recording = true; $0.rideDistanceKm = 4.8; $0.rideStartWallMs = start }), false))
         out.append(("longname", live.state(f { $0.recording = true; $0.rideDistanceKm = 12.3; $0.rideStartWallMs = start
             $0.scooterName = "Grandpa's very long scooter name for the weekend rides" }), false))
+        out += chargeStates(live)
+        return out
+    }
+
+    /// Live charging's form (ChargeLiveHub.Card through LiveActivities.chargeState): charging to the limit with a finish
+    /// time and power, estimating, waiting for a schedule, out of reach, stale, the Level and Hidden lock screen choices,
+    /// a model without a limit with a battery alert's point, a charge recording's card, a long name.
+    static let chargeNow: Int64 = 1_796_000_000_000
+    func chargeStates(_ live: LiveActivities) -> [(String, VoltLiveAttributes.ContentState, Bool)] {
+        func card(_ change: (inout ChargeLiveState.Input) -> Void, alertAt: Int? = nil, chip: ChargeLiveState.Chip = .level,
+                  recording: Bool = false) -> ChargeLiveHub.Card {
+            var input = ChargeLiveState.Input()
+            input.percent = 62; input.limit = 80; input.minutesLeft = 34; input.watts = 412; input.scooter = "UT5 MAX"
+            input.nowWall = LiveActivityRenderTests.chargeNow
+            change(&input)
+            let state = ChargeLiveState.of(input, clock: { L.clock($0) })
+            let words = ChargeLiveUpdate.words(state, recordingStopped: false, recordingTitle: "", levelTitle: nil, recordingStatus: "")
+            return ChargeLiveHub.Card(live: state, words: words, bar: ChargeLiveUpdate.of(state, alertAt: alertAt, chip: chip), recording: recording)
+        }
+        var out: [(String, VoltLiveAttributes.ContentState, Bool)] = []
+        out.append(("livecharge-charging", live.chargeState(card { _ in }), false))
+        out.append(("livecharge-finish-chip", live.chargeState(card({ _ in }, chip: .finish)), false))
+        out.append(("livecharge-estimating", live.chargeState(card { $0.minutesLeft = nil; $0.watts = 96 }), false))
+        out.append(("livecharge-waiting", live.chargeState(card {
+            $0.waiting = true; $0.startWallMs = LiveActivityRenderTests.chargeNow + 3 * 3_600_000
+            $0.doneByWallMs = LiveActivityRenderTests.chargeNow + 7 * 3_600_000 }), false))
+        out.append(("livecharge-reconnecting", live.chargeState(card { $0.reconnecting = true; $0.percentStale = true }, linked: false), false))
+        out.append(("livecharge-stale", live.chargeState(card { _ in }), true))
+        out.append(("livecharge-level", live.chargeState(card { $0.detail = .level }), false))
+        out.append(("livecharge-hidden", live.chargeState(card { $0.detail = .hidden }), false))
+        out.append(("livecharge-nolimit-alert", live.chargeState(card({ $0.limit = nil; $0.percent = 71 }, alertAt: 90)), false))
+        out.append(("livecharge-recording", live.chargeState(card({ _ in }, recording: true)), false))
+        out.append(("livecharge-longname", live.chargeState(card { $0.scooter = "Grandpa's very long scooter name for the weekend rides" }), false))
         return out
     }
 
@@ -75,7 +108,7 @@ final class LiveActivityRenderTests: XCTestCase {
                         .background(scheme == .dark ? Color(white: 0.12) : Color(white: 0.96))
                     let island = VStack(spacing: 16) {
                         HStack {
-                            VoltLiveIcon(state: state, stale: stale)
+                            VoltLiveIcon(state: state, stale: stale, dial: false)
                             Spacer(minLength: 0)
                             VoltLiveCompactReading(state: state, stale: stale)
                         }
@@ -109,7 +142,7 @@ final class LiveActivityRenderTests: XCTestCase {
                     let renderer = ImageRenderer(content: page)
                     renderer.scale = 2
                     let image = try XCTUnwrap(renderer.uiImage)
-                    let file = URL(fileURLWithPath: dir).appendingPathComponent("live-\(name)-\(scheme == .dark ? "dark" : "light")-\(tag).png")
+                    let file = URL(fileURLWithPath: dir).appendingPathComponent((name.hasPrefix("livecharge") ? "" : "live-") + "\(name)-\(scheme == .dark ? "dark" : "light")-\(tag).png")
                     try XCTUnwrap(image.pngData()).write(to: file)
                 }
             }

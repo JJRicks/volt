@@ -4,7 +4,7 @@
 // the switch and the finish time), each drawn from ChargeScheduleController's view, so a switch shows the controller's
 // side, never a tap's guess. Battery modes and Estimates & charger follow as sections (one card per Android sub-page,
 // as the Controls page does). The HISTORY card (ChargeHistoryViews) opens Charge history & recordings. Not on iPhone
-// yet, so not shown: Live charging, charge alerts, usable energy (work/ios-port/battery-page-STATE.md).
+// yet, so not shown: usable energy (work/ios-port/battery-page-STATE.md).
 
 import SwiftUI
 import VoltKit
@@ -67,6 +67,7 @@ private struct BatteryContent: View {
                     .foregroundStyle(VoltPalette.muted)
                 groupCard { scheduleRows }
                 ChargeAlertRows() // battery alerts (ChargeAlertViews.swift): in CHARGING, as Android's Battery group has them
+                ChargeLiveRow() // Live charging (ChargeLiveViews.swift): every model, under the alerts, as Android's
                 BatteryHistory(model: model)
             }
         }
@@ -252,6 +253,7 @@ private struct PanelSections<Schedule: View>: View {
             ForEach(rest) { row in Rectangle().fill(VoltPalette.outline).frame(height: 1); ControlRowView(row: row, connection: connection) }
         }
         ChargeAlertRows() // battery alerts (ChargeAlertViews.swift): in CHARGING, as Android's Battery group has them
+        ChargeLiveRow() // Live charging (ChargeLiveViews.swift): every model, under the alerts, as Android's
         // The Layout Plan's HISTORY card stands alone between the CHARGING rows and the rest.
         BatteryHistory(model: model)
         if !modes.isEmpty {

@@ -39,7 +39,7 @@ struct VoltLiveWidget: Widget {
                     .dynamicTypeSize(...cap)
                 }
             } compactLeading: {
-                VoltLiveIcon(state: context.state, stale: stale).dynamicTypeSize(...cap)
+                VoltLiveIcon(state: context.state, stale: stale, dial: false).dynamicTypeSize(...cap)
             } compactTrailing: {
                 VoltLiveCompactReading(state: context.state, stale: stale).dynamicTypeSize(...cap)
             } minimal: {
