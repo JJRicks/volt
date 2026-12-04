@@ -600,12 +600,19 @@ extension SetupParityTests {
         for name in ["release", "setPin 1234", "enablePin on", "enablePin off", "proximity on", "proximity off"] {
             XCTAssertFalse(MutationGate.mayTransmit(named[name]!, nil), "\(name): never without an admitted change")
         }
-        // No VoltKit path builds them: the read policy has no PIN read, the plain builder refuses the PIN and proximity.
+        // Only the Security page's own builders make them (SecurityWrites.swift, through their gate kinds): the read policy
+        // has no PIN read, and the plain builder still refuses the PIN and proximity.
         XCTAssertNil(ReadCommand(rawValue: 0x7a))
         XCTAssertThrowsError(try ScooterCommands.set("pin", 1))
         XCTAssertThrowsError(try ScooterCommands.set("proximity_key", 1))
         XCTAssertThrowsError(try ScooterCommands.set("proximity_key", 0))
-        XCTAssertFalse(MutationGate.Kind.allCases.map(\.rawValue).contains("RELEASE"))
+        XCTAssertEqual(WireCommands.ownerRelease(), named["release"])
+        XCTAssertEqual(WireCommands.pinRead(), named["readPin"])
+        XCTAssertEqual(try WireCommands.pinSet("1234"), named["setPin 1234"])
+        XCTAssertEqual(try WireCommands.pinEnable(true), named["enablePin on"])
+        XCTAssertEqual(try WireCommands.pinEnable(false), named["enablePin off"])
+        XCTAssertEqual(try WireCommands.proximity(true), named["proximity on"])
+        XCTAssertEqual(try WireCommands.proximity(false), named["proximity off"])
     }
 }
 
