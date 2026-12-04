@@ -32,7 +32,7 @@ import org.w3c.dom.NodeList;
  * Cases: every key T formats and every plural, in every language, with distinct arguments (strings "«1»", "«2»" ...,
  * numbers 101, 102 ...; a plural's first number is its quantity), so a translation's own argument order shows; plurals
  * at quantities that reach every category of the eleven languages. Plain keys (shown as written) are covered by one
- * SHA-256 per language over "key TAB text LF" lines in key order. iPhone-only keys (ios/Text/strings_ios.xml) are
+ * SHA-256 per key ("plainKeys", in key order) over "lang TAB text LF" for each language in order. iPhone-only keys (ios/Text/strings_ios.xml) are
  * English only and render the same way, String.format when the text holds a %.
  */
 final class ParityExportText {
@@ -96,8 +96,9 @@ final class ParityExportText {
         out.key("languages").open('[');
         for (Language lang : languages) out.str(lang.tag);
         out.close(']');
-        out.key("plain").open('{');
         List<Object[]> cases = new ArrayList<Object[]>();
+        // Every plain key's text in each language, in "languages" order (written below as one hash per key).
+        TreeMap<String, List<String>> plainTexts = new TreeMap<String, List<String>>();
         T.Source saved = T.source();
         try {
             for (Language lang : languages) {
@@ -134,12 +135,25 @@ final class ParityExportText {
                         plain.put(key, entry.items.get("other"));
                     }
                 }
-                StringBuilder lines = new StringBuilder();
-                for (Map.Entry<String, String> p : plain.entrySet()) lines.append(p.getKey()).append('\t').append(p.getValue()).append('\n');
-                out.key(lang.tag).open('{').key("count").num(plain.size()).key("sha256").str(sha256(lines.toString())).close('}');
+                for (Map.Entry<String, String> p : plain.entrySet()) {
+                    List<String> texts = plainTexts.get(p.getKey());
+                    if (texts == null) plainTexts.put(p.getKey(), texts = new ArrayList<String>());
+                    if (texts.size() != languages.indexOf(lang)) throw new IllegalStateException("plain in some languages only: " + p.getKey());
+                    texts.add(p.getValue());
+                }
             }
         } finally {
             T.install(saved);
+        }
+        // One line per plain key, sorted: the SHA-256 of "<lang>\t<text>\n" for each language in order (Dec 4 2026: one
+        // digest per language over every plain key made every two string-adding pull requests conflict here; per key,
+        // only pull requests adding neighbouring keys meet, and a mismatch names its key).
+        out.key("plainKeys").open('{');
+        for (Map.Entry<String, List<String>> e : plainTexts.entrySet()) {
+            if (e.getValue().size() != languages.size()) throw new IllegalStateException("plain in some languages only: " + e.getKey());
+            StringBuilder lines = new StringBuilder();
+            for (int i = 0; i < languages.size(); i++) lines.append(languages.get(i).tag).append('\t').append(e.getValue().get(i)).append('\n');
+            out.key(e.getKey()).str(sha256(lines.toString()));
         }
         out.close('}');
         // ScooterReadingLabels in every language: each Telemetry reading's full, short and compact name, and the groups.
