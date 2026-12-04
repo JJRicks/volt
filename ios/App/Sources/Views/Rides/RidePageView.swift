@@ -502,7 +502,7 @@ struct RecentRidesSection: View {
         switch rides.history {
         case .loading: return ""
         case .unreadable: return L.ridesUnreadable
-        case .loaded: return L.ridesCount(saved)
+        case .loaded: return RideHistoryText.historyCount(saved, storedBytes: rides.storedBytes)
         }
     }
 }

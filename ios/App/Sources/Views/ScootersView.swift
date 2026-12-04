@@ -83,7 +83,6 @@ struct ScootersView: View {
                 Divider().overlay(VoltPalette.outline).padding(.leading, 18)
                 SettingsToggleRow(title: L.backgroundConnection, subtitle: L.backgroundConnectionSub,
                                   isOn: Binding(get: { model.backgroundConnection }, set: { model.backgroundConnection = $0 }))
-                RideSwitchRows()
             }
         }
         .navigationTitle("")

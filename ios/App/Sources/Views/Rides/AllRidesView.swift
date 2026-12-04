@@ -7,11 +7,27 @@ import VoltKit
 
 struct AllRidesView: View {
     @EnvironmentObject private var model: AppModel
-    var body: some View { AllRidesContent(rides: model.rides) }
+    var body: some View {
+        // The record card follows the link, as the Ride page's tile does.
+        if let connection = model.connection {
+            WatchedConnection(connection: connection) { content }
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
+        let f = model.rideFacts()
+        return AllRidesContent(rides: model.rides, model: model, ready: f.ready, simulating: f.simulating, linkUp: f.link.connected)
+    }
 }
 
 private struct AllRidesContent: View {
     @ObservedObject var rides: RideController
+    let model: AppModel
+    let ready: Bool
+    let simulating: Bool
+    let linkUp: Bool
     @AppStorage(UnitPreferences.unitsKey) private var units = UnitPreferences.unitsDefault
     /// RidesScreen.visibleHistory: twenty, then twenty more with each Show more.
     @State private var visible = 20
@@ -22,6 +38,14 @@ private struct AllRidesContent: View {
     var body: some View {
         let stopped = rides.rides
         VoltPage(title: L.allRidesTitle, page: HubPages.rideRides) {
+            // RidesScreen in every mode: the live recording card while a ride records, else the record card (Start
+            // recording, Connect to record), above Compare two rides.
+            if let active = rides.active {
+                LiveRideCard(ride: active, latest: rides.latestPoint, error: L.ridePaused(rides.pause, full: true) ?? rides.recordingError, units: units,
+                             disconnected: !linkUp, end: { rides.stop() },
+                             reconnect: { if let id = model.activeScooter?.id { model.connect(id) } })
+            }
+            AllRidesRecordCard(rides: rides, model: model, ready: ready, simulating: simulating)
             SettingsGroup { compareRow(stopped) }
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .lastTextBaseline) {
@@ -40,7 +64,7 @@ private struct AllRidesContent: View {
                     SettingsGroup {
                         ForEach(Array(stopped.prefix(visible).enumerated()), id: \.element.id) { i, ride in
                             if i > 0 { Divider().padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal) }
-                            RideHistoryRow(ride: ride, units: units)
+                            RideHistoryRow(ride: ride, units: units, thumbnail: rides.thumbnails[ride.id])
                         }
                     }
                     if stopped.count > visible {
@@ -62,6 +86,8 @@ private struct AllRidesContent: View {
             }
         }
         .accessibilityIdentifier("all-rides")
+        // RidesScreen.loadThumbnails(shown): the shown rows' outlines, when the list or Show more changes them.
+        .onChange(of: shownIDs, initial: true) { _, ids in rides.loadThumbnails(ids) }
         .onAppear {
             rides.loadRecent()
             #if DEBUG
@@ -123,9 +149,12 @@ private struct AllRidesContent: View {
         switch rides.history {
         case .loading: return ""
         case .unreadable: return L.ridesUnreadable
-        case .loaded: return RideHistoryText.historyCount(saved)
+        case .loaded: return RideHistoryText.historyCount(saved, storedBytes: rides.storedBytes)
         }
     }
+
+    /// The rows shown (twenty at a time), once the list is read.
+    private var shownIDs: [String] { rides.history == .loaded ? rides.rides.prefix(visible).map(\.id) : [] }
 }
 
 private struct ComparisonPair: Identifiable {
@@ -137,10 +166,13 @@ private struct ComparisonPair: Identifiable {
     }
 }
 
-/// RidesScreen.historyRow on a phone: the name and start, then the distance and duration; it opens the ride.
+/// RidesScreen.historyRow on a phone: the route thumbnail, the name and start, then the distance and duration; it
+/// opens the ride.
 struct RideHistoryRow: View {
     let ride: RideStore.Summary
     let units: String
+    /// The ride's route outline: nil while it loads, empty for no route (the placeholder glyph either way).
+    var thumbnail: [Float]? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -149,17 +181,20 @@ struct RideHistoryRow: View {
         NavigationLink(value: Route.rideDetail(ride.id)) {
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
                 : AnyLayout(HStackLayout(alignment: .center, spacing: 10))
-            layout {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(words.name).font(VoltType.body.font).foregroundStyle(VoltPalette.text).lineLimit(1)
-                    Text(RideFormat.shortDate(ride.startWallMs, use24: RideFormat.uses24Hour()))
-                        .font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: 4) {
-                    Text(words.distance).font(VoltType.rowValue.weight(ride.distanceKm == nil ? .regular : .bold).font)
-                        .foregroundStyle(ride.distanceKm == nil ? VoltPalette.muted : VoltPalette.text)
-                    Text(words.duration).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+            HStack(alignment: .center, spacing: CGFloat(RouteThumbnail.wordsGap)) {
+                RouteThumbView(route: thumbnail)
+                layout {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(words.name).font(VoltType.body.font).foregroundStyle(VoltPalette.text).lineLimit(1)
+                        Text(RideFormat.shortDate(ride.startWallMs, use24: RideFormat.uses24Hour()))
+                            .font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: 4) {
+                        Text(words.distance).font(VoltType.rowValue.weight(ride.distanceKm == nil ? .regular : .bold).font)
+                            .foregroundStyle(ride.distanceKm == nil ? VoltPalette.muted : VoltPalette.text)
+                        Text(words.duration).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                    }
                 }
             }
             .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)

@@ -59,6 +59,11 @@ final class RideController: ObservableObject {
     struct LoadProgress: Equatable { var read: Int; var total: Int }
     /// When the current load began (clock ms), -1 when none runs: the page's progress line waits 1.5 s from here.
     @Published private(set) var loadStartedMs: Int64 = -1
+    /// The saved rides' size on disk (rides and phone-rides), measured after each load (RidesScreen.measureStorage); 0
+    /// until known. RideController+List.
+    @Published internal(set) var storedBytes: Int64 = 0
+    /// All rides' route outlines by ride id, as loaded (RidesScreen's thumbs); absent while loading, empty for no route.
+    @Published internal(set) var thumbnails: [String: [Float]] = [:]
 
     // MARK: setup
 
@@ -422,10 +427,12 @@ final class RideController: ObservableObject {
     /// ScooterService.chargeEndHolds: the hold is running and no charge recording has started yet.
     func chargeEndHolds(nowMs: Int64, chargeRecording: Bool) -> Bool { chargeEndKeepUntil > nowMs && !chargeRecording }
 
-    /// Auto-record while Volt is on screen (its background switch waits for the background lane).
+    /// Auto-record (ScooterService: AutoStartPolicy.recordsNow): while Volt is on screen, and out of sight too with Start
+    /// recording in the background on (Recording settings). Such a ride has no GPS route: iOS starts no location updates
+    /// for an app out of sight, as Android gives Volt no location there.
     private func observeAutoStart(_ f: Facts, now: Int64) {
         let enabled = AutoStartPolicy.recordsNow(autoRecord: settingBool(PrefsRegistry.App.autoRecordRides),
-                                                 backgroundAllowed: false, onScreen: f.visible)
+                                                 backgroundAllowed: settingBool(PrefsRegistry.App.autoRecordBackground), onScreen: f.visible)
         let look = RideRecorder.AutoStartLook(linkUp: f.link.connected && !f.simulating, generation: f.generation, switchedOff: f.link.switchedOff,
                                               transport: f.transport, riderDisconnects: f.riderDisconnects, ownPause: f.ownPause,
                                               speedRaw: f.speedRaw, speedSampleMs: f.speedMs, profile: f.profile, liveCharging: f.liveCharging,
@@ -794,6 +801,7 @@ final class RideController: ObservableObject {
             if let listing, listing.unreadable.isEmpty {
                 rides = listing.rides.filter { !$0.active }
                 history = .loaded
+                measureStorage()
             } else {
                 history = .unreadable
             }

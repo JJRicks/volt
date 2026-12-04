@@ -220,18 +220,3 @@ private struct UndoBar: View {
         }
     }
 }
-
-/// Settings › My scooters' Connection & recording: Android's two ride switches after its connection switches
-/// (MoreScreen: ride_auto_stop on by default, auto_record_rides off). Its background switch waits for the background
-/// lane, and Keep screen awake for its own.
-struct RideSwitchRows: View {
-    @AppStorage(PrefsRegistry.App.rideAutoStop.name) private var autoStop = PrefsRegistry.App.rideAutoStop.defaultValue ?? true
-    @AppStorage(PrefsRegistry.App.autoRecordRides.name) private var autoRecord = PrefsRegistry.App.autoRecordRides.defaultValue ?? false
-
-    var body: some View {
-        Divider().overlay(VoltPalette.outline).padding(.leading, 18)
-        SettingsToggleRow(title: L.rideAutoStop, subtitle: L.rideAutoStopSub, isOn: $autoStop)
-        Divider().overlay(VoltPalette.outline).padding(.leading, 18)
-        SettingsToggleRow(title: L.rideAutoRecord, subtitle: L.rideAutoRecordSub, isOn: $autoRecord)
-    }
-}
