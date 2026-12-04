@@ -3,6 +3,7 @@
 // dock's subjects and the Setting tiles' names, against the Java's rules.
 
 import XCTest
+import SwiftUI
 import VoltKit
 @testable import Volt
 
