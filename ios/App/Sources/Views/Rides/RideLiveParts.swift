@@ -212,7 +212,101 @@ struct RideTile<Name: View>: View {
     static var padDp: Int { 12 }
 }
 
+/// The sensor icons fed by the phone's sensors as they change.
+struct LiveSensorIcons: View {
+    @ObservedObject var phone: PhoneSensors
+    var body: some View { RideSensorIconsView(flags: phone.flags, motionArriving: phone.motionArriving) }
+}
+
+/// RidesScreen.RecordingDot: a 15 dp disc of the accent at 80/255 with a solid accent centre at 60% of its radius.
+struct RideRecordingDot: View {
+    var body: some View {
+        ZStack {
+            Circle().fill(VoltPalette.accent.opacity(80.0 / 255))
+            Circle().fill(VoltPalette.accent).scaleEffect(0.6)
+        }
+        .frame(width: 15, height: 15)
+        .accessibilityHidden(true)
+    }
+}
+
+/// RidesScreen.pill: 11.5 sp semibold in its colour, 9 / 3 dp inside, on the colour at 46/255 (dark) or 36/255 (light);
+/// the live card's chips are 28 dp tall at least.
+struct RideLivePill: View {
+    let text: String
+    var color: Color = RideColors.orange
+    var minHeight: CGFloat = 0
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Text(text).font(VoltType.ridePill.font).foregroundStyle(color).lineLimit(1)
+            .padding(.horizontal, 9).padding(.vertical, 3)
+            .frame(minHeight: minHeight)
+            .background(Capsule().fill(color.opacity((scheme == .dark ? 46.0 : 36.0) / 255)))
+    }
+}
+
+/// RidesScreen.Flow: children left to right, wrapping to a new line 6 dp down when one doesn't fit; 6 dp apart.
+struct RideFlow: Layout {
+    var spacing: CGFloat = 6
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 320
+        var x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            if x > 0 && x + s.width > width { x = 0; y += row + spacing; row = 0 }
+            x += s.width + spacing; row = max(row, s.height)
+        }
+        return CGSize(width: width, height: y + row)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, row: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            if x > bounds.minX && x + s.width > bounds.maxX { x = bounds.minX; y += row + spacing; row = 0 }
+            v.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: min(s.width, bounds.width), height: s.height))
+            x += s.width + spacing; row = max(row, s.height)
+        }
+    }
+}
+
+/// RidesScreen.styleActiveCard: a top-left to bottom-right gradient from the surface tinted 14% (dark) or 7% (light)
+/// toward the accent into the plain surface by the middle, 20 dp corners, and a 1 dp border of the accent at 90/255,
+/// or the danger colour at 160/255 while the recording has an error.
+struct LiveCardBackground: View {
+    let error: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let dark = scheme == .dark
+        let surface = dark ? VoltPalette.surfaceHex.dark : VoltPalette.surfaceHex.light
+        let accent: UInt32 = dark ? 0xE32B2F : 0xD3252A
+        let tint = Color(uiColor: UIColor(hex: LiveCardBackground.blend(surface, accent, dark ? 0.14 : 0.07)))
+        shape.fill(LinearGradient(stops: [.init(color: tint, location: 0), .init(color: VoltPalette.surface, location: 0.5),
+                                          .init(color: VoltPalette.surface, location: 1)],
+                                  startPoint: .topLeading, endPoint: .bottomTrailing))
+            .overlay(shape.strokeBorder((error ? RidingColors.danger : VoltPalette.accent).opacity((error ? 160.0 : 90.0) / 255),
+                                        lineWidth: 1))
+    }
+
+    /// RidesScreen.blend: each channel moved `fraction` of the way from a to b, truncated.
+    static func blend(_ a: UInt32, _ b: UInt32, _ fraction: Double) -> UInt32 {
+        func channel(_ shift: UInt32) -> UInt32 {
+            let x = Double((a >> shift) & 255), y = Double((b >> shift) & 255)
+            return UInt32(Int(x + (y - x) * fraction)) << shift
+        }
+        return channel(16) | channel(8) | channel(0)
+    }
+}
+
 extension VoltType {
+    /// RidesScreen.pill: 11.5 sp semibold.
+    static let ridePill = VoltTypeSpec(.semibold, 11.5, .caption)
+    /// The live card's title (14 sp bold), its time (30 sp bold) and its stats' values (21 sp bold).
+    static let liveTitle = VoltTypeSpec(.bold, 14, .subheadline)
+    static let liveClock = VoltTypeSpec(.bold, 30, .title)
+    static let liveValue = VoltTypeSpec(.bold, 21, .title2)
     /// rideTile's name: 15 sp bold.
     static let rideTileName = VoltTypeSpec(.bold, 15, .body)
     /// recordingNotes' dialog title (dialogBody: 20 sp bold) and its notes box (input: 16 sp).
