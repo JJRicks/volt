@@ -114,7 +114,7 @@ struct SetupConnectView: View {
             return nil
         }
         let scooter: SavedScooter
-        do { scooter = try model.add(s, keyText: key, name: session.name, id: id) } catch {
+        do { scooter = try model.add(s, keyText: key, name: session.name, id: id, role: session.givenRole) } catch {
             if session.made { _ = try? records.write(NewOwnerKey.key(id.uuidString), nil) }
             session.error = L.saveFailed
             return nil
@@ -151,12 +151,17 @@ struct SetupConnectView: View {
     static func keyUpdate(_ s: ScanSighting, key: String, model: AppModel, session: SetupSession, pendingKeySaved: Bool) -> SavedScooter? {
         release(model: model, session: session)
         do {
-            let scooter = try model.add(s, keyText: key, name: session.name, pendingKeySaved: pendingKeySaved)
+            // The key waits with the role the rider gave (a backup line's), else the owner's or, typed again, its own
+            // (AppModel.add); a shared rider's key never waits to replace an owner's (sharedOverOwner).
+            let scooter = try model.add(s, keyText: key, name: session.name, pendingKeySaved: pendingKeySaved, role: session.givenRole)
             session.scooterID = scooter.id
             session.keyUpdatePick = s
             model.connect(scooter.id, addPick: s.id, fresh: true)
             return scooter
         } catch AppModel.AddError.pendingKeyNotSaved {
+            return nil
+        } catch AppModel.AddError.sharedOverOwner(let why) {
+            session.error = why
             return nil
         } catch AppModel.AddError.changeUnavailable(let why) {
             session.error = why
@@ -243,7 +248,9 @@ struct SetupConnectView: View {
         guard let created = unaccepted(session.createdID, model: model) else { return nil }
         if model.connection?.scooterID == created.id { model.dropConnection() }
         var p = created
-        if model.keys.keyText(for: created.id) == OwnerKeyText.normalize(key) {
+        // saveIdentity reuses it only for the same key in the same role.
+        if model.keys.keyText(for: created.id) == OwnerKeyText.normalize(key),
+           AppBackupStorage.profileRole(defaults: model.settings, created.id) == session.role {
             p.peripheralID = s.id
             p.hardwareAddress = s.address?.text
             if !session.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { p.name = session.name }
