@@ -192,4 +192,31 @@ final class ChargePictureTests: XCTestCase {
         }
         XCTAssertNil(dropped, "a dropped view goes, link and all")
     }
+    /// #760 r1 F02: the pair stays side by side unless a caption's longest word can't fit a paired tile at its least size
+    /// (then the pair stacks rather than break the word).
+    func testPairedCaptionsNeverBreakAWord() {
+        XCTAssertTrue(ChargingHero.wordsFit(["Power", "To 80%"], width: 140, size: 12 * 0.85))
+        XCTAssertFalse(ChargingHero.wordsFit(["Ladeleistungsanzeige"], width: 60, size: 30 * 0.85), "one long word, large text")
+        XCTAssertTrue(ChargingHero.wordsFit(["Time to full"], width: 60, size: 12), "words wrap between them, each fits")
+    }
+
+    /// #760 r2: a large sheet or a full-screen presentation covers Home (the picture rests behind it); a medium sheet or a
+    /// popover doesn't.
+    func testWhatCoversHome() {
+        let full = UIViewController()
+        full.modalPresentationStyle = .fullScreen
+        XCTAssertTrue(CoverProbeView.covers(full))
+        let large = UIViewController()
+        large.modalPresentationStyle = .pageSheet
+        large.sheetPresentationController?.detents = [.large()]
+        XCTAssertTrue(CoverProbeView.covers(large))
+        let medium = UIViewController()
+        medium.modalPresentationStyle = .pageSheet
+        medium.sheetPresentationController?.detents = [.medium(), .large()]
+        XCTAssertFalse(CoverProbeView.covers(medium), "a medium sheet leaves Home's top in sight")
+        let popover = UIViewController()
+        popover.modalPresentationStyle = .popover
+        XCTAssertFalse(CoverProbeView.covers(popover))
+        XCTAssertFalse(CoverProbeView.covered(UIViewController()), "nothing presented")
+    }
 }
