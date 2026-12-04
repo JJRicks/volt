@@ -43,6 +43,14 @@ public enum DashboardRestoreUndo {
         config.store.commit([(config.restoreUndoKey, .string(saved.text))])
     }
 
+    /// Saves the dashboard and moves a pending Undo along with it (reconcileModelTiles: adapted Setting tiles after a
+    /// restore keep its offer; #813 r3).
+    public static func saveMovingAlong(_ config: DashboardConfig) {
+        let before = config.storedWidgetsJson()
+        config.save()
+        moveAlong(config, before: before)
+    }
+
     /// resumeRestoreUndo: while editing, with the stored dashboard still the restored defaults, the step before them
     /// goes back into `history` (true); otherwise the offer ends (false).
     @discardableResult

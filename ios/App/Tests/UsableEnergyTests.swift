@@ -204,4 +204,79 @@ final class UsableEnergyTests: XCTestCase {
         settle(until: { after() != nil }, "the read after the simulation")
         XCTAssertEqual(model.usableEnergy.analyses, 2, "read again, inside the 10 s the kept answer would have served")
     }
+
+    // MARK: the capacity card (CapacityCard: refreshCapacity)
+
+    /// One card: processing, then the estimate; asked again only after 10 s, keeping the last estimate meanwhile; the
+    /// simulation's sample at once; no scooter says so.
+    func testTheCapacityCardAsksAtMostEveryTenSeconds() throws {
+        let widget = DashboardConfig.Widget(id: "capacity-test", type: "capacity")
+        let card = CapacityCard(panel: false)
+        card.refresh(model, widget)
+        XCTAssertEqual(card.shown.value, TextCatalog.string("dashboard_no_scooter"), "no scooter set up")
+        XCTAssertEqual(model.usableEnergy.analyses, 0)
+        model.store.put(scooter)
+        try seedRides()
+        openRides()
+        card.refresh(model, widget)
+        XCTAssertEqual(card.shown, .processing, "answered off the main thread, not at once")
+        XCTAssertEqual(model.usableEnergy.analyses, 1)
+        settle(until: { card.result != nil }, "the card's estimate")
+        let r = try XCTUnwrap(card.result)
+        XCTAssertEqual(card.shown, CapacityShown.result(r, panel: false))
+        XCTAssertNotEqual(card.shown.value, TextCatalog.string("dashboard_processing"))
+        // Inside 10 s: nothing asked.
+        mono += 9_999
+        card.refresh(model, widget)
+        XCTAssertEqual(model.usableEnergy.analyses, 1)
+        // After 10 s: asked again. Three rides give no value yet, so it says processing while it reads (a genuine last
+        // estimate would stay, "Updating recorded rides…" under it).
+        XCTAssertNil(r.estimatedUsableWh ?? r.throughputEquivalentWh)
+        mono += 1
+        card.refresh(model, widget)
+        XCTAssertEqual(model.usableEnergy.analyses, 2)
+        XCTAssertEqual(card.shown, .processing)
+        settle(until: { card.shown != .processing }, "the refreshed estimate")
+        XCTAssertEqual(card.shown, CapacityShown.result(r, panel: false))
+        // The simulation: its sample, nothing read.
+        _ = model.startSimulation()
+        clock.advance(3_000)
+        card.refresh(model, widget)
+        XCTAssertEqual(card.shown, CapacityShown.sample(advertised: CapacityCard.rating(widget, model.homeDescriptor)))
+        XCTAssertEqual(model.usableEnergy.analyses, 2)
+    }
+
+    /// What the card says for an estimate, the sample and a reference (refreshCapacity and showComparison).
+    func testWhatTheCapacityCardSays() throws {
+        let sample = CapacityShown.sample(advertised: 716.04)
+        XCTAssertEqual(sample.value, "≈ 680 Wh")
+        XCTAssertEqual(sample.chip, TextCatalog.string("dashboard_sample"))
+        XCTAssertFalse(sample.chipWarning)
+        XCTAssertEqual(sample.compare, "95% of 716 Wh")
+        XCTAssertEqual(sample.bar, 95)
+        XCTAssertFalse(sample.reference, "the sample never offers Set reference")
+        XCTAssertEqual(sample.summary, "8 rides · 653–707 Wh")
+        let bare = CapacityShown.sample(advertised: nil)
+        XCTAssertEqual(bare.value, "≈ 610 Wh")
+        XCTAssertNil(bare.compare)
+        XCTAssertNil(bare.bar)
+        // Not enough rides yet: the bar is progress toward one group's minimum, no comparison or pill.
+        let few = BatteryCapacityEstimate.calculate(profileId: scooter.id.uuidString, rides: [], advertisedWh: nil, now: 1_800_000_000_000)
+        let none = CapacityShown.result(few, panel: false)
+        XCTAssertEqual(none.value, TextCatalog.string("dashboard_not_enough_data"))
+        XCTAssertEqual(none.tone, .muted)
+        XCTAssertNil(none.bar, "no rides: no progress bar")
+        XCTAssertFalse(none.reference)
+        XCTAssertEqual(none.summary, few.label)
+        // The details before any answer, and the sample's.
+        XCTAssertEqual(CapacityShown.details(nil, unavailable: nil, sample: false, windowMs: 90 * 86_400_000, temperature: "c").caveats,
+                       [TextCatalog.string("dashboard_checking_rides")])
+        let sampleRows = CapacityShown.details(nil, unavailable: nil, sample: true, windowMs: 90 * 86_400_000, temperature: "c").rows
+        XCTAssertEqual(sampleRows.map(\.1), ["8", "72", "90 days"])
+        let noneRows = CapacityShown.details(few, unavailable: nil, sample: false, windowMs: 90 * 86_400_000, temperature: "c")
+        XCTAssertEqual(noneRows.rows.first?.0, TextCatalog.string("dashboard_rides"))
+        XCTAssertEqual(noneRows.caveats.last, TextCatalog.string("dashboard_energy_caveat"))
+        XCTAssertEqual(TextCatalog.plural("ios_dashboard_charging_check_value", 1, "4.9 Ah", "1"), "4.9 Ah · 1 charge")
+        XCTAssertEqual(TextCatalog.plural("ios_dashboard_charging_check_value", 3, "4.9 Ah", "3"), "4.9 Ah · 3 charges")
+    }
 }

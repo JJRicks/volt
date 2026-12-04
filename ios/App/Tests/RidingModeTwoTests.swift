@@ -140,7 +140,9 @@ final class RidingModeTwoTests: XCTestCase {
     /// meanwhile: the host's switch and recording observers answer on the main queue, which a slow runner may not have
     /// reached within settle() (#796's app job, Dec 4). Real time only bounds a hang.
     private func awaitIdle(_ expected: Bool, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
-        let deadline = Date().addingTimeInterval(10)
+        // A main-queue hop takes milliseconds: about a second of real time is room for a slow runner, and a real-time
+        // delay in the observer still fails (#814 review).
+        let deadline = Date().addingTimeInterval(1)
         while phone.idle != expected && Date() < deadline { app.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         XCTAssertEqual(phone.idle, expected, message, file: file, line: line)
     }
@@ -449,12 +451,14 @@ final class RidingModeTwoTests: XCTestCase {
         m.lockTap(!wasLocked); settle()
         XCTAssertEqual(lockFrames().count, 1, "sent at once while still")
         var steps = 0
-        // The queue lets go one main-queue hop after the readback clears pending: the loop waits on both, so a slow runner
-        // that hadn't run that hop yet (#812's app job, Dec 4) takes another 50 ms step, still inside the bound below.
-        while (c.controls.lock.pending || m.lockQueue.waiting) && steps < 40 { clock.advance(50); settle(); steps += 1 }
+        while c.controls.lock.pending && steps < 40 { clock.advance(50); settle(); steps += 1 }
         XCTAssertFalse(c.controls.lock.pending, "confirmed")
-        XCTAssertFalse(m.lockQueue.waiting, "the queue let go with the readback")
         XCTAssertLessThan(steps * 50, 1_000, "within the readback, not at the next refresh")
+        // The queue lets go one main-queue hop after the readback clears pending (#812's app job, Dec 4): that hop runs
+        // with the fake clock stopped, so the release comes with the readback, never a later refresh (#814 review).
+        let deadline = Date().addingTimeInterval(1)
+        while m.lockQueue.waiting && Date() < deadline { settle() }
+        XCTAssertFalse(m.lockQueue.waiting, "the queue let go with the readback")
         m.close()
     }
 

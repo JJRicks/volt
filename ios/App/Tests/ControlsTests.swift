@@ -230,6 +230,41 @@ final class ControlsTests: XCTestCase {
         }
     }
 
+    /// #807 r2 F02: after a disconnect an inline light row draws as Android's ControlRow.refresh does: the kept value
+    /// stays chosen (displayFeatures), choices at 50% and not tappable, and the sub-line is the note, which controlNote
+    /// leaves empty while the link isn't ready. Android marks nothing as last known there, so neither does the iPhone.
+    func testInlineLightRowsAfterDisconnectKeepTheValueUnmarked() throws {
+        let (c, clock) = simulation()
+        let before = try XCTUnwrap(c.controls.sections.flatMap(\.rows).first { $0.key.hasSuffix("_pattern") })
+        let kept = try XCTUnwrap(before.current, "the simulation reports a pattern")
+        c.close()
+        clock.advance(1_000)
+        c.publishControls()
+        let row = try XCTUnwrap(c.controls.sections.flatMap(\.rows).first { $0.key == before.key })
+        XCTAssertEqual(row.current, kept, "the kept status's value stays chosen")
+        XCTAssertFalse(row.lastKnown)
+        let look = InlineLook(row)
+        XCTAssertFalse(look.usable)
+        XCTAssertFalse(look.tappable)
+        XCTAssertFalse(look.lineDimmed)
+        XCTAssertEqual(look.choicesOpacity, 0.5)
+        XCTAssertNil(look.sub, "controlNote is null while the link isn't ready")
+        let option = try XCTUnwrap(row.options.first { $0.value == kept })
+        XCTAssertEqual(InlineLook.spokenValue(row, option), "")
+    }
+
+    /// #807 focused round F03: search's Headlight gate passes the clock row as the page does, so where the clock is the
+    /// Headlight row's only companion on Lights (a real scooter not yet identified) search still lists the drawn row.
+    func testTheHeadlightGateCountsTheClockRow() throws {
+        let (c, _) = simulation()
+        let clock = try XCTUnwrap(c.controls.clock)
+        XCTAssertTrue(clock.offered, "the simulation offers clock_sync")
+        var only = ControlPanel.Snapshot.empty
+        only.clock = clock
+        XCTAssertTrue(ControlsView.drawsHeadlight(only), "the clock row is beside it")
+        XCTAssertFalse(ControlsView.drawsHeadlight(.empty), "alone, the Headlight row isn't drawn")
+    }
+
     /// Haptics.tick and Haptics.toggle: a segmented choice ticks only on a new value; a switch's flip plays its side.
     @MainActor func testSegmentsTickAndSwitchesToggle() {
         UserDefaults.standard.set(true, forKey: "haptics_enabled")
