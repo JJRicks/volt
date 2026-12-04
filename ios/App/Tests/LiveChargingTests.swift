@@ -172,6 +172,16 @@ final class LiveChargingTests: XCTestCase {
         live.refresh()
     }
 
+    /// The ride library's open has answered (its queue, then the main queue): bounded, no fixed sleep. A start before
+    /// that is refused as noStorage (a busy runner reaches it on #758, run 47264241859).
+    private func awaitLibrary() {
+        let deadline = Date().addingTimeInterval(30)
+        while !model.rides.storageReady && Date() < deadline {
+            model.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertTrue(model.rides.storageReady, "the ride library opened")
+    }
+
     @discardableResult
     private func connect() throws -> ScooterConnection {
         _ = model.connect(scooter.id)
@@ -407,6 +417,7 @@ final class LiveChargingTests: XCTestCase {
         XCTAssertEqual(shown?.kind, LiveActivities.chargeKind)
         model.rides.open()
         run(2_000)
+        awaitLibrary()
         XCTAssertEqual(model.rides.start(), .started)
         drain()
         XCTAssertEqual(shown?.kind, OngoingNotice.Kind.rideActive.rawValue, "the ride wins")

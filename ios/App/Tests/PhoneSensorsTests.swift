@@ -450,6 +450,21 @@ final class PhoneSensorsTests: XCTestCase {
 
     // MARK: asking, settings
 
+    /// #754 F03: About's Location row asks while iOS never has, even with the GPS route off (automatic recording never
+    /// asks, and iOS lists no Location switch until it has); once asked, the row opens iOS's Settings instead.
+    func testAboutsLocationRowAsksWhileIOSNeverHas() {
+        hardware.locationUndecided = true
+        hardware.locationPermitted = false
+        settings.set(false, forKey: PrefsRegistry.App.phoneGps.name)
+        var answered = 0
+        XCTAssertTrue(model.phone.askLocationFromAbout { answered += 1 })
+        XCTAssertEqual(hardware.asks, 1)
+        XCTAssertEqual(answered, 1)
+        XCTAssertFalse(model.phone.askLocationFromAbout { answered += 1 }, "asked once: Settings from now on")
+        XCTAssertEqual(hardware.asks, 1)
+        XCTAssertEqual(answered, 1)
+    }
+
     func testTheRidersTapAsksForLocationOnceAndOnlyWithGpsRouteOn() {
         hardware.locationUndecided = true
         hardware.locationPermitted = false
