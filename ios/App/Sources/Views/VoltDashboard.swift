@@ -126,14 +126,16 @@ struct VoltDashboard: View {
             batteryTile(fit, area: area)
                 .opacity(moment == .parked ? 1 : 0)
                 .accessibilityHidden(moment != .parked)
-            if moment == .recording { HomeRecordingMoment(area: area) }
+            if moment == .recording { HomeRecordingMoment(area: area, textScale: textScale) }
             // The charging view's own height, measured on a hidden copy: the area takes at least that.
-            ChargingHero(display: charging ?? .layoutStandIn(), preferred: state.chargeTimePreferred, switchTime: {})
+            ChargingHero(display: charging ?? .layoutStandIn(), preferred: state.chargeTimePreferred, switchTime: {},
+                         below: charging == nil ? nil : AnyView(KeepOnHomeLines(hub: model.keepOn, minutesLeft: connection?.minutesLeft, shown: true)))
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chargingHeight = $0 }
                 .hidden()
                 .accessibilityHidden(true)
-            ChargingHero(display: charging ?? .layoutStandIn(), preferred: state.chargeTimePreferred, switchTime: switchChargeTime)
+            ChargingHero(display: charging ?? .layoutStandIn(), preferred: state.chargeTimePreferred, switchTime: switchChargeTime,
+                         below: charging == nil ? nil : AnyView(KeepOnHomeLines(hub: model.keepOn, minutesLeft: connection?.minutesLeft, shown: true)))
                 .frame(height: area, alignment: .top)
                 .opacity(charging == nil ? 0 : 1)
                 .allowsHitTesting(charging != nil)

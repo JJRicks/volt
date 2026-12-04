@@ -41,22 +41,39 @@ struct UnitsSettingsView: View {
     }
 }
 
-/// One setting: its label over a segmented choice (Android's segmentedField).
+extension VoltType {
+    /// segmentedField's caption over its selector (MoreScreen.java:1540): 12.5 sp regular, muted, as written.
+    static let fieldCaption = VoltTypeSpec(.regular, 12.5, .footnote)
+}
+
+/// One setting: its caption over a segmented choice (Android's segmentedField). Appearance's sheet leaves the caption
+/// out, as Android's dialog hides it (its title already says it).
 struct UnitsField: View {
     let title: String
     let options: [(label: String, value: String)]
     @Binding var selection: String
+    var showsTitle = true
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            VoltSectionLabel(text: title)
+        VStack(alignment: .leading, spacing: 0) {
+            if showsTitle {
+                // MoreScreen.segmentedField: 2 dp in, 12 dp above (the page's card gap gives 10 of it), 6 dp below.
+                Text(title)
+                    .font(VoltType.fieldCaption.font)
+                    .foregroundStyle(VoltPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 2)
+                    .padding(.top, 12 - VoltMetrics.cardGap)
+                    .padding(.bottom, 6)
+                    .accessibilityAddTraits(.isHeader)
+            }
             if typeSize.isAccessibilitySize {
                 VoltCard(padding: 0) {
                     VStack(spacing: 0) {
                         ForEach(Array(options.enumerated()), id: \.element.value) { index, option in
                             if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1).padding(.leading, VoltMetrics.cardPadding) }
-                            Button { selection = option.value } label: {
+                            Button { $selection.ticking().wrappedValue = option.value } label: {
                                 HStack {
                                     Text(option.label)
                                         .font(VoltType.rowTitle.font)
@@ -78,7 +95,7 @@ struct UnitsField: View {
                     }
                 }
             } else {
-                Picker(title, selection: $selection) {
+                Picker(title, selection: $selection.ticking()) {
                     ForEach(options, id: \.value) { Text($0.label).tag($0.value) }
                 }
                 .pickerStyle(.segmented)
