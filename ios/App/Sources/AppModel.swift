@@ -74,6 +74,9 @@ final class AppModel: ObservableObject {
          makeScheduler: @escaping () -> SessionScheduler = { DispatchSessionScheduler() },
          policyClock: SessionScheduler? = nil, ridesRoot: URL? = nil, phoneHardware: PhoneSensorHardware? = nil) {
         self.settings = settings
+        // A fresh start of Volt opens Data on Overview unless it left Data under ten seconds ago (MainActivity.onCreate's
+        // expireStatsSection(saved != null): the iPhone never restores a page stack).
+        DataChoices.expireSection(settings, retainActive: false)
         maintenance = MaintenanceBook(storage: UserDefaultsMaintenanceStorage(settings))
         self.policyClock = policyClock ?? DispatchSessionScheduler()
         rides = RideController(root: ridesRoot ?? RideController.applicationSupport(), settings: settings, clock: self.policyClock)

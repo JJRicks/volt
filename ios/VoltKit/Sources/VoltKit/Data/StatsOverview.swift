@@ -103,18 +103,26 @@ public struct StatsOverview: Equatable, Sendable {
 }
 
 /// Android's displayReadings from the iPhone's connection: each reading with a value, live by its own freshness rule,
-/// dated by when it arrived (a live one by its own report; a last-known one by the connection's last-seen time).
+/// dated by when it last arrived (wallMs).
 public enum StatsDisplayReadings {
     public static func make(metrics: [Metric], liveKeys: Set<String>, sessionNowMs: Int64, wallNow: Int64,
-                            lastSeenWallMs: Int64) -> OrderedMap<HistoryReading> {
+                            lastSeenWallMs: Int64, keptWallMs: Int64? = nil) -> OrderedMap<HistoryReading> {
         var out = OrderedMap<HistoryReading>()
         for m in metrics {
             let live = liveKeys.contains(m.key) && m.value != nil
-            var wall: Int64 = lastSeenWallMs
-            if live && m.updatedMs > 0 { wall = wallNow - Swift.max(0, sessionNowMs - m.updatedMs) }
+            let wall = wallMs(m, sessionNowMs: sessionNowMs, wallNow: wallNow, keptWallMs: keptWallMs, lastSeenWallMs: lastSeenWallMs)
             out.put(m.key, HistoryReading(key: m.key, label: m.label, group: m.group, value: m.value, unit: HistoryCatalog.unitFor(m.key),
                                           number: m.numericValue, capturedWallMs: wall, live: live))
         }
         return out
+    }
+
+    /// When a reading last arrived (wall ms), as Android's saved reading keeps its own capturedWallMs (#743 r2 F08): a
+    /// session's reading by its own read time (the session clock, against the last report's wall and session times),
+    /// live or not; a kept one (no read time: Telemetry.lastKnown) by when it was kept; else the last-seen time.
+    public static func wallMs(_ m: Metric, sessionNowMs: Int64, wallNow: Int64, keptWallMs: Int64?, lastSeenWallMs: Int64) -> Int64 {
+        if m.updatedMs > 0 && wallNow > 0 { return wallNow - Swift.max(0, sessionNowMs - m.updatedMs) }
+        if m.updatedMs == 0, let keptWallMs, keptWallMs > 0 { return keptWallMs }
+        return lastSeenWallMs
     }
 }

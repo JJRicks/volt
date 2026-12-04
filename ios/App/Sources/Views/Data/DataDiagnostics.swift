@@ -91,7 +91,8 @@ struct DiagnosticsSection: View {
     /// ScooterService.snapshot on the iPhone.
     private func exportText() -> String {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-        let fields = StatsDiagnosticsExport.fields(connection.diagnosticMetrics, nowMs: connection.sessionNowMs)
+        let fields = StatsDiagnosticsExport.fields(connection.diagnosticMetrics, nowMs: connection.sessionNowMs,
+                                                  restored: connection.diagnosticRestored)
         let export = StatsDiagnosticsExport(appVersion: version, capturedAtMs: Int64(Date().timeIntervalSince1970 * 1000),
                                             simulated: connection.isSimulated, connected: connection.phase == .ready,
                                             connection: DiagnosticsSection.stateName(connection.phase), fields: fields,
@@ -134,10 +135,11 @@ struct DiagnosticsSection: View {
         let name = ReadingsSection.label(m, signed: signed, driveModeProduct: product)
         let spokenName = ReadingsSection.label(m, signed: signed, full: true, driveModeProduct: product)
         let value = ReadingsSection.value(m, signed: signed, units: units, temperature: temperature, driveModeProduct: product)
-        let wall = connection.lastSeen.flatMap { DisplayTime.wallMs($0) } ?? 0
-        let age = m.value == nil ? L.statsAgeNotSupplied : fresh ? L.statsAgeLive : StatsOverview.savedTime(wall) { DataTime.recent($0) }
+        let age = m.value == nil ? L.statsAgeNotSupplied : fresh ? L.statsAgeLive
+            : StatsOverview.savedTime(connection.readingWallMs(m)) { DataTime.recent($0) }
         return Button { details = m.key } label: {
-            DataReadingPair(value: value, font: VoltTypeSpec(.bold, 14.5, .body).font, color: fresh ? VoltPalette.text : VoltPalette.muted) {
+            DataReadingPair(value: value, font: VoltTypeSpec(.bold, 14.5, .body).font, color: fresh ? VoltPalette.text : VoltPalette.muted,
+                            cue: DataDriveMode.cue(m.key, number: m.numericValue, value: m.value, product: product), live: fresh) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name).font(VoltTypeSpec(.regular, 14.5, .body).font).foregroundStyle(fresh ? VoltPalette.text : VoltPalette.muted)
                     if m.value != nil && !fresh { Text(age).font(VoltType.caption.font).foregroundStyle(VoltPalette.staleSmall) }
