@@ -169,8 +169,10 @@ struct VoltDashboard: View {
                 .opacity(fade.opacity(.parked, nowMs: nowMs))
                 .accessibilityHidden(moment != .parked)
             if moment == .recording || leaving == .recording {
-                // Leaving, it keeps its last ride in its saved look (RecordingView keeps its last bind).
-                HomeRecordingMoment(area: area, textScale: textScale, held: moments.held || moment != .recording)
+                // Leaving after a kept stop, it keeps its last ride in its saved look (RecordingView keeps its last bind);
+                // a ride too short to keep never shows "Ride saved", even for the fade (#776 r1 F03).
+                HomeRecordingMoment(area: area, textScale: textScale,
+                                    held: moments.held || (moment != .recording && model.rides.stopRecent))
                     .opacity(fade.opacity(.recording, nowMs: nowMs))
                     .accessibilityHidden(moment != .recording)
             }

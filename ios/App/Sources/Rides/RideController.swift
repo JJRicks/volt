@@ -700,8 +700,8 @@ final class RideController: ObservableObject {
     /// A kept ride stopped within the hand-off's few seconds (HomeMoment.handoffMs): Home's clock looks every second.
     var stopRecent: Bool {
         guard lastStopWallMs >= 0 else { return false }
-        let since: Int64 = wallClock() - lastStopWallMs
-        return since >= 0 && since < HomeMoment.handoffMs
+        let (since, overflow) = wallClock().subtractingReportingOverflow(lastStopWallMs)
+        return !overflow && since >= 0 && since < HomeMoment.handoffMs
     }
     /// Counts starts and stops, so a step queued before one never redraws the card after it.
     private var rideEpoch = 0
@@ -738,8 +738,12 @@ final class RideController: ObservableObject {
         if let outcome, !outcome.discarded {
             lastStopWallMs = libraryStop >= 0 ? libraryStop : wallClock()
             // The hand-off's window ends: Home picks its slower clock again (#766 r2 F03).
-            let left: Int64 = HomeMoment.handoffMs - (wallClock() - lastStopWallMs)
-            if left > 0 { clock.after(left + 50) { [weak self] in self?.objectWillChange.send() } }
+            // A nonsense clock (wall time far from the stop, either way) gets no timer: the age must be a sane count of
+            // milliseconds inside the window (#776 r1 F01; RideRecorder.finishStaleRecovery's care).
+            let (age, overflow) = wallClock().subtractingReportingOverflow(lastStopWallMs)
+            if !overflow, age >= 0, age < HomeMoment.handoffMs {
+                clock.after(HomeMoment.handoffMs - age + 50) { [weak self] in self?.objectWillChange.send() }
+            }
         }
         rangeGeneration += 1
         // stopPhoneRecording, then discardPhoneRide for a ride too short to keep: its phone files join it for Undo.
