@@ -208,7 +208,12 @@ public final class Session {
     /// Whether the scooter is switched off but answering.
     public let power = ScooterPowerState()
     /// The one admitted change: queued, sent, acknowledged, then confirmed by readback or timed out.
-    private struct Pending { let frame: MutationFrame; var sent = false, ack = false; var lastRead: Int?; let token: Int }
+    private struct Pending {
+        let frame: MutationFrame; var sent = false, ack = false; var lastRead: Int?; let token: Int
+        /// Until the frame goes out, the condition the caller accepted it under (holdUnsent); nil for every other change.
+        var sendCondition: LatchedCondition?
+        var conditionClosed: (() -> Void)?
+    }
     private var mutation: Pending?
     private var mutationSequence = 0
     /// How long a sent change has to be acknowledged and read back (BleController: 6.5 s).
@@ -391,6 +396,9 @@ public final class Session {
             }
             return
         }
+        // A held change looks before the new report reaches the readings: a sample that went stale since the last
+        // report closed its gate too, and this report would refresh it (the send-time look follows as before).
+        if f.cmd == 0x91 || f.cmd == 0x92 { lookAtHeldChange() }
         feed(f)
         observe(f)
         delegate?.sessionReadingsChanged(self)
@@ -563,6 +571,21 @@ public final class Session {
         return .sent(frame)
     }
 
+    /// A change not yet handed to the link (a read still in flight ahead of it) goes out only while `condition` holds;
+    /// from the first look that finds it closed it is cancelled and `closed` runs (BleController.holdUnsent: riding
+    /// mode's stopped-only lock tap stays held to the complete stop until its frame leaves the phone).
+    public func holdUnsent(_ feature: String, condition: @escaping () -> Bool, closed: @escaping () -> Void) {
+        guard var pending = mutation, !pending.sent, pending.frame.request.feature == feature else { return }
+        pending.sendCondition = LatchedCondition(condition)
+        pending.conditionClosed = closed
+        mutation = pending
+    }
+
+    /// Whether a held change's condition has closed (each motion report looks, so a brief roll is never missed).
+    private func lookAtHeldChange() {
+        if let pending = mutation, !pending.sent, let condition = pending.sendCondition { _ = condition.holds() }
+    }
+
     /// Just before the change's frame goes out: the gate again (with this change not counted as busy) and the same bytes.
     private func readmit(_ pending: Pending) -> CapabilityResolver.Reason? {
         var rt = runtime
@@ -591,6 +614,8 @@ public final class Session {
             speedRaw = Int(f.data[3]) * (f.cmd == 0x91 ? 10 : 1) + (f.cmd == 0x92 ? Int(f.data[4]) << 8 : 0)
             motionMs = now
         }
+        // Motion while a held change is still unsent closes it for good: stopping again before it goes out never reopens it.
+        if f.cmd == 0x91 || f.cmd == 0x92 { lookAtHeldChange() }
         if f.error == 0 && ScooterPowerState.pushes.contains(f.cmd) { lastPushNowMs = now }
         if f.error == 0 && power.frame(f.cmd, scheduler.awakeMs) && !pushesSeen {
             pushesSeen = true
@@ -743,8 +768,10 @@ public final class Session {
         if case .change(let change) = frame.kind {
             // A change that became unsafe while queued is cancelled, never sent.
             guard let pending = mutation, pending.frame == change, !pending.sent else { event("Unadmitted queued write dropped"); pump(); return }
-            if let reason = readmit(pending) {
+            let stillHeld = pending.sendCondition?.holds() ?? true
+            if let reason = readmit(pending) ?? (stillHeld ? nil : .moving) {
                 finishChange(.cancelled(feature: change.request.feature, reason: reason))
+                if !stillHeld { pending.conditionClosed?() }
                 pump(); return
             }
         }
