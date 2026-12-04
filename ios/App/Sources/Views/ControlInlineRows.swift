@@ -178,6 +178,7 @@ private struct InlineStatus: View {
     }
 }
 
+@MainActor
 enum InlineChoice {
     /// MainActivity.chooseInline: a switched-off scooter's row says why; the value already shown sends nothing; else the
     /// caution first where the official app asks, then the gated change.
