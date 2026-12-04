@@ -44,6 +44,19 @@ public final class ChargeEstimator {
         public var stockCurve, fastCurve: ChargeSessionStore.Curve?
         /// This scooter's learned usable capacity; one tagged with another profile is ignored (usableCapacity).
         public var usable: UsableCapacity.Learned?
+        /// The running recording's label while it is this scooter's and counts as a charger (ScooterService.chargerBasis
+        /// RECORDING: a manual recording's confirmed charger, an automatic one's chosen, setting or detected label; never a
+        /// guess). It comes before the setting.
+        public var recording: Recording?
+
+        /// A running recording's charger and how it was labelled (nil source: chosen by hand when it started).
+        public struct Recording: Equatable, Sendable {
+            public let charger: ChargeSessionStore.Charger
+            public let source: ChargeSessionStore.LabelSource?
+            public init(charger: ChargeSessionStore.Charger, source: ChargeSessionStore.LabelSource?) {
+                self.charger = charger; self.source = source
+            }
+        }
 
         public init(profile: String, serial: String, referenceProduct: Int, finishProduct: Int, chosenCharger: ChargeSessionStore.Charger? = nil,
                     stockCurve: ChargeSessionStore.Curve? = nil, fastCurve: ChargeSessionStore.Curve? = nil, usable: UsableCapacity.Learned? = nil) {
@@ -66,10 +79,28 @@ public final class ChargeEstimator {
 
     public init(setup: Setup) { self.setup = setup }
 
-    /// The charger in effect (Android's effectiveChargeCharger without a recording): the setting, else detection.
+    /// The charger in effect (Android's effectiveChargeCharger, chargerBasis' order): a running recording's label that
+    /// counts as a charger, else the setting, else detection, else the learned match.
     public func charger(_ nowMs: Int64) -> ChargeSessionStore.Charger? {
+        if let recording = recordingBasis { return recording.charger }
         if let chosen = setup.chosenCharger { return chosen }
         return detection.selected(setup.profile, nowMs) ?? learned.selected(setup.profile, nowMs)
+    }
+
+    /// chargerBasis RECORDING: the recording's label when it counts as a charger (ChargeAutoRecordPolicy.countsAsCharger).
+    var recordingBasis: Setup.Recording? {
+        guard let recording = setup.recording, ChargeAutoRecordPolicy.countsAsCharger(recording.source) else { return nil }
+        return recording
+    }
+
+    /// The charger the plug-in hold takes (ScooterService.holdCharger) and whether it is an explicit choice (holdChosen).
+    func holdCharger(_ nowMs: Int64) -> (charger: ChargeSessionStore.Charger?, chosen: Bool) {
+        let basis = recordingBasis
+        let source: ChargeSessionStore.LabelSource? = basis?.source
+        let charger = ChargeEstimateHold.inEffect(charger(nowMs), source, labelDetectedCharger(nowMs, setting: setup.chosenCharger))
+        // chargerChosen: the basis is the setting or the recording (a recording that counts is MANUAL-like).
+        let chosen = ChargeEstimateHold.chosen(basis != nil || setup.chosenCharger != nil, source)
+        return (charger, chosen)
     }
 
     /// ChargerDetection's family alone (ScooterService.physicalDetectedCharger: a recording's audit), or nil.
@@ -126,7 +157,8 @@ public final class ChargeEstimator {
         current.observe(profile, charging, amps, mono)
         taper.observe(profile, charging, volts, amps, now)
         slowdown.observe(profile, setup.referenceProduct, f.ratedAh, charger(now), charging, soc, volts, amps, f.temperatureC, f.limit, mono)
-        hold.observe(profile, setup.referenceProduct, charging, charger(now), setup.chosenCharger != nil, volts, amps, mono, now)
+        let held = holdCharger(now)
+        hold.observe(profile, setup.referenceProduct, charging, held.charger, held.chosen, volts, amps, mono, now)
     }
 
     /// The estimator's own result for this frame (what a recording saves) and the one every screen shows (held at plug-in).

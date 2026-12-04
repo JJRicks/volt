@@ -3,7 +3,8 @@
 // CHARGING card: the charge limit, Scheduled charging and its start time, and Charge done by (one row; its sheet holds
 // the switch and the finish time), each drawn from ChargeScheduleController's view, so a switch shows the controller's
 // side, never a tap's guess. Battery modes and Estimates & charger follow as sections (one card per Android sub-page,
-// as the Controls page does). The HISTORY card (ChargeHistoryViews) opens Charge history & recordings. Not on iPhone
+// as the Controls page does). The HISTORY card (ChargeHistoryViews) opens Charge history & recordings. Above CHARGING,
+// the invite to record charges (ChargeInviteViews) until it's hidden or answered. Not on iPhone
 // yet, so not shown: usable energy (work/ios-port/battery-page-STATE.md).
 
 import SwiftUI
@@ -39,6 +40,8 @@ private struct BatteryContent: View {
     }
     @State private var asking: Ask?
     @State private var doneBySheet = false
+    /// Charge history & recordings, as the invite's sheet asked (at its Record this charge row or not).
+    @State private var inviteOpens: ChargeInviteOpen?
     @State private var picking: TimePick?
     @Environment(\.scenePhase) private var scenePhase
     @State private var onPage = false
@@ -58,6 +61,8 @@ private struct BatteryContent: View {
             }
             if let message = hub.pageMessage { MessageCard(text: message) }
             if hub.measuring, let notices = hub.notices { NotificationsOffLine(notices: notices) }
+            // The invite to record charges (ChargeInviteViews.swift): under the status banners, above CHARGING.
+            ChargeInviteBanner { inviteOpens = $0 }
             VoltSectionLabel(text: L.batterySectionCharging)
             if let connection {
                 PanelSections(connection: connection, hub: hub, testTap: testTapped, schedule: { scheduleRows })
@@ -89,6 +94,7 @@ private struct BatteryContent: View {
         .onChange(of: scenePhase) { _, phase in if phase == .active { clearLater() } else { seenRun += 1 } }
         // The finish time's picker opens from inside this sheet (one sheet at a time per view).
         .sheet(isPresented: $doneBySheet) { DoneBySheet(hub: hub, toggle: toggleDoneBy) }
+        .navigationDestination(item: $inviteOpens) { ChargeHistoryPage(recordOnOpen: $0 == .record) }
         .sheet(item: $picking) { pick in TimePickerSheet(pick: pick, done: { picked(pick, $0, $1) }) }
         .alert(alertTitle, isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking,
                actions: alertActions, message: { Text(alertMessage($0)) })

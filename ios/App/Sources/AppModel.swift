@@ -384,6 +384,8 @@ final class AppModel: ObservableObject {
 
     func use(_ c: ScooterConnection) {
         connection = c
+        // The charge recording's part in the charger in effect and in a charger choice (AppModel+Charging).
+        wireCharging(c)
         // The scooter list shows the connection's state.
         connectionWatch = c.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()

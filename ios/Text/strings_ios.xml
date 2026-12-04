@@ -140,4 +140,5 @@
     <string name="ios_setup_pick_saved">Already saved. Use it from My scooters.</string>
     <string name="ios_charge_live_off">Live Activities are off</string>
     <string name="ios_charge_live_perm">Live Activities are off for Volt in Settings, so the live charging card can\'t show.</string>
+    <string name="ios_charge_auto_record_sub">Starts when the connected scooter begins charging. Misses a charge that starts while Volt isn\'t connected.</string>
 </resources>

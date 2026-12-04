@@ -1611,6 +1611,7 @@
 "ios_ble_permission_needed":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Bluetooth permission needed"}}}},
 "ios_ble_unsupported":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Bluetooth isn't available on this device"}}}},
 "ios_ble_waiting":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Waiting for Bluetooth"}}}},
+"ios_charge_auto_record_sub":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Starts when the connected scooter begins charging. Misses a charge that starts while Volt isn't connected."}}}},
 "ios_charge_live_off":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Live Activities are off"}}}},
 "ios_charge_live_perm":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Live Activities are off for Volt in Settings, so the live charging card can't show."}}}},
 "ios_charging_unknown":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Charging state unknown"}}}},

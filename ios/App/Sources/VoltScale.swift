@@ -49,6 +49,10 @@ enum VoltType {
     static let tag = VoltTypeSpec(.semibold, 11, .caption)
     /// The red Simulation · Exit banner (MainActivity.java:814).
     static let banner = VoltTypeSpec(.bold, 12, .headline)
+    /// Battery & charging's charge invite card: its title (14 sp semibold) and second line (12.5 sp caption)
+    /// (MainActivity.chargeInviteBanner).
+    static let inviteTitle = VoltTypeSpec(.semibold, 14, .subheadline)
+    static let inviteBody = VoltTypeSpec(.regular, 12.5, .footnote)
 
     // Home (DashboardScreen.java).
     /// The status line above the name (DashboardScreen.java:687).
