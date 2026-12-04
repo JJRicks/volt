@@ -41,5 +41,6 @@ route-map	ParityExportRouteMap.build
 security	ParityExportSecurity.build
 settings	ParityExportSettings.build
 setup	ParityExportSetup.build
+test-journal	ParityExportTestJournal.build
 text	ParityExportText.build
 units	ParityExportUnits.units
