@@ -702,15 +702,30 @@ struct ChargePanel: View {
             }
             ChargeChart(series: shown, cursor: $cursor, from: span.from, to: span.to,
                         pan: { fraction in viewport = ChargePanel.panned(viewport, duration: duration, fraction: fraction) },
-                        pinch: { amount, focus in viewport = ChargePanel.zoomed(viewport, duration: duration, amount: amount, focus: focus) })
+                        pinch: { amount, focus in viewport = ChargePanel.zoomed(viewport, duration: duration, amount: amount, focus: focus) },
+                        fit: fit)
                 .frame(height: full ? nil : 280)
                 .frame(maxHeight: full ? .infinity : nil)
                 .accessibilityLabel(L.chargeChart)
                 .accessibilityValue(spokenSummary)
                 .accessibilityAction(named: TextCatalog.string("stats_charge_zoom_in")) { zoom(2, span) }
                 .accessibilityAction(named: TextCatalog.string("stats_charge_zoom_out")) { zoom(0.5, span) }
+                // RideChartView's actions: Fit, and the previous or next recorded sample while there is one.
+                .accessibilityAction(named: TextCatalog.string("stats_charge_fit_whole")) { fit() }
+                .accessibilityActions {
+                    let charts = shown.map(\.chart)
+                    let at = inspected(shown)
+                    if ChargePanel.stepped(span, at: at, forward: false, charts) != nil {
+                        Button(L.chartPreviousSample) { step(false, span, charts, at) }
+                    }
+                    if ChargePanel.stepped(span, at: at, forward: true, charts) != nil {
+                        Button(L.chartNextSample) { step(true, span, charts, at) }
+                    }
+                }
+            // Full screen: at least Panel's 104 dp, growing with the text so it never runs under the zoom row.
             ReadingsAtCursor(series: shown, history: history, time: cursor ?? shown.first?.chart.values.last?.time ?? 0)
-                .frame(height: full ? 104 : nil, alignment: .top)
+                .frame(minHeight: full ? 104 : nil, alignment: .top)
+                .fixedSize(horizontal: false, vertical: full)
             // The zoom row: 48 dp buttons sharing the width, 3 dp either side of each (Panel: −, Fit, +).
             HStack(spacing: 6) {
                 Button("−") { zoom(0.5, span) }.buttonStyle(VoltSecondaryButtonStyle())
@@ -745,6 +760,30 @@ struct ChargePanel: View {
             }
             Text(comparisonNote).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    /// RideChartView.reset: the whole charge.
+    private func fit() {
+        guard var v = viewport else { return } // no zoom yet: already the whole charge
+        v.reset()
+        viewport = v
+    }
+
+    /// The time the readings show: the cursor, else the last sample.
+    private func inspected(_ shown: [ChargeChartData.Series]) -> Int64? { cursor ?? shown.first?.chart.values.last?.time }
+
+    /// RideChartView.stepSample: the cursor to the previous or next recorded sample; one outside the span re-centres it.
+    private func step(_ forward: Bool, _ span: RideChartViewport, _ charts: [RideChartData.Series], _ at: Int64?) {
+        guard let next = ChargePanel.stepped(span, at: at, forward: forward, charts) else { return }
+        viewport = next
+        cursor = Int64(next.inspectedTime)
+    }
+
+    /// The span after a step from `at` (nil: none to step to), its inspectedTime the sample's.
+    static func stepped(_ span: RideChartViewport, at: Int64?, forward: Bool, _ charts: [RideChartData.Series]) -> RideChartViewport? {
+        var v = span
+        v.inspectedTime = at.map(Double.init) ?? .nan
+        return v.step(forward: forward, charts) ? v : nil
     }
 
     /// The full-screen panel's height: the room there is, never under Panel's 520 dp minimum.
@@ -893,6 +932,8 @@ private struct ChargeChart: View {
     var pan: (Double) -> Void = { _ in }
     /// A pinch: the zoom amount and its focus as a fraction of the plot's width.
     var pinch: (Double, Double) -> Void = { _, _ in }
+    /// A double tap: the whole charge.
+    var fit: () -> Void = {}
 
     struct Point: Identifiable { let id: String; let key: String; let segment: Int; let t: Double; let y: Double }
 
@@ -936,7 +977,7 @@ private struct ChargeChart: View {
                     // axis, pans; two fingers pan and pinch to zoom; a mostly vertical drag scrolls the page.
                     ChartTouchSurface(plot: plot, inspect: { x in
                         if let minutes: Double = proxy.value(atX: x - plot.minX) { cursor = ChargeChartMs.whole(minutes * 60000) }
-                    }, pan: pan, pinch: pinch)
+                    }, pan: pan, pinch: pinch, fit: fit)
                 }
             }
         }

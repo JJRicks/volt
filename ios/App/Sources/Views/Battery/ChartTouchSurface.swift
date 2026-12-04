@@ -1,7 +1,9 @@
-// The charge chart's touches, as Android's RideChartView.onTouchEvent reads them: a touch or a sideways drag on the
-// plot inspects (the cursor follows the finger); a sideways drag that starts under the plot, on the time axis, pans
-// the span; two fingers pan, and pinch to zoom about their middle; a mostly vertical drag is left to the page's scroll
-// view. UIKit's recognizers, because SwiftUI's gestures can't follow two fingers' middle on iOS 17.
+// The charge chart's touches, as Android's RideChartView.onTouchEvent reads them: a finger landing on the plot
+// inspects there, and a sideways drag on it follows the finger; a sideways drag that starts under the plot, on the time
+// axis, pans the span; two fingers pan, and pinch to zoom about their middle; a double tap fits the whole charge; a
+// mostly vertical one-finger drag is left to the page's scroll view. UIKit's recognizers, because SwiftUI's gestures
+// can't follow two fingers' middle on iOS 17. The chart's own recognizers work together; none of them runs alongside
+// the page's scrolling (Android's requestDisallowInterceptTouchEvent on down).
 
 import SwiftUI
 import UIKit
@@ -15,26 +17,39 @@ struct ChartTouchSurface: UIViewRepresentable {
     var pan: (Double) -> Void
     /// The zoom amount (over 1 zooms in) and its focus as a fraction of the plot's width.
     var pinch: (Double, Double) -> Void
+    /// A double tap: the whole charge (RideChartView.reset).
+    var fit: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> UIView {
-        let view = UIView()
-        view.backgroundColor = .clear
         let c = context.coordinator
+        let view = TouchView()
+        view.backgroundColor = .clear
+        view.landed = { [weak c] point, taps in c?.landed(point, taps: taps) }
         let one = UIPanGestureRecognizer(target: c, action: #selector(Coordinator.one(_:)))
         one.minimumNumberOfTouches = 1; one.maximumNumberOfTouches = 1; one.delegate = c
         let two = UIPanGestureRecognizer(target: c, action: #selector(Coordinator.two(_:)))
         two.minimumNumberOfTouches = 2; two.maximumNumberOfTouches = 2; two.delegate = c
         let pinch = UIPinchGestureRecognizer(target: c, action: #selector(Coordinator.pinch(_:)))
         pinch.delegate = c
-        let tap = UITapGestureRecognizer(target: c, action: #selector(Coordinator.tap(_:)))
-        for g in [one, two, pinch, tap] as [UIGestureRecognizer] { view.addGestureRecognizer(g) }
+        let double = UITapGestureRecognizer(target: c, action: #selector(Coordinator.double(_:)))
+        double.numberOfTapsRequired = 2; double.delegate = c
+        for g in [one, two, pinch, double] as [UIGestureRecognizer] { view.addGestureRecognizer(g) }
         c.single = one
         return view
     }
 
     func updateUIView(_ view: UIView, context: Context) { context.coordinator.parent = self }
+
+    /// Says where a finger lands (and its tap count), as Android's ACTION_DOWN inspects at once.
+    final class TouchView: UIView {
+        var landed: ((CGPoint, Int) -> Void)?
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            super.touchesBegan(touches, with: event)
+            if event?.allTouches?.count == 1, let touch = touches.first { landed?(touch.location(in: self), touch.tapCount) }
+        }
+    }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var parent: ChartTouchSurface
@@ -56,11 +71,13 @@ struct ChartTouchSurface: UIViewRepresentable {
             let p = g.location(in: g.view)
             switch g.state {
             case .began:
-                // The drag began a few points from where the finger came down: its start decides the axis.
+                // The drag began a few points from where the finger came down: its start decides the axis, and the
+                // move so far counts (lastX starts at the drag's start).
                 let start = CGPoint(x: p.x - g.translation(in: g.view).x, y: p.y - g.translation(in: g.view).y)
                 panningTime = Self.pansTime(startY: start.y, plot: parent.plot)
+                lastX = start.x
+                if panningTime { parent.pan(Self.fraction(p.x - lastX, plotWidth: parent.plot.width)) } else { parent.inspect(p.x) }
                 lastX = p.x
-                if !panningTime { parent.inspect(p.x) }
             case .changed:
                 if panningTime { parent.pan(Self.fraction(p.x - lastX, plotWidth: parent.plot.width)) } else { parent.inspect(p.x) }
                 lastX = p.x
@@ -86,10 +103,15 @@ struct ChartTouchSurface: UIViewRepresentable {
             g.scale = 1
         }
 
-        @objc func tap(_ g: UITapGestureRecognizer) {
-            let p = g.location(in: g.view)
-            if !Self.pansTime(startY: p.y, plot: parent.plot) { parent.inspect(p.x) }
+        /// A finger landing on the plot inspects there at once (Android's ACTION_DOWN); a double tap's second landing
+        /// doesn't, as the double tap fits instead (onDoubleTap's suppressSingle).
+        func landed(_ p: CGPoint, taps: Int) {
+            if Self.inspectsOnLanding(p, taps: taps, plot: parent.plot) { parent.inspect(p.x) }
         }
+
+        static func inspectsOnLanding(_ p: CGPoint, taps: Int, plot: CGRect) -> Bool { taps < 2 && !pansTime(startY: p.y, plot: plot) }
+
+        @objc func double(_ g: UITapGestureRecognizer) { if g.state == .ended { parent.fit() } }
 
         /// A single-finger drag starts only when it's more sideways than up or down, so the page still scrolls.
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
@@ -98,9 +120,14 @@ struct ChartTouchSurface: UIViewRepresentable {
             return abs(v.x) > abs(v.y)
         }
 
-        /// Two fingers pan and pinch together.
+        /// Two fingers pan and pinch together; nothing of the chart's runs alongside another view's recognizer (the page's
+        /// scrolling), so a pinch never also scrolls the page.
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-            g !== single && other !== single
+            Self.together(g, other, single: single)
+        }
+
+        static func together(_ g: UIGestureRecognizer, _ other: UIGestureRecognizer, single: UIGestureRecognizer?) -> Bool {
+            g.view != nil && other.view === g.view && g !== single && other !== single
         }
     }
 }
