@@ -328,7 +328,8 @@ final class ScooterConnectionTests: XCTestCase {
         let (c, transport, clock) = connection(saved: saved, candidate: ScooterCandidate(peripheralID: peripheral))
         transport.dropOwnerCheck = true
         var events: [(ConnectionEventLog.Reason, ConnectionEventLog.Phase)] = []
-        c.onDiagnostic = { reason, _, phase in events.append((reason, phase)) }
+        // Every event but the connection attempts (one per open).
+        c.onDiagnostic = { reason, _, phase in if reason != .CONNECT_ATTEMPT { events.append((reason, phase)) } }
         c.start()
         clock.advance(1_000)
         XCTAssertEqual(c.phase, .checkingOwner)
