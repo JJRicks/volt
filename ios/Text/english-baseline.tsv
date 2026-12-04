@@ -66,7 +66,7 @@ ios/VoltKit/Sources/VoltKit/Data/StatsData.swift	6	Data's stored section ids (St
 ios/VoltKit/Sources/VoltKit/Diagnostics/ConnectionReport.swift	12	Java's own English: ConnectionReport.java's SAFE activity pattern, subject and email body (hard-coded English on Android too, the report goes to the developer); its Bluetooth MTU activity line
 ios/VoltKit/Sources/VoltKit/Diagnostics/CrashRecord.swift	4	crash record file format keys (wall=, version=, exception=, other=), as CrashRecord.java, data
 ios/VoltKit/Sources/VoltKit/Diagnostics/DiagnosticsBundle.swift	24	Telemetry.FIXED_TEXT: Android's fixed reading texts the diagnostics file may carry (DiagnosticsBundle vocabulary), data
-ios/VoltKit/Sources/VoltKit/Diagnostics/IssueReport.swift	17	Java's own English: IssueReport.java and ReportInvite.java email subjects and bodies, hard-coded English on Android too (sent to the developer)
+ios/VoltKit/Sources/VoltKit/Diagnostics/IssueReport.swift	15	Java's own English: IssueReport.java and ReportInvite.java email subjects and bodies, hard-coded English on Android too (sent to the developer)
 ios/VoltKit/Sources/VoltKit/Frame.swift	15	protocol error messages
 ios/VoltKit/Sources/VoltKit/History/TelemetryHistory.swift	74	SQL statements (as TelemetryHistory.java) and its English status ids, matched by L.historyStatus to the catalog text, not shown
 ios/VoltKit/Sources/VoltKit/Home/HomeQuickActions.swift	6	Quick access ids ("section:Line lights"): Android's stored ids, never shown

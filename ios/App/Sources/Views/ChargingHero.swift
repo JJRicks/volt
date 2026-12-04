@@ -126,7 +126,9 @@ struct ChargingHero: View {
                 Color.clear.frame(height: CGFloat(plan.readingsGap))
                 tiles.id("charging-tiles")
                     .opacity(look.rows).offset(y: look.rowsOffset)
-                if showsBelow, let below { below(true).opacity(look.rows).offset(y: look.rowsOffset) }
+                // The keep-on suggestion counts as shown only once the readings are coming in: an unplug during Plug in's
+                // arrival never uses it up unseen (#802 r1).
+                if showsBelow, let below { below(look.rows > 0).opacity(look.rows).offset(y: look.rowsOffset) }
             }
         }
         .frame(height: area, alignment: .top)
@@ -142,7 +144,8 @@ struct ChargingHero: View {
         } else if s.photoSide > 0, let photo = shownPhoto {
             out.image = PlugIn.fitted(photo.size, in: CGRect(x: (width - s.photoSide) / 2, y: s.photoTop, width: s.photoSide, height: s.photoSide))
         }
-        if plan.percent && percentWidth > 0 {
+        // With no reading (the dash) there is no number to fly: the two crossfade (#802 r1).
+        if plan.percent && percentWidth > 0 && display.level != nil {
             out.percent = CGPoint(x: (width - percentWidth) / 2, y: s.percentTop)
             out.percentSize = s.percentSize
         }
@@ -203,8 +206,10 @@ struct ChargingHero: View {
                 ChargePercentShadeView(kind: s.shade, left: left, right: left + percentWidth, baseline: baseline, size: s.percentSize,
                                        em: s.shadeSize, dark: dark)
                     .frame(width: width, height: stageHeight)
-                    // It sets the number off the picture, so it comes in with the picture (Plug in), never over the card.
-                    .opacity(look.images)
+                    // It moves with the number's flight and takes its opacity, unscaled (Android's Shade.draw reads the
+                    // number's translation and alpha, not its scale).
+                    .offset(look.shadeShift)
+                    .opacity(look.percent)
             }
             if plan.percent && s.photoSide > 0 && picture == nil && percentWidth > 0 {
                 PercentFade(centreX: width / 2, baseline: baseline, cap: PercentFont.cap(s.percentSize), width: percentWidth, dark: dark)

@@ -7,6 +7,9 @@
 //   -voltRender route-map-popup-top | route-map-popup-bottom | route-map-full | route-map-unavailable
 //   -voltRender route-map-basemap | route-map-basemap-dark | route-map-basemap-light | route-map-basemap-full
 //   -voltRender route-map-consent | route-map-settings | route-map-settings-off | route-map-about
+//   -voltRender route-map-home | route-map-home-dark | route-map-home-light | route-map-home-off | route-map-home-consent
+//     (Home's Just back card, the ride ended 26 minutes ago, with its map on, picked dark or light, off, and asking)
+//   -voltRender route-map-settings-card (Map settings with only Map on Home's last ride on)
 
 import SwiftUI
 import VoltKit
@@ -19,7 +22,7 @@ final class RouteMapArea: VoltArea {
             try? FileManager.default.removeItem(at: root)
             return AreaRegistry.ModelOptions(ridesRoot: root) { model in
                 RouteMapRender.seedMaps(s, model.settings)
-                RenderRides.seedHistory(root)
+                RenderRides.seedHistory(root, newestAgoMs: s.hasPrefix("route-map-home") ? 26 * 60_000 : 2 * 3_600_000)
                 if s == "route-map-unavailable" { RouteMapRender.seedUnreadable(root) } else { RouteMapRender.seedLoop(root) }
             }
         }) { s, model, router in
@@ -29,6 +32,8 @@ final class RouteMapArea: VoltArea {
             RouteMapRender.expand = s.hasSuffix("-full")
             RouteMapRender.consent = s == "route-map-consent"
             RouteMapRender.mapSettings = s.hasPrefix("route-map-settings")
+            RouteMapRender.cardConsent = s == "route-map-home-consent"
+            if s.hasPrefix("route-map-home") { router.path = []; return }
             if s.hasPrefix("route-map-settings") { router.path = [.ride, .recording]; return }
             if s == "route-map-about" { router.path = [.settings, .about]; return }
             router.path = [.ride, .rides, .rideDetail(RenderRides.historyIds.first ?? "")]
@@ -48,6 +53,8 @@ enum RouteMapRender {
     static var consent = false
     /// Opens Map settings from Recording settings' row, as a tap on it would.
     static var mapSettings = false
+    /// Opens the consent step from the Just back card's map switch, as a tap on it would.
+    static var cardConsent = false
 
     /// The scene's map settings: Apple's map on and agreed to (the basemap and settings scenes), with a pick or none.
     static func seedMaps(_ s: String, _ defaults: UserDefaults) {
@@ -55,6 +62,11 @@ enum RouteMapRender {
         let storage = UserDefaultsPrefStorage(defaults)
         if on {
             _ = storage.set(.boolean(true), "app_settings", AppleMaps.enabledKey)
+            _ = storage.set(.boolean(true), "app_settings", AppleMaps.explainedKey)
+        }
+        // Home's card: its own switch, on with the consent (not for -off and -consent).
+        if (s.hasPrefix("route-map-home") && s != "route-map-home-off" && s != "route-map-home-consent") || s == "route-map-settings-card" {
+            _ = storage.set(.boolean(true), "app_settings", AppleMaps.cardKey)
             _ = storage.set(.boolean(true), "app_settings", AppleMaps.explainedKey)
         }
         if s.hasSuffix("-dark") { _ = storage.set(.string(MapStyle.DARK), "app_settings", MapStyle.KEY) }

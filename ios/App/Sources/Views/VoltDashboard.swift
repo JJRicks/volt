@@ -213,7 +213,7 @@ struct VoltDashboard: View {
         let chargingShows = moment == .charging || leaving == .charging || plugging
         let photo = ParkedPhoto.image(for: model.homeDescriptor)
         let parked = PlugIn.Parked(photo: photo != nil && cardWidth > 0 && fit.side > 0 ? photo.flatMap { PlugIn.fitted($0.size, in: parkedPhotoBox) } : nil,
-                                   digits: parkedDigits.height > 0 ? parkedDigits : nil)
+                                   digits: parkedDigits.height > 0 && state.r.batteryPercent != nil ? parkedDigits : nil)
         let plug = parts.map { PlugIn.frame($0, hero: heroPlaces, parked: parked) }
         return ZStack(alignment: .top) {
             batteryTile(fit, area: area, photoShown: plug?.parkedPhoto ?? true, number: plug?.parkedNumber ?? 1)

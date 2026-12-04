@@ -8,6 +8,7 @@
 
 import Charts
 import SwiftUI
+import UIKit
 import VoltKit
 
 /// Android's ui.blue (Ui.java:88): the HISTORY bars.
@@ -230,6 +231,9 @@ private struct ChargeHistoryContent: View {
     @State private var asking = false
     @State private var clearing = false
     @State private var message: String?
+    /// The invite's Record this charge couldn't start: why, under the row it brought on screen (#780 r2), until the
+    /// reason changes or the row is tapped.
+    @State private var recordReason: String?
     @State private var shared: SharedFile?
 
     struct SharedFile: Identifiable { let url: URL; var id: String { url.path } }
@@ -253,6 +257,8 @@ private struct ChargeHistoryContent: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("charge-capture-status")
             dataGroup(profile)
+            // Recordings tune the charging time estimates for this model (owner, #383): say so, and send them in one tap.
+            ChargeSendCard(charges: charges, model: model) { message = $0 }
             if let message { MessageCard(text: message) }
         }
         .onAppear { if recordOnOpen && !recordHandled { recordHandled = true; DispatchQueue.main.async { openRecord() } } }
@@ -266,6 +272,7 @@ private struct ChargeHistoryContent: View {
             Button(L.cancel, role: .cancel) {}
             Button(L.clearRecordings, role: .destructive) { charges.clear(profile: profile) }
         } message: { Text(L.clearChargesBody) }
+        .onChange(of: charges.unavailable()) { _, _ in recordReason = nil }
         .onChange(of: message) { _, shown in
             guard let shown else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if message == shown { message = nil } }
@@ -285,7 +292,10 @@ private struct ChargeHistoryContent: View {
         else { withAnimation(.easeInOut(duration: 0.28)) { scroll?.scrollTo(ChargeHistoryPage.recordAnchor, anchor: .center) } }
         let next = ChargeHistoryPage.recordOnOpen(recording: charges.recording, unavailable: charges.unavailable(),
                                                   scooterChosen: model.activeScooter != nil)
-        if let shown = next.message { message = shown }
+        if let shown = next.message {
+            recordReason = shown
+            UIAccessibility.post(notification: .announcement, argument: shown)
+        }
         if next.ask { asking = true; return }
         // HubSearchScreen.flash: the accent glow up and back down over 0.9 s; none with Reduce Motion.
         guard !reduceMotion else { return }
@@ -299,12 +309,23 @@ private struct ChargeHistoryContent: View {
         return chargeGroupCard {
             ScheduleRow(symbol: "battery.100percent.bolt", title: capturing ? L.stopChargeRecording : L.recordThisCharge, value: "",
                         blocked: capturing || unavailable == nil ? nil : unavailable, busy: false) {
+                recordReason = nil
                 if charges.recording { charges.stop(); return }
                 if let why = charges.unavailable() { message = why; return }
                 if model.activeScooter == nil { message = L.chooseScooterFirst; return }
                 asking = true
             }
             .accessibilityIdentifier("charge-capture-action")
+            if let recordReason {
+                Text(recordReason)
+                    .font(VoltType.caption.font)
+                    .foregroundStyle(VoltPalette.accentText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 4)
+                    .padding(.bottom, 10)
+                    .accessibilityIdentifier("charge-capture-reason")
+            }
             Rectangle().fill(VoltPalette.outline).frame(height: 1)
             AutoRecordRow(charges: charges)
         }
@@ -460,6 +481,8 @@ struct ChargeShareSheet: UIViewControllerRepresentable {
 struct RecordChargeSheet: View {
     let model: AppModel
     @ObservedObject var charges: ChargeRecordingController
+    /// Where a refused or failed start is said when the page's status line isn't on screen (Home's question).
+    var refused: ((String) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     /// Only an explicit preference is pre-selected: an Automatic guess never becomes a label in one tap.
     @State private var selected: ChargeSessionStore.Charger?
@@ -527,7 +550,7 @@ struct RecordChargeSheet: View {
         dismiss()
         // An open question never starts another scooter's recording.
         guard let opened = profileAtOpen, opened == model.activeScooter?.id.uuidString else { return }
-        charges.start(charger: selected)
+        if !charges.start(charger: selected) { refused?(charges.statusText) }
     }
 }
 

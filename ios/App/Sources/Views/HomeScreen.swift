@@ -10,14 +10,18 @@ struct HomeScreen: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        // A simulation stays on Home until it's exited (its link may end by itself: last-known readings).
-        if let c = model.connection, c.isSimulated {
-            DashboardScreen(scooterID: nil)
-        } else if let active = model.activeScooter {
-            DashboardScreen(scooterID: active.id).id(active.id)
-        } else {
-            EmptyHome()
+        Group {
+            // A simulation stays on Home until it's exited (its link may end by itself: last-known readings).
+            if let c = model.connection, c.isSimulated {
+                DashboardScreen(scooterID: nil)
+            } else if let active = model.activeScooter {
+                DashboardScreen(scooterID: active.id).id(active.id)
+            } else {
+                EmptyHome()
+            }
         }
+        // The charging view's tip sheets, on Home itself so they outlive the tip (KeepOnViews).
+        .modifier(EstimateTipSheetHost())
     }
 }
 

@@ -127,6 +127,24 @@ final class RidingModeTwoTests: XCTestCase {
         XCTAssertEqual(app.connection?.phase, .ready)
     }
 
+    /// Waits for the ride library's first open, which runs on the rides queue and lands on the main thread: a start
+    /// before it says noStorage. settle() was too short on GitHub's slower runner (#807's app job, Dec 4), as it was
+    /// for RidingScreenTests (#753). Real time only bounds a hang; nothing here is timed.
+    private func awaitLibrary() {
+        let deadline = Date().addingTimeInterval(30)
+        while !app.rides.storageReady && Date() < deadline { app.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertTrue(app.rides.storageReady, "the ride library opened")
+    }
+
+    /// Waits for Keep screen awake to reach `expected` with the fake clock stopped, so nothing else of the app changes
+    /// meanwhile: the host's switch and recording observers answer on the main queue, which a slow runner may not have
+    /// reached within settle() (#796's app job, Dec 4). Real time only bounds a hang.
+    private func awaitIdle(_ expected: Bool, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(10)
+        while phone.idle != expected && Date() < deadline { app.rides.drain(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertEqual(phone.idle, expected, message, file: file, line: line)
+    }
+
     private func open(wall: Int64 = 1_783_000_000_000, zone: TimeZone = TimeZone(identifier: "America/Boise")!) -> RidingModel {
         let m = RidingModel(app: app, clock: clock, settings: settings, phone: owner, wall: { [unowned self] in wall + self.clock.nowMs },
                             zone: { zone })
@@ -366,6 +384,7 @@ final class RidingModeTwoTests: XCTestCase {
         let m = open()
         standStill(m)
         XCTAssertEqual(center.prompts, 0)
+        awaitLibrary()
         m.recordTap(); settle()
         XCTAssertTrue(app.rides.recording)
         XCTAssertEqual(center.prompts, 1, "iOS's prompt, from the tap")
@@ -430,7 +449,9 @@ final class RidingModeTwoTests: XCTestCase {
         m.lockTap(!wasLocked); settle()
         XCTAssertEqual(lockFrames().count, 1, "sent at once while still")
         var steps = 0
-        while c.controls.lock.pending && steps < 40 { clock.advance(50); settle(); steps += 1 }
+        // The queue lets go one main-queue hop after the readback clears pending: the loop waits on both, so a slow runner
+        // that hadn't run that hop yet (#812's app job, Dec 4) takes another 50 ms step, still inside the bound below.
+        while (c.controls.lock.pending || m.lockQueue.waiting) && steps < 40 { clock.advance(50); settle(); steps += 1 }
         XCTAssertFalse(c.controls.lock.pending, "confirmed")
         XCTAssertFalse(m.lockQueue.waiting, "the queue let go with the readback")
         XCTAssertLessThan(steps * 50, 1_000, "within the readback, not at the next refresh")
@@ -790,6 +811,7 @@ final class RidingModeTwoTests: XCTestCase {
         host.makeControls = { nil }
         host.keepAwakeForRecording(app, active: true)
         XCTAssertFalse(phone.idle, "nothing recording")
+        awaitLibrary()
         XCTAssertEqual(app.rides.start(), .started)
         settle()
         host.keepAwakeForRecording(app, active: true)
@@ -819,20 +841,18 @@ final class RidingModeTwoTests: XCTestCase {
         host.watch(app)
         host.keepAwakeForRecording(app, active: true)
         XCTAssertFalse(phone.idle, "nothing recording")
+        awaitLibrary()
         XCTAssertEqual(app.rides.start(), .started)
         XCTAssertTrue(phone.idle, "the recording's start, at once")
         settings.set(false, forKey: KeepScreenOn.SETTING_KEY)
-        settle()
-        XCTAssertFalse(phone.idle, "the switch off, at once (offline too: no connection change needed)")
+        awaitIdle(false, "the switch off, at once (offline too: no connection change needed)")
         settings.set(true, forKey: KeepScreenOn.SETTING_KEY)
-        settle()
-        XCTAssertTrue(phone.idle, "and on again")
+        awaitIdle(true, "and on again")
         settings.set("x", forKey: "unrelated_key")
         settle()
         XCTAssertTrue(phone.idle, "another setting changes nothing")
         _ = app.rides.stop()
-        settle()
-        XCTAssertFalse(phone.idle, "the recording's end")
+        awaitIdle(false, "the recording's end")
         host.keepAwakeForRecording(app, active: false)
         _ = app.rides.start()
         settle()
