@@ -25,8 +25,9 @@ struct ChargingHero: View {
     var screen: CGSize = .zero
     /// The view is on screen while charging: the picture's pulses and the glow's breathing run.
     var animates: Bool = false
-    /// Under the tiles: Keep the scooter on's line and suggestion (KeepOnHomeLines), as Android's rows hold them.
-    var below: AnyView? = nil
+    /// Under the tiles: Keep the scooter on's line and suggestion (KeepOnHomeLines), as Android's rows hold them. It is
+    /// told whether it is the shown copy: the hidden measuring copy never counts the suggestion as shown.
+    var below: ((_ shown: Bool) -> AnyView)? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -37,6 +38,8 @@ struct ChargingHero: View {
     @State private var lineHeight: CGFloat = 0
     @State private var shortHeight: CGFloat = 0
     @State private var readingsHeight: CGFloat = 0
+    /// The keep-on lines' height under the readings (0 with none).
+    @State private var belowHeight: CGFloat = 0
     /// The percentage's drawn width, and the stage's left edge on screen (where the cable's run to the edge starts).
     @State private var percentWidth: CGFloat = 0
     @State private var stageLeft: CGFloat = 0
@@ -80,17 +83,29 @@ struct ChargingHero: View {
         return photo
     }
 
-    /// The readings' rows (the tiles and, under them, `below`) are measured together, as Android's rows are.
-    private var plan: ChargingFit.Plan {
+    private func plan(rows: CGFloat) -> ChargingFit.Plan {
         ChargingFit.plan(Int(area.rounded(.down)), Int(lineHeight.rounded(.up)), Int(shortHeight.rounded(.up)),
-                         PercentFont.height(percentFull), Int(readingsHeight.rounded(.up)), 1, keepLine: display.pill.slowed)
+                         PercentFont.height(percentFull), Int(rows.rounded(.up)), 1, keepLine: display.pill.slowed)
+    }
+
+    /// The plan, and whether the keep-on lines show under the readings: only where they cost the area nothing but some
+    /// of the stage's height (ChargingHero.onMeasure's keep-on line, ChargingFit.extraFits); else they take no room.
+    private var fitted: (plan: ChargingFit.Plan, below: Bool) {
+        let without = plan(rows: readingsHeight)
+        guard below != nil, belowHeight > 0 else { return (without, false) }
+        return Self.fit(with: plan(rows: readingsHeight + belowHeight), without: without)
+    }
+
+    static func fit(with: ChargingFit.Plan, without: ChargingFit.Plan) -> (plan: ChargingFit.Plan, below: Bool) {
+        ChargingFit.extraFits(with, without) ? (with, true) : (without, false)
     }
 
     /// The pill, the stage and the readings as the plan shares the top area (ChargingHero.onMeasure).
     private var planned: some View {
-        let plan = plan
+        let (plan, showsBelow) = fitted
         let stage = StageLayout.make(plan, area: area, width: width, percentFull: percentFull, growth: growth, picture: picture,
-                                     photo: shownPhoto != nil, lineHeight: lineHeight, shortHeight: shortHeight, readingsHeight: readingsHeight)
+                                     photo: shownPhoto != nil, lineHeight: lineHeight, shortHeight: shortHeight,
+                                     readingsHeight: readingsHeight + (showsBelow ? belowHeight : 0))
         return VStack(spacing: 0) {
             if plan.line {
                 (plan.shortLine ? AnyView(pillLine(ChargingText.charging).fixedSize()) : AnyView(pill))
@@ -102,7 +117,7 @@ struct ChargingHero: View {
             if plan.readings {
                 Color.clear.frame(height: CGFloat(plan.readingsGap))
                 tiles.id("charging-tiles")
-                if let below { below }
+                if showsBelow, let below { below(true) }
             }
         }
         .frame(height: area, alignment: .top)
@@ -115,7 +130,6 @@ struct ChargingHero: View {
             Color.clear.frame(height: CGFloat(ChargingFit.LINE_GAP_DP + PercentFont.height(percentFull)) + Self.under
                               + CGFloat(ChargingFit.READINGS_GAP_MIN_DP))
             tiles
-            if let below { below }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -127,12 +141,11 @@ struct ChargingHero: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lineHeight = $0 }
             pillLine(ChargingText.charging).fixedSize()
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shortHeight = $0 }
-            VStack(spacing: 0) {
-                tiles(live: false)
-                if let below { below }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { readingsHeight = $0 }
+            tiles(live: false).fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { readingsHeight = $0 }
+            Group { if let below { below(false) } }
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { belowHeight = $0 }
         }
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }

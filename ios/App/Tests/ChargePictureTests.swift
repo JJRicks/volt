@@ -219,4 +219,21 @@ final class ChargePictureTests: XCTestCase {
         XCTAssertFalse(CoverProbeView.covers(popover))
         XCTAssertFalse(CoverProbeView.covered(UIViewController()), "nothing presented")
     }
+
+    /// #753's keep-on lines under the readings: as Android's keep-on line, they show only where they cost the area
+    /// nothing but some of the stage's height (ChargingFit.extraFits); else they take no room.
+    func testKeepOnLinesShowOnlyWhereTheyCostJustStageHeight() {
+        func without(_ area: Int) -> ChargingFit.Plan { ChargingFit.plan(area, 30, 30, 96, 70, 1, keepLine: false) }
+        func fit(_ area: Int) -> (plan: ChargingFit.Plan, below: Bool) {
+            ChargingHero.fit(with: ChargingFit.plan(area, 30, 30, 96, 110, 1, keepLine: false), without: without(area))
+        }
+        XCTAssertTrue(fit(600).below, "room to spare: the lines show")
+        XCTAssertEqual(fit(600).plan.stageHeight, without(600).stageHeight - 40, "and the stage gives up their height")
+        let tight = (60...600).first { !fit($0).below }
+        XCTAssertNotNil(tight, "somewhere they'd cost more than stage height")
+        if let tight {
+            XCTAssertEqual(fit(tight).plan.stageHeight, without(tight).stageHeight, "there they take no room")
+            XCTAssertEqual(fit(tight).plan.percent, without(tight).percent)
+        }
+    }
 }
