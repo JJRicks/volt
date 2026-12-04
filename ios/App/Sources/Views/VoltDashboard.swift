@@ -18,7 +18,7 @@ struct VoltDashboard: View {
     /// Home's header (CleanHomeScreen): the name switches scooter (My scooters), the gear opens Settings.
     var openScooters: (() -> Void)? = nil
     var openSettings: (() -> Void)? = nil
-    /// Home's search button (CleanHomeScreen's, before Settings): opens Search with its field focused.
+    /// Home's search button, before Settings in both headers (CleanHomeScreen's): opens Search with its field focused.
     var openSearch: (() -> Void)? = nil
     /// Clean Home's four quick actions (CleanHomeQuick), built over the connection.
     var quickActions: AnyView? = nil
