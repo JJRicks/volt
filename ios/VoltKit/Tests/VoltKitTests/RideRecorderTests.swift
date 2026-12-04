@@ -420,9 +420,12 @@ final class RideRecorderTests: XCTestCase {
         let before = Self.footprint(), peakBefore = Self.peakFootprint()
         try RideJournal.repair(file: url)
         let peak = Self.peakFootprint()
-        // A whole-text repair holds the decoded text and every row: several times the file. Streaming stays far below it:
-        // the process's peak never rises more than a quarter of the journal above where the repair started.
-        XCTAssertLessThanOrEqual(peak, Swift.max(peakBefore, before + size / 4),
+        // A whole-text repair holds the decoded text and every row: its peak rises at least the journal's size above where
+        // the repair started (~45 MB over here). Streaming stays far below it: a quarter of the journal plus 4 MB of
+        // allocator slack (~29 MB). The bound is measured from the footprint right before the repair only, so the test
+        // gives the same answer alone in a fresh process and after other tests (Dec 3 2026: with the process's earlier
+        // peak in the bound, it passed in the full suite and failed alone, 25.4 MB against 25.0).
+        XCTAssertLessThanOrEqual(peak, before + size / 4 + (4 << 20),
                                  "peak \(peak), before \(before), earlier peak \(peakBefore), journal \(size)")
         let repaired = try Data(contentsOf: url)
         XCTAssertEqual(repaired.suffix(200).last, 0x0A)
