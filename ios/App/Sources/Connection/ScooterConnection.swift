@@ -653,7 +653,21 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
 
     // MARK: Data › Diagnostics
 
-    func noteEvent(_ text: String) { events.add(text, wallMs: Int64(Date().timeIntervalSince1970 * 1000)) }
+    func noteEvent(_ text: String) {
+        let before = events.lines.count, last = events.lines.last
+        events.add(text, wallMs: Int64(Date().timeIntervalSince1970 * 1000))
+        // The line as kept ("HH:mm:ss  text"), for the Couldn't connect report's journal (BleController.event's activity).
+        if let line = events.lines.last, events.lines.count != before || line != last { onEventLine?(line) }
+    }
+    /// Each kept Data › Diagnostics event line, for ConnectionReport.Journal (AppModel+Diagnostics).
+    var onEventLine: ((String) -> Void)?
+
+    /// The Model ID the Couldn't connect report names (BleController.advertisedModelId): the one advertised for this
+    /// scooter, else the saved one.
+    var reportModelId: String {
+        let advertised = transport.isSimulated ? nil : transport.advertisedPid
+        return (advertised ?? "").isEmpty ? saved()?.advertisedPid ?? "" : advertised!
+    }
 
     /// A phase's event line, in BleController's English (its events aren't translated either).
     static func eventLine(_ phase: Phase) -> String? {

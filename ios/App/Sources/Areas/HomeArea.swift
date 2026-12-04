@@ -141,6 +141,8 @@ final class HomeArea: VoltArea {
             RunLoop.main.add(pushes, forMode: .common)
         }
         r.scene(["home-offline"], savedScooters: true) { _, _, _ in }
+        // Home's Find it nearby card on the saved scooter (DashboardContent.findCard shows it for this render).
+        r.scene(["home-find-nearby"], savedScooters: true) { _, _, _ in }
         r.scene(["home-connecting"], savedScooters: true) { _, model, _ in
             // Bluetooth in the Simulator never finds the scooter: the connection stays in its first, busy phase.
             if let id = model.activeScooter?.id { model.connect(id) }

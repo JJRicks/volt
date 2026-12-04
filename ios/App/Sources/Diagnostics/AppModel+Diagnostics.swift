@@ -47,6 +47,12 @@ extension AppModel {
             connections.record(r)
             journal.record(profile, r)
         }
+        // The activity lines the Couldn't connect report may share (ConnectionReport.safe keeps only protocol steps and
+        // fixed notices), real scooters only.
+        c.onEventLine = { [weak c] line in
+            guard let c, !c.isSimulated else { return }
+            journal.line(profile, line)
+        }
         // One session header per session, again once its firmware is known (BleController.commandSession).
         var headed: (session: ObjectIdentifier, firmware: Bool)?
         c.onCommand = { [weak c] session, outcome, refused in

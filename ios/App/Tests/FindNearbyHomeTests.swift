@@ -8,7 +8,7 @@ import VoltKit
 @testable import Volt
 
 /// A Bluetooth transport stand-in whose scooter answers (a SimulationScene) or doesn't, as the test says.
-private final class ReachTransport: ConnectionTransport {
+final class ReachTransport: ConnectionTransport {
     enum Mode { case answer, pending, connectFails, dropsBeforeUp, upThenDrops }
     weak var events: TransportEvents?
     private let scheduler: SessionScheduler
