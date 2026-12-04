@@ -62,4 +62,42 @@ final class RideReadingsLinesTests: XCTestCase {
         XCTAssertEqual(distance.unit, "km")
         XCTAssertEqual(distance.values.last?.value ?? 0, 0.4, accuracy: 1e-9)
     }
+
+    // MARK: #797 r1
+
+    /// ClockIndex: clocks that can't be compared within Int64 (a damaged journal's extreme times) skip the row, never trap.
+    func testAlignmentSkipsClocksThatOverflow() {
+        func point(_ wall: Int64, _ mono: Int64, _ elapsed: Int64) -> RideStore.Point {
+            RideStore.Point(wallMs: wall, monotonicMs: mono, elapsedMs: elapsed, segment: 0, speedCoverageMs: 0, voltageV: nil, powerW: nil,
+                            speedKmh: nil, batteryPercent: nil, odometerKm: nil, chargingState: nil)
+        }
+        let clocks = RideChartData.ClockIndex([point(1_000_000, 50_000, 0), point(1_001_000, 51_000, 1000)])
+        XCTAssertEqual(clocks.align(monoMs: 50_500, wallMs: 1_000_500, elapsedMs: 9), 500, "an ordinary fix")
+        XCTAssertNil(clocks.align(monoMs: 50_500, wallMs: Int64.min, elapsedMs: 9), "a wall time of Int64.min: no row aligns")
+        XCTAssertNil(clocks.align(monoMs: Int64.min, wallMs: 1_000_500, elapsedMs: 9), "a monotonic time of Int64.min")
+        let extreme = RideChartData.ClockIndex([point(Int64.max, Int64.max, Int64.max), point(1_000_000, 50_000, 0)])
+        XCTAssertEqual(extreme.align(monoMs: 50_500, wallMs: 1_000_500, elapsedMs: 9), 500, "the extreme row is skipped, the good one aligns")
+        XCTAssertNil(extreme.align(monoMs: Int64.max - 10, wallMs: Int64.min, elapsedMs: 9))
+        XCTAssertEqual(RideChartData.ClockIndex.distance(Int64.max, Int64.min), UInt64.max)
+        XCTAssertEqual(RideChartData.ClockIndex.distance(5, 8), 3)
+    }
+
+    /// RideChartView.set: the full ride's longer timeline replaces the preview's; the span is kept and held inside it, so
+    /// the ride's last samples can be reached; a viewport not yet sized takes the whole ride.
+    func testTheViewportTakesTheFullRidesLength() {
+        var whole = RideChartViewport(duration: 60_000)
+        whole.setDuration(90_000)
+        XCTAssertEqual([whole.from, whole.to], [0, 60_000], "the span kept")
+        whole.pan(-10)
+        XCTAssertEqual(whole.to, 90_000, "panned to the end: the last 30 s are reachable")
+        var zoomed = RideChartViewport(duration: 60_000, from: 50_000, to: 60_000, inspectedTime: 59_000)
+        zoomed.setDuration(90_000)
+        XCTAssertEqual([zoomed.from, zoomed.to, zoomed.inspectedTime], [50_000, 60_000, 59_000])
+        var shorter = RideChartViewport(duration: 60_000, from: 50_000, to: 60_000, inspectedTime: 59_000)
+        shorter.setDuration(40_000)
+        XCTAssertEqual([shorter.from, shorter.to, shorter.inspectedTime], [30_000, 40_000, 40_000], "held inside a shorter ride")
+        var fresh = RideChartViewport(duration: 1)
+        fresh.setDuration(90_000)
+        XCTAssertEqual([fresh.from, fresh.to], [0, 90_000], "not yet sized: the whole ride")
+    }
 }

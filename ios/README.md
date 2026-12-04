@@ -126,6 +126,7 @@ The build goes to `/tmp/build` inside the container, so it never touches the Mac
 | `Connection/` | `WorkReasons` (every answer), `ScooterService`'s ten-second background stop (`applyVisibility`, `backgroundStop`, `applyWorkPolicy`'s stop) as `BackgroundStop`, the `background_connection` and `auto_connect` settings' names, defaults and words (`ConnectionSettings`, `ConnectionWords`) |
 | `App/LastKnownReadings.swift` | `TelemetryHistory`'s "latest" snapshot as Home uses it: the last readings per saved scooter, kept every five seconds while connected and when the link ends, shown dimmed after a restart |
 | `Rides/` (range and rides) | `PowerSign`, `LiveRangeEstimator`, `RangeReadout`, `LearnedRangeEstimate`, `RangeSource`, `RangeFollowPolicy`, `RangeFigure` (numbers), `RideText`, `RideStore`'s summary maths and keep rule, the journal file (`RideJournal`, byte for byte) and the store on disk (`RideLibrary`, with `RideHold`'s Undo and `RideSummaryStore`'s saved summaries), `RideRecorder` (ScooterService's ride paths), `AutoStartPolicy`, `RideAutoStopPolicy`, `RideChargeRule`, `RideAutoEnds`, `RideTotals`, `RideTotalsLadder`, `RideAverages`, `ChartScale`, `RideChartData` (the scooter's series) |
+| `Search/` | `HubSearch` (matching, ranking, groups, the index's sources and the search page's layout rules; not the tabletop pane), `HubSearchTables`, `SearchFold`, `NaveeModels.displayFold` and `StatsLabels.matchesShown` (as `SearchFold.displayFold` and `matchesShown`) |
 | `Prefs/` | `BackupRegistry`: every preference key and per-scooter prefix Android classifies (`PrefsRegistry`, in its order, by namespace), with Android's type, backup category, default and valid values; `Prefs` reads and writes them over `PrefStorage` (UserDefaults: app_settings keys under their own names, other namespaces as `<namespace>.<key>`; memory in tests). Not backups themselves. |
 | `Home/HubNav.swift`, `Home/WhatsNewNotes.swift` | `HubNav`'s rule for closing sub-pages after a minute away (`closeSubPages`, `subPagesOpen`, `awayExpired`, `awayClockStarts`); `WhatsNewNotes` and `VersionName.numbers`/`compare` (the What's new sheet's notes) |
 
@@ -143,7 +144,11 @@ Settings come from `ModelRegistry`'s per-model rules, with no fallback to the UT
 **How writes are gated.** The app asks the session for a model, control and value (`Session.change(_:to:)`,
 `lock(_:)`). `ControlWriter` asks `MutationGate` (`CapabilityResolver` on this model's rule, fresh status, the motion
 check and the value's domain) and only then builds the frame, through `WireCommands`, whose `WriteOpcode` has no case
-for releasing the scooter (0x50), the PIN (0x63, 0x7A), proximity unlock (0x61), firmware, unbind or reset. The
+for releasing the scooter (0x50), the PIN (0x63, 0x7A), proximity unlock (0x61), firmware, unbind or reset. The Security
+page's writes have their own path (`SecurityWrites.swift`): `Session.readPin`, `setPin`, `enablePin`, `setProximity` and
+`releaseOwner`, each through its own `MutationGate` kind (PIN_READ, PIN_SET, PIN_ENABLE, PROXIMITY, RELEASE: Java's rules,
+`CapabilityResolver.decideRelease` included) and BleController's checks before sending, sealed to its own opcode; firmware,
+unbind and reset still have none. The
 result is a `MutationFrame` with no public initialiser, sent as `OutboundFrame.change`: the session sends one at a
 time, checks it again just before it goes, lets nothing but reads, the owner check and that one change through
 `MutationGate.mayTransmit`, and confirms it by reading the setting back. volt-probe's `ReadOnlyAllowList` is unchanged
@@ -197,8 +202,25 @@ and refuses every such frame.
 - **Last-known readings are kept in the app's settings** (one entry per saved scooter), not a Stats history database;
   the iPhone has no Stats history yet. Each save merges key by key over the kept ones, as Android's does; a damaged
   value (not finite, beyond a four-byte field (2^32), a percentage outside 0...100) is dropped on restore.
+- **Search lists only what the iPhone draws.** Its index is Android's (HubSearch and HubSearchTables), gated by the
+  iPhone's own pages: controls from its ControlPanel snapshot, pages it registers, and rows it draws. A result for a
+  row the iPhone doesn't have yet (the update checks, Map settings' rows (a sheet on the iPhone), ride auto-save, the headlight and clock rows, the
+  handlebar PIN, proximity unlock and their link while Security hides them,
+  Scooter name until My scooters can rename) is left out (`SearchDestination.notOnPhone`, which SearchTests checks is
+  still missing, and every result for a row must land on a row its page draws); Language is listed once Settings
+  offers it. A reading opens Data's Readings with that row alone and its name in the field, as Android's, and a
+  saved reading has no "Last seen" line of its own (the page's connection line says it). Swift has no Unicode script
+  property, so `displayFold` names the Latin, Greek and Cyrillic blocks whose accents it strips.
 - **The advertised model ID comes from the manufacturer data**, which iOS hands over already parsed. Android's fallback
   to raw scan-record bytes has no counterpart.
+- **Owner key from the NAVEE account number (iPhone only).** Setup's Enter owner key links to "Use your NAVEE account
+  number": the rider types their own account's user ID, read with an HTTPS capture app from the App Store, and
+  `AccountNumberKey` makes the key NAVEE's app sends (six big-endian bytes, 0x88 on top when the number leaves it zero:
+  NewOwnerKey.java). The profile saves `key_route` `account_id`, which Android keeps as a newer Volt's word. The app
+  gives one sentence and links to the steps in [docs/iphone-account-number.md](../docs/iphone-account-number.md)
+  (`AccountNumberKey.guideURL`): App Review guideline 2.4.4 rules out an in-app walkthrough of trusting a
+  certificate. Volt makes no network call for it, and the number is never logged or kept. Android has its own capture
+  routes, and NAVEE's Android app doesn't trust user-installed certificates by default.
 - **Sub-pages close after a minute away** as Android's (`Areas/SubPageAway.swift`), with the iPhone's counterparts of
   its exceptions: setup and Add a scooter, anything Volt presents over its window (Android's own dialogs), a ride's
   details (a dialog on Android, a page here), and a page that just opened another app. A restart always opens Home:

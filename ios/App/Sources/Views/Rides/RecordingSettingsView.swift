@@ -7,9 +7,9 @@
 // isn't allowed (refused, or never asked: auto-record has no tap to ask from) the row says so in the live status's words
 // (Location permission not granted) instead of its caption.
 // Above it, Android's first card (MoreScreen.recording): Keep screen awake (PHASE38), End rides automatically, Record rides automatically and Start
-// recording in the background (moved here from My scooters' Connection & recording, as on Android). Left out: Android's
-// Battery use row (Android's battery optimisation, no iPhone equivalent) and its Map row (the iPhone has no basemap
-// yet), and ride auto-export's card.
+// recording in the background (moved here from My scooters' Connection & recording, as on Android), and Map settings
+// with its summary (MapSettingsRow: Apple's map on the iPhone). Left out: Android's Battery use row (Android's battery
+// optimisation, no iPhone equivalent) and ride auto-export's card.
 
 import SwiftUI
 import VoltKit
@@ -46,15 +46,20 @@ struct RecordingOptionsCard: View {
             SettingsDivider()
             SettingsToggleRow(title: L.rideAutoStop, subtitle: L.rideAutoStopSub, isOn: $autoStop)
                 .accessibilityIdentifier("setting-ride-auto-stop")
+                .searchAnchor(HubSearchTables.settingRideAutoStop)
             SettingsDivider()
             SettingsToggleRow(title: L.rideAutoRecord, subtitle: L.rideAutoRecordSub, isOn: autoRecordBinding)
                 .accessibilityIdentifier("setting-riding-auto-record")
+                .searchAnchor(HubSearchTables.settingRidingAutoRecord)
             SettingsDivider()
             RecordingDependentSwitch(title: L.recordInBackground, subtitle: L.recordInBackgroundNote,
                                      isOn: Binding(get: { AutoStartPolicy.backgroundSwitchDrawnOn(autoRecord: autoRecord, backgroundAllowed: background) },
                                                    set: { background = $0 }),
                                      enabled: autoRecord)
                 .accessibilityIdentifier("setting-record-background")
+                .searchAnchor(HubSearchTables.settingRecordBackground)
+            SettingsDivider()
+            MapSettingsRow(title: L.mapsRow, defaults: model.settings, identifier: "preference-map")
         }
         .accessibilityIdentifier("preference-recording-options")
     }

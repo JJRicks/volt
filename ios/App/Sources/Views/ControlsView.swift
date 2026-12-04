@@ -22,9 +22,11 @@ struct ControlsView: View {
         VoltPage(title: page == HubPages.controls ? L.controlsTitle : HubPages.title(page) ?? L.controlsTitle, page: page) {
             if let c = model.connection {
                 ControlsList(connection: c, page: page, exitSimulation: { model.exitSimulation(); router.path = [] })
+                // Scooter › Security's own part under its rows (Views/Security): the PIN and proximity unlock.
+                if page == HubPages.security { SecuritySection(connection: c) }
             } else {
                 LastSeenBannerHost(page: page)
-                if page == HubPages.security { SecurityLockBar(connection: nil) }
+                if page == HubPages.security { SecurityLockBar(connection: nil).searchAnchor("lock") }
             }
         }
         .navigationTitle("")
@@ -45,7 +47,7 @@ private struct ControlsList: View {
             LastSeenBannerHost(page: page)
             // After the Last seen banner, as Android's ControlsScreen: the limited-controls banner (LimitedModelNotice).
             LimitedModelNotice(connection: connection)
-            if page == HubPages.security { SecurityLockBar(connection: connection) }
+            if page == HubPages.security { SecurityLockBar(connection: connection).searchAnchor("lock") }
             if !snapshot.hasControls && snapshot.live {
                 VoltCard {
                     Text(ControlsText.noControlsForModel)
@@ -56,7 +58,7 @@ private struct ControlsList: View {
             }
             let rows = snapshot.sections.filter { $0.page == page }.flatMap(\.rows)
             ForEach(rows.filter { $0.kind == .topSpeed }) { row in
-                TopSpeedCard(row: row, live: snapshot.live, units: units, connection: connection)
+                TopSpeedCard(row: row, live: snapshot.live, units: units, connection: connection).searchAnchor(HubSearchTables.rowTopSpeed)
             }
             let shown = Set(snapshot.sections.flatMap { s in s.rows.map(\.key) })
             ForEach(Array(ControlsView.cards(page, rows: rows, shown: shown).enumerated()), id: \.offset) { _, card in

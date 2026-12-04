@@ -266,6 +266,7 @@ struct RidingSettingsContent: View {
         field(t("riding_display_brightness"), RidingBrightness.MODE_KEY,
               [(t("riding_display_phone"), RidingBrightness.PHONE), (t("riding_display_fixed"), RidingBrightness.FIXED)],
               RidingBrightness.PHONE, shown: RidingModel.storedBrightnessMode(settings))
+            .searchAnchor(HubSearchTables.settingAnchor(HubSearchTables.settingRidingBrightness))
         field(t("riding_display_rotation"), RidingRotation.KEY,
               [(t("riding_display_rotation_lock"), RidingRotation.LOCK), (t("riding_display_rotation_follow"), RidingRotation.FOLLOW)],
               RidingRotation.LOCK, shown: RidingRotation.locks(settings.string(forKey: RidingRotation.KEY)) ? RidingRotation.LOCK : RidingRotation.FOLLOW)
@@ -273,17 +274,21 @@ struct RidingSettingsContent: View {
         SettingsGroup {
             SettingsToggleRow(title: t("riding_display_auto_open"), subtitle: t("riding_display_auto_open_sub"),
                               isOn: Binding(get: { stored(AutoStartPolicy.autoRideModeKey) }, set: { toggle(AutoStartPolicy.autoRideModeKey, $0) }))
+                .searchAnchor(HubSearchTables.settingRidingAutoOpen)
             if autoRecord {
                 SettingsDivider()
                 SettingsToggleRow(title: t("more_prefs_auto_record"), subtitle: t("more_prefs_auto_record_sub"),
                                   isOn: Binding(get: { stored(AutoStartPolicy.autoRecordKey) }, set: { toggle(AutoStartPolicy.autoRecordKey, $0) }))
+                    .searchAnchor(HubSearchTables.settingRidingAutoRecord)
             }
             SettingsDivider()
             SettingsToggleRow(title: t("riding_display_hide_status_bar"), subtitle: t("riding_display_hide_status_bar_sub"),
                               isOn: Binding(get: { stored(RidingBars.HIDE_STATUS_BAR_KEY) }, set: { toggle(RidingBars.HIDE_STATUS_BAR_KEY, $0) }))
+                .searchAnchor(HubSearchTables.settingRidingHideStatusBar)
             SettingsDivider()
             SettingsToggleRow(title: t("riding_display_clock_seconds"), subtitle: t("riding_display_clock_seconds_sub"),
                               isOn: Binding(get: { stored(RidingClockSeconds.KEY) }, set: { toggle(RidingClockSeconds.KEY, $0) }))
+                .searchAnchor(HubSearchTables.settingRidingClockSeconds)
         }
         .padding(.top, 6)
         SettingsGroup {
@@ -309,6 +314,7 @@ struct RidingSettingsContent: View {
         field(t("riding_night_vision"), NightSchedule.MODE_KEY,
               [(t("riding_night_off"), NightSchedule.OFF), (t("riding_night_on"), NightSchedule.ON), (t("riding_night_scheduled"), NightSchedule.SCHEDULED)],
               NightSchedule.OFF, shown: mode)
+            .searchAnchor(HubSearchTables.settingAnchor(HubSearchTables.settingRidingNight))
         if scheduled {
             field(t("riding_night_schedule"), NightSchedule.SCHEDULE_KEY,
                   [(t("riding_night_sun"), NightSchedule.SUN), (t("riding_night_custom"), NightSchedule.CUSTOM)],

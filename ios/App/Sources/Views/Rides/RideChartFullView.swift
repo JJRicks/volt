@@ -20,7 +20,6 @@ struct RideChartFullView: View {
     @State private var phoneLeftOut = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.colorScheme) private var scheme
     @State private var full: [RideChartData.Series]?
     @State private var failed = false
     @State private var load: RideController.TrendLoad?
@@ -141,61 +140,30 @@ struct RideChartFullView: View {
         load = rides.loadFullChart(id, miles: miles, inferRegen: ride.unsignedCurrent, ride: ride) { loaded, leftOut in
             load = nil
             phoneLeftOut = leftOut
-            if let loaded { full = loaded; anchor() } else { failed = true }
+            // The full ride can run past its preview's last point: the timeline takes its whole length (RideChartView.set).
+            if let loaded { full = loaded; viewport.setDuration(duration); anchor() } else { failed = true }
         }
     }
 
     // MARK: the chart
 
-    private static let axisColumn: CGFloat = 52
     private static let timeStrip: CGFloat = 32
-    private static let axisAbove: CGFloat = 36
-    private static let axisBelow: CGFloat = 12
+    private static let axisAbove = RideChartAxes.above
+    private static let axisBelow = RideChartAxes.below
 
     private func chart(_ selected: [RideChartData.Series], size: CGSize) -> some View {
-        let axesWidth = min(CGFloat(selected.count) * Self.axisColumn, size.width / 3)
+        let columns = RideChartAxes.columns(selected, typeSize: typeSize)
+        let axesWidth = RideChartAxes.strip(columns, chartWidth: size.width)
         let plotWidth = max(1, size.width - axesWidth - 8)
         let plotHeight = max(1, size.height - Self.timeStrip - Self.axisAbove - Self.axisBelow)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 8) {
                 // The axes reach above the plot (each unit) and a little below it (the lowest number), never clipped.
-                ScrollView(.horizontal, showsIndicators: false) { axes(selected, height: plotHeight) }
-                    .frame(width: axesWidth, height: plotHeight + Self.axisAbove + Self.axisBelow)
+                RideChartAxes(selected: selected, columns: columns, strip: axesWidth, height: plotHeight, background: VoltPalette.background)
                 plot(selected, width: plotWidth, height: plotHeight).padding(.top, Self.axisAbove)
             }
             timeline(width: plotWidth).padding(.leading, axesWidth + 8)
         }
-    }
-
-    /// Each series' own axis, in its colour: its unit above, five numbers down its scale.
-    private func axes(_ selected: [RideChartData.Series], height: CGFloat) -> some View {
-        HStack(alignment: .top, spacing: 0) {
-            ForEach(selected, id: \.key) { s in
-                ZStack(alignment: .topTrailing) {
-                    Text(s.unit)
-                    ForEach(0..<5, id: \.self) { tick in
-                        Text(s.available ? RideChartPanel.axisText(s, s.scale.at(1 - Double(tick) / 4)) : "—")
-                            .offset(y: Self.axisAbove + height * CGFloat(tick) / 4 - 9)
-                    }
-                }
-                .font(VoltType.caption.font).monospacedDigit().minimumScaleFactor(0.6).lineLimit(1)
-                // The chart's own labels grow to a point, as Android's axis text shrinks to its column: past it they'd
-                // overlap their neighbours (the readout below keeps the rider's full size).
-                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                .foregroundStyle(axisColor(s, selected))
-                .frame(width: Self.axisColumn - 6, height: height + Self.axisAbove + Self.axisBelow, alignment: .topTrailing)
-                .padding(.trailing, 6)
-            }
-        }
-        .accessibilityHidden(true)
-    }
-
-    /// RideChartView: the series' colour, darkened by a third on a light page so the numbers stay readable. (Android
-    /// mutes a scale two series share: only wheel and GPS speed do, and the phone's lines aren't here yet.)
-    private func axisColor(_ s: RideChartData.Series, _ selected: [RideChartData.Series]) -> Color {
-        if scheme == .dark { return Color(hex: s.color) }
-        let r = Double((s.color >> 16) & 0xFF) * 0.65, g = Double((s.color >> 8) & 0xFF) * 0.65, b = Double(s.color & 0xFF) * 0.65
-        return Color(red: r.rounded(.towardZero) / 255, green: g.rounded(.towardZero) / 255, blue: b.rounded(.towardZero) / 255)
     }
 
     private func plot(_ selected: [RideChartData.Series], width: CGFloat, height: CGFloat) -> some View {
@@ -329,9 +297,5 @@ struct RideChartFullView: View {
         }
     }
 
-    private func spoken(_ selected: [RideChartData.Series]) -> String {
-        let t = viewport.inspectedTime
-        guard t.isFinite else { return selected.map { RideChartPanel.notedLabel($0) }.joined(separator: ", ") }
-        return selected.map { s in RideChartPanel.notedLabel(s) + ": " + RideChartPanel.sampleValue(s, s.sampleAt(t)) }.joined(separator: ", ")
-    }
+    private func spoken(_ selected: [RideChartData.Series]) -> String { RideChartPanel.spoken(selected, at: viewport.inspectedTime) }
 }

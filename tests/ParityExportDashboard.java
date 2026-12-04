@@ -334,6 +334,14 @@ final class ParityExportDashboard {
         final List<String[]> ops = new ArrayList<>();
         String initial;
         DashboardConfig config;
+        // Editing (DashboardScreen's Grid and edit actions, reproduced below with the same calls).
+        DashboardEditHistory history;
+        int gColumns; float gWidth, gScale; boolean gResize;
+        DashboardConfig.Widget gWidget;
+        DashboardLayout.Cell gOrigin, gRequested;
+        List<DashboardLayout.Cell> gSnapshot, gStored;
+        DashboardEditHistory.Snapshot gHistory;
+        final List<DashboardEditHistory.Snapshot> snaps = new ArrayList<>();
         Case(String name, String profile) { this.name = name; this.profile = profile; inputIds.add(profile); }
 
         Case put(String key, Object value) {
@@ -421,8 +429,237 @@ final class ParityExportDashboard {
                     c.op(line, parsed == null ? "null" : Integer.toString(parsed.size()));
                     break;
                 }
-                default: throw new IllegalArgumentException(line);
+                default:
+                    if (!edit(c, line, a)) throw new IllegalArgumentException(line);
             }
+        }
+    }
+
+    // ---- Editing: DashboardScreen's Grid (apply, currentCell, snapshot, settle, prepareEdit, begin/update/finishGesture)
+    // and its edit actions (palette Save, duplicateWidget, removeWidget, the Size and Position pickers, restoreDefaults,
+    // restoreLayoutSlot), each reproduced line for line with the same DashboardConfig, DashboardLayout,
+    // DashboardEditHistory and AllWidgetsDashboard calls. ----
+
+    private static void apply(DashboardConfig config, List<DashboardLayout.Cell> cells, int columns) {
+        for (DashboardLayout.Cell cell : cells)
+            for (DashboardConfig.Widget widget : config.widgets)
+                if (widget.id.equals(cell.id)) config.widgetLayouts(widget).put(columns, cell.copy());
+    }
+
+    private static DashboardLayout.Cell current(DashboardConfig config, DashboardConfig.Widget widget, List<DashboardLayout.Cell> displayed, int columns) {
+        for (DashboardLayout.Cell cell : displayed) if (cell.id.equals(widget.id)) return cell;
+        return config.widgetLayouts(widget).get(columns);
+    }
+
+    private static List<DashboardLayout.Cell> snapshotCells(DashboardConfig config, List<DashboardLayout.Cell> displayed, int columns) {
+        ArrayList<DashboardLayout.Cell> result = new ArrayList<>();
+        for (DashboardConfig.Widget widget : config.widgets) result.add(current(config, widget, displayed, columns).copy());
+        return result;
+    }
+
+    private static void settle(DashboardConfig config, int columns, float width, float scale, String priority) {
+        apply(config, config.layout(columns, priority, width, 10, scale), columns);
+    }
+
+    private static String bank(DashboardConfig config, int columns) {
+        ArrayList<DashboardLayout.Cell> result = new ArrayList<>();
+        for (DashboardConfig.Widget widget : config.widgets) {
+            DashboardLayout.Cell cell = config.widgetLayouts(widget).get(columns);
+            if (cell != null) result.add(cell);
+        }
+        return cells(result);
+    }
+
+    private static String state(Case c) {
+        return (c.history != null && c.history.canUndo() ? "U" : "-") + (c.history != null && c.history.canRedo() ? "R" : "-")
+                + " " + c.config.widgetsJson();
+    }
+
+    private static String cellText(DashboardLayout.Cell cell) { return cell.id + ":" + cell.x + "," + cell.y + "," + cell.w + "," + cell.h; }
+
+    private static boolean recordEdit(Case c, DashboardEditHistory.Snapshot before) { return c.history.record(before, c.config); }
+
+    private static boolean edit(Case c, String line, String[] a) {
+        DashboardConfig config = c.config;
+        switch (a[0]) {
+            case "history":
+                try { c.history = a.length > 1 ? new DashboardEditHistory(Integer.parseInt(a[1])) : new DashboardEditHistory(); c.op(line, "ok"); }
+                catch (IllegalArgumentException invalid) { c.op(line, "invalid"); }
+                return true;
+            case "begin": { // begin <widget> <columns> move|resize <width> <scale>
+                DashboardConfig.Widget widget = config.widgets.get(Integer.parseInt(a[1]));
+                int columns = Integer.parseInt(a[2]);
+                c.gWidth = Float.parseFloat(a[4]); c.gScale = Float.parseFloat(a[5]);
+                List<DashboardLayout.Cell> displayed = config.layout(columns, null, c.gWidth, 10, c.gScale);
+                config.layout(columns, null);
+                c.gHistory = DashboardEditHistory.capture(config);
+                c.gStored = new ArrayList<>();
+                for (DashboardConfig.Widget w : config.widgets) c.gStored.add(config.widgetLayouts(w).get(columns).copy());
+                c.gSnapshot = snapshotCells(config, displayed, columns);
+                c.gColumns = columns; c.gWidget = widget; c.gResize = a[3].equals("resize");
+                c.gOrigin = current(config, widget, displayed, columns).copy();
+                c.gRequested = null;
+                c.op(line, cells(c.gSnapshot) + " " + cellText(c.gOrigin));
+                return true;
+            }
+            case "drag": // drag <column> <row>: updateGesture's move target
+            case "stretch": { // stretch <dw> <dh>: updateGesture's resize target
+                DashboardLayout.Cell target = c.gOrigin.copy();
+                int columns = c.gColumns;
+                if (a[0].equals("stretch")) {
+                    int minimumWidth = c.gWidget.minimumWidth(columns, c.gWidth, 10, c.gScale);
+                    target.w = Math.max(minimumWidth, Math.min(columns - target.x, c.gOrigin.w + Integer.parseInt(a[1])));
+                    float widthDp = target.w * ((c.gWidth + 10f) / columns) - 10f;
+                    target.h = Math.max(c.gWidget.minimumHeight(widthDp), Math.min(16, c.gOrigin.h + Integer.parseInt(a[2])));
+                } else {
+                    target.x = Math.max(0, Math.min(columns - target.w, Integer.parseInt(a[1])));
+                    target.y = Math.max(0, Math.min(300, Integer.parseInt(a[2])));
+                }
+                boolean changed = c.gRequested == null || target.x != c.gRequested.x || target.y != c.gRequested.y
+                        || target.w != c.gRequested.w || target.h != c.gRequested.h;
+                if (changed) {
+                    c.gRequested = target;
+                    ArrayList<DashboardLayout.Cell> next = new ArrayList<>();
+                    for (DashboardLayout.Cell original : c.gSnapshot) next.add(original.id.equals(target.id) ? target.copy() : original.copy());
+                    apply(config, DashboardLayout.preview(next, columns, target.id), columns);
+                }
+                c.op(line, changed + " " + cellText(target) + " " + bank(config, columns));
+                return true;
+            }
+            case "finish": {
+                boolean recorded = false;
+                if (!a[1].equals("commit")) apply(config, c.gStored, c.gColumns);
+                else {
+                    apply(config, DashboardLayout.withoutLeadingRows(config.layout(c.gColumns, c.gWidget.id)), c.gColumns);
+                    config.save();
+                    recorded = recordEdit(c, c.gHistory);
+                }
+                c.gWidget = null;
+                c.op(line, recorded + " " + bank(config, c.gColumns) + " " + state(c));
+                return true;
+            }
+            case "add": { // add <type> <columns> <width> <scale>: the palette's pick, then its Save
+                DashboardConfig.Widget widget = new DashboardConfig.Widget(a[1]);
+                // The palette's pick: the new card below everything at the grid's columns, until its Save.
+                int addColumns = Integer.parseInt(a[2]), end = 0;
+                for (DashboardConfig.Widget item : config.widgets) {
+                    DashboardLayout.Cell cell = config.widgetLayouts(item).get(addColumns);
+                    if (cell != null) end = Math.max(end, cell.y + cell.h);
+                }
+                config.widgetLayouts(widget).put(addColumns, new DashboardLayout.Cell(widget.id, 0, end,
+                        widget.defaultWidth(addColumns), widget.defaultHeight()));
+                DashboardEditHistory.Snapshot before = DashboardEditHistory.capture(config);
+                config.widgets.add(widget);
+                settle(config, Integer.parseInt(a[2]), Float.parseFloat(a[3]), Float.parseFloat(a[4]), widget.id);
+                boolean recorded = recordEdit(c, before);
+                config.save();
+                c.op(line, recorded + " " + state(c));
+                return true;
+            }
+            case "duplicate": { // duplicate <widget> <columns> <width> <scale>
+                DashboardConfig.Widget widget = config.widgets.get(Integer.parseInt(a[1]));
+                if (widget.type.equals("lock") || widget.type.equals("lockbar") || config.widgets.size() >= 32) { c.op(line, "refused " + state(c)); return true; }
+                DashboardEditHistory.Snapshot before = DashboardEditHistory.capture(config);
+                DashboardConfig.Widget copy = AllWidgetsDashboard.emptyCopy(widget);
+                copy.title = widget.title; copy.metric = widget.metric; copy.note = widget.note;
+                copy.keys.clear(); copy.keys.addAll(widget.keys);
+                copy.quickActions.clear(); copy.quickActions.addAll(widget.quickActions);
+                copy.color = widget.color; copy.windowMs = widget.windowMs; copy.minimum = widget.minimum; copy.maximum = widget.maximum;
+                copy.advertisedWh = widget.advertisedWh; copy.showDisconnect = widget.showDisconnect; copy.absoluteAxis = widget.absoluteAxis;
+                for (boolean expanded : new boolean[] {false, true}) {
+                    Map<Integer, DashboardLayout.Cell> target = copy.layouts(expanded);
+                    for (Map.Entry<Integer, DashboardLayout.Cell> entry : widget.layouts(expanded).entrySet()) {
+                        DashboardLayout.Cell original = entry.getValue();
+                        target.put(entry.getKey(), new DashboardLayout.Cell(copy.id, original.x, original.y + original.h, original.w, original.h));
+                    }
+                }
+                config.widgets.add(copy);
+                settle(config, Integer.parseInt(a[2]), Float.parseFloat(a[3]), Float.parseFloat(a[4]), copy.id);
+                recordEdit(c, before);
+                config.save();
+                c.op(line, "copied " + state(c));
+                return true;
+            }
+            case "remove": {
+                DashboardConfig.Widget widget = config.widgets.get(Integer.parseInt(a[1]));
+                DashboardEditHistory.Snapshot before = DashboardEditHistory.capture(config);
+                config.widgets.remove(widget);
+                config.save();
+                recordEdit(c, before);
+                c.op(line, state(c));
+                return true;
+            }
+            case "size": // size <widget> <w> <h> <columns> <width> <scale>: the Size picker's Apply
+            case "position": { // position <widget> <column> <row> <columns> <width> <scale>: the Position picker's Move (1-based)
+                DashboardConfig.Widget widget = config.widgets.get(Integer.parseInt(a[1]));
+                int columns = Integer.parseInt(a[4]);
+                float width = Float.parseFloat(a[5]), scale = Float.parseFloat(a[6]);
+                List<DashboardLayout.Cell> displayed = config.layout(columns, null, width, 10, scale);
+                DashboardEditHistory.Snapshot before = DashboardEditHistory.capture(config);
+                apply(config, snapshotCells(config, displayed, columns), columns);
+                DashboardLayout.Cell latest = config.widgetLayouts(widget).get(columns);
+                if (a[0].equals("size")) { latest.w = Integer.parseInt(a[2]); latest.h = Integer.parseInt(a[3]); }
+                else {
+                    latest.x = Math.max(0, Math.min(columns - 1, Integer.parseInt(a[2]) - 1));
+                    latest.y = Math.max(0, Math.min(300, Integer.parseInt(a[3]) - 1));
+                }
+                settle(config, columns, width, scale, widget.id);
+                recordEdit(c, before);
+                config.save();
+                c.op(line, bank(config, columns) + " " + state(c));
+                return true;
+            }
+            case "defaults": {
+                DashboardEditHistory.Snapshot before = DashboardEditHistory.captureWithColumns(config);
+                config.reset();
+                c.op(line, recordEdit(c, before) + " " + config.columnPreference() + " " + state(c));
+                return true;
+            }
+            case "restoreEdit": { // restoreLayoutSlot's Restore
+                boolean restored = config.restoreSlot(Integer.parseInt(a[1]));
+                if (restored) c.history.clear();
+                c.op(line, restored + " " + state(c));
+                return true;
+            }
+            case "chooseColumns":
+                c.prefs.edit().putInt("dashboard_columns", Integer.parseInt(a[1])).apply();
+                c.op(line, Integer.toString(config.columnPreference()));
+                return true;
+            case "undo": c.op(line, c.history.undo(config) + " " + config.columnPreference() + " " + state(c)); return true;
+            case "redo": c.op(line, c.history.redo(config) + " " + config.columnPreference() + " " + state(c)); return true;
+            case "clear": c.history.clear(); c.op(line, state(c)); return true;
+            // The validation's own steps on the history alone: captures, raw changes, record.
+            case "snap": c.snaps.add(DashboardEditHistory.capture(config)); c.op(line, Integer.toString(c.snaps.size() - 1)); return true;
+            case "snapcols": c.snaps.add(DashboardEditHistory.captureWithColumns(config)); c.op(line, Integer.toString(c.snaps.size() - 1)); return true;
+            case "record":
+                try { c.op(line, c.history.record(c.snaps.get(Integer.parseInt(a[1])), config) + " " + state(c)); }
+                catch (IllegalArgumentException foreign) { c.op(line, "rejected " + state(c)); }
+                return true;
+            case "title": config.widgets.get(Integer.parseInt(a[1])).title = a[2].replace('_', ' '); c.op(line, state(c)); return true;
+            case "cell": { // cell <widget> <columns> <x> <y> <w> <h> [expanded]: a raw change to one placement
+                DashboardConfig.Widget widget = config.widgets.get(Integer.parseInt(a[1]));
+                boolean expanded = a.length > 7 && a[7].equals("expanded");
+                widget.layouts(expanded).put(Integer.parseInt(a[2]), new DashboardLayout.Cell(widget.id, Integer.parseInt(a[3]),
+                        Integer.parseInt(a[4]), Integer.parseInt(a[5]), Integer.parseInt(a[6])));
+                c.op(line, state(c));
+                return true;
+            }
+            case "swap": {
+                int i = Integer.parseInt(a[1]), j = Integer.parseInt(a[2]);
+                DashboardConfig.Widget first = config.widgets.get(i);
+                config.widgets.set(i, config.widgets.get(j)); config.widgets.set(j, first);
+                c.op(line, state(c));
+                return true;
+            }
+            case "drop": config.widgets.remove(Integer.parseInt(a[1])); c.op(line, state(c)); return true;
+            case "slotName": { // slotName <typed> <shown> <index>: "-" is empty, "_" a space
+                int index = Integer.parseInt(a[3]);
+                String typed = a[1].equals("-") ? "" : a[1].replace('_', ' '), shown = a[2].equals("-") ? "" : a[2].replace('_', ' ');
+                String name = config.slotNameToSave(typed, shown, config.slot(index), index);
+                c.op(line, name == null ? "null" : name);
+                return true;
+            }
+            default: return false;
         }
     }
 
@@ -438,9 +675,9 @@ final class ParityExportDashboard {
         "[{\"id\":\"c1\",\"type\":\"capacity\",\"title\":\"Capacity experiment\",\"color\":9,\"window\":10,\"min\":5,\"max\":5,\"advertisedWh\":20000},"
                 + "{\"id\":\"c2\",\"type\":\"capacity\",\"title\":\"Mine\",\"color\":-3,\"window\":99999999999999,\"min\":-1.5,\"max\":12.25,\"advertisedWh\":512.5},"
                 + "{\"id\":\"g1\",\"type\":\"gauge\",\"min\":\"2\",\"max\":\"8.5\",\"color\":\"2\",\"window\":\"60000\",\"showDisconnect\":\"false\",\"absoluteAxis\":\"TRUE\"}]",
-        // Unknown types, duplicate ids, a long id, a missing id, quick actions to normalize, too many keys, bad layouts.
+        // Unknown types, duplicate ids, a long id, blank ids, a missing id, quick actions to normalize, too many keys, bad layouts.
         "[{\"id\":\"u1\",\"type\":\"radar\"},{\"id\":\"q1\",\"type\":\"quick\",\"quickActions\":[\"bogus\",\"rides\",\"rides\",7,\"lights\",\"stats\",\"controls\",\"more:App\",\"more:Data\",\"more:Lab\",\"section:Ride\",\"charge_done_by\"]},"
-                + "{\"id\":\"q1\",\"type\":\"note\"},{\"id\":\"" + repeat("x", 81) + "\",\"type\":\"note\"},"
+                + "{\"id\":\"q1\",\"type\":\"note\"},{\"id\":\"" + repeat("x", 81) + "\",\"type\":\"note\"},{\"id\":\" \",\"type\":\"note\"},{\"id\":\"\",\"type\":\"trip\"},"
                 + "{\"id\":\"s1\",\"type\":\"shortcuts\",\"quickActions\":[]},{\"id\":\"s2\",\"type\":\"shortcuts\",\"quickActions\":[\"feature:headlight\",\"feature:cruise_control\",\"lights\",\"rides\",\"stats\"]},"
                 + "{\"id\":\"k1\",\"type\":\"readings\",\"keys\":[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"h\",\"i\",\"j\",\"k\",\"l\",\"m\",\"n\"],"
                 + "\"layouts\":{\"1\":[0,0,1],\"2\":[1,2,1,3],\"7\":[0,0,1,1],\"x\":[0,0,1,1],\"3\":[-4,999,9,40]},\"expandedLayouts\":{}}]",
@@ -586,6 +823,53 @@ final class ParityExportDashboard {
             run(d, "open", "slot 0", "restoreSlot 0", "columns");
             out.add(d);
         }
+        // ---- Editing (PR 2): gestures, the edit actions, saved layouts and the history on its own. Widths are the grid's
+        // on an iPhone SE (335), a 17 Pro (370) and a 17 Pro Max (408), at Volt's default and doubled text.
+        Case gestures = new Case("edit-gestures", p);
+        run(gestures, "open", "history",
+                "begin 0 3 move 370 1", "drag 1 4", "drag 1 4", "drag 0 9", "drag 9 999", "finish commit", "undo", "redo",
+                "begin 2 3 resize 370 1", "stretch 1 2", "stretch -5 -9", "stretch 9 30", "finish commit",
+                "begin 1 2 move 335 1", "drag 1 1", "finish cancel",
+                "begin 3 3 move 370 1", "finish commit",
+                "begin 4 1 resize 335 2", "stretch 0 3", "finish commit",
+                "begin 2 5 move 408 1", "drag 3 0", "finish commit",
+                "undo", "undo", "undo", "redo", "redo", "save");
+        out.add(gestures);
+        Case actions = new Case("edit-actions", p);
+        run(actions, "open", "history",
+                "add note 3 370 1", "add gauge 2 335 1", "title 6 Kept", "duplicate 6 3 370 1", "duplicate 1 3 370 1",
+                "remove 0", "size 2 3 4 3 370 1", "size 2 1 1 3 370 1", "position 3 1 5 3 370 1", "position 3 9 999 3 370 1",
+                "undo", "undo", "undo", "redo", "redo", "title 0 After_undo", "redo", "redo", "redo",
+                "chooseColumns 2", "defaults", "undo", "redo", "undo", "columns", "defaults", "defaults", "chooseColumns 0", "save");
+        out.add(actions);
+        Case wide = new Case("edit-expanded", p);
+        run(wide, "open expanded", "history", "begin 0 6 resize 600 1", "stretch -2 3", "finish commit", "add charging 6 600 1",
+                "duplicate 6 6 600 1", "undo", "undo", "undo", "redo", "save");
+        out.add(wide);
+        Case editSlots = new Case("edit-slots", p);
+        run(editSlots, "open", "history", "saveSlot 0 Mine 3", "add note 3 370 1", "restoreEdit 0", "undo", "restoreEdit 1",
+                "slotName - - 0", "slotName Mine Mine 0", "slotName Other Mine 0", "slotName Slot_1 Slot_1 0", "slotName - - 1",
+                "slot 2", "slotName All_widgets All_widgets 2", "restoreEdit 2", "slotName All_widgets All_widgets 2",
+                "duplicate 1 3 370 1", "slotName All_widgets All_widgets 2", "add note 3 370 1", "slotName All_widgets All_widgets 2",
+                "slotName Renamed All_widgets 2", "saveSlot 2 All_widgets 3", "slot 2");
+        out.add(editSlots);
+        // android-tests/DashboardSlotsValidation's editHistory* cases, step for step on the in-memory store.
+        Case structure = new Case("history-structure", p);
+        run(structure, "open", "history", "snap", "cell 1 6 3 4 3 5", "cell 0 6 0 0 2 4", "record 0", "title 1 Keep_this_name",
+                "undo", "redo", "add note 6 600 1", "title 6 Retain_edits", "undo", "redo", "duplicate 6 6 600 1", "undo", "redo",
+                "snap", "drop 1", "record 1", "title 0 Latest_retained", "undo", "redo", "undo");
+        out.add(structure);
+        Case bounds = new Case("history-bounds", p);
+        run(bounds, "history 0", "history 41", "open", "history 2", "undo", "redo", "snap", "record 0", "snap", "swap 0 1", "record 1",
+                "undo", "snap", "title 0 Settings_only", "record 2", "redo", "undo", "snap", "cell 0 6 0 9 6 1", "record 3", "clear",
+                "snap", "cell 0 6 0 1 6 1", "record 4", "snap", "cell 0 6 0 2 6 1", "record 5", "snap", "cell 0 6 0 3 6 1", "record 6",
+                "snap", "cell 0 6 0 4 6 1", "record 7", "undo", "undo", "undo", "redo", "redo", "redo");
+        out.add(bounds);
+        Case both = new Case("history-both-displays", p);
+        run(both, "open expanded", "history", "snap", "cell 0 5 2 0 3 7 expanded", "record 0", "snap", "cell 0 5 0 0 1 3", "record 1",
+                "title 0 Latest_title", "undo", "undo", "redo", "redo", "snap", "cell 0 5 0 0 1 3", "record 2");
+        out.add(both);
+
         return out;
     }
 
@@ -594,10 +878,21 @@ final class ParityExportDashboard {
         for (Case c : cases()) {
             out.open('{').key("name").str(c.name).key("profile").str(c.profile).key("initial").str(c.initial);
             out.key("ops").open('[');
+            // The stored values after an operation that left them as they were are written "=" (the file stays small).
+            // "As they were" compares the written (normalized) form too: two saves a millisecond apart differ only in
+            // the raw savedAt, which the file writes as the case's fixed time, so the output never depends on timing.
+            String previous = c.initial, previousShown = null;
             for (String[] row : c.ops) {
                 out.open('[');
                 for (int i = 0; i < row.length; i++) {
                     String v = row[i] == null ? null : stable(row[i], c.ids, c.inputIds);
+                    if (i == row.length - 1) {
+                        String raw = row[i];
+                        boolean same = raw.equals(previous) || (v != null && v.equals(previousShown));
+                        previous = raw;
+                        previousShown = v;
+                        if (same) v = "=";
+                    }
                     if (v == null) out.nul(); else out.str(v);
                 }
                 out.close(']');
