@@ -23,9 +23,9 @@ struct ChargeAlertRowsContent: View {
     var body: some View {
         if hub.offered {
             VStack(spacing: 0) {
-                row(low: false)
+                row(low: false).searchAnchor(HubSearchTables.rowChargeAlert)
                 Rectangle().fill(VoltPalette.outline).frame(height: 1)
-                row(low: true)
+                row(low: true).searchAnchor(HubSearchTables.rowLowAlert)
             }
             // Their own card, or rows of Battery & charging's CHARGING card (after Charge done by, as Android's).
             .modifier(BatteryCardPiece())

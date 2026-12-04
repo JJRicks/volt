@@ -1,17 +1,22 @@
 // Widgets Home's dock (HubDock) and its header's Ride button. The dock: as many subjects as fit beside "All" in
 // HubPages' dock order at 60 pt each (grown with text), shown in Home's order, each the subject's line glyph on a raised
-// square over its short name; "All" opens every subject (the sheet holds Clean Home's subjects list). Subjects the
-// iPhone doesn't have yet are left out, as on Clean Home.
+// square over its short name; "All" opens Search and Settings, then every subject (HubDock.allSheet: a card of those two
+// pages, then Clean Home's subjects list). Subjects the iPhone doesn't have yet are left out, as on Clean Home.
 
 import SwiftUI
 import VoltKit
 
 enum WidgetsDockRule {
     /// A row picked in the All sheet: the sheet closes and the page opens on Home's stack, as Android's sheet does.
-    static func openFromAll(_ route: Route, router: Router, close: () -> Void) {
+    @MainActor static func openFromAll(_ route: Route, router: Router, close: () -> Void) {
         close()
+        // Search from here is a fresh open: an empty field with the keyboard up (MainActivity.openSearch).
+        if route.page == HubPages.search { SearchLanding.shared.startFresh() }
         router.path.append(route)
     }
+
+    /// The pages above the subjects in the All sheet, in HubDock.allSheet's order (Clean's header buttons, the same jobs).
+    static let allPages = [HubPages.search, HubPages.settings]
 
     static let dockOrder = [HubPages.ride, HubPages.battery, HubPages.controls, HubPages.data, HubPages.lights, HubPages.service, HubPages.security]
     static let itemPt: CGFloat = 60
@@ -74,7 +79,13 @@ struct WidgetsDock: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .sheet(isPresented: $showingAll) {
             NavigationStack(path: $allPath) {
-                ScrollView { CleanSubjectsList().padding(VoltMetrics.pageSide) }
+                ScrollView {
+                    VStack(spacing: 12) {
+                        WidgetsAllPages()
+                        CleanSubjectsList()
+                    }
+                    .padding(VoltMetrics.pageSide)
+                }
                     .background(VoltPalette.background.ignoresSafeArea())
                     .navigationTitle(TextCatalog.string("hub_dock_all"))
                     .navigationBarTitleDisplayMode(.inline)
@@ -90,9 +101,11 @@ struct WidgetsDock: View {
         .accessibilityIdentifier("widgets-dock")
         #if DEBUG
         // Render widgets-dock-all: All opens, a row is picked (Battery), the sheet closes and the page shows on Home's stack.
+        // widgets-dock-open: All opens and stays.
         .onAppear {
-            guard RenderSetup.current?.screen == "widgets-dock-all" else { return }
+            guard let screen = RenderSetup.current?.screen, screen.hasPrefix("widgets-dock-") else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { showingAll = true }
+            guard screen == "widgets-dock-all" else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) { allPath = [AreaRegistry.shared.subjects[HubPages.battery]!.route] }
         }
         #endif
@@ -111,6 +124,58 @@ struct WidgetsDock: View {
         }
         .frame(maxWidth: .infinity, minHeight: 60)
         .contentShape(Rectangle())
+    }
+}
+
+/// The All sheet's first card (HubDock.allSheet's pageLine rows): Search, a rule, Settings, each its page's glyph on the
+/// raised tile, its name and the chevron, as a subject row without a summary. A row is a link on the sheet's own stack,
+/// so it opens on Home's as a subject does (WidgetsDockRule.openFromAll).
+private struct WidgetsAllPages: View {
+    @ScaledMetric(relativeTo: .body) private var tile: CGFloat = 33
+
+    var body: some View {
+        VoltCard(padding: 0) {
+            VStack(spacing: 0) {
+                ForEach(Array(WidgetsDockRule.allPages.enumerated()), id: \.element) { index, page in
+                    if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1) }
+                    line(page)
+                }
+            }
+            .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+            .padding(.vertical, VoltMetrics.groupCardPaddingVertical)
+        }
+    }
+
+    private func line(_ page: String) -> some View {
+        let title = HubPages.title(page) ?? page
+        return NavigationLink(value: Route(page)) {
+            HStack(spacing: 12) {
+                VoltLineIcon(key: HubPages.icon(page), size: tile * 18 / 33)
+                    .foregroundStyle(VoltPalette.accentText)
+                    .frame(width: tile, height: tile)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(VoltPalette.raised))
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(VoltTypeSpec(.medium, 15.5, .body).font)
+                    .foregroundStyle(VoltPalette.text)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                VoltLineIcon(key: "chevron", size: CleanSubjectsList.chevronPt)
+                    .foregroundStyle(VoltPalette.muted)
+                    .padding(.leading, 8)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, 5)
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(.isButton)
+        // Clean's header tags, as Android's rows carry them.
+        .accessibilityIdentifier(page == HubPages.search ? "home-search" : "home-settings")
     }
 }
 

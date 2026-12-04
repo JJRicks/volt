@@ -62,7 +62,8 @@ final class AreaRegistry {
 
     func view(for route: Route) -> AnyView {
         guard let make = pages[route.page] else { return AnyView(EmptyView()) }
-        return make(route)
+        // The page's id, for the rows a search result lands on (SearchLanding).
+        return AnyView(make(route).environment(\.searchPage, route.page))
     }
 
     func hasPage(_ id: String) -> Bool { pages[id] != nil }

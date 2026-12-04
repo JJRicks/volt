@@ -236,6 +236,9 @@ struct OwnerKeyForm: View {
             }
             .padding(.top, 8)
 
+            // iPhone only: the key from the rider's own NAVEE account number (SetupAccountNumber.swift).
+            SetupTextLink(text: SetupText.accountTitle) { router.path.append(.addAccount(sightingID)) }
+
             if let error = entry.error {
                 Text(error).font(VoltType.body.weight(.semibold).font).foregroundStyle(VoltPalette.accentText)
             }
