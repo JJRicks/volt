@@ -27,14 +27,37 @@ enum BatteryCellLook {
 
     /// BatteryCell.describe: the level (or not reported), the detail line, charging, and "last seen" for a stale level.
     static func spoken(_ percent: Double?, detail: String, charging: Bool, live: Bool) -> String {
-        let tail = (charging ? "_charging" : "") + (live ? "" : "_stale")
         guard let level = level(percent) else {
-            return detail.isEmpty ? TextCatalog.string("dashboard_cell_not_reported" + tail)
-                : TextCatalog.string("dashboard_cell_not_reported_line" + tail, detail)
+            if detail.isEmpty {
+                switch (charging, live) {
+                case (true, true): return TextCatalog.string("dashboard_cell_not_reported_charging")
+                case (true, false): return TextCatalog.string("dashboard_cell_not_reported_charging_stale")
+                case (false, true): return TextCatalog.string("dashboard_cell_not_reported")
+                case (false, false): return TextCatalog.string("dashboard_cell_not_reported_stale")
+                }
+            }
+            switch (charging, live) {
+            case (true, true): return TextCatalog.string("dashboard_cell_not_reported_line_charging", detail)
+            case (true, false): return TextCatalog.string("dashboard_cell_not_reported_line_charging_stale", detail)
+            case (false, true): return TextCatalog.string("dashboard_cell_not_reported_line", detail)
+            case (false, false): return TextCatalog.string("dashboard_cell_not_reported_line_stale", detail)
+            }
         }
-        let n = rounded(level)
-        return detail.isEmpty ? TextCatalog.plural("dashboard_cell_percent" + tail + "_count", n, String(n))
-            : TextCatalog.plural("dashboard_cell_percent_line" + tail + "_count", n, String(n), detail)
+        let n = rounded(level), number = String(n)
+        if detail.isEmpty {
+            switch (charging, live) {
+            case (true, true): return TextCatalog.plural("dashboard_cell_percent_charging_count", n, number)
+            case (true, false): return TextCatalog.plural("dashboard_cell_percent_charging_stale_count", n, number)
+            case (false, true): return TextCatalog.plural("dashboard_cell_percent_count", n, number)
+            case (false, false): return TextCatalog.plural("dashboard_cell_percent_stale_count", n, number)
+            }
+        }
+        switch (charging, live) {
+        case (true, true): return TextCatalog.plural("dashboard_cell_percent_line_charging_count", n, number, detail)
+        case (true, false): return TextCatalog.plural("dashboard_cell_percent_line_charging_stale_count", n, number, detail)
+        case (false, true): return TextCatalog.plural("dashboard_cell_percent_line_count", n, number, detail)
+        case (false, false): return TextCatalog.plural("dashboard_cell_percent_line_stale_count", n, number, detail)
+        }
     }
 
     /// The language's percent template (fmt_percent) split around the number: "50" and "%" in English, "%" before it in
