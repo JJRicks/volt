@@ -526,29 +526,9 @@ struct WidgetMetricPicker: View {
             VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
                 WidgetSearchField(hint: TextCatalog.string("dashboard_search_parameters"), query: $query)
                 SettingsGroup {
-                    ForEach(Array(metrics.enumerated()), id: \.element.key) { index, metric in
+                    ForEach(Array(metrics.enumerated()), id: \.element.key) { (index: Int, metric: Metric) in
                         if index > 0 { SettingsDivider() }
-                        Button { pick(metric.key) } label: {
-                            HStack(spacing: 12) {
-                                HomeReadingGlyph.view(HomeReadingGlyph.featureIcon(metric.key), size: 20).foregroundStyle(VoltPalette.accentText)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(ScooterReadingLabels.full(metric.key, fallback: metric.label)).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
-                                    Text(ScooterReadingLabels.group(metric.group)).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                if metric.key == current {
-                                    Image(systemName: "checkmark").foregroundStyle(VoltPalette.accentText).accessibilityHidden(true)
-                                }
-                            }
-                            .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
-                            .padding(.vertical, VoltMetrics.rowPaddingVertical)
-                            .frame(minHeight: VoltMetrics.rowMinHeight)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityAddTraits(metric.key == current ? [.isButton, .isSelected] : .isButton)
-                        .accessibilityIdentifier("metric-choice:" + metric.key)
+                        row(metric)
                     }
                 }
             }
@@ -557,6 +537,29 @@ struct WidgetMetricPicker: View {
         .background(VoltPalette.background.ignoresSafeArea())
         .navigationTitle(TextCatalog.string("dashboard_choose_parameter"))
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func row(_ metric: Metric) -> some View {
+        let chosen: Bool = metric.key == current
+        return Button { pick(metric.key) } label: {
+            HStack(spacing: 12) {
+                HomeReadingGlyph.view(HomeReadingGlyph.featureIcon(metric.key), size: 20).foregroundStyle(VoltPalette.accentText)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(ScooterReadingLabels.full(metric.key, fallback: metric.label)).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
+                    Text(ScooterReadingLabels.group(metric.group)).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if chosen { Image(systemName: "checkmark").foregroundStyle(VoltPalette.accentText).accessibilityHidden(true) }
+            }
+            .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+            .padding(.vertical, VoltMetrics.rowPaddingVertical)
+            .frame(minHeight: VoltMetrics.rowMinHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
+        .accessibilityIdentifier("metric-choice:" + metric.key)
     }
 
     /// chooseMetric's filter: the English name, group and key, or the shown name and group, hold the folded query.
