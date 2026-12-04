@@ -325,8 +325,16 @@ public final class AppBackupStorage: BackupRestoreStorage {
     public static func profileLastConnected(defaults: UserDefaults, _ id: UUID) -> Int64 {
         let extras = (defaults.dictionary(forKey: EXTRAS) as? [String: String]) ?? [:]
         guard let raw = extras[id.uuidString], let parsed = try? BackupJson.parse(raw, 8), case let .object(more) = parsed,
-              let ms = more["lastConnected"]?.number, ms > 0 else { return 0 }
-        return Int64(ms)
+              let ms = more["lastConnected"]?.number else { return 0 }
+        return lastConnectedMs(ms)
+    }
+
+    /// A kept lastConnected as wall ms, as Android's optLong reads it (a fraction dropped); anything that isn't a time
+    /// a phone could have written (not finite, not positive, or past Int64) reads as never, so a restored 1e20 can't
+    /// trap (#761 r2 F01).
+    static func lastConnectedMs(_ value: Double) -> Int64 {
+        guard value.isFinite, value >= 1, value < 9_223_372_036_854_775_807 else { return 0 }
+        return Int64(exactly: value.rounded(.towardZero)) ?? 0
     }
 
     /// BleController's ready path: while connected, the profile's lastConnected is now, written at most once a minute

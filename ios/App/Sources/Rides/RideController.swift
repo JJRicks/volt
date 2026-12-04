@@ -470,7 +470,11 @@ final class RideController: ObservableObject {
         let label = defaultName(f)
         let zone = timeZone().identifier
         let wall = wallClock()
+        // A look that could start a ride is under way until the queue has answered it: Release waits for it (#761 r2 F04).
+        let couldStart = look.enabled && look.canStart
+        if couldStart { autoStartsUnderWay += 1 }
         queue.async { [self] in
+            defer { if couldStart { DispatchQueue.main.async { [self] in autoStartsUnderWay -= 1 } } }
             // Where the start is made: the link as the main thread last saw it, so a simulation started or a link lost
             // since this look was queued holds the start.
             var checked = look
@@ -500,6 +504,11 @@ final class RideController: ObservableObject {
     func chargeRecordingChanged(_ recording: Bool) {
         linkLock.lock(); linkSnapshot.chargeRecording = recording; linkLock.unlock()
     }
+    /// Automatic starts that could begin a ride, queued and not yet answered (main thread): Release refuses meanwhile, so
+    /// no ride starts on a link a Release is about to end (AppModel.releaseRefusal).
+    var autoStartsUnderWay = 0
+    var autoStartUnderWay: Bool { autoStartsUnderWay > 0 }
+
     /// A Release began or stopped waiting for the scooter's reply (AppModel+Release): an automatic start already queued sees it.
     func releaseWaitingChanged(_ waiting: Bool) {
         linkLock.lock(); linkSnapshot.releaseWaiting = waiting; linkLock.unlock()

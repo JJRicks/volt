@@ -439,6 +439,30 @@ final class AppBackupStoresTests: XCTestCase {
         XCTAssertEqual(AppBackupStorage.profileRole(defaults: defaults, restored), 1, "the role beside it stays")
     }
 
+    /// #761 r2: a restored lastConnected out of Int64's range (or not a number a phone writes) reads as never instead of
+    /// trapping, and a fraction is dropped as Android's optLong drops it.
+    func testAnOutOfRangeLastConnectedReadsAsNever() throws {
+        let huge = UUID(uuidString: "C0000000-0000-4000-8000-0000000000C1")!, part = UUID(uuidString: "C0000000-0000-4000-8000-0000000000C2")!
+        let negative = UUID(uuidString: "C0000000-0000-4000-8000-0000000000C3")!
+        let items = "[{\"id\":\"\(huge.uuidString)\",\"name\":\"A\",\"identity\":\"860012345678\",\"mac\":\"\",\"serial\":\"\",\"lastConnected\":1e20}," +
+            "{\"id\":\"\(part.uuidString)\",\"name\":\"B\",\"identity\":\"860012345678\",\"mac\":\"\",\"serial\":\"\",\"lastConnected\":1800000000000.75}," +
+            "{\"id\":\"\(negative.uuidString)\",\"name\":\"C\",\"identity\":\"860012345678\",\"mac\":\"\",\"serial\":\"\",\"lastConnected\":-5}]"
+        let parsed = try AppBackupStorage.parseItems(.string(items))
+        let suite = "volt-last-connected-range-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(Dictionary(uniqueKeysWithValues: parsed.map { ($0.id.uppercased(), $0.extras) }), forKey: AppBackupStorage.EXTRAS)
+        XCTAssertEqual(AppBackupStorage.profileLastConnected(defaults: defaults, huge), 0, "1e20: never, no trap")
+        XCTAssertEqual(AppBackupStorage.profileLastConnected(defaults: defaults, part), 1_800_000_000_000, "the fraction dropped")
+        XCTAssertEqual(AppBackupStorage.profileLastConnected(defaults: defaults, negative), 0)
+        // A connection's readings then write a real time over it.
+        AppBackupStorage.markConnected(defaults: defaults, huge, nowMs: 1_800_000_000_000)
+        XCTAssertEqual(AppBackupStorage.profileLastConnected(defaults: defaults, huge), 1_800_000_000_000)
+        XCTAssertEqual(AppBackupStorage.lastConnectedMs(.infinity), 0)
+        XCTAssertEqual(AppBackupStorage.lastConnectedMs(.nan), 0)
+        XCTAssertEqual(AppBackupStorage.lastConnectedMs(9.3e18), 0)
+    }
+
     /// Profiles kept without a role (as an old backup restores them) and a shared one, through a backup, a Replace
     /// everything on another phone and the backup that phone writes next: 0 and 1 as Android reads them, never flipped.
     /// Needs backup encryption (the Mac).

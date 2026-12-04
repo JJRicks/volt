@@ -124,8 +124,13 @@ extension AppModel {
     func cardState(_ id: UUID, now: Date = Date()) -> ScooterCardState? {
         guard let saved = store.scooter(id) else { return nil }
         let phase = connection.flatMap { !$0.isSimulated && $0.scooterID == id ? $0.phase : nil }
-        // The profile's lastConnected (MoreScreen :3352), which Clear history leaves and a restore brings.
-        let last = AppBackupStorage.profileLastConnected(defaults: settings, id)
+        // The profile's lastConnected (MoreScreen :3352), which Clear history leaves and a restore brings. A scooter last
+        // connected before the profile kept it takes its last-known readings' time once (#761 r2 F05).
+        var last = AppBackupStorage.profileLastConnected(defaults: settings, id)
+        if last == 0, let seen = LastKnownStore(defaults: settings).load(id)?.capturedWallMs, seen > 0 {
+            AppBackupStorage.markConnected(defaults: settings, id, nowMs: seen)
+            last = seen
+        }
         return ScooterCardState.make(selected: activeScooter?.id == id, phase: phase, held: releaseHeld(id), modelName: saved.modelName,
                                      shared: AppBackupStorage.profileRole(defaults: settings, id) == 1,
                                      lastConnectedMs: last > 0 ? last : nil, nowMs: DisplayTime.wallMs(now) ?? 0)
@@ -133,14 +138,15 @@ extension AppModel {
 
     /// MoreScreen.connectScooter: only the current card's button, in place. Connected or connecting, it disconnects
     /// (Cancel); otherwise it connects, a stopped connection starting again. With Bluetooth off, refused or missing it
-    /// says so and stays, as Android's Connect posts its Bluetooth notice. A recording (or the ride library starting)
-    /// refuses it with its words.
+    /// says so and the waiting connect is dropped, as Android's Connect posts its Bluetooth notice and stays disconnected
+    /// (#761 r2 F06: nothing then connects by itself when Bluetooth comes back). A recording (or the ride library
+    /// starting) refuses it with its words.
     func connectScooterInPlace(_ id: UUID) {
         if refuseScooterChange() { return }
         guard store.scooter(id) != nil, activeScooter?.id == id else { objectWillChange.send(); return }
         if let c = connection, !c.isSimulated, c.scooterID == id {
             if c.phase == .ready || ScooterCardState.connecting(c.phase) { disconnect(); return }
-            if case .waitingForBluetooth = c.phase, let why = ScooterCardState.cantGoOn(c.phase) { rides.notify(why); return }
+            if case .waitingForBluetooth = c.phase, let why = ScooterCardState.cantGoOn(c.phase) { disconnect(); rides.notify(why); return }
         }
         if connection?.isSimulated == true { disconnect() }
         _ = connect(id)

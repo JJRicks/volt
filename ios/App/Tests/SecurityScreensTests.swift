@@ -518,7 +518,7 @@ extension SecurityScreensTests {
         var sheet = true
         held.presenting = { sheet }
         held.poll = 0.05
-        defer { held.presenting = { SubPageAway.shared.presenting() }; held.poll = 0.5 }
+        defer { held.presenting = { SubPageAway.shared.presenting() && RidingHost.shared.model == nil }; held.poll = 0.5 }
         let c = try pinRead()
         transport.scooter.refusesChanges = 3
         XCTAssertNil(c.setPin("4821"))
@@ -530,5 +530,30 @@ extension SecurityScreensTests {
         while model.rides.message?.text != t("ble_change_rejected") && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         XCTAssertEqual(model.rides.message?.text, t("ble_change_rejected"), "shown once the sheet closes")
         XCTAssertNil(held.held)
+    }
+
+    /// #761 r2 F03: Release's "Releasing…" is its sheet's own progress, never held for later.
+    @MainActor
+    func testReleasingIsNeverHeld() {
+        let held = HeldSecurityNotice.shared
+        held.presenting = { true }
+        defer { held.presenting = { SubPageAway.shared.presenting() && RidingHost.shared.model == nil } }
+        var shown: [String] = []
+        held.show(SecurityText.releasing, hold: false) { shown.append($0) }
+        XCTAssertNil(held.held)
+        XCTAssertEqual(shown, [])
+        held.presenting = { false }
+        held.show(SecurityText.releasing, hold: false) { shown.append($0) }
+        XCTAssertEqual(shown, [SecurityText.releasing], "shown at once with no sheet up")
+    }
+
+    /// #761 r2 F04: Release waits while an automatic ride start is under way (its library read), so the two never cross.
+    func testReleaseWaitsForAnAutomaticStartUnderWay() throws {
+        _ = try connect()
+        parked()
+        model.rides.autoStartsUnderWay = 1
+        XCTAssertEqual(model.releaseRefusal(scooter.id), t("ble_wait_current_change"))
+        model.rides.autoStartsUnderWay = 0
+        XCTAssertNotEqual(model.releaseRefusal(scooter.id), t("ble_wait_current_change"))
     }
 }

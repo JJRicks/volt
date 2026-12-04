@@ -171,16 +171,31 @@ final class ScooterCardsTests: XCTestCase {
         XCTAssertNotNil(try XCTUnwrap(model.cardState(first.id)).lastConnected, "Clear history leaves the profile's value")
     }
 
-    /// A Connect tap with Bluetooth off says so and leaves the card as it is (Android's Bluetooth notice).
-    func testConnectWithBluetoothOffSaysSoAndStays() throws {
+    /// A Connect tap with Bluetooth off says so and drops the waiting connect, as Android's Connect posts its Bluetooth
+    /// notice and stays disconnected (#761 r2 F06): nothing connects by itself when Bluetooth comes back.
+    func testConnectWithBluetoothOffSaysSoAndDropsTheWait() throws {
         model.connectScooterInPlace(first.id)
         let c = try XCTUnwrap(model.connection)
         c.transportUnavailable(.off)
         XCTAssertEqual(c.phase, .waitingForBluetooth(.off))
         XCTAssertEqual(model.cardState(first.id)?.action, TextCatalog.string("more_connect"))
         model.connectScooterInPlace(first.id)
-        XCTAssertEqual(c.phase, .waitingForBluetooth(.off), "not cancelled")
         XCTAssertEqual(model.rides.message?.text, L.bluetoothOff)
+        XCTAssertTrue(AppModel.disconnected(try XCTUnwrap(model.connection).phase), "the wait is dropped")
+        XCTAssertEqual(model.cardState(first.id)?.status, TextCatalog.string("more_scooters_offline"))
+        XCTAssertEqual(model.cardState(first.id)?.action, TextCatalog.string("more_connect"))
+    }
+
+    /// #761 r2 F05: a scooter last connected before the profile kept the time takes its last-known readings' time once.
+    func testAnEarlierLastKnownTimeSeedsLastConnectedOnce() throws {
+        let seen = now - 5 * 60_000
+        let battery = LastKnownReadings.Entry(key: "battery_percent", value: "67", number: 67, sourceCmd: 0x92)
+        LastKnownStore(defaults: settings).save(LastKnownReadings(capturedWallMs: seen, entries: [battery]), for: second.id)
+        XCTAssertEqual(AppBackupStorage.profileLastConnected(defaults: settings, second.id), 0)
+        XCTAssertNotNil(try XCTUnwrap(model.cardState(second.id)).lastConnected)
+        XCTAssertEqual(AppBackupStorage.profileLastConnected(defaults: settings, second.id), seen, "kept on the profile")
+        LastKnownStore(defaults: settings).remove(second.id)
+        XCTAssertNotNil(try XCTUnwrap(model.cardState(second.id)).lastConnected, "then independent of the readings")
     }
 
     func testOtherCardsHaveNoStateLineUnlessAReleaseHoldsThem() {
