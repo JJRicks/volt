@@ -117,4 +117,16 @@ final class ConnectionReportTests: XCTestCase {
                        "Volt 2.0.7\nPhone language: de-DE\n\nWhich language would you like Volt in?\n\n\nCould you help check a translation into it?\n\n")
         XCTAssertEqual(ReportInvite.ADDRESS, "volt-reports@jjricks.com")
     }
+
+    /// ConnectionReport.body(json, model, modelId): the owner's model first, the details, then their answer block.
+    func testTheBodyWithTheOwnersModel() throws {
+        let json = "{\"format\": \"volt-connection-report-v1\"}"
+        let choice = try XCTUnwrap(ScooterModels.Choice.listed(ScooterModels.series[0].models[0]))
+        let body = ConnectionReport.body(json, model: choice, modelId: "25462")
+        XCTAssertTrue(body.hasPrefix("Scooter model, from the owner: " + choice.name + "\n\nVolt could not connect to this scooter."), body)
+        XCTAssertTrue(body.contains(json + "\n\n" + OwnerNotes.HEADING + "\n"), body)
+        XCTAssertTrue(body.hasSuffix(OwnerNotes.json("25462", choice, nil)))
+        XCTAssertEqual(ConnectionReport.body(json, model: .unsure, modelId: "25462"), ConnectionReport.body(json),
+                       "Not sure adds nothing: the prompt stays, no answer block")
+    }
 }

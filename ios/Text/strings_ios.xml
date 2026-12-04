@@ -197,6 +197,9 @@
     <string name="ios_charge_auto_record_sub">Starts when the connected scooter begins charging. Misses a charge that starts while Volt isn\'t connected.</string>
     <string name="ios_report_diagnostics_note">Adds a diagnostics file: app, phone and scooter details, Volt\'s settings and last crash, recording counts, recent connection and control events, and the selected scooter\'s charge schedule with times. Never your owner key, PIN, serial, location or names.</string>
     <string name="ios_recording_auto_background_note" volt:screen="Recording settings" volt:purpose="caption" volt:safety="ride" volt:dnt="Volt|GPS">A ride that starts while Volt is in the background or with the screen locked has no GPS route until you open Volt.</string>
+    <!-- Couldn't connect's privacy line (Android's main_report_failure_privacy, which names the Android version): what the
+         connection details email lists from an iPhone. -->
+    <string name="ios_report_failure_privacy" volt:screen="Report sheets" volt:purpose="explanation" volt:safety="privacy" volt:dnt="iOS|iPhone|MAC|PIN">It lists each connection step and error code, the scooter\'s model ID, and your iOS version and iPhone model. No serial, MAC, owner key, PIN or names.</string>
     <!-- VoiceOver: added to a chart line's spoken value when its scale is clipped (GPS accuracy; its axis mark reads
          "≥40"). %1$s: the scale's top with its unit, "40 ft". -->
     <string name="ios_chart_scale_clipped_spoken" volt:screen="Ride details" volt:purpose="accessibility">the scale stops at %1$s; higher readings are drawn at its top</string>
