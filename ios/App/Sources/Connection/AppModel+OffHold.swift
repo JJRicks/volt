@@ -35,7 +35,7 @@ extension AppModel {
               offHold.held(id.uuidString, visible: backgroundStop.visible) else { return }
         switch OffReconnectHold.drop(gattOpen: AppModel.attemptOpen(c.phase), authenticated: c.phase == .ready,
                                      waiting: AppModel.waitingToReconnect(c.phase)) {
-        case .closeAttempt, .stopWaiting: c.close()
+        case .closeAttempt, .stopWaiting: c.close(.offHold)
         case .none: break
         }
     }
