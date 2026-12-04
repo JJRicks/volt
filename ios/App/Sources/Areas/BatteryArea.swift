@@ -12,6 +12,11 @@ extension Route {
 final class BatteryArea: VoltArea {
     override class func register(_ r: AreaRegistry) {
         r.page(Route.battery.page) { _ in BatteryView() }
+        // Its sub-pages behind the link rows (MainActivity.scooterPage): Battery modes (ControlsScreen over its spec),
+        // Estimates & charger, and Charge history & recordings (MoreScreen's charging section).
+        r.page(HubPages.batteryModes) { _ in ControlsView(page: HubPages.batteryModes) }
+        r.page(HubPages.batteryEstimates) { _ in BatteryEstimatesView() }
+        r.page(HubPages.batteryHistory) { _ in ChargeHistoryPage() }
         r.subject(HubPages.battery, opens: .battery, summary: { $0.batterySummary() })
         // A missed scheduled start, on whichever page Volt is showing (MainActivity.maybeShowMissedStart).
         r.root { content in MissedStartRoot(content: content) }

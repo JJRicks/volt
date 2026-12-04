@@ -129,6 +129,8 @@ public final class ControlPanel {
         /// A failed change's small red pill on the row's line (Android's resultChip: "Rejected" or "Not confirmed"), nil
         /// while it waits, after a success, and once a status came RESULT_CHIP_MS after it.
         public var chip: String? = nil
+        /// The words of this row's change that the gate cancelled while it waited (Result.dropped), while it shows.
+        public var dropped: String? = nil
         /// The waiting change has gone a second unconfirmed (PendingControl): the spinner takes the control's slot. Inside
         /// the first second a switch shows the asked side and nothing else changes.
         public var waiting: Bool = false
@@ -450,6 +452,7 @@ public final class ControlPanel {
         row.confirmations = rowConfirmations[f.key] ?? 0
         row.detail = ControlPanel.rowDetail(f.key)
         row.chip = kind == .topSpeed ? nil : chip
+        row.dropped = dropped
         row.parkedBlocked = parkedBlocked
         row.offWords = offWords
         row.sliderSheet = kind == .slider && (decision.variant?.values.isEmpty ?? true)

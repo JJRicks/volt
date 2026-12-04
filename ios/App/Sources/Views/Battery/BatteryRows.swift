@@ -311,6 +311,7 @@ struct ScheduleRowLayout<Trailing: View>: View {
     var sub: String? = nil
     @ViewBuilder let trailing: Trailing
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.voltBareRows) private var bare
 
     var body: some View {
         Group {
@@ -322,7 +323,8 @@ struct ScheduleRowLayout<Trailing: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 HStack(spacing: VoltMetrics.rowIconGap) {
-                    VoltIconSquare(symbol: symbol)
+                    // Battery & charging's rows have no icon tile (SettingLine.bare): the name starts at the card's padding.
+                    if !bare { VoltIconSquare(symbol: symbol) }
                     name
                     Spacer(minLength: 8)
                     trailing
@@ -357,7 +359,6 @@ struct ScheduleRowLayout<Trailing: View>: View {
 struct DoneBySheet: View {
     @ObservedObject var hub: ChargeScheduleHub
     let toggle: () -> Void
-    @Environment(\.dismiss) private var dismiss
     @State private var picking: TimePick?
 
     var body: some View {
@@ -366,7 +367,8 @@ struct DoneBySheet: View {
         let on = v?.doneByEnabled ?? false
         let pending = (v?.busy ?? false) || measuring
         let clock = L.clock(ChargeScheduleHub.todayAt(v?.doneByMinuteOfDay ?? 8 * 60, zone: hub.zone()), zone: hub.zone())
-        NavigationStack {
+        // MainActivity.showChargeDoneSheet: sheetContent's title and close, then one group card with the two rows.
+        ControlSheetFrame(title: L.doneBy) {
             VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
                 if let message = hub.pageMessage { MessageCard(text: message) }
                 if measuring, let notices = hub.notices { NotificationsOffLine(notices: notices) }
@@ -394,16 +396,8 @@ struct DoneBySheet: View {
                     .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
                     .padding(.vertical, VoltMetrics.groupCardPaddingVertical)
                 }
-                Spacer(minLength: 0)
             }
-            .padding(.horizontal, VoltMetrics.pageSide)
-            .padding(.top, 8)
-            .background(VoltPalette.background.ignoresSafeArea())
-            .navigationTitle(L.doneBy)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
         .sheet(item: $picking) { pick in
             TimePickerSheet(pick: pick, done: { hour, minute in picking = nil; hub.picked(pick, hour: hour, minute: minute) })
         }

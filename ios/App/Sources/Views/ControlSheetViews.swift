@@ -22,7 +22,7 @@ extension VoltType {
 
 /// The sheets' frame: Volt's background, the control's name as the title, and Close. Its height fits what it holds, as
 /// Android's bottom sheet wraps its content (showSheet: WRAP_CONTENT), up to the full height.
-private struct ControlSheetFrame<Content: View>: View {
+struct ControlSheetFrame<Content: View>: View {
     let title: String
     @ViewBuilder let content: Content
     @Environment(\.dismiss) private var dismiss
