@@ -18,6 +18,7 @@ home	ParityExportHome.build
 maintenance	ParityExportMaintenance.build
 models	ParityExport.models
 odometer-carry	ParityExportOdometerCarry.build
+option-text	ParityExportOptionText.build
 phone-journal	ParityExportPhoneJournal.build
 prefs	ParityExportPrefs.build
 readings	ParityExport.readings

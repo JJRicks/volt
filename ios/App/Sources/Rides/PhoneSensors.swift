@@ -285,6 +285,16 @@ final class PhoneSensors: ObservableObject, PhoneSensorSink {
         guard setting(PrefsRegistry.App.phoneGps), hardware.locationUndecided else { then(); return }
         hardware.askLocation { _ in then() }
     }
+
+    /// About & permissions' Location row: iOS's prompt while iOS has never asked, whatever the GPS route setting (iOS
+    /// lists no Location switch for Volt until it has asked once, and automatic recording never asks). True when it
+    /// asked; `answered` runs after the answer. False: iOS has asked before, and the row opens iOS's Settings instead.
+    @discardableResult
+    func askLocationFromAbout(_ answered: @escaping () -> Void) -> Bool {
+        guard hardware.locationUndecided else { return false }
+        hardware.askLocation { _ in answered() }
+        return true
+    }
 }
 
 // MARK: the iPhone's sensors
