@@ -9,7 +9,8 @@
 // AppleMaps.cardKey, after the one consent the ride maps share), Apple's map lies under the route at the area the
 // outline is drawn over (JustBackBasemap.visible), dark with the shared map style, fading in once MapKit has drawn it,
 // with a dark casing under the route. Apple's logo and Legal link take the other bottom corner, where Android draws its
-// credit; the route keeps clear of them and a tap there is theirs. Decorative for VoiceOver, apart from the switch.
+// credit; once the map shows, the route keeps clear of them and a tap there is theirs. Decorative for VoiceOver, apart
+// from the switch and, once the map shows, Apple's Legal link.
 
 import SwiftUI
 import VoltKit
@@ -65,12 +66,12 @@ struct JustBackRoute: View {
                 context.fill(grid, with: .color(VoltPalette.muted.opacity(70.0 / 255)))
             }
             if let visible {
+                // Its touches and VoiceOver reach only Apple's Legal link (and logo), once drawn (JustBackMapHost).
                 JustBackMapLayer(area: visible, dark: maps.dark(dark ? .dark : .light), switchOnRight: layout.switchOnRight,
-                                 attribution: { clear = $0; keepClear($0) }, rendered: { drawn = true })
+                                 attribution: { clear = $0 }, rendered: { drawn = true })
                     .opacity(shown ? 1 : 0)
                     .animation(reduceMotion ? nil : .easeOut(duration: JustBackRoute.fade), value: shown)
                     .transition(.opacity)
-                    .accessibilityHidden(true)
             }
             // The casing under the route over a map, fading with it.
             Canvas { context, _ in
@@ -106,7 +107,11 @@ struct JustBackRoute: View {
             }
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-        .onChange(of: maps.cardOn) { _, on in if !on { drawn = false; clear = []; keepClear([]) } }
+        .onChange(of: maps.cardOn) { _, on in if !on { drawn = false; clear = [] } }
+        // A map that goes (a route too small for one) is drawn afresh when one comes back.
+        .onChange(of: visible != nil) { _, has in if !has { drawn = false; clear = [] } }
+        // The card's taps keep off the logo and Legal link only while the map shows (not offline, not switched off).
+        .onChange(of: shown ? clear : [], initial: true) { _, credit in keepClear(credit) }
         .mapConsent($asking) { maps.approveCard() }
         #if DEBUG
         .task {

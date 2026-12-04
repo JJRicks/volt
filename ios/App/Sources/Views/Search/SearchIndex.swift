@@ -102,6 +102,11 @@ struct PhoneSearchGates: HubSearch.Gates {
         case HubSearchTables.rowChargeAlert, HubSearchTables.rowLowAlert: return model.chargeAlerts.offered
         // keepOnOffered: Battery & charging draws the row only where it's offered (KeepOnRowContent).
         case HubSearchTables.rowKeepOn: return model.keepOn.offered
+        // MainActivity.offered(KEY_CLOCK_SYNC), as Battery & charging draws the row (ControlPanel.clockRow): only with a
+        // scooter's snapshot to draw it from, where Android with no scooter would list it and open the page without it.
+        case HubSearchTables.rowClockSync: return model.connection?.controls.clock?.offered ?? false
+        // Android's Headlight row always heads Lights; the iPhone's heads it only beside another of its rows (ControlsView.cards).
+        case HubSearchTables.rowHeadlightInfo: return model.connection.map { ControlsView.drawsHeadlight($0.controls) } ?? false
         // Usable ride energy: Battery & charging always draws the row (UsableEnergyRow), scooter or not.
         case HubSearchTables.rowUsableEnergy: return true
         default: return !SearchDestination.notOnPhone.contains(id)
@@ -123,8 +128,6 @@ enum SearchDestination {
     /// Rows and pages Android lists that the iPhone doesn't draw yet, by anchor or page id (why, beside each). Search leaves
     /// them out until their row lands (SearchTests checks each is still missing, so this list can't go stale).
     static let notOnPhone: Set<String> = [
-        HubSearchTables.rowHeadlightInfo,          // the headlight's power-button row isn't on the iPhone's Lights & sound
-        HubSearchTables.rowClockSync,              // no Sync scooter clock row on the iPhone
         HubSearchTables.settingUpdateAuto,         // updates come from the App Store
         HubSearchTables.settingCheckUpdates,
         HubSearchTables.settingAutoSave,           // ride auto-save isn't on the iPhone yet

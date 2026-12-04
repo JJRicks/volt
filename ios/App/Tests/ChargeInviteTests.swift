@@ -57,4 +57,19 @@ final class ChargeInviteTests: XCTestCase {
         XCTAssertFalse(none.ask)
         XCTAssertEqual(none.message, L.chooseScooterFirst)
     }
+
+    /// #812 r F01: the invite's Record this charge asks once per opening of its page, held by the router, so a rebuilt
+    /// page stack (Settings › Text size or Language) never asks again; opening it again later asks again.
+    func testRecordThisChargeAsksOncePerOpening() {
+        let router = Router()
+        XCTAssertFalse(router.once(.batteryHistoryRecord), "not in the stack")
+        router.path = [.batteryHistoryRecord]
+        XCTAssertTrue(router.once(.batteryHistoryRecord), "the first appearance asks")
+        XCTAssertFalse(router.once(.batteryHistoryRecord), "a rebuilt page doesn't")
+        router.path = router.path
+        XCTAssertFalse(router.once(.batteryHistoryRecord), "the same stack set again doesn't either")
+        router.path = []
+        router.path = [.batteryHistoryRecord]
+        XCTAssertTrue(router.once(.batteryHistoryRecord), "a new opening asks again")
+    }
 }

@@ -124,6 +124,35 @@ final class SearchTests: XCTestCase {
         }
     }
 
+    /// #807's Lights rows: the inline pattern and colour rows land on their sub-page at their key, and the Headlight and
+    /// Sync scooter clock rows on Lights & sound at their row ids (MainActivity.rowId), as Android's HubSearch lands them;
+    /// each is drawn there (testEveryLandingRowIsDrawnAndTheMissingOnesAreNot hosts the pages).
+    func testLightsInlineHeadlightAndClockRowsLandWhereTheyAreDrawn() {
+        simulate()
+        let all = index
+        var expected: [(String, String)] = [(HubSearchTables.rowHeadlightInfo, HubPages.lights)]
+        for key in ["line_pattern", "line_color", "line_boost_color"] where row("lights.line", key) { expected.append((key, HubPages.lightsLine)) }
+        for key in ["star_pattern", "star_color", "star_boost_color"] where row("lights.star", key) { expected.append((key, HubPages.lightsStar)) }
+        XCTAssertGreaterThan(expected.count, 1, "the simulation draws some Lights sub-page rows")
+        for (anchor, page) in expected {
+            let place = all.first { $0.anchor == anchor }.flatMap { SearchDestination.place($0) }
+            XCTAssertEqual(place, SearchDestination.Place(route: Route(page), anchor: anchor), anchor)
+            XCTAssertTrue(drawn(Route(page)).contains(anchor), anchor + " drawn on " + page)
+        }
+        let offered = model.connection?.controls.clock?.offered == true
+        let clock = all.first { $0.anchor == HubSearchTables.rowClockSync }.flatMap { SearchDestination.place($0) }
+        if offered {
+            XCTAssertEqual(clock, SearchDestination.Place(route: Route(HubPages.lights), anchor: HubSearchTables.rowClockSync))
+            XCTAssertTrue(drawn(Route(HubPages.lights)).contains(HubSearchTables.rowClockSync))
+        } else {
+            XCTAssertNil(clock, "no clock row drawn, so no result for it")
+        }
+    }
+
+    private func row(_ page: String, _ key: String) -> Bool {
+        model.connection?.controls.sections.contains { $0.page == page && $0.rows.contains { $0.key == key } } ?? false
+    }
+
     /// SearchFocus/revealAnchor: the page a result opens brings its row on screen and flashes it once.
     func testALandingReachesItsRowAndFlashesIt() {
         simulate()

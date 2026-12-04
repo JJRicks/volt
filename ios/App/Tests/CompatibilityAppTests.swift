@@ -164,6 +164,31 @@ final class CompatibilityAppTests: XCTestCase {
         XCTAssertEqual(model.connection?.checking, true)
     }
 
+    /// #788 r2 P3: a retried open that recovers an unfinished ride while a check runs stops the check, as any recording
+    /// does (the recovery resumes the ride without a start, so without onRecordingChanged).
+    func testARideRecoveredMidCheckStopsIt() throws {
+        let rides = folder.appendingPathComponent("rides")
+        try Data([0]).write(to: rides)
+        connect(waitForRides: false)
+        let deadline = Date().addingTimeInterval(60)
+        while (!model.rides.storageFailed || model.rides.openingLibrary) && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertNil(model.startCompatibilityCheck())
+        XCTAssertEqual(model.connection?.checking, true)
+        // The folder comes back holding a ride that was recording when Volt last went away.
+        try FileManager.default.removeItem(at: rides)
+        do {
+            let library = try RideLibrary(directory: rides, heldDirectory: folder.appendingPathComponent("rides-held"))
+            let wall = Int64(Date().timeIntervalSince1970 * 1000)
+            _ = try library.start(scooterId: scooter.id.uuidString, label: "Ride", wallMs: wall, monoMs: 1_000)
+        }
+        model.rides.open()
+        while !model.rides.storageReady && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertTrue(model.rides.recording, "the unfinished ride is recovered and resumed")
+        XCTAssertEqual(model.connection?.checking, false, "the recovered ride stops the check")
+    }
+
     /// The offer never opens during setup, over a sheet or riding mode, or with Volt out of sight (MainActivity's
     /// maybeInviteReport: onboarding, dialogs, resumed). #778 r1 F05, F04.
     func testTheOfferWaitsForAClearScreen() {

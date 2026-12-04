@@ -71,7 +71,8 @@ public struct StatsChartSeries: Equatable, Sendable {
     /// Ui.ChartView.set and updateScale: at most 1600 evenly picked points (a gap or a non-finite value among the skipped
     /// ones marks a gap before the next kept one), sorted by time, one point per time (the later kept), and the relative
     /// scale of their values.
-    public init(_ source: [StatsChartPoint], unit: String) {
+    /// `metric` and `absolute`: ChartView.setAxis (a Home chart widget's Y axis choice); Data's charts leave them out.
+    public init(_ source: [StatsChartPoint], unit: String, metric: String = "", absolute: Bool = false) {
         var kept: [StatsChartPoint] = []
         let count = Swift.min(StatsChartSeries.maxPoints, source.count)
         var previousIndex = -1
@@ -114,7 +115,7 @@ public struct StatsChartSeries: Equatable, Sendable {
             low = f.value; high = f.value
             for p in unique { low = Swift.min(low, p.value); high = Swift.max(high, p.value) }
         }
-        range = ChartScale.range(metric: "", unit: unit, absolute: false, low: low, high: high)
+        range = ChartScale.range(metric: metric, unit: unit, absolute: absolute, low: low, high: high)
     }
 
     /// The axis's four marks, top to bottom (ChartView.onDraw: three intervals on a relative axis).

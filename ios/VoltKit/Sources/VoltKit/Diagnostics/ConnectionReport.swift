@@ -17,12 +17,24 @@ public enum ConnectionReport {
         private var profile = ""
         private var records: [ConnectionEventLog.Record] = []
         private var activity: [String] = []
+        private var mtu: Int?
         public init() {}
         /// Another scooter's attempt starts a fresh journal; the same scooter keeps adding.
         public func attempt(_ profileId: String?) {
             lock.lock(); defer { lock.unlock() }
             guard let profileId, profileId != profile else { return }
-            profile = profileId; records.removeAll(); activity.removeAll()
+            profile = profileId; records.removeAll(); activity.removeAll(); mtu = nil
+        }
+        /// The negotiated MTU of the last link that came up for this scooter (the iPhone's report: Android reads its
+        /// controller's), kept across connections in this app session.
+        public func linkMtu(_ profileId: String?, _ value: Int) {
+            lock.lock(); defer { lock.unlock() }
+            guard profile == profileId else { return }
+            mtu = value
+        }
+        public func linkMtu(_ profileId: String?) -> Int? {
+            lock.lock(); defer { lock.unlock() }
+            return profile == profileId ? mtu : nil
         }
         public func record(_ profileId: String?, _ r: ConnectionEventLog.Record) {
             lock.lock(); defer { lock.unlock() }
@@ -77,6 +89,9 @@ public enum ConnectionReport {
         + "|Unsupported scooter|Unsupported firmware|Unrecognised scooter|Not the saved scooter|Bluetooth off"
         + "|Scooter may have restarted Bluetooth)"
         + "(?: · retrying| · change cancelled| · change not confirmed| · reconnecting to confirm)?(?: \\(-?\\d+\\))?)"
+    /// BleController's activity line for the link's MTU (onMtuChanged's event), a protocol step SAFE shares.
+    public static func mtuLine(_ mtu: Int) -> String { "Bluetooth MTU " + String(mtu) }
+
     public static func safe(_ line: String?) -> Bool { line.map { JavaRegex.matches($0, SAFE) } ?? false }
 
     /// The report: app, phone, the scooter's advertised Model ID if any, then the connection events (times relative to the
