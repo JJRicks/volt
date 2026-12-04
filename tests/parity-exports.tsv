@@ -29,6 +29,7 @@ rides-summary	ParityExportRideSummary.build
 riding	ParityExportRiding.build
 riding-chips	ParityExportRidingChips.build
 riding-night	ParityExportRidingNight.build
+security	ParityExportSecurity.build
 settings	ParityExportSettings.build
 setup	ParityExportSetup.build
 text	ParityExportText.build

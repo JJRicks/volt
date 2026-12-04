@@ -101,6 +101,24 @@ public enum ChangeOutcome: Equatable, Sendable {
     case notConfirmed(feature: String, lastRead: Int?)
     /// Dropped before it was sent: the gate refused it on a re-check, or the session ended.
     case cancelled(feature: String, reason: CapabilityResolver.Reason?)
+    /// Release this scooter ended: the scooter's reply (RELEASED, REJECTED), or no reply (NOT_CONFIRMED when it went out,
+    /// with when; NOT_SENT when it never did). A link the scooter ended quickly after the send is the connection's to
+    /// judge (OwnerRelease.afterDrop), from sentMs.
+    case release(OwnerRelease.Outcome, sentMs: Int64?)
+}
+
+/// What a Security page request did (BleController's notice, or the frame it queued).
+public enum SecurityRequest: Equatable, Sendable {
+    /// Admitted and queued; the delegate hears how it ends.
+    case sent(MutationFrame)
+    /// A PIN read went out.
+    case reading
+    /// A PIN read went out first instead, with these words (read first, then try again).
+    case readingFirst(String)
+    /// Nothing was sent: Android's words for why.
+    case notice(String)
+    /// Nothing was sent, and Android says nothing (a read or change already out).
+    case nothing
 }
 
 /// What change(_:to:) did with a request.
@@ -141,6 +159,8 @@ public protocol SessionDelegate: AnyObject {
     func sessionChangeFinished(_ session: Session, _ outcome: ChangeOutcome)
     /// A change's frame is going out now (after the gate's last look): Android's `sent` hook for the charge start.
     func sessionChangeSent(_ session: Session, _ frame: MutationFrame)
+    /// Words for the owner from the session (BleController.notice): a PIN read that didn't arrive, a PIN confirmed.
+    func sessionNotice(_ session: Session, _ text: String)
 }
 
 public extension SessionDelegate {
@@ -148,6 +168,7 @@ public extension SessionDelegate {
     func sessionEvent(_ session: Session, _ text: String) {}
     func sessionChangeFinished(_ session: Session, _ outcome: ChangeOutcome) {}
     func sessionChangeSent(_ session: Session, _ frame: MutationFrame) {}
+    func sessionNotice(_ session: Session, _ text: String) {}
 }
 
 public final class Session {
@@ -208,7 +229,13 @@ public final class Session {
     /// Whether the scooter is switched off but answering.
     public let power = ScooterPowerState()
     /// The one admitted change: queued, sent, acknowledged, then confirmed by readback or timed out.
-    private struct Pending { let frame: MutationFrame; var sent = false, ack = false; var lastRead: Int?; let token: Int }
+    private struct Pending {
+        let frame: MutationFrame; var sent = false, ack = false; var lastRead: Int?; let token: Int
+        /// A PIN set's four digits for its readback (BleController's desiredPin), never logged; wiped when it ends.
+        var desiredPin: [Character]? = nil
+        /// When the frame went out (nowMs): a release's drop is judged against it (OwnerRelease.afterDrop).
+        var sentMs: Int64 = 0
+    }
     private var mutation: Pending?
     private var mutationSequence = 0
     /// How long a sent change has to be acknowledged and read back (BleController: 6.5 s).
@@ -291,6 +318,7 @@ public final class Session {
         let pending = mutation
         mutation = nil
         power.reset()
+        clearPin()
         setState(.closed)
         link.close()
         // Only now, with the session terminal, does the delegate hear: a change started from its callback is refused.
@@ -392,6 +420,7 @@ public final class Session {
             return
         }
         feed(f)
+        if f.cmd == 0x7a && role == .owner { pinReply(f) }
         observe(f)
         delegate?.sessionReadingsChanged(self)
         // Driven by replies too: a status reply that arrives after the interval brings the next poll forward.
@@ -475,6 +504,9 @@ public final class Session {
         rt.motionSeen = motionMs > 0
         rt.warningActive = warning != 0 && now - warningMs < Session.motionFreshMs
         rt.owner = role == .owner
+        rt.bonded = bonded
+        rt.pinEnabledFresh = pinFresh && pinState?.status == 0 && pinState?.configured == true && pinState?.enabled == true
+        rt.recording = recording
         rt.nowMs = now
         return rt
     }
@@ -539,7 +571,7 @@ public final class Session {
         guard state == .ready, mutation == nil else { return .refused(.notConnected, ControlsText.reasonNotConnected) }
         mutationSequence += 1
         mutation = Pending(frame: frame, token: mutationSequence)
-        event("Change \(frame.request.feature) queued")
+        queued(frame)
         // Writes go ahead of queued reads, as BleController's addFirst.
         queue.insert(.change(frame), at: 0)
         pump()
@@ -557,6 +589,13 @@ public final class Session {
         case .chargeStart, .clock:
             let decision = MutationGate.check(r, d, s, rt)
             return decision.available ? nil : decision.reason
+        case .pinSet, .pinEnable, .pinRead, .bond, .proximity, .release:
+            // BleController.admitQueuedMutation: the gate again; a PIN switch also needs a fresh PIN read, and turning it
+            // off needs proximity unlock off.
+            let decision = MutationGate.check(r, d, s, rt)
+            if !decision.available { return decision.reason }
+            if r.kind == .pinEnable && (!pinFresh || (pending.frame.target == 0 && proximityValue == 1)) { return .busy }
+            return nil
         }
         switch outcome {
         case .admitted(let again): return again.bytes == pending.frame.bytes ? nil : .busy
@@ -580,8 +619,15 @@ public final class Session {
             event("Scooter pushes its own reports: judged for being switched off from now on")
         }
         guard var pending = mutation else { return }
+        // Release this scooter's reply ends it here (BleController.releaseReply).
+        if pending.frame.request.kind == .release && pending.sent && f.cmd == pending.frame.cmd { releaseReply(f.error); return }
         if pending.sent && f.cmd == pending.frame.cmd {
-            if f.error != 0 { finishChange(.rejected(feature: pending.frame.request.feature, status: f.error)); return }
+            if f.error != 0 {
+                // A refused PIN write may have left the PIN as it was or not: its state is unknown until read again.
+                if pending.frame.request.feature == "pin" { clearPin() }
+                finishChange(.rejected(feature: pending.frame.request.feature, status: f.error))
+                return
+            }
             if pending.frame.request.kind == .clock { finishChange(.clockAccepted); return }
             if !pending.ack {
                 pending.ack = true
@@ -590,7 +636,9 @@ public final class Session {
                 scheduler.after(Session.followUpDelayMs) { [weak self] in
                     guard let self, self.generation == session, self.mutation?.token == token else { return }
                     for cmd in ScooterCommands.followUpReads(feature) {
-                        if let read = ReadCommand(rawValue: UInt8(cmd)) { self.send(.read(read)) }
+                        // The PIN's follow-up is its own read (0x7A), then the status.
+                        if cmd == 0x7a { self.send(.pinRead()) }
+                        else if let read = ReadCommand(rawValue: UInt8(cmd)) { self.send(.read(read)) }
                     }
                 }
             }
@@ -602,6 +650,8 @@ public final class Session {
     /// BleController.confirmMutation: the readback must show the target.
     private func confirm(_ f: Frame, _ pending: inout Pending) {
         let request = pending.frame.request
+        // The PIN is confirmed by its own read (pinReply), the release by its reply.
+        if request.feature == "pin" || request.kind == .release { return }
         if let time = pending.frame.time {
             if ScooterCommands.timeReadback(f) == time { finishChange(.confirmed(feature: request.feature, value: request.value)) }
             return
@@ -614,6 +664,7 @@ public final class Session {
     }
 
     private func finishChange(_ outcome: ChangeOutcome) {
+        if var pin = mutation?.desiredPin { for i in pin.indices { pin[i] = "0" } }
         mutation = nil
         event("Change finished: \(outcome)")
         delegate?.sessionChangeFinished(self, outcome)
@@ -622,6 +673,14 @@ public final class Session {
     private func changeTimedOut(_ token: Int) {
         guard let pending = mutation, pending.token == token, !state.isTerminal else { return }
         let feature = pending.frame.request.feature
+        if pending.frame.request.kind == .release {
+            // BleController.releaseTimeout: no reply in the window; the link drops as for any unconfirmed change, and the
+            // connection holds its reconnects (ReleaseHolds).
+            mutation = nil
+            fail(.changeNotConfirmed)
+            finishChange(.release(.NOT_CONFIRMED, sentMs: pending.sentMs))
+            return
+        }
         let missing = feature == "clock_sync" || statusFrame == nil || ScooterCommands.find(feature).payloadOffset >= statusFrame!.data.count - 1
         let outcome: ChangeOutcome = pending.ack && missing ? .acceptedUnreadable(feature: feature)
             : .notConfirmed(feature: feature, lastRead: pending.lastRead)
@@ -724,7 +783,9 @@ public final class Session {
             // A change that became unsafe while queued is cancelled, never sent.
             guard let pending = mutation, pending.frame == change, !pending.sent else { event("Unadmitted queued write dropped"); pump(); return }
             if let reason = readmit(pending) {
-                finishChange(.cancelled(feature: change.request.feature, reason: reason))
+                // A release that never went out: NOT_SENT (BleController's completion with sent false).
+                finishChange(change.request.kind == .release ? .release(.NOT_SENT, sentMs: nil)
+                             : .cancelled(feature: change.request.feature, reason: reason))
                 pump(); return
             }
         }
@@ -732,8 +793,10 @@ public final class Session {
         guard MutationGate.mayTransmit(frame.bytes, mutation?.frame.bytes) else { event("Unadmitted write dropped"); pump(); return }
         if case .read(let command) = frame.kind { policy?.requested(command, nowMs: scheduler.awakeMs) }
         var sentChange: MutationFrame?
+        if case .pinRead = frame.kind { pinReadSent() }
         if case .change(let change) = frame.kind, var pending = mutation {
             pending.sent = true
+            pending.sentMs = scheduler.nowMs
             mutation = pending
             sentChange = change
             let token = pending.token, session = generation
@@ -757,6 +820,221 @@ public final class Session {
         link.write(frame)
     }
 
+    // MARK: the Security page's writes (BleController.readPin, setPin, enablePin, set("proximity_key"), releaseOwner)
+
+    /// This phone's bond with the scooter, as the connection last read it (Android's bonded()): the gate's BONDED.
+    public var bonded = false
+    /// A ride is recording (the gate's RECORDING refuses Release).
+    public var recording = false
+    /// The latest PIN read's state (never its digits), and when it came (nowMs). Cleared when the link ends.
+    public private(set) var pinState: PinRules.PinState?
+    private var pinStateMs: Int64 = 0
+    /// A PIN read is out and unanswered.
+    public private(set) var pinReadPending = false
+    private var pinReadToken = 0, pinReadSequence = 0
+    /// How long a PIN read waits for its answer (BleController: 4.5 s).
+    public static let pinReadTimeoutMs: Int64 = 4500
+    /// A PIN read is fresh for this long (BleController.pinFresh: 10 s).
+    public static let pinFreshMs: Int64 = 10_000
+
+    /// BleController.pinFresh: a PIN read in the last ten seconds.
+    public var pinFresh: Bool { pinStateMs != 0 && scheduler.nowMs - pinStateMs <= Session.pinFreshMs }
+    /// The status read's proximity unlock bit (BleController.featureValue("proximity_key")), nil when not reported.
+    public var proximityValue: Int? {
+        let d = decision("proximity_key")
+        if let v = d.variant, v.decode != .ut5Feature, v.readable { return v.read(status) }
+        return ScooterCommands.find("proximity_key").readback(statusFrame)
+    }
+    /// What Release this scooter would be decided on now (BleController.releaseDecision). Read-only.
+    public var releaseDecision: CapabilityResolver.Decision {
+        MutationGate.check(MutationGate.Request(.release, OwnerRelease.KEY, 1, .user), descriptor, status, runtime)
+    }
+
+    /// Reads the handlebar PIN's state (0x7A). Owner only; riding doesn't block it. Nothing while a read or a change is out.
+    @discardableResult
+    public func readPin() -> SecurityRequest {
+        let d = MutationGate.check(MutationGate.Request(.pinRead, "pin", 0, .user), descriptor, status, runtime)
+        if !d.available {
+            if d.reason == .notConnected || d.reason == .ownerOnly { return .notice(TextCatalog.string("ble_pin_connect_owner")) }
+            return d.reason == .busy ? .nothing : .notice(d.reasonText)
+        }
+        if pinReadPending || mutation != nil { return .nothing }
+        send(.pinRead())
+        return .reading
+    }
+
+    /// Sets a new four-digit PIN (0x63 [1, 1, d…]), confirmed by the next PIN read showing it on with these digits.
+    @discardableResult
+    public func setPin(_ digits: String) -> SecurityRequest {
+        let request = MutationGate.Request(.pinSet, "pin", 1, .user)
+        let d = MutationGate.check(request, descriptor, status, runtime)
+        if !d.available { return refusedSecurity(request, d) }
+        if pinReadPending { return .nothing }
+        switch ControlWriter.admitPinSet(digits, descriptor: descriptor, status: status, runtime: runtime) {
+        case .refused(let reason, _): return refusedSecurity(request, CapabilityResolver.withReason(d, reason))
+        case .invalid(let words): return .notice(words)
+        case .admitted(let frame): return beginSecurity(frame, desiredPin: Array(digits))
+        }
+    }
+
+    /// Turns the PIN on or off (0x63 [e, 0, …]). Off waits for proximity unlock to be off; either needs a fresh PIN read,
+    /// which goes out first when there isn't one.
+    @discardableResult
+    public func enablePin(_ enabled: Bool) -> SecurityRequest {
+        let request = MutationGate.Request(.pinEnable, "pin", enabled ? 1 : 0, .user)
+        let d = MutationGate.check(request, descriptor, status, runtime)
+        if !d.available { return refusedSecurity(request, d) }
+        if pinReadPending { return .nothing }
+        if !enabled && proximityValue == 1 { return .notice(TextCatalog.string("ble_pin_proximity_first")) }
+        if !pinFresh { readPin(); return .readingFirst(TextCatalog.string("ble_pin_read_first")) }
+        let known = pinState?.status == 0 && pinState?.configured == true
+        switch ControlWriter.admitPinEnable(enabled, existingPinKnown: known, descriptor: descriptor, status: status, runtime: runtime) {
+        case .refused(let reason, _): return refusedSecurity(request, CapabilityResolver.withReason(d, reason))
+        case .invalid(let words): return .notice(words)
+        case .admitted(let frame): return beginSecurity(frame, desiredPin: nil)
+        }
+    }
+
+    /// Proximity unlock on or off (0x61 [v]): BleController.set for "proximity_key". Turning it on needs this phone paired
+    /// and a fresh PIN read saying set and on; a stale read is refreshed first.
+    @discardableResult
+    public func setProximity(_ value: Int) -> SecurityRequest {
+        let request = MutationGate.Request(.proximity, "proximity_key", value, .user)
+        let d = MutationGate.check(request, descriptor, status, runtime)
+        // A stale PIN state is refreshed first (below); every other refusal stops here.
+        let pinWait = value == 1 && (d.reason == .needsPin || d.reason == .needsBond)
+        if !d.available && !pinWait { return refusedSecurity(request, d) }
+        if let current = proximityValue, current == value {
+            return .notice(TextCatalog.string("ble_already_set", ScooterCommands.find("proximity_key").label))
+        }
+        if ProximityFollowUp.pinReadFirst(value: value, pinFresh: pinFresh) {
+            readPin()
+            return .readingFirst(TextCatalog.string("ble_proximity_read_pin"))
+        }
+        if !d.available { return refusedSecurity(request, d) }
+        switch ControlWriter.admitProximity(value, bonded: bonded, pin: pinState, descriptor: descriptor, status: status, runtime: runtime) {
+        case .refused(let reason, _): return refusedSecurity(request, CapabilityResolver.withReason(d, reason))
+        case .invalid(let words): return .notice(words)
+        case .admitted(let frame): return beginSecurity(frame, desiredPin: nil)
+        }
+    }
+
+    /// Pair this phone (BleController.bond) up to the pairing itself, which is the phone's: BOND through the gate, then a
+    /// fresh PIN read (sent first when there isn't one), the PIN set and on, and not paired already. `.nothing` means the
+    /// pairing may start now; nothing is ever written to the scooter here.
+    @discardableResult
+    public func bond() -> SecurityRequest {
+        let request = MutationGate.Request(.bond, "proximity_key", 1, .user)
+        let d = MutationGate.check(request, descriptor, status, runtime)
+        if !d.available { return refusedSecurity(request, d) }
+        if !pinFresh { readPin(); return .readingFirst(TextCatalog.string("ble_pair_read_pin")) }
+        guard let pin = pinState, pin.status == 0, pin.configured, pin.enabled == true else { return .notice(TextCatalog.string("ble_pair_needs_pin")) }
+        if bonded { return .notice(TextCatalog.string("ble_pair_already")) }
+        return .nothing
+    }
+
+    /// Release this scooter (0x50 1) as the one admitted change. Its end comes as ChangeOutcome.release: RELEASED (the
+    /// scooter's status 0; the session has already closed itself and the link), REJECTED, NOT_CONFIRMED or NOT_SENT.
+    @discardableResult
+    public func releaseOwner() -> SecurityRequest {
+        let request = MutationGate.Request(.release, OwnerRelease.KEY, 1, .user)
+        switch ControlWriter.admitRelease(descriptor: descriptor, status: status, runtime: runtime) {
+        case .refused(let reason, _):
+            return refusedSecurity(request, CapabilityResolver.withReason(releaseDecision, reason))
+        case .invalid(let words): return .notice(words)
+        case .admitted(let frame): return beginSecurity(frame, desiredPin: nil)
+        }
+    }
+
+    private func beginSecurity(_ frame: MutationFrame, desiredPin: [Character]?) -> SecurityRequest {
+        guard state == .ready, mutation == nil else { return .notice(TextCatalog.string("ble_status_not_connected")) }
+        mutationSequence += 1
+        mutation = Pending(frame: frame, token: mutationSequence, desiredPin: desiredPin)
+        queued(frame)
+        queue.insert(.change(frame), at: 0)
+        pump()
+        return .sent(frame)
+    }
+
+    /// BleController.refused's words for a security write: the UT5 MAX keeps its own wording.
+    func refusedSecurity(_ request: MutationGate.Request, _ d: CapabilityResolver.Decision) -> SecurityRequest {
+        .notice(Session.refusalNotice(request, d, warning: warning))
+    }
+
+    /// BleController.refused(request, decision)'s notice text.
+    public static func refusalNotice(_ request: MutationGate.Request, _ d: CapabilityResolver.Decision, warning: Int) -> String {
+        let ut5 = d.layer == .ut5Max
+        switch d.reason {
+        case .notConnected: return TextCatalog.string("ble_status_not_connected")
+        case .busy: return TextCatalog.string("ble_wait_current_change")
+        case .warningActive: return TextCatalog.string("ble_resolve_warning", warning)
+        case .moving: return TextCatalog.string("ble_stop_scooter_first")
+        case .noMotionReport:
+            // CapabilityResolver.noMotionNotice: the UT5 MAX waits for its speed report; switched off says so.
+            return !d.switchedOff && ut5 ? TextCatalog.string("ble_waiting_speed_report") : d.reasonText
+        case .ownerOnly where ut5 && d.feature == "pin": return TextCatalog.string("ble_pin_owner_only")
+        case .needsBond where ut5: return TextCatalog.string("ble_needs_bond")
+        case .needsPin where ut5: return TextCatalog.string("ble_needs_pin")
+        case .fieldAbsent where ut5: return TextCatalog.string("ble_not_available_now")
+        case .modelExcluded where ut5: return TextCatalog.string("ble_outside_domain")
+        default: return d.reasonText
+        }
+    }
+
+    private func pinReadSent() {
+        pinReadPending = true
+        pinReadToken = mutation.map { $0.ack ? $0.token : 0 } ?? 0
+        pinReadSequence += 1
+        let request = pinReadSequence, session = generation
+        scheduler.after(Session.pinReadTimeoutMs) { [weak self] in
+            guard let self, self.generation == session, self.pinReadSequence == request, self.pinReadPending else { return }
+            self.pinReadPending = false
+            self.notice(TextCatalog.string("ble_pin_status_missing"))
+        }
+    }
+
+    /// A 0x7A reply on the owner's link: its state (never its digits), and the PIN change it confirms.
+    private func pinReply(_ f: Frame) {
+        pinReadPending = false
+        do {
+            pinState = try PinRules.parsePin(f, ownerAuthenticated: true)
+            pinStateMs = scheduler.nowMs
+        } catch {
+            pinState = nil
+            pinStateMs = 0
+            notice(TextCatalog.string("ble_pin_state_unavailable"))
+        }
+        guard let pending = mutation, pending.frame.request.feature == "pin", pending.sent, pending.ack, pinReadToken == pending.token,
+              (try? PinRules.readbackMatches(f, expectedEnabled: pending.frame.target == 1, expectedPin: pending.desiredPin,
+                                             ownerAuthenticated: true)) == true else { return }
+        finishChange(.confirmed(feature: "pin", value: pending.frame.target))
+        notice(TextCatalog.string("ble_pin_confirmed"))
+    }
+
+    /// The scooter's 0x50 reply (BleController.releaseReply). Released: the session ends itself and the link first, so
+    /// nothing reconnects with a key the scooter no longer knows, then the delegate hears RELEASED.
+    private func releaseReply(_ status: Int) {
+        let outcome = OwnerRelease.reply(status: status)
+        let sentMs = mutation?.sentMs
+        mutation = nil
+        if !OwnerRelease.forgetsProfile(outcome) {
+            notice(TextCatalog.string("ble_change_rejected"))
+            finishChange(.release(outcome, sentMs: sentMs))
+            return
+        }
+        close()
+        finishChange(.release(outcome, sentMs: sentMs))
+    }
+
+    private func clearPin() {
+        pinState = nil
+        pinStateMs = 0
+        pinReadPending = false
+        pinReadToken = 0
+    }
+
+    private func notice(_ text: String) { delegate?.sessionNotice(self, text) }
+
     // MARK: state
 
     private func fail(_ failure: SessionFailure, closeLink: Bool = true) {
@@ -770,6 +1048,7 @@ public final class Session {
         let pending = mutation
         mutation = nil
         power.reset()
+        clearPin()
         setState(.failed(failure))
         if closeLink { link.close() }
         // Terminal first (as above).
@@ -780,6 +1059,7 @@ public final class Session {
     /// BleController's RESULT_NOT_CONFIRMED); only one that never went out is cancelled.
     private static func ended(_ pending: Pending) -> ChangeOutcome {
         let feature = pending.frame.request.feature
+        if pending.frame.request.kind == .release { return .release(OwnerRelease.unanswered(sent: pending.sent), sentMs: pending.sent ? pending.sentMs : nil) }
         return pending.sent ? .notConfirmed(feature: feature, lastRead: pending.lastRead) : .cancelled(feature: feature, reason: nil)
     }
 
@@ -790,6 +1070,7 @@ public final class Session {
     }
 
     private func event(_ text: String) { delegate?.sessionEvent(self, text) }
+    private func queued(_ frame: MutationFrame) { event("Change \(frame.request.feature) queued") }
 }
 
 /// A scheduler driven by hand, for tests and the simulated scooter.

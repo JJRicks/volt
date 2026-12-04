@@ -29,10 +29,13 @@ public struct ControlRefusal: Error, Equatable, CustomStringConvertible {
 }
 
 enum WireCommands {
+    /// Java's refusal for a frame outside the write allow-list (Protocol.frame), shared by every builder here.
+    static let outsideAllowList = "Command or payload is outside the offline control allowlist"
+
     /// The one place a write frame's bytes are made: an opcode WriteOpcode names, a payload validPayload accepts.
     static func write(_ cmd: Int, _ payload: [UInt8]) throws -> [UInt8] {
-        guard let opcode = WriteOpcode(rawValue: cmd) else { throw ControlRefusal("Command or payload is outside the offline control allowlist") }
-        try refuse(ScooterCommands.validPayload(cmd: opcode.rawValue, payload), "Command or payload is outside the offline control allowlist")
+        guard let opcode = WriteOpcode(rawValue: cmd) else { throw ControlRefusal(outsideAllowList) }
+        try refuse(ScooterCommands.validPayload(cmd: opcode.rawValue, payload), outsideAllowList)
         return Wire.encode(cmd: opcode.rawValue, data: payload, lengthPresent: true, flag: 0)
     }
 

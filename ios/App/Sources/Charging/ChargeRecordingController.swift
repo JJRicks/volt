@@ -32,6 +32,8 @@ final class ChargeRecordingController: ObservableObject {
 
     /// The library opened (Android's chargeStore != null).
     @Published private(set) var storageReady = false
+    /// Release this scooter waits for the scooter's reply (AppModel+Release).
+    var releaseWaiting: () -> Bool = { false }
     @Published private(set) var storageFailed = false
     /// The running recording as of the last step, or nil.
     @Published private(set) var active: Active?
@@ -185,6 +187,8 @@ final class ChargeRecordingController: ObservableObject {
     /// Why a recording can't start now, in words (chargeCaptureBlocked), or nil.
     func blocked(_ f: Facts) -> String? {
         if !storageReady { return L.chargeStorageUnavailable }
+        // Release this scooter waits for its reply: a release that works ends the link, so nothing starts meanwhile.
+        if releaseWaiting() { return TextCatalog.string("ble_wait_current_change") }
         if f.simulating { return L.chargeSimulation }
         if f.riding { return L.chargeFinishRide }
         if exporting { return L.chargePreparingExport }

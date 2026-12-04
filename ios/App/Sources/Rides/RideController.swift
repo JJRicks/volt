@@ -87,6 +87,8 @@ final class RideController: ObservableObject {
     var facts: () -> Facts = { Facts() }
     /// A charge recording's say on a ride started by hand (AppModel+Charging): nil lets it start, else the refusal's words.
     var chargeGate: (() -> String?)?
+    /// Release this scooter waits for the scooter's reply (AppModel+Release): no ride starts, automatic ones included.
+    var releaseWaiting: () -> Bool = { false }
 
     /// `root` holds rides, rides-held and rides-index (the app passes Application Support).
     init(root: URL, settings: UserDefaults, clock: SessionScheduler,
@@ -429,7 +431,7 @@ final class RideController: ObservableObject {
         let look = RideRecorder.AutoStartLook(linkUp: f.link.connected && !f.simulating, generation: f.generation, switchedOff: f.link.switchedOff,
                                               transport: f.transport, riderDisconnects: f.riderDisconnects, ownPause: f.ownPause,
                                               speedRaw: f.speedRaw, speedSampleMs: f.speedMs, profile: f.profile, liveCharging: f.liveCharging,
-                                              movingFast: f.movingFast, enabled: enabled, canStart: f.ready && f.profile != nil,
+                                              movingFast: f.movingFast, enabled: enabled, canStart: f.ready && f.profile != nil && !releaseWaiting(),
                                               chargeRecording: f.chargeRecording, simulating: f.simulating)
         let label = defaultName(f)
         let zone = timeZone().identifier
@@ -825,6 +827,8 @@ final class RideController: ObservableObject {
 
     /// A message for a moment from elsewhere in the app (a refused scooter change).
     func notify(_ text: String) { say(text) }
+    /// The same, for Android's long toast (3.5 s).
+    func notifyLong(_ text: String) { say(text, long: true) }
 
     private func say(_ text: String, long: Bool = false) {
         messageSerial += 1

@@ -47,6 +47,9 @@ public final class BluetoothScooterLink: NSObject, ScooterLink {
     public var onReceive: (([UInt8]) -> Void)?
     public var onWriteFinished: ((Bool) -> Void)?
     public var onLost: ((LinkError?) -> Void)?
+    /// The last disconnect, as Release this scooter's quick-drop rule reads it (OwnerRelease.afterDrop): set just before
+    /// onLost. Never holds a payload or an address.
+    public private(set) var lastDrop: LinkDrop?
     /// Checked at the radio boundary for every frame. A frame it refuses is never written (onWriteFinished(false)).
     public var writeFilter: (([UInt8]) -> Bool)?
     /// iOS relaunched the app and restored these peripherals (state restoration: the pending connect and the
@@ -219,6 +222,7 @@ extension BluetoothScooterLink: CBCentralManagerDelegate {
 
     public func centralManager(_ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
         guard p == peripheral else { return }
+        lastDrop = LinkDrop.of(error.flatMap { ($0 as? CBError)?.code.rawValue }, closedByUs: closed, adapterOn: c.state == .poweredOn)
         command = nil
         statusCharacteristic = nil
         onLost?(error.map { .connectFailed($0.localizedDescription) })
@@ -262,6 +266,28 @@ extension BluetoothScooterLink: CBPeripheralDelegate {
         guard p == peripheral, awaitingWriteReady else { return }
         awaitingWriteReady = false
         onWriteFinished?(true)
+    }
+}
+
+/// How a link ended, in Android's GATT terms (OwnerRelease.afterDrop): CoreBluetooth's peripheralDisconnected with no
+/// close of ours is the scooter ending it (native, Android's 19); a connection timeout is a lost link (8); our own close
+/// is the phone ending it (22). `atMs` is SessionClock.continuousMs, the session's clock.
+public struct LinkDrop: Equatable, Sendable {
+    public let native: Bool
+    public let code: Int
+    public let adapterOn: Bool
+    public let atMs: Int64
+
+    public init(native: Bool, code: Int, adapterOn: Bool, atMs: Int64) {
+        self.native = native; self.code = code; self.adapterOn = adapterOn; self.atMs = atMs
+    }
+
+    /// From CoreBluetooth's error code (CBError.Code's raw value), whether Volt closed the link, and the adapter's state.
+    public static func of(_ cbError: Int?, closedByUs: Bool, adapterOn: Bool, atMs: Int64 = SessionClock.continuousMs()) -> LinkDrop {
+        if closedByUs { return LinkDrop(native: false, code: OwnerRelease.PHONE_ENDED, adapterOn: adapterOn, atMs: atMs) }
+        if cbError == CBError.Code.connectionTimeout.rawValue { return LinkDrop(native: false, code: OwnerRelease.LINK_LOST, adapterOn: adapterOn, atMs: atMs) }
+        if cbError == CBError.Code.peripheralDisconnected.rawValue { return LinkDrop(native: true, code: 19, adapterOn: adapterOn, atMs: atMs) }
+        return LinkDrop(native: false, code: -1, adapterOn: adapterOn, atMs: atMs)
     }
 }
 #endif

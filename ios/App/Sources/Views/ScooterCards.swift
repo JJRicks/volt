@@ -81,12 +81,13 @@ struct ScooterCardState: Equatable {
 
 extension AppModel {
     /// The card's state for a saved scooter: its connection's phase when the connection is this scooter's (a simulation
-    /// is no saved scooter's), and its last connection from the last-known readings' capture time.
+    /// is no saved scooter's), its held release (ReleaseHolds), and its last connection from the last-known readings'
+    /// capture time.
     func cardState(_ id: UUID, now: Date = Date()) -> ScooterCardState? {
         guard let saved = store.scooter(id) else { return nil }
         let phase = connection.flatMap { !$0.isSimulated && $0.scooterID == id ? $0.phase : nil }
         let last = LastKnownStore(defaults: settings).load(id)?.capturedWallMs
-        return ScooterCardState.make(selected: activeScooter?.id == id, phase: phase, held: false, modelName: saved.modelName,
+        return ScooterCardState.make(selected: activeScooter?.id == id, phase: phase, held: releaseHeld(id), modelName: saved.modelName,
                                      lastConnectedMs: last, nowMs: DisplayTime.wallMs(now) ?? 0)
     }
 

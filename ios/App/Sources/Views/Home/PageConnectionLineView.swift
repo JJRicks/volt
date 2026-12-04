@@ -59,8 +59,14 @@ struct PageConnectionLineView: View {
             VStack(alignment: .leading, spacing: 0) {
                 if shown {
                     Button { showingDetails = true } label: {
-                        Words(rungs: PageConnectionLine.rungs(connecting: state.busy, lastSeen: seen(state)),
-                              spoken: PageConnectionLine.spoken(connecting: state.busy, lastSeenFull: seenFull(state)), busy: state.busy)
+                        if state.held {
+                            // MainActivity.applyPageConnectionLine's held release: its three rungs, spoken in full.
+                            Words(rungs: [SecurityText.heldLine, SecurityText.heldShort, TextCatalog.string("ble_status_disconnected_short")],
+                                  spoken: SecurityText.heldLine, busy: false)
+                        } else {
+                            Words(rungs: PageConnectionLine.rungs(connecting: state.busy, lastSeen: seen(state)),
+                                  spoken: PageConnectionLine.spoken(connecting: state.busy, lastSeenFull: seenFull(state)), busy: state.busy)
+                        }
                     }
                     .buttonStyle(.plain)
                     .transition(.opacity)
