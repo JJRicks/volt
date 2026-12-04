@@ -61,7 +61,6 @@ private struct ReadingsList: View {
     var body: some View {
         let state = DashboardState(connection, units: units, temperature: temperature)
         let groups = connection.readings.groups
-        if state.isSimulated { SimulationBanner(exit: exitSimulation) }
         // Not connected, the header's connection line says so (HubPages.headerConnectionLine); connected, Live Stats' title
         // keeps its live dot.
         if state.live {

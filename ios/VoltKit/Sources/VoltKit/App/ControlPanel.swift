@@ -40,6 +40,13 @@ public final class ControlPanel {
         /// The bar with a tap LockTapQueue still holds (riding mode's stopped-only wait, LockControl.shown()): the queued
         /// side with the waiting spinner, and the next tap toward the confirmed side, which takes the queued one back.
         /// Unchanged when nothing is queued or a change is already in flight.
+        /// The bar with a queued tap's refusal as its note (Home's LockTapQueue: Android's toast), or unchanged.
+        public func noting(_ words: String?) -> LockBar {
+            guard let words else { return self }
+            return LockBar(state: state, live: live, pending: pending, pendingLocks: pendingLocks, target: target, note: words,
+                           confirmations: confirmations)
+        }
+
         public func holding(_ queued: Bool?) -> LockBar {
             guard let queued, !pending else { return self }
             return LockBar(state: state, live: live, pending: true, pendingLocks: queued, target: !queued, note: nil,

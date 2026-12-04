@@ -46,7 +46,6 @@ private struct ControlsList: View {
         let snapshot = connection.controls.shown(units: units)
         ScrollViewReader { proxy in
         VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
-        if connection.isSimulated { SimulationBanner(exit: exitSimulation) }
         // Connected to a model outside the UT5 MAX layer: one banner, with Identify while the model can't be told
         // (MainActivity.ControlsScreen's readOnlyBanner and identifyAction).
         if model.limitedModel(connection) {

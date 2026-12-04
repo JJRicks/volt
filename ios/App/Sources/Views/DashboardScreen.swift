@@ -55,7 +55,7 @@ struct DashboardScreen: View {
             Image(systemName: "scooter").voltSymbol(28, relativeTo: .title3).foregroundStyle(VoltPalette.muted).accessibilityHidden(true)
             Text(L.notConnected).font(VoltType.body.font)
             Button(L.connect) {
-                if let scooterID { model.connect(scooterID) } else { model.startSimulation() }
+                if let scooterID { model.connect(scooterID) } else { model.startSimulation(charge: .start) }
             }
             .buttonStyle(.borderedProminent)
         }
@@ -83,6 +83,8 @@ struct DashboardState {
     let r: DashboardReadings
     /// The lock bar and the Controls page (ControlPanel).
     let controls: ControlPanel.Snapshot
+    /// Home's Lock bar: a tap Home's queue holds shows its side (ScooterConnection.homeLockTap), and its refusal.
+    let lockBar: ControlPanel.LockBar
     /// Not connecting or connected: the lock bar offers Connect (or, with Bluetooth not allowed, Allow Bluetooth).
     let canConnect: Bool
     /// Why Bluetooth keeps the scooter from connecting (off, not allowed, unsupported), as Android's BLUETOOTH_OFF and
@@ -134,6 +136,7 @@ struct DashboardState {
         isSimulated = c.isSimulated
         r = c.readings.shown(units: units, temperature: temperature)
         controls = c.controls
+        lockBar = c.homeLockBar.noting(c.homeLockNote)
         switch c.phase {
         case .idle, .closed, .stopped: canConnect = true
         // Android: a Bluetooth-off failure leaves the link DISCONNECTED, and the lock card offers Connect (Allow Nearby
@@ -155,7 +158,37 @@ struct DashboardState {
     var lockSymbol: String { r.lock == .unlocked ? "lock.open.fill" : r.lock == .locked ? "lock.fill" : "lock.slash" }
     /// Android's rule: "Charging" only for a live charging_state of 1; no live state, no claim (a dash).
     var chargingText: String { r.charging == true ? L.charging : r.charging == false ? L.notCharging : L.noReading }
-    var rangeLine: String? { r.rangeLeftText }
+    /// The battery card's line under the percentage (OverviewCard): Charging while the scooter charges, else the range
+    /// left, else none.
+    var rangeLine: String? { r.charging == true ? L.charging : r.rangeLeftText }
+    /// The battery card's one description (DashboardScreen.overviewSpoken): the level or "not reported", the spoken
+    /// slot when there is one, and "last seen" with its time while the level is last known.
+    var batterySpoken: String {
+        let said = rangeSpoken
+        let seen: String? = r.batteryPercent != nil && !r.batteryLive ? lastSeen.map { DashboardState.lastSeenText($0) }.flatMap { $0.isEmpty ? nil : $0 } : nil
+        return DashboardState.overviewSpoken(level: r.batteryPercent, said: said, seen: seen)
+    }
+
+    static func overviewSpoken(level: Int?, said: String, seen: String?) -> String {
+        guard let level else {
+            if said.isEmpty { return seen.map { TextCatalog.string("dashboard_overview_not_reported_seen", $0) } ?? TextCatalog.string("dashboard_overview_not_reported") }
+            return seen.map { TextCatalog.string("dashboard_overview_not_reported_line_seen", said, $0) } ?? TextCatalog.string("dashboard_overview_not_reported_line", said)
+        }
+        let amount = String(level)
+        if said.isEmpty {
+            return seen.map { TextCatalog.plural("dashboard_overview_percent_seen_count", level, amount, $0) }
+                ?? TextCatalog.plural("dashboard_overview_percent_count", level, amount)
+        }
+        return seen.map { TextCatalog.plural("dashboard_overview_percent_line_seen_count", level, amount, said, $0) }
+            ?? TextCatalog.plural("dashboard_overview_percent_line_count", level, amount, said)
+    }
+
+    /// The same slot as spoken (BatteryOverviewSpeech.line): Charging, "about 31 mi of range left", or empty.
+    var rangeSpoken: String {
+        if r.charging == true { return L.charging }
+        guard let figure = r.range.text else { return "" }
+        return TextCatalog.string("dashboard_range_left_spoken", UnitWords.about(figure))
+    }
     /// Android's connection line when the link isn't live: "Disconnected · last seen 2:49 AM" (or Reconnecting…).
     var statusLine: String {
         // A last-seen time out of range (a damaged record) is unknown: the status alone.
@@ -190,7 +223,7 @@ struct DashboardContent: View {
         Group {
         switch look {
         case .volt: VoltDashboard(state: state, retry: state.bluetooth == .unauthorized ? openSettings : retry, exitSimulation: { model.exitSimulation(); router.path = [] },
-                                  lock: { connection.lock($0) }, switchChargeTime: { connection.switchChargeTime() },
+                                  lock: { connection.homeLockTap($0) }, switchChargeTime: { connection.switchChargeTime() },
                                   cancel: { model.disconnect() }, dismissNote: { connection.dismissNote() },
                                   openScooters: { router.path = [.settings, .scooters] },
                                   openSettings: { router.path = [.settings] },

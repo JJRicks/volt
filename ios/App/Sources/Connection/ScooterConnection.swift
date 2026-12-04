@@ -611,6 +611,72 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     private func publishControls() {
         let next = panel.snapshot()
         if next != controls { controls = next }
+        // A waiting Home tap looks again at every change of the connection (MainActivity.pumpLockQueue).
+        pumpHomeLock()
+    }
+
+    // MARK: Home's lock taps (MainActivity's lockQueue for Home's LockControl)
+
+    /// Home's Lock bar taps: a tap while the scooter can't take a write yet (its first status or motion report after
+    /// connecting, another setting's write in flight) waits up to LockTapQueue.holdMs, the bar showing the requested
+    /// side, then goes out once through `lock` (the gate decides and the readback confirms) or goes back with the words.
+    let homeLockQueue = LockTapQueue()
+    /// Why the last Home tap went back (Android's toast), until the next tap.
+    @Published private(set) var homeLockNote: String?
+    private var pumpingHomeLock = false
+
+    /// The rider's tap on Home's Lock bar, toward `locked`.
+    func homeLockTap(_ locked: Bool) {
+        homeLockNote = nil
+        guard homeLockQueue.request(confirmed: lockConfirmed, target: locked, now: scheduler.nowMs) else { return }
+        objectWillChange.send()
+        pumpHomeLock()
+        // The hold's end: a tap still waiting then goes back, readings or not.
+        scheduler.after(LockTapQueue.holdMs + 100) { [weak self] in self?.pumpHomeLock() }
+    }
+
+    /// The bar as Home shows it: a waiting tap's side, Updating, until the readback settles it.
+    var homeLockBar: ControlPanel.LockBar { controls.lock.holding(homeLockQueue.requestedTarget) }
+
+    private var lockConfirmed: Bool? {
+        switch controls.lock.state {
+        case .locked: return true
+        case .unlocked: return false
+        default: return nil
+        }
+    }
+
+    private func pumpHomeLock() {
+        guard homeLockQueue.waiting, !pumpingHomeLock else { return }
+        pumpingHomeLock = true
+        defer { pumpingHomeLock = false; if !homeLockQueue.waiting { objectWillChange.send() } }
+        let s = session
+        let ready = phase == .ready && s != nil
+        var gate = LockTapQueue.Gate.wait
+        if let s {
+            // The gate every write passes, judged as if the scooter were idle and for the direction tapped
+            // (BleController.decisionOnceIdle): behind another write the tap waits; a real refusal there is given now.
+            var idle = s.runtime
+            idle.busy = false
+            let d = CapabilityResolver.admit("lock", homeLockQueue.requestedTarget == true ? 1 : 0, s.descriptor, s.status, idle)
+            let pending = s.pendingChange?.request.feature
+            let otherWrite = pending != nil && pending != "lock"
+            gate = LockTapQueue.gate(availableOnceIdle: d.available, reasonOnceIdle: d.reason, switchedOff: d.switchedOff, otherWritePending: otherWrite)
+            if gate == .refuse && otherWrite && homeLockQueue.reject(d.reasonText) == .revert { homeLockNote = homeLockQueue.takeFailure(); return }
+        }
+        switch homeLockQueue.step(now: scheduler.nowMs, ready: ready, confirmed: lockConfirmed, lockPending: controls.lock.pending, gate: gate) {
+        case .send:
+            let target = homeLockQueue.requestedTarget ?? false
+            homeLockQueue.sending(true)
+            homeLockQueue.sent()
+            let request = lock(target)
+            homeLockQueue.sending(false)
+            if case .refused = request { homeLockQueue.refused() } else if case .invalid = request { homeLockQueue.refused() }
+        case .revert:
+            homeLockNote = homeLockQueue.takeFailure()
+        default:
+            break
+        }
     }
 
     #if DEBUG
