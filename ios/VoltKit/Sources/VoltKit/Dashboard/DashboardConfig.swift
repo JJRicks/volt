@@ -252,6 +252,12 @@ public final class DashboardConfig {
         }
     }
 
+    /// Developer options › Test layouts (DashboardConfig.forceExampleSlot): slot 3 becomes the shipped example again,
+    /// every widget with an example id, over whatever the slot held; false when it couldn't be saved.
+    public func forceExampleSlot() -> Bool {
+        saveSlot(2, DashboardConfig.exampleSlotName, AllWidgetsDashboard.columns, AllWidgetsDashboard.create(newExampleId))
+    }
+
     private func bool(_ key: String) -> Bool { if case .bool(let b)? = store.value(key) { return b }; return false }
 
     /// The current screen's placements; settings and membership are shared.
