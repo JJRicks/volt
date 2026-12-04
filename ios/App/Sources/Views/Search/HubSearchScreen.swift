@@ -22,6 +22,8 @@ struct HubSearchScreen: View {
     @ObservedObject var rides: RideController
     /// The text to start with (renders).
     var initialQuery = ""
+    /// Home's button opens it with the cursor in the field (renders open it without the keyboard).
+    var focusOnOpen = true
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var router: Router
     @State private var query = ""
@@ -66,7 +68,7 @@ struct HubSearchScreen: View {
             started = true
             query = initialQuery
             // Home's search button: the cursor in the field and the keyboard up (MainActivity.focusPageSearch).
-            if initialQuery.isEmpty { DispatchQueue.main.async { focused = true } }
+            if initialQuery.isEmpty && focusOnOpen { DispatchQueue.main.async { focused = true } }
         }
     }
 
@@ -80,9 +82,10 @@ struct HubSearchScreen: View {
         HStack(spacing: 0) {
             SearchField(query: $query, focused: $focused, count: count)
             Button { if !router.path.isEmpty { router.path.removeLast() } } label: {
+                // HubSearchScreen's Cancel: medium, in the accent itself.
                 Text(L.cancel)
                     .font(VoltTypeSpec(.medium, 15, .body).font)
-                    .foregroundStyle(VoltPalette.accentText)
+                    .foregroundStyle(VoltPalette.accent)
                     .frame(minHeight: 48)
                     .padding(.leading, 14).padding(.trailing, 4)
                     .contentShape(Rectangle())

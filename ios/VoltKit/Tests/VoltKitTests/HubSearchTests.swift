@@ -243,10 +243,11 @@ final class HubSearchTests: XCTestCase {
         XCTAssertFalse(HubSearch.readingsAllSaved([saved, live]))
         XCTAssertFalse(HubSearch.readingsAllSaved([page]))
         XCTAssertFalse(HubSearch.readingsAllSaved([HubSearch.reading("x", english: "X", shown: "X", value: { "1" }, live: nil)]))
-        let phone: Float = 344 - 2 * 18 - 2 * 14 - 10, phoneChevron = phone - 23, wide: Float = 725 - 2 * 24 - 2 * 14 - 10
-        let phone412: Float = 412 - 2 * 18 - 2 * 14 - 10 - 23
+        // A row's content: the window less the page's gutters (18, or 24 wide), the card's 14 pt padding and the value's
+        // 10 pt gap; with a chevron, 23 pt less. Spelled out (Linux's type checker gives up on the sums).
+        let phone: Float = 270, phoneChevron: Float = 247, wide: Float = 639, phone412: Float = 315
         for scale: Float in [1, 1.4] {
-            let serial = 266 * scale, voltage = 52 * scale, rideValue = 118 * scale
+            let serial: Float = 266 * scale, voltage: Float = 52 * scale, rideValue: Float = 118 * scale
             XCTAssertTrue(HubSearch.valueBelow(serial, phone) && HubSearch.valueBelow(serial, wide))
             XCTAssertFalse(HubSearch.valueBelow(voltage, phone) || HubSearch.valueBelow(voltage, wide))
             XCTAssertTrue(HubSearch.valueBelow(rideValue, phoneChevron))
@@ -274,10 +275,11 @@ final class HubSearchTests: XCTestCase {
         XCTAssertTrue(HubSearch.headerHidden(hasCancel: false, fieldFocused: false, query: "batt"))
         XCTAssertFalse(HubSearch.headerHidden(hasCancel: false, fieldFocused: false, query: "   "))
         XCTAssertTrue(HubSearch.headerHidden(hasCancel: true, fieldFocused: false, query: ""))
-        let hint: Float = 232, phoneField: Float = 344 - 2 * 18 - 70 - 46, wideField: Float = 725 - 2 * 24 - 70 - 46
+        // The field's room for text: 344 or 725 less the gutters, 70 for Cancel and 46 for padding and the magnifier.
+        let hint: Float = 232, phoneField: Float = 192, wideField: Float = 561
         XCTAssertTrue(HubSearch.longHintFits(hint, wideField) && HubSearch.longHintFits(hint * 1.4, wideField))
         XCTAssertFalse(HubSearch.longHintFits(hint * 1.4, phoneField))
-        XCTAssertFalse(HubSearch.longHintFits(hint, 262 - 2 * 18 - 70 - 46))
+        XCTAssertFalse(HubSearch.longHintFits(hint, 110), "part 13's 262 pt pane")
         XCTAssertTrue(HubSearch.longHintFits(hint, 0))
     }
 

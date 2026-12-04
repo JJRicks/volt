@@ -37,7 +37,7 @@ struct SearchPage: View {
 
     var body: some View {
         #if DEBUG
-        HubSearchScreen(rides: model.rides, initialQuery: SearchPage.renderQuery)
+        HubSearchScreen(rides: model.rides, initialQuery: SearchPage.renderQuery, focusOnOpen: RenderSetup.current == nil)
         #else
         HubSearchScreen(rides: model.rides)
         #endif
