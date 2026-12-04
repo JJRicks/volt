@@ -116,7 +116,7 @@ final class ConnectReportTests: XCTestCase {
     }
 
     /// #809 r1 F06 (P2): a scooter that links but never answers the owner check, the case the report is for: each
-    /// silent owner check ends as Android ends it (AUTHENTICATION_FAILED), so two make the report due. Its email carries
+    /// silent owner check ends as Android's 18 s connect timer ends it (CONNECT_TIMEOUT), so two make the report due. Its email carries
     /// the link's MTU and those failures.
     func testTwoUnansweredOwnerChecksOfferTheReport() throws {
         let s = scooter()
@@ -124,12 +124,12 @@ final class ConnectReportTests: XCTestCase {
         model.connect(s.id)
         settle(Int64(ScooterConnection.ownerCheckDeadlineMs) * 2 + 2_000)
         let reasons = model.connectJournal.records(s.id.uuidString).map(\.reason)
-        XCTAssertGreaterThanOrEqual(reasons.filter { $0 == .AUTHENTICATION_FAILED }.count, 2, "\(reasons)")
+        XCTAssertGreaterThanOrEqual(reasons.filter { $0 == .CONNECT_TIMEOUT }.count, 2, "\(reasons)")
         model.disconnect()
         settle(200)
         XCTAssertEqual(model.connectReportScooter(nowMs: now)?.id, s.id)
         let body = model.connectReportDraft(s.id, choice: .unsure).body
-        XCTAssertTrue(body.contains("AUTHENTICATION_FAILED"), body)
+        XCTAssertTrue(body.contains("CONNECT_TIMEOUT"), body)
         XCTAssertTrue(body.contains("\"mtu\": 185") || body.contains("\"mtu\":185"), body)
         XCTAssertTrue(body.contains("Bluetooth MTU 185"), "the link's MTU line (BleController's)")
     }

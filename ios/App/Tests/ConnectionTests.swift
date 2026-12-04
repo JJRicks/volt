@@ -339,11 +339,13 @@ final class ScooterConnectionTests: XCTestCase {
         clock.advance(1_000)
         XCTAssertEqual(c.phase, .checkingOwner, "the retry is checking again")
         XCTAssertGreaterThanOrEqual(transport.opens, 2, "the attempt failed and reconnected")
-        // The report's log records it once, in the owner check, as Android's failed owner check (counted by the
-        // connection report), never as a Bluetooth drop.
-        XCTAssertEqual(events.map(\.0), [.AUTHENTICATION_FAILED])
+        // The report's log records it once, in the owner check, as Android's 18 s connect timer ends a silent scooter
+        // (CONNECT_TIMEOUT: BleController :741, linkUp() :204), never as a Bluetooth drop. Both the connection report and
+        // Find it nearby count it.
+        XCTAssertEqual(events.map(\.0), [.CONNECT_TIMEOUT])
         XCTAssertEqual(events.first?.1, .AUTHENTICATING)
-        XCTAssertTrue(ConnectionReport.failure(.AUTHENTICATION_FAILED), "a failed attempt for the connection report")
+        XCTAssertTrue(ConnectionReport.failure(.CONNECT_TIMEOUT), "a failed attempt for the connection report")
+        XCTAssertTrue(FindNearby.counts(.CONNECT_TIMEOUT, neverConnected: false), "and for Find it nearby, link up or not")
         // Once the scooter answers again, the session opens.
         transport.dropOwnerCheck = false
         clock.advance(ScooterConnection.ownerCheckDeadlineMs + 1_000)

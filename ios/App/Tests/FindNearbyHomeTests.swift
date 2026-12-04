@@ -311,17 +311,21 @@ final class FindNearbyHomeTests: XCTestCase {
         XCTAssertFalse(model.homeFindOffered(), "one isn't enough")
     }
 
-    /// #809 r1 F05: the 18 s window ends when the link comes up, so an unanswered owner check is recorded once, as
-    /// Android ends it (AUTHENTICATION_FAILED), never also as a connect timeout; and it isn't a Find it nearby timeout.
-    func testAnUnansweredOwnerCheckIsNoConnectTimeout() {
+    /// #809 r1 F05, as corrected by #788's review: a silent owner check ends the attempt as Android's 18 s connect timer
+    /// does (CONNECT_TIMEOUT: linkUp() needs READY and the owner check passed), once per attempt, never also as a second
+    /// event; Find it nearby counts it (CONNECT_TIMEOUT counts whether or not the link came up).
+    func testAnUnansweredOwnerCheckIsOneConnectTimeoutPerAttempt() {
         mode = .silentOwnerCheck
         model.homeShown(true)
         model.connect(scooter.id)
         settle(40_000)
         let reasons = model.connectJournal.records(id).map(\.reason)
-        XCTAssertGreaterThanOrEqual(reasons.filter { $0 == .AUTHENTICATION_FAILED }.count, 2, "\(reasons)")
-        XCTAssertFalse(reasons.contains(.CONNECT_TIMEOUT), "\(reasons)")
-        XCTAssertEqual(model.findTimeouts.count(id), 0, "the scooter answered at its address")
+        let timeouts = reasons.filter { $0 == .CONNECT_TIMEOUT }.count
+        XCTAssertGreaterThanOrEqual(timeouts, 2, "\(reasons)")
+        XCTAssertFalse(reasons.contains(.AUTHENTICATION_FAILED), "\(reasons)")
+        XCTAssertFalse(reasons.contains(.NATIVE_DISCONNECT), "the drop the deadline caused isn't another event: \(reasons)")
+        XCTAssertEqual(model.findTimeouts.count(id), timeouts, "each attempt counted once")
+        XCTAssertTrue(model.findTimeouts.stuckOnHome(id))
     }
 
     /// #809 r1 F01: the card's recording rule is BleController's flag: a charge recording hides it too.

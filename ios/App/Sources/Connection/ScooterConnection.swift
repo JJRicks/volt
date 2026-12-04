@@ -945,11 +945,13 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
     var onAttempt: ((Attempt) -> Void)?
 
-    /// Android's connect timeout (BleController.connect): an attempt whose link isn't up 18 s after it began has failed.
+    /// Android's connect timeout (BleController.connect :741): an attempt that isn't ready 18 s after it began has failed
+    /// (linkUp() :204 needs READY and the owner check passed, so a link that came up but never got that far fails too).
     /// CoreBluetooth's connect never times out and is kept pending (it is how the iPhone reconnects in the background), so
     /// the iPhone doesn't restart it: it marks the attempt as Android would have ended it, logs CONNECT_TIMEOUT, and
     /// begins the next one after Android's retry delay (Android reconnects after that delay). A link that ended (a failed
-    /// connect, a drop) reconnects at once, and that reconnect is the next attempt.
+    /// connect, a drop) reconnects at once, and that reconnect is the next attempt. Each attempt is recorded once: the
+    /// owner-check deadline ends a silent link's attempt the same way, whichever comes first.
     static let attemptTimeoutMs: Int64 = 18_000
     /// BleController's reconnect delay after a failed attempt: 1 s, doubling to 60 s.
     static func retryDelayMs(_ retries: Int) -> Int64 { min(60_000, Int64(1_000) << Int64(min(6, retries))) }
@@ -991,10 +993,12 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
         let token = attemptToken
         onAttempt?(.began)
         scheduler.after(ScooterConnection.attemptTimeoutMs) { [weak self] in
-            // Over once the link came up (#809 r1 F05): the owner check's own outcome follows.
-            guard let self, self.attemptOpen, self.attemptToken == token, !self.linkCameUp, ScooterConnection.trying(self.phase) else { return }
+            guard let self, self.attemptOpen, self.attemptToken == token, ScooterConnection.trying(self.phase) else { return }
             self.diagnostic(.CONNECT_TIMEOUT)
             self.endAttempt(.CONNECT_TIMEOUT)
+            // A link that is up (not ready yet) ends on its own, at the owner-check deadline or a drop; its reconnect
+            // begins the next attempt, so no second window opens over the same link.
+            if self.linkCameUp { return }
             let delay = ScooterConnection.retryDelayMs(self.attemptRetries)
             self.attemptRetries += 1
             let next = self.attemptToken
@@ -1219,10 +1223,15 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
             guard let self, self.deadlineToken == token, self.phase == .checkingOwner, !self.userClosed,
                   let s, s === self.session else { return }
             self.log.info("owner check got no answer in time")
-            // An owner check that went unanswered, as Android ends one after its rounds (AUTHENTICATION_FAILED, which the
-            // connection report counts as a failed attempt): the drop that follows isn't a second event.
+            // A silent owner check: Android has no deadline of its own for it. Its 18 s connect timer (BleController :741)
+            // fails the attempt as CONNECT_TIMEOUT, because linkUp() (:204) needs READY and the owner check passed; the
+            // connection report and Find it nearby both count that. Recorded once per attempt (the 18 s window may have
+            // ended it first); the drop that follows isn't a second event.
             if !self.transport.isSimulated {
-                self.diagnostic(.AUTHENTICATION_FAILED)
+                if self.attemptOpen {
+                    self.diagnostic(.CONNECT_TIMEOUT)
+                    self.endAttempt(.CONNECT_TIMEOUT)
+                }
                 self.lossRecorded = true
             }
             self.session = nil
