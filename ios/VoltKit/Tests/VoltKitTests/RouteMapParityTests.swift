@@ -134,4 +134,39 @@ final class RouteMapParityTests: XCTestCase {
         }
         XCTAssertEqual(rows.count, 4)
     }
+
+    /// Within 1e-9 relative: box and world go through log and tan, whose last bits differ between platforms.
+    private func near(_ a: Double, _ b: Double) -> Bool { a == b || abs(a - b) <= 1e-9 * max(abs(a), abs(b)) }
+
+    func testJustBackBasemapMatchesJava() throws {
+        let j = try json()["justBack"] as! [String: Any]
+        let boxes = j["boxes"] as! [[Any]]
+        for r in boxes {
+            let lat = (r[0] as! [Any]).map(d), lon = (r[1] as! [Any]).map(d), want = (r[2] as! [Any]).map(d)
+            let got = try XCTUnwrap(JustBackBasemap.box(lat, lon))
+            XCTAssert(zip(got, want).allSatisfy { near($0, $1) }, "box \(got) vs \(want)")
+        }
+        XCTAssertEqual(boxes.count, 120)
+        XCTAssertNil(JustBackBasemap.box([], []))
+        for r in j["world"] as! [[Any]] {
+            let outline = [float(r[0]), float(r[1])], scale = float(r[2])
+            let box = [d(r[3]), d(r[4]), d(r[5]), d(r[6])]
+            let world = JustBackBasemap.world(outline, box, scale, 128)
+            XCTAssert(near(world, d(r[7])), "world \(r)")
+            XCTAssertEqual(JustBackBasemap.tileZoom(d(r[7]), 128, 19), int(r[8]), "zoom \(r)")
+        }
+        for r in j["zoom"] as! [[Any]] {
+            XCTAssertEqual(JustBackBasemap.tileZoom(d(r[0]), 128, int(r[1])), int(r[2]), "zoom \(r)")
+        }
+        let touches = j["touches"] as! [[Any]]
+        var hits = 0
+        for r in touches {
+            let outline = (r[0] as! [Any]).map(float)
+            let rect = [float(r[4]), float(r[5]), float(r[6]), float(r[7])]
+            let hit = JustBackBasemap.touches(outline, float(r[1]), float(r[2]), float(r[3]), rect, 7)
+            XCTAssertEqual(hit, bool(r[8]), "touches \(r)")
+            if hit { hits += 1 }
+        }
+        XCTAssert(hits > 40 && hits < touches.count - 40, "both answers swept: \(hits) of \(touches.count)")
+    }
 }

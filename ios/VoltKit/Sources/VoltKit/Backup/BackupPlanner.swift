@@ -408,9 +408,11 @@ extension BackupArchive {
             app.put(HomeRestore.RESTORED_NOTICE_KEY, .boolean(true))
         }
         if (replace || preferences) && preHub && !HomeRestore.MOMENTS.contains(where: { backedUp.contains($0) }) { keepMine(HomeRestore.MOMENTS) }
-        // What this restore turns on here: the iPhone's own online map (AppleMaps: its switch with Apple's consent), never
+        // What this restore turns on here: the iPhone's own online maps (AppleMaps: a switch with Apple's consent), never
         // Android's tiles, whose keys only pass through (IOS-ANDROID-DIFFERENCES.md, Maps).
-        let appleMap = AppleMaps.rideMapsOn(enabled: app[AppleMaps.enabledKey] == .boolean(true), explained: app[AppleMaps.explainedKey] == .boolean(true))
+        let explained = app[AppleMaps.explainedKey] == .boolean(true)
+        let appleMap = AppleMaps.rideMapsOn(enabled: app[AppleMaps.enabledKey] == .boolean(true), explained: explained)
+            || AppleMaps.cardOn(card: app[AppleMaps.cardKey] == .boolean(true), explained: explained)
         if (replace || preferences) && appleMap {
             lines.append(en("backup_engine_plan_online_map"))
         }

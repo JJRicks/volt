@@ -1,10 +1,9 @@
 // The online map's settings on the iPhone (MapPreferences, MapStyleControls; IOS-ANDROID-DIFFERENCES.md, Maps): the
 // ride maps' Basemap and Dark map switches (RideRow), the consent step (MapPreferences.consent, naming Apple), Map
-// settings (Online map [Off, Apple Maps] and Dark map; Android's custom provider editor and map storage rows have no
-// MapKit meaning and aren't shown), and the Map settings rows of Recording settings and About › Your data with their
-// summary. Everything reads and writes through VoltKit's AppleMapSettings: the iPhone's own two keys, the shared style.
-// The Just back card's switch (Map on Home's last ride) comes with the card's map, under its own iPhone key; Android's
-// just_back_basemap is never read here.
+// settings (Online map [Off, Apple Maps], Map on Home's last ride and Dark map; Android's custom provider editor and map
+// storage rows have no MapKit meaning and aren't shown), and the Map settings rows of Recording settings and About ›
+// Your data with their summary. Everything reads and writes through VoltKit's AppleMapSettings: the iPhone's own keys
+// (the card's switch among them: AppleMaps.cardKey) and the shared style; Android's just_back_basemap is never read.
 
 import SwiftUI
 import VoltKit
@@ -13,6 +12,8 @@ import VoltKit
 final class MapSettingsModel: ObservableObject {
     let settings: AppleMapSettings
     @Published private(set) var rideMapsOn = false
+    /// Map on Home's last ride, on and agreed to.
+    @Published private(set) var cardOn = false
     @Published private(set) var style: String?
     private var observer: NSObjectProtocol?
 
@@ -27,8 +28,9 @@ final class MapSettingsModel: ObservableObject {
     deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
 
     func refresh() {
-        let on = settings.rideMapsOn, style = settings.style
+        let on = settings.rideMapsOn, card = settings.cardOn, style = settings.style
         if on != rideMapsOn { rideMapsOn = on }
+        if card != cardOn { cardOn = card }
         if style != self.style { self.style = style }
     }
 
@@ -43,15 +45,23 @@ final class MapSettingsModel: ObservableObject {
 
     func approve() { settings.approveRideMaps(); refresh() }
 
+    /// Map on Home's last ride (MapPreferences.setJustBack): true when the consent step must ask first.
+    func setCard(_ on: Bool) -> Bool {
+        let step = settings.setCard(on)
+        refresh()
+        return step == .ask
+    }
+
+    func approveCard() { settings.approveCard(); refresh() }
+
     func setDark(_ dark: Bool) { settings.setDark(dark); refresh() }
 
-    /// Whether Map settings shows Dark map (MapStyle.shown): while the ride maps' online map is on.
-    var darkMapShown: Bool { MapStyle.shown(rideMaps: rideMapsOn, card: false) }
+    /// Whether Map settings shows Dark map (MapStyle.shown): while either online map is on.
+    var darkMapShown: Bool { MapStyle.shown(rideMaps: rideMapsOn, card: cardOn) }
 
-    /// JustBackBasemap.summary for the Map settings rows: Off or Apple Maps (Apple Maps · Last ride comes with the card).
+    /// JustBackBasemap.summary for the Map settings rows: Off, Apple Maps, or Apple Maps · Last ride.
     var summary: String {
-        // No Home map on the iPhone yet: the ride maps' switch alone (Android's card switch is Android's).
-        AppleMaps.summary(rideMaps: rideMapsOn, card: false, provider: AppleMaps.providerName, off: L.off, home: L.mapsLastRide)
+        AppleMaps.summary(rideMaps: rideMapsOn, card: cardOn, provider: AppleMaps.providerName, off: L.off, home: L.mapsLastRide)
     }
 }
 
@@ -178,12 +188,14 @@ struct RouteMapStatusLine: View {
 
 // MARK: - Map settings (MapPreferences.show)
 
-/// Map settings' sheet: Online map [Off, Apple Maps], Dark map while an online map is on, Done.
+/// Map settings' sheet: Online map [Off, Apple Maps], Map on Home's last ride (JustBackControl), Dark map while an online
+/// map is on, Done.
 struct MapSettingsSheet: View {
     @StateObject private var maps: MapSettingsModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @State private var asking = false
+    @State private var askingCard = false
 
     init(defaults: UserDefaults) { _maps = StateObject(wrappedValue: MapSettingsModel(defaults)) }
 
@@ -196,6 +208,12 @@ struct MapSettingsSheet: View {
                 VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
                     UnitsField(title: L.mapsOnlineMap, options: options, selection: choice)
                         .accessibilityIdentifier("map-settings-provider")
+                    SettingsGroup {
+                        SettingsToggleRow(title: L.mapsJustBack, isOn: Binding(get: { maps.cardOn }, set: { askingCard = maps.setCard($0) }))
+                    }
+                    .accessibilityIdentifier("map-settings-just-back")
+                    // Its own consent step, on its own view (one alert per view).
+                    .mapConsent($askingCard) { maps.approveCard() }
                     if maps.darkMapShown {
                         SettingsGroup {
                             SettingsToggleRow(title: L.mapsDarkMap, isOn: Binding(get: { maps.dark(scheme) }, set: { maps.setDark($0) }))

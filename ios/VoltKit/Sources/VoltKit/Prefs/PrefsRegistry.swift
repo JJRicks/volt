@@ -569,12 +569,14 @@ public enum PrefsRegistry {
     public enum IPhone {
         /// Apple's map under the ride maps' routes (the iPhone's basemap switch).
         public static let mapAppleEnabled = Pref<Bool>("app_settings", AppleMaps.enabledKey, .preferences, fallback: .boolean(false), reads: [])
+        /// Map on Home's last ride: Apple's map under the Just back card's route (the iPhone's card switch).
+        public static let mapAppleCard = Pref<Bool>("app_settings", AppleMaps.cardKey, .preferences, fallback: .boolean(false), reads: [])
         /// The rider agreed to Apple's maps (the iPhone's online map consent).
         public static let mapAppleExplained = Pref<Bool>("app_settings", AppleMaps.explainedKey, .preferences, fallback: .boolean(false), reads: [])
     }
 
     /// The iPhone's own rules, in a list of their own so `rules` stays Android's BackupRegistry rule for rule.
-    public static let iPhoneRules: [PrefRule] = [IPhone.mapAppleEnabled.rule, IPhone.mapAppleExplained.rule]
+    public static let iPhoneRules: [PrefRule] = [IPhone.mapAppleEnabled.rule, IPhone.mapAppleCard.rule, IPhone.mapAppleExplained.rule]
 
     /// The rule's position in BackupRegistry's order, or nil.
     public static func index(_ namespace: String, _ key: String) -> Int? {
