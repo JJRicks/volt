@@ -41,9 +41,11 @@ final class RestorationHost {
         self.model = model
         let hub = model.bluetooth
         releaseRestored = { [weak hub] id in hub?.release(id) }
-        // The phone unlocked: an owner check that waited for the Keychain goes out.
+        // The phone unlocked: a promotion the locked Keychain left open finishes, and an owner check that waited for
+        // the Keychain goes out.
         unlockWatch = NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification,
                                                              object: nil, queue: .main) { [weak model] _ in
+            model?.finishPromotions()
             model?.connection?.keyBecameReadable()
         }
     }
